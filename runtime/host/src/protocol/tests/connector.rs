@@ -771,7 +771,7 @@ async fn tools_are_turned_on_and_off_within_the_connectors_limit() {
     let (status, body) = h
         .call(
             "connector.tool_budget.set",
-            json!({ "connector_id": id, "tool_budget": 10_001 }),
+            json!({ "connector_id": id, "tool_budget": 100_001 }),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

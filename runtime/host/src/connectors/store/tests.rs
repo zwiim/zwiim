@@ -461,7 +461,7 @@ async fn a_limit_stays_in_range_and_never_below_what_is_on() {
     save_tool_snapshot(&db.conn, &id, &[big("a"), big("b")])
         .await
         .unwrap();
-    for budget in [999, 10_001] {
+    for budget in [999, 100_001] {
         assert!(matches!(
             super::set_tool_budget(&db.conn, &id, budget).await,
             Err(StoreError::BudgetOutOfRange(_))
@@ -471,6 +471,9 @@ async fn a_limit_stays_in_range_and_never_below_what_is_on() {
         super::set_tool_budget(&db.conn, &id, 1_000).await,
         Err(StoreError::BudgetBelowUse { .. })
     ));
-    let set = super::set_tool_budget(&db.conn, &id, 10_000).await.unwrap();
-    assert_eq!(set.tool_budget, 10_000);
+    // Past the steps the desktop offers, for a heavy server of one's own.
+    let set = super::set_tool_budget(&db.conn, &id, 100_000)
+        .await
+        .unwrap();
+    assert_eq!(set.tool_budget, 100_000);
 }

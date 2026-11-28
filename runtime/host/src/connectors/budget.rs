@@ -8,9 +8,11 @@ use super::upstream::ToolDefinition;
 
 /// A new connector's limit, in token-equivalents.
 pub const DEFAULT: u32 = 4_000;
-/// The range a user may set a connector's limit to.
+/// The range a user may set a connector's limit to. The desktop offers
+/// steps up to 10,000 and a custom value past them, for a heavy server the
+/// user runs; the ceiling only catches typos.
 pub const MIN: u32 = 1_000;
-pub const MAX: u32 = 10_000;
+pub const MAX: u32 = 100_000;
 /// Above this across all of a session's connectors, the user is warned.
 /// Nothing is held back.
 pub const SESSION_WARNING: u32 = 12_000;

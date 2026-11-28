@@ -34,7 +34,7 @@ impl MigrationTrait for Migration {
                             .integer()
                             .not_null()
                             .default(4000)
-                            .check(Expr::cust("tool_budget BETWEEN 1000 AND 10000")),
+                            .check(Expr::cust("tool_budget BETWEEN 1000 AND 100000")),
                     )
                     .to_owned(),
             )
@@ -105,7 +105,7 @@ mod tests {
             .unwrap();
         assert!(!row.try_get::<bool>("", "enabled").unwrap(), "off");
         assert_eq!(row.try_get::<i32>("", "budget").unwrap(), 4000);
-        for (budget, ok) in [(1000, true), (10000, true), (999, false), (10001, false)] {
+        for (budget, ok) in [(1000, true), (100000, true), (999, false), (100001, false)] {
             let set = conn
                 .execute_unprepared(&format!("UPDATE connectors SET tool_budget = {budget}"))
                 .await;
