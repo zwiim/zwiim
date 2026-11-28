@@ -11,10 +11,13 @@ export type ToolChoice = "off" | "ask" | "allow";
 export type ToolGroup = "read" | "write" | "destructive";
 export type Scope = "nowhere" | "workspace" | "all";
 
-/** Limits are set in these steps, from MIN_LIMIT to MAX_LIMIT. */
+/** The limit menu's steps, from MIN_LIMIT to STEP_LIMIT; past them a custom value up to MAX_LIMIT. */
 export const LIMIT_STEP = 500;
 export const MIN_LIMIT = 1000;
-export const MAX_LIMIT = 10000;
+export const STEP_LIMIT = 10000;
+export const MAX_LIMIT = 100000;
+/** A tool taking more than this is marked heavy: half of a new connector's 4,000. */
+export const HEAVY = 2000;
 /** Above this across the connectors a session gets, the user is warned (r3 §8.2). Nothing is held back. */
 export const SESSION_WARNING = 12000;
 
@@ -86,11 +89,26 @@ export function limitThatFits(needs: number, used: number): number | null {
   return limit > MAX_LIMIT ? null : limit;
 }
 
-/** Every limit offered, from MIN_LIMIT to MAX_LIMIT. */
+/** The limits the menu offers, from MIN_LIMIT to STEP_LIMIT. */
 export function limitSteps(): number[] {
   const steps = [];
-  for (let n = MIN_LIMIT; n <= MAX_LIMIT; n += LIMIT_STEP) steps.push(n);
+  for (let n = MIN_LIMIT; n <= STEP_LIMIT; n += LIMIT_STEP) steps.push(n);
   return steps;
+}
+
+/** A custom limit typed in, or null when it isn't a whole number in range. */
+export function customLimit(text: string): number | null {
+  const n = Number(text.replace(/[,\s]/g, ""));
+  return Number.isInteger(n) && n >= MIN_LIMIT && n <= MAX_LIMIT ? n : null;
+}
+
+export function heavy(tool: ConnectorTool): boolean {
+  return tool.estimate > HEAVY;
+}
+
+/** Heaviest first, so what takes the most context is seen first; ties by name. */
+export function byWeight(a: ConnectorTool, b: ConnectorTool): number {
+  return b.estimate - a.estimate || a.name.localeCompare(b.name);
 }
 
 export type Tone = "ok" | "brand" | "bad" | "faint";
