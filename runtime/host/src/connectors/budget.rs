@@ -24,15 +24,15 @@ pub fn estimate(tool: &ToolDefinition) -> u32 {
     u32::try_from(bytes.div_ceil(4)).unwrap_or(u32::MAX)
 }
 
-/// Which of `tools` (by name) a new connector starts with on: in name
-/// order, each that still fits in `budget`.
+/// Which of `tools` (by name) a new connector starts with on: lightest
+/// first (ties by name), each that still fits in `budget`, so a heavy tool
+/// never keeps several small ones off.
 pub fn first_on<'a>(tools: &'a [ToolDefinition], budget: u32) -> Vec<&'a str> {
-    let mut sorted: Vec<&ToolDefinition> = tools.iter().collect();
-    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut sorted: Vec<(u32, &ToolDefinition)> = tools.iter().map(|t| (estimate(t), t)).collect();
+    sorted.sort_by(|(a_cost, a), (b_cost, b)| a_cost.cmp(b_cost).then_with(|| a.name.cmp(&b.name)));
     let mut used = 0u32;
     let mut on = Vec::new();
-    for tool in sorted {
-        let cost = estimate(tool);
+    for (cost, tool) in sorted {
         if used.saturating_add(cost) <= budget {
             used += cost;
             on.push(tool.name.as_str());

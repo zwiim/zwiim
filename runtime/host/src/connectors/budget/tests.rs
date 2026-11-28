@@ -33,14 +33,15 @@ fn the_estimate_is_the_whole_definition_at_four_bytes_a_token() {
 }
 
 #[test]
-fn a_new_connector_starts_with_the_tools_that_fit_in_name_order() {
-    // About 1,500 token-equivalents each, then a small one.
+fn a_new_connector_starts_with_the_lightest_tools_that_fit() {
+    // About 1,500, 1,000 and 1,000 token-equivalents: by name, alpha alone
+    // would fit; lightest first, two tools do.
     let tools = [
-        tool("delta", 6_000),
         tool("alpha", 6_000),
-        tool("charlie", 6_000),
-        tool("bravo", 10),
+        tool("charlie", 4_000),
+        tool("bravo", 4_000),
     ];
-    assert_eq!(first_on(&tools, 4_000), ["alpha", "bravo", "charlie"]);
+    assert_eq!(first_on(&tools, 2_200), ["bravo", "charlie"]);
+    assert_eq!(first_on(&tools, 4_000), ["bravo", "charlie", "alpha"]);
     assert!(first_on(&tools, 10).is_empty(), "nothing fits");
 }
