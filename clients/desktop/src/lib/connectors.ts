@@ -103,7 +103,7 @@ export function statusLine(c: Connector): { text: string; tone: Tone } {
     case "needs_reauth":
       return { text: "needs a key", tone: "brand" };
     case "error":
-      return { text: "can't reach server", tone: "bad" };
+      return { text: "can't connect", tone: "bad" };
     case "validating":
       return { text: "checking", tone: "faint" };
     case "revoking":

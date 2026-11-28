@@ -76,6 +76,9 @@ pub struct McpUpstream {
     changes: watch::Receiver<u64>,
     /// Taken by [`Upstream::shutdown`].
     running: Mutex<Option<Running>>,
+    /// Whether requests carry a key: a refusal is then about that key, even
+    /// from a service that also offers a sign-in.
+    keyed: bool,
 }
 
 struct Running {
@@ -101,7 +104,10 @@ impl McpUpstream {
                 config,
             )
         };
-        Self::connect(transport).await
+        let keyed = credential.is_some();
+        let refusal = |e| about_key(e, keyed);
+        let upstream = Self::connect(transport).await.map_err(refusal)?;
+        Ok(Self { keyed, ..upstream })
     }
 
     /// `transport` makes a fresh transport for each attempt: a server that
@@ -164,6 +170,7 @@ impl McpUpstream {
             modern,
             changes,
             running: Mutex::new(Some(Running { service, listener })),
+            keyed: false,
         })
     }
 
@@ -172,6 +179,15 @@ impl McpUpstream {
         self.peer
             .peer_info()
             .map(|info| info.protocol_version.as_str().to_string())
+    }
+}
+
+/// `error`, where a sign-in asked of a request that carried a key is that
+/// key refused.
+fn about_key(error: ConnectorError, keyed: bool) -> ConnectorError {
+    match error {
+        ConnectorError::SignInRequired if keyed => ConnectorError::KeyRefused,
+        other => other,
     }
 }
 
@@ -203,7 +219,7 @@ impl Upstream for McpUpstream {
             .peer
             .list_all_tools_with_cache_hint()
             .await
-            .map_err(convert::service_error)?;
+            .map_err(|e| about_key(convert::service_error(e), self.keyed))?;
         Ok(ToolListing {
             tools: list
                 .items
@@ -266,7 +282,7 @@ impl Upstream for McpUpstream {
             .send_request(request)
             .await
             .map(|_| ())
-            .map_err(convert::service_error)
+            .map_err(|e| about_key(convert::service_error(e), self.keyed))
     }
 
     fn tool_changes(&self) -> watch::Receiver<u64> {

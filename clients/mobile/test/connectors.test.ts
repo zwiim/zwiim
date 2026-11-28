@@ -76,7 +76,7 @@ describe("connectors on the phone", () => {
     });
     expect(connectorRow(connector({ status: "error", url: "not a url" }))).toMatchObject({
       detail: "not a url",
-      state: "Can't reach server",
+      state: "Can't connect",
       dot: "err",
     });
   });

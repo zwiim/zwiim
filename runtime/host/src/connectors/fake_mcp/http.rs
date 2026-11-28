@@ -6,7 +6,7 @@
 //! GET                -> 405 (no server-initiated stream for legacy clients)
 //! DELETE             -> 200, ends the legacy session
 //! redirect set       -> 307 to that location, for every request
-//! refusal set        -> that status (401 or 403) with a Bearer challenge, for every request
+//! refusal set        -> that status (401 or 403) with its Bearer challenge, for every request
 //! client goes away   -> recorded as `HTTP abandoned`
 //! ```
 //!
@@ -39,7 +39,7 @@ const BODY_LIMIT: usize = 4 << 20;
 pub struct HttpServer {
     addr: SocketAddr,
     redirect: Arc<Mutex<Option<String>>>,
-    refusal: Arc<Mutex<Option<StatusCode>>>,
+    refusal: Arc<Mutex<Option<(StatusCode, String)>>>,
     task: JoinHandle<()>,
 }
 
@@ -61,7 +61,12 @@ impl HttpServer {
     /// Answers every request with `status` (401 or 403), as a service that
     /// refuses the key, or stops when `None`.
     pub fn refuse_with(&self, status: Option<StatusCode>) {
-        *self.refusal.lock().unwrap() = status;
+        *self.refusal.lock().unwrap() = status.map(|code| (code, "Bearer".to_string()));
+    }
+
+    /// Answers every request with a 401 whose challenge is `challenge`.
+    pub fn challenge_with(&self, challenge: &str) {
+        *self.refusal.lock().unwrap() = Some((StatusCode::UNAUTHORIZED, challenge.to_string()));
     }
 }
 
@@ -75,7 +80,7 @@ impl Drop for HttpServer {
 struct Shared {
     fake: FakeMcp,
     redirect: Arc<Mutex<Option<String>>>,
-    refusal: Arc<Mutex<Option<StatusCode>>>,
+    refusal: Arc<Mutex<Option<(StatusCode, String)>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<Mutex<Session>>>>>,
     next_session: Arc<AtomicU64>,
 }
@@ -142,9 +147,9 @@ async fn handle(
             .body(Body::empty())
             .unwrap();
     }
-    if let Some(code) = *shared.refusal.lock().unwrap() {
+    if let Some((code, challenge)) = shared.refusal.lock().unwrap().clone() {
         return status(code)
-            .header("www-authenticate", "Bearer")
+            .header("www-authenticate", challenge)
             .body(Body::empty())
             .unwrap();
     }
