@@ -506,6 +506,46 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByTestId("connector-c2").getAttribute("aria-current")).toBe("true");
   });
 
+  it("sends the key in the header picked, or a custom one", async () => {
+    const { t, state } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.create"] = (p) => {
+      const made = connector({ connector_id: "c2", name: p.name, url: p.url });
+      state.connectors = [made];
+      return { connector: made, validation_error: null };
+    };
+    await mount(t);
+    fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "Token k3y" } });
+    fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "custom" } });
+    const add = screen.getByRole("button", { name: "Add Example" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Header name"), { target: { value: " Authorization " } });
+    expect(screen.getByText(/The header's whole value/)).toBeTruthy();
+    fireEvent.click(add);
+    await tick();
+    expect(ops(t, "connector.create")[0]).toMatchObject({
+      auth: { kind: "header", header: "Authorization" },
+      secret: "Token k3y",
+    });
+  });
+
+  it("X-API-Key sends the key in that header", async () => {
+    const { t, state } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.create"] = (p) => {
+      const made = connector({ connector_id: "c2", name: p.name, url: p.url });
+      state.connectors = [made];
+      return { connector: made, validation_error: null };
+    };
+    await mount(t);
+    fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "x-api-key" } });
+    expect(screen.queryByLabelText("Header name")).toBeNull();
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "k3y" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Example" }));
+    await tick();
+    expect(ops(t, "connector.create")[0]).toMatchObject({ auth: { kind: "header", header: "X-API-Key" }, secret: "k3y" });
+  });
+
   it("the composer's plug counts the connectors agents here can use", async () => {
     const { t } = connectorHost();
     await mount(t, "button");

@@ -1107,10 +1107,14 @@ function AddConnector({
   const [name, setName] = useState<string | null>(null);
   const [label, setLabel] = useState("Default");
   const [key, setKey] = useState("");
+  const [keyAs, setKeyAs] = useState<KeyAs>("bearer");
+  const [header, setHeader] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shownName = name ?? guessName(url);
-  const ready = online && !busy && /^https?:\/\//.test(url.trim()) && shownName.trim() && label.trim();
+  const headerReady = keyAs !== "custom" || !key.trim() || header.trim();
+  const ready =
+    online && !busy && /^https?:\/\//.test(url.trim()) && shownName.trim() && label.trim() && headerReady;
 
   async function add() {
     setBusy(true);
@@ -1122,7 +1126,11 @@ function AddConnector({
         url: url.trim(),
         label: label.trim(),
         network: isLocalUrl(url.trim()) ? "local" : "public",
-        auth: secret ? { kind: "bearer" } : { kind: "none" },
+        auth: !secret
+          ? { kind: "none" }
+          : keyAs === "bearer"
+            ? { kind: "bearer" }
+            : { kind: "header", header: keyAs === "custom" ? header.trim() : "X-API-Key" },
         ...(secret ? { secret } : {}),
       });
       await controller.setConnectorGrant({
@@ -1172,7 +1180,32 @@ function AddConnector({
             <input aria-label="Label" className={INPUT} value={label} onChange={(e) => setLabel(e.target.value)} />
           </Field>
         </div>
-        <Field label="API key" hint="Saved in the system keychain on the Host. Agents never see it. Leave empty for a server without a key.">
+        <div className="flex gap-3">
+          <Field label="Send key as">
+            <select
+              aria-label="Send key as"
+              className={INPUT}
+              value={keyAs}
+              onChange={(e) => setKeyAs(e.target.value as KeyAs)}
+            >
+              <option value="bearer">Authorization: Bearer</option>
+              <option value="x-api-key">X-API-Key</option>
+              <option value="custom">Custom header…</option>
+            </select>
+          </Field>
+          {keyAs === "custom" && (
+            <Field label="Header name">
+              <input
+                aria-label="Header name"
+                placeholder="Authorization"
+                className={INPUT}
+                value={header}
+                onChange={(e) => setHeader(e.target.value)}
+              />
+            </Field>
+          )}
+        </div>
+        <Field label="API key" hint={KEY_HINT[keyAs]}>
           <input
             type="password"
             aria-label="API key"
@@ -1201,6 +1234,17 @@ function AddConnector({
     </>
   );
 }
+
+type KeyAs = "bearer" | "x-api-key" | "custom";
+
+const KEY_HINT: Record<KeyAs, string> = {
+  bearer:
+    "Just the key: it goes out as Bearer <key>. Saved in the system keychain on the Host. Agents never see it. Leave empty for a server without a key.",
+  "x-api-key":
+    "Just the key. Saved in the system keychain on the Host. Agents never see it. Leave empty for a server without a key.",
+  custom:
+    "The header's whole value, e.g. Token <key>. Saved in the system keychain on the Host. Agents never see it. Leave empty for a server without a key.",
+};
 
 const INPUT =
   "bg-background ring-input focus:ring-brand text-ui h-9 w-full rounded-lg px-2.5 font-mono ring-1 outline-none ring-inset";
