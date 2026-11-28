@@ -706,10 +706,11 @@ mod tests {
     async fn cancel_kills_gh() {
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("pid");
+        // The pid is written first: `sign_in` returns once the prompt shows.
         let login = format!(
-            "{}; echo $$ > '{}'; exec sleep 30",
-            prompt_lines("https://github.com/login/device"),
-            pidfile.display()
+            "echo $$ > '{}'; {}; exec sleep 30",
+            pidfile.display(),
+            prompt_lines("https://github.com/login/device")
         );
         let (gh, _) = gh(dir.path(), &login);
         let auth = quick();

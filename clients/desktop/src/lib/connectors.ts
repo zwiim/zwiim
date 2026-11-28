@@ -164,6 +164,7 @@ const REJECTED: Record<string, string> = {
   not_exposed: "tool off",
   not_sent: "not sent",
   denied: "not allowed",
+  paused: "paused: service kept failing",
 };
 
 /** "4,000": sizes and limits, grouped in thousands. */

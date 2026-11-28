@@ -2344,7 +2344,8 @@ export interface ConnectorExecution {
   tool: string;
   state: ConnectorExecutionState;
   /**
-   * Why it was rejected (`unavailable`, `not_exposed`, `not_sent`, `denied`),
+   * Why it was rejected (`unavailable`, `not_exposed`, `not_sent`, `denied`, `paused` while the
+   * service keeps failing),
    * why its approval was void (revision 49), or why its
    * outcome is unknown (`timeout`, `cancelled_after_dispatch`,
    * `connection_lost`, `host_shutdown`).

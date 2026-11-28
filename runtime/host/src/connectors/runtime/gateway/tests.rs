@@ -314,10 +314,12 @@ async fn a_locked_keychain_says_to_unlock_it_and_sends_nothing() {
 }
 
 /// Opens real upstreams; the first `failing` of them fail their first call
-/// before it is sent, as a refused connection would.
+/// before it is sent, as a refused connection would, and every call fails
+/// so while `down` is set.
 struct Unsent {
     inner: McpFactory,
     failing: usize,
+    down: Arc<AtomicBool>,
     opened: AtomicUsize,
 }
 
@@ -326,6 +328,7 @@ impl Unsent {
         Arc::new(Self {
             inner: McpFactory::new(Arc::new(SystemResolver)),
             failing,
+            down: Arc::default(),
             opened: AtomicUsize::new(0),
         })
     }
@@ -344,6 +347,7 @@ impl UpstreamFactory for Unsent {
         Ok(Arc::new(FailsFirst {
             inner,
             failed: AtomicBool::new(n >= self.failing),
+            down: self.down.clone(),
         }))
     }
 }
@@ -351,6 +355,7 @@ impl UpstreamFactory for Unsent {
 struct FailsFirst {
     inner: Arc<dyn Upstream>,
     failed: AtomicBool,
+    down: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -364,7 +369,7 @@ impl Upstream for FailsFirst {
         call: UpstreamCall,
         dispatch: &DispatchMark,
     ) -> Result<CallOutput, CallFailure> {
-        if !self.failed.swap(true, Ordering::SeqCst) {
+        if !self.failed.swap(true, Ordering::SeqCst) || self.down.load(Ordering::SeqCst) {
             return Err(CallFailure::NotSent(ConnectorError::Transport(
                 "connection refused".into(),
             )));
@@ -428,6 +433,95 @@ async fn a_call_that_was_never_sent_is_tried_once_more_on_a_fresh_connection() {
         outcomes(&setup).await,
         [(ExecutionState::Rejected, Some("not_sent".into()))]
     );
+}
+
+#[tokio::test]
+async fn a_service_failing_three_times_in_a_row_has_its_calls_paused_until_checked_again() {
+    let fake = FakeMcp::new(Era::DualEra);
+    let setup = active(&fake).await;
+    let factory = Unsent::new(0);
+    factory.down.store(true, Ordering::SeqCst);
+    let connectors = Connectors::new(
+        setup.db.conn.clone(),
+        factory.clone(),
+        setup.secrets.clone(),
+    );
+    for _ in 0..3 {
+        let output = connectors
+            .call(&anyone(), &setup.connector, "echo", args("hi"))
+            .await;
+        assert!(
+            text(&output).starts_with("The call wasn't sent"),
+            "{}",
+            text(&output)
+        );
+    }
+    let opened = factory.opened.load(Ordering::SeqCst);
+
+    let output = connectors
+        .call(&anyone(), &setup.connector, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    let line = text(&output);
+    assert!(line.contains("failed 3 times in a row"), "{line}");
+    assert!(
+        line.contains("paused for 30 s. Nothing was sent."),
+        "{line}"
+    );
+    assert_eq!(
+        factory.opened.load(Ordering::SeqCst),
+        opened,
+        "nothing tried"
+    );
+    assert_eq!(calls(&fake), 0);
+    assert_eq!(
+        outcomes(&setup).await.last().unwrap(),
+        &(ExecutionState::Rejected, Some("paused".into()))
+    );
+
+    // Check again: the service answers, and calls go again.
+    factory.down.store(false, Ordering::SeqCst);
+    connectors.validate(&setup.connector).await.unwrap();
+    let output = connectors
+        .call(&anyone(), &setup.connector, "echo", args("back"))
+        .await;
+    assert!(!output.is_error, "{output:?}");
+    assert_eq!(text(&output), "back");
+}
+
+#[tokio::test]
+async fn a_fifth_call_in_flight_is_refused_at_once() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.on_call("echo", CallBehaviour::Hang);
+    let setup = Arc::new(active(&fake).await);
+    let running: Vec<_> = (0..4)
+        .map(|i| spawn_echo(&setup, anyone(), &format!("call {i}")))
+        .collect();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while calls(&fake) < 4 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("four calls reached the service");
+
+    let output = tokio::time::timeout(
+        Duration::from_secs(1),
+        setup
+            .connectors
+            .call(&anyone(), &setup.connector, "echo", args("fifth")),
+    )
+    .await
+    .expect("refused without waiting");
+    assert!(output.is_error);
+    assert_eq!(
+        text(&output),
+        "The fake_work connector already has 4 calls running; nothing was sent."
+    );
+    assert_eq!(calls(&fake), 4);
+    for call in running {
+        call.abort();
+    }
 }
 
 #[tokio::test]
