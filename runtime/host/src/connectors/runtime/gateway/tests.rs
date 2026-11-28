@@ -1,5 +1,6 @@
 //! The gateway against the fake MCP server over real HTTP.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,14 +9,21 @@ use serde_json::{json, Map, Value};
 
 use super::super::tests::{service, setup, Setup};
 use super::super::{
-    AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, NoCards,
+    AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, Connectors, McpFactory,
+    NoCards, UpstreamFactory,
 };
+
 use crate::connectors::approvals::{self, ApprovalStatus};
+use crate::connectors::definition::ConnectorDefinition;
+use crate::connectors::egress::{Credential, EndpointRule, SystemResolver};
 use crate::connectors::executions::{executions, Execution, ExecutionState};
 use crate::connectors::fake_mcp::{tool, CallBehaviour, Era, FakeMcp};
 use crate::connectors::grants::{self, Fallback, Scope, ToolPolicy};
 use crate::connectors::store;
-use crate::connectors::upstream::CallOutput;
+use crate::connectors::upstream::{
+    CallFailure, CallOutput, ConnectorError, DispatchMark, ShutdownReason, ToolListing, Upstream,
+    UpstreamCall,
+};
 
 /// A session in no workspace, run by Codex, that no one can answer for.
 fn anyone() -> CallSession {
@@ -303,6 +311,123 @@ async fn a_locked_keychain_says_to_unlock_it_and_sends_nothing() {
         .call(&anyone(), &setup.connector, "echo", args("hi"))
         .await;
     assert!(!output.is_error, "{output:?}");
+}
+
+/// Opens real upstreams; the first `failing` of them fail their first call
+/// before it is sent, as a refused connection would.
+struct Unsent {
+    inner: McpFactory,
+    failing: usize,
+    opened: AtomicUsize,
+}
+
+impl Unsent {
+    fn new(failing: usize) -> Arc<Self> {
+        Arc::new(Self {
+            inner: McpFactory::new(Arc::new(SystemResolver)),
+            failing,
+            opened: AtomicUsize::new(0),
+        })
+    }
+}
+
+#[async_trait]
+impl UpstreamFactory for Unsent {
+    async fn open(
+        &self,
+        definition: &ConnectorDefinition,
+        endpoints: Vec<EndpointRule>,
+        credential: Option<Credential>,
+    ) -> Result<Arc<dyn Upstream>, ConnectorError> {
+        let inner = self.inner.open(definition, endpoints, credential).await?;
+        let n = self.opened.fetch_add(1, Ordering::SeqCst);
+        Ok(Arc::new(FailsFirst {
+            inner,
+            failed: AtomicBool::new(n >= self.failing),
+        }))
+    }
+}
+
+struct FailsFirst {
+    inner: Arc<dyn Upstream>,
+    failed: AtomicBool,
+}
+
+#[async_trait]
+impl Upstream for FailsFirst {
+    async fn list_tools(&self) -> Result<ToolListing, ConnectorError> {
+        self.inner.list_tools().await
+    }
+
+    async fn call(
+        &self,
+        call: UpstreamCall,
+        dispatch: &DispatchMark,
+    ) -> Result<CallOutput, CallFailure> {
+        if !self.failed.swap(true, Ordering::SeqCst) {
+            return Err(CallFailure::NotSent(ConnectorError::Transport(
+                "connection refused".into(),
+            )));
+        }
+        self.inner.call(call, dispatch).await
+    }
+
+    async fn probe(&self) -> Result<(), ConnectorError> {
+        self.inner.probe().await
+    }
+
+    fn tool_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.tool_changes()
+    }
+
+    async fn shutdown(&self, reason: ShutdownReason) -> Result<(), ConnectorError> {
+        self.inner.shutdown(reason).await
+    }
+}
+
+#[tokio::test]
+async fn a_call_that_was_never_sent_is_tried_once_more_on_a_fresh_connection() {
+    let fake = FakeMcp::new(Era::DualEra);
+    let setup = active(&fake).await;
+    let factory = Unsent::new(1);
+    let connectors = Connectors::new(
+        setup.db.conn.clone(),
+        factory.clone(),
+        setup.secrets.clone(),
+    );
+    let output = connectors
+        .call(&anyone(), &setup.connector, "echo", args("again"))
+        .await;
+    assert!(!output.is_error, "{output:?}");
+    assert_eq!(text(&output), "again");
+    assert_eq!(factory.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(calls(&fake), 1);
+    assert_eq!(outcomes(&setup).await, [(ExecutionState::Succeeded, None)]);
+
+    // Only once: a second failure is reported, and nothing ran.
+    let fake = FakeMcp::new(Era::DualEra);
+    let setup = active(&fake).await;
+    let factory = Unsent::new(2);
+    let connectors = Connectors::new(
+        setup.db.conn.clone(),
+        factory.clone(),
+        setup.secrets.clone(),
+    );
+    let output = connectors
+        .call(&anyone(), &setup.connector, "echo", args("again"))
+        .await;
+    assert!(output.is_error);
+    assert!(
+        text(&output).starts_with("The call wasn't sent"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(factory.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(calls(&fake), 0);
+    assert_eq!(
+        outcomes(&setup).await,
+        [(ExecutionState::Rejected, Some("not_sent".into()))]
+    );
 }
 
 #[tokio::test]

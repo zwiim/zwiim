@@ -167,7 +167,21 @@ impl Connectors {
             )
         };
         let sent = Instant::now();
-        let result = tokio::time::timeout(CALL_TIMEOUT, upstream.call(call, &record.mark)).await;
+        let result = tokio::time::timeout(CALL_TIMEOUT, async {
+            match upstream.call(call.clone(), &record.mark).await {
+                // Nothing left the Host, so trying once more on a fresh
+                // connection can't run the tool twice (r3 §8 recovery 1).
+                Err(CallFailure::NotSent(e)) => {
+                    self.runtime(&connector.id).forget(&upstream).await;
+                    match self.shared_upstream(connector).await {
+                        Ok(fresh) => fresh.call(call, &record.mark).await,
+                        Err(_) => Err(CallFailure::NotSent(e)),
+                    }
+                }
+                other => other,
+            }
+        })
+        .await;
         let upstream_ms = Some(sent.elapsed());
         let (outcome, output) = match result {
             Ok(Ok(output)) if output.is_error => (Outcome::ToolError, output),

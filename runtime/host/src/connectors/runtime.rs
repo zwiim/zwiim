@@ -129,6 +129,18 @@ impl ConnectorRuntime {
         }
     }
 
+    /// Closes the shared upstream if it is still `failed`, so the next use
+    /// opens a fresh one. Another call may already have replaced it.
+    async fn forget(&self, failed: &Arc<dyn Upstream>) {
+        let mut shared = self.shared.lock().await;
+        if !shared.as_ref().is_some_and(|s| Arc::ptr_eq(s, failed)) {
+            return;
+        }
+        shared.take();
+        drop(shared);
+        let _ = failed.shutdown(ShutdownReason::Idle).await;
+    }
+
     fn block(&self) {
         self.blocked.store(true, Ordering::SeqCst);
     }
