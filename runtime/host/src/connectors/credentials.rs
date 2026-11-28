@@ -59,6 +59,8 @@ impl SecretStore for Keychain {
 pub(crate) struct MemorySecrets {
     pub(crate) values: Mutex<HashMap<String, String>>,
     pub(crate) broken: std::sync::atomic::AtomicBool,
+    /// Report the plaintext file store, as a headless Host would.
+    pub(crate) file: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
@@ -100,7 +102,11 @@ impl SecretStore for MemorySecrets {
     }
 
     fn kind(&self) -> CredentialStore {
-        CredentialStore::Keychain
+        if self.file.load(std::sync::atomic::Ordering::SeqCst) {
+            CredentialStore::File
+        } else {
+            CredentialStore::Keychain
+        }
     }
 }
 
