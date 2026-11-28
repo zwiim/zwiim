@@ -547,7 +547,9 @@ function ConnectorDetail({
       const r = await controller.setConnectorSecret(id, key);
       setKey("");
       onConnector(r.connector);
-      if (r.validation_error) setError(r.validation_error.message);
+      // A refused key or a failed connection already has its own line above.
+      const explained = r.connector.status === "needs_reauth" || r.connector.status === "error";
+      if (r.validation_error && !explained) setError(r.validation_error.message);
       setTools((await controller.connectorTools(id)).tools);
     });
 
@@ -667,6 +669,9 @@ function ConnectorDetail({
                   className="bg-background ring-input text-ui h-7 w-48 rounded-md px-2 font-mono ring-1 outline-none ring-inset"
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !disabled && key.trim()) void saveKey();
+                  }}
                 />
                 <Button size="xs" variant="outline" disabled={disabled || !key.trim()} onClick={saveKey}>
                   Save

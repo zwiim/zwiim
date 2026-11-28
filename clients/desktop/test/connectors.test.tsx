@@ -430,6 +430,23 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByTestId("connector-c1").textContent).toContain("needs a key");
   });
 
+  it("Enter saves a new key; a refused one is said once", async () => {
+    const { t, state } = connectorHost();
+    t.handlers["connector.set_secret"] = () => {
+      const refused = connector({ status: "needs_reauth", error: "the service refused the key" });
+      state.connectors = [refused];
+      return { connector: refused, validation_error: { code: "key_refused", message: "The server refused the key" } };
+    };
+    await mount(t);
+    const field = screen.getByLabelText("New key");
+    fireEvent.change(field, { target: { value: "wrong" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await tick();
+    expect(ops(t, "connector.set_secret")).toEqual([{ connector_id: "c1", secret: "wrong" }]);
+    expect(screen.getByText("Linear refused the key. Paste a new one below.")).toBeTruthy();
+    expect(screen.queryByText("The server refused the key")).toBeNull();
+  });
+
   it("shows why a connector can't connect, without asking for a key", async () => {
     const reason = "the service needs a sign-in (OAuth), which Zwiim doesn't support yet";
     const { t } = connectorHost({ connectors: [connector({ status: "error", error: reason, credentials: null })] });
