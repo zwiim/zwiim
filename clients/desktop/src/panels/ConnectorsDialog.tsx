@@ -4,7 +4,7 @@
 // limit on how much of an agent's context they take.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Loader2, Plug, Plus, Search, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Loader2, Plug, Plus, Search, X } from "lucide-react";
 import {
   isClientError,
   isHostOutdated,
@@ -412,6 +412,8 @@ function ConnectorDetail({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState<Over | null>(null);
+  // The tool groups opened. They start closed, so the Read / Write split shows at a glance.
+  const [openGroups, setOpenGroups] = useState<ToolGroup[]>([]);
   // The custom limit being typed, while the field is open.
   const [typing, setTyping] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -830,12 +832,26 @@ function ConnectorDetail({
             {GROUPS.map(({ group, title }) => {
               const inGroup = shown.filter((t) => toolGroup(t) === group).sort(byWeight);
               if (inGroup.length === 0) return null;
+              // A search shows every match.
+              const open = q !== "" || openGroups.includes(group);
+              const on = inGroup.filter((t) => t.enabled);
               return (
                 <div key={group}>
-                  <div className="border-border text-faint flex h-7 items-center border-t bg-white/[.015] px-3.5 text-[10px] font-semibold tracking-wider uppercase">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    className="border-border text-faint hover:text-foreground flex h-7 w-full items-center gap-1.5 border-t bg-white/[.015] px-3.5 text-[10px] font-semibold tracking-wider uppercase"
+                    onClick={() =>
+                      setOpenGroups(open ? openGroups.filter((g) => g !== group) : [...openGroups, group])
+                    }
+                  >
+                    <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
                     {title} · {inGroup.length}
-                  </div>
-                  {inGroup.map((t) => (
+                    <span className="ml-auto font-mono font-normal tracking-normal normal-case">
+                      {on.length} on · ~{count(on.reduce((sum, t) => sum + t.estimate, 0))}
+                    </span>
+                  </button>
+                  {open && inGroup.map((t) => (
                     <ToolRow
                       key={t.name}
                       tool={t}

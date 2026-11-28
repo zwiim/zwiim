@@ -262,7 +262,10 @@ function connectorHost(
   return { t, state };
 }
 
-async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog") {
+/** Groups start closed; most tests open them to reach the rows. */
+const groupHeaders = () => screen.queryAllByRole("button", { name: /^(Read|Write|Destructive) · / });
+
+async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog", groups: "open" | "closed" = "open") {
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
   client.start();
@@ -273,6 +276,7 @@ async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog") {
     </HostProvider>,
   );
   await tick();
+  if (groups === "open") for (const header of groupHeaders()) fireEvent.click(header);
 }
 
 const ops = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
@@ -294,6 +298,26 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByText("Read · 1")).toBeTruthy();
     expect(screen.getByText("Destructive · 1")).toBeTruthy();
     expect(screen.getByTestId("connector-c1").textContent).toContain("400 / 1,000");
+  });
+
+  it("groups start closed, say what is on in each, and open on a click or a search", async () => {
+    const { t } = connectorHost();
+    await mount(t, "dialog", "closed");
+    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
+    expect(groupHeaders().map((h) => h.textContent)).toEqual([
+      "Read · 11 on · ~200",
+      "Write · 11 on · ~200",
+      "Destructive · 10 on · ~0",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Write · / }));
+    expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-create_issue"]);
+    expect(screen.getByRole("button", { name: /^Write · / }).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /^Write · / }));
+    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search tools" }), { target: { value: "issue" } });
+    expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-list_issues", "tool-create_issue"]);
   });
 
   it("puts the heaviest tools first in each group and marks the heavy ones", async () => {
