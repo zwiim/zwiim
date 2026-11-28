@@ -101,6 +101,26 @@ async fn validating_lists_and_records_the_tools_and_activates_the_connector() {
 }
 
 #[tokio::test]
+async fn a_key_for_a_custom_header_goes_out_as_typed_in_that_header() {
+    let fake = FakeMcp::new(Era::Modern);
+    let server = fake.serve_http().await;
+    let auth = UserAuth::Header {
+        header: "X-Api-Key".into(),
+    };
+    let mut setup = setup_with(&server.url(), auth, Some("Token k3y")).await;
+    setup._server = Some(server);
+    setup.connectors.validate(&setup.connector).await.unwrap();
+    assert_eq!(status(&setup).await, (ConnectorStatus::Active, None));
+    let sent = fake.received();
+    assert!(!sent.is_empty());
+    assert!(
+        sent.iter()
+            .all(|r| r.header("x-api-key") == Some("Token k3y")
+                && r.header("authorization").is_none())
+    );
+}
+
+#[tokio::test]
 async fn validating_again_reconnects_and_reports_changes() {
     // Legacy over HTTP without a GET stream: nothing reports the change but
     // the validation.

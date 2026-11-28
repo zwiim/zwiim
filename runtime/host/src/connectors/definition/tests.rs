@@ -100,6 +100,15 @@ fn the_user_form_covers_no_auth_a_custom_header_and_a_local_server() {
     assert_eq!(wire["auth"]["fields"][0]["header"], "X-Api-Key");
     assert_eq!(wire["auth"]["fields"][0]["format"], "{}");
 
+    // The whole value in Authorization, for a scheme other than Bearer.
+    let scheme = UserAuth::Header {
+        header: "Authorization".into(),
+    };
+    let token = from_user(user("https://example.com/mcp", scheme), now()).unwrap();
+    let wire = serde_json::to_value(&token).unwrap();
+    assert_eq!(wire["auth"]["fields"][0]["header"], "Authorization");
+    assert_eq!(wire["auth"]["fields"][0]["format"], "{}");
+
     let mut local = user("http://127.0.0.1:3845/mcp", UserAuth::None);
     assert_eq!(
         from_user(local.clone(), now()).unwrap_err().code(),
@@ -120,6 +129,18 @@ fn the_user_form_refuses_bad_input() {
             "https://example.com/mcp",
             UserAuth::Header {
                 header: "bad header".into(),
+            },
+        ),
+        user(
+            "https://example.com/mcp",
+            UserAuth::Header {
+                header: "Content-Type".into(),
+            },
+        ),
+        user(
+            "https://example.com/mcp",
+            UserAuth::Header {
+                header: "mcp-session-id".into(),
             },
         ),
         UserConnector {

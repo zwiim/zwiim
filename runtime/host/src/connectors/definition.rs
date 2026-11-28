@@ -201,6 +201,20 @@ fn invalid(reason: impl Into<String>) -> DefinitionError {
     DefinitionError::Invalid(reason.into())
 }
 
+/// Headers the MCP client sets itself; a key in one would break the request.
+/// `HeaderName` lowercases, so these are compared lowercase.
+const RESERVED_HEADERS: [&str; 9] = [
+    "host",
+    "content-type",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "accept",
+    "last-event-id",
+    "mcp-session-id",
+    "mcp-protocol-version",
+];
+
 const MAX_ID: usize = 64;
 const MAX_NAME: usize = 80;
 
@@ -312,8 +326,14 @@ impl ConnectorDefinition {
                 {
                     return Err(invalid("each credential field needs its own name"));
                 }
-                if HeaderName::try_from(field.header.as_str()).is_err() {
+                let Ok(header) = HeaderName::try_from(field.header.as_str()) else {
                     return Err(invalid(format!("{:?} isn't a header name", field.header)));
+                };
+                if RESERVED_HEADERS.contains(&header.as_str()) {
+                    return Err(invalid(format!(
+                        "{:?} is set by the MCP client and can't carry a key",
+                        field.header
+                    )));
                 }
                 if field.format.matches("{}").count() != 1 {
                     return Err(invalid("a credential format holds {} exactly once"));
