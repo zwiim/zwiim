@@ -69,6 +69,9 @@ describe("connectors on the phone", () => {
       dot: "done",
     });
     expect(connectorRow(connector({ enabled: false }))).toMatchObject({ state: "Off", dot: "off" });
+    expect(connectorRow(connector({ credentials: "file" }))).toMatchObject({
+      detail: "mcp.linear.app · key stored unencrypted",
+    });
     expect(connectorRow(connector({ label: "Work", status: "needs_reauth" }))).toMatchObject({
       name: "Linear (Work)",
       state: "Needs a key",
