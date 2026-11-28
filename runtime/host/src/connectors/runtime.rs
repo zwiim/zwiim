@@ -78,6 +78,10 @@ impl UpstreamFactory for McpFactory {
 /// Everything live for one connector.
 pub struct ConnectorRuntime {
     shared: tokio::sync::Mutex<Option<Arc<dyn Upstream>>>,
+    /// Holds calls back while the service keeps failing.
+    breaker: breaker::Breaker,
+    /// One permit per call in flight ([`gateway::CALL_SLOTS`]).
+    slots: Arc<tokio::sync::Semaphore>,
     /// Set by revocation and Host exit: nothing new starts from here on.
     blocked: AtomicBool,
     /// Bumped whenever what agents see may have changed: a connector's
@@ -90,6 +94,8 @@ impl ConnectorRuntime {
     fn new(revision: Arc<tokio::sync::watch::Sender<u64>>) -> Self {
         Self {
             shared: Default::default(),
+            breaker: Default::default(),
+            slots: Arc::new(tokio::sync::Semaphore::new(gateway::CALL_SLOTS)),
             blocked: Default::default(),
             revision,
         }
@@ -363,6 +369,8 @@ impl Connectors {
         let changes = store::save_tool_snapshot(&self.db, id, &listing.tools).await?;
         self.set_status(&connector, ConnectorStatus::Active, None)
             .await?;
+        // It answered: calls held back may go again.
+        runtime.breaker.reset();
         runtime
             .replace(Some(upstream.clone()), ShutdownReason::Idle)
             .await;
@@ -641,6 +649,7 @@ async fn timeout<T>(
 }
 
 mod ask;
+mod breaker;
 mod gateway;
 mod offer;
 

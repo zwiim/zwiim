@@ -98,6 +98,8 @@ pub enum RejectReason {
     /// Policy said no: no grant, a `deny` row or a `deny` fallback, or an
     /// engine session.
     Denied,
+    /// The service kept failing, so the breaker held the call back.
+    Paused,
 }
 
 /// How a call ended.

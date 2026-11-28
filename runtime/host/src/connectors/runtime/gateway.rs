@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::broadcast;
 
 use super::ask::{store_failed, CallSession, Refusal};
+use super::breaker::Admit;
 use super::{Connectors, ValidateError};
 use crate::connectors::credentials::CredentialError;
 use crate::connectors::executions::{
@@ -26,6 +27,36 @@ use crate::connectors::store::{self, ConnectorStatus};
 use crate::connectors::upstream::{
     CallFailure, CallOutput, DispatchMark, ToolDefinition, UnknownCause, Upstream, UpstreamCall,
 };
+
+/// Calls one connector may have in flight; another is refused at once.
+pub(super) const CALL_SLOTS: usize = 4;
+
+/// What a call told about its service, for the breaker.
+enum Health {
+    /// It answered, whatever it said.
+    Answered,
+    /// It couldn't be reached, timed out or dropped the call.
+    Failed,
+    /// The call ended before reaching it.
+    Skipped,
+}
+
+/// Told to the agent while the breaker holds calls back: the facts, no
+/// advice; the agent decides what to do.
+fn paused(slug: &str, left: Duration) -> String {
+    let failures = super::breaker::FAILURES;
+    if left.is_zero() {
+        return format!(
+            "The {slug} service failed {failures} times in a row; one call is checking whether \
+             it is back. Nothing was sent."
+        );
+    }
+    let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    format!(
+        "The {slug} service failed {failures} times in a row; calls to it are paused for \
+         {secs} s. Nothing was sent."
+    )
+}
 
 /// How long one call may take before its outcome is unknown.
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -144,14 +175,63 @@ impl Connectors {
         if let Err(e) = executions::decided(&self.db, &record.id, &decided_by).await {
             return rejected(RejectReason::NotSent, unrecorded(e));
         }
+        let runtime = self.runtime(&connector.id);
+        // No queue: a connector already this busy refuses at once, so the
+        // agent is never kept waiting.
+        let Ok(_slot) = runtime.slots.clone().try_acquire_owned() else {
+            return rejected(
+                RejectReason::NotSent,
+                format!(
+                    "The {} connector already has {CALL_SLOTS} calls running; nothing was sent.",
+                    connector.slug
+                ),
+            );
+        };
+        if let Admit::Paused(left) = runtime.breaker.admit(tokio::time::Instant::now()) {
+            return rejected(RejectReason::Paused, paused(&connector.slug, left));
+        }
+        let (outcome, upstream_ms, output, health) =
+            self.send(connector, tool, arguments, record).await;
+        let now = tokio::time::Instant::now();
+        match health {
+            Health::Answered => runtime.breaker.answered(),
+            Health::Failed => runtime.breaker.failed(now),
+            Health::Skipped => runtime.breaker.skipped(now),
+        }
+        (outcome, upstream_ms, output)
+    }
+
+    /// Sends an allowed call to the service, once more if it never left
+    /// (r3 §8 recovery 1), and says what that told about the service.
+    async fn send(
+        &self,
+        connector: &store::Connector,
+        tool: &str,
+        arguments: Map<String, Value>,
+        record: &Record,
+    ) -> (Outcome, Option<Duration>, CallOutput, Health) {
+        let rejected = |reason, line: String, health| {
+            (Outcome::Rejected(reason), None, refusal(&line), health)
+        };
         let upstream = match self.shared_upstream(connector).await {
             Ok(upstream) => upstream,
-            Err((reason, line)) => return rejected(reason, line),
+            // Not reaching the service is its failure; a locked keychain or
+            // a revocation says nothing about it.
+            Err((RejectReason::NotSent, line)) => {
+                return rejected(RejectReason::NotSent, line, Health::Failed)
+            }
+            Err((reason, line)) => return rejected(reason, line, Health::Skipped),
         };
         match executions::dispatch(&self.db, &record.id).await {
             Ok(true) => {}
-            Ok(false) => return rejected(RejectReason::NotSent, unrecorded("already ended")),
-            Err(e) => return rejected(RejectReason::NotSent, unrecorded(e)),
+            Ok(false) => {
+                return rejected(
+                    RejectReason::NotSent,
+                    unrecorded("already ended"),
+                    Health::Skipped,
+                )
+            }
+            Err(e) => return rejected(RejectReason::NotSent, unrecorded(e), Health::Skipped),
         }
         let call = UpstreamCall {
             tool: tool.into(),
@@ -164,6 +244,7 @@ impl Connectors {
                     "This call may have run on {}. Check before trying again.",
                     connector.slug
                 )),
+                Health::Failed,
             )
         };
         let sent = Instant::now();
@@ -183,15 +264,16 @@ impl Connectors {
         })
         .await;
         let upstream_ms = Some(sent.elapsed());
-        let (outcome, output) = match result {
-            Ok(Ok(output)) if output.is_error => (Outcome::ToolError, output),
-            Ok(Ok(output)) => (Outcome::Succeeded, output),
+        let (outcome, output, health) = match result {
+            Ok(Ok(output)) if output.is_error => (Outcome::ToolError, output, Health::Answered),
+            Ok(Ok(output)) => (Outcome::Succeeded, output, Health::Answered),
             Ok(Err(CallFailure::NotSent(e))) => (
                 Outcome::Rejected(RejectReason::NotSent),
                 refusal(&format!(
                     "The call wasn't sent: {}",
                     self.redacted(connector, &e.to_string()).await
                 )),
+                Health::Failed,
             ),
             Ok(Err(CallFailure::Rejected { message, .. })) => (
                 Outcome::Failed,
@@ -200,15 +282,17 @@ impl Connectors {
                     connector.slug,
                     self.redacted(connector, &message).await
                 )),
+                Health::Answered,
             ),
             Ok(Err(CallFailure::OutcomeUnknown(cause))) => unknown(cause),
             Err(_) if record.mark.dispatched() => unknown(UnknownCause::Timeout),
             Err(_) => (
                 Outcome::CancelledBeforeDispatch,
                 refusal("The service didn't answer in time; nothing was sent."),
+                Health::Failed,
             ),
         };
-        (outcome, upstream_ms, output)
+        (outcome, upstream_ms, output, health)
     }
 
     /// Whether the call may run (r3 §5.1), asking the user if policy says
