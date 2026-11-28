@@ -186,6 +186,9 @@ describe("callOutcome", () => {
     expect(callOutcome(execution("e", { state: "awaiting_approval" }))).toEqual({ text: "waiting for you", tone: "brand" });
     expect(callOutcome(execution("e", { state: "rejected", reason: "not_exposed" })).text).toBe("tool off");
     expect(callOutcome(execution("e", { state: "rejected", reason: "denied" })).text).toBe("not allowed");
+    expect(callOutcome(execution("e", { state: "rejected", reason: "paused" })).text).toBe(
+      "paused: service kept failing",
+    );
     expect(callOutcome(execution("e", { state: "approval_denied" })).text).toBe("you denied");
     expect(callOutcome(execution("e", { state: "outcome_unknown" }))).toEqual({ text: "may have run", tone: "brand" });
     expect(callOutcome(execution("e", { state: "tool_error" })).tone).toBe("bad");
