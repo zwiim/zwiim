@@ -68,3 +68,13 @@ jobs:
           ZWIIM_LIVE_EXPECTED_MODELS_CLAUDE: ${{ vars.ZWIIM_LIVE_EXPECTED_MODELS_CLAUDE }}
           ZWIIM_LIVE_EXPECTED_MODELS_CODEX: ${{ vars.ZWIIM_LIVE_EXPECTED_MODELS_CODEX }}
         run: cargo test -p zwiim-host --test provider_live ${{ matrix.provider }}_live -- --ignored --nocapture --test-threads=1
+      # Connector tool switches with the same agent and key (connector design
+      # r3 §7): Allow, Ask, Deny and Off hold, and the matrix row is logged.
+      - name: Connector agent matrix
+        env:
+          ZWIIM_LIVE_PROVIDERS: ${{ matrix.provider }}
+          ZWIIM_LIVE_MODEL: ${{ inputs.model || (matrix.provider == 'claude' && 'haiku' || 'gpt-6-luna') }}
+          ZWIIM_LIVE_EFFORT: ${{ inputs.effort || 'low' }}
+          ANTHROPIC_API_KEY: ${{ matrix.provider == 'claude' && secrets.ZWIIM_CI_ANTHROPIC_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ matrix.provider == 'codex' && secrets.ZWIIM_CI_OPENAI_API_KEY || '' }}
+        run: cargo test -p zwiim-host --features test-utils --test connector_live ${{ matrix.provider }}_connector_live -- --ignored --nocapture --test-threads=1
