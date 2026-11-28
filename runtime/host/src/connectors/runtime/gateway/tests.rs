@@ -270,6 +270,42 @@ async fn after_a_host_restart_the_first_call_connects_again() {
 }
 
 #[tokio::test]
+async fn a_locked_keychain_says_to_unlock_it_and_sends_nothing() {
+    let fake = FakeMcp::new(Era::DualEra);
+    let setup = active(&fake).await;
+    let restarted = service(&setup.db, &setup.secrets);
+    setup
+        .secrets
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let output = restarted
+        .call(&anyone(), &setup.connector, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert!(text(&output).contains("Unlock it"), "{}", text(&output));
+    assert_eq!(calls(&fake), 0);
+    assert_eq!(
+        outcomes(&setup).await,
+        [(ExecutionState::Rejected, Some("unavailable".into()))]
+    );
+    let connector = store::connector(&setup.db.conn, &setup.connector)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::Active);
+
+    // Unlocked again, the next call goes through.
+    setup
+        .secrets
+        .broken
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let output = restarted
+        .call(&anyone(), &setup.connector, "echo", args("hi"))
+        .await;
+    assert!(!output.is_error, "{output:?}");
+}
+
+#[tokio::test]
 async fn failures_say_whether_the_call_may_have_run() {
     let fake = FakeMcp::new(Era::Modern);
     fake.set_tools(vec![

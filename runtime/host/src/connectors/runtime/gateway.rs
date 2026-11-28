@@ -16,6 +16,7 @@ use tokio::sync::broadcast;
 
 use super::ask::{store_failed, CallSession, Refusal};
 use super::{Connectors, ValidateError};
+use crate::connectors::credentials::CredentialError;
 use crate::connectors::executions::{
     self, Execution, ExecutionError, NewCall, Outcome, RejectReason, Timings,
 };
@@ -28,6 +29,10 @@ use crate::connectors::upstream::{
 
 /// How long one call may take before its outcome is unknown.
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Told to the agent when the keychain holding the connector's key won't
+/// open. The connector stays as it is; the next call tries again.
+const KEYCHAIN_LOCKED: &str = "The keychain on the Host's computer is locked, so the connector's key can't be read. Unlock it and try again.";
 
 impl Connectors {
     /// Runs `tool` on connector `id`, with a record of the call (r3 §4.3).
@@ -283,6 +288,10 @@ impl Connectors {
                 RejectReason::NotSent,
                 format!("Couldn't reach the service: {message}"),
             ),
+            ValidateError::Credential(CredentialError::StoreUnavailable(cause)) => {
+                tracing::warn!("[connectors] credential store unavailable: {cause}");
+                (RejectReason::Unavailable, KEYCHAIN_LOCKED.into())
+            }
             other => (
                 RejectReason::Unavailable,
                 format!("The connector can't be used: {other}"),
