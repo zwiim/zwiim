@@ -243,7 +243,7 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
           )}
         </div>
         <p className="border-border text-faint border-t px-3.5 py-3 font-mono text-2xs">
-          {fileKeys ? "Some keys are kept in a file on the Host" : "Keys stay in the system keychain"}
+          {fileKeys ? "Some keys are stored unencrypted on the Host's disk" : "Keys stay in the system keychain"}
         </p>
       </aside>
       <section className="flex min-w-0 flex-1 flex-col">
@@ -661,7 +661,14 @@ function ConnectorDetail({
               </div>
             </Row>
             {(connector.credentials !== null || connector.status === "needs_reauth") && (
-              <Row title="Key" detail="Kept on the Host; agents never see it">
+              <Row
+                title="Key"
+                detail={
+                  connector.credentials === "file"
+                    ? "Stored unencrypted on the Host's disk; agents never see it"
+                    : "In the Host's system keychain; agents never see it"
+                }
+              >
                 <input
                   type="password"
                   aria-label="New key"
@@ -1244,11 +1251,11 @@ type KeyAs = "bearer" | "x-api-key" | "custom";
 
 const KEY_HINT: Record<KeyAs, string> = {
   bearer:
-    "Just the key: it goes out as Bearer <key>. Saved in the system keychain on the Host. Agents never see it. Leave empty for a server without a key.",
+    "Just the key: it goes out as Bearer <key>. Saved on the Host. Agents never see it. Leave empty for a server without a key.",
   "x-api-key":
-    "Just the key. Saved in the system keychain on the Host. Agents never see it. Leave empty for a server without a key.",
+    "Just the key. Saved on the Host. Agents never see it. Leave empty for a server without a key.",
   custom:
-    "The header's whole value, e.g. Token <key>. Saved in the system keychain on the Host. Agents never see it. Leave empty for a server without a key.",
+    "The header's whole value, e.g. Token <key>. Saved on the Host. Agents never see it. Leave empty for a server without a key.",
 };
 
 const INPUT =

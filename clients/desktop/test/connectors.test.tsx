@@ -472,6 +472,19 @@ describe("ConnectorsDialog", () => {
     expect(items.map((i) => i.textContent)).toEqual(["https://mcp.linear.appgets the key", "https://linear.app"]);
   });
 
+  it("says where the key is kept, and when that is unencrypted on disk", async () => {
+    const keychain = connectorHost();
+    await mount(keychain.t);
+    expect(screen.getByText("In the Host's system keychain; agents never see it")).toBeTruthy();
+    expect(screen.getByText("Keys stay in the system keychain")).toBeTruthy();
+    cleanup();
+
+    const file = connectorHost({ connectors: [connector({ credentials: "file" })] });
+    await mount(file.t);
+    expect(screen.getByText("Stored unencrypted on the Host's disk; agents never see it")).toBeTruthy();
+    expect(screen.getByText("Some keys are stored unencrypted on the Host's disk")).toBeTruthy();
+  });
+
   it("counts one tool as a tool", async () => {
     const { t } = connectorHost({ connectors: [connector({ tool_count: 1 })] });
     await mount(t);

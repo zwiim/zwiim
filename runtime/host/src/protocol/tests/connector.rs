@@ -85,6 +85,20 @@ async fn created(h: &Host, server: &HttpServer) -> String {
 }
 
 #[tokio::test]
+async fn a_key_in_the_file_store_is_listed_as_file() {
+    let fake = FakeMcp::new(Era::DualEra);
+    let server = fake.serve_http().await;
+    let (h, secrets) = connected_host().await;
+    secrets
+        .file
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let body = ok(&h, "connector.create", create_body(&server.url())).await;
+    assert_eq!(body["connector"]["credentials"], "file");
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"][0]["credentials"], "file");
+}
+
+#[tokio::test]
 async fn a_server_added_by_url_is_connected_listed_and_its_tools_shown() {
     // Legacy over HTTP reports no tool changes of its own, so the
     // validation below is what sees the new list.

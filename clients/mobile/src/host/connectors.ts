@@ -33,7 +33,7 @@ export async function disconnectConnector(host: ConnectorsHost, id: string): Pro
   }
 }
 
-/** One row: "Linear (Work)", where it points, and how it is. */
+/** One row: "Linear (Work)", where it points (and whether its key is kept unencrypted), and how it is. */
 export function connectorRow(c: Connector): { name: string; detail: string; state: string; dot: DotState } {
   const name = c.label === "Default" ? c.name : `${c.name} (${c.label})`;
   let detail: string;
@@ -42,6 +42,8 @@ export function connectorRow(c: Connector): { name: string; detail: string; stat
   } catch {
     detail = c.url;
   }
+  // A headless host's file store is plaintext on its disk.
+  if (c.credentials === "file") detail += " · key stored unencrypted";
   switch (c.status) {
     case "active":
       if (!c.enabled) return { name, detail, state: "Off", dot: "off" };
