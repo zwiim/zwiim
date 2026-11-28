@@ -367,6 +367,16 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByRole("combobox", { name: "Tool limit" })).toBeTruthy();
   });
 
+  it("a tool allowed before it changed says it asks again, and shows Ask", async () => {
+    const { t } = connectorHost({
+      grants: [grant({ tools: [{ name: "create_issue", policy: "allow", changed: true }] })],
+    });
+    await mount(t);
+    expect(row("create_issue").getByText("changed · asks again")).toBeTruthy();
+    expect(checked("create_issue")).toBe("Ask");
+    expect(row("list_issues").queryByText("changed · asks again")).toBeNull();
+  });
+
   it("Off turns the tool's switch off; Allow sets this workspace's row", async () => {
     const { t } = connectorHost();
     await mount(t);
