@@ -46,6 +46,9 @@ pub enum EgressError {
     },
     #[error("could not resolve {host}: {reason}")]
     Resolve { host: String, reason: String },
+    /// The connection failed before any of the request was written.
+    #[error("could not connect: {0}")]
+    Connect(String),
     #[error("{origin} isn't allowed to receive credentials")]
     CredentialsNotAllowed { origin: String },
     #[error("header {0} carries credentials; pass them as the request's credential")]
@@ -461,7 +464,11 @@ impl EgressHttpClient {
             if let Some(body) = &request.body {
                 builder = builder.body(body.clone());
             }
-            let response = builder.send().await.map_err(transport_error)?;
+            let response = builder.send().await.map_err(|e| match transport_error(e) {
+                // After a redirect the first request was already sent.
+                EgressError::Connect(message) if redirects > 0 => EgressError::Transport(message),
+                other => other,
+            })?;
             let status = response.status();
             if !status.is_redirection() {
                 return Ok(EgressResponse {
@@ -507,7 +514,11 @@ fn transport_error(err: reqwest::Error) -> EgressError {
         message = format!("{message}: {cause}");
         source = cause.source();
     }
-    EgressError::Transport(message)
+    if err.is_connect() {
+        EgressError::Connect(message)
+    } else {
+        EgressError::Transport(message)
+    }
 }
 
 #[derive(Debug)]
