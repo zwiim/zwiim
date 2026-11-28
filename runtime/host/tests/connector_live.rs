@@ -20,7 +20,7 @@
 //! cargo test -p zwiim-host --features test-utils --test connector_live -- --ignored --nocapture --test-threads=1
 //! ```
 
-#![cfg(unix)]
+#![cfg(all(unix, feature = "test-utils"))]
 
 mod live;
 
