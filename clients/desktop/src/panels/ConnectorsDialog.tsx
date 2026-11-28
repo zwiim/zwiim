@@ -4,7 +4,7 @@
 // limit on how much of an agent's context they take.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Loader2, Plug, Plus, Search, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Loader2, Plug, Plus, Search, X } from "lucide-react";
 import {
   isClientError,
   isHostOutdated,
@@ -18,13 +18,19 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import {
   allowedHere,
+  byWeight,
   callOutcome,
   changed,
   count,
+  customLimit,
   guessName,
+  heavy,
+  HEAVY,
   isLocalUrl,
   limitSteps,
   limitThatFits,
+  MAX_LIMIT,
+  MIN_LIMIT,
   rootOf,
   scopeOf,
   SESSION_WARNING,
@@ -406,6 +412,10 @@ function ConnectorDetail({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState<Over | null>(null);
+  // The tool groups opened. They start closed, so the Read / Write split shows at a glance.
+  const [openGroups, setOpenGroups] = useState<ToolGroup[]>([]);
+  // The custom limit being typed, while the field is open.
+  const [typing, setTyping] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [added, setAdded] = useState<string[]>([]);
@@ -577,6 +587,13 @@ function ConnectorDetail({
   const steps = limitSteps();
   if (!steps.includes(connector.tool_budget)) steps.push(connector.tool_budget);
   steps.sort((a, b) => a - b);
+  const heavyTools = (tools ?? []).filter(heavy);
+  const typed = typing === null ? null : customLimit(typing);
+  const saveTyped = () => {
+    if (typed === null || typed < connector.tools_used) return;
+    setTyping(null);
+    if (typed !== connector.tool_budget) setLimit(typed);
+  };
 
   if (activity) return <ConnectorActivity connector={connector} onBack={() => setActivity(false)} onClose={onClose} />;
 
@@ -708,6 +725,14 @@ function ConnectorDetail({
         <div>
           <Caption>
             Tools · {connector.tool_count}
+            {heavyTools.length > 0 && (
+              <span
+                className="text-brand font-normal tracking-normal normal-case"
+                title={`Each takes more than ${count(HEAVY)} of an agent's context. Turn off any agents don't need.`}
+              >
+                {heavyTools.length} heavy · ~{count(heavyTools.reduce((sum, t) => sum + t.estimate, 0))}
+              </span>
+            )}
             <span className="ml-auto flex items-center gap-2 font-mono text-[11.5px] font-normal tracking-normal normal-case">
               <span
                 className="bg-muted h-1 w-28 overflow-hidden rounded-full"
@@ -723,19 +748,58 @@ function ConnectorDetail({
                 />
               </span>
               {count(connector.tools_used)} / {count(connector.tool_budget)}
-              <select
-                aria-label="Tool limit"
-                className="bg-background ring-border text-foreground h-6 rounded-md px-1.5 font-sans text-xs ring-1 ring-inset"
-                value={connector.tool_budget}
-                disabled={disabled}
-                onChange={(e) => setLimit(Number(e.target.value))}
-              >
-                {steps.map((n) => (
-                  <option key={n} value={n} disabled={n < connector.tools_used}>
-                    Limit {count(n)}
-                  </option>
-                ))}
-              </select>
+              {typing === null ? (
+                <select
+                  aria-label="Tool limit"
+                  className="bg-background ring-border text-foreground h-6 rounded-md px-1.5 font-sans text-xs ring-1 ring-inset"
+                  value={connector.tool_budget}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    e.target.value === "custom" ? setTyping(String(connector.tool_budget)) : setLimit(Number(e.target.value))
+                  }
+                >
+                  {steps.map((n) => (
+                    <option key={n} value={n} disabled={n < connector.tools_used}>
+                      Limit {count(n)}
+                    </option>
+                  ))}
+                  <option value="custom">Custom…</option>
+                </select>
+              ) : (
+                <>
+                  <input
+                    aria-label="Custom limit"
+                    inputMode="numeric"
+                    autoFocus
+                    className="bg-background ring-input focus:ring-brand text-foreground h-6 w-20 rounded-md px-1.5 font-mono text-xs ring-1 outline-none ring-inset"
+                    value={typing}
+                    onChange={(e) => setTyping(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") saveTyped();
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setTyping(null);
+                      }
+                    }}
+                  />
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={disabled || typed === null || typed < connector.tools_used}
+                    title={
+                      typed !== null && typed < connector.tools_used
+                        ? `Its tools that are on take about ${count(connector.tools_used)}`
+                        : `${count(MIN_LIMIT)} to ${count(MAX_LIMIT)}`
+                    }
+                    onClick={saveTyped}
+                  >
+                    Set
+                  </Button>
+                  <Button size="xs" variant="ghost" onClick={() => setTyping(null)}>
+                    Cancel
+                  </Button>
+                </>
+              )}
             </span>
           </Caption>
           <div className="ring-border rounded-[10px] bg-muted ring-1 ring-inset">
@@ -766,14 +830,28 @@ function ConnectorDetail({
             </div>
             {!tools && !error && <p className="text-faint border-border border-t px-3.5 py-3 text-xs">Loading tools…</p>}
             {GROUPS.map(({ group, title }) => {
-              const inGroup = shown.filter((t) => toolGroup(t) === group);
+              const inGroup = shown.filter((t) => toolGroup(t) === group).sort(byWeight);
               if (inGroup.length === 0) return null;
+              // A search shows every match.
+              const open = q !== "" || openGroups.includes(group);
+              const on = inGroup.filter((t) => t.enabled);
               return (
                 <div key={group}>
-                  <div className="border-border text-faint flex h-7 items-center border-t bg-white/[.015] px-3.5 text-[10px] font-semibold tracking-wider uppercase">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    className="border-border text-faint hover:text-foreground flex h-7 w-full items-center gap-1.5 border-t bg-white/[.015] px-3.5 text-[10px] font-semibold tracking-wider uppercase"
+                    onClick={() =>
+                      setOpenGroups(open ? openGroups.filter((g) => g !== group) : [...openGroups, group])
+                    }
+                  >
+                    <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
                     {title} · {inGroup.length}
-                  </div>
-                  {inGroup.map((t) => (
+                    <span className="ml-auto font-mono font-normal tracking-normal normal-case">
+                      {on.length} on · ~{count(on.reduce((sum, t) => sum + t.estimate, 0))}
+                    </span>
+                  </button>
+                  {open && inGroup.map((t) => (
                     <ToolRow
                       key={t.name}
                       tool={t}
@@ -1049,9 +1127,17 @@ function ToolRow({
           {tool.name}
           {isNew && <span className="text-brand ml-2 font-sans text-[11.5px]">new · off</span>}
           {changed && <span className="text-brand ml-2 font-sans text-[11.5px]">changed · asks again</span>}
+          {heavy(tool) && <span className="text-brand ml-2 font-sans text-[11.5px]">heavy</span>}
         </button>
         {busy && <Loader2 className="text-faint size-3 animate-spin" />}
-        <span className="text-faint w-12 text-right font-mono text-2xs" title="About how much of an agent's context it takes">
+        <span
+          className={cn("w-12 text-right font-mono text-2xs", heavy(tool) ? "text-brand" : "text-faint")}
+          title={
+            heavy(tool)
+              ? `About how much of an agent's context it takes: more than ${count(HEAVY)}, so it's heavy`
+              : "About how much of an agent's context it takes"
+          }
+        >
           ~{count(tool.estimate)}
         </span>
         <div className="bg-background flex gap-px rounded-md p-0.5" role="radiogroup" aria-label={`${tool.name} access`}>

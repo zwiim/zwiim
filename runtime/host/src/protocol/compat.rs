@@ -669,8 +669,8 @@ use serde::{Deserialize, Serialize};
 /// that are on (connector design r3 §8.2, as the user chooses it). Each
 /// `connector.tools` entry gains `enabled` and `estimate` (about what it
 /// takes of an agent's context, in token-equivalents); each connector gains
-/// `tool_budget` (1,000 to 10,000, 4,000 to start) and `tools_used`. A
-/// connector's first listing turns tools on in name order while they fit;
+/// `tool_budget` (1,000 to 100,000, 4,000 to start) and `tools_used`. A
+/// connector's first listing turns tools on, lightest first, while they fit;
 /// a tool the service adds later starts off. `connector.tool.set_enabled
 /// {connector_id, tool, enabled}` returns `{connector, tools}` and
 /// `connector.tool_budget.set {connector_id, tool_budget}` returns

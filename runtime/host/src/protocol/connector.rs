@@ -615,7 +615,7 @@ pub struct ToolBudgetSetParams {
 }
 
 /// `connector.tool_budget.set {connector_id, tool_budget}` → `{connector}`.
-/// Refused outside 1,000 to 10,000 (`invalid_input`), or below what its
+/// Refused outside 1,000 to 100,000 (`invalid_input`), or below what its
 /// tools that are on take (`over_budget`).
 pub async fn connector_tool_budget_set(
     Extension(state): Extension<Arc<AppState>>,

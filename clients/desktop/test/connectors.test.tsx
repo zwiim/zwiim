@@ -12,8 +12,11 @@ import {
 } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import {
+  byWeight,
   callOutcome,
+  customLimit,
   guessName,
+  heavy,
   isLocalUrl,
   limitThatFits,
   rootOf,
@@ -116,7 +119,20 @@ describe("connector helpers", () => {
     expect(toolGroup(tool("a"))).toBe("write");
     expect(limitThatFits(1240, 3120)).toBe(4500);
     expect(limitThatFits(100, 200)).toBe(1000);
-    expect(limitThatFits(2000, 9000)).toBeNull();
+    // Past the menu's 10,000 steps, up to the 100,000 ceiling.
+    expect(limitThatFits(2000, 9000)).toBe(11000);
+    expect(limitThatFits(99000, 2000)).toBeNull();
+  });
+
+  it("reads a custom limit, marks heavy tools and puts the heaviest first", () => {
+    expect(customLimit("25,000")).toBe(25000);
+    expect(customLimit(" 1000 ")).toBe(1000);
+    expect(customLimit("100000")).toBe(100000);
+    for (const bad of ["999", "100001", "1.5", "lots", ""]) expect(customLimit(bad)).toBeNull();
+    expect(heavy(tool("a", { estimate: 2000 }))).toBe(false);
+    expect(heavy(tool("a", { estimate: 2001 }))).toBe(true);
+    const sorted = [tool("b", { estimate: 300 }), tool("a", { estimate: 300 }), tool("c", { estimate: 9000 })].sort(byWeight);
+    expect(sorted.map((t) => t.name)).toEqual(["c", "a", "b"]);
   });
 
   it("adds up the tools that are on across the active connectors allowed here", () => {
@@ -246,7 +262,10 @@ function connectorHost(
   return { t, state };
 }
 
-async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog") {
+/** Groups start closed; most tests open them to reach the rows. */
+const groupHeaders = () => screen.queryAllByRole("button", { name: /^(Read|Write|Destructive) · / });
+
+async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog", groups: "open" | "closed" = "open") {
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
   client.start();
@@ -257,6 +276,7 @@ async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog") {
     </HostProvider>,
   );
   await tick();
+  if (groups === "open") for (const header of groupHeaders()) fireEvent.click(header);
 }
 
 const ops = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
@@ -278,6 +298,73 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByText("Read · 1")).toBeTruthy();
     expect(screen.getByText("Destructive · 1")).toBeTruthy();
     expect(screen.getByTestId("connector-c1").textContent).toContain("400 / 1,000");
+  });
+
+  it("groups start closed, say what is on in each, and open on a click or a search", async () => {
+    const { t } = connectorHost();
+    await mount(t, "dialog", "closed");
+    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
+    expect(groupHeaders().map((h) => h.textContent)).toEqual([
+      "Read · 11 on · ~200",
+      "Write · 11 on · ~200",
+      "Destructive · 10 on · ~0",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Write · / }));
+    expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-create_issue"]);
+    expect(screen.getByRole("button", { name: /^Write · / }).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /^Write · / }));
+    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search tools" }), { target: { value: "issue" } });
+    expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-list_issues", "tool-create_issue"]);
+  });
+
+  it("puts the heaviest tools first in each group and marks the heavy ones", async () => {
+    const { t } = connectorHost({
+      connectors: [connector({ tool_budget: 20000 })],
+      tools: [
+        tool("small_write", { estimate: 150 }),
+        tool("huge_write", { estimate: 12400 }),
+        tool("big_write", { estimate: 2500 }),
+        tool("list_issues", { annotations: { readOnlyHint: true } }),
+      ],
+    });
+    await mount(t);
+    const writes = screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid);
+    expect(writes).toEqual(["tool-list_issues", "tool-huge_write", "tool-big_write", "tool-small_write"]);
+    expect(row("huge_write").getByText("heavy")).toBeTruthy();
+    expect(row("big_write").getByText("heavy")).toBeTruthy();
+    expect(row("small_write").queryByText("heavy")).toBeNull();
+    expect(screen.getByText("2 heavy · ~14,900")).toBeTruthy();
+  });
+
+  it("Custom… sets a limit past the menu's steps", async () => {
+    const { t } = connectorHost();
+    await mount(t);
+    fireEvent.change(screen.getByRole("combobox", { name: "Tool limit" }), { target: { value: "custom" } });
+    const field = screen.getByRole("textbox", { name: "Custom limit" });
+    expect((field as HTMLInputElement).value).toBe("1000");
+
+    // Out of range, or below what is on: not sent.
+    fireEvent.change(field, { target: { value: "200000" } });
+    expect((screen.getByRole("button", { name: "Set" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "300" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(ops(t, "connector.tool_budget.set")).toEqual([]);
+
+    fireEvent.change(field, { target: { value: "25,000" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await tick();
+    expect(ops(t, "connector.tool_budget.set")).toEqual([{ connector_id: "c1", tool_budget: 25000 }]);
+    expect(screen.queryByRole("textbox", { name: "Custom limit" })).toBeNull();
+    expect((screen.getByRole("combobox", { name: "Tool limit" }) as HTMLSelectElement).value).toBe("25000");
+
+    // Escape closes only the field.
+    fireEvent.change(screen.getByRole("combobox", { name: "Tool limit" }), { target: { value: "custom" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Custom limit" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Custom limit" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Tool limit" })).toBeTruthy();
   });
 
   it("Off turns the tool's switch off; Allow sets this workspace's row", async () => {

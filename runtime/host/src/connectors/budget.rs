@@ -8,9 +8,11 @@ use super::upstream::ToolDefinition;
 
 /// A new connector's limit, in token-equivalents.
 pub const DEFAULT: u32 = 4_000;
-/// The range a user may set a connector's limit to.
+/// The range a user may set a connector's limit to. The desktop offers
+/// steps up to 10,000 and a custom value past them, for a heavy server the
+/// user runs; the ceiling only catches typos.
 pub const MIN: u32 = 1_000;
-pub const MAX: u32 = 10_000;
+pub const MAX: u32 = 100_000;
 /// Above this across all of a session's connectors, the user is warned.
 /// Nothing is held back.
 pub const SESSION_WARNING: u32 = 12_000;
@@ -22,15 +24,15 @@ pub fn estimate(tool: &ToolDefinition) -> u32 {
     u32::try_from(bytes.div_ceil(4)).unwrap_or(u32::MAX)
 }
 
-/// Which of `tools` (by name) a new connector starts with on: in name
-/// order, each that still fits in `budget`.
+/// Which of `tools` (by name) a new connector starts with on: lightest
+/// first (ties by name), each that still fits in `budget`, so a heavy tool
+/// never keeps several small ones off.
 pub fn first_on<'a>(tools: &'a [ToolDefinition], budget: u32) -> Vec<&'a str> {
-    let mut sorted: Vec<&ToolDefinition> = tools.iter().collect();
-    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut sorted: Vec<(u32, &ToolDefinition)> = tools.iter().map(|t| (estimate(t), t)).collect();
+    sorted.sort_by(|(a_cost, a), (b_cost, b)| a_cost.cmp(b_cost).then_with(|| a.name.cmp(&b.name)));
     let mut used = 0u32;
     let mut on = Vec::new();
-    for tool in sorted {
-        let cost = estimate(tool);
+    for (cost, tool) in sorted {
         if used.saturating_add(cost) <= budget {
             used += cost;
             on.push(tool.name.as_str());
