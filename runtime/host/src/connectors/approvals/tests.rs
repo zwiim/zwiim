@@ -121,6 +121,55 @@ async fn an_approval_is_bound_to_its_call_and_expires_when_made() {
 }
 
 #[tokio::test]
+async fn an_answer_bound_to_any_other_field_is_refused() {
+    let (db, id) = connected().await;
+    let now = Utc::now();
+    let a = asked(&db, &id, Risk::Write, now).await;
+    let other_args = args_hash(
+        json!({ "title": "Ship something else" })
+            .as_object()
+            .unwrap(),
+    );
+    let bound = |connector: &str, tool: &str, schema: &str, args: &str| {
+        binding_hash(&a.execution_id, connector, tool, schema, args)
+    };
+    let cases = [
+        (
+            "connector",
+            bound("another", "create_issue", "sha256:tool", &a.args_hash),
+        ),
+        (
+            "tool",
+            bound(&id, "delete_issue", "sha256:tool", &a.args_hash),
+        ),
+        (
+            "schema",
+            bound(&id, "create_issue", "sha256:changed", &a.args_hash),
+        ),
+        (
+            "arguments",
+            bound(&id, "create_issue", "sha256:tool", &other_args),
+        ),
+    ];
+    for (field, hash) in &cases {
+        assert_ne!(hash, &a.binding_hash, "{field}");
+        assert!(
+            matches!(
+                answer(&db.conn, &a.id, hash, true, "host", now).await,
+                Err(ApprovalError::Mismatch)
+            ),
+            "{field}"
+        );
+    }
+    // None of them touched it: the right answer still lands.
+    let pending = approval(&db.conn, &a.id).await.unwrap().unwrap();
+    assert_eq!(pending.status, ApprovalStatus::Pending);
+    answer(&db.conn, &a.id, &a.binding_hash, true, "host", now)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn the_first_answer_wins_and_an_approval_is_used_once() {
     let (db, id) = connected().await;
     let now = Utc::now();

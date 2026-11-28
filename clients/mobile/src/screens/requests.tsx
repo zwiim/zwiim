@@ -12,6 +12,7 @@ import { hasCapability, type AgentRequest, type PermissionOption, type RequestAn
 import { useCurrentHost } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import {
+  connectorAnswers,
   diffCounts,
   diffLines,
   elapsed,
@@ -65,13 +66,6 @@ function useRespond(session_id: string, request_id: string, hostName: string) {
 }
 
 const permission = (o: PermissionOption): RequestAnswer => ({ kind: "permission", answer: { option_id: o.option_id } });
-
-/** What a phone may answer a connector call: saving a rule is done on the Host's computer. */
-const CONNECTOR_ANSWERS = [
-  { decision: "once", label: "Allow once", kind: "need" },
-  { decision: "session", label: "Allow for this session", kind: "secondary" },
-  { decision: "deny", label: "Deny", kind: "ghost" },
-] as const;
 
 function tapFeedback(o: PermissionOption) {
   if (!isRejectOption(o)) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -224,7 +218,7 @@ export function RequestSheet({
         />
       ) : request.kind === "connector_approval" ? (
         <View style={styles.stack}>
-          {CONNECTOR_ANSWERS.map(({ decision, label, kind }) => (
+          {connectorAnswers(request).map(({ decision, label, kind, answer: reply }) => (
             <Button
               key={decision}
               testID={`sheet-connector-${decision}`}
@@ -233,12 +227,7 @@ export function RequestSheet({
               kind={kind}
               loading={sending === decision}
               disabled={sending !== null && sending !== decision}
-              onPress={() =>
-                void answer(
-                  { kind: "connector_approval", answer: { decision, binding_hash: request.binding_hash } },
-                  decision,
-                )
-              }
+              onPress={() => void answer(reply, decision)}
             />
           ))}
         </View>

@@ -251,6 +251,21 @@ export function requestAction(r: AgentRequest): RequestAction {
   }
 }
 
+/** What a phone may answer a connector call: saving a rule is done on the Host's computer. */
+const CONNECTOR_ANSWERS = [
+  { decision: "once", label: "Allow once", kind: "need" },
+  { decision: "session", label: "Allow for this session", kind: "secondary" },
+  { decision: "deny", label: "Deny", kind: "ghost" },
+] as const;
+
+/** The phone's buttons for a connector call, each with the answer it sends, bound to that call. */
+export function connectorAnswers(r: Extract<AgentRequest, { kind: "connector_approval" }>) {
+  return CONNECTOR_ANSWERS.map((a) => ({
+    ...a,
+    answer: { kind: "connector_approval", answer: { decision: a.decision, binding_hash: r.binding_hash } } as RequestAnswer,
+  }));
+}
+
 /** One line on what the agent asks. */
 export function requestTitle(r: AgentRequest): string {
   switch (r.kind) {

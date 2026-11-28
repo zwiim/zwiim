@@ -2,6 +2,7 @@ import { ZwiimClientError, type AgentRequest, type SessionSummary, type SessionV
 import { describe, expect, it } from "vitest";
 import type { FakeChannel } from "../../sdk/test/fakes";
 import {
+  connectorAnswers,
   diffCounts,
   diffLines,
   elapsed,
@@ -225,6 +226,26 @@ describe("requests", () => {
     };
     expect(requestAction(call)).toEqual({ type: "review", label: "Review" });
     expect(requestTitle(call)).toBe("Use Create issue on Work");
+  });
+
+  it("answers a connector call once, for the session or no, bound to that call", () => {
+    const call = {
+      kind: "connector_approval",
+      request_id: "a1",
+      binding_hash: "sha256:b",
+      connector: { label: "Work", slug: "linear_work" },
+      tool: { name: "create_issue", title: null },
+      risk: "write",
+      preview: "{}",
+      expires_at: "2026-11-25T00:10:00Z",
+      answers: ["once", "session", "always", "deny", "always_deny"],
+    } as Extract<AgentRequest, { kind: "connector_approval" }>;
+    // Saving a rule (always, always deny) stays on the Host's computer.
+    expect(connectorAnswers(call).map((a) => [a.label, a.answer])).toEqual([
+      ["Allow once", { kind: "connector_approval", answer: { decision: "once", binding_hash: "sha256:b" } }],
+      ["Allow for this session", { kind: "connector_approval", answer: { decision: "session", binding_hash: "sha256:b" } }],
+      ["Deny", { kind: "connector_approval", answer: { decision: "deny", binding_hash: "sha256:b" } }],
+    ]);
   });
 
   it("puts rejecting first and allowing once last", () => {

@@ -634,7 +634,9 @@ use serde::{Deserialize, Serialize};
 /// `rejected`, `cancelled_before_dispatch`, `dispatched`, `succeeded`,
 /// `tool_error`, `failed` or `outcome_unknown` (the approval states are
 /// reserved); `reason` says why a call was rejected (`unavailable`,
-/// `not_exposed`, `not_sent`) or why its outcome is unknown (`timeout`,
+/// `not_exposed`, `not_sent`, and from the circuit breaker on `paused`: the
+/// service kept failing, so the call was held back) or why its outcome is
+/// unknown (`timeout`,
 /// `cancelled_after_dispatch`, `connection_lost`, `host_shutdown`).
 /// `dispatched_at` is set only for a call that reached the service.
 /// Arguments are never kept: only their top-level keys. `upstream_ms` is
