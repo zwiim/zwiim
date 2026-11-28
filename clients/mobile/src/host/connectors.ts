@@ -49,7 +49,7 @@ export function connectorRow(c: Connector): { name: string; detail: string; stat
     case "needs_reauth":
       return { name, detail, state: "Needs a key", dot: "need" };
     case "error":
-      return { name, detail, state: "Can't reach server", dot: "err" };
+      return { name, detail, state: "Can't connect", dot: "err" };
     case "validating":
       return { name, detail, state: "Checking", dot: "work" };
     case "revoking":

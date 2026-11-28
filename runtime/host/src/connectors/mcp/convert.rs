@@ -71,9 +71,19 @@ pub(super) fn never_sent(error: &EgressError) -> bool {
     )
 }
 
+/// A 401 or 403 with `challenge`: one pointing to OAuth metadata (RFC 9728)
+/// asks for a sign-in, any other for a key.
+fn refused(challenge: &str) -> ConnectorError {
+    if challenge.contains("resource_metadata=") {
+        ConnectorError::SignInRequired
+    } else {
+        ConnectorError::KeyRefused
+    }
+}
+
 pub(super) fn service_error(error: ServiceError) -> ConnectorError {
-    if error.auth_challenge().is_some() {
-        return ConnectorError::KeyRefused;
+    if let Some(challenge) = error.auth_challenge() {
+        return refused(challenge);
     }
     match error {
         ServiceError::McpError(error) => ConnectorError::Rpc {
@@ -91,8 +101,8 @@ pub(super) fn service_error(error: ServiceError) -> ConnectorError {
 }
 
 pub(super) fn init_error(error: ClientInitializeError) -> ConnectorError {
-    if error.auth_challenge().is_some() {
-        return ConnectorError::KeyRefused;
+    if let Some(challenge) = error.auth_challenge() {
+        return refused(challenge);
     }
     match error {
         ClientInitializeError::NoCompatibleProtocolVersion {

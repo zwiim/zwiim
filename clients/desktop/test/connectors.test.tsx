@@ -430,6 +430,15 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByTestId("connector-c1").textContent).toContain("needs a key");
   });
 
+  it("shows why a connector can't connect, without asking for a key", async () => {
+    const reason = "the service needs a sign-in (OAuth), which Zwiim doesn't support yet";
+    const { t } = connectorHost({ connectors: [connector({ status: "error", error: reason, credentials: null })] });
+    await mount(t);
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.queryByLabelText("New key")).toBeNull();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("can't connect");
+  });
+
   it("lists the addresses a connector may reach and which one gets its key", async () => {
     const { t } = connectorHost({
       connectors: [

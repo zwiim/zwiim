@@ -161,6 +161,10 @@ pub enum ConnectorError {
     /// It answered 401 or 403: the key is wrong, expired or lacks access.
     #[error("the service refused the key")]
     KeyRefused,
+    /// It answered 401 pointing to its OAuth metadata (`resource_metadata`)
+    /// and was sent no key: it wants a sign-in, which Zwiim doesn't do yet.
+    #[error("the service needs a sign-in (OAuth), which Zwiim doesn't support yet")]
+    SignInRequired,
 }
 
 /// Why a call has no [`CallOutput`].

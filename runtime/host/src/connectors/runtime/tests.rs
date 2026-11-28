@@ -28,11 +28,16 @@ pub(super) struct Setup {
 
 /// A stored connector to `url` with bearer key `key` saved, if any.
 pub(super) async fn setup_at(url: &str, key: Option<&str>) -> Setup {
+    setup_with(url, UserAuth::Bearer, key).await
+}
+
+/// A stored connector to `url` taking `auth`, with `key` saved, if any.
+async fn setup_with(url: &str, auth: UserAuth, key: Option<&str>) -> Setup {
     let db = fresh_in_memory_db().await;
     let input = UserConnector {
         name: "Fake".into(),
         url: url.into(),
-        auth: UserAuth::Bearer,
+        auth,
         network: NetworkClass::Local,
     };
     let def = from_user(input, chrono::Utc::now()).unwrap();
@@ -168,6 +173,41 @@ async fn a_refused_key_asks_for_a_new_one_and_a_good_one_activates_it() {
             setup.connectors.validate(&setup.connector).await.unwrap();
             assert_eq!(status(&setup).await, (ConnectorStatus::Active, None));
         }
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_challenge_says_so_without_a_key_and_is_a_refused_key_with_one() {
+    const OAUTH: &str = r#"Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp""#;
+    for era in [Era::Modern, Era::Legacy("2025-06-18")] {
+        let fake = FakeMcp::new(era);
+        let server = fake.serve_http().await;
+        server.challenge_with(OAUTH);
+
+        let keyless = setup_with(&server.url(), UserAuth::None, None).await;
+        let err = keyless
+            .connectors
+            .validate(&keyless.connector)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "connection_failed", "{era:?}: {err}");
+        assert_eq!(
+            status(&keyless).await,
+            (
+                ConnectorStatus::Error,
+                Some("the service needs a sign-in (OAuth), which Zwiim doesn't support yet".into())
+            ),
+            "{era:?}"
+        );
+
+        let keyed = setup_at(&server.url(), Some("k3y")).await;
+        let err = keyed
+            .connectors
+            .validate(&keyed.connector)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ValidateError::KeyRefused), "{era:?}: {err}");
+        assert_eq!(status(&keyed).await.0, ConnectorStatus::NeedsReauth);
     }
 }
 
