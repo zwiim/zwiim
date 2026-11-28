@@ -68,6 +68,7 @@ pub(super) fn never_sent(error: &EgressError) -> bool {
             | EgressError::CredentialHeader(_)
             | EgressError::InvalidRule { .. }
             | EgressError::Resolve { .. }
+            | EgressError::Connect(_)
     )
 }
 

@@ -350,6 +350,27 @@ async fn connects_to_the_checked_address() {
     assert_eq!(response.bytes().await.unwrap(), Bytes::from("pinned"));
 }
 
+#[tokio::test]
+async fn a_refused_connection_says_nothing_was_sent() {
+    // A port nothing listens on: the connection is refused before any byte
+    // of the request goes out.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://fake.example.test:{port}");
+    let client = client(
+        vec![local(&origin)],
+        &[("fake.example.test", &["127.0.0.1"])],
+    );
+    let err = client
+        .send(get_request(&format!("{origin}/mcp")))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, EgressError::Connect(_)), "{err:?}");
+}
+
 fn redirect(location: &str) -> (StatusCode, [(HeaderName, String); 1]) {
     (
         StatusCode::TEMPORARY_REDIRECT,
