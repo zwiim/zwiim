@@ -13,6 +13,7 @@ use crate::connectors::grants::{self, Fallback, Scope};
 use crate::connectors::runtime::{Connectors, McpFactory};
 use crate::connectors::store::{self, ConnectorStatus, CredentialStore};
 use crate::connectors::upstream::ToolDefinition;
+use crate::db::AppDatabase;
 use crate::models::agent::AgentType;
 
 fn binary() -> Option<PathBuf> {
@@ -26,6 +27,12 @@ fn injection() -> DelegationInjection {
 /// An active connector with one tool that every session may ask to use,
 /// on the Host's connectors given to `injection`. Returns its id and slug.
 async fn granted(injection: &DelegationInjection) -> (String, String) {
+    let (_, id, slug, _) = granted_in(injection).await;
+    (id, slug)
+}
+
+/// As [`granted`], also returning the database and the grant's id.
+async fn granted_in(injection: &DelegationInjection) -> (AppDatabase, String, String, i32) {
     let db = crate::db::test_helpers::fresh_in_memory_db().await;
     let def = from_user(
         UserConnector {
@@ -55,7 +62,7 @@ async fn granted(injection: &DelegationInjection) -> (String, String) {
     store::save_tool_snapshot(&db.conn, &connector.id, &[echo])
         .await
         .unwrap();
-    grants::set_grant(
+    let grant = grants::set_grant(
         &db.conn,
         &connector.id,
         Scope::default(),
@@ -63,14 +70,15 @@ async fn granted(injection: &DelegationInjection) -> (String, String) {
         Fallback::Ask,
     )
     .await
-    .unwrap();
+    .unwrap()
+    .id;
     let connectors = Connectors::new(
         db.conn.clone(),
         Arc::new(McpFactory::new(Arc::new(SystemResolver))),
         Arc::new(MemorySecrets::default()),
     );
     assert!(injection.connectors.set(Arc::new(connectors)).is_ok());
-    (connector.id, connector.slug)
+    (db, connector.id, connector.slug, grant)
 }
 
 fn stdio(server: &McpServer) -> &McpServerStdio {
@@ -120,10 +128,21 @@ async fn launch(
     engine: bool,
     locate: fn() -> Option<PathBuf>,
 ) -> Vec<String> {
+    launch_as(injection, servers, "c1", engine, locate).await
+}
+
+/// As [`launch`], on agent connection `connection`.
+async fn launch_as(
+    injection: &DelegationInjection,
+    servers: &mut Vec<McpServer>,
+    connection: &str,
+    engine: bool,
+    locate: fn() -> Option<PathBuf>,
+) -> Vec<String> {
     inject(
         servers,
         injection,
-        "c1",
+        connection,
         Path::new("/nowhere"),
         AgentType::Codex,
         engine,
@@ -170,4 +189,36 @@ async fn a_users_own_server_of_the_same_name_keeps_it() {
     assert!(injected.is_empty());
     assert_eq!(servers.len(), 1);
     assert_eq!(stdio(&servers[0]).command, PathBuf::from("/usr/bin/true"));
+}
+
+#[tokio::test]
+async fn a_session_launched_again_after_an_idle_sweep_gets_fresh_tokens_and_current_grants() {
+    // `session/load` and `session/resume` start a new agent connection, and
+    // its launch builds the proxies again; the ended one's tokens are gone.
+    let injection = injection();
+    let (db, _, slug, grant) = granted_in(&injection).await;
+    let mut before = Vec::new();
+    launch_as(&injection, &mut before, "c1", false, binary).await;
+    let old = token_of(stdio(&before[0]));
+    end(&injection, "c1").await;
+
+    let mut again = Vec::new();
+    assert_eq!(
+        launch_as(&injection, &mut again, "c2", false, binary).await,
+        [slug]
+    );
+    let fresh = token_of(stdio(&again[0]));
+    assert_ne!(fresh, old);
+    assert!(injection.tokens.lookup(&old).await.is_none());
+    let entry = injection.tokens.lookup(&fresh).await.expect("registered");
+    assert_eq!(entry.parent_connection_id, "c2");
+
+    // Its grant removed while it was swept, the next launch offers nothing.
+    end(&injection, "c2").await;
+    grants::remove_grant(&db.conn, grant).await.unwrap();
+    let mut after = Vec::new();
+    assert!(launch_as(&injection, &mut after, "c3", false, binary)
+        .await
+        .is_empty());
+    assert!(after.is_empty());
 }
