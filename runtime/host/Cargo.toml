@@ -52,6 +52,12 @@ name = "zwiim-automation-docs"
 path = "src/bin/zwiim_automation_docs.rs"
 required-features = []
 
+# Runs real agents against the in-test MCP server (`connectors::fake_mcp`).
+[[test]]
+name = "connector_live"
+path = "tests/connector_live.rs"
+required-features = ["test-utils"]
+
 [dependencies]
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }

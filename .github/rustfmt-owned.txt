@@ -112,6 +112,8 @@ runtime/host/src/update/service.rs
 runtime/host/src/update/signature.rs
 runtime/host/src/update/tests.rs
 runtime/host/tests/host_lifecycle.rs
+runtime/host/tests/connector_live.rs
+runtime/host/tests/live/mod.rs
 runtime/host/tests/provider_live.rs
 runtime/power-helper/build.rs
 runtime/power-helper/src/auth.rs
