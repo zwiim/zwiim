@@ -9,7 +9,7 @@ import {
   type SessionSnapshot,
 } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
-import { rememberAgentChoices } from "@/lib/prefs";
+import { agentChoices, rememberAgentChoices } from "@/lib/prefs";
 import { UnattendedBanner } from "@/panels/OptionsBar";
 import { newSessionOptions, SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { hint, shortcut } from "@/lib/shortcuts";
@@ -240,6 +240,8 @@ describe("new session options", () => {
       request: { model: "gpt-5.5-mini", effort: "high", mode: "normal" },
     });
     expect(chip().getAttribute("aria-label")).toBe("Ask mode, Codex, GPT-5.5 mini, High effort");
+    // Applied as a pick is: remembered for Codex too.
+    expect(agentChoices("codex")).toEqual({ model: "gpt-5.5-mini", effort: "high" });
     const params = await send(t);
     expect(params.agent).toBe("codex");
     expect(params.options).toEqual({ model: "gpt-5.5-mini", effort: "high" });

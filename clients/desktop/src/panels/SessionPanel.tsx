@@ -201,7 +201,7 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
   useEffect(() => {
     void controller.refreshAgents().catch(() => {});
   }, [controller]);
-  const [chosen, setChosen] = useState<string | null>(seed?.agent ?? null);
+  const [chosen, setChosen] = useState<string | null>(null);
   const agent = agents ? defaultAgent(agents, chosen) : null;
   const settingUp = agents && agent === null ? settingUpAgent(agents) : null;
   // The agent a held first message waits for, remembered after its setup ends.
@@ -221,7 +221,20 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
     }, LEARN_POLL_MS);
     return () => window.clearInterval(timer);
   }, [controller, learning, agent]);
-  const [picks, setPicks] = useState<OptionsRequest>(seed?.request ?? {});
+  const [picks, setPicks] = useState<OptionsRequest>({});
+  /** Starts `next` with the model and effort just picked for it. */
+  function chooseWith(next: string, request: OptionsRequest) {
+    setChosen(next);
+    setPicks(request);
+    rememberAgentChoices(next, { model: request.model, effort: request.effort });
+  }
+  // A seed is applied once, as that pick would be, before the first paint.
+  const seeded = useRef(false);
+  useLayoutEffect(() => {
+    if (seeded.current || !seed) return;
+    seeded.current = true;
+    chooseWith(seed.agent, seed.request);
+  });
   const start =
     advertised && summary
       ? newSessionOptions(
@@ -252,12 +265,7 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
       setPicks((p) => ({ ...p, ...req }));
       if (agent) rememberAgentChoices(agent, { model: req.model, effort: req.effort });
     },
-    /** Starts `next` with the model and effort just picked for it. */
-    chooseWith(next: string, request: OptionsRequest) {
-      setChosen(next);
-      setPicks(request);
-      rememberAgentChoices(next, { model: request.model, effort: request.effort });
-    },
+    chooseWith,
   };
 }
 
