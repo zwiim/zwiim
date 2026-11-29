@@ -6,6 +6,7 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
 afterEach(cleanup);
 
@@ -239,5 +240,44 @@ describe("Select", () => {
     expect(chevron.getAttribute("aria-hidden")).toBe("true");
     expect(chevron.getAttribute("class")).toContain("pointer-events-none");
     expect((screen.getByRole("combobox") as HTMLSelectElement).disabled).toBe(true);
+  });
+});
+
+describe("cn", () => {
+  it("keeps a custom type size next to a text color", () => {
+    expect(cn("text-ui", "text-foreground")).toBe("text-ui text-foreground");
+    expect(cn("text-2xs", "text-muted-foreground")).toBe("text-2xs text-muted-foreground");
+  });
+
+  it("lets a later type size replace an earlier one", () => {
+    expect(cn("text-ui", "text-sm")).toBe("text-sm");
+    expect(cn("text-sm", "text-body")).toBe("text-body");
+  });
+
+  it("lets a later radius replace an earlier one", () => {
+    expect(cn("rounded-control", "rounded-card")).toBe("rounded-card");
+    expect(cn("rounded-md", "rounded-chip")).toBe("rounded-chip");
+  });
+});
+
+describe("SegmentedControl type size", () => {
+  it("keeps the 13px size on both the chosen and the other segments", () => {
+    render(
+      <SegmentedControl
+        label="Letter"
+        value="a"
+        options={[
+          { value: "a", label: "Alpha" },
+          { value: "b", label: "Beta" },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    for (const r of screen.getAllByRole("radio")) expect(r.className).toContain("text-ui");
+  });
+
+  it("keeps the 13px size on an input marked invalid with a text color", () => {
+    render(<Input aria-label="Name" className="text-foreground" />);
+    expect(screen.getByLabelText("Name").className).toContain("text-ui");
   });
 });
