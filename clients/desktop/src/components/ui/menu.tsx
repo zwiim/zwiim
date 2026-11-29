@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { cn } from "@/lib/utils";
+import { Kbd } from "./kbd";
 import { Popover, type PopoverProps } from "./popover";
 
 /*
@@ -124,11 +125,7 @@ export function MenuItem({
       )}
     >
       <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
-      {shortcut && (
-        <kbd className="text-muted-foreground font-sans text-2xs">
-          {shortcut}
-        </kbd>
-      )}
+      {shortcut && <Kbd keys={shortcut} />}
     </button>
   );
 }

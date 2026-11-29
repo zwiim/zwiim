@@ -1,10 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { X } from "lucide-react";
 import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { Button } from "./button";
 
-/** The exit animations' length (DESIGN.md "Motion": dialogs leave in 130ms). */
-const EXIT_MS = 130;
+/** The exit animation's length (DESIGN.md "Motion": dialogs leave in 150ms). */
+const EXIT_MS = 150;
+
+/** What a `DialogHeader` tells its dialog: it is there (so it labels the dialog), and whether it has a description. */
+type HeaderState = { description: boolean } | null;
+const DialogContext = createContext<{ titleId: string; descriptionId: string; setHeader(header: HeaderState): void } | null>(
+  null,
+);
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -25,6 +33,9 @@ export function Dialog({
   ...panel
 }: React.ComponentProps<"div"> & { onClose(): void; dismissible?: boolean }) {
   const overlay = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+  const [header, setHeader] = useState<HeaderState>(null);
   const box = useRef<HTMLDivElement>(null);
   // Read while rendering: by the first effect an autoFocus field already has focus.
   const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
@@ -63,7 +74,9 @@ export function Dialog({
     };
   }, [opener]);
 
-  return createPortal(
+  return (
+    <DialogContext.Provider value={{ titleId, descriptionId, setHeader }}>
+      {createPortal(
     <div
       ref={overlay}
       className="bg-scrim presence-fade fixed inset-0 z-50 grid place-items-center p-6"
@@ -75,13 +88,15 @@ export function Dialog({
       <div
         ref={box}
         className={cn(
-          "bg-popover text-foreground ring-border shadow-pop presence-pop flex w-full flex-col rounded-xl ring-1 focus:outline-none",
+          "bg-popover text-foreground ring-border shadow-pop animate-dialog-in data-[state=closed]:animate-dialog-out flex w-full flex-col rounded-xl ring-1 focus:outline-none",
           className,
         )}
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
         data-state="open"
+        aria-labelledby={header && !panel["aria-label"] ? titleId : undefined}
+        aria-describedby={header?.description ? descriptionId : undefined}
         {...panel}
         onKeyDown={(e) => {
           panel.onKeyDown?.(e);
@@ -108,5 +123,38 @@ export function Dialog({
       </div>
     </div>,
     document.body,
+  )}
+    </DialogContext.Provider>
+  );
+}
+
+/**
+ * The dialog's one header: the title (which labels the dialog), an optional line under it, and the
+ * close button, always top-right.
+ */
+export function DialogHeader({ title, description, onClose }: { title: string; description?: string; onClose(): void }) {
+  const dialog = useContext(DialogContext);
+  const setHeader = dialog?.setHeader;
+  const hasDescription = Boolean(description);
+  useLayoutEffect(() => {
+    setHeader?.({ description: hasDescription });
+    return () => setHeader?.(null);
+  }, [setHeader, hasDescription]);
+  return (
+    <div className="flex items-start justify-between gap-3 p-4 pb-0">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 id={dialog?.titleId} className="text-lg font-semibold">
+          {title}
+        </h2>
+        {description && (
+          <p id={dialog?.descriptionId} className="text-muted-foreground text-ui">
+            {description}
+          </p>
+        )}
+      </div>
+      <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+        <X />
+      </Button>
+    </div>
   );
 }

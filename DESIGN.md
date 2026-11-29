@@ -953,18 +953,21 @@ from `--origin`, which a popover sets from its trigger side.
 
 ### Shared controls
 
-Shared controls live in `components/ui/`. Today that holds `Badge`, `Button`
-and `Dialog`. The rest are (planned):
+Shared controls live in `components/ui/`:
 
-1. `Popover`, and `Menu` with `MenuItem`.
-2. `Tooltip`, replacing `title` on icon buttons.
-3. `Input`, `Textarea`, `Select`, `Switch` (role=switch) and
-   `SegmentedControl` (a radiogroup with a roving tabindex and arrow keys).
-4. `SettingsRow`.
-5. `EmptyState`: icon, title, body, actions.
-6. `PanelToolbar`: 36px.
-7. `Dialog`: one header, with the close button always top-right.
-8. `Kbd`.
+1. `popover.tsx` (`Popover`), `menu.tsx` (`Menu` with `MenuItem`).
+2. `tooltip.tsx` (`Tooltip`), replacing `title` on icon buttons.
+3. `input.tsx`, `textarea.tsx`, `select.tsx`, `switch.tsx` (role=switch) and
+   `segmented.tsx` (`SegmentedControl`, a radiogroup with a roving tabindex and
+   arrow keys).
+4. `SettingsRow` is the existing `SettingRow` in `settings/rows.tsx`.
+5. `empty-state.tsx` (`EmptyState`): icon, title, body, actions.
+6. `panel-toolbar.tsx` (`PanelToolbar`): 36px.
+7. `dialog.tsx` (`Dialog`, `DialogHeader`): one header, with the close button
+   always top-right; the title labels the dialog.
+8. `kbd.tsx` (`Kbd`): a shortcut in the platform's keys. `MenuItem` uses it.
+
+`Badge` and `Button` sit beside them.
 
 Each control carries the focus ring and an accessible name. Keep row classes
 scoped per surface, so one surface's `.row` never styles another's.
