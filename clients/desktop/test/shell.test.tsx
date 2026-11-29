@@ -1,13 +1,25 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLIENT_CAPABILITIES, CLIENT_REVISION, HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
+import {
+  CLIENT_CAPABILITIES,
+  CLIENT_REVISION,
+  HostClient,
+  HostController,
+  ZwiimClientError,
+  type SidebarEntry,
+  type WorkspaceInfo,
+  type WorkspaceNode,
+} from "@zwiim/sdk";
 import { Workbench } from "@/App";
 import { bootHost, type BootPhase } from "@/lib/boot";
 import type { DesktopUpdateStatus, DiscoveredHost, NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
+import { platform } from "@/lib/platform";
 import { rememberSelection } from "@/lib/prefs";
+import { hint } from "@/lib/shortcuts";
 import { SessionPanel, agentLabel, defaultAgent, offeredAgents } from "@/panels/SessionPanel";
+import { visibleWorkspaceOrder } from "@/panels/Sidebar";
 import { ConnectionStatus } from "@/panels/ConnectionStatus";
 import { DESKTOP_CHECK_MS, UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import pkg from "../package.json";
@@ -649,10 +661,10 @@ describe("workbench", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     fireEvent.click(screen.getByText("a.txt"));
     await tick();
-    fireEvent.click(screen.getByTitle("Hide panel"));
+    fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
     expect(screen.getByTestId("workspace-panel").getAttribute("aria-hidden")).toBe("true");
     expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(true);
-    fireEvent.click(screen.getByTitle("Show panel"));
+    fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
     expect(screen.getByText("hello from a")).toBeTruthy();
     fireEvent.click(screen.getByTitle("Hide terminal"));
     expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).terminalCollapsed).toBe(true);
@@ -684,12 +696,12 @@ describe("workbench", () => {
   it("collapses the sidebar and remembers it", async () => {
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
-    fireEvent.click(screen.getByTitle("Hide sidebar"));
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
     // Collapsed, it stays mounted (its state survives) but is out of reach.
     expect(screen.getByTestId("sidebar").getAttribute("aria-hidden")).toBe("true");
     expect(screen.queryByRole("button", { name: "Hide sidebar" })).toBeNull();
     expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.sidebar")!).collapsed).toBe(true);
-    fireEvent.click(screen.getByTitle("Show sidebar"));
+    fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
     expect(screen.getByTestId("sidebar").getAttribute("aria-hidden")).toBeNull();
     c.dispose();
   });
@@ -711,6 +723,282 @@ describe("workbench", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("shortcuts", () => {
+    // Mod is ⌘ on a Mac and Ctrl elsewhere; jsdom is not a Mac.
+    const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+    const press = (key: string, mods: Partial<KeyboardEventInit> = {}, target: Element | Window = window) =>
+      fireEvent.keyDown(target, { key, ...mods });
+    const tabs = () => screen.getByRole("navigation", { name: "Open tabs" });
+    /** The center tab showing. */
+    const activeTab = () =>
+      within(tabs())
+        .getAllByRole("button")
+        .filter((b) => b.getAttribute("aria-current") === "page")
+        .map((b) => b.textContent);
+    const sidebarHidden = () => screen.getByTestId("sidebar").getAttribute("aria-hidden") === "true";
+    const panelHidden = () => screen.getByTestId("workspace-panel").getAttribute("aria-hidden") === "true";
+    const view = () =>
+      within(screen.getByRole("navigation", { name: "Views" }))
+        .getAllByRole("button", { hidden: true })
+        .find((b) => b.getAttribute("aria-current") === "page")?.textContent;
+    const stored = (key: "sidebar" | "panel") => JSON.parse(window.localStorage.getItem(`zwiim.desktop.${key}`)!);
+
+    function gitHost() {
+      const t = workbenchHost();
+      t.handlers["git.status"] = () => [];
+      t.handlers["git.log"] = () => ({ entries: [] });
+      return t;
+    }
+
+    /** w2 showing its session s9 and a.txt opened beside it, a.txt showing. */
+    async function withFileTab(t = gitHost()) {
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByText("repo-w2"));
+      await tick();
+      fireEvent.click(within(screen.getByTestId("file-tree")).getByText("a.txt"));
+      await tick();
+      expect(activeTab()).toEqual(["a.txt"]);
+      return c;
+    }
+
+    it("toggles the sidebar with ⌘B, from a text field too, and remembers it", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      press("b", MOD);
+      expect(sidebarHidden()).toBe(true);
+      expect(stored("sidebar").collapsed).toBe(true);
+      press("b", MOD, screen.getByPlaceholderText(/^Describe the task/));
+      expect(sidebarHidden()).toBe(false);
+      expect(stored("sidebar").collapsed).toBe(false);
+      c.dispose();
+    });
+
+    it("leaves the sidebar alone behind an open dialog", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      press(",", MOD);
+      const settings = screen.getByRole("dialog", { name: "Settings" });
+      press("b", MOD);
+      press("b", MOD, settings);
+      expect(sidebarHidden()).toBe(false);
+      c.dispose();
+    });
+
+    it("toggles the right panel with ⌘⌥B and remembers it", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      press("∫", { ...MOD, altKey: true, code: "KeyB" });
+      expect(panelHidden()).toBe(true);
+      expect(stored("panel").collapsed).toBe(true);
+      press("∫", { ...MOD, altKey: true, code: "KeyB" });
+      expect(panelHidden()).toBe(false);
+      c.dispose();
+    });
+
+    it("⌘⇧G twice opens then collapses the panel", async () => {
+      const c = await mount(gitHost(), <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+      press("G", { ...MOD, shiftKey: true });
+      expect(panelHidden()).toBe(false);
+      expect(view()).toBe("Git");
+      press("G", { ...MOD, shiftKey: true });
+      expect(panelHidden()).toBe(true);
+      expect(stored("panel").collapsed).toBe(true);
+      c.dispose();
+    });
+
+    it("shows Files, Diff and Browser with ⌘⇧E, ⌘⇧R and ⌘⇧B", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      press("R", { ...MOD, shiftKey: true });
+      expect(view()).toMatch(/^Diff/);
+      press("B", { ...MOD, shiftKey: true });
+      expect(view()).toBe("Browser");
+      press("E", { ...MOD, shiftKey: true });
+      expect(view()).toBe("Files");
+      expect(panelHidden()).toBe(false);
+      c.dispose();
+    });
+
+    it("hides and shows the terminal with ⌃`, opening a hidden panel first", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      press("`", { ctrlKey: true, code: "Backquote" });
+      expect(stored("panel").terminalCollapsed).toBe(true);
+      expect(screen.getByTitle("Show terminal")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+      press("`", { ctrlKey: true, code: "Backquote" });
+      expect(panelHidden()).toBe(false);
+      expect(stored("panel").terminalCollapsed).toBe(false);
+      expect(screen.getByTitle("Hide terminal")).toBeTruthy();
+      c.dispose();
+    });
+
+    it("starts a new session with ⌘N and ⌘T", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByText("repo-w2"));
+      await tick();
+      expect(activeTab()).toEqual(["old task"]);
+      press("n", MOD);
+      expect(activeTab()).toEqual(["New session"]);
+      expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+      fireEvent.click(within(tabs()).getByRole("button", { name: "old task" }));
+      press("t", MOD);
+      expect(activeTab()).toEqual(["New session"]);
+      c.dispose();
+    });
+
+    it("goes to the Nth tab with ⌘1–⌘8, sessions first, and to the last with ⌘9", async () => {
+      const c = await withFileTab();
+      press("1", MOD);
+      expect(activeTab()).toEqual(["old task"]);
+      press("2", MOD);
+      expect(activeTab()).toEqual(["a.txt"]);
+      press("1", MOD);
+      press("9", MOD);
+      expect(activeTab()).toEqual(["a.txt"]);
+      // Out of range does nothing.
+      press("1", MOD);
+      press("3", MOD);
+      expect(activeTab()).toEqual(["old task"]);
+      c.dispose();
+    });
+
+    it("cycles the tabs with ⌃Tab and ⌃⇧Tab, wrapping", async () => {
+      const c = await withFileTab();
+      press("Tab", { ctrlKey: true });
+      expect(activeTab()).toEqual(["old task"]);
+      press("Tab", { ctrlKey: true });
+      expect(activeTab()).toEqual(["a.txt"]);
+      press("Tab", { ctrlKey: true, shiftKey: true });
+      expect(activeTab()).toEqual(["old task"]);
+      press("Tab", { ctrlKey: true, shiftKey: true });
+      expect(activeTab()).toEqual(["a.txt"]);
+      c.dispose();
+    });
+
+    it("leaves ⌃Tab to a focused terminal, but ⌃` still hides it", async () => {
+      const c = await withFileTab();
+      const xterm = document.createElement("div");
+      xterm.className = "xterm";
+      xterm.tabIndex = 0;
+      screen.getByRole("region", { name: "Terminal" }).append(xterm);
+      xterm.focus();
+      press("Tab", { ctrlKey: true }, xterm);
+      expect(activeTab()).toEqual(["a.txt"]);
+      press("`", { ctrlKey: true, code: "Backquote" }, xterm);
+      expect(stored("panel").terminalCollapsed).toBe(true);
+      c.dispose();
+    });
+
+    it("⌘W closes the file tab showing, asking first when it is unsaved", async () => {
+      const c = await withFileTab();
+      fireEvent.change(screen.getByRole("textbox", { name: "File text" }), { target: { value: "edited" } });
+      press("w", MOD);
+      const ask = screen.getByRole("dialog", { name: "Discard unsaved edits?" });
+      fireEvent.click(within(ask).getByRole("button", { name: "Discard" }));
+      expect(tabs().textContent).not.toContain("a.txt");
+      expect(activeTab()).toEqual(["old task"]);
+      c.dispose();
+    });
+
+    it("⌘W on a session tab does nothing", async () => {
+      const t = gitHost();
+      const c = await withFileTab(t);
+      press("1", MOD);
+      press("w", MOD);
+      expect(activeTab()).toEqual(["old task"]);
+      expect(tabs().textContent).toContain("a.txt");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(t.calls.some((x) => x.op === "session.delete")).toBe(false);
+      c.dispose();
+    });
+
+    it("⌘⇧T reopens the file tab ⌘W closed, in its own worktree only", async () => {
+      const c = await withFileTab();
+      press("w", MOD);
+      expect(tabs().textContent).not.toContain("a.txt");
+      // Another worktree has nothing to reopen.
+      fireEvent.click(screen.getByText("repo-w1"));
+      press("T", { ...MOD, shiftKey: true });
+      expect(tabs().textContent).not.toContain("a.txt");
+      fireEvent.click(screen.getByText("repo-w2"));
+      press("T", { ...MOD, shiftKey: true });
+      await tick();
+      expect(activeTab()).toEqual(["a.txt"]);
+      expect(screen.getByText("hello from a")).toBeTruthy();
+      // Reopened once: the stack is empty again.
+      press("w", MOD);
+      press("T", { ...MOD, shiftKey: true });
+      press("T", { ...MOD, shiftKey: true });
+      expect(within(tabs()).getAllByText("a.txt")).toHaveLength(1);
+      c.dispose();
+    });
+
+    it("steps through the sidebar's worktrees with ⌘⌥↓ and ⌘⌥↑, wrapping", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      const selected = () =>
+        within(screen.getByTestId("workspace-tree"))
+          .getAllByRole("button")
+          .filter((b) => b.getAttribute("aria-current") === "true")
+          .map((b) => b.textContent);
+      expect(selected()).toEqual(["repo-w1main"]);
+      press("ArrowDown", { ...MOD, altKey: true });
+      expect(selected()).toEqual(["repo-w2main"]);
+      press("ArrowDown", { ...MOD, altKey: true });
+      expect(selected()).toEqual(["repo-w1main"]);
+      press("ArrowUp", { ...MOD, altKey: true });
+      expect(selected()).toEqual(["repo-w2main"]);
+      c.dispose();
+    });
+
+    it("orders worktrees as the sidebar shows them, skipping folded groups and repositories", () => {
+      const node = (w: WorkspaceInfo, worktrees: WorkspaceNode[] = []): WorkspaceNode => ({
+        workspace: w,
+        sessions: [],
+        working: 0,
+        worktrees,
+      });
+      const tree = (id: string, root: string, removed = false) =>
+        node({ ...ws(id), kind: "worktree", parent_workspace_id: root, removed });
+      const entries: SidebarEntry[] = [
+        { kind: "repo", node: node(ws("r1"), [tree("t1", "r1"), tree("old", "r1", true), tree("t2", "r1")]) },
+        {
+          kind: "group",
+          group: { group_id: "g1", name: "backend" },
+          repos: [node(ws("r2"), [tree("t3", "r2")])],
+          working: 0,
+        },
+        { kind: "repo", node: node(ws("r3"), [tree("t4", "r3")]) },
+      ];
+      const folds = { workspaces: false, repositories: [], groups: [] };
+      // On a current Host a root's click opens a worktree; it is not one to step to.
+      expect(visibleWorkspaceOrder(entries, folds, true)).toEqual(["t1", "t2", "t3", "t4"]);
+      expect(visibleWorkspaceOrder(entries, { ...folds, groups: ["g1"], repositories: ["r3"] }, true)).toEqual([
+        "t1",
+        "t2",
+      ]);
+      expect(visibleWorkspaceOrder(entries, { ...folds, workspaces: true }, true)).toEqual([]);
+      // Before publishing a root is selected as it is.
+      expect(visibleWorkspaceOrder(entries, { ...folds, groups: ["g1"] }, false)).toEqual([
+        "r1",
+        "t1",
+        "t2",
+        "r3",
+        "t4",
+      ]);
+    });
+
+    it("names the shortcut in the titles of +, and of the sidebar and panel toggles", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      expect(within(tabs()).getByRole("button", { name: "New session", current: false }).title).toBe(
+        `New session (${hint("new-session")})`,
+      );
+      expect(screen.getByRole("button", { name: "Hide sidebar" }).title).toBe(`Hide sidebar (${hint("toggle-sidebar")})`);
+      expect(screen.getByRole("button", { name: "Hide panel" }).title).toBe(`Hide panel (${hint("toggle-panel")})`);
+      fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+      fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+      expect(screen.getByRole("button", { name: "Show sidebar" }).title).toBe(`Show sidebar (${hint("toggle-sidebar")})`);
+      expect(screen.getByRole("button", { name: "Show panel" }).title).toBe(`Show panel (${hint("toggle-panel")})`);
+      c.dispose();
+    });
   });
 });
 
@@ -930,7 +1218,7 @@ describe("start on a current Host", () => {
       const t = continueHost("origin");
       const c = await mount(t, <Workbench bridge={bridge()} />);
       await openEarlier();
-      fireEvent.click(screen.getByTitle("Hide sidebar"));
+      fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
       fireEvent.click(continueButton());
       await tick();
       expect(screen.getByTestId("sidebar").getAttribute("aria-hidden")).toBeNull();
@@ -951,7 +1239,7 @@ describe("start on a current Host", () => {
       expect(shown()).toEqual({ workspaceId: "t3", sessionId: null });
       // From a hidden sidebar, which mounts holding the request.
       await openEarlier();
-      fireEvent.click(screen.getByTitle("Hide sidebar"));
+      fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
       fireEvent.click(continueButton());
       await tick();
       expect(continued()).toEqual([

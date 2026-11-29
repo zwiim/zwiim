@@ -63,6 +63,7 @@ import {
 } from "@/lib/layout-moves";
 import { rememberSidebarFolds, sidebarFolds, type SidebarFolds } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
+import { useShortcut } from "@/lib/shortcuts";
 import { WorkingMark } from "@/components/WorkingMark";
 import { cn } from "@/lib/utils";
 import { useOpenSettings } from "@/settings/open";
@@ -120,6 +121,32 @@ export function busyMessage(d: WorkspaceBusyDetails, verb = "archive"): string {
   ].filter(Boolean);
   const one = d.live_sessions + d.terminals === 1;
   return `${parts.join(", ") || "Work is still running"} — stop ${one ? "it" : "them"} to ${verb}.`;
+}
+
+/**
+ * The workspaces a click on their row selects, top to bottom as the sidebar
+ * shows them: folded groups and repositories hide theirs, archived worktrees
+ * are history. On a current Host a root's click opens a worktree instead, so
+ * it is not one of them.
+ */
+export function visibleWorkspaceOrder(
+  entries: readonly SidebarEntry[],
+  folds: SidebarFolds,
+  publishable: boolean,
+): string[] {
+  if (folds.workspaces) return [];
+  const order: string[] = [];
+  const add = (node: WorkspaceNode) => {
+    const w = node.workspace;
+    if (w.removed) return;
+    if (w.parent_workspace_id !== null || !publishable) order.push(w.workspace_id);
+    if (!folds.repositories.includes(w.workspace_id)) node.worktrees.forEach(add);
+  };
+  for (const entry of entries) {
+    if (entry.kind === "repo") add(entry.node);
+    else if (!folds.groups.includes(entry.group.group_id)) entry.repos.forEach(add);
+  }
+  return order;
 }
 
 export function Sidebar(props: SidebarProps) {
@@ -218,6 +245,17 @@ export function Sidebar(props: SidebarProps) {
     props.onSelectWorkspace((last.worktree_id ?? last.workspace_id)!);
     setGithub(false);
   }, [clones, started]);
+
+  /** ⌘⌥↓ / ⌘⌥↑: the next or previous workspace in the list as shown, wrapping. */
+  function step(by: 1 | -1) {
+    const order = visibleWorkspaceOrder(moves.entries, folds, publishable);
+    if (order.length === 0) return;
+    const at = props.workspaceId === null ? -1 : order.indexOf(props.workspaceId);
+    const next = at === -1 ? (by === 1 ? 0 : order.length - 1) : (at + by + order.length) % order.length;
+    if (order[next] !== props.workspaceId) props.onSelectWorkspace(order[next]!);
+  }
+  useShortcut("next-worktree", () => step(1));
+  useShortcut("prev-worktree", () => step(-1));
 
   function fold(next: SidebarFolds) {
     setFolds(next);

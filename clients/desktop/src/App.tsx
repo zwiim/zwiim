@@ -61,7 +61,7 @@ import {
 } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
-import { useShortcut } from "@/lib/shortcuts";
+import { hint, useShortcut, type ShortcutId } from "@/lib/shortcuts";
 import { Welcome } from "@/panels/Account";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
@@ -311,6 +311,8 @@ export function Workbench({
   }, []);
   /** Slash commands running in an agent's CLI, over each workspace's composer. */
   const agentTerminals = useAgentTerminalsState();
+  /** Each workspace's file tabs closed here, newest last (at most 10), for ⌘⇧T. */
+  const closedDocs = useRef<Record<string, OpenDoc[]>>({});
   /** Each workspace's session last shown here (null: a new one), to return to it. */
   const lastSession = useRef<Record<string, string | null>>({});
   const restored = useRef(false);
@@ -387,6 +389,11 @@ export function Workbench({
 
   function dropDoc(key: string) {
     markUnsaved(key, false);
+    const doc = docs.find((d) => docKey(d) === key);
+    if (doc) {
+      const stack = (closedDocs.current[doc.workspaceId] ?? []).filter((d) => docKey(d) !== key);
+      closedDocs.current[doc.workspaceId] = [...stack, doc].slice(-10);
+    }
     const at = shownDocs.findIndex((d) => docKey(d) === key);
     setDocs((all) => all.filter((d) => docKey(d) !== key));
     if (activeDoc === key) {
@@ -394,6 +401,17 @@ export function Workbench({
       setActiveDoc(next ? docKey(next) : null);
     }
   }
+
+  /** ⌘⇧T: the file tab last closed in this workspace opens again, if files open here. */
+  useShortcut(
+    "reopen-tab",
+    () => {
+      const stack = closedDocs.current[workspaceId!] ?? [];
+      const doc = stack.pop();
+      if (doc) openDoc(doc);
+    },
+    !!workspace && !readOnly,
+  );
 
   useEffect(() => {
     if (!workspaces || !hostId) return;
@@ -721,6 +739,9 @@ export function Workbench({
 
 const NO_SESSIONS: SessionSummary[] = [];
 
+/** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
+const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
+
 const tabClass = (selected: boolean) =>
   cn(
     "group -mb-px flex max-w-56 shrink-0 items-center gap-1.5 border-b-2 px-3 text-ui transition-colors",
@@ -765,6 +786,31 @@ function CenterTabs({
   if (deleting) lastDeleting.current = deleting;
   const confirming = deleting ?? lastDeleting.current;
 
+  // The tabs left to right, as the shortcuts count them: sessions, the new one, then files.
+  const order: { show(): void; active: boolean }[] = [
+    ...sessions.map((s) => ({
+      show: () => onSelectSession(s.session_id),
+      active: active === null && sessionId === s.session_id,
+    })),
+    ...(drafting ? [{ show: () => onSelectSession(null), active: active === null }] : []),
+    ...docs.map((d) => ({ show: () => onSelectDoc(docKey(d)), active: active === docKey(d) })),
+  ];
+  const at = order.findIndex((t) => t.active);
+  const cycle = (by: 1 | -1) => {
+    if (order.length === 0) return;
+    order[at === -1 ? (by === 1 ? 0 : order.length - 1) : (at + by + order.length) % order.length]!.show();
+  };
+  // A fixed list, so the hooks run in the same order every render.
+  for (const [i, id] of TAB_SHORTCUTS.entries()) {
+    useShortcut(id, () => order[i === 8 ? order.length - 1 : i]?.show());
+  }
+  useShortcut("next-tab", () => cycle(1));
+  useShortcut("prev-tab", () => cycle(-1));
+  useShortcut("new-session", () => onSelectSession(null), !removed);
+  useShortcut("new-chat", () => onSelectSession(null), !removed);
+  // A session's × deletes it, so ⌘W closes only a file.
+  useShortcut("close-tab", () => active && onCloseDoc(active));
+
   /** After a delete, the tab beside the deleted one shows (or a new session). */
   function deleted(id: string) {
     setDeleting(null);
@@ -800,7 +846,7 @@ function CenterTabs({
             className="text-muted-foreground my-auto shrink-0"
             size="icon-sm"
             variant="ghost"
-            title="New session"
+            title={`New session (${hint("new-session")})`}
             aria-label="New session"
             onClick={() => onSelectSession(null)}
           >
@@ -1044,6 +1090,26 @@ function WorkspacePanel({
     if (wide && !expanded) onWide(false);
   }, [wide, expanded, onWide]);
   const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : layout.width;
+
+  useShortcut("toggle-panel", () => setLayout((l) => ({ ...l, collapsed: !l.collapsed })));
+  /** A view's shortcut opens it; pressed again while it shows, the panel collapses. */
+  const showView = (t: Tab) => {
+    if (!collapsed && tab === t) return setLayout((l) => ({ ...l, collapsed: true }));
+    setTab(t);
+    setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
+  };
+  useShortcut("show-files", () => showView("files"));
+  useShortcut("show-review", () => showView("diff"));
+  useShortcut("show-git", () => showView("git"));
+  useShortcut("show-browser", () => showView("browser"));
+  // A hidden panel opens with its terminal showing; an open one folds or unfolds it.
+  useShortcut("toggle-terminal", () =>
+    setLayout((l) =>
+      l.collapsed
+        ? { ...l, collapsed: false, terminalCollapsed: false }
+        : { ...l, terminalCollapsed: !l.terminalCollapsed },
+    ),
+  );
   return (
     <aside
       className={cn(
@@ -1089,7 +1155,8 @@ function WorkspacePanel({
               className="ml-auto"
               size="icon-sm"
               variant="ghost"
-              title="Hide panel"
+              title={`Hide panel (${hint("toggle-panel")})`}
+              aria-label="Hide panel"
               onClick={() => setLayout((l) => ({ ...l, collapsed: true }))}
             >
               <PanelRightClose />
@@ -1215,7 +1282,8 @@ function WorkspacePanel({
           className="animate-fade-in absolute top-1.5 left-1.5"
           size="icon-sm"
           variant="ghost"
-          title="Show panel"
+          title={`Show panel (${hint("toggle-panel")})`}
+          aria-label="Show panel"
           onClick={() => setLayout((l) => ({ ...l, collapsed: false }))}
         >
           <PanelRightOpen />
@@ -1339,6 +1407,11 @@ function SidebarFrame({
   }, [reveal]);
 
   const collapsed = layout.collapsed || folded;
+  function show() {
+    if (folded) onUnfold?.();
+    setLayout((l) => ({ ...l, collapsed: false }));
+  }
+  useShortcut("toggle-sidebar", () => (collapsed ? show() : setLayout((l) => ({ ...l, collapsed: true }))));
   // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives.
   return (
     <aside
@@ -1363,7 +1436,8 @@ function SidebarFrame({
             className="absolute top-2.5 right-2"
             size="icon-sm"
             variant="ghost"
-            title="Hide sidebar"
+            title={`Hide sidebar (${hint("toggle-sidebar")})`}
+            aria-label="Hide sidebar"
             onClick={() => setLayout((l) => ({ ...l, collapsed: true }))}
           >
             <PanelLeftClose />
@@ -1378,11 +1452,9 @@ function SidebarFrame({
             className="animate-fade-in absolute top-1.5 left-1.5"
             size="icon-sm"
             variant="ghost"
-            title="Show sidebar"
-            onClick={() => {
-              if (folded) onUnfold?.();
-              setLayout((l) => ({ ...l, collapsed: false }));
-            }}
+            title={`Show sidebar (${hint("toggle-sidebar")})`}
+            aria-label="Show sidebar"
+            onClick={show}
           >
             <PanelLeftOpen />
           </Button>

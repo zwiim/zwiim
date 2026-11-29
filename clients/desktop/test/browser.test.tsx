@@ -12,6 +12,7 @@ import {
 import { HostProvider } from "@/lib/host-context";
 import { addressUrl, browserShortcut, fitFrame, fromPage, keyInput, modifiersOf, searchEngineOf, toPage } from "@/lib/browser-input";
 import { fileDragProps } from "@/lib/file-drag";
+import { useShortcut } from "@/lib/shortcuts";
 import { BrowserPanel, GhostCursor } from "@/panels/BrowserPanel";
 import { RecordingProvider } from "@/panels/automations/recording";
 import { DatePicker, FindBar, PageMenu, SelectPicker } from "@/panels/BrowserPageUi";
@@ -375,6 +376,33 @@ describe("browser panel", () => {
     await tick();
     expect(screen.queryByLabelText("Find in page")).toBeNull();
     expect(t.calls.filter((c) => c.op === "browser.tab.find").at(-1)!.params).toEqual({ tab_id: "a", query: "", backwards: false });
+  });
+
+  it("keeps ⌘T, ⌘W and ⌘B from the app's shortcuts while the page has focus", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.tab.close"] = () => ({});
+    await mount(t, [tab("a")]);
+    const app = vi.fn();
+    function Shell() {
+      useShortcut("close-tab", app);
+      useShortcut("new-chat", app);
+      useShortcut("toggle-sidebar", app);
+      return null;
+    }
+    render(<Shell />);
+    const mod = navigator.userAgent.includes("Mac") ? { metaKey: true } : { ctrlKey: true };
+    const page = screen.getByLabelText("Page: Example");
+    fireEvent.keyDown(page, { key: "w", code: "KeyW", ...mod });
+    fireEvent.keyDown(page, { key: "t", code: "KeyT", ...mod });
+    fireEvent.keyDown(page, { key: "b", code: "KeyB", ...mod });
+    await tick();
+    expect(app).not.toHaveBeenCalled();
+    expect(t.calls.filter((c) => c.op === "browser.tab.close").map((c) => c.params)).toEqual([{ tab_id: "a" }]);
+    // Away from the page the app has them again.
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", ...mod });
+    expect(app).toHaveBeenCalledTimes(1);
   });
 
   it("saves the page as a PDF from the button or the shortcut", async () => {
