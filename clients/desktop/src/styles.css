@@ -21,6 +21,7 @@
   --card: #eff1f4;
   --card-foreground: #101214;
   --popover: #ffffff;
+  --popover-foreground: #101214;
   --primary: #101214;
   --primary-foreground: #ffffff;
   --secondary: #eceef1;
@@ -31,6 +32,11 @@
   --accent: rgba(0, 0, 0, 0.07);
   --accent-foreground: #101214;
   --destructive: #c8343a;
+  /* Amber is risk and warnings only: `warn` for fills and marks, `warn-text` for readable text. */
+  --warn: #b7791f;
+  --warn-text: #8a5a12;
+  /* An off switch or unchecked box: a graphic that stays 3:1 on page and card. */
+  --control-off: #868a8e;
   --border: rgba(0, 0, 0, 0.08);
   --input: rgba(0, 0, 0, 0.12);
   --ring: color-mix(in srgb, #1a68b3 55%, transparent);
@@ -84,6 +90,7 @@
   --card: #1e2123;
   --card-foreground: #dfe1e3;
   --popover: #232629;
+  --popover-foreground: #dfe1e3;
   --primary: #edeff0;
   --primary-foreground: #121416;
   --secondary: #282a2d;
@@ -94,6 +101,9 @@
   --accent: rgba(255, 255, 255, 0.08);
   --accent-foreground: #dfe1e3;
   --destructive: #ff6467;
+  --warn: #e0b062;
+  --warn-text: #e0b062;
+  --control-off: #8a8d91;
   --border: rgba(255, 255, 255, 0.07);
   --input: rgba(255, 255, 255, 0.1);
   --ring: color-mix(in srgb, #6cb4f0 55%, transparent);
@@ -140,6 +150,7 @@
   --card: #25282b;
   --card-foreground: #c3c7ca;
   --popover: #2a2d30;
+  --popover-foreground: #c3c7ca;
   --primary: #d0d3d6;
   --primary-foreground: #1c1f22;
   --secondary: #2f3235;
@@ -150,6 +161,123 @@
   --sidebar: #212427;
   --sidebar-foreground: #c3c7ca;
   --code: #171a1c;
+}
+/*
+ * Warm palette (Settings → Appearance → Palette): paper-and-ink neutrals with the
+ * same blue accent. Applied with `data-palette="warm"` on <html>, beside `.dark`
+ * and `.soft-dark`; Cool is the unmarked default. The terminal stays dark in both.
+ */
+:root[data-palette="warm"] {
+  --background: #faf9f6;
+  --foreground: #1f1e1c;
+  --prose: #34322f;
+  --prose-strong: #121110;
+  /* A step lighter than the sidebar so `control-off` holds 3:1 on a card. */
+  --card: #f4f3ef;
+  --card-foreground: #1f1e1c;
+  --popover: #ffffff;
+  --popover-foreground: #1f1e1c;
+  --primary: #1f1e1c;
+  --primary-foreground: #ffffff;
+  --secondary: #f0eee9;
+  --secondary-foreground: #1f1e1c;
+  --muted: rgba(31, 30, 28, 0.05);
+  --muted-foreground: #6e6c66;
+  --faint: #a19e97;
+  --accent: rgba(31, 30, 28, 0.085);
+  --accent-foreground: #1f1e1c;
+  --destructive: #b42e34;
+  /* Spec `ok` #3F8F5A is 3.8:1 on this page; `done` is darkened to 5.4:1. */
+  --done: #2e7350;
+  --warn: #b7791f;
+  --warn-text: #925f17;
+  --control-off: #8f8c85;
+  --border: rgba(31, 30, 28, 0.09);
+  --input: rgba(31, 30, 28, 0.13);
+  --ring: color-mix(in srgb, #2b6cb0 55%, transparent);
+  --sidebar: #f2f1ec;
+  --sidebar-foreground: #1f1e1c;
+  --sidebar-accent: rgba(31, 30, 28, 0.06);
+  --sidebar-border: rgba(31, 30, 28, 0.08);
+  --code: #f1efea;
+  --brand: #2b6cb0;
+  --brand-foreground: #ffffff;
+  --brand-soft: rgba(43, 108, 176, 0.09);
+  --brand-halo: rgba(43, 108, 176, 0.18);
+  --add-bg: rgba(46, 115, 80, 0.1);
+  --del-bg: rgba(180, 46, 52, 0.09);
+  --selection: rgba(43, 108, 176, 0.2);
+  --syntax-foreground: #1f1e1c;
+  --syntax-token-comment: #77746d;
+  --syntax-token-keyword: #2b6cb0;
+  --syntax-token-function: #121110;
+  --syntax-token-parameter: #34322f;
+  --syntax-token-punctuation: #6e6c66;
+  --syntax-token-link: #2b6cb0;
+  --syntax-token-changed: #2b6cb0;
+}
+/* Warm dark: the same paper tones turned to charcoal, each layer a clear step apart. */
+:root.dark[data-palette="warm"] {
+  --background: #1c1b19;
+  --foreground: #e6e3dd;
+  --prose: #cfcbc4;
+  --prose-strong: #efede8;
+  --card: #252421;
+  --card-foreground: #e6e3dd;
+  --popover: #2a2926;
+  --popover-foreground: #e6e3dd;
+  --primary: #f0eee9;
+  --primary-foreground: #1c1b19;
+  --secondary: #2e2d2a;
+  --secondary-foreground: #e6e3dd;
+  --muted-foreground: #a8a49c;
+  --faint: #77746d;
+  --accent-foreground: #e6e3dd;
+  --destructive: #ff6b6b;
+  --done: #6cc59a;
+  --warn: #e0b062;
+  --warn-text: #e0b062;
+  --control-off: #8a867e;
+  --ring: color-mix(in srgb, #7db3e8 55%, transparent);
+  --sidebar: #171614;
+  --sidebar-foreground: #e6e3dd;
+  --code: #141311;
+  --brand: #7db3e8;
+  --brand-foreground: #071a2b;
+  --brand-soft: rgba(125, 179, 232, 0.12);
+  --brand-halo: rgba(125, 179, 232, 0.22);
+  --add-bg: rgba(108, 197, 154, 0.11);
+  --del-bg: rgba(255, 107, 107, 0.11);
+  --selection: rgba(125, 179, 232, 0.3);
+  --syntax-foreground: #dad7d0;
+  --syntax-token-comment: #77746d;
+  --syntax-token-keyword: #7db3e8;
+  --syntax-token-function: #efede8;
+  --syntax-token-parameter: #cfcbc4;
+  --syntax-token-punctuation: #a8a49c;
+  --syntax-token-link: #7db3e8;
+  --syntax-token-changed: #7db3e8;
+}
+/* Warm softer dark: surfaces lifted a step and the text dimmed, as in Cool. */
+:root.dark.soft-dark[data-palette="warm"] {
+  --background: #232220;
+  --foreground: #c9c6bf;
+  --prose: #b9b6af;
+  --prose-strong: #d6d3cc;
+  --card: #2c2b28;
+  --card-foreground: #c9c6bf;
+  --popover: #31302d;
+  --popover-foreground: #c9c6bf;
+  --primary: #d6d3cc;
+  --primary-foreground: #232220;
+  --secondary: #363532;
+  --secondary-foreground: #c9c6bf;
+  --muted-foreground: #9e9a93;
+  --faint: #726f68;
+  --accent-foreground: #c9c6bf;
+  --sidebar: #282724;
+  --sidebar-foreground: #c9c6bf;
+  --code: #1a1917;
 }
 /*
  * Colors for color vision differences (Settings → Appearance). Each pair was
@@ -332,6 +460,10 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-warn: var(--warn);
+  --color-warn-text: var(--warn-text);
+  --color-control-off: var(--control-off);
+  --color-popover-foreground: var(--popover-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
