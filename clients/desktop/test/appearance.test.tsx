@@ -220,21 +220,24 @@ describe("appearance preferences", () => {
     });
   });
 
-  it("paints the saved palette and Reduce motion before the app loads", () => {
+  it("paints the saved palette, softer dark and Reduce motion before the app loads", () => {
     const root = document.documentElement;
     const run = () => {
       root.removeAttribute("data-palette");
-      root.classList.remove("reduce-motion");
+      root.classList.remove("reduce-motion", "soft-dark");
       new Function(boot)();
     };
     run();
     expect(root.getAttribute("data-palette")).toBe("warm");
     expect(root.classList.contains("reduce-motion")).toBe(false);
+    expect(root.classList.contains("soft-dark")).toBe(false);
     rememberPalette("cool");
     rememberReduceMotion(true);
+    rememberSoftDark(true);
     run();
     expect(root.getAttribute("data-palette")).toBe("cool");
     expect(root.classList.contains("reduce-motion")).toBe(true);
+    expect(root.classList.contains("soft-dark")).toBe(true);
     window.localStorage.setItem("zwiim.desktop.palette", "{not json");
     run();
     expect(root.getAttribute("data-palette")).toBe("warm");
