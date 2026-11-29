@@ -559,6 +559,42 @@ describe("Esc stops the agent", () => {
     controller.dispose();
   });
 
+  it("puts focus on Stop when Esc asks, so Enter confirms", async () => {
+    const { t, controller } = await running();
+    const box = composerBox();
+    box.focus();
+    fireEvent.keyDown(box, { key: "Escape" });
+    const stop = screen.getByRole("button", { name: "Stop" });
+    expect(document.activeElement).toBe(stop);
+    // Enter on a focused button clicks it.
+    fireEvent.click(stop);
+    await tick();
+    expect(cancels(t)).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("gives focus back to the box when Esc on the confirm takes it back", async () => {
+    const { controller } = await running();
+    const box = composerBox();
+    box.focus();
+    fireEvent.keyDown(box, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(document.activeElement).toBe(box);
+    controller.dispose();
+  });
+
+  it("keeps the confirm while the stop is under way, Esc from the box included", async () => {
+    const { t, controller } = await running();
+    t.handlers["session.cancel"] = () => new Promise(() => {});
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await tick();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    controller.dispose();
+  });
+
   it("leaves Esc alone while an approval card is open", async () => {
     const { t, controller } = await running(true);
     expect(screen.getByText(/do it/)).toBeTruthy();

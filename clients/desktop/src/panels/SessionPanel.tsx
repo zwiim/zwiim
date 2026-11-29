@@ -274,7 +274,7 @@ function useOptionKeys(
   agent: string | null,
   change: (request: OptionsRequest) => void,
   refuse: (reason: string) => void,
-  stop: (() => void) | null = null,
+  stop: ((from: HTMLTextAreaElement) => void) | null = null,
 ) {
   const handle = useRef<{ toggle(): void } | null>(null);
   function onKey(e: React.KeyboardEvent) {
@@ -287,7 +287,7 @@ function useOptionKeys(
     if (!(e.target instanceof HTMLTextAreaElement)) return;
     if (stop && matches(e, shortcut("stop-agent").combo)) {
       e.preventDefault();
-      stop();
+      stop(e.target);
       return;
     }
     if (!options) return;
@@ -561,6 +561,9 @@ function OpenSession({
   const terminal = useAgentTerminal(workspaceId, removed ? null : summary?.agent);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  /** The composer box whose Esc asked to stop (null: the Stop button did), where focus returns. */
+  const stopFrom = useRef<HTMLTextAreaElement | null>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const [cancelling, setCancelling] = useState(false);
   // The message a reset is being asked about, and what the last one left to say.
   const [resetting, setResetting] = useState<{ turnId: string; chat: boolean } | null>(null);
@@ -818,12 +821,22 @@ function OpenSession({
     summary?.agent ?? null,
     (req) => void changeOptions(req),
     (reason) => reason && setOptionsError(reason),
-    // Esc asks to stop a running turn (as the Stop button does) and, with the
-    // question open, takes it back. An approval card has the turn's attention.
+    // Esc asks to stop a running turn (as the Stop button does), with focus on
+    // Stop so Enter confirms; with the question open, it takes it back unless
+    // the stop is under way. An approval card has the turn's attention.
     running && !removed && !view?.pendingRequest
-      ? () => (confirmCancel ? setConfirmCancel(false) : online && setConfirmCancel(true))
+      ? (from) => {
+          if (confirmCancel) return void (!cancelling && setConfirmCancel(false));
+          if (!online) return;
+          stopFrom.current = from;
+          setConfirmCancel(true);
+        }
       : null,
   );
+  // The confirm Esc opened takes focus on its Stop button.
+  useEffect(() => {
+    if (confirmCancel && stopFrom.current) stopButton.current?.focus();
+  }, [confirmCancel]);
   const offered = useHost((s) => s.agents);
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -1047,13 +1060,23 @@ function OpenSession({
                     if (e.key !== "Escape" || cancelling) return;
                     e.preventDefault();
                     setConfirmCancel(false);
+                    // Back to the box Esc came from, or the composer's own.
+                    const box =
+                      stopFrom.current ?? e.currentTarget.closest('[data-testid="composer"]')?.querySelector("textarea");
+                    box?.focus();
                   }}
                 >
                   <span className="flex-1">Stop the agent's current turn?</span>
                   <Button size="xs" variant="ghost" disabled={cancelling} onClick={() => setConfirmCancel(false)}>
                     Keep going
                   </Button>
-                  <Button size="xs" variant="destructive" disabled={!online || cancelling} onClick={cancel}>
+                  <Button
+                    ref={stopButton}
+                    size="xs"
+                    variant="destructive"
+                    disabled={!online || cancelling}
+                    onClick={cancel}
+                  >
                     {cancelling && <Loader2 className="animate-spin" />}
                     Stop
                   </Button>
@@ -1114,7 +1137,10 @@ function OpenSession({
                 title="Stop the agent's current turn"
                 data-testid="stop-agent"
                 disabled={!online || confirmCancel}
-                onClick={() => setConfirmCancel(true)}
+                onClick={() => {
+                  stopFrom.current = null;
+                  setConfirmCancel(true);
+                }}
               >
                 <Square className="size-3 fill-current" />
               </button>
