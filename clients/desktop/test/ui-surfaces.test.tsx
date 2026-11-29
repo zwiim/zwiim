@@ -122,6 +122,7 @@ describe("DialogHeader", () => {
   it("uses the dialog enter animation on the panel and fades the scrim", () => {
     render(<Dialog onClose={() => {}}>x</Dialog>);
     const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("rounded-dialog");
     expect(dialog.className).toContain("animate-dialog-in");
     expect(dialog.className).toContain("data-[state=closed]:animate-dialog-out");
     expect(dialog.parentElement?.className).toContain("presence-fade");

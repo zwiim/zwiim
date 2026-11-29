@@ -71,7 +71,7 @@ export function FocusPanel({ playbookName, item }: { playbookName: string; item:
                   <dt className="text-muted-foreground flex items-center gap-1.5 text-xs">
                     {field.target.name || field.target.role}
                     {field.prefilled && (
-                      <span className="bg-secondary text-secondary-foreground rounded-md px-1.5 text-2xs">
+                      <span className="bg-secondary text-secondary-foreground rounded-chip px-1.5 text-2xs">
                         Pre-filled
                       </span>
                     )}

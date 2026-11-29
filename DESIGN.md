@@ -902,8 +902,14 @@ carried over" below. Text size is the existing Zoom setting.
 
 ### Radius
 
-Chip 4. Control and row 6 to 8. Popover and card 10 to 12. Dialog and composer
-14 to 18. User bubble 16. Siblings share a radius.
+Use the role tokens (`styles.css`): `rounded-chip` 4, `rounded-control` 8 (also
+rows), `rounded-popover` 10, `rounded-card` 12, `rounded-dialog` 16,
+`rounded-composer` 18 and `rounded-bubble` 16 (the user bubble). Siblings share a
+radius. No `rounded-[Npx]`.
+
+`rounded-sm` (6px), `rounded-md` (8px), `rounded-lg` (10px) and `rounded-xl`
+(14px) are legacy aliases, as are `rounded-xs` (4px) and `rounded-2xl` (16px).
+They are not Tailwind's sizes. New code uses the role tokens.
 
 ### Depth
 
@@ -1244,8 +1250,9 @@ where one disagrees with the sections above, the sections above win.
   1. **Palette** (Warm / Cool, Warm by default): two preview cards. See
      "Palettes and tokens".
   2. **Reduce motion** (off): stops animation even when the system allows
-     motion (opacity-only is the planned target; today everything is instant).
-     See "Motion".
+     motion. Every duration becomes instant, and the surface animations
+     (tooltip, menu, popover, dialog, drawer) change opacity only, with no
+     scale or slide. See "Motion".
   3. **Softer dark theme** (off): with dark on, Cool surfaces lift (`background`
      #1c1f22, `card` #25282b, `sidebar` #212427) and text dims (`foreground`
      #c3c7ca, `muted-foreground` #979b9f), about 9.7:1 instead of 12.6:1. Warm

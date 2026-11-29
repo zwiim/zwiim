@@ -92,7 +92,7 @@ export function Dialog({
       <div
         ref={box}
         className={cn(
-          "bg-popover text-foreground ring-border shadow-pop animate-dialog-in data-[state=closed]:animate-dialog-out flex w-full flex-col rounded-xl ring-1 focus:outline-none",
+          "bg-popover text-foreground ring-border shadow-pop animate-dialog-in data-[state=closed]:animate-dialog-out flex w-full flex-col rounded-dialog ring-1 focus:outline-none",
           className,
         )}
         role="dialog"
