@@ -1,7 +1,9 @@
 import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Drawer } from "@/components/ui/drawer";
 import { VoiceContext, type VoiceBridge, type VoiceEvents } from "@/lib/bridge";
+import { platform } from "@/lib/platform";
 import { rememberVoice } from "@/lib/prefs";
 import { Dictation } from "@/panels/Dictation";
 import { type OpenSettings, OpenSettingsContext } from "@/settings/open";
@@ -55,7 +57,9 @@ async function ready(b: VoiceBridge, open = vi.fn()) {
   area.setSelectionRange(5, 5);
   return { ...view, area };
 }
-const down = () => fireEvent.keyDown(window, { key: "e", metaKey: true, ctrlKey: true });
+// ⌘E on a Mac, Ctrl+E elsewhere: the registry's combo holds exactly that modifier.
+const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+const down = () => fireEvent.keyDown(window, { key: "e", ...MOD });
 const up = () => fireEvent.keyUp(window, { key: "e" });
 afterEach(() => {
   cleanup();
@@ -232,6 +236,19 @@ describe("composer dictation", () => {
       resolveStop("discard these words");
     });
     expect(area.value).toBe("hello world");
+  });
+  it("dictates under 1100px, where the shell's columns are closed drawers", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1000 });
+    const { b } = mockVoice();
+    await ready(b);
+    render(
+      <Drawer open={false} side="right" width={360} aria-label="Workspace panel" onClose={() => {}}>
+        <button>Inside</button>
+      </Drawer>,
+    );
+    down();
+    up();
+    await waitFor(() => expect(b.start).toHaveBeenCalledTimes(1));
   });
   it("leaves shortcuts in other text fields alone", async () => {
     const { b } = mockVoice();

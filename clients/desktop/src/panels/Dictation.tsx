@@ -4,8 +4,7 @@ import { Button } from "@/components/ui/button";
 import { VoiceContext, type VoiceBridge } from "@/lib/bridge";
 import { cleanDictation, insertAtCaret } from "@/lib/dictation";
 import { errorMessage } from "@/lib/host-context";
-import { isModKey } from "@/lib/platform";
-import { hint } from "@/lib/shortcuts";
+import { hint, matches, modalOpen, shortcut } from "@/lib/shortcuts";
 import { usePresence } from "@/lib/presence";
 import { voice, type VoicePrefs } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
@@ -205,7 +204,8 @@ function DictationControl({
   handlers.current = { press, release };
   useEffect(() => {
     const eligible = (target: EventTarget | null) => {
-      if (document.querySelector('[role="dialog"]')) return false;
+      // A modal holds the keys; so does an open popover (a non-modal dialog, the model picker).
+      if (modalOpen() || document.querySelector('[role="dialog"]:not([aria-modal])')) return false;
       const focused = target instanceof Node ? target : document.activeElement;
       return (
         focused === document ||
@@ -221,7 +221,7 @@ function DictationControl({
         void finishRef.current(true);
         return;
       }
-      if (e.key.toLowerCase() !== "e" || !isModKey(e) || e.altKey || e.shiftKey || !eligible(e.target)) return;
+      if (!matches(e, shortcut("dictate").combo) || !eligible(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) handlers.current.press("key");

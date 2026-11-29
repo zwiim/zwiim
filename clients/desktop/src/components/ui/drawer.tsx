@@ -76,8 +76,9 @@ export function Drawer({
       />
       <div
         ref={ref}
-        role="dialog"
-        aria-modal="true"
+        // Only an open drawer is a dialog: closed, it is out of view and must not count as one.
+        role={open ? "dialog" : undefined}
+        aria-modal={open || undefined}
         data-app-shortcuts=""
         tabIndex={-1}
         data-state={state}

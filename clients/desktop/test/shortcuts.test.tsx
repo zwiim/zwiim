@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
+import { Drawer } from "@/components/ui/drawer";
 import {
   hint,
   matches,
+  modalOpen,
   SHORTCUTS,
   shortcut,
   useShortcut,
@@ -255,6 +257,40 @@ describe("the dispatcher", () => {
     expect(ghost?.closest('[aria-hidden="true"]')).toBeTruthy();
     fireEvent(document.body, key({ key: "b", metaKey: true }));
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells others whether a modal is open, by the dispatcher's own rule", () => {
+    expect(modalOpen()).toBe(false);
+    // A closed drawer is no dialog at all, and an open one lets the shell's keys through.
+    const view = render(
+      <Drawer open={false} side="left" width={240} aria-label="Sidebar" onClose={() => {}}>
+        <button>Inside</button>
+      </Drawer>,
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(modalOpen()).toBe(false);
+    view.rerender(
+      <Drawer open side="left" width={240} aria-label="Sidebar" onClose={() => {}}>
+        <button>Inside</button>
+      </Drawer>,
+    );
+    expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-modal")).toBe("true");
+    expect(modalOpen()).toBe(false);
+    // An exit copy does not count; a real modal does, unless the key comes from inside it.
+    const ghost = document.createElement("div");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.innerHTML = '<div role="dialog" aria-modal="true"></div>';
+    document.body.append(ghost);
+    expect(modalOpen()).toBe(false);
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    const inner = document.createElement("button");
+    modal.append(inner);
+    document.body.append(modal);
+    expect(modalOpen()).toBe(true);
+    expect(modalOpen(inner)).toBe(false);
+    expect(modalOpen(document.body)).toBe(true);
   });
 
   it("still opens settings and zooms with a dialog open", () => {

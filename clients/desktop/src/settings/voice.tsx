@@ -3,7 +3,7 @@ import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VoiceBridge, VoiceEvents, VoiceModel } from "@/lib/bridge";
 import { errorMessage } from "@/lib/host-context";
-import { formatShortcut } from "@/lib/platform";
+import { hint } from "@/lib/shortcuts";
 import { rememberVoice, voice, type VoicePrefs } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
@@ -35,7 +35,7 @@ export const VOICE_SETTINGS: SettingDef[] = [
   {
     id: "voice-enabled",
     title: "Dictation",
-    description: `Talk into the composer with ${formatShortcut("Mod+E")}. Speech is recognized on this computer.`,
+    description: `Talk into the composer with ${hint("dictate")}. Speech is recognized on this computer.`,
   },
   { id: "voice-mode", title: "Mode" },
   {

@@ -351,6 +351,20 @@ function handlerFor(id: ShortcutId): Subscription | null {
   return found;
 }
 
+/**
+ * A modal dialog is open (that `target`, if given, is not inside): what holds
+ * the shell's keys. A closing dialog's exit copy is hidden (and inert) on its
+ * outer wrapper, not on the box itself, so it does not count. A shell drawer is
+ * modal too, but marks itself `data-app-shortcuts`: the shell's keys still work
+ * over it.
+ */
+export function modalOpen(target?: EventTarget | null): boolean {
+  const inside = target instanceof Node ? target : null;
+  return [...document.querySelectorAll('[role="dialog"][aria-modal="true"]:not([data-app-shortcuts])')].some(
+    (m) => !m.closest('[aria-hidden="true"], [inert]') && !(inside && m.contains(inside)),
+  );
+}
+
 function dispatch(e: KeyboardEvent): void {
   if (e.defaultPrevented) return;
   for (const s of SHORTCUTS) {
@@ -359,15 +373,7 @@ function dispatch(e: KeyboardEvent): void {
     if (!handler) return;
     const target = e.target instanceof Element ? e.target : null;
     // An open dialog holds focus, so the key comes from inside it: the shell behind waits either way.
-    // A closing dialog's exit copy is hidden (and inert) on its outer wrapper, not on the box itself.
-    // A shell drawer is modal too, but marks itself `data-app-shortcuts`: the shell's keys still work over it.
-    if (
-      !BEHIND_MODALS.has(s.id) &&
-      [...document.querySelectorAll('[role="dialog"][aria-modal="true"]:not([data-app-shortcuts])')].some(
-        (m) => !m.closest('[aria-hidden="true"], [inert]'),
-      )
-    )
-      return;
+    if (!BEHIND_MODALS.has(s.id) && modalOpen()) return;
     if (target?.closest(".xterm") && terminalKeeps(s)) return;
     e.preventDefault();
     handler.run(e);
