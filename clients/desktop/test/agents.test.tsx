@@ -294,6 +294,63 @@ describe("agent setup", () => {
     c.dispose();
   });
 
+  it("stays Setting up… from the click until the list moves, and asks once", async () => {
+    const { t } = hostWithAgents();
+    let codex = row("codex", "Codex CLI", { state: "idle" });
+    t.handlers["agent.list"] = () => [codex];
+    let answer!: () => void;
+    t.handlers["agent.setup"] = () => new Promise((resolve) => (answer = () => resolve(codex.adapter)));
+    const c = await mountWorkbench(t);
+    const dialog = openSettings("Agents");
+    await tick();
+    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
+    const button = within(dialog.getByTestId("agent-setup")).getByRole("button", { name: "Set up" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await tick();
+    const state = () => within(dialog.getByTestId("agent-setup")).getByRole("status").textContent;
+    expect(state()).toBe("Setting up…");
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(setups(t)).toHaveLength(1);
+
+    // The Host answered, but the list has not moved yet.
+    answer();
+    await tick();
+    expect(state()).toBe("Setting up…");
+
+    codex = row("codex", "Codex CLI", { state: "installing" });
+    await t.feedEvent("download.changed", {
+      download: { download_id: "d1", label: "Codex", received: 150, total: 100 },
+    });
+    await t.feedEvent("agent.list_changed", {});
+    await tick();
+    expect(state()).toBe("Setting up…");
+    expect(dialog.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
+    c.dispose();
+  });
+
+  it("shows a failure the list reports after Set up", async () => {
+    const { t } = hostWithAgents();
+    let codex = row("codex", "Codex CLI", { state: "idle" });
+    t.handlers["agent.list"] = () => [codex];
+    t.handlers["agent.setup"] = () => codex.adapter;
+    const c = await mountWorkbench(t);
+    const dialog = openSettings("Agents");
+    await tick();
+    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Set up" }));
+    await tick();
+    expect(within(dialog.getByTestId("agent-setup")).getByRole("status").textContent).toBe("Setting up…");
+
+    codex = row("codex", "Codex CLI", { state: "failed", message: "no network" });
+    await t.feedEvent("agent.list_changed", {});
+    await tick();
+    const setup = dialog.getByTestId("agent-setup");
+    expect(within(setup).getByRole("status").textContent).toBe("Couldn't set up: no network");
+    expect((within(setup).getByRole("button", { name: "Try again" }) as HTMLButtonElement).disabled).toBe(false);
+    c.dispose();
+  });
+
   it("shows the state but no Set up button on a remote host", async () => {
     const { t } = hostWithAgents();
     t.handlers["agent.list"] = () => [row("codex", "Codex CLI", { state: "idle" })];

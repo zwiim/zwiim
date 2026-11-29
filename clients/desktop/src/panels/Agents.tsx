@@ -343,16 +343,29 @@ function SetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean 
   const controller = useController();
   const online = useOnline();
   const [error, setError] = useState<string | null>(null);
+  // Set up was pressed: the request is out, or answered while the list has not moved yet.
+  const [asked, setAsked] = useState<"requesting" | "answered" | null>(null);
   const download = useHost((s) => s.downloads.find((d) => d.label === DOWNLOAD_LABELS[summary.agent as Agent]) ?? null);
   const setup = summary.adapter!.setup;
   const percent =
-    download && !download.waiting && download.total ? Math.round((download.received / download.total) * 100) : null;
+    download && !download.waiting && download.total
+      ? Math.min(100, Math.round((download.received / download.total) * 100))
+      : null;
+
+  // Once answered, the list leads again as soon as it moves off "Not downloaded".
+  useEffect(() => {
+    if (asked === "answered" && setup.state !== "idle") setAsked(null);
+  }, [asked, setup.state]);
+  const settingUp = asked === "requesting" || (asked === "answered" && setup.state === "idle");
 
   async function start() {
     setError(null);
+    setAsked("requesting");
     try {
       await controller.setupAgent(summary.agent);
+      setAsked("answered");
     } catch (e) {
+      setAsked(null);
       setError(errorMessage(e));
     }
   }
@@ -360,15 +373,22 @@ function SetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean 
   return (
     <div className="flex flex-col gap-1.5 border-b pb-3" data-testid="agent-setup">
       <div className="flex items-center gap-2">
-        <span className="text-ui font-medium">
-          {setup.state === "idle"
-            ? "Not downloaded"
-            : setup.state === "installing"
-              ? "Setting up…"
+        <span className="text-ui font-medium" role="status">
+          {settingUp || setup.state === "installing"
+            ? "Setting up…"
+            : setup.state === "idle"
+              ? "Not downloaded"
               : `Couldn't set up: ${setup.message}`}
         </span>
         {!remote && setup.state !== "installing" && (
-          <Button className="ml-auto" size="xs" variant="outline" disabled={!online} onClick={() => void start()}>
+          <Button
+            className="ml-auto"
+            size="xs"
+            variant="outline"
+            disabled={!online || asked !== null}
+            onClick={() => void start()}
+          >
+            {asked !== null && <Loader2 className="animate-spin" />}
             {setup.state === "idle" ? "Set up" : "Try again"}
           </Button>
         )}
