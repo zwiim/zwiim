@@ -547,7 +547,11 @@ export function Sidebar(props: SidebarProps) {
           )}
         </div>
       </div>
-      {error && <p className="text-destructive px-2 text-xs">{error}</p>}
+      {error && (
+        <p className="text-destructive px-2 text-xs" role="alert">
+          {error}
+        </p>
+      )}
       {note && (
         <p
           className={cn("flex items-start gap-1 px-2 text-xs", note.alert ? "text-destructive" : "text-muted-foreground")}

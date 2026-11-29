@@ -200,7 +200,7 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
         <label className="bg-background ring-border text-faint mx-3 mb-2 flex h-8 items-center gap-2 rounded-lg px-2.5 ring-1 ring-inset">
           <Search className="size-3.5 shrink-0" />
           <input
-            className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent outline-none"
+            className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent"
             placeholder="Search"
             aria-label="Search connectors"
             value={query}
@@ -690,7 +690,7 @@ function ConnectorDetail({
                   type="password"
                   aria-label="New key"
                   placeholder="Paste a new key"
-                  className="bg-background ring-input text-ui h-7 w-48 rounded-md px-2 font-mono ring-1 outline-none ring-inset"
+                  className="bg-background ring-input text-ui h-7 w-48 rounded-md px-2 font-mono ring-1 ring-inset"
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
                   onKeyDown={(e) => {
@@ -807,7 +807,7 @@ function ConnectorDetail({
               <label className="bg-background ring-border text-faint flex h-7 flex-1 items-center gap-1.5 rounded-md px-2 ring-1 ring-inset">
                 <Search className="size-3.5 shrink-0" />
                 <input
-                  className="text-foreground placeholder:text-faint min-w-0 flex-1 bg-transparent text-xs outline-none"
+                  className="text-foreground placeholder:text-faint min-w-0 flex-1 bg-transparent text-xs"
                   placeholder={`Search ${connector.tool_count} tool${connector.tool_count === 1 ? "" : "s"}`}
                   aria-label="Search tools"
                   value={query}

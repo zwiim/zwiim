@@ -261,6 +261,19 @@ describe("folding", () => {
     ]);
   });
 
+  it("announces a failed add as an alert", async () => {
+    const { t } = treeHost();
+    beforePublishing(t);
+    t.handlers["workspace.add"] = () => {
+      throw new ZwiimClientError("add_failed", "Could not add the folder", 500);
+    };
+    const props = sidebarProps({ pickFolder: vi.fn(async () => "/tmp/nope") });
+    await mount(t, () => <Sidebar {...props} />);
+    openProject();
+    await tick();
+    expect(screen.getByRole("alert").textContent).toContain("Could not add the folder");
+  });
+
   it("keeps the large-folder card while Add anyway is under way", async () => {
     const { t } = treeHost();
     beforePublishing(t);

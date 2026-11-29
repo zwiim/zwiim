@@ -303,6 +303,12 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByTestId("connector-c1").textContent).toContain("400 / 1,000");
   });
 
+  it("lets the search box show the focus ring", async () => {
+    const { t } = connectorHost();
+    await mount(t, "dialog", "closed");
+    expect(screen.getByLabelText("Search connectors").className).not.toContain("outline-none");
+  });
+
   it("groups start closed, say what is on in each, and open on a click or a search", async () => {
     const { t } = connectorHost();
     await mount(t, "dialog", "closed");

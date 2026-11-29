@@ -294,7 +294,7 @@ export function FindBar({
         ref={input}
         aria-label="Find in page"
         placeholder="Find in page"
-        className="text-ui h-7 w-44 bg-transparent px-2 outline-none"
+        className="text-ui h-7 w-44 bg-transparent px-2"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {

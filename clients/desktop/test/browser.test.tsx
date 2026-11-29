@@ -218,6 +218,8 @@ describe("what the page does not paint", () => {
       const onClose = vi.fn();
       render(<FindBar find={find} onClose={onClose} />);
       const input = screen.getByLabelText("Find in page");
+      // The global focus ring shows: nothing hides the outline.
+      expect(input.className).not.toContain("outline-none");
       fireEvent.change(input, { target: { value: "apple" } });
       await act(async () => vi.advanceTimersByTimeAsync(200));
       expect(find).toHaveBeenCalledWith("apple", false);
