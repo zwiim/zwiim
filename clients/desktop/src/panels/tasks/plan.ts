@@ -67,7 +67,9 @@ export function shownPlan(view: SessionView | undefined): PlanList | null {
   if (!view || plan?.state !== "done") return plan;
   if (view.live.userMessage || view.settled?.userMessage) return null;
   const history = view.history ?? [];
-  const at = planTurn(view);
+  const { at, found } = planAnchor(view);
+  // Where the plan was made is only a guess: not knowing whether a message came since, it says nothing.
+  if (!found) return null;
   return history.some((t, i) => i > at && t.role === "user") ? null : plan;
 }
 
@@ -81,33 +83,39 @@ export function planCount(view: SessionView | undefined): PlanCount | null {
 }
 
 /** Each saved plan's turn in the history, once found: a later read does not move its row. */
-const anchors = new Map<string, string>();
+const anchors = new Map<string, { turn: string; found: boolean }>();
 
 /**
- * Where in the history the saved plan was made: the agent turn whose tool call carried its tasks (an
- * agent's to-do tool), else the latest agent turn when it was first seen. -1 with no saved plan or history.
+ * Where in the history the saved plan was made: the agent turn with a tool call carrying every one of
+ * its tasks (an agent's to-do tool; `found`), else, as a guess, the latest agent turn when it was first
+ * seen. -1 with no saved plan or history.
  */
-export function planTurn(view: SessionView): number {
+export function planAnchor(view: SessionView): { at: number; found: boolean } {
   const history = view.history;
   const plan = view.savedPlan;
-  if (!history?.length || !plan) return -1;
+  if (!history?.length || !plan) return { at: -1, found: false };
   const known = anchors.get(plan.plan_id);
-  const kept = known ? history.findIndex((t) => t.turn_id === known) : -1;
-  if (kept >= 0) return kept;
+  const kept = known ? history.findIndex((t) => t.turn_id === known.turn) : -1;
+  if (kept >= 0) return { at: kept, found: known!.found };
   const titles = plan.steps.map((s) => JSON.stringify(s.title).slice(1, -1)).filter(Boolean);
   let at = -1;
   for (let i = history.length - 1; i >= 0 && at < 0; i--) if (carriesTasks(history[i]!, titles)) at = i;
-  if (at < 0) for (let i = history.length - 1; i >= 0 && at < 0; i--) if (history[i]!.role !== "user") at = i;
+  const found = at >= 0;
+  if (!found) for (let i = history.length - 1; i >= 0 && at < 0; i--) if (history[i]!.role !== "user") at = i;
   // A plan still running may yet move to a later turn.
-  if (at >= 0 && plan.state !== "running") remember(anchors, plan.plan_id, history[at]!.turn_id);
-  return at;
+  if (at >= 0 && plan.state !== "running") remember(anchors, plan.plan_id, { turn: history[at]!.turn_id, found });
+  return { at, found };
 }
 
+/** The history turn the "Made a plan" row goes on; see `planAnchor`. */
+export function planTurn(view: SessionView): number {
+  return planAnchor(view).at;
+}
+
+/** One of the turn's tool calls carries every task title (as its input writes them). */
 function carriesTasks(turn: HistoryTurn, titles: string[]): boolean {
   if (turn.role === "user" || titles.length === 0) return false;
-  return turn.blocks.some(
-    (b) => b.type === "tool_call" && titles.some((t) => b.input_preview?.includes(t) || b.title.includes(t)),
-  );
+  return turn.blocks.some((b) => b.type === "tool_call" && titles.every((t) => b.input_preview?.includes(t)));
 }
 
 /** The titles each running turn's list first had: a task not among them was added during the turn. */

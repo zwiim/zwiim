@@ -109,8 +109,9 @@ describe("Tasks button", () => {
   it("turns green when all done", async () => {
     const t = new FakeTransport();
     const done = { ...stopped, steps: titles.map((title) => ({ title, status: "completed" as const })), completed: 5, state: "completed" as const, resumable: false };
+    const todo = { type: "tool_call" as const, tool_call_id: "t1", title: "TodoWrite", status: null, input_preview: JSON.stringify({ todos: titles.map((content) => ({ content })) }) };
     const { controller } = await mountPlan(t, {
-      history: { progress: done, turns: [turn("u1", "user", [{ type: "text", text: "go" }]), turn("a1", "assistant", [])] },
+      history: { progress: done, turns: [turn("u1", "user", [{ type: "text", text: "go" }]), turn("a1", "assistant", [todo])] },
     });
     const button = screen.getByRole("button", { name: "Tasks, all 5 done" });
     expect(button.textContent).toBe("All 5 done");

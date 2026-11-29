@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialSessionView, type HistoryTurn, type Progress, type SavedPlan, type SessionView } from "@zwiim/sdk";
-import { addedTasks, currentPlan, planCount, planTurn } from "@/panels/tasks/plan";
+import { addedTasks, currentPlan, planAnchor, planCount, planTurn } from "@/panels/tasks/plan";
 
 const steps = (done: number, total: number, running = true): Progress["steps"] =>
   Array.from({ length: total }, (_, i) => ({
@@ -31,6 +31,16 @@ const turn = (turn_id: string, role: string, blocks: HistoryTurn["blocks"] = [])
   model: null,
   usage: null,
 });
+
+/** A to-do tool call carrying the given task titles, as Claude's TodoWrite writes them. */
+const todo = (titles: string[]) => ({
+  type: "tool_call" as const,
+  tool_call_id: "t",
+  title: "TodoWrite",
+  status: null,
+  input_preview: JSON.stringify({ todos: titles.map((content) => ({ content })) }),
+});
+const allTitles = (n: number) => Array.from({ length: n }, (_, i) => `Task ${i + 1}`);
 
 const view = (extra: Partial<SessionView>): SessionView => ({ ...initialSessionView("s1"), ...extra });
 
@@ -67,7 +77,7 @@ describe("planCount", () => {
 
   it("says all done until the next message is sent", () => {
     const plan = saved(6, 6, { plan_id: "p-done", state: "completed", resumable: false });
-    const history = [turn("u1", "user"), turn("a1", "assistant")];
+    const history = [turn("u1", "user"), turn("a1", "assistant", [todo(allTitles(6))])];
     const finished = view({ savedPlan: plan, history });
     expect(planCount(finished)).toEqual({ left: 0, total: 6, done: true, stopped: false });
     // A re-read with the same history keeps it.
@@ -79,11 +89,23 @@ describe("planCount", () => {
     expect(planCount({ ...finished, history: later })).toBeNull();
   });
 
-  it("finds the turn the plan was made in from its to-do call", () => {
+  it("finds the turn the plan was made in from a call carrying every task", () => {
     const plan = saved(2, 3, { plan_id: "p-find" });
-    const todo = { type: "tool_call" as const, tool_call_id: "t", title: "TodoWrite", status: null, input_preview: '{"todos":[{"content":"Task 1"}]}' };
-    const history = [turn("u1", "user"), turn("a1", "assistant", [todo]), turn("u2", "user"), turn("a2", "assistant")];
-    expect(planTurn(view({ savedPlan: plan, history }))).toBe(1);
+    const history = [turn("u1", "user"), turn("a1", "assistant", [todo(allTitles(3))]), turn("u2", "user"), turn("a2", "assistant")];
+    expect(planAnchor(view({ savedPlan: plan, history }))).toEqual({ at: 1, found: true });
+  });
+
+  it("takes no call carrying only some of the tasks, and only guesses the latest agent turn", () => {
+    const plan = saved(2, 3, { plan_id: "p-partial" });
+    const history = [turn("u1", "user"), turn("a1", "assistant", [todo(["Task 1"])]), turn("u2", "user"), turn("a2", "assistant")];
+    expect(planAnchor(view({ savedPlan: plan, history }))).toEqual({ at: 3, found: false });
+    expect(planTurn(view({ savedPlan: plan, history }))).toBe(3);
+  });
+
+  it("says nothing about all done when where the plan was made is only a guess", () => {
+    const plan = saved(4, 4, { plan_id: "p-guess", state: "completed", resumable: false });
+    const history = [turn("u1", "user"), turn("a1", "assistant", [{ type: "text", text: "Done." }])];
+    expect(planCount(view({ savedPlan: plan, history }))).toBeNull();
   });
 
   it("shows nothing for no plan, an incomplete plan that cannot continue, or one taken over", () => {
