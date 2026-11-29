@@ -2,7 +2,7 @@ import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardE
 import { Check, ChevronDown, ChevronRight, Search, Zap } from "lucide-react";
 import type { AgentSummary, ChoiceOption, OptionsRequest, SessionMode, SessionOptions } from "@zwiim/sdk";
 import { AgentIcon, agentBrand } from "@/components/AgentIcon";
-import { rememberModelEffort, rememberModelFast, rememberRecentModel, toggleFavoriteModel } from "@/lib/prefs";
+import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { hint as shortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -62,6 +62,7 @@ export function ModelPicker({
   disabledReason,
   onChange,
   onAgent,
+  contextSize = null,
   handle,
 }: {
   agents: AgentSummary[];
@@ -74,6 +75,8 @@ export function ModelPicker({
   disabledReason?: string | null;
   onChange(request: OptionsRequest): void;
   onAgent?(agent: string, request: OptionsRequest): void;
+  /** The context window of the model in use, in tokens, as the agent reported it. */
+  contextSize?: number | null;
   /** Lets the composer open and close the panel from its keys. */
   handle?: Ref<{ toggle(): void }>;
 }) {
@@ -87,7 +90,6 @@ export function ModelPicker({
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
   const [act, setAct] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<string[]>([]);
   const [, setFavorites] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
@@ -107,14 +109,14 @@ export function ModelPicker({
   const browsable: AgentSummary[] = own
     ? agents.map((a) => (a.agent === agent ? { ...a, options } : a))
     : [
-        { agent, name: agent, available: true, reason: null, support: "supported", adapter: null, options, effort_by_model: {}, commands: null },
+        { agent, name: name ?? agent, available: true, reason: null, support: "supported", adapter: null, options, effort_by_model: {}, commands: null },
         ...agents,
       ];
   const browsed = browsable.find((a) => a.agent === view) ?? browsable.find((a) => a.agent === agent)!;
   const agentName = own?.name ?? name ?? agent;
   const canSwitch = !started && !!onAgent;
-  const sections = buildSections(browsable, browsed, query, expanded.includes(browsed.agent), agent, canSwitch, id, options);
-  const entries = sections.groups ? sections.groups.flatMap((g) => g.entries) : [...(sections.quick ?? []), ...sections.models];
+  const sections = buildSections(browsable, browsed, query, agent, canSwitch, id, options);
+  const entries = sections.groups ? sections.groups.flatMap((g) => g.entries) : sections.models;
   const nav = entries.filter((e) => !e.blocked);
   const isSelected = (e: Entry) =>
     e.setting
@@ -124,18 +126,13 @@ export function ModelPicker({
           ? effort?.current === e.setting.value
           : !!fast
       : e.agent === agent && e.model != null && e.model === model?.current;
-  // When the highlighted row disappears (a star moved it), stay on the same model, else the same place.
-  const actAt = useRef(0);
-  const gone = act && !nav.some((e) => e.id === act);
+  // The highlight stays on its row (a star moves the row, not the highlight); it starts on the model in use.
   const activeId =
-    (act && !gone ? act : null) ??
-    (gone ? nav.find((e) => e.id === act.replace("-q:", "-m:"))?.id : null) ??
-    (gone ? nav[Math.min(actAt.current, nav.length - 1)]?.id : null) ??
+    (act && nav.some((e) => e.id === act) ? act : null) ??
     (query.trim() ? null : nav.find((e) => e.kind === "model" && isSelected(e))?.id) ??
     nav[0]?.id ??
     null;
   const active = nav.find((e) => e.id === activeId);
-  actAt.current = Math.max(0, nav.findIndex((e) => e.id === activeId));
 
   const effortOff = !effort || effort.values.length === 0;
   const modeOff = !mode || mode.available.length === 0;
@@ -151,7 +148,6 @@ export function ModelPicker({
     if (disabled) return;
     setView(agent);
     setAct(null);
-    setExpanded([]);
     const rect = chip.current?.getBoundingClientRect();
     setAlignEnd(!!rect && alignsEnd(rect, window.innerWidth));
     setOpen(true);
@@ -224,17 +220,14 @@ export function ModelPicker({
       } else if (value !== mode?.current) onChange({ mode: value as SessionMode });
       return;
     }
-    if (e.kind === "more") return setExpanded((x) => [...x, e.agent]);
     if (e.agent !== agent) {
       close(true);
-      if (e.model) rememberRecentModel({ agent: e.agent, model: e.model }, e.effort);
       const request: OptionsRequest = e.model ? { model: e.model, ...(e.effort ? { effort: e.effort } : {}) } : {};
       if (e.model && e.fast != null) request.fast = e.fast;
       return onAgent?.(e.agent, request);
     }
     if (!e.model) return close(true);
     close(true);
-    rememberRecentModel({ agent, model: e.model }, e.effort);
     const request: OptionsRequest = {};
     if (e.model !== model?.current) request.model = e.model;
     if (e.send && (request.model || e.send !== effort?.current)) request.effort = e.send;
@@ -288,12 +281,6 @@ export function ModelPicker({
     if (mod && e.key.toLowerCase() === "d") {
       e.preventDefault();
       if (active) star(active);
-      return;
-    }
-    if (e.ctrlKey && /^[1-9]$/.test(e.key)) {
-      e.preventDefault();
-      const row = sections.quick?.[Number(e.key) - 1];
-      if (row) pick(row);
       return;
     }
     if (e.target !== searchEl.current) return;
@@ -477,9 +464,10 @@ export function ModelPicker({
               <ModelList
                 sections={sections}
                 listId={listId}
-                view={browsed.agent}
                 query={query}
                 activeId={activeId}
+                contextSize={contextSize}
+                inUse={{ agent, model: model?.current ?? null }}
                 isSelected={isSelected}
                 onHover={(e) => setAct(e.id)}
                 onPick={pick}

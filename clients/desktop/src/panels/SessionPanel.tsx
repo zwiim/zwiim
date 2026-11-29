@@ -1127,6 +1127,7 @@ function OpenSession({
                   disabledReason={optionsLock}
                   onChange={(req) => void changeOptions(req)}
                   onAgent={agentOpen ? (agent, req) => void changeAgent(agent as AgentType, req) : undefined}
+                  contextSize={view?.usage?.size ?? null}
                   handle={optionKeys.handle}
                 />
                 {!rail && <ContextRing view={view} agent={agentName ?? summary?.agent ?? null} />}

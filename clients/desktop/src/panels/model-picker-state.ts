@@ -1,15 +1,6 @@
 import { effortFor, fastFor, type AgentSummary, type OptionValue, type SessionMode, type SessionOptions } from "@zwiim/sdk";
-import { modelEffort, modelFast, type ModelRef } from "../lib/prefs";
+import { modelEffort, modelFast } from "../lib/prefs";
 import { MODE_LABEL } from "./OptionsBar";
-
-export interface QuickRow {
-  ref: ModelRef;
-  label: string;
-  effort: string | null;
-  /** Whether a pick turns fast mode on; null where the model offers none. */
-  fast: boolean | null;
-  favorite: boolean;
-}
 
 export interface ModelRow {
   value: string;
@@ -18,8 +9,6 @@ export interface ModelRow {
   effort: string | null;
   fast: boolean | null;
 }
-
-const COLLAPSED_ROWS = 5;
 
 function models(agent: AgentSummary): OptionValue[] {
   return agent.options?.model?.values ?? [];
@@ -34,45 +23,27 @@ function resolveFast(agent: AgentSummary, model: string): boolean | null {
   return fastFor(agent, model) ? modelFast({ agent: agent.agent, model }) : null;
 }
 
-/** Favorites first, then the most recent models that are not favorites. */
-export function quickRows(
-  agents: AgentSummary[],
-  favorites: ModelRef[],
-  recents: (ModelRef & { effort: string | null })[],
-  maxRecent = 2,
-): QuickRow[] {
-  const rowFor = (ref: ModelRef, effort: string | null, favorite: boolean): QuickRow[] => {
-    const found = agents.find((a) => a.agent === ref.agent && models(a).some((m) => m.value === ref.model));
-    const option = found && models(found).find((m) => m.value === ref.model);
-    return found && option
-      ? [{ ref: { agent: ref.agent, model: ref.model }, label: option.label, effort: resolveEffort(found, ref.model, effort), fast: resolveFast(found, ref.model), favorite }]
-      : [];
-  };
-  const isFavorite = (ref: ModelRef) => favorites.some((f) => f.agent === ref.agent && f.model === ref.model);
-  const favoriteRows = favorites.flatMap((f) => rowFor(f, modelEffort(f), true));
-  const recentRows = recents.filter((r) => !isFavorite(r)).flatMap((r) => rowFor(r, r.effort, false));
-  return [...favoriteRows, ...recentRows.slice(0, maxRecent)];
-}
-
 function matches(model: OptionValue, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return [model.label, model.value, model.description ?? ""].some((s) => s.toLowerCase().includes(q));
 }
 
-export function matchCount(agent: AgentSummary, query: string): number {
-  return models(agent).filter((m) => matches(m, query)).length;
+/** The agent's models that match `query` (all of them for none), each with the effort and fast mode a pick runs at. */
+export function modelRows(agent: AgentSummary, query: string): ModelRow[] {
+  return models(agent)
+    .filter((m) => matches(m, query))
+    .map((m): ModelRow => {
+      const effort = resolveEffort(agent, m.value, modelEffort({ agent: agent.agent, model: m.value }));
+      return { value: m.value, label: m.label, description: m.description, effort, fast: resolveFast(agent, m.value) };
+    });
 }
 
-export function modelRows(agent: AgentSummary, query: string, expanded: boolean): { rows: ModelRow[]; more: number } {
-  const found = models(agent).filter((m) => matches(m, query));
-  const capped = !query.trim() && !expanded && found.length > COLLAPSED_ROWS;
-  const shown = capped ? found.slice(0, COLLAPSED_ROWS) : found;
-  const rows = shown.map((m): ModelRow => {
-    const effort = resolveEffort(agent, m.value, modelEffort({ agent: agent.agent, model: m.value }));
-    return { value: m.value, label: m.label, description: m.description, effort, fast: resolveFast(agent, m.value) };
-  });
-  return { rows, more: found.length - shown.length };
+/** A context window in tokens, short: `1M`, `200K`. */
+export function contextText(n: number): string {
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
 }
 
 /** Where `query` first occurs in `text`, case-insensitively: `[start, end)`, or null. */
@@ -100,7 +71,7 @@ export function searchGroups(agents: AgentSummary[], inUse: string, query: strin
     .filter((a) => a.available)
     .flatMap((a): SearchGroup[] => {
       const named = matchRange(a.name, query) !== null;
-      const rows = modelRows(a, named ? "" : query, true).rows;
+      const rows = modelRows(a, named ? "" : query);
       return rows.length || (named && !a.options) ? [{ agent: a, rows }] : [];
     });
   return [...groups.filter((g) => g.agent.agent === inUse), ...groups.filter((g) => g.agent.agent !== inUse)];

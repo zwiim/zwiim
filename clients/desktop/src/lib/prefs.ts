@@ -145,8 +145,6 @@ export interface ModelRef {
   model: string;
 }
 
-const MAX_RECENT_MODELS = 5;
-
 function modelRefs<T extends ModelRef>(key: string, pick: (v: Partial<T>) => T | null): T[] {
   const v = read<unknown>(key, []);
   return Array.isArray(v) ? v.flatMap((e) => (e && typeof e === "object" ? (pick(e as Partial<T>) ?? []) : [])) : [];
@@ -170,18 +168,6 @@ export function toggleFavoriteModel(ref: ModelRef): boolean {
   const on = !all.some((f) => sameModel(f, ref));
   write("models.favorites", on ? [...all, { agent: ref.agent, model: ref.model }] : all.filter((f) => !sameModel(f, ref)));
   return on;
-}
-
-export function recentModels(): (ModelRef & { effort: string | null })[] {
-  return modelRefs<ModelRef & { effort: string | null }>("models.recent", (v) => {
-    const ref = refOf(v);
-    return ref && { ...ref, effort: typeof v.effort === "string" ? v.effort : null };
-  });
-}
-
-export function rememberRecentModel(ref: ModelRef, effort: string | null): void {
-  const rest = recentModels().filter((r) => !sameModel(r, ref));
-  write("models.recent", [{ agent: ref.agent, model: ref.model, effort }, ...rest].slice(0, MAX_RECENT_MODELS));
 }
 
 /** The effort last chosen on a model; effort belongs to the model. */

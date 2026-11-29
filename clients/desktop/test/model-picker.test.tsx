@@ -2,7 +2,8 @@ import { createRef } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSummary, ChoiceOption, OptionValue, SessionMode, SessionOptions } from "@zwiim/sdk";
-import { favoriteModels, modelFast, recentModels, rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
+import { favoriteModels, modelFast, rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
+import { modelEffort } from "@/lib/prefs";
 import { alignsEnd, ModelPicker } from "@/panels/ModelPicker";
 import { OpenSettingsContext } from "@/settings/open";
 
@@ -102,10 +103,10 @@ const open = () => {
   if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
   return dialog();
 };
-const group = (name: string) => within(screen.getByRole("listbox", { name: "Models" })).getByRole("group", { name });
-/** The browsed agent's section is the last one in the list. */
-const agentGroup = () => within(screen.getByRole("listbox", { name: "Models" })).getAllByRole("group").at(-1)!;
-const option = (name: RegExp) => within(agentGroup()).getByRole("option", { name });
+/** The browsed agent's models. */
+const list = () => screen.getByRole("listbox", { name: /models$/ });
+const option = (name: RegExp) => within(list()).getByRole("option", { name });
+const names = () => within(list()).getAllByRole("option").map((o) => o.getAttribute("aria-label"));
 const agentChip = (q: { name: string | RegExp }) => within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", q);
 const effortRow = () => within(dialog()).getByRole("button", { name: /^Effort: / });
 const modeRow = () => within(dialog()).getByRole("button", { name: /^Mode: / });
@@ -115,6 +116,8 @@ function side(row: "Mode" | "Effort", item: string) {
   fireEvent.click(row === "Mode" ? modeRow() : effortRow());
   return screen.queryByRole("menuitemradio", { name: new RegExp(`^${item}`) });
 }
+
+const rememberedEffort = (model: string) => modelEffort({ agent: "claude_code", model });
 
 describe("model picker", () => {
   it("names the chip by mode, agent, model and effort", () => {
@@ -160,7 +163,6 @@ describe("model picker", () => {
     expect(onChange).toHaveBeenCalledWith({ model: "opus", effort: "high" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(chip());
-    expect(recentModels()[0]).toMatchObject({ agent: "claude_code", model: "opus" });
     // The current model is no change.
     open();
     fireEvent.click(option(/^Sonnet/));
@@ -187,7 +189,6 @@ describe("model picker", () => {
       rerender(picker({ agents: fastAgents, options: { ...claudeOptions(), fast: true }, started: true, onChange }));
       expect(chip().getAttribute("aria-label")).toBe("Ask mode, Claude Code, Sonnet, Medium effort, fast");
       expect(fastRow()!.getAttribute("aria-checked")).toBe("true");
-      expect(option(/^Sonnet/).getAttribute("aria-label")).toContain(", fast");
     });
 
     it("is not offered where the model has none", () => {
@@ -201,7 +202,6 @@ describe("model picker", () => {
       const onChange = vi.fn();
       render(picker({ agents: fastAgents, options: { ...claudeOptions(), fast: false }, started: true, onChange }));
       open();
-      expect(option(/^Opus/).getAttribute("aria-label")).toContain(", fast");
       fireEvent.click(option(/^Opus/));
       expect(onChange).toHaveBeenCalledWith({ model: "opus", fast: true });
       onChange.mockClear();
@@ -209,17 +209,6 @@ describe("model picker", () => {
       fireEvent.click(option(/^Haiku/));
       expect(onChange).toHaveBeenCalledWith({ model: "haiku" });
     });
-  });
-
-  it("shows the running effort on the model in effect, and remembered ones on the rest", () => {
-    rememberModelEffort({ agent: "claude_code", model: "opus" }, "high");
-    rememberModelEffort({ agent: "claude_code", model: "sonnet" }, "max");
-    const options = { ...claudeOptions("opus"), effort: choice("medium", CLAUDE_EFFORT) };
-    render(picker({ options, started: true }));
-    open();
-    expect(option(/^Opus/).textContent).toContain("Medium");
-    expect(option(/^Opus/).textContent).not.toContain("High");
-    expect(option(/^Sonnet/).textContent).toContain("Max");
   });
 
   it("keeps the panel inside the window: it hangs from the chip's right edge when there is no room to the right", () => {
@@ -254,7 +243,6 @@ describe("model picker", () => {
     rememberModelEffort({ agent: "claude_code", model: "opus" }, "max");
     render(picker({ onChange }));
     open();
-    expect(option(/^Opus/).textContent).toContain("Max");
     fireEvent.click(option(/^Opus/));
     expect(onChange).toHaveBeenLastCalledWith({ model: "opus", effort: "max" });
     rememberModelEffort({ agent: "claude_code", model: "opus" }, "turbo");
@@ -267,7 +255,7 @@ describe("model picker", () => {
     render(picker({ options: { ...claudeOptions(), model: { ...claudeModels, current: "sonnet-old" } } }));
     expect(chip().getAttribute("aria-label")).toContain("sonnet-old");
     open();
-    expect(within(group("Claude Code")).queryAllByRole("option", { selected: true })).toEqual([]);
+    expect(names().some((n) => n?.includes("in use"))).toBe(false);
   });
 
   it("closes when the options lock, and focus returns to the chip", () => {
@@ -334,11 +322,7 @@ describe("model picker", () => {
     fireEvent.click(side("Effort", "High")!);
     expect(onChange).toHaveBeenCalledWith({ effort: "high" });
     expect(screen.queryByRole("menu", { name: "Effort" })).toBeNull();
-    // Once the session runs at High, the Sonnet row shows it; Opus keeps its default.
-    cleanup();
-    render(picker({ options: { ...claudeOptions(), effort: choice("high", SONNET_EFFORT) } }));
-    open();
-    expect(option(/^Sonnet/).textContent).toContain("High");
+    expect(rememberedEffort("sonnet")).toBe("high");
   });
 
   it("switches to Auto directly, without a confirmation", () => {
@@ -370,10 +354,10 @@ describe("model picker", () => {
     render(picker({ onChange, onAgent }));
     open();
     fireEvent.click(agentChip({ name: /^Codex/ }));
-    fireEvent.click(option(/^GPT-5\.5,/));
+    fireEvent.click(option(/^GPT-5\.5$/));
     expect(onAgent).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
     expect(onChange).not.toHaveBeenCalled();
-    expect(recentModels()[0]).toMatchObject({ agent: "codex", model: "gpt-5.5", effort: "medium" });
+    expect(modelEffort({ agent: "codex", model: "gpt-5.5" })).toBeNull();
   });
 
   it("keeps a started session's agent: other agents' models are disabled", () => {
@@ -381,60 +365,76 @@ describe("model picker", () => {
     render(picker({ started: true, onAgent }));
     open();
     fireEvent.click(agentChip({ name: /^Codex/ }));
-    const row = option(/^GPT-5\.5,/);
+    const row = option(/^GPT-5\.5$/);
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.getAttribute("aria-description")).toBe("Start a new session to use Codex");
     fireEvent.click(row);
     expect(onAgent).not.toHaveBeenCalled();
   });
 
-  it("stars models into the quick section and picks them with Control and a number", () => {
-    const onChange = vi.fn();
-    render(picker({ onChange }));
+  it("lists the browsed agent's models in one list: name, purpose, in use; favorites first", () => {
+    render(picker());
     open();
-    expect(within(group("Recent & favorites")).getByText(/Star a model to keep it here/)).toBeTruthy();
+    expect(within(dialog()).queryAllByRole("group", { name: /Recent/ })).toEqual([]);
+    expect(names()).toEqual(["Opus, Most capable", "Sonnet, Everyday coding, in use", "Haiku, Quick edits"]);
+    // The model in use is highlighted on opening.
+    expect(search().getAttribute("aria-activedescendant")).toBe(option(/^Sonnet/).id);
+    expect(option(/^Sonnet/).getAttribute("aria-selected")).toBe("true");
     expect(option(/^Opus/).getAttribute("aria-description")).toBe("Press Command D to add to favorites");
-    // The current model is highlighted on opening; ArrowUp moves to Opus.
-    fireEvent.keyDown(search(), { key: "ArrowUp" });
-    expect(search().getAttribute("aria-activedescendant")).toBe(option(/^Opus/).id);
+    // ArrowDown moves to Haiku; Command D stars it and it moves to the top, still highlighted.
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
     fireEvent.keyDown(search(), { key: "d", metaKey: true });
-    expect(favoriteModels()).toEqual([{ agent: "claude_code", model: "opus" }]);
-    expect(within(group("Recent & favorites")).queryByText(/Star a model/)).toBeNull();
-    expect(within(group("Recent & favorites")).getByRole("option", { name: /^Opus/ })).toBeTruthy();
-    expect(within(group("Claude Code")).getByRole("option", { name: /^Opus/ }).getAttribute("aria-description")).toBe(
-      "Favorite. Press Command D to remove from favorites",
-    );
-    fireEvent.keyDown(search(), { key: "1", ctrlKey: true });
-    expect(onChange).toHaveBeenCalledWith({ model: "opus", effort: "high" });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(favoriteModels()).toEqual([{ agent: "claude_code", model: "haiku" }]);
+    expect(names()).toEqual(["Haiku, Quick edits, favorite", "Opus, Most capable", "Sonnet, Everyday coding, in use"]);
+    expect(search().getAttribute("aria-activedescendant")).toBe(option(/^Haiku/).id);
+    expect(option(/^Haiku/).getAttribute("aria-description")).toBe("Press Command D to remove from favorites");
+    fireEvent.keyDown(search(), { key: "d", metaKey: true });
+    expect(favoriteModels()).toEqual([]);
+    expect(names()[0]).toMatch(/^Opus/);
   });
 
-  it("keeps the highlight on the same model when a star reorders the quick rows", () => {
+  it("shows the full name, purpose and the reported context window in a row's tooltip", () => {
+    vi.useFakeTimers();
+    try {
+      render(<ModelPicker agents={AGENTS} agent="claude_code" options={claudeOptions()} started disabled={false} contextSize={1_000_000} onChange={() => {}} />);
+      open();
+      fireEvent.pointerEnter(option(/^Sonnet/).parentElement!);
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByRole("tooltip").textContent).toBe("Sonnet — Everyday coding · 1M context");
+      fireEvent.pointerLeave(option(/^Sonnet/).parentElement!);
+      fireEvent.pointerEnter(option(/^Opus/).parentElement!);
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getAllByRole("tooltip").at(-1)!.textContent).toBe("Opus — Most capable");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the highlight on the same model when a star reorders the list", () => {
     toggleFavoriteModel({ agent: "claude_code", model: "opus" });
     toggleFavoriteModel({ agent: "claude_code", model: "haiku" });
     render(picker());
     open();
-    const quick = within(group("Recent & favorites")).getAllByRole("option");
-    expect(quick[0]!.getAttribute("aria-label")).toMatch(/^Opus/);
-    fireEvent.pointerMove(quick[0]!);
+    expect(names().map((n) => n!.split(",")[0])).toEqual(["Opus", "Haiku", "Sonnet"]);
+    fireEvent.pointerMove(option(/^Opus/));
     fireEvent.keyDown(search(), { key: "d", metaKey: true });
     expect(favoriteModels()).toEqual([{ agent: "claude_code", model: "haiku" }]);
+    expect(names().map((n) => n!.split(",")[0])).toEqual(["Haiku", "Opus", "Sonnet"]);
+    expect(search().getAttribute("aria-activedescendant")).toBe(option(/^Opus/).id);
     fireEvent.keyDown(search(), { key: "d", metaKey: true });
     expect(favoriteModels()).toHaveLength(2);
-    expect(favoriteModels().some((f) => f.model === "opus")).toBe(true);
   });
 
-  it("a click on a hovered row's star toggles the favorite and does not pick the model", () => {
+  it("a click on a row's star toggles the favorite and does not pick the model", () => {
     const onChange = vi.fn();
     render(picker({ onChange }));
     open();
     const row = option(/^Opus/);
     fireEvent.pointerMove(row);
-    expect(option(/^Opus/)).toBe(row);
-    fireEvent.click(within(row).getByTitle("Add to favorites (⌘D)"));
+    fireEvent.click(row.querySelector("[data-star]")!);
     expect(favoriteModels()).toEqual([{ agent: "claude_code", model: "opus" }]);
     expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Agent, model and mode" })).toBeTruthy();
+    expect(dialog()).toBeTruthy();
   });
 
   it("closes on a pointer press outside the panel", () => {
@@ -536,24 +536,23 @@ describe("model picker", () => {
     const gemini = agentChip({ name: "Gemini CLI, not installed" });
     fireEvent.click(gemini);
     expect(gemini.getAttribute("aria-pressed")).toBe("true");
-    expect(within(screen.getByRole("listbox", { name: "Models" })).getByText(/not installed/)).toBeTruthy();
-    expect(within(screen.getByRole("listbox", { name: "Models" })).queryAllByRole("option")).toEqual([]);
+    expect(within(list()).getByText(/not installed/)).toBeTruthy();
+    expect(within(list()).queryAllByRole("option")).toEqual([]);
   });
 
   it("says an agent is still learning its models", () => {
     render(picker({ agents: [...AGENTS, agent("amp", "Amp")], onAgent: vi.fn() }));
     open();
     fireEvent.click(agentChip({ name: "Amp" }));
-    expect(within(screen.getByRole("listbox", { name: "Models" })).getByText("Learning its models…")).toBeTruthy();
+    expect(within(list()).getByText("Learning its models…")).toBeTruthy();
   });
 
-  it("collapses a long model list behind Show all", () => {
+  it("lists every model with no Show all", () => {
     render(picker());
     open();
     fireEvent.click(agentChip({ name: /^OpenCode/ }));
-    expect(within(group("OpenCode")).getAllByRole("option")).toHaveLength(6);
-    fireEvent.click(option(/^Show all 9 models/));
-    expect(within(group("OpenCode")).getAllByRole("option")).toHaveLength(9);
+    expect(within(list()).getAllByRole("option")).toHaveLength(9);
+    expect(within(dialog()).queryByText(/Show all/)).toBeNull();
   });
 
   it("lists exactly the efforts the model offers", () => {
