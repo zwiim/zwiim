@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { NativeBridge } from "@/lib/bridge";
 import {
@@ -12,6 +12,8 @@ import {
   type TabDef,
 } from "@/settings/registry";
 import { searchSettings } from "@/settings/search";
+import { FoldFinishedTurnsToggle } from "@/settings/general";
+import { foldFinishedTurns } from "@/lib/prefs";
 
 function bridge(extra: Partial<NativeBridge> = {}): NativeBridge {
   return {
@@ -162,7 +164,7 @@ describe("settings registry", () => {
   it("offers a setting only where this window can do it", () => {
     expect(ids(visibleSettings("general", ctx()))).toEqual([
       "send-key",
-      "expand-tool-calls",
+      "fold-finished-turns",
       "always-show-context",
       "turn-sound",
       "keep-reachable",
@@ -171,7 +173,7 @@ describe("settings registry", () => {
     const notifier = { notify: vi.fn() };
     expect(ids(visibleSettings("general", ctx({ bridge: bridge({ hostLogin: login, notifier }) })))).toEqual([
       "send-key",
-      "expand-tool-calls",
+      "fold-finished-turns",
       "always-show-context",
       "turn-notify",
       "turn-sound",
@@ -180,7 +182,7 @@ describe("settings registry", () => {
     ]);
     expect(ids(visibleSettings("general", ctx({ remote: true, bridge: bridge({ hostLogin: login }) })))).toEqual([
       "send-key",
-      "expand-tool-calls",
+      "fold-finished-turns",
       "always-show-context",
       "turn-sound",
     ]);
@@ -244,6 +246,12 @@ describe("searching settings", () => {
     expect(targets("animation")).toContainEqual({ tab: "appearance", settingId: "reduce-motion" });
   });
 
+  it("finds Finished turns start folded in General, by its title or by tool calls", () => {
+    const fold = { tab: "general", settingId: "fold-finished-turns" };
+    expect(targets("finished turns")[0]).toEqual(fold);
+    expect(targets("tool calls")).toContainEqual(fold);
+  });
+
   it("finds a tab by its label or keywords", () => {
     expect(targets("about")[0]).toEqual({ tab: "about" });
     expect(targets("codex")).toContainEqual({ tab: "agents" });
@@ -265,5 +273,26 @@ describe("searching settings", () => {
 
   it("finds nothing for an empty query", () => {
     expect(searchSettings("  ", ctx())).toEqual([]);
+  });
+});
+
+describe("Finished turns start folded", () => {
+  const meta = { id: "fold-finished-turns", tab: "general" as const, title: "Finished turns start folded" };
+  it("is on by default and turns off from its row", () => {
+    window.localStorage.clear();
+    expect(foldFinishedTurns()).toBe(true);
+    render(<FoldFinishedTurnsToggle setting={meta} />);
+    const box = screen.getByTestId<HTMLInputElement>("fold-finished-turns");
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(foldFinishedTurns()).toBe(false);
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  it("starts off for someone who had every tool call shown", () => {
+    window.localStorage.setItem("zwiim.desktop.expand_tool_calls", "true");
+    expect(foldFinishedTurns()).toBe(false);
+    window.localStorage.clear();
   });
 });

@@ -7,11 +7,9 @@ import { playChime } from "@/lib/chime";
 import {
   alwaysShowContext,
   autoConvertLongText,
-  expandToolCalls,
   followUpMode,
   rememberAlwaysShowContext,
   rememberAutoConvertLongText,
-  rememberExpandToolCalls,
   rememberFollowUpMode,
   rememberSendKey,
   rememberTurnAlerts,
@@ -84,11 +82,6 @@ export function FollowUpModeSetting({ setting }: { setting: SettingMeta }) {
 export function LongPasteToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(autoConvertLongText);
   return <ToggleRow setting={setting} testId="long-paste" checked={on} onChange={rememberAutoConvertLongText} />;
-}
-
-export function ExpandToolCallsToggle({ setting }: { setting: SettingMeta }) {
-  const on = usePref(expandToolCalls);
-  return <ToggleRow setting={setting} testId="expand-tool-calls" checked={on} onChange={rememberExpandToolCalls} />;
 }
 
 export function AlwaysShowContextToggle({ setting }: { setting: SettingMeta }) {

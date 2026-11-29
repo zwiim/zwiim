@@ -1,0 +1,132 @@
+import { createContext, useContext, useId } from "react";
+import { ChevronDown } from "lucide-react";
+import { Tooltip } from "@/components/ui/tooltip";
+import { foldFinishedTurns } from "@/lib/prefs";
+import type { ActivityKind } from "@/lib/tools";
+import { usePref } from "@/lib/use-pref";
+import { cn } from "@/lib/utils";
+import { KIND_ICONS } from "./ActivityRow";
+import { Collapse } from "./Collapse";
+import { useKeptState } from "./kept";
+
+/** What a turn's fold holds, for its line. */
+export interface FoldCounts {
+  tools: number;
+  agents: number;
+  messages: number;
+  /** Tool calls and sub-agents by kind, in the order the line shows them. */
+  kinds: Partial<Record<ActivityKind, number>>;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "10 tool calls, 2 messages", "12 tool calls, 3 agents, 3 messages": the parts there are. */
+export function foldText({ tools, agents, messages }: Pick<FoldCounts, "tools" | "agents" | "messages">): string {
+  const parts = [
+    tools > 0 && plural(tools, "tool call", "tool calls"),
+    agents > 0 && plural(agents, "agent", "agents"),
+    messages > 0 && plural(messages, "message", "messages"),
+  ].filter(Boolean);
+  // Only thinking: the line says so.
+  return parts.length > 0 ? parts.join(", ") : "Thinking";
+}
+
+/** Each kind's count as said aloud, the order the folded line shows them in. */
+const KIND_WORDS: [ActivityKind, string, string][] = [
+  ["read", "file read", "files read"],
+  ["edit", "file edited", "files edited"],
+  ["run", "command", "commands"],
+  ["search", "search", "searches"],
+  ["web", "page", "pages"],
+  ["image", "image", "images"],
+  ["connector", "connector call", "connector calls"],
+  ["agent", "agent", "agents"],
+  ["other", "other tool", "other tools"],
+];
+
+/**
+ * Folding every turn at once (⌥-click on any turn's line): each turn reads
+ * the last such choice, until it is toggled on its own after it.
+ */
+export interface FoldAll {
+  state: { folded: boolean; serial: number } | null;
+  set(folded: boolean): void;
+}
+export const FoldAllContext = createContext<FoldAll | null>(null);
+
+/** A turn's own choice, and the fold-all it was made after. */
+type Kept = { open: boolean; serial: number } | null;
+
+/**
+ * One turn's work (thinking, tool calls, sub-agents, the messages between
+ * them) under one line: "10 tool calls, 2 messages", with each kind's icon
+ * and count while folded. A running turn stays open; a finished one starts
+ * folded unless Settings › General says otherwise. ⌥-click folds or opens
+ * every turn.
+ */
+export function TurnFold({
+  counts,
+  running,
+  stateKey,
+  className,
+  children,
+}: {
+  counts: FoldCounts;
+  running: boolean;
+  /** Where its open state is kept: under the turn. */
+  stateKey?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const startFolded = usePref(foldFinishedTurns);
+  const all = useContext(FoldAllContext);
+  const serial = all?.state?.serial ?? 0;
+  const [kept, setKept] = useKeptState<Kept>(stateKey && `${stateKey}/fold`, null);
+  const open =
+    kept && kept.serial === serial ? kept.open : all?.state ? !all.state.folded : running || !startFolded;
+  const id = useId();
+  const text = foldText(counts);
+  const kinds = KIND_WORDS.filter(([k]) => (counts.kinds[k] ?? 0) > 0);
+  return (
+    <div className={cn("text-ui flex flex-col", className)} data-testid="turn-fold" data-open={open}>
+      <Tooltip content="⌥-click folds or opens every turn" className="max-w-full self-start">
+        <button
+          type="button"
+          className="text-muted-foreground hover:text-foreground hover:bg-muted rounded-control -mx-2 inline-flex h-8 max-w-full min-w-0 items-center gap-2 px-2 text-left transition-colors duration-120"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          onClick={(e) => {
+            if (e.altKey && all) return all.set(open);
+            setKept(() => ({ open: !open, serial }));
+          }}
+        >
+          <ChevronDown
+            className={cn("size-3.5 shrink-0 transition-[rotate] duration-200", !open && "-rotate-90")}
+            aria-hidden
+          />
+          <span className="truncate" data-testid="fold-text">
+            {text}
+          </span>
+          {!open && kinds.length > 0 && (
+            <span className="ml-1 flex shrink-0 items-center gap-2.5" data-testid="fold-kinds">
+              {kinds.map(([kind, one, many]) => {
+                const n = counts.kinds[kind]!;
+                const Icon = KIND_ICONS[kind];
+                return (
+                  <span key={kind} className="text-faint flex items-center gap-0.5 text-xs tabular-nums">
+                    <Icon className="text-muted-foreground size-3.5" aria-hidden />
+                    {n > 1 && <span aria-hidden>{n}</span>}
+                    <span className="sr-only">, {plural(n, one, many)}</span>
+                  </span>
+                );
+              })}
+            </span>
+          )}
+        </button>
+      </Tooltip>
+      <Collapse open={open} id={id}>
+        <div className="flex flex-col pt-1">{children}</div>
+      </Collapse>
+    </div>
+  );
+}

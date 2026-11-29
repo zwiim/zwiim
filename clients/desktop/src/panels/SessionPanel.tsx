@@ -88,6 +88,7 @@ import {
   type TurnFork,
   type KeptState,
 } from "./Transcript";
+import { FoldAllContext, type FoldAll } from "./activity/TurnFold";
 
 const UNAVAILABLE: Record<string, string> = {
   not_installed: "not installed",
@@ -601,6 +602,12 @@ function OpenSession({
   const [planNotice, setPlanNotice] = useState<string | null>(null);
   // What is open in the history, kept while the session is open.
   const [kept] = useState<KeptState>(() => new Map());
+  // ⌥-click on a turn's line folds or opens every turn, kept while the session is open.
+  const [foldAllState, setFoldAll] = useState<FoldAll["state"]>(null);
+  const foldAll = useMemo<FoldAll>(
+    () => ({ state: foldAllState, set: (folded) => setFoldAll((s) => ({ folded, serial: (s?.serial ?? 0) + 1 })) }),
+    [foldAllState],
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const history = view?.history;
   // The history without the turn shown live: a history read during a turn can
@@ -909,6 +916,7 @@ function OpenSession({
               ))}
             {/* What is open in the history and the live turn that carries on it. */}
             <KeptStateContext.Provider value={kept}>
+              <FoldAllContext.Provider value={foldAll}>
               {turns.length > 0 && (
                 <div
                   ref={list}
@@ -933,6 +941,7 @@ function OpenSession({
                       revertDisabled={running || !online}
                       background={view?.background ?? null}
                       ended={i !== runningEnd}
+                      running={i === runningEnd && running}
                       live={lateTurns.has(i) ? view?.live : undefined}
                       carry={i === runningEnd && carried > 0 ? continues : undefined}
                       carried={i === runningEnd ? carried : 0}
@@ -969,6 +978,7 @@ function OpenSession({
                   keys={continues === view.live ? keys : sentKeys(view.live)}
                 />
               )}
+              </FoldAllContext.Provider>
             </KeptStateContext.Provider>
             {/* A queue held after a stopped or failed turn waits for the person, as the chat's last line. */}
             {!running && queue.length > 0 && (
@@ -1288,6 +1298,7 @@ const HistoryRow = memo(function HistoryRow({
   revertDisabled,
   background,
   ended,
+  running,
   live,
   carry,
   carried,
@@ -1305,6 +1316,8 @@ const HistoryRow = memo(function HistoryRow({
   revertDisabled: boolean;
   background: SessionBackground | null;
   ended: boolean;
+  /** The agent is still running this turn: its fold stays open. */
+  running: boolean;
   /** Only for a turn whose sub-agent is still adding to the live turn, so the rest do not redraw as it streams. */
   live: LiveTurn | undefined;
   /** The live turn that carries on this one's run, running or just finished and not yet in the history. */
@@ -1326,6 +1339,7 @@ const HistoryRow = memo(function HistoryRow({
         revertDisabled={revertDisabled}
         background={background}
         ended={ended}
+        running={running}
         live={live}
         carry={carry}
         carried={carried}

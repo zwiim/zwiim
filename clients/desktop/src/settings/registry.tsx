@@ -34,7 +34,6 @@ import { DevicesSettings } from "@/panels/Devices";
 import { GithubMark } from "@/panels/GithubCloneDialog";
 import { GithubSettings } from "@/panels/Github";
 import { InstructionsSettings } from "@/panels/Instructions";
-import { FOLD_AT } from "@/panels/Transcript";
 import {
   CodeFontSetting,
   CodeLigaturesToggle,
@@ -52,14 +51,13 @@ import {
 import { AdvancedSettings } from "@/settings/advanced";
 import {
   AlwaysShowContextToggle,
-  ExpandToolCallsToggle,
   FollowUpModeSetting,
   LongPasteToggle,
   SendKeySetting,
   TurnNotifyToggle,
   TurnSoundToggle,
 } from "@/settings/chat";
-import { HostLoginToggle, KeepReachable } from "@/settings/general";
+import { FoldFinishedTurnsToggle, HostLoginToggle, KeepReachable } from "@/settings/general";
 import { AutoMergeToggle, GitSettings } from "@/settings/git";
 import { BrowserSettings } from "@/settings/browser";
 import { ModelsSettings } from "@/settings/models";
@@ -428,12 +426,12 @@ export const SETTINGS: readonly SettingDef[] = [
     render: (_, s) => <LongPasteToggle setting={s} />,
   },
   {
-    id: "expand-tool-calls",
+    id: "fold-finished-turns",
     tab: "general",
-    title: "Show every tool call",
-    description: `Each tool call gets its own row and thinking shows open, instead of runs of ${FOLD_AT} or more folding into one.`,
-    keywords: ["tool", "calls", "expand", "collapse", "fold", "thinking", "verbose", "transcript", "chat"],
-    render: (_, s) => <ExpandToolCallsToggle setting={s} />,
+    title: "Finished turns start folded",
+    description: "A turn's thinking, tool calls and the messages between them sit under one line once it ends. ⌥-click a line to fold or open every turn.",
+    keywords: ["tool", "calls", "expand", "collapse", "fold", "thinking", "verbose", "transcript", "chat", "turn", "activity"],
+    render: (_, s) => <FoldFinishedTurnsToggle setting={s} />,
   },
   {
     id: "always-show-context",

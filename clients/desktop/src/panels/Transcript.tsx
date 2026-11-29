@@ -4,7 +4,6 @@ import {
   ChevronRight,
   FileText,
   GitFork,
-  Layers,
   RotateCcw,
   X,
 } from "lucide-react";
@@ -19,7 +18,6 @@ import {
   launchFirstSeen,
   liveSubagentCards,
   modelShortName,
-  runText,
   subagentDescription,
   tokensText,
   turnDuration,
@@ -34,6 +32,7 @@ import {
   type SessionBackground,
   type SubagentCard,
   type ToolCall,
+  type ToolCallStatus,
   type TurnGroup,
   waitingText,
 } from "@zwiim/sdk";
@@ -43,13 +42,12 @@ import { WorkingMark } from "@/components/WorkingMark";
 import { SentAttachments } from "@/attachments/AttachmentChip";
 import { FileLinksContext, Markdown } from "@/components/Markdown";
 import { basename } from "@/lib/diff";
-import { clipToolText, historyTool, liveTool } from "@/lib/tools";
+import { clipToolText, historyTool, liveTool, wordsFor, type ActivityKind, type ToolSummary } from "@/lib/tools";
 import { usePresence } from "@/lib/presence";
 import { Counts } from "./activity/ActivityRow";
 import { useKeptState } from "./activity/kept";
 import { Output, statusLabel, Thought, ToolCallView } from "./activity/ToolRow";
-import { expandToolCalls } from "@/lib/prefs";
-import { usePref } from "@/lib/use-pref";
+import { TurnFold, type FoldCounts } from "./activity/TurnFold";
 import { cn } from "@/lib/utils";
 
 /** How an item that just arrived comes in (DESIGN.md, Motion: medium, ease-out). */
@@ -70,69 +68,14 @@ export function UserBubble({ children, className }: { children: React.ReactNode;
 
 export { KeptStateContext, moveKept, type KeptState } from "./activity/kept";
 
-/** A row that opens to show more, easing its height open and shut. */
-function Disclosure({
-  summary,
-  children,
-  label,
-  stateKey,
-  initiallyOpen = false,
-}: {
-  /** The row; given whether it is open when it shows something else then. */
-  summary: React.ReactNode | ((open: boolean) => React.ReactNode);
-  children?: React.ReactNode;
-  label?: string;
-  /** Where its open state is kept, for a history row. */
-  stateKey?: string;
-  /** Open until it is toggled. */
-  initiallyOpen?: boolean;
-}) {
-  const [open, setOpen] = useKeptState(stateKey, initiallyOpen);
-  const id = useId();
-  const expandable = Boolean(children);
-  const content = typeof summary === "function" ? summary(open) : summary;
-  const rowClass = "-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left";
-  // Nothing to open: a plain row, so what is inside it can be its own control.
-  if (!expandable) return <div className={rowClass}>{content}</div>;
-  return (
-    <>
-      <button
-        type="button"
-        className={cn("group/row hover:bg-muted cursor-pointer transition-colors", rowClass)}
-        aria-expanded={open}
-        aria-controls={id}
-        aria-label={label}
-        onClick={() => setOpen((o) => !o)}
-      >
-        {content}
-        <ChevronRight
-          className={cn(
-            "text-muted-foreground ml-auto size-3 shrink-0 opacity-0 transition-[rotate,opacity] duration-180 ease-in-out group-hover/row:opacity-100",
-            open && "rotate-90 opacity-100",
-          )}
-        />
-      </button>
-      <div
-        id={id}
-        className={cn(
-          // What opens is bigger than a row: the medium duration (DESIGN.md, Motion).
-          "grid transition-[grid-template-rows,opacity] duration-280 ease-in-out motion-reduce:transition-none",
-          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-        )}
-        inert={!open}
-      >
-        <div className="min-h-0 overflow-hidden">{children}</div>
-      </div>
-    </>
-  );
-}
-
-/** One row of a reply; a tool call's or sub-agent's says what its run's summary counts. */
+/** One row of a reply; a tool call's or sub-agent's says what its turn's fold line counts. */
 interface ReplyRow {
   node: React.ReactNode;
-  tool?: { failed: boolean; running: boolean; subagent?: boolean };
+  tool?: { failed: boolean; running: boolean; subagent?: boolean; kind: ActivityKind };
   /** Thinking: it sits close to the tool rows around it, as they do to each other. */
   thought?: boolean;
+  /** A message the agent wrote: counted when it falls between the turn's steps. */
+  message?: boolean;
 }
 
 /** What a transcript row is, for the space before it. */
@@ -150,6 +93,12 @@ export function rowGap(prev: RowKind | null, row: RowKind): string {
   return step(prev) && step(row) ? "mt-0.5" : "mt-4";
 }
 
+/** Inside a fold, or a sub-agent's body: steps 2px apart, a message 8px clear of them. */
+function foldGap(prev: RowKind | null, row: RowKind): string {
+  if (prev === null) return "";
+  return prev === "prose" || row === "prose" ? "mt-2" : "mt-0.5";
+}
+
 const rowKind = (r: ReplyRow): RowKind => (r.tool ? "tool" : r.thought ? "thought" : "prose");
 
 /** `node` with `gap` added to its classes (a row's nodes all take a className). */
@@ -158,90 +107,91 @@ const spaced = (node: React.ReactNode, gap: string): React.ReactNode =>
     ? cloneElement(node, { className: cn(node.props.className, gap) })
     : node;
 
-/** Consecutive tool calls and sub-agents fold into one row from this many, as on the phone. */
-export const FOLD_AT = 3;
-
-/** A sub-agent card's row: it folds into a run as a tool call does. */
+/** A sub-agent card's row: the fold line counts it as an agent. */
 const cardRow = (node: React.ReactNode, card: SubagentCard<unknown>): ReplyRow => ({
   node,
   tool: {
     failed: card.status === "failed",
     running: card.status === "in_progress" || card.status === "pending",
     subagent: true,
+    kind: "agent",
   },
 });
 
-/**
- * A reply's rows, each run of `FOLD_AT` or more tool calls and sub-agents
- * folded into one row unless `expand`. A run's open state is kept under
- * `scope` and its first row's place.
- */
-function foldRuns(
-  rows: readonly (ReplyRow | null)[],
-  expand: boolean,
-  scope?: string,
-  className?: string,
-  /** What comes right before the first row (the user's message), for its space. */
-  after: RowKind | null = null,
-): React.ReactNode[] {
-  const out: { node: (gap: string) => React.ReactNode; kind: RowKind }[] = [];
-  let run: { row: ReplyRow; at: number }[] = [];
-  const flush = () => {
-    if (!expand && run.length >= FOLD_AT) {
-      const key = `run:${run[0]!.at}`;
-      const rows = run.map((r) => r.row);
-      out.push({
-        kind: "tool",
-        node: (gap) => (
-          <ToolRun key={key} rows={rows} stateKey={scope && `${scope}/${key}`} className={cn(className, gap)} />
-        ),
-      });
-    } else out.push(...run.map((r) => ({ kind: rowKind(r.row), node: (gap: string) => spaced(r.row.node, gap) })));
-    run = [];
-  };
-  rows.forEach((row, at) => {
-    if (!row) return;
-    if (row.tool) run.push({ row, at });
-    else {
-      flush();
-      out.push({ kind: rowKind(row), node: (gap) => spaced(row.node, gap) });
-    }
-  });
-  flush();
-  return out.map((r, i) => r.node(rowGap(i === 0 ? after : out[i - 1]!.kind, r.kind)));
+/** A tool call's row, by its words' kind. */
+const toolRow = (node: React.ReactNode, tool: ToolSummary, status: ToolCallStatus | null, images = 0): ReplyRow => ({
+  node,
+  tool: {
+    failed: status === "failed",
+    running: status === "in_progress" || status === "pending",
+    kind: wordsFor(tool, images).kind,
+  },
+});
+
+/** Rows one after another, each spaced from the one before by `gap`. */
+function listed(rows: readonly ReplyRow[], gap: (prev: RowKind | null, row: RowKind) => string, after: RowKind | null) {
+  return rows.map((r, i) => spaced(r.node, gap(i === 0 ? after : rowKind(rows[i - 1]!), rowKind(r))));
 }
 
-/** A run of tool calls and sub-agents: how many of each and how many failed, open to list them. */
-function ToolRun({ rows, stateKey, className }: { rows: readonly ReplyRow[]; stateKey?: string; className?: string }) {
-  const agents = rows.filter((r) => r.tool?.subagent).length;
-  const failed = rows.filter((r) => r.tool?.failed).length;
-  const running = rows.some((r) => r.tool?.running);
+/** What a fold holds, for its line. */
+function foldCounts(rows: readonly ReplyRow[]): FoldCounts {
+  const counts: FoldCounts = { tools: 0, agents: 0, messages: 0, kinds: {} };
+  for (const r of rows) {
+    if (r.message) counts.messages++;
+    if (!r.tool) continue;
+    if (r.tool.subagent) counts.agents++;
+    else counts.tools++;
+    counts.kinds[r.tool.kind] = (counts.kinds[r.tool.kind] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * A reply's rows. A turn's (not `nested` in a sub-agent) fold everything
+ * from its start to its last step (thinking, a tool call, a sub-agent), the
+ * messages between them included, under one line kept under `scope`; what
+ * follows is the answer. A sub-agent's rows list as they are.
+ */
+function turnRows(
+  all: readonly (ReplyRow | null)[],
+  {
+    nested,
+    running,
+    scope,
+    className,
+    after = null,
+  }: {
+    nested?: boolean;
+    /** The turn is still running: its fold stays open. */
+    running: boolean;
+    scope?: string;
+    className?: string;
+    /** What comes right before the first row (the user's message), for its space. */
+    after?: RowKind | null;
+  },
+): React.ReactNode {
+  const rows = all.filter((r): r is ReplyRow => r !== null);
+  if (nested) return listed(rows, foldGap, after);
+  let last = -1;
+  rows.forEach((r, i) => {
+    if (r.tool || r.thought) last = i;
+  });
+  if (last < 0) return listed(rows, rowGap, after);
+  const folded = rows.slice(0, last + 1);
+  const answer = rows.slice(last + 1);
   return (
-    <div className={cn("text-ui", className)} data-testid="tool-run">
-      <Disclosure
-        stateKey={stateKey}
-        summary={
-          <>
-            <Layers className="text-muted-foreground size-3.5 shrink-0" />
-            {/* One of them running: the count shimmers, as a running row's verb does. */}
-            <span
-              className={cn("text-foreground/90 shrink-0", running && "animate-shimmer motion-reduce:animate-none")}
-            >
-              {runText(rows.length - agents, agents)}
-            </span>
-            {failed > 0 && (
-              <span className="text-destructive flex shrink-0 items-center gap-0.5 text-xs">
-                <X className="size-3" /> {failed} failed
-              </span>
-            )}
-          </>
-        }
+    <>
+      <TurnFold
+        key="fold"
+        counts={foldCounts(folded)}
+        running={running}
+        stateKey={scope}
+        className={cn(className, rowGap(after, "tool"))}
       >
-        <div className="border-border mt-1 mb-2 ml-1.5 flex flex-col gap-0.5 border-l-2 pl-3">
-          {rows.map((r) => r.node)}
-        </div>
-      </Disclosure>
-    </div>
+        {listed(folded, foldGap, null)}
+      </TurnFold>
+      {listed(answer, rowGap, "tool")}
+    </>
   );
 }
 
@@ -424,6 +374,7 @@ export const HistoryTurnView = memo(function HistoryTurnView({
   revertDisabled,
   background,
   ended = true,
+  running,
   live,
   carry,
   carried,
@@ -437,6 +388,8 @@ export const HistoryTurnView = memo(function HistoryTurnView({
   background?: SessionBackground | null;
   /** False while the turn may still be running: an unfinished sub-agent is not yet interrupted. */
   ended?: boolean;
+  /** The agent is still at it: its fold stays open. Unended turns are, unless this says otherwise. */
+  running?: boolean;
   /** The live turn, when a sub-agent this turn launched is still adding to it. */
   live?: LiveTurn;
   /** The live turn that carries on this turn's run, running or just finished. */
@@ -473,6 +426,7 @@ export const HistoryTurnView = memo(function HistoryTurnView({
         background={background ?? null}
         scope={turn.turn_id}
         ended={ended}
+        running={running ?? !ended}
         live={live}
         carry={carry}
         carried={carried}
@@ -505,6 +459,8 @@ function HistoryBlocks({
   live,
   carry,
   carried = 0,
+  running = !ended,
+  nested,
 }: {
   blocks: readonly HistoryBlock[];
   background: SessionBackground | null;
@@ -514,8 +470,11 @@ function HistoryBlocks({
   live: LiveTurn | undefined;
   carry?: LiveTurn;
   carried?: number;
+  /** The agent is still at the turn: its fold stays open. */
+  running?: boolean;
+  /** A sub-agent's: its rows list as they are, with no fold of their own. */
+  nested?: boolean;
 }) {
-  const expand = usePref(expandToolCalls);
   // A result is shown with its call; one without a call stands alone.
   const results = new Map<string, Extract<HistoryBlock, { type: "tool_result" }>>();
   for (const b of blocks) if (b.type === "tool_result" && b.tool_call_id) results.set(b.tool_call_id, b);
@@ -529,7 +488,7 @@ function HistoryBlocks({
     switch (b.type) {
       case "text":
         // A blank one would split a run of tool calls for nothing.
-        return b.text.trim() ? { node: <Markdown key={i} text={b.text} /> } : null;
+        return b.text.trim() ? { node: <Markdown key={i} text={b.text} />, message: true } : null;
       case "thought":
         return {
           node: <Thought key={i} text={b.text} stateKey={`${scope}/${i}`} />,
@@ -554,8 +513,9 @@ function HistoryBlocks({
                       scope={stateKey}
                       ended={ended && card.status !== "in_progress"}
                       live={live}
+                      nested
                     />
-                    {live && late.length > 0 && <LiveBlocks turn={live} blocks={late} background={background} />}
+                    {live && late.length > 0 && <LiveBlocks turn={live} blocks={late} background={background} after="tool" />}
                   </>
                 );
               }}
@@ -566,23 +526,21 @@ function HistoryBlocks({
         const r = b.tool_call_id ? results.get(b.tool_call_id) : undefined;
         // Agents' transcripts often omit the status; a result means it ran.
         const status = r?.is_error ? "failed" : (b.status ?? (r ? "completed" : null));
-        return {
-          node: (
-            <ToolCallView
-              key={i}
-              tool={historyTool(b.title, b.input_preview)}
-              status={status}
-              output={r?.output_preview}
-              isError={r?.is_error}
-              images={r?.images}
-              stateKey={`${scope}/tool:${tools++}`}
-            />
-          ),
-          tool: {
-            failed: status === "failed",
-            running: status === "in_progress" || status === "pending",
-          },
-        };
+        const tool = historyTool(b.title, b.input_preview);
+        return toolRow(
+          <ToolCallView
+            key={i}
+            tool={tool}
+            status={status}
+            output={r?.output_preview}
+            isError={r?.is_error}
+            images={r?.images}
+            stateKey={`${scope}/tool:${tools++}`}
+          />,
+          tool,
+          status,
+          r?.images?.length,
+        );
       }
       case "tool_result":
         if (!shownResult(b, called)) return null;
@@ -617,7 +575,7 @@ function HistoryBlocks({
     for (const [i, r] of moreRows.entries())
       rows.push(r && { ...r, node: isValidElement(r.node) ? cloneElement(r.node, { key: `live:${i}` }) : r.node });
   }
-  return <>{foldRuns(rows, expand, scope)}</>;
+  return <>{turnRows(rows, { nested, running, scope })}</>;
 }
 
 /**
@@ -671,6 +629,7 @@ export function LiveTurnView({
         from={from}
         keys={keys}
         after={turn.userMessage ? "user" : null}
+        running={!!streaming}
       />
       {plan}
       {streaming && <Working className={cn(enter, "mt-4 first:mt-0")} turnId={turn.userMessage?.message_id} reconnecting={reconnecting} />}
@@ -694,6 +653,7 @@ function LiveBlocks({
   from = 0,
   keys,
   after,
+  running = false,
 }: {
   turn: LiveTurn;
   blocks?: readonly LiveBlock[];
@@ -704,8 +664,9 @@ function LiveBlocks({
   keys?: LiveKeys;
   /** What comes right before its first row, for the space there. */
   after?: RowKind | null;
+  /** The turn is still running: its fold stays open. */
+  running?: boolean;
 }) {
-  const expand = usePref(expandToolCalls);
   const scope = blocks ?? turn.message?.content ?? [];
   const all = liveSubagentCards(turn, blocks, background, earlier);
   const inScope = new Set(scope.flatMap((b) => (b.type === "tool_call" ? [b.tool_call_id] : [])));
@@ -713,7 +674,7 @@ function LiveBlocks({
   const cardView = liveCardView(turn, background, enter, keys);
   const rows = liveRows(turn, scope, all, cardView, enter, keys).map((r, i) => (i < from ? null : r));
   rows.push(...orphans.map((c) => cardRow(cardView(c), c)));
-  return <>{foldRuns(rows, expand, undefined, enter, after)}</>;
+  return <>{turnRows(rows, { nested: blocks !== undefined, running, scope: keys?.scope, className: enter, after })}</>;
 }
 
 /**
@@ -762,7 +723,8 @@ function liveRows(
   const cards = new Map(all.map((c) => [c.parent_id, c]));
   let tools = keys?.tools ?? 0;
   return scope.map((b, i): ReplyRow | null => {
-    if (b.type === "text") return b.text.trim() ? { node: <Markdown key={i} className={enter} text={b.text} /> } : null;
+    if (b.type === "text")
+      return b.text.trim() ? { node: <Markdown key={i} className={enter} text={b.text} />, message: true } : null;
     if (b.type === "thought") return { node: <Thought key={i} className={enter} text={b.text} />, thought: true };
     if (b.type === "agent_image") return { node: <AgentImageChip key={i} path={b.path} name={b.name} /> };
     const card = cards.get(b.tool_call_id);
@@ -770,49 +732,37 @@ function liveRows(
     const tc: ToolCall | undefined = turn.toolCalls[b.tool_call_id];
     const status = tc?.status ?? null;
     const n = tools++;
-    return {
-      node: (
-        <ToolCallView
-          key={i}
-          className={enter}
-          tool={liveTool(tc?.title ?? null, tc?.kind, tc?.input)}
-          status={status}
-          output={typeof tc?.content === "string" ? tc.content : null}
-          images={tc?.images}
-          stateKey={keys && `${keys.scope}/tool:${n}`}
-        />
-      ),
-      tool: {
-        failed: status === "failed",
-        running: status === "in_progress" || status === "pending",
-      },
-    };
+    const tool = liveTool(tc?.title ?? null, tc?.kind, tc?.input);
+    return toolRow(
+      <ToolCallView
+        key={i}
+        className={enter}
+        tool={tool}
+        status={status}
+        output={typeof tc?.content === "string" ? tc.content : null}
+        images={tc?.images}
+        stateKey={keys && `${keys.scope}/tool:${n}`}
+      />,
+      tool,
+      status,
+      tc?.images?.length,
+    );
   });
 }
 
 /**
- * How many of the live reply's first blocks carry on the run of tool calls
- * and sub-agents `turn` ends with: the history's turn the agent is still
- * running, and those blocks fold with its run there. None when it ends
- * otherwise.
+ * How many of the live reply's first blocks carry on `turn`, the history's
+ * turn the agent is still running (or just ended, until the history has the
+ * rest): through its last thought or tool call, so the turn's work folds
+ * under its one line there. What follows (the answer as it streams) shows in
+ * the live turn, and the history row does not redraw for it. None after a
+ * user's message.
  */
 export function carriedBlocks(turn: HistoryTurn, live: LiveTurn): number {
   if (turn.role === "user") return 0;
-  const called = new Set(
-    turn.blocks.flatMap((b) => (b.type === "tool_call" && b.tool_call_id ? [b.tool_call_id] : [])),
-  );
-  // Its last block that shows as a row, as HistoryBlocks draws them.
-  const last = [...turn.blocks].reverse().find((b) => {
-    if (b.type === "text") return !!b.text.trim();
-    if (b.type === "tool_result") return shownResult(b, called);
-    return b.type === "thought" || b.type === "tool_call" || b.type === "agent_image";
-  });
-  if (last?.type !== "tool_call") return 0;
   let n = 0;
-  for (const [i, b] of (live.message?.content ?? []).entries()) {
-    if (b.type === "tool_call") n = i + 1;
-    else if (b.type !== "text" || b.text.trim()) break;
-  }
+  for (const [i, b] of (live.message?.content ?? []).entries())
+    if (b.type === "tool_call" || b.type === "thought") n = i + 1;
   return n;
 }
 

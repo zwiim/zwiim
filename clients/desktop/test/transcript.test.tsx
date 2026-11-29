@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_CAPABILITIES,
   clockTime,
@@ -15,13 +15,15 @@ import {
 } from "@zwiim/sdk";
 import { FileLinksContext, linkText, Markdown, workspaceFile, type FileLinks } from "@/components/Markdown";
 import { errorMessage, HostProvider } from "@/lib/host-context";
-import { rememberExpandToolCalls } from "@/lib/prefs";
+import { rememberFoldFinishedTurns } from "@/lib/prefs";
 import { dropForkedDraft, forkedDraft } from "@/panels/forkedDraft";
 import { RequestCard } from "@/panels/RequestCard";
 import { rowGap } from "@/panels/Transcript";
 import { SessionPanel } from "@/panels/SessionPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
+// Most tests read a turn's rows: its fold starts open. The fold's own tests turn this back on.
+beforeEach(() => rememberFoldFinishedTurns(false));
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
@@ -100,9 +102,14 @@ describe("transcript", () => {
     const { controller } = await openSession(t);
     const rows = [...screen.getByTestId("history").querySelectorAll(":scope > [data-index]")];
     expect(rows.map((r) => /\bpt-\S+/.exec(r.className)?.[0] ?? "")).toEqual(["", "pt-4", "pt-6"]);
+    // The reply: its fold line, then its answer 16px below.
     const reply = rows[1]!.querySelector(":scope > div")!;
     const kids = [...reply.children];
-    expect(kids.map((k) => /\bmt-\S+/.exec(k.className)?.[0] ?? "")).toEqual(["", "mt-4", "mt-0.5", "mt-4"]);
+    expect(kids.map((k) => k.getAttribute("data-testid") ?? k.textContent)).toEqual(["turn-fold", "markdown"]);
+    expect(kids.map((k) => /\bmt-\S+/.exec(k.className)?.[0] ?? "")).toEqual(["", "mt-4"]);
+    // Inside the fold, a message sits 8px clear of the steps, the steps 2px apart.
+    const inside = [...screen.getByTestId("turn-fold").querySelector(".collapsible > div > div")!.children];
+    expect(inside.map((k) => /\bmt-\S+/.exec(k.className)?.[0] ?? "")).toEqual(["", "mt-2", "mt-0.5"]);
     controller.dispose();
   });
 
@@ -890,74 +897,119 @@ describe("reset to a message", () => {
   });
 });
 
-describe("tool runs", () => {
+describe("turn folds", () => {
   const call = (id: string, title: string, input: string) =>
     ({ type: "tool_call", tool_call_id: id, title, input_preview: input, status: null }) as const;
   const result = (id: string, is_error = false) =>
     ({ type: "tool_result", tool_call_id: id, output_preview: "out", is_error }) as const;
+  const line = (fold: HTMLElement) => fold.querySelector<HTMLButtonElement>(":scope button")!;
+  beforeEach(() => rememberFoldFinishedTurns(true));
 
-  it("folds three or more tool calls in a row into one row that opens to list them", async () => {
+  it("folds a finished turn's work under one line, its answer after it", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
       turns: [
+        turn("u1", "user", [{ type: "text", text: "go" }]),
         turn("t1", "assistant", [
-          call("c1", "Read", "a.ts"),
+          { type: "text", text: "Looking first." },
+          { type: "thought", text: "Planning" },
+          call("c1", "Read", JSON.stringify({ file_path: "a.ts" })),
           result("c1"),
-          call("c2", "Read", "b.ts"),
+          call("c2", "Bash", JSON.stringify({ command: "cargo test" })),
           result("c2", true),
           { type: "text", text: " " },
-          call("c3", "Read", "c.ts"),
-          result("c3"),
-          { type: "text", text: "Looked around." },
-          call("c4", "Read", "d.ts"),
-          call("c5", "Read", "e.ts"),
+          { type: "text", text: "Lock added." },
+          call("c3", "Edit", JSON.stringify({ file_path: "a.ts", old_string: "a", new_string: "b" })),
+          call("c4", "Bash", JSON.stringify({ command: "cargo clippy" })),
+          { type: "text", text: "All done." },
         ]),
       ],
     });
     const { controller } = await openSession(t);
-    // A blank text does not split the run; a reply does, and two in a row stay as they are.
-    const run = screen.getByTestId("tool-run");
-    const row = within(run).getAllByRole("button")[0]!;
-    expect(row.textContent).toBe("3 tool calls 1 failed");
-    expect(within(run).getAllByTestId("tool-call")).toHaveLength(3);
-    expect(screen.getAllByTestId("tool-call")).toHaveLength(5);
-    expect(row.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(row);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    // An opened run keeps the 2px grouping of its rows.
-    const body = within(run).getAllByTestId("tool-call")[0]!.parentElement!;
-    expect(body.className).toContain("gap-0.5");
-    expect(body.className).not.toContain("gap-2.5");
+    const fold = screen.getByTestId("turn-fold");
+    const button = line(fold);
+    // A blank text is no message; the answer after the last step is not in the fold.
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("4 tool calls, 2 messages");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    // Folded: each kind's icon, its count past one, and the counts in words for a screen reader.
+    const kinds = within(fold).getByTestId("fold-kinds");
+    expect(kinds.querySelector(".lucide-file-text")).toBeTruthy();
+    expect(kinds.querySelector(".lucide-file-pen")).toBeTruthy();
+    expect(kinds.querySelector(".lucide-terminal")!.parentElement!.textContent).toBe("2, 2 commands");
+    expect(button.textContent).toContain("1 file read");
+    expect(button.textContent).toContain("1 file edited");
+    // Nothing it holds is mounted; the answer shows.
+    expect(screen.queryAllByTestId("tool-call")).toHaveLength(0);
+    expect(screen.queryByText("Looking first.")).toBeNull();
+    expect(screen.getByText("All done.")).toBeTruthy();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).queryByTestId("fold-kinds")).toBeNull();
+    expect(within(fold).getAllByTestId("tool-call")).toHaveLength(4);
+    expect(within(fold).getByTestId("thought")).toBeTruthy();
+    expect(within(fold).getByText("Lock added.")).toBeTruthy();
+    expect(within(fold).queryByText("All done.")).toBeNull();
+    // No card around it: the steps and messages sit right in the fold.
+    expect(within(fold).getAllByTestId("tool-call")[0]!.parentElement!.className).toContain("flex-col");
     controller.dispose();
   });
 
-  it("folds nothing and opens thinking where every tool call shows", async () => {
-    rememberExpandToolCalls(true);
+  it("starts finished turns open when the setting is off, and folds them when it comes back on", async () => {
+    rememberFoldFinishedTurns(false);
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
-      turns: [
-        turn("t1", "assistant", [
-          { type: "thought", text: "Planning the fix" },
-          call("c1", "Read", "a.ts"),
-          call("c2", "Read", "b.ts"),
-          call("c3", "Read", "c.ts"),
-        ]),
-      ],
+      turns: [turn("t1", "assistant", [call("c1", "Read", "a.ts"), { type: "text", text: "ok" }])],
     });
     const { controller } = await openSession(t);
-    expect(screen.queryByTestId("tool-run")).toBeNull();
-    expect(screen.getAllByTestId("tool-call")).toHaveLength(3);
-    // Every row starts closed, thinking too.
-    const thought = within(screen.getByTestId("thought")).getByRole("button");
-    expect(thought.getAttribute("aria-expanded")).toBe("false");
-    act(() => rememberExpandToolCalls(false));
-    expect(screen.getByTestId("tool-run")).toBeTruthy();
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByTestId("tool-call")).toHaveLength(1);
+    act(() => rememberFoldFinishedTurns(true));
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
     controller.dispose();
   });
 
-  it("folds a live run as it grows, its count shimmering while one runs", async () => {
+  it("has no fold line for a reply with nothing but its answer", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [turn("t1", "assistant", [{ type: "text", text: "Just words." }])],
+    });
+    const { controller } = await openSession(t);
+    expect(screen.queryByTestId("turn-fold")).toBeNull();
+    expect(screen.getByText("Just words.")).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("folds or opens every turn with ⌥-click, until one is toggled on its own", async () => {
+    const t = new FakeTransport();
+    const work = (id: string) => [call(`${id}a`, "Read", "a.ts"), { type: "text", text: `answer ${id}` }] as HistoryTurn["blocks"];
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("u1", "user", [{ type: "text", text: "one" }]),
+        turn("t1", "assistant", work("1")),
+        turn("u2", "user", [{ type: "text", text: "two" }]),
+        turn("t2", "assistant", work("2")),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const expanded = () => screen.getAllByTestId("turn-fold").map((f) => line(f).getAttribute("aria-expanded"));
+    expect(expanded()).toEqual(["false", "false"]);
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    expect(expanded()).toEqual(["true", "true"]);
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[1]!));
+    expect(expanded()).toEqual(["true", "false"]);
+    // ⌥ on a folded line opens them all; on an open one, folds them all.
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[1]!), { altKey: true });
+    expect(expanded()).toEqual(["true", "true"]);
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    expect(expanded()).toEqual(["false", "false"]);
+    controller.dispose();
+  });
+
+  it("keeps the running turn open as it grows, and folds it once it ends", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
@@ -966,23 +1018,22 @@ describe("tool runs", () => {
         type: "event",
         event: { session_id: "s1", seq, type: "agent.tool_call", payload: { tool_call_id: id, title: `Read ${id}.ts`, kind: "read", status: "in_progress", content: null } },
       });
-    await start(2, "a");
-    await start(3, "b");
-    expect(screen.queryByTestId("tool-run")).toBeNull();
-    await start(4, "c");
-    const run = screen.getByTestId("tool-run");
-    expect(run.textContent).toContain("3 tool calls");
-    expect(within(run).getByText("3 tool calls").className).toContain("animate-shimmer");
-    for (const [seq, id] of [[5, "a"], [6, "b"], [7, "c"]] as const)
-      await frame({
-        type: "event",
-        event: { session_id: "s1", seq, type: "agent.tool_call_update", payload: { tool_call_id: id, title: null, status: "completed", content: null } },
-      });
-    expect(within(screen.getByTestId("tool-run")).getByText("3 tool calls").className).not.toContain("animate-shimmer");
+    await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.user_message", payload: { message_id: "m1", blocks: [{ type: "text", text: "go" }] } } });
+    await start(3, "a");
+    await start(4, "b");
+    const fold = screen.getByTestId("turn-fold");
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls");
+    // A running row's words shimmer.
+    expect(within(fold).getAllByTestId("row-words")[0]!.className).toContain("animate-shimmer");
+    await frame({ type: "event", event: { session_id: "s1", seq: 5, type: "agent.message_delta", payload: { text: "Done reading." } } });
+    await frame({ type: "event", event: { session_id: "s1", seq: 6, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Done reading.")).toBeTruthy();
     controller.dispose();
   });
 
-  it("folds sub-agents in with the tool calls, a failed one counted with the failed calls", async () => {
+  it("counts sub-agents as agents on the line", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
@@ -1004,62 +1055,20 @@ describe("tool runs", () => {
       ],
     });
     const { controller } = await openSession(t);
-    const run = screen.getByTestId("tool-run");
-    const row = within(run).getAllByRole("button")[0]!;
-    expect(row.textContent).toBe("2 tool calls, 1 sub-agent 2 failed");
-    fireEvent.click(row);
+    const fold = screen.getByTestId("turn-fold");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls, 1 agent");
+    expect(within(fold).getByTestId("fold-kinds").querySelector(".lucide-bot")).toBeTruthy();
+    fireEvent.click(line(fold));
     // The card inside the fold still opens to what its sub-agent did.
-    const card = within(run).getByTestId("subagent-card");
+    const card = within(fold).getByTestId("subagent-card");
     fireEvent.click(card.querySelector<HTMLButtonElement>(":scope > button")!);
     expect(within(card).getByTestId("subagent-body").textContent).toContain("dug in");
+    // A sub-agent's own rows have no fold line of their own.
+    expect(within(card).queryByTestId("turn-fold")).toBeNull();
     controller.dispose();
   });
 
-  it("keeps a live fold shimmering while a sub-agent in it runs, its clock ticking", async () => {
-    const t = new FakeTransport();
-    const { controller, frame } = await openSession(t);
-    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
-    const ev = (seq: number, type: string, payload: object) =>
-      frame({ type: "event", event: { session_id: "s1", seq, type, payload } });
-    const tool = (id: string) => ({
-      tool_call_id: id,
-      title: `Read ${id}.ts`,
-      kind: "read",
-      status: "in_progress",
-      content: null,
-    });
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-10-24T10:00:30Z"));
-      await ev(2, "agent.tool_call", tool("a"));
-      await ev(3, "agent.tool_call", tool("b"));
-      await ev(4, "agent.tool_call", {
-        ...tool("fold1"),
-        title: "Agent",
-        kind: "other",
-        subagent: { description: "Survey", started_at: "2026-10-24T10:00:00.000Z" },
-      });
-      for (const [seq, id] of [
-        [5, "a"],
-        [6, "b"],
-      ] as const)
-        await ev(seq, "agent.tool_call_update", { tool_call_id: id, title: null, status: "completed", content: null });
-      const run = screen.getByTestId("tool-run");
-      const label = within(run).getByText("2 tool calls, 1 sub-agent");
-      expect(label.className).toContain("animate-shimmer");
-      const card = within(run).getByTestId("subagent-card");
-      expect(within(card).getByTestId("subagent-elapsed").textContent).toBe("30s");
-      act(() => void vi.advanceTimersByTime(2000));
-      expect(within(card).getByTestId("subagent-elapsed").textContent).toBe("32s");
-      await ev(7, "agent.tool_call_update", { tool_call_id: "fold1", title: null, status: "completed", content: null });
-      expect(within(run).getByText("2 tool calls, 1 sub-agent").className).not.toContain("animate-shimmer");
-    } finally {
-      vi.useRealTimers();
-    }
-    controller.dispose();
-  });
-
-  it("carries the running turn's run from the history on into the live turn, as one fold", async () => {
+  it("carries the running turn on from the history into one fold, kept open once the history has it", async () => {
     const t = new FakeTransport();
     const user = turn("u1", "user", [{ type: "text", text: "go" }]);
     const before = [call("c1", "Read", "a.ts"), result("c1"), call("c2", "Read", "b.ts"), result("c2")];
@@ -1070,7 +1079,6 @@ describe("tool runs", () => {
     const { controller, frame } = await openSession(t);
     // Reopened mid-turn: the history holds the turn the agent is still running.
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
-    expect(screen.queryByTestId("tool-run")).toBeNull();
     const start = (seq: number, id: string) =>
       frame({
         type: "event",
@@ -1082,22 +1090,18 @@ describe("tool runs", () => {
         },
       });
     await start(2, "c3");
-    const run = screen.getByTestId("tool-run");
-    expect(within(screen.getByTestId("history")).getByTestId("tool-run")).toBe(run);
-    expect(within(run).getByText("3 tool calls").className).toContain("animate-shimmer");
-    expect(within(run).getAllByTestId("tool-call")).toHaveLength(3);
+    const fold = screen.getByTestId("turn-fold");
+    expect(within(screen.getByTestId("history")).getByTestId("turn-fold")).toBe(fold);
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).getAllByTestId("tool-call")).toHaveLength(3);
     expect(within(screen.getByTestId("live-turn")).queryAllByTestId("tool-call")).toHaveLength(0);
-    const row = within(run).getAllByRole("button")[0]!;
-    fireEvent.click(row);
-
-    // It grows in place: the same row, still open.
-    await start(3, "c4");
-    expect(screen.getByTestId("tool-run")).toBe(run);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    expect(row.textContent).toBe("4 tool calls");
-
-    // The turn ends and the history catches up: the fold is where it was, still open.
-    const after = [...before, call("c3", "Read", "c3.ts"), result("c3"), call("c4", "Read", "c4.ts"), result("c4")];
+    // Its answer streams after it in the live turn.
+    await frame({ type: "event", event: { session_id: "s1", seq: 3, type: "agent.message_delta", payload: { text: "Read them." } } });
+    expect(within(screen.getByTestId("live-turn")).getByText("Read them.")).toBeTruthy();
+    // Chosen open, it stays open once the turn ends and the history catches up.
+    fireEvent.click(line(fold));
+    fireEvent.click(line(fold));
+    const after = [...before, call("c3", "Read", "c3.ts"), result("c3"), { type: "text" as const, text: "Read them." }];
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
       turns: [user, turn("a1", "assistant", after)],
@@ -1107,14 +1111,14 @@ describe("tool runs", () => {
       event: { session_id: "s1", seq: 4, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } },
     });
     await act(() => tick());
-    const runs = screen.getAllByTestId("tool-run");
-    expect(runs).toHaveLength(1);
-    expect(within(runs[0]!).getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("true");
-    expect(within(runs[0]!).getAllByTestId("tool-call")).toHaveLength(4);
+    const folds = screen.getAllByTestId("turn-fold");
+    expect(folds).toHaveLength(1);
+    expect(line(folds[0]!).getAttribute("aria-expanded")).toBe("true");
+    expect(within(folds[0]!).getAllByTestId("tool-call")).toHaveLength(3);
     controller.dispose();
   });
 
-  it("does not carry a finished turn's run into the next one", async () => {
+  it("does not carry a finished turn's work into the next one", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
@@ -1143,8 +1147,7 @@ describe("tool runs", () => {
         payload: { tool_call_id: "c3", title: "Read c.ts", kind: "read", status: "in_progress", content: null },
       },
     });
-    expect(screen.queryByTestId("tool-run")).toBeNull();
-    expect(within(screen.getByTestId("history")).getAllByTestId("tool-call")).toHaveLength(2);
+    expect(screen.getAllByTestId("turn-fold")).toHaveLength(2);
     expect(within(screen.getByTestId("live-turn")).getAllByTestId("tool-call")).toHaveLength(1);
     controller.dispose();
   });
@@ -1181,18 +1184,14 @@ describe("tool runs", () => {
   }
   const expanded = (el: HTMLElement) => within(el).getAllByRole("button")[0]!.getAttribute("aria-expanded");
 
-  it("keeps a call opened live open as it folds and once the history has it", async () => {
+  it("keeps a call opened live open once the history has it", async () => {
     const t = new FakeTransport();
     const before = [call("c1", "Read", "a.ts"), result("c1")];
     const { controller, start, history, finish } = await runningTurn(t, before);
     await start(2, "c2");
-    fireEvent.click(within(screen.getAllByTestId("tool-call")[1]!).getAllByRole("button")[0]!);
-
-    // A third call folds the run: the call is still open inside it.
     await start(3, "c3");
-    const run = screen.getByTestId("tool-run");
-    fireEvent.click(within(run).getAllByRole("button")[0]!);
-    expect(within(run).getAllByTestId("tool-call").map(expanded)).toEqual(["false", "true", "false"]);
+    fireEvent.click(within(screen.getAllByTestId("tool-call")[1]!).getAllByRole("button")[0]!);
+    expect(screen.getAllByTestId("tool-call").map(expanded)).toEqual(["false", "true", "false"]);
 
     t.handlers["session.history"] = history([
       ...before,
@@ -1203,19 +1202,19 @@ describe("tool runs", () => {
     ]);
     await finish(4);
     await act(() => tick());
-    const calls = within(screen.getByTestId("tool-run")).getAllByTestId("tool-call");
-    expect(calls.map(expanded)).toEqual(["false", "true", "false"]);
+    // Finished, the turn folds; opened again, the call is as it was left.
+    const fold = screen.getByTestId("turn-fold");
+    fireEvent.click(line(fold));
+    expect(within(fold).getAllByTestId("tool-call").map(expanded)).toEqual(["false", "true", "false"]);
     controller.dispose();
   });
 
-  it("keeps the run carried on into a finished turn as one fold until the history has the turn", async () => {
+  it("keeps the turn carried on into a finished turn as one fold until the history has the turn", async () => {
     const t = new FakeTransport();
     const before = [call("c1", "Read", "a.ts"), result("c1"), call("c2", "Read", "b.ts"), result("c2")];
     const { controller, start, history, finish } = await runningTurn(t, before);
     await start(2, "c3");
-    const run = screen.getByTestId("tool-run");
-    const row = within(run).getAllByRole("button")[0]!;
-    fireEvent.click(row);
+    const fold = screen.getByTestId("turn-fold");
 
     // The turn ends; the history is slow to come back.
     let reload: () => void = () => {};
@@ -1223,18 +1222,18 @@ describe("tool runs", () => {
     t.handlers["session.history"] = (p) => new Promise((done) => (reload = () => done(slow(p))));
     await finish(3);
     await act(() => tick());
-    expect(screen.getAllByTestId("tool-run")).toEqual([run]);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    expect(within(run).getAllByTestId("tool-call")).toHaveLength(3);
+    expect(screen.getAllByTestId("turn-fold")).toEqual([fold]);
+    fireEvent.click(line(fold));
+    expect(within(fold).getAllByTestId("tool-call")).toHaveLength(3);
     for (const live of screen.queryAllByTestId("live-turn"))
       expect(within(live).queryAllByTestId("tool-call")).toHaveLength(0);
 
     await act(async () => reload());
     await act(() => tick());
-    const runs = screen.getAllByTestId("tool-run");
-    expect(runs).toHaveLength(1);
-    expect(expanded(runs[0]!)).toBe("true");
-    expect(within(runs[0]!).getAllByTestId("tool-call")).toHaveLength(3);
+    const folds = screen.getAllByTestId("turn-fold");
+    expect(folds).toHaveLength(1);
+    expect(line(folds[0]!).getAttribute("aria-expanded")).toBe("true");
+    expect(within(folds[0]!).getAllByTestId("tool-call")).toHaveLength(3);
     controller.dispose();
   });
 });
@@ -2145,7 +2144,7 @@ describe("sub-agent cards", () => {
     controller.dispose();
   });
 
-  it("folds a sub-agent whose launch is not in the reply with the run it follows", async () => {
+  it("folds a sub-agent whose launch is not in the reply with the turn's work", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
@@ -2168,10 +2167,10 @@ describe("sub-agent cards", () => {
       }),
     );
     await frame(event(4, "agent.subagent_message_delta", { parent_id: "x9", text: "orphan says" }));
-    const run = screen.getByTestId("tool-run");
-    expect(within(run).getAllByRole("button")[0]!.textContent).toContain("2 tool calls, 1 sub-agent");
-    fireEvent.click(within(run).getAllByRole("button")[0]!);
-    expect(within(run).getAllByTestId("subagent-card")).toHaveLength(1);
+    // It folds with the turn's work, counted as an agent.
+    const fold = screen.getByTestId("turn-fold");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls, 1 agent");
+    expect(within(fold).getAllByTestId("subagent-card")).toHaveLength(1);
     controller.dispose();
   });
 

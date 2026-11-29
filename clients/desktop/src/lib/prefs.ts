@@ -412,13 +412,17 @@ export function rememberAlwaysShowContext(on: boolean): void {
   write("always_show_context", on);
 }
 
-/** Whether a reply shows every tool call on its own row and its thinking open, folding nothing. */
-export function expandToolCalls(): boolean {
-  return read<unknown>("expand_tool_calls", false) === true;
+/**
+ * Whether a finished turn's work (its thinking, tool calls and the messages
+ * between them) starts folded under its one line. On unless turned off;
+ * someone who had every tool call shown keeps their turns open.
+ */
+export function foldFinishedTurns(): boolean {
+  return read<unknown>("fold_finished_turns", read<unknown>("expand_tool_calls", false) !== true) !== false;
 }
 
-export function rememberExpandToolCalls(on: boolean): void {
-  write("expand_tool_calls", on);
+export function rememberFoldFinishedTurns(on: boolean): void {
+  write("fold_finished_turns", on);
 }
 
 /** Whether a pull request waiting on checks offers Auto-merge. Off leaves plain Merge. */

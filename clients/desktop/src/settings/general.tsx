@@ -1,14 +1,22 @@
-// The General tab's settings: what this computer's host does while nobody has
-// the app open.
+// The General tab's own settings: how finished turns read, and what this
+// computer's host does while nobody has the app open.
 
 import { useEffect, useState } from "react";
 import { reachability, type KeepAwakeMode, type KeepAwakeStatus, type Reachability } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import type { HostLoginStatus, NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
+import { foldFinishedTurns, rememberFoldFinishedTurns } from "@/lib/prefs";
+import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import type { SettingMeta } from "@/settings/registry";
 import { SettingRow, ToggleRow } from "@/settings/rows";
+
+/** Whether a finished turn's work starts folded under its one line. */
+export function FoldFinishedTurnsToggle({ setting }: { setting: SettingMeta }) {
+  const on = usePref(foldFinishedTurns);
+  return <ToggleRow setting={setting} testId="fold-finished-turns" checked={on} onChange={rememberFoldFinishedTurns} />;
+}
 
 /** Whether the host on this computer starts at login. Hidden where it cannot. */
 export function HostLoginToggle({ bridge, setting }: { bridge: NativeBridge; setting: SettingMeta }) {

@@ -1076,20 +1076,21 @@ where one disagrees with the sections above, the sections above win.
   the reason "Options change between turns", and a shortcut press shows the same
   message as an error line above the composer. The phone says Auto too, but
   still asks first.
-- Desktop folds three or more consecutive tool calls and sub-agent cards into
-  one row, as the phone does: a layers icon, `n tool calls`, `m sub-agents` or
-  `n tool calls, m sub-agents` (shimmering while a call or a sub-agent runs) and
-  `n failed` in `destructive`, failed sub-agents counted with failed calls. It
-  opens to its own rows behind a left rule, as a sub-agent card does, and a
-  history run stays open as it was left. A blank text between calls does not
-  split a run; a reply, a thought or an image does. While a turn runs, a run
-  its history ends with folds on with the live reply's first calls as one row,
-  which keeps the history row's place and open state, and stays one row once
-  the turn ends until the history has it. A call or sub-agent card opened in
-  a live reply, that one or a new turn's, stays open once the history has it,
-  folded or not. A
-  sub-agent whose launch is not in the reply shows last and folds with a run it
-  follows, as on the phone.
+- Desktop folds each turn's work (spec §6.3): everything from the user's
+  message to the answer (thinking, tool calls, sub-agents and the messages
+  between them) sits under one line, `10 tool calls, 2 messages` or `12 tool
+  calls, 3 agents, 3 messages` (zero parts dropped, singular for one;
+  `Thinking` when that is all there is), with a chevron. Folded, the line
+  adds each kind's icon with its count past one, and the counts in words for
+  a screen reader. What follows the turn's last step is its answer, shown
+  under the line. The running turn stays open; a finished one starts folded
+  unless Settings › General › **Finished turns start folded** is off. A click
+  toggles one turn, ⌥-click folds or opens every turn. A turn's fold, rows
+  and sub-agents keep their open state while the session is open, and a turn
+  opened live stays as it was once the history has it. While a turn the
+  history holds is still running, the live reply's work up to its last step
+  folds with it there; its answer streams in the live turn. The fold opens
+  and closes over 200ms inside the row the transcript measures.
 - Desktop's tool rows (spec §6.3): the kind's icon (a + on hover, a − while
   open), what the call did in plain words ("Read a.rs", "Run cargo", "Ask
   deepwiki"), then the raw path or command in a grey mono chip (`rounded-chip`,
