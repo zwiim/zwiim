@@ -106,3 +106,60 @@ export function settingRows(options: SessionOptions, query: string): SettingRow[
   if (options.fast != null && hit("Fast speed")) rows.push({ kind: "fast", value: "fast", label: "Fast", description: null });
   return rows;
 }
+
+/** Every level in `lists`, each list's order kept: a level one list has between two others goes there. */
+export function mergeLevels(lists: OptionValue[][]): OptionValue[] {
+  const out: OptionValue[] = [];
+  for (const list of lists) {
+    let at = -1;
+    for (const v of list) {
+      const found = out.findIndex((o) => o.value === v.value);
+      if (found >= 0) at = found;
+      else out.splice(++at, 0, v);
+    }
+  }
+  return out;
+}
+
+export interface ThinkingLevel {
+  value: string;
+  label: string;
+  /** Why the model can't use it; null where it can. */
+  reason: string | null;
+}
+
+/** The Thinking control: the levels on offer, or a line saying why there are none. */
+export type Thinking = { levels: ThinkingLevel[]; note: string | null } | { levels: null; note: string };
+
+/**
+ * The thinking levels to offer on `model`. `own` is the model's own list where it is known (null: it has
+ * none), undefined where it is not (it has not run here): then the agent-wide list stands in, all of it
+ * open and with no "tops out" note. A known list shows every level the agent offers on any model, with
+ * the ones this model lacks closed and the reason given.
+ */
+export function thinkingFor(
+  agent: AgentSummary,
+  agentName: string,
+  model: { value: string; label: string } | null,
+  own: { values: OptionValue[] } | null | undefined,
+): Thinking {
+  const byModel = Object.values(agent.effort_by_model ?? {}).flatMap((o) => (o ? [o.values] : []));
+  const all = mergeLevels([...(own ? [own.values] : []), agent.options?.effort?.values ?? [], ...byModel]);
+  if (!all.length) return { levels: null, note: `Set by ${agentName}` };
+  if (own === undefined) {
+    const guess = agent.options?.effort?.values ?? [];
+    return guess.length
+      ? { levels: guess.map((v) => ({ value: v.value, label: v.label, reason: null })), note: null }
+      : { levels: null, note: `Set by ${agentName}` };
+  }
+  const name = model?.label ?? "This model";
+  if (!own?.values.length) return { levels: null, note: `${name} has no thinking levels` };
+  const offered = new Set(own.values.map((v) => v.value));
+  const top = all.reduce((last, v, i) => (offered.has(v.value) ? i : last), -1);
+  const levels = all.map((v, i) => ({
+    value: v.value,
+    label: v.label,
+    reason: offered.has(v.value) ? null : i > top ? `${name} tops out at ${all[top]!.label}` : `${name} has no ${v.label}`,
+  }));
+  return { levels, note: levels.find((l) => l.reason)?.reason ?? null };
+}

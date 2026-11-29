@@ -108,15 +108,13 @@ const list = () => screen.getByRole("listbox", { name: /models$/ });
 const option = (name: RegExp) => within(list()).getByRole("option", { name });
 const names = () => within(list()).getAllByRole("option").map((o) => o.getAttribute("aria-label"));
 const agentChip = (q: { name: string | RegExp }) => within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", q);
-const effortRow = () => within(dialog()).getByRole("button", { name: /^Effort: / });
-const modeRow = () => within(dialog()).getByRole("button", { name: /^Mode: / });
-/** Opens the Mode or Effort side list and returns its entry for `item`. */
-function side(row: "Mode" | "Effort", item: string) {
+const thinking = () => within(dialog()).queryByRole("radiogroup", { name: "Thinking" });
+const modes = () => within(dialog()).getByRole("radiogroup", { name: "Mode" });
+/** Opens the picker and returns the Thinking or Mode radio for `item`. */
+function radio(group: "Mode" | "Thinking", item: string) {
   open();
-  fireEvent.click(row === "Mode" ? modeRow() : effortRow());
-  return screen.queryByRole("menuitemradio", { name: new RegExp(`^${item}`) });
+  return within(within(dialog()).getByRole("radiogroup", { name: group })).getByRole("radio", { name: item });
 }
-
 const rememberedEffort = (model: string) => modelEffort({ agent: "claude_code", model });
 
 describe("model picker", () => {
@@ -130,12 +128,12 @@ describe("model picker", () => {
     render(picker({ options: { ...claudeOptions("sonnet", "normal", ["normal", "plan"]), effort: null } }));
     expect(chip().getAttribute("aria-label")).toBe("Ask mode, Claude Code, Sonnet");
     open();
-    expect(effortRow().getAttribute("aria-label")).toBe("Effort: not offered");
-    expect(effortRow().getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(effortRow());
-    expect(screen.queryByRole("menu", { name: "Effort" })).toBeNull();
-    expect(side("Mode", "Auto")).toBeNull();
-    expect(screen.getByRole("menuitemradio", { name: /^Plan/ })).toBeTruthy();
+    expect(thinking()).toBeNull();
+    expect(within(dialog()).getByText("Sonnet has no thinking levels")).toBeTruthy();
+    const auto = radio("Mode", "Auto");
+    expect(auto.getAttribute("aria-disabled")).toBe("true");
+    expect(within(dialog()).getByText("Claude Code has no Auto mode")).toBeTruthy();
+    expect(radio("Mode", "Plan").getAttribute("aria-disabled")).toBeNull();
   });
 
   it("names an agent the list does not offer by its own name", () => {
@@ -261,11 +259,9 @@ describe("model picker", () => {
   it("closes when the options lock, and focus returns to the chip", () => {
     const onChange = vi.fn();
     const { rerender } = render(picker({ onChange }));
-    side("Effort", "High");
-    expect(screen.getByRole("menu", { name: "Effort" })).toBeTruthy();
+    radio("Thinking", "High").focus();
     rerender(picker({ onChange, disabled: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("menu")).toBeNull();
     expect(chip().getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(chip());
     fireEvent.click(chip());
@@ -287,64 +283,64 @@ describe("model picker", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Escape closes the side list first, then the panel, without changing anything", () => {
+  it("Escape on a setting closes the panel without changing anything", () => {
     const onChange = vi.fn();
     render(picker({ onChange }));
-    expect(side("Effort", "Medium")?.getAttribute("aria-checked")).toBe("true");
-    fireEvent.keyDown(screen.getByRole("menu", { name: "Effort" }), { key: "Escape" });
-    expect(screen.queryByRole("menu", { name: "Effort" })).toBeNull();
-    expect(dialog()).toBeTruthy();
-    expect(document.activeElement).toBe(effortRow());
-    fireEvent.keyDown(dialog(), { key: "Escape" });
+    const medium = radio("Thinking", "Medium");
+    expect(medium.getAttribute("aria-checked")).toBe("true");
+    medium.focus();
+    fireEvent.keyDown(medium, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(chip());
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("opens a side list with ArrowRight and closes it with ArrowLeft", () => {
-    render(picker());
-    open();
-    const row = effortRow();
-    row.focus();
-    fireEvent.keyDown(row, { key: "ArrowRight" });
-    const menu = screen.getByRole("menu", { name: "Effort" });
-    expect(document.activeElement).toBe(within(menu).getByRole("menuitemradio", { name: /^Medium/ }));
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(within(menu).getByRole("menuitemradio", { name: /^High/ }));
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
-    expect(screen.queryByRole("menu", { name: "Effort" })).toBeNull();
-    expect(document.activeElement).toBe(row);
+  it("moves inside a segment with the arrows, skipping levels the model can't use", () => {
+    const onChange = vi.fn();
+    render(picker({ onChange }));
+    const medium = radio("Thinking", "Medium");
+    medium.focus();
+    fireEvent.keyDown(medium, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith({ effort: "high" });
+    expect(document.activeElement).toBe(radio("Thinking", "High"));
+    // Extra high is Opus's, not Sonnet's: the arrow goes past it to Max.
+    fireEvent.keyDown(radio("Thinking", "High"), { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith({ effort: "max" });
   });
 
   it("picks an effort and remembers it for the model", () => {
     const onChange = vi.fn();
     render(picker({ onChange }));
-    fireEvent.click(side("Effort", "High")!);
+    fireEvent.click(radio("Thinking", "High"));
     expect(onChange).toHaveBeenCalledWith({ effort: "high" });
-    expect(screen.queryByRole("menu", { name: "Effort" })).toBeNull();
+    expect(dialog()).toBeTruthy();
     expect(rememberedEffort("sonnet")).toBe("high");
   });
 
   it("switches to Auto directly, without a confirmation", () => {
     const onChange = vi.fn();
     render(picker({ onChange }));
-    fireEvent.click(side("Mode", "Auto")!);
+    expect(within(open()).getByText("Asks before edits")).toBeTruthy();
+    fireEvent.click(radio("Mode", "Auto"));
     expect(onChange).toHaveBeenCalledWith({ mode: "unattended" });
-    expect(screen.queryByRole("menu", { name: "Mode" })).toBeNull();
+    expect(dialog()).toBeTruthy();
   });
 
   it("makes the Auto state obvious", () => {
     render(picker({ options: claudeOptions("sonnet", "unattended") }));
     expect(chip().getAttribute("aria-label")).toMatch(/^Auto mode, /);
+    expect(radio("Mode", "Auto").getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog()).getByText("Runs without asking").className).toContain("text-brand");
   });
 
   it("switches plan on and off directly", () => {
     const onChange = vi.fn();
     const { rerender } = render(picker({ onChange }));
-    fireEvent.click(side("Mode", "Plan")!);
+    fireEvent.click(radio("Mode", "Plan"));
     expect(onChange).toHaveBeenLastCalledWith({ mode: "plan" });
     rerender(picker({ onChange, options: claudeOptions("sonnet", "plan") }));
-    fireEvent.click(side("Mode", "Ask")!);
+    expect(within(dialog()).getByText("Plans, edits nothing")).toBeTruthy();
+    fireEvent.click(radio("Mode", "Ask"));
     expect(onChange).toHaveBeenLastCalledWith({ mode: "normal" });
   });
 
@@ -520,8 +516,12 @@ describe("model picker", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Codex");
     search().focus();
     fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(modeRow());
-    fireEvent.keyDown(modeRow(), { key: "Tab" });
+    // The mode in use is the Mode group's one stop; Thinking's is the level in use.
+    expect(document.activeElement).toBe(radio("Mode", "Ask"));
+    fireEvent.keyDown(radio("Mode", "Ask"), { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(radio("Thinking", "Medium"));
+    fireEvent.keyDown(radio("Thinking", "Medium"), { key: "Tab" });
+    fireEvent.keyDown(radio("Mode", "Ask"), { key: "Tab" });
     expect(document.activeElement).toBe(search());
 
     fireEvent.keyDown(search(), { key: "]", metaKey: true });
@@ -555,13 +555,43 @@ describe("model picker", () => {
     expect(within(dialog()).queryByText(/Show all/)).toBeNull();
   });
 
-  it("lists exactly the efforts the model offers", () => {
+  it("offers the levels of the agent's models, closing the ones this model lacks with the reason", () => {
     const { rerender } = render(picker({ options: claudeOptions("opus") }));
-    side("Effort", "High");
-    expect(within(screen.getByRole("menu", { name: "Effort" })).getAllByRole("menuitemradio")).toHaveLength(6);
-    fireEvent.keyDown(screen.getByRole("menu", { name: "Effort" }), { key: "Escape" });
+    open();
+    const levels = () => within(thinking()!).getAllByRole("radio");
+    expect(levels().map((r) => r.textContent)).toEqual(["Low", "Medium", "High", "Extra high", "Max", "Ultracode"]);
+    expect(levels().filter((r) => r.getAttribute("aria-disabled"))).toEqual([]);
+    // Sonnet has no Extra high and tops out at Max; Max shows because the agent reports it.
+    rerender(picker({ options: claudeOptions("sonnet") }));
+    expect(levels().map((r) => [r.textContent, r.getAttribute("aria-disabled")])).toEqual([
+      ["Low", null],
+      ["Medium", null],
+      ["High", null],
+      ["Extra high", "true"],
+      ["Max", null],
+      ["Ultracode", "true"],
+    ]);
+    expect(within(dialog()).getAllByText("Sonnet has no Extra high").length).toBeGreaterThan(0);
+    expect(within(dialog()).getByText("Sonnet tops out at Max", { selector: ".sr-only" })).toBeTruthy();
     rerender(picker({ options: claudeOptions("haiku") }));
-    expect(effortRow().getAttribute("aria-label")).toBe("Effort: not offered");
-    expect(effortRow().getAttribute("aria-disabled")).toBe("true");
+    expect(thinking()).toBeNull();
+    expect(within(dialog()).getByText("Haiku has no thinking levels")).toBeTruthy();
+  });
+
+  it("says who sets the thinking level when the agent has none", () => {
+    render(
+      <ModelPicker
+        agents={AGENTS}
+        agent="open_code"
+        options={AGENTS[2]!.options!}
+        started
+        disabled={false}
+        onChange={() => {}}
+      />,
+    );
+    open();
+    expect(thinking()).toBeNull();
+    expect(within(dialog()).getByText("Set by OpenCode")).toBeTruthy();
+    expect(radio("Mode", "Auto").getAttribute("aria-disabled")).toBe("true");
   });
 });

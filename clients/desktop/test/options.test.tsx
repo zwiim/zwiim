@@ -61,11 +61,10 @@ const chip = () => screen.getByRole("button", { name: /^(Ask|Auto|Plan) mode, / 
 const composerBox = () => screen.getByTestId("composer").querySelector("textarea")!;
 const dialog = () => screen.getByRole("dialog", { name: "Agent, model and mode" });
 
-/** Opens the picker and returns the side-list entry for `item` under `row`. */
-function pick(row: "Mode" | "Effort", item: string) {
+/** Opens the picker and returns the Mode or Thinking radio for `item`. */
+function pick(row: "Mode" | "Thinking", item: string) {
   if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
-  fireEvent.click(within(dialog()).getByRole("button", { name: new RegExp(`^${row}: `) }));
-  return screen.queryByRole("menuitemradio", { name: new RegExp(`^${item}$`) });
+  return within(within(dialog()).getByRole("radiogroup", { name: row })).queryByRole("radio", { name: item });
 }
 
 /** Opens the picker and returns the model row whose name starts with `name`. */
@@ -268,7 +267,7 @@ describe("new session options", () => {
       effort_by_model: { sonnet: efforts("medium"), opus: efforts("high") },
     };
     const { t, controller } = await newSession([agent]);
-    fireEvent.click(pick("Effort", "Max")!);
+    fireEvent.click(pick("Thinking", "Max")!);
     expect(chip().getAttribute("aria-label")).toContain("Max effort");
     fireEvent.click(model("Opus"));
     expect(chip().getAttribute("aria-label")).toBe("Auto mode, Claude Code, Opus, High effort");

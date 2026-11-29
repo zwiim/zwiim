@@ -1,7 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
-import { Check, ChevronDown, ChevronRight, Search, Zap } from "lucide-react";
+import { ChevronDown, Search, Zap } from "lucide-react";
 import type { AgentSummary, ChoiceOption, OptionsRequest, SessionMode, SessionOptions } from "@zwiim/sdk";
-import { AgentIcon, agentBrand } from "@/components/AgentIcon";
+import { AgentIcon } from "@/components/AgentIcon";
 import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { hint as shortcutHint } from "@/lib/shortcuts";
@@ -9,32 +9,23 @@ import { cn } from "@/lib/utils";
 import { useOpenSettings } from "@/settings/open";
 import { AgentChips } from "./ModelPickerAgents";
 import { buildSections, ModelList, type Entry } from "./ModelPickerList";
-import { MODE_HINT, MODE_ICON, MODE_LABEL } from "./OptionsBar";
-
-type Side = "effort" | "mode";
+import { PickerSettings } from "./ModelPickerSettings";
+import { thinkingFor } from "./model-picker-state";
+import { MODE_ICON, MODE_LABEL } from "./OptionsBar";
 
 /** The label of the current value, or the raw value the agent holds when it no longer lists it. */
 function currentLabel(option: ChoiceOption): string {
   return option.values.find((v) => v.value === option.current)?.label ?? (option.current || "Default");
 }
 
-/** Moves focus to the next or previous of `items`, wrapping. */
-function rove(items: HTMLElement[], down: boolean) {
-  const at = items.findIndex((el) => el === document.activeElement);
-  const n = items.length;
-  if (n) items[(at + (down ? 1 : n - 1) + (at < 0 && !down ? 1 : 0)) % n]?.focus();
-}
-
 const kbd = "text-muted-foreground rounded border px-1 font-mono text-2xs leading-4";
 const ring = "focus-visible:ring-ring/50 outline-none focus-visible:ring-2";
 
 const PANEL_WIDTH = 500;
-/** The panel and its side list (220px) with the gap between them. */
-const PANEL_WITH_SIDE = PANEL_WIDTH + 6 + 220;
 
 /** Whether the panel hangs from the chip's right edge: the left-aligned one would run past the window. */
 export function alignsEnd(chip: { left: number; right: number }, viewport: number): boolean {
-  return chip.left + PANEL_WITH_SIDE > viewport && chip.right > viewport - chip.left;
+  return chip.left + PANEL_WIDTH > viewport && chip.right > viewport - chip.left;
 }
 
 /** The controls in `root` that Tab reaches, in order. */
@@ -48,8 +39,8 @@ function tabbable(root: HTMLElement | null): HTMLElement[] {
 /**
  * The composer's agent, model, effort, fast mode and mode, as one chip that
  * opens a panel: a search over every agent's models and the chat's settings,
- * a row of agent chips, the browsed agent's models, Effort and Mode side
- * lists and a Fast switch. Another agent's model starts that agent in a new
+ * a row of agent chips, the browsed agent's models, and under a divider
+ * Thinking, Fast and Mode. Another agent's model starts that agent in a new
  * session, or moves a fork that has not run yet.
  */
 export function ModelPicker({
@@ -83,10 +74,8 @@ export function ModelPicker({
   const hint = disabled && disabledReason ? disabledReason : undefined;
   const { mode, model, effort } = options;
   const fast = options.fast ?? null;
-  const fastEl = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [alignEnd, setAlignEnd] = useState(false);
-  const [side, setSide] = useState<Side | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
   const [act, setAct] = useState<string | null>(null);
@@ -97,9 +86,6 @@ export function ModelPicker({
   const searchEl = useRef<HTMLInputElement>(null);
   const chipEls = useRef<Record<string, HTMLButtonElement | null>>({});
   const openSettings = useOpenSettings();
-  const rowEls = useRef<Partial<Record<Side, HTMLElement | null>>>({});
-  const sideEl = useRef<HTMLDivElement>(null);
-  const focusSide = useRef(false);
   const panel = usePresence(open);
   const id = useId();
   const listId = `${id}-list`;
@@ -134,12 +120,8 @@ export function ModelPicker({
     null;
   const active = nav.find((e) => e.id === activeId);
 
-  const effortOff = !effort || effort.values.length === 0;
-  const modeOff = !mode || mode.available.length === 0;
-
   function close(refocus = false) {
     setOpen(false);
-    setSide(null);
     setQuery("");
     if (refocus) chip.current?.focus();
   }
@@ -173,31 +155,6 @@ export function ModelPicker({
     if (open) searchEl.current?.focus();
   }, [open]);
 
-  function focusIntoSide() {
-    const el = sideEl.current;
-    (el?.querySelector<HTMLElement>('[aria-checked="true"]') ?? el?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
-  }
-
-  useEffect(() => {
-    if (side && focusSide.current) focusIntoSide();
-  }, [side]);
-
-  function openSide(key: Side, focus: boolean) {
-    if (key === "effort" ? effortOff : modeOff) return;
-    if (side === key) {
-      if (focus) focusIntoSide();
-      return;
-    }
-    focusSide.current = focus;
-    setSide(key);
-  }
-
-  function closeSide() {
-    const key = side;
-    setSide(null);
-    if (key) rowEls.current[key]?.focus();
-  }
-
   function browse(next: string) {
     setView(next);
     setAct(null);
@@ -214,11 +171,7 @@ export function ModelPicker({
     if (e.setting) {
       const { kind, value } = e.setting;
       if (kind === "fast") return toggleFast();
-      if (kind === "effort") {
-        if (model) rememberModelEffort({ agent, model: model.current }, value);
-        if (value !== effort?.current) onChange({ effort: value });
-      } else if (value !== mode?.current) onChange({ mode: value as SessionMode });
-      return;
+      return kind === "effort" ? pickEffort(value) : pickMode(value as SessionMode);
     }
     if (e.agent !== agent) {
       close(true);
@@ -252,14 +205,13 @@ export function ModelPicker({
     onChange({ fast: !fast });
   }
 
-  function pickSide(key: Side, value: string) {
-    if (key === "effort") {
-      if (model) rememberModelEffort({ agent, model: model.current }, value);
-      if (value !== effort?.current) onChange({ effort: value });
-    } else if (value !== mode?.current) {
-      onChange({ mode: value as SessionMode });
-    }
-    closeSide();
+  function pickEffort(value: string) {
+    if (model) rememberModelEffort({ agent, model: model.current }, value);
+    if (value !== effort?.current) onChange({ effort: value });
+  }
+
+  function pickMode(value: SessionMode) {
+    if (value !== mode?.current) onChange({ mode: value });
   }
 
   function onPanelKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -267,13 +219,11 @@ export function ModelPicker({
     if (e.key === "Tab") {
       // Tab goes round the panel's controls and stays in it.
       e.preventDefault();
-      if (side) return closeSide();
       const order = tabbable(dialog.current);
       const at = order.findIndex((el) => el === document.activeElement);
       order[(at + (e.shiftKey ? -1 : 1) + order.length) % order.length]?.focus();
       return;
     }
-    if (side && sideEl.current?.contains(e.target as Node)) return;
     if (mod && (e.key === "[" || e.key === "]")) {
       e.preventDefault();
       return step(e.key === "]" ? 1 : -1);
@@ -309,41 +259,6 @@ export function ModelPicker({
     .filter(Boolean)
     .join(", ");
 
-  const optionRow = (key: Side, label: string, value: string, off: boolean) => (
-    <button
-      ref={(el) => {
-        rowEls.current[key] = el;
-      }}
-      type="button"
-      aria-label={`${label}: ${value}`}
-      aria-haspopup="menu"
-      aria-expanded={side === key}
-      aria-disabled={off || undefined}
-      tabIndex={off ? -1 : 0}
-      onClick={() => openSide(key, true)}
-      onPointerEnter={() => openSide(key, false)}
-      onKeyDown={(e) => {
-        if (e.key !== "ArrowRight") return;
-        e.preventDefault();
-        openSide(key, true);
-      }}
-      className={cn(
-        ring,
-        "flex h-[38px] w-full items-center gap-2.5 border-t px-3 text-left text-ui focus-visible:ring-inset",
-        off ? "text-faint cursor-default" : "hover:bg-muted",
-        side === key && "bg-muted",
-      )}
-    >
-      {label}
-      <span className={cn("ml-auto flex items-center gap-1.5 font-mono text-xs", off ? "text-faint" : "text-muted-foreground")}>
-        {value}
-        {!off && <ChevronRight aria-hidden className="text-faint size-[13px]" />}
-      </span>
-    </button>
-  );
-
-  const sideItem = "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none";
-
   return (
     <div
       ref={root}
@@ -354,8 +269,7 @@ export function ModelPicker({
         e.preventDefault();
         e.stopPropagation();
         // Esc clears the search first, then closes.
-        if (side) closeSide();
-        else if (query) {
+        if (query) {
           setQuery("");
           setAct(null);
           searchEl.current?.focus();
@@ -398,7 +312,7 @@ export function ModelPicker({
       {hint && <span className="sr-only">{hint}</span>}
       {panel.mounted && (
         <div
-          className={cn("absolute bottom-full z-20 mb-2 flex items-end gap-1.5", alignEnd ? "right-0 flex-row-reverse" : "left-0")}
+          className={cn("absolute bottom-full z-20 mb-2", alignEnd ? "right-0" : "left-0")}
           aria-hidden={!open || undefined}
           inert={!open}
         >
@@ -435,12 +349,7 @@ export function ModelPicker({
                 className="text-foreground placeholder:text-faint text-sm min-w-0 flex-1 bg-transparent outline-none"
               />
             </div>
-            <div
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2"
-              onPointerEnter={() => {
-                if (side && !sideEl.current?.contains(document.activeElement)) setSide(null);
-              }}
-            >
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2">
               {!query.trim() && (
                 <AgentChips
                   agents={browsable}
@@ -474,37 +383,19 @@ export function ModelPicker({
                 onStar={star}
               />
             </div>
-            {optionRow("effort", "Effort", effortOff ? "not offered" : currentLabel(effort!), effortOff)}
-            {optionRow("mode", "Mode", mode ? MODE_LABEL[mode.current] : "not offered", modeOff)}
-            {fast != null && (
-              <button
-                ref={fastEl}
-                type="button"
-                role="switch"
-                aria-checked={fast}
-                aria-label="Fast"
-                aria-description="2x speed, more usage"
-                onClick={toggleFast}
-                onPointerEnter={() => side && setSide(null)}
-                className={cn(ring, "hover:bg-muted flex h-[38px] w-full items-center gap-2.5 border-t px-3 text-left text-ui focus-visible:ring-inset")}
-              >
-                Fast
-                <span className="text-muted-foreground text-xs">2x speed · more usage</span>
-                <span
-                  aria-hidden
-                  className={cn(
-                    "ml-auto flex h-4 w-7 items-center rounded-full p-0.5 transition-colors duration-120",
-                    fast ? "bg-brand justify-end" : "bg-secondary justify-start",
-                  )}
-                >
-                  <span className="bg-background size-3 rounded-full" />
-                </span>
-              </button>
-            )}
+            <PickerSettings
+              agentName={agentName}
+              thinking={thinkingFor(browsable.find((a) => a.agent === agent)!, agentName, model && { value: model.current, label: currentLabel(model) }, effort)}
+              effort={effort?.current ?? null}
+              fast={fast}
+              mode={mode}
+              onEffort={pickEffort}
+              onFast={toggleFast}
+              onMode={pickMode}
+            />
             <div className="text-muted-foreground flex items-center gap-3 border-t bg-black/10 px-3 py-2 text-xs">
               {[
                 ["↑↓", "move"],
-                ["→", "open"],
                 ["↵", "pick"],
                 ["⌘[ ]", "agent"],
                 ["⌘D", "favorite"],
@@ -517,66 +408,6 @@ export function ModelPicker({
               <kbd className={cn(kbd, "ml-auto")}>esc</kbd>
             </div>
           </div>
-          {open && side && (
-            <div
-              ref={sideEl}
-              role="menu"
-              aria-label={side === "effort" ? "Effort" : "Mode"}
-              className="bg-popover text-popover-foreground shadow-pop w-[220px] rounded-xl border p-1.5"
-              // Its foot sits by its row: the footer is 33px, a row 38px.
-              style={{ marginBottom: (side === "effort" ? 65 : 27) + (fast != null ? 38 : 0) }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  rove([...(sideEl.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])], e.key === "ArrowDown");
-                } else if (e.key === "Escape" || e.key === "ArrowLeft") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeSide();
-                }
-              }}
-            >
-              <div className="text-muted-foreground px-2.5 pt-1.5 pb-1 text-2xs font-semibold tracking-[.06em] uppercase">
-                {side === "effort" ? `Effort · ${model ? currentLabel(model) : ""}` : `Mode · ${agentBrand(agent, agentName).short}`}
-              </div>
-              {side === "effort" &&
-                effort?.values.map((v) => (
-                  <button
-                    key={v.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={effort.current === v.value}
-                    aria-label={v.label}
-                    title={v.description ?? undefined}
-                    className={cn(sideItem, "text-ui")}
-                    onClick={() => pickSide("effort", v.value)}
-                  >
-                    <span className="flex-1">{v.label}</span>
-                    {effort.current === v.value && <Check aria-hidden className="text-brand size-4" />}
-                  </button>
-                ))}
-              {side === "mode" &&
-                mode?.available.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={mode.current === m}
-                    aria-label={MODE_LABEL[m]}
-                    title={m === mode.current && mode.label ? `${MODE_HINT[m]} (${mode.label})` : undefined}
-                    className={sideItem}
-                    onClick={() => pickSide("mode", m)}
-                  >
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className={cn("text-ui", m === "unattended" && "text-brand")}>{MODE_LABEL[m]}</span>
-                      <span className="text-muted-foreground text-xs">{MODE_HINT[m]}</span>
-                    </span>
-                    {mode.current === m && <Check aria-hidden className="text-brand size-4 shrink-0" />}
-                  </button>
-                ))}
-            </div>
-          )}
         </div>
       )}
     </div>
