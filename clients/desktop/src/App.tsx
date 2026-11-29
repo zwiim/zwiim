@@ -305,6 +305,11 @@ export function Workbench({
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
   // Docked, a drag stops at the room beside the center: the panel never shows wider than that.
   const panelMax = Math.max(PANEL.min, Math.min(PANEL.max, panelRoom(windowWidth, sidebarTakes)));
+  // And a sidebar drag stops where a docked panel would lose the room it needs, rather than flipping it to a drawer.
+  const sidebarMax =
+    mode.panel === "docked"
+      ? Math.max(SIDEBAR.min, Math.min(SIDEBAR.max, sideLayout.width + panelRoom(windowWidth, sideLayout.width) - PANEL.min))
+      : SIDEBAR.max;
   /** The sidebar or the panel open as a drawer (in the modes that have one); one at a time. */
   const [sideDrawer, setSideDrawer] = useState(false);
   const [panelDrawer, setPanelDrawer] = useState(false);
@@ -525,6 +530,7 @@ export function Workbench({
       <SidebarFrame
         layout={sideLayout}
         onLayout={setSideLayout}
+        maxWidth={sidebarMax}
         mode={mode.sidebar}
         drawer={sideDrawer}
         onDrawer={openSideDrawer}
@@ -1519,6 +1525,7 @@ const WIDE_CHAT = 400;
 function SidebarFrame({
   layout,
   onLayout: setLayout,
+  maxWidth,
   mode,
   drawer,
   onDrawer,
@@ -1531,6 +1538,8 @@ function SidebarFrame({
 }: {
   layout: SidebarLayout;
   onLayout: React.Dispatch<React.SetStateAction<SidebarLayout>>;
+  /** The widest a resize takes it. */
+  maxWidth: number;
   /** Docked, a rail, or no column (`shellMode`). */
   mode: SideMode;
   /** The drawer is open (rail and overlay modes). */
@@ -1654,7 +1663,7 @@ function SidebarFrame({
             aria-label="Resize sidebar"
             aria-valuenow={layout.width}
             aria-valuemin={SIDEBAR.min}
-            aria-valuemax={SIDEBAR.max}
+            aria-valuemax={maxWidth}
             tabIndex={0}
             title="Drag to resize"
             onKeyDown={(e) => {
@@ -1663,7 +1672,7 @@ function SidebarFrame({
               e.preventDefault();
               setLayout((l) => ({
                 ...l,
-                width: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, l.width + step)),
+                width: Math.min(maxWidth, Math.max(SIDEBAR.min, l.width + step)),
               }));
             }}
             onPointerDown={(e) => {
@@ -1673,7 +1682,7 @@ function SidebarFrame({
             onPointerMove={(e) => {
               const d = drag.current;
               if (!d) return;
-              const width = Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, d.width + e.clientX - d.x));
+              const width = Math.min(maxWidth, Math.max(SIDEBAR.min, d.width + e.clientX - d.x));
               setLayout((l) => ({ ...l, width }));
             }}
             onPointerUp={() => {

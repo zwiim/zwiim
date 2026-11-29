@@ -1300,6 +1300,18 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("stops a sidebar resize where the docked panel would lose its room", async () => {
+      await resize(1200);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      // 1200 − 560 − 300: the sidebar grows to 340, not 360, so the panel stays docked.
+      const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+      expect(handle.getAttribute("aria-valuemax")).toBe("340");
+      for (let i = 0; i < 10; i++) fireEvent.keyDown(handle, { key: "ArrowRight" });
+      expect(handle.getAttribute("aria-valuenow")).toBe("340");
+      expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
+      c.dispose();
+    });
+
     it("keeps the conversation at most 720 wide", async () => {
       const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
       // A new session's composer, then a session's transcript and its composer.
