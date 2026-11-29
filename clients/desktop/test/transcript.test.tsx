@@ -1802,7 +1802,7 @@ describe("sub-agent cards", () => {
     const { controller } = await twoSubagents();
     const [first, second] = cards();
     expect(cards()).toHaveLength(2);
-    expect(within(first!).getByTestId("subagent-name").textContent).toBe("Agent • Sonnet 5.5");
+    expect(within(first!).getByTestId("subagent-name").textContent).toBe("Agent · Sonnet 5.5");
     expect(within(first!).getByTestId("subagent-description").textContent).toBe("Map client add-workspace code");
     expect(within(first!).getByTestId("subagent-tools").textContent).toBe("1 tool");
     expect(within(second!).getByTestId("subagent-description").textContent).toBe("Review the diff");
@@ -1823,8 +1823,8 @@ describe("sub-agent cards", () => {
     fireEvent.click(row(first!));
     expect(row(first!).getAttribute("aria-expanded")).toBe("true");
     const body = within(first!).getByTestId("subagent-body");
-    // The prompt stays folded until asked for.
-    const toggle = within(body).getByRole("button", { name: "Prompt" });
+    // What it was asked stays folded until asked for.
+    const toggle = within(body).getByRole("button", { name: "What it was asked" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(within(body).queryByTestId("subagent-prompt")).toBeNull();
     fireEvent.click(toggle);
@@ -1833,9 +1833,12 @@ describe("sub-agent cards", () => {
     expect(within(body).getByTestId("thought").textContent).toContain("child plans");
     expect(within(body).getAllByTestId("markdown").map((m) => m.textContent)).toContain("child found it");
     expect(within(body).getByTestId("tool-call").textContent).toBe("Read a.tssrc/a.tsdone");
-    // Shutting it unmounts what it did again.
+    // Its rows sit under a guide line; still running, it has no answer yet.
+    expect(within(body).getByTestId("subagent-rows").className).toContain("border-l");
+    expect(within(body).queryByTestId("subagent-answer")).toBeNull();
+    // Shutting it unmounts what it did again, once it has eased shut.
     fireEvent.click(row(first!));
-    expect(within(first!).queryByTestId("subagent-body")).toBeNull();
+    await vi.waitFor(() => expect(within(first!).queryByTestId("subagent-body")).toBeNull());
     controller.dispose();
   });
 
@@ -1960,7 +1963,7 @@ describe("sub-agent cards", () => {
     });
     const [card] = cards();
     expect(cards()).toHaveLength(1);
-    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent • Sonnet 5.5");
+    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent · Sonnet 5.5");
     expect(within(card!).getByTestId("subagent-tools").textContent).toBe("1 tool");
     expect(screen.queryByText("child found it")).toBeNull();
     fireEvent.click(row(card!));
@@ -2003,7 +2006,7 @@ describe("sub-agent cards", () => {
     const [card] = cards();
     expect(cards()).toHaveLength(1);
     expect(card!.getAttribute("data-status")).toBe("completed");
-    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent • Opus 4.1");
+    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent · Opus 4.1");
     expect(within(card!).getByTestId("subagent-duration").textContent).toBe("42s");
     expect(within(card!).getByTestId("subagent-tools").textContent).toBe("2 tools");
     expect(within(card!).getByTestId("subagent-tokens").textContent).toBe("75k tokens");
@@ -2358,6 +2361,128 @@ describe("sub-agent cards", () => {
     expect(body.lastElementChild).toBe(within(body).getByTestId("subagent-images"));
     expect(within(body).getByTestId("agent-image").textContent).toContain("plot.png");
     expect(screen.queryByText("the launch's own text")).toBeNull();
+    controller.dispose();
+  });
+
+  it("shows a running sub-agent's name shimmering, its clock, and what it does now even while folded", async () => {
+    const { controller, frame } = await twoSubagents();
+    const [first, second] = cards();
+    expect(within(first!).getByTestId("subagent-name").parentElement!.className).toContain("motion-safe:animate-shimmer");
+    expect(within(first!).getByTestId("subagent-elapsed")).toBeTruthy();
+    // Folded, it still says what it is doing: its latest step in words.
+    expect(row(first!).getAttribute("aria-expanded")).toBe("false");
+    expect(within(first!).getByTestId("subagent-now").textContent).toBe("Now: Read a.ts");
+    // Nothing done yet: nothing to say.
+    expect(within(second!).queryByTestId("subagent-now")).toBeNull();
+    await frame(event(8, "agent.subagent_message_delta", { parent_id: "a2", text: "Looking at the diff" }));
+    expect(within(cards()[1]!).getByTestId("subagent-now").textContent).toBe("Now: Looking at the diff");
+    await frame(event(9, "agent.tool_call_update", { tool_call_id: "a1", title: null, status: "completed", content: null }));
+    expect(within(cards()[0]!).queryByTestId("subagent-now")).toBeNull();
+    expect(within(cards()[0]!).getByTestId("subagent-name").parentElement!.className).not.toContain("animate-shimmer");
+    controller.dispose();
+  });
+
+  it("captions sub-agents side by side as running in parallel", async () => {
+    const { controller } = await twoSubagents();
+    expect(screen.getByTestId("parallel-caption").textContent).toBe("2 agents in parallel");
+    expect(within(screen.getByTestId("turn-fold")).getByTestId("fold-text").textContent).toBe("2 agents, 1 message");
+    controller.dispose();
+  });
+
+  it("opens a finished sub-agent to its rows and its answer in a box of its own", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          {
+            type: "tool_call",
+            tool_call_id: "a1",
+            title: "Task",
+            input_preview: null,
+            status: "completed",
+            subagent: {
+              description: "Map the Host modules",
+              blocks: [
+                { type: "text", text: "Reading first." },
+                { type: "tool_call", tool_call_id: "b1", title: "Read", input_preview: JSON.stringify({ file_path: "lib.rs" }), status: "completed" },
+                { type: "text", text: "Host has 14 modules." },
+              ],
+            },
+          },
+          { type: "tool_result", tool_call_id: "a1", output_preview: "Host has 14 modules.", is_error: false },
+          { type: "text", text: "Done." },
+        ]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const [card] = cards();
+    fireEvent.click(row(card!));
+    const rows = within(card!).getByTestId("subagent-rows");
+    expect(within(rows).getByText("Reading first.")).toBeTruthy();
+    expect(within(rows).getByTestId("tool-call")).toBeTruthy();
+    const answer = within(card!).getByTestId("subagent-answer");
+    expect(answer.textContent).toBe("Its answerHost has 14 modules.");
+    // Said once, in the box.
+    expect(within(card!).getAllByText("Host has 14 modules.")).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("shows a delegation to another agent as a sub-agent row, with its logo, task and answer", async () => {
+    const t = new FakeTransport();
+    const delegate = (id: string, task: string) => ({
+      type: "tool_call" as const,
+      tool_call_id: id,
+      title: "mcp__zwiim-mcp__delegate_to_agent",
+      input_preview: JSON.stringify({ agent_type: "codex", task }),
+      status: "completed" as const,
+    });
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          delegate("d1", "Review the protocol bump\nCheck compat.rs against the SDK."),
+          { type: "tool_result", tool_call_id: "d1", output_preview: "The bump is fine.", is_error: false },
+          delegate("d2", "Run the tests"),
+          { type: "tool_result", tool_call_id: "d2", output_preview: "Delegation successful. task_id=t9", is_error: false },
+          { type: "text", text: "Both handed off." },
+        ]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const [review, tests] = cards();
+    expect(screen.queryAllByTestId("tool-call")).toHaveLength(0);
+    expect(within(review!).getByTestId("subagent-name").textContent).toBe("Codex");
+    expect(within(review!).getByTestId("subagent-description").textContent).toBe("Review the protocol bump");
+    expect(within(screen.getByTestId("turn-fold")).getByTestId("fold-text").textContent).toBe("2 agents");
+    fireEvent.click(row(review!));
+    fireEvent.click(within(review!).getByRole("button", { name: "What it was asked" }));
+    expect(within(review!).getByTestId("subagent-prompt").textContent).toBe("Review the protocol bump\nCheck compat.rs against the SDK.");
+    expect(within(review!).getByTestId("subagent-answer").textContent).toBe("Its answerThe bump is fine.");
+    // A delegation that only says it started has no answer yet.
+    fireEvent.click(row(tests!));
+    expect(within(tests!).queryByTestId("subagent-answer")).toBeNull();
+    controller.dispose();
+  });
+
+  it("shows a running delegation live as a running sub-agent", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame(
+      event(2, "agent.tool_call", {
+        tool_call_id: "d1",
+        title: "mcp__zwiim-mcp__delegate_to_agent",
+        kind: "other",
+        status: "in_progress",
+        content: null,
+        input: JSON.stringify({ agent_type: "gemini", task: "Summarise the clients" }),
+      }),
+    );
+    const [card] = cards();
+    expect(card!.getAttribute("data-status")).toBe("in_progress");
+    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Gemini");
+    expect(within(card!).getByTestId("subagent-elapsed")).toBeTruthy();
     controller.dispose();
   });
 

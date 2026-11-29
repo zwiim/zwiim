@@ -1,7 +1,5 @@
-import { cloneElement, isValidElement, memo, useContext, useEffect, useId, useRef, useState } from "react";
+import { cloneElement, isValidElement, memo, useContext, useEffect, useRef, useState } from "react";
 import {
-  Bot,
-  ChevronRight,
   FileText,
   GitFork,
   RotateCcw,
@@ -15,14 +13,9 @@ import {
   historySubagentCards,
   isLaunch,
   lateSubagentBlocks,
-  launchFirstSeen,
   liveSubagentCards,
-  modelShortName,
-  subagentDescription,
-  tokensText,
   turnDuration,
   workspaceFile,
-  type AgentImage,
   type ChangedFile,
   type ForkTarget,
   type HistoryBlock,
@@ -42,12 +35,20 @@ import { WorkingMark } from "@/components/WorkingMark";
 import { SentAttachments } from "@/attachments/AttachmentChip";
 import { FileLinksContext, Markdown } from "@/components/Markdown";
 import { basename } from "@/lib/diff";
-import { clipToolText, historyTool, liveTool, wordsFor, type ActivityKind, type ToolSummary } from "@/lib/tools";
+import {
+  delegationOf,
+  historyTool,
+  liveTool,
+  wordsFor,
+  type ActivityKind,
+  type ToolSummary,
+} from "@/lib/tools";
 import { usePresence } from "@/lib/presence";
 import { Counts } from "./activity/ActivityRow";
 import { useKeptState } from "./activity/kept";
 import { Output, statusLabel, Thought, ToolCallView } from "./activity/ToolRow";
 import { TurnFold, type FoldCounts } from "./activity/TurnFold";
+import { SubagentAnswer, SubagentRow } from "./activity/SubagentRow";
 import { cn } from "@/lib/utils";
 
 /** How an item that just arrived comes in (DESIGN.md, Motion: medium, ease-out). */
@@ -146,11 +147,43 @@ function foldCounts(rows: readonly ReplyRow[]): FoldCounts {
   return counts;
 }
 
+/** "3 agents in parallel" over each run of two or more sub-agents side by side. */
+function withParallel(rows: readonly ReplyRow[]): ReplyRow[] {
+  const out: ReplyRow[] = [];
+  rows.forEach((r, i) => {
+    const agent = (x: ReplyRow | undefined) => !!x?.tool?.subagent;
+    if (agent(r) && !agent(rows[i - 1])) {
+      let n = 0;
+      while (agent(rows[i + n])) n++;
+      if (n > 1)
+        out.push({
+          node: (
+            <p key={`parallel:${i}`} className="text-faint text-2xs font-medium" data-testid="parallel-caption">
+              {n} agents in parallel
+            </p>
+          ),
+        });
+    }
+    out.push(r);
+  });
+  return out;
+}
+
+/** Where a list's last step (thinking, a tool call, a sub-agent) is; -1 with none. */
+function lastStep(rows: readonly ReplyRow[]): number {
+  let last = -1;
+  rows.forEach((r, i) => {
+    if (r.tool || r.thought) last = i;
+  });
+  return last;
+}
+
 /**
- * A reply's rows. A turn's (not `nested` in a sub-agent) fold everything
- * from its start to its last step (thinking, a tool call, a sub-agent), the
- * messages between them included, under one line kept under `scope`; what
- * follows is the answer. A sub-agent's rows list as they are.
+ * A reply's rows. A turn's fold everything from its start to its last step
+ * (thinking, a tool call, a sub-agent), the messages between them included,
+ * under one line kept under `scope`; what follows is the answer. A
+ * sub-agent's (`nested`) list under a guide line; once it is over, what
+ * follows its last step is its answer, in its own box.
  */
 function turnRows(
   all: readonly (ReplyRow | null)[],
@@ -162,7 +195,7 @@ function turnRows(
     after = null,
   }: {
     nested?: boolean;
-    /** The turn is still running: its fold stays open. */
+    /** The turn (or the sub-agent) is still running: its fold stays open, and it has no answer yet. */
     running: boolean;
     scope?: string;
     className?: string;
@@ -171,11 +204,22 @@ function turnRows(
   },
 ): React.ReactNode {
   const rows = all.filter((r): r is ReplyRow => r !== null);
-  if (nested) return listed(rows, foldGap, after);
-  let last = -1;
-  rows.forEach((r, i) => {
-    if (r.tool || r.thought) last = i;
-  });
+  const last = lastStep(rows);
+  if (nested) {
+    const split = running ? rows.length : last + 1;
+    const steps = rows.slice(0, split);
+    const answer = rows.slice(split);
+    return (
+      <>
+        {steps.length > 0 && (
+          <div className="border-border flex min-w-0 flex-col border-l pl-3" data-testid="subagent-rows">
+            {listed(withParallel(steps), foldGap, null)}
+          </div>
+        )}
+        {answer.length > 0 && <SubagentAnswer>{listed(answer, foldGap, null)}</SubagentAnswer>}
+      </>
+    );
+  }
   if (last < 0) return listed(rows, rowGap, after);
   const folded = rows.slice(0, last + 1);
   const answer = rows.slice(last + 1);
@@ -188,159 +232,70 @@ function turnRows(
         stateKey={scope}
         className={cn(className, rowGap(after, "tool"))}
       >
-        {listed(folded, foldGap, null)}
+        {listed(withParallel(folded), foldGap, null)}
       </TurnFold>
       {listed(answer, rowGap, "tool")}
     </>
   );
 }
 
-/**
- * One sub-agent, at its launch's place: "Agent • Sonnet 5", what it was sent
- * to do, how long it ran. It opens to the prompt it was given (behind its own
- * toggle) and what it did, drawn as the transcript draws a reply; its own
- * sub-agents nest as cards. What it did mounts only while it is open.
- */
-function SubagentCardView({
-  card,
-  title,
-  images,
-  className,
-  stateKey,
-  children,
-}: {
-  card: SubagentCard<unknown>;
-  /** The launch's title, for a sub-agent that says nothing of what it does. */
-  title?: string | null;
-  /** Images its launch returned; shown after what it did. */
-  images?: readonly AgentImage[];
-  className?: string;
-  /** Where its open state (and its prompt's) is kept, for a history row. */
-  stateKey?: string;
-  /** What it did; rendered only while open. */
-  children: () => React.ReactNode;
-}) {
-  const [open, setOpen] = useKeptState(stateKey, false);
-  const [promptOpen, setPromptOpen] = useKeptState(stateKey && `${stateKey}/prompt`, false);
-  const id = useId();
-  const model = modelShortName(card.model);
-  const description = subagentDescription(card.description, title);
-  const running = card.status === "in_progress" || card.status === "pending";
-  const failed = card.status === "failed";
-  const interrupted = card.status === "interrupted";
-  const tools = card.tool_count === 1 ? "1 tool" : `${card.tool_count} tools`;
-  const prompt = card.prompt?.trim();
-  return (
-    <div
-      className={cn("text-ui relative", className)}
-      data-testid="subagent-card"
-      data-status={card.status ?? ""}
-    >
-      <button
-        type="button"
-        className="group/row hover:bg-muted -mx-2 flex w-[calc(100%+1rem)] min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left transition-colors"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Bot className="text-muted-foreground size-3.5 shrink-0" />
-        {/* Running: the name shimmers, as a running tool's verb does. */}
-        <span
-          className={cn("text-foreground/90 shrink-0", running && "animate-shimmer motion-reduce:animate-none")}
-          data-testid="subagent-name"
-        >
-          Agent
-          {model && (
-            <>
-              <span className="text-muted-foreground"> • </span>
-              {model}
-            </>
-          )}
-        </span>
-        {description && (
-          <span
-            className="text-muted-foreground min-w-0 truncate font-mono text-xs"
-            title={description}
-            data-testid="subagent-description"
-          >
-            {description}
-          </span>
-        )}
-        <span className="text-muted-foreground ml-auto flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
-          {card.tool_count > 0 && <span data-testid="subagent-tools">{tools}</span>}
-          {card.tokens !== null && <span data-testid="subagent-tokens">{tokensText(card.tokens)}</span>}
-          {running ? (
-            <>
-              <WorkingMark />
-              <SubagentClock card={card} />
-            </>
-          ) : (
-            card.duration_ms !== null && <span data-testid="subagent-duration">{turnDuration(card.duration_ms)}</span>
-          )}
-        </span>
-        {failed && (
-          <span className="text-destructive flex shrink-0 items-center gap-0.5 text-xs">
-            <X className="size-3" /> failed
-          </span>
-        )}
-        {/* Stopped unfinished: said plainly, muted, since nothing went wrong in it. */}
-        {interrupted && (
-          <span className="text-muted-foreground shrink-0 text-xs" data-testid="subagent-interrupted">
-            interrupted
-          </span>
-        )}
-        {card.status && !failed && !interrupted && (
-          <span className="sr-only">{statusLabel(card.status)}</span>
-        )}
-        <ChevronRight
-          className={cn(
-            "text-muted-foreground size-3 shrink-0 opacity-0 transition-[rotate,opacity] duration-180 ease-in-out group-hover/row:opacity-100",
-            open && "rotate-90 opacity-100",
-          )}
-        />
-      </button>
-      {open && (
-        <div
-          id={id}
-          className="border-border animate-fade-in mt-1 mb-2 ml-1.5 flex flex-col border-l-2 pl-3 motion-reduce:animate-none"
-          data-testid="subagent-body"
-        >
-          {prompt && (
-            <div className="mb-4">
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1 text-xs transition-colors"
-                aria-expanded={promptOpen}
-                onClick={() => setPromptOpen((o) => !o)}
-              >
-                <ChevronRight
-                  className={cn("size-3 transition-[rotate] duration-180 ease-in-out", promptOpen && "rotate-90")}
-                />
-                Prompt
-              </button>
-              {promptOpen && (
-                <p
-                  className="text-muted-foreground bg-code mt-1 max-h-72 overflow-auto rounded-lg p-3 font-mono text-xs leading-5 whitespace-pre-wrap"
-                  data-testid="subagent-prompt"
-                >
-                  {clipToolText(prompt)}
-                </p>
-              )}
-            </div>
-          )}
-          {children()}
-          {!!images?.length && (
-            <div className="mt-4 flex flex-wrap gap-1.5" data-testid="subagent-images">
-              {images.map((img, j) => (
-                <AgentImageChip key={j} path={img.path} name={img.name} />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+/** What a running sub-agent is doing now: its latest step in words, or the last line it wrote. */
+function nowText(last: { tool: ToolSummary } | { text: string } | { thought: true } | null): string | null {
+  if (!last) return null;
+  if ("thought" in last) return "Thinking";
+  if ("text" in last) return last.text.trim().split("\n").at(-1)?.trim() || null;
+  const w = wordsFor(last.tool);
+  return [w.verb, w.target || w.chip].filter(Boolean).join(" ");
 }
+
+/** The last block of a sub-agent's (history) blocks that says what it is doing. */
+function historyNow(blocks: readonly HistoryBlock[]) {
+  for (const b of [...blocks].reverse()) {
+    if (b.type === "tool_call") return { tool: historyTool(b.title, b.input_preview) };
+    if (b.type === "thought") return { thought: true as const };
+    if (b.type === "text" && b.text.trim()) return { text: b.text };
+  }
+  return null;
+}
+
+/** The last block of a sub-agent's live blocks that says what it is doing. */
+function liveNow(turn: LiveTurn, blocks: readonly LiveBlock[]) {
+  for (const b of [...blocks].reverse()) {
+    if (b.type === "tool_call") {
+      const tc = turn.toolCalls[b.tool_call_id];
+      return { tool: liveTool(tc?.title ?? null, tc?.kind, tc?.input) };
+    }
+    if (b.type === "thought") return { thought: true as const };
+    if (b.type === "text" && b.text.trim()) return { text: b.text };
+  }
+  return null;
+}
+
+/** A delegation's card: what Zwiim handed another agent, read from its call. */
+function delegationCard(
+  parent_id: string,
+  task: string,
+  status: ToolCallStatus | null,
+  ended: boolean,
+): SubagentCard<never> {
+  return {
+    parent_id,
+    description: task.trim().split("\n")[0] || null,
+    model: null,
+    prompt: task || null,
+    // Left running when its turn ended: it stopped unfinished.
+    status: ended && (status === "in_progress" || status === "pending" || status === null) ? "interrupted" : status,
+    duration_ms: null,
+    started_at: null,
+    tokens: null,
+    tool_count: 0,
+    blocks: [],
+  };
+}
+
+/** A delegation's answer: its result, unless that only says it started. */
+const delegationAnswer = (status: ToolCallStatus | null, output: string | null | undefined) =>
+  status === "completed" && output?.trim() && !output.trimStart().startsWith("Delegation successful.") ? output : null;
 
 const userText = (blocks: { type: string; text?: string }[]) =>
   blocks
@@ -497,35 +452,52 @@ function HistoryBlocks({
       case "tool_call": {
         const card = b.tool_call_id ? cards.get(b.tool_call_id) : undefined;
         if (card) {
-          // Its result's text repeats the sub-agent's last reply; its images do not.
+          // Its result's text repeats the sub-agent's last reply (its answer, from what it did); its images do not.
           const images = results.get(card.parent_id)?.images;
           const key = `agent:${launches++}`;
           const stateKey = `${scope}/${key}`;
+          const running = card.status === "in_progress" || card.status === "pending";
+          const late = live ? lateSubagentBlocks(card, live) : [];
+          const now = running ? nowText(live && late.length ? liveNow(live, late) : historyNow(card.blocks)) : null;
           return cardRow(
-            <SubagentCardView key={key} card={card} title={b.title} images={images} stateKey={stateKey}>
-              {() => {
-                const late = live ? lateSubagentBlocks(card, live) : [];
-                return (
-                  <>
-                    <HistoryBlocks
-                      blocks={card.blocks}
-                      background={background}
-                      scope={stateKey}
-                      ended={ended && card.status !== "in_progress"}
-                      live={live}
-                      nested
-                    />
-                    {live && late.length > 0 && <LiveBlocks turn={live} blocks={late} background={background} after="tool" />}
-                  </>
-                );
-              }}
-            </SubagentCardView>,
+            <SubagentRow key={key} card={card} title={b.title} images={images} stateKey={stateKey} now={now}>
+              {() => (
+                <>
+                  <HistoryBlocks
+                    blocks={card.blocks}
+                    background={background}
+                    scope={stateKey}
+                    ended={ended && card.status !== "in_progress"}
+                    running={running}
+                    live={live}
+                    nested
+                  />
+                  {live && late.length > 0 && (
+                    <LiveBlocks turn={live} blocks={late} background={background} running={running} />
+                  )}
+                </>
+              )}
+            </SubagentRow>,
             card,
           );
         }
         const r = b.tool_call_id ? results.get(b.tool_call_id) : undefined;
         // Agents' transcripts often omit the status; a result means it ran.
         const status = r?.is_error ? "failed" : (b.status ?? (r ? "completed" : null));
+        const delegation = delegationOf(b.title, b.input_preview);
+        if (delegation) {
+          const handed = delegationCard(b.tool_call_id ?? `delegation:${i}`, delegation.task, status, ended);
+          return cardRow(
+            <SubagentRow
+              key={i}
+              card={handed}
+              delegate={delegation.agent}
+              answer={delegationAnswer(status, r?.output_preview)}
+              stateKey={`${scope}/tool:${tools++}`}
+            />,
+            handed,
+          );
+        }
         const tool = historyTool(b.title, b.input_preview);
         return toolRow(
           <ToolCallView
@@ -689,14 +661,16 @@ function liveCardView(turn: LiveTurn, background: SessionBackground | null, ente
   return (card: SubagentCard<LiveBlock>) => {
     const key = `agent:${launches++}`;
     const stateKey = keys && `${keys.scope}/${key}`;
+    const running = card.status === "in_progress" || card.status === "pending";
     return (
-      <SubagentCardView
+      <SubagentRow
         key={key}
         className={enter}
         card={card}
         title={turn.toolCalls[card.parent_id]?.title}
         images={turn.toolCalls[card.parent_id]?.images}
         stateKey={stateKey}
+        now={running ? nowText(liveNow(turn, card.blocks)) : null}
       >
         {() => (
           <LiveBlocks
@@ -704,9 +678,10 @@ function liveCardView(turn: LiveTurn, background: SessionBackground | null, ente
             blocks={card.blocks}
             background={background}
             keys={stateKey ? { scope: stateKey, tools: 0, launches: 0 } : undefined}
+            running={running}
           />
         )}
-      </SubagentCardView>
+      </SubagentRow>
     );
   };
 }
@@ -732,6 +707,21 @@ function liveRows(
     const tc: ToolCall | undefined = turn.toolCalls[b.tool_call_id];
     const status = tc?.status ?? null;
     const n = tools++;
+    const delegation = delegationOf(tc?.title, tc?.input);
+    if (delegation) {
+      const handed = delegationCard(b.tool_call_id, delegation.task, status, false);
+      return cardRow(
+        <SubagentRow
+          key={i}
+          className={enter}
+          card={handed}
+          delegate={delegation.agent}
+          answer={delegationAnswer(status, typeof tc?.content === "string" ? tc.content : null)}
+          stateKey={keys && `${keys.scope}/tool:${n}`}
+        />,
+        handed,
+      );
+    }
     const tool = liveTool(tc?.title ?? null, tc?.kind, tc?.input);
     return toolRow(
       <ToolCallView
@@ -785,20 +775,6 @@ const turnStarts = new Map<string, number>();
 /** When the live turn for `id` began, as its working line counts. */
 function turnStart(id: string | undefined): number {
   return id ? firstSeen(turnStarts, id) : Date.now();
-}
-
-/**
- * How long a running sub-agent has been at it, counting each second: from
- * when the Host says it started, else from when its launch was first seen.
- */
-function SubagentClock({ card }: { card: SubagentCard<unknown> }) {
-  const since = card.started_at ?? launchFirstSeen(card.parent_id);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return <span data-testid="subagent-elapsed">{turnDuration(Math.max(0, now - since))}</span>;
 }
 
 /** While the agent works, the chat's last line: the working mark and "Working · 3m 40s". */

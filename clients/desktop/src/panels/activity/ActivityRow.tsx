@@ -117,6 +117,8 @@ export function ActivityRow({
   label,
   children,
   details,
+  after,
+  detailsClassName,
   className,
 }: {
   /** Its kind's icon, or the agent's logo. */
@@ -131,6 +133,10 @@ export function ActivityRow({
   children?: React.ReactNode;
   /** What it opens to; none, and the row does not open. */
   details?: React.ReactNode;
+  /** Under the row, open or not: a running sub-agent's "Now:" line. */
+  after?: React.ReactNode;
+  /** In place of the details' own indent and type. */
+  detailsClassName?: string;
   className?: string;
 }) {
   const id = useId();
@@ -155,9 +161,9 @@ export function ActivityRow({
           </>
         )}
       </span>
-      {/* Running: the words shimmer; no spinner. */}
+      {/* Running: the words shimmer, only where motion is allowed. */}
       <span
-        className={cn("text-foreground/90 shrink-0 whitespace-nowrap", running && "animate-shimmer motion-reduce:animate-none")}
+        className={cn("text-foreground/90 shrink-0 whitespace-nowrap", running && "motion-safe:animate-shimmer")}
         data-testid="row-words"
       >
         {words}
@@ -166,7 +172,13 @@ export function ActivityRow({
     </>
   );
   const row = "-mx-2 flex min-h-8 w-[calc(100%+1rem)] min-w-0 items-center gap-2.5 rounded-control px-2 py-0.5 text-left";
-  if (!details) return <div className={cn(row, className)}>{content}</div>;
+  if (!details)
+    return (
+      <>
+        <div className={cn(row, className)}>{content}</div>
+        {after}
+      </>
+    );
   return (
     <>
       <button
@@ -179,8 +191,9 @@ export function ActivityRow({
       >
         {content}
       </button>
+      {after}
       <Collapse open={open} id={id}>
-        <div className="mt-1 mb-2 ml-6 flex min-w-0 flex-col gap-2 text-xs">{details}</div>
+        <div className={detailsClassName ?? "mt-1 mb-2 ml-6 flex min-w-0 flex-col gap-2 text-xs"}>{details}</div>
       </Collapse>
     </>
   );

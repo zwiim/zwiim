@@ -1104,6 +1104,17 @@ where one disagrees with the sections above, the sections above win.
   an image's picture and size, a page's address and excerpt, a connector's
   Sent and Got back. Thinking rows show a brain and the thought's first line
   in a soft chip.
+- Desktop's sub-agents (spec §6.4) are rows in the same list, for the agent's
+  own sub-agents and for Zwiim's `delegate_to_agent`: a robot (or the
+  delegated agent's logo), `Agent · Sonnet 5.5` (or the agent's name), the
+  task in the chip, then `tools · tokens · time` on the right. Two or more side
+  by side carry an "N agents in parallel" caption. Running, the name shimmers
+  (only where motion is allowed), the working mark and a live clock show, and
+  a `Now: …` line under the row says its latest step, folded or not. Open, it
+  shows "What it was asked" behind its own toggle, its rows under a guide line
+  (its own sub-agents nest the same way) and, once it is over, "Its answer" in
+  a box. Failed reads `failed` in `destructive`; stopped reads a muted
+  `interrupted`. A background sub-agent keeps its running row after the turn.
 - An image a tool row read shows as its thumbnail; opened, the picture opens
   the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra

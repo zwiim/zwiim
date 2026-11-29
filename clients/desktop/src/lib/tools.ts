@@ -352,3 +352,19 @@ export function wordsFor(tool: ToolSummary, images = 0): ToolWords {
       return only(verb, "", target, "other");
   }
 }
+
+/**
+ * A Zwiim delegation (`delegate_to_agent`): the agent it hands the work to
+ * and the task it was given, from the call's input. Null for any other call.
+ */
+export function delegationOf(name: string | null | undefined, input: string | null | undefined): { agent: string; task: string } | null {
+  if (!/(?:__|\.)delegate_to_agent$/.test(name?.trim() ?? "") || !zwiimTool(name)) return null;
+  try {
+    const args: unknown = input ? JSON.parse(input) : null;
+    const a = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+    return { agent: str(a.agent_type) ?? "", task: str(a.task) ?? "" };
+  } catch {
+    // Cut short: still a delegation, to an agent the call no longer names.
+    return { agent: "", task: "" };
+  }
+}
