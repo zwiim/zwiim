@@ -1090,11 +1090,23 @@ where one disagrees with the sections above, the sections above win.
   folded or not. A
   sub-agent whose launch is not in the reply shows last and folds with a run it
   follows, as on the phone.
-- Desktop opens an agent's image from one place: the compact chip (image icon
-  and name, no thumbnail) on the tool row that read it; click opens the picture
-  in the preview panel. A workspace image linked in the agent's text shows
+- Desktop's tool rows (spec §6.3): the kind's icon (a + on hover, a − while
+  open), what the call did in plain words ("Read a.rs", "Run cargo", "Ask
+  deepwiki"), then the raw path or command in a grey mono chip (`rounded-chip`,
+  cut to fit, whole in a tooltip) only when it says more than the words, an
+  edit's `+n −n`, an image's thumbnail. The words are built once
+  (`lib/tools.ts` `toolWords`), from the tool's name and input in the history
+  and from the agent's title and kind live, so a reopened chat reads as it did
+  live. Every row starts closed and opens in place over 200ms: a thought in
+  full, a read's first lines with its line count and Open file, a command with
+  its output, a search's `file:line` matches, an edit's hunk with Open in Diff,
+  an image's picture and size, a page's address and excerpt, a connector's
+  Sent and Got back. Thinking rows show a brain and the thought's first line
+  in a soft chip.
+- An image a tool row read shows as its thumbnail; opened, the picture opens
+  the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra
-  images) gets the same chip.
+  images) gets the compact chip (image icon and name).
 - Desktop shows what the Host downloads (an agent's adapter, the browser
   engine, a Host update, which brings `gh`) the same way everywhere: one row
   per download right above the composer, its width, `card` with a `border`

@@ -164,6 +164,10 @@ describe("transcript", () => {
     expect(row.getAttribute("aria-expanded")).toBe("true");
     expect(calls[0]!.textContent).toContain("main.rs");
     expect(calls[1]!.getAttribute("data-status")).toBe("failed");
+    expect(calls[1]!.textContent).toContain("failed");
+    // What a row opens to mounts only once it is open.
+    expect(screen.queryByText("no such file")).toBeNull();
+    fireEvent.click(within(calls[1]!).getByRole("button"));
     // The result is shown with its call, not again on its own.
     expect(screen.getAllByText("no such file")).toHaveLength(1);
     controller.dispose();
@@ -244,10 +248,10 @@ describe("transcript", () => {
     const call = screen.getByTestId("tool-call");
     expect(call.textContent).toContain("done");
     expect(within(call).getByTestId("diff-counts").textContent).toBe("+1−1");
-    // Nothing opens inside the transcript; the file shows its change in a card over it.
+    // The change opens in place, under its row.
     expect(call.querySelector("[data-kind]")).toBeNull();
-    fireEvent.click(within(call).getByRole("button", { name: "a.txt" }));
-    const lines = [...screen.getByTestId("hover-card").querySelectorAll("[data-kind]")].map((d) => [d.getAttribute("data-kind"), d.textContent]);
+    fireEvent.click(within(call).getByRole("button"));
+    const lines = [...call.querySelectorAll("[data-kind]")].map((d) => [d.getAttribute("data-kind"), d.textContent]);
     expect(lines).toEqual([
       ["del", "-old"],
       ["add", "+new"],
@@ -392,63 +396,59 @@ describe("transcript", () => {
     });
     const { controller } = await openSession(t);
     const [edit, write] = screen.getAllByTestId("tool-call");
-    // Only the file opens the change; the row itself opens nothing.
-    const file = within(edit!).getByRole("button");
-    expect(file.textContent).toBe("/w/src/app.ts");
-    expect(file.getAttribute("title")).toBe("/w/src/app.ts");
+    // The row reads the file by its name; its path sits in the chip.
+    const row = within(edit!).getByRole("button");
+    expect(within(row).getByTestId("row-words").textContent).toBe("Edit app.ts");
+    expect(row.querySelector("code")?.textContent).toBe("/w/src/app.ts");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+1−1");
-    expect(file.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(file);
-    expect(file.getAttribute("aria-expanded")).toBe("true");
-    const diff = within(screen.getByTestId("hover-card")).getByTestId("diff");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    // The hunk opens in place, under the row.
+    const diff = within(edit!).getByTestId("diff");
     expect(diff.textContent).toContain("/w/src/app.ts");
     expect([...diff.querySelectorAll("[data-kind]")].map((d) => d.textContent)).toEqual(["99a", "10-b", "10+c"]);
     expect(edit!.textContent).not.toContain("old_string");
     // Without a diff from the agent, the change is read from the input.
     expect(within(write!).getByTestId("diff-counts").textContent).toBe("+2−0");
-    fireEvent.click(file);
-    expect(screen.queryByTestId("hover-card")).toBeNull();
     fireEvent.click(within(write!).getByRole("button"));
-    expect([...screen.getByTestId("hover-card").querySelectorAll("[data-kind]")].map((d) => d.textContent)).toEqual(["+x", "+y"]);
+    expect([...write!.querySelectorAll("[data-kind]")].map((d) => d.textContent)).toEqual(["+x", "+y"]);
     expect(write!.textContent).not.toContain("File created");
     controller.dispose();
   });
 
-  it("shows an edit's change while the pointer rests on its file", async () => {
+  it("shows a row's raw target whole in a tooltip, and its icon as + to open and − to close", async () => {
     const t = new FakeTransport();
+    const path = "/w/a/very/deep/folder/that/goes/on/and/on/a.ts";
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
       turns: [
         turn("t1", "assistant", [
-          { type: "tool_call", tool_call_id: "c1", title: "Edit", input_preview: JSON.stringify({ file_path: "/w/a.ts", old_string: "a", new_string: "b" }), status: null },
+          { type: "tool_call", tool_call_id: "c1", title: "Edit", input_preview: JSON.stringify({ file_path: path, old_string: "a", new_string: "b" }), status: null },
         ]),
       ],
     });
     const { controller } = await openSession(t);
     const call = screen.getByTestId("tool-call");
-    const file = within(call).getByRole("button", { name: "/w/a.ts" });
+    const row = within(call).getByRole("button");
+    const chip = row.querySelector("code")!;
+    expect(chip.className).toContain("truncate");
+    expect(chip.className).toContain("rounded-chip");
     vi.useFakeTimers();
     try {
-      // The rest of the row does nothing.
-      fireEvent.mouseEnter(within(call).getByText("Edit a.ts"));
-      act(() => void vi.advanceTimersByTime(200));
-      expect(screen.queryByTestId("hover-card")).toBeNull();
-      fireEvent.mouseEnter(file);
-      expect(screen.queryByTestId("hover-card")).toBeNull();
-      act(() => void vi.advanceTimersByTime(200));
-      const card = screen.getByTestId("hover-card");
-      expect(card.getAttribute("role")).toBe("tooltip");
-      // The pointer can move from the file into the card.
-      fireEvent.mouseLeave(file);
-      fireEvent.mouseEnter(card);
-      act(() => void vi.advanceTimersByTime(200));
-      expect(screen.getByTestId("hover-card")).toBeTruthy();
-      fireEvent.mouseLeave(card);
-      act(() => void vi.advanceTimersByTime(200));
-      expect(screen.queryByTestId("hover-card")).toBeNull();
+      fireEvent.pointerEnter(chip.parentElement!);
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByRole("tooltip").textContent).toBe(path);
     } finally {
       vi.useRealTimers();
     }
+    // Closed, the + shows on hover; open, the − stays.
+    const [plus, minus] = [row.querySelector(".lucide-plus")!, row.querySelector(".lucide-minus")!];
+    expect(plus.getAttribute("class")).toContain("group-hover/row:opacity-100");
+    expect(minus.getAttribute("class")).toContain("opacity-0");
+    fireEvent.click(row);
+    expect(row.querySelector(".lucide-minus")!.getAttribute("class")).toContain("opacity-100");
+    expect(row.querySelector(".lucide-plus")!.getAttribute("class")).not.toContain("group-hover/row:opacity-100");
     controller.dispose();
   });
 
@@ -467,6 +467,7 @@ describe("transcript", () => {
     const [full, empty] = screen.getAllByTestId("thought");
     const row = within(full!).getByRole("button");
     expect(within(full!).getByTestId("thought-preview").textContent).toBe("Planning the fix");
+    expect(row.querySelector(".lucide-brain")).toBeTruthy();
     fireEvent.click(row);
     expect(row.getAttribute("aria-expanded")).toBe("true");
     expect(within(full!).queryByTestId("thought-preview")).toBeNull();
@@ -538,22 +539,19 @@ describe("transcript", () => {
     expect([...run!.querySelectorAll("pre")].map((p) => p.textContent)).toEqual(["$ cd src && ls\nwc -l a.rs", "a.rs"]);
 
     // A patch reads as its files and their changes.
-    expect(edit!.textContent).toContain("Edit");
     const files = within(edit!).getByRole("button");
-    expect(files.textContent).toBe("2 files");
-    expect(files.getAttribute("title")).toBe("/w/src/app.ts\n/w/src/new.ts");
+    expect(within(files).getByTestId("row-words").textContent).toBe("Edit 2 files");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+3−1");
     fireEvent.click(files);
-    const diffs = within(screen.getByTestId("hover-card")).getAllByTestId("diff");
+    const diffs = within(edit!).getAllByTestId("diff");
     expect(diffs.map((d) => [...d.querySelectorAll("[data-kind]")].map((l) => l.textContent))).toEqual([
       ["a", "-b", "+c"],
       ["+x", "+y"],
     ]);
     expect(edit!.textContent).not.toContain("*** Begin Patch");
-    fireEvent.click(files);
 
-    expect(write!.textContent).toContain("Write");
-    expect(within(write!).getByRole("button").textContent).toBe("/w/b.md");
+    expect(within(write!).getByTestId("row-words").textContent).toBe("Write b.md");
+    expect(write!.querySelector("code")?.textContent).toBe("/w/b.md");
     expect(row(input!)).toContain("Input|npm run dev");
     expect(row(ask!)).toContain("Ask|Which mode?");
     expect(row(script!)).toContain("Script|const a = 1;");
@@ -585,15 +583,17 @@ describe("transcript", () => {
     // The Host titles Zwiim's own Git tools in words, whatever the agent called them.
     await call(10, "k8", "Create pull request", "other", "Opened #12 · https://github.com/o/r/pull/12");
     const [run, edit, read, search, list, mcp, quoted, pr] = screen.getAllByTestId("tool-call");
-    expect(pr!.textContent).toBe("Create pull requestrunningOpened #12 · https://github.com/o/r/pull/12");
+    expect(pr!.textContent).toBe("Create pull requestrunning");
+    fireEvent.click(within(pr!).getByRole("button"));
+    expect(pr!.textContent).toContain("Opened #12 · https://github.com/o/r/pull/12");
     fireEvent.click(within(run!).getByRole("button"));
     expect([...run!.querySelectorAll("pre")].map((p) => p.textContent)).toEqual(["$ ls -la && cat notes.txt", "notes.txt\nalpha"]);
     expect(edit!.textContent).toContain("Edit");
     expect(edit!.textContent).not.toContain("Editing files");
-    expect(within(edit!).getByRole("button").textContent).toBe("2 files");
+    expect(within(edit!).getByTestId("row-words").textContent).toBe("Edit 2 files");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+2−1");
     expect(read!.textContent).toBe("Read a.tssrc/a.tsrunning");
-    expect(read!.querySelector("code")?.getAttribute("title")).toBe("src/a.ts");
+    expect(read!.querySelector("code")?.textContent).toBe("src/a.ts");
     expect(search!.textContent).toBe("Search'todo' in srcrunning");
     expect(list!.textContent).toBe("List filessrcrunning");
     expect(mcp!.textContent).toBe("Ask zwiimsession_inforunning");
@@ -949,10 +949,8 @@ describe("tool runs", () => {
     const { controller } = await openSession(t);
     expect(screen.queryByTestId("tool-run")).toBeNull();
     expect(screen.getAllByTestId("tool-call")).toHaveLength(3);
+    // Every row starts closed, thinking too.
     const thought = within(screen.getByTestId("thought")).getByRole("button");
-    expect(thought.getAttribute("aria-expanded")).toBe("true");
-    // Closed by hand, it stays closed; folding comes back when the setting goes off.
-    fireEvent.click(thought);
     expect(thought.getAttribute("aria-expanded")).toBe("false");
     act(() => rememberExpandToolCalls(false));
     expect(screen.getByTestId("tool-run")).toBeTruthy();
@@ -1262,7 +1260,7 @@ describe("changed files", () => {
   const at = (t: HistoryTurn, timestamp: string, completed_at: string | null = null): HistoryTurn => ({ ...t, timestamp, completed_at });
   const history = (turns: HistoryTurn[]) => (p: { session_id: string }) => ({ session_id: p.session_id, turns });
 
-  it("opens an edited file whole from its chip; a file outside the workspace stays inert", async () => {
+  it("opens an edited workspace file in the Diff from its open row; a file outside the workspace offers nothing", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = history([
       turn("t1", "assistant", [
@@ -1274,20 +1272,18 @@ describe("changed files", () => {
     const l = links();
     const { controller } = await openSession(t, l);
     const [inside, outside, several] = screen.getAllByTestId("tool-call");
-    fireEvent.click(within(inside!).getByRole("button", { name: /src\/a\.ts$/ }));
+    fireEvent.click(within(inside!).getAllByRole("button")[0]!);
+    fireEvent.click(within(inside!).getByRole("button", { name: "Open in Diff" }));
     expect(l.openDiff).toHaveBeenCalledWith("src/a.ts");
-    expect(screen.queryByTestId("hover-card")).toBeNull();
 
-    // Outside the workspace the chip only shows the change.
-    fireEvent.click(within(outside!).getByRole("button", { name: "/etc/hosts" }));
-    expect(l.openDiff).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("hover-card")).toBeTruthy();
-    fireEvent.click(within(outside!).getByRole("button", { name: "/etc/hosts" }));
+    // Outside the workspace the row only shows the change.
+    fireEvent.click(within(outside!).getAllByRole("button")[0]!);
+    expect(within(outside!).getByTestId("diff")).toBeTruthy();
+    expect(within(outside!).queryByRole("button", { name: "Open in Diff" })).toBeNull();
 
-    // Several files: the chip shows them all, and each one opens.
-    fireEvent.click(within(several!).getByRole("button", { name: /2 files/ }));
-    fireEvent.click(within(screen.getByTestId("hover-card")).getByRole("button", { name: /src\/c\.ts/ }));
-    expect(l.openDiff).toHaveBeenLastCalledWith("src/c.ts");
+    // Several files: the row shows them all.
+    fireEvent.click(within(several!).getAllByRole("button")[0]!);
+    expect(within(several!).getAllByTestId("diff")).toHaveLength(2);
     controller.dispose();
   });
 
@@ -1619,9 +1615,9 @@ describe("changed files", () => {
     controller.dispose();
   });
 
-  it("shows a read image in the card's row: its file chip is the image and opens it", async () => {
+  it("shows a read image as a thumbnail on its row, and opens to the picture and its size", async () => {
     const t = new FakeTransport();
-    t.handlers["files.download"] = (p) => ({ name: p.path.split("/").pop(), mime_type: "image/png", size: 1, offset: 0, data: "AA==" });
+    t.handlers["files.download"] = (p) => ({ name: p.path.split("/").pop(), mime_type: "image/png", size: 4, offset: 0, data: "AAAAAA==" });
     t.handlers["session.history"] = history([
       turn("t1", "assistant", [
         { type: "tool_call", tool_call_id: "r1", title: "Read", input_preview: JSON.stringify({ file_path: "/tmp/shot.png" }), status: "completed" },
@@ -1629,32 +1625,37 @@ describe("changed files", () => {
         { type: "agent_image", name: "cd.png", mime_type: "image/png", path: ".zwiim/images/cd.png", revised_prompt: "a cat" },
       ]),
     ]);
+    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shot");
     const l = links();
     const { controller } = await openSession(t, l);
     const card = screen.getByTestId("tool-call");
-    expect(card.textContent).toContain("View shot.png");
-    // One chip in the row, named for the file the agent read; nothing under it.
-    expect(within(card).getAllByTestId("agent-image")).toHaveLength(1);
-    expect(card.querySelector("button button")).toBeNull();
-    // The row's chip shows the image icon, not a thumbnail, and fetches nothing.
-    expect(card.querySelector("img:not([aria-hidden])")).toBeNull();
-    expect(t.calls.some((c) => c.op === "files.download" && c.params.path === ".zwiim/images/ab.png")).toBe(false);
-    // The message's image is a chip too.
-    expect(screen.getAllByTestId("agent-image")).toHaveLength(2);
-    expect(screen.getAllByTestId("agent-image")[1]!.textContent).toContain("cd.png");
-    fireEvent.click(within(card).getByRole("button", { name: "Open /tmp/shot.png" }));
+    expect(within(card).getByTestId("row-words").textContent).toBe("View shot.png");
+    expect(within(card).getByTestId("row-thumbnail")).toBeTruthy();
+    await act(() => tick());
+    expect(t.calls.some((c) => c.op === "files.download" && c.params.path === ".zwiim/images/ab.png")).toBe(true);
+    // The message's image is a chip.
+    expect(screen.getAllByTestId("agent-image")).toHaveLength(1);
+    expect(screen.getByTestId("agent-image").textContent).toContain("cd.png");
+    fireEvent.click(within(card).getAllByRole("button")[0]!);
+    await act(() => tick());
+    expect(card.textContent).toContain("4 B");
+    fireEvent.click(within(card).getByRole("button", { name: "Open ab.png" }));
     expect(l.open).toHaveBeenCalledWith(".zwiim/images/ab.png");
+    created.mockRestore();
     controller.dispose();
   });
 
-  it("shows a live tool call's images", async () => {
+  it("shows a live tool call's image on its row", async () => {
     const t = new FakeTransport();
     t.handlers["files.download"] = (p) => ({ name: p.path.split("/").pop(), mime_type: "image/png", size: 1, offset: 0, data: "AA==" });
     const l = links();
     const { controller, frame } = await openSession(t, l);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
     await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.tool_call", payload: { tool_call_id: "g1", title: "Generate image", kind: "other", status: "completed", content: null, images: [{ name: "ef.png", mime_type: "image/png", path: ".zwiim/images/ef.png" }] } } });
-    expect(screen.getByTestId("agent-image").textContent).toContain("ef.png");
+    const call = screen.getByTestId("tool-call");
+    expect(within(call).getByTestId("row-thumbnail")).toBeTruthy();
+    fireEvent.click(within(call).getAllByRole("button")[0]!);
+    expect(within(call).getByRole("button", { name: "Open ef.png" })).toBeTruthy();
     controller.dispose();
   });
 
@@ -1674,17 +1675,88 @@ describe("changed files", () => {
     ]);
     const l = links();
     const { controller } = await openSession(t, l);
-    const [pdf, html, ts] = screen.getAllByTestId("tool-call");
-    fireEvent.click(within(pdf!).getByRole("button", { name: "out/report.pdf" }));
-    fireEvent.click(within(html!).getByRole("button", { name: "out/page.html" }));
-    fireEvent.click(within(ts!).getByRole("button", { name: "src/a.ts" }));
-    expect(l.open.mock.calls).toEqual([["out/report.pdf"], ["out/page.html"]]);
-    expect(l.openDiff.mock.calls).toEqual([["src/a.ts"]]);
-    // The turn footer chips split the same way.
+    // The turn footer chips open a page in the preview and code in the diff.
     const files = screen.getAllByTestId("turn-file");
     fireEvent.click(files[0]!);
-    expect(l.open).toHaveBeenLastCalledWith("out/report.pdf");
+    fireEvent.click(files[1]!);
+    fireEvent.click(screen.getByRole("button", { name: /\+1 more/ }));
+    fireEvent.click(screen.getAllByTestId("turn-file")[2]!);
+    expect(l.open.mock.calls).toEqual([["out/report.pdf"], ["out/page.html"]]);
+    expect(l.openDiff.mock.calls).toEqual([["src/a.ts"]]);
     controller.dispose();
+  });
+
+  it("opens each kind of row to what it did: a file's first lines, matches, a page, a connector's exchange", async () => {
+    const t = new FakeTransport();
+    const file = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n");
+    t.handlers["session.history"] = history([
+      turn("t1", "assistant", [
+        { type: "tool_call", tool_call_id: "r1", title: "Read", input_preview: JSON.stringify({ file_path: "/Users/me/zwiim/worktrees/zwiim/a9b70af5/README.md" }), status: null },
+        { type: "tool_result", tool_call_id: "r1", output_preview: file, is_error: false },
+        { type: "tool_call", tool_call_id: "s1", title: "Grep", input_preview: JSON.stringify({ pattern: "PTY_LOCK" }), status: null },
+        { type: "tool_result", tool_call_id: "s1", output_preview: "terminal/tests.rs:7:static PTY_LOCK\nterminal/tests.rs:41:let _g = PTY_LOCK.lock();", is_error: false },
+        { type: "tool_call", tool_call_id: "w1", title: "WebFetch", input_preview: JSON.stringify({ url: "https://example.com/registry", prompt: "list" }), status: null },
+        { type: "tool_result", tool_call_id: "w1", output_preview: "42 agents listed.", is_error: false },
+        { type: "tool_call", tool_call_id: "m1", title: "mcp__deepwiki__read_wiki_structure", input_preview: JSON.stringify({ repoName: "zwiim/zwiim" }), status: null },
+        { type: "tool_result", tool_call_id: "m1", output_preview: "1. Overview", is_error: false },
+      ]),
+    ]);
+    const l = links();
+    const { controller } = await openSession(t, l);
+    const [read, search, web, connector] = screen.getAllByTestId("tool-call");
+    const open = (el: HTMLElement) => fireEvent.click(within(el).getAllByRole("button")[0]!);
+
+    expect(within(read!).getByTestId("row-words").textContent).toBe("Read README.md");
+    open(read!);
+    expect(read!.querySelector("pre")?.textContent).toBe(file.split("\n").slice(0, 8).join("\n"));
+    expect(read!.textContent).toContain("12 lines");
+    fireEvent.click(within(read!).getByRole("button", { name: "Open file" }));
+    expect(l.openDiff).toHaveBeenCalledWith("README.md");
+
+    expect(within(search!).getByTestId("row-words").textContent).toBe("Search");
+    expect(search!.querySelector("code")?.textContent).toBe("PTY_LOCK");
+    open(search!);
+    expect(search!.textContent).toContain("terminal/tests.rs:41");
+    expect(search!.textContent).toContain("2 matches");
+
+    expect(within(web!).getByTestId("row-words").textContent).toBe("Fetch example.com");
+    open(web!);
+    expect(web!.textContent).toContain("https://example.com/registry");
+    expect(web!.textContent).toContain("42 agents listed.");
+
+    expect(within(connector!).getByTestId("row-words").textContent).toBe("Ask deepwiki");
+    expect(connector!.querySelector(".lucide-plug")).toBeTruthy();
+    open(connector!);
+    expect(connector!.textContent).toContain("Sent");
+    expect(connector!.textContent).toContain('repoName: zwiim/zwiim');
+    expect(connector!.textContent).toContain("Got back1. Overview");
+    controller.dispose();
+  });
+
+  it("reads a call the same words live as once the history has it", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame({
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "agent.tool_call", payload: { tool_call_id: "k1", title: "`cd app && cargo test`", kind: "execute", status: "completed", content: null } },
+    });
+    const live = screen.getByTestId("tool-call");
+    const said = (el: HTMLElement) => [within(el).getByTestId("row-words").textContent, el.querySelector("code")?.textContent];
+    const words = said(live);
+    expect(words).toEqual(["Run cargo", "cd app && cargo test"]);
+    controller.dispose();
+    cleanup();
+
+    const h = new FakeTransport();
+    h.handlers["session.history"] = history([
+      turn("t1", "assistant", [
+        { type: "tool_call", tool_call_id: "k1", title: "Bash", input_preview: JSON.stringify({ command: "cd app && cargo test", description: "Run the tests" }), status: "completed" },
+      ]),
+    ]);
+    const again = await openSession(h);
+    expect(said(screen.getByTestId("tool-call"))).toEqual(words);
+    again.controller.dispose();
   });
 
   it("shows a live message image inline", async () => {

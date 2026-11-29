@@ -1,28 +1,11 @@
-import { cloneElement, createContext, isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { cloneElement, isValidElement, memo, useContext, useEffect, useId, useRef, useState } from "react";
 import {
-  ArrowRightLeft,
   Bot,
-  Brain,
   ChevronRight,
-  FileCode2,
-  FilePen,
-  FilePlus2,
   FileText,
-  FolderOpen,
   GitFork,
-  Globe,
-  Image,
-  Keyboard,
   Layers,
-  ListCollapse,
-  ListTodo,
-  MessageCircleQuestion,
   RotateCcw,
-  Search,
-  Terminal,
-  Trash2,
-  Wrench,
   X,
 } from "lucide-react";
 import {
@@ -51,19 +34,20 @@ import {
   type SessionBackground,
   type SubagentCard,
   type ToolCall,
-  type ToolCallStatus,
   type TurnGroup,
   waitingText,
-  type ZwiimToolGroup,
 } from "@zwiim/sdk";
 import { opensInPreview } from "@zwiim/preview";
 import { AgentImageChip } from "@/attachments/AgentImageChip";
 import { WorkingMark } from "@/components/WorkingMark";
 import { SentAttachments } from "@/attachments/AttachmentChip";
 import { FileLinksContext, Markdown } from "@/components/Markdown";
-import { basename, parseUnifiedDiff, type FileDiff } from "@/lib/diff";
-import { clipToolText, historyTool, liveTool, wordsFor, type ToolSummary } from "@/lib/tools";
+import { basename } from "@/lib/diff";
+import { clipToolText, historyTool, liveTool } from "@/lib/tools";
 import { usePresence } from "@/lib/presence";
+import { Counts } from "./activity/ActivityRow";
+import { useKeptState } from "./activity/kept";
+import { Output, statusLabel, Thought, ToolCallView } from "./activity/ToolRow";
 import { expandToolCalls } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
@@ -84,79 +68,7 @@ export function UserBubble({ children, className }: { children: React.ReactNode;
   );
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  pending: "pending",
-  in_progress: "running",
-  completed: "done",
-  failed: "failed",
-  interrupted: "interrupted",
-};
-
-const VERB_ICONS: Record<string, typeof Terminal> = {
-  Run: Terminal,
-  Read: FileText,
-  Edit: FilePen,
-  Write: FilePlus2,
-  Delete: Trash2,
-  Move: ArrowRightLeft,
-  Search: Search,
-  Fetch: Globe,
-  Think: Brain,
-  Agent: Bot,
-  Todos: ListTodo,
-  "Updated tasks": ListTodo,
-  "Chat compacted": ListCollapse,
-  List: FolderOpen,
-  View: Image,
-  Input: Keyboard,
-  Script: FileCode2,
-  Ask: MessageCircleQuestion,
-};
-
-/** Zwiim's own tools without a common verb, by what kind of tool they are. */
-const GROUP_ICONS: Partial<Record<ZwiimToolGroup, typeof Terminal>> = {
-  browser: Globe,
-  delegation: Bot,
-};
-
-/**
- * What is open in a session's history (a card, a thought, a tool call), kept
- * above the transcript's rows so a row scrolled out of view and back opens as
- * it was left. Keyed by turn id and place within the turn (a new turn's by
- * the message it answers, until the history has it); gone on reload.
- */
-export type KeptState = Map<string, unknown>;
-export const KeptStateContext = createContext<KeptState | null>(null);
-
-/** Moves what is kept under the key prefix `from` to `to`. */
-export function moveKept(kept: KeptState, from: string, to: string) {
-  for (const [key, value] of [...kept]) {
-    if (!key.startsWith(from)) continue;
-    kept.delete(key);
-    kept.set(to + key.slice(from.length), value);
-  }
-}
-
-/**
- * `useState`, kept under `key` in the session's map when there is one: what
- * a history row holds outlives the row. Without a key, plain state.
- */
-function useKeptState<T>(key: string | undefined, initial: T): [T, (next: (prev: T) => T) => void] {
-  const kept = useContext(KeptStateContext);
-  const [value, setValue] = useState<T>(() =>
-    key !== undefined && kept?.has(key) ? (kept.get(key) as T) : initial,
-  );
-  const set = useCallback(
-    (next: (prev: T) => T) =>
-      setValue((prev) => {
-        const v = next(prev);
-        if (key !== undefined) kept?.set(key, v);
-        return v;
-      }),
-    [key, kept],
-  );
-  return [value, set];
-}
+export { KeptStateContext, moveKept, type KeptState } from "./activity/kept";
 
 /** A row that opens to show more, easing its height open and shut. */
 function Disclosure({
@@ -214,405 +126,6 @@ function Disclosure({
     </>
   );
 }
-
-function Output({ text, error }: { text: string; error?: boolean }) {
-  return (
-    <pre
-      className={cn(
-        "max-h-72 overflow-auto rounded-lg p-3 font-mono text-xs leading-5 whitespace-pre-wrap",
-        error ? "text-destructive bg-destructive/5" : "bg-code",
-      )}
-    >
-      {clipToolText(text)}
-    </pre>
-  );
-}
-
-/** A command and what it printed, as a terminal shows them. */
-function CommandCard({ command, output, error }: { command: string; output: string | null; error?: boolean }) {
-  return (
-    <div className="border-border bg-code overflow-hidden rounded-lg border font-mono text-xs leading-5">
-      <pre className="px-3 py-2 break-all whitespace-pre-wrap">
-        <span className="text-muted-foreground select-none">$ </span>
-        {command}
-      </pre>
-      {output && (
-        <pre
-          className={cn(
-            "border-border max-h-72 overflow-auto border-t px-3 py-2 break-all whitespace-pre-wrap",
-            error ? "text-destructive" : "text-muted-foreground",
-          )}
-        >
-          {clipToolText(output)}
-        </pre>
-      )}
-    </div>
-  );
-}
-
-function Counts({
-  diffs,
-  testId = "diff-counts",
-}: {
-  diffs: readonly { added: number; removed: number }[];
-  testId?: string;
-}) {
-  const added = diffs.reduce((n, d) => n + d.added, 0);
-  const removed = diffs.reduce((n, d) => n + d.removed, 0);
-  return (
-    <span className="flex shrink-0 gap-1 font-mono text-xs" data-testid={testId}>
-      <span className="text-done">+{added}</span>
-      <span className="text-destructive">−{removed}</span>
-    </span>
-  );
-}
-
-/**
- * One file's change: its path, then its lines with their numbers when known.
- * With `onOpen`, the path opens the whole file.
- */
-function DiffCard({ diff, onOpen }: { diff: FileDiff; onOpen?: () => void }) {
-  const numbered = diff.lines.some((l) => l.old !== undefined || l.new !== undefined);
-  const gutter = "text-faint w-9 shrink-0 pr-2 text-right select-none";
-  const header = "bg-card border-border sticky top-0 z-10 flex w-full items-center gap-2 border-b px-3 py-2 text-left";
-  const path = diff.path && (
-    <>
-      <FileText className="text-muted-foreground size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{diff.path}</span>
-      <span className="ml-auto">
-        <Counts diffs={[diff]} />
-      </span>
-    </>
-  );
-  return (
-    <div className="font-mono text-xs" data-testid="diff">
-      {path &&
-        (onOpen ? (
-          <button
-            type="button"
-            className={cn(header, "hover:bg-muted cursor-pointer transition-colors")}
-            title={`Open ${diff.path}`}
-            onClick={onOpen}
-          >
-            {path}
-          </button>
-        ) : (
-          <div className={header} title={diff.path ?? undefined}>
-            {path}
-          </div>
-        ))}
-      <div className="bg-code py-1 leading-5">
-        {diff.lines.map((l, i) =>
-          l.kind === "hunk" ? (
-            <div key={i} className="text-muted-foreground bg-muted my-1 truncate px-3 select-none">
-              ⋯ {l.text}
-            </div>
-          ) : (
-            <div
-              key={i}
-              className={cn("flex", l.kind === "add" && "bg-add", l.kind === "del" && "bg-del")}
-              data-kind={l.kind}
-            >
-              {numbered && (
-                <>
-                  <span className={gutter}>{l.old ?? ""}</span>
-                  <span className={gutter}>{l.new ?? ""}</span>
-                </>
-              )}
-              <span
-                className={cn(
-                  "w-5 shrink-0 text-center select-none",
-                  l.kind === "add" && "text-done",
-                  l.kind === "del" && "text-destructive",
-                )}
-              >
-                {l.kind === "add" ? "+" : l.kind === "del" ? "-" : ""}
-              </span>
-              <span className="min-w-0 flex-1 pr-3 break-all whitespace-pre-wrap">{l.text || " "}</span>
-            </div>
-          ),
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** How long a pointer rests before the card shows, and leaves before it hides. */
-const HOVER_OPEN_MS = 150;
-const HOVER_CLOSE_MS = 120;
-const CARD_WIDTH = 640;
-const CARD_MAX_HEIGHT = 440;
-const EDGE = 12;
-
-/**
- * A card over the transcript while the pointer rests on its row (or the row
- * has focus, or was clicked). It sits above or below the row, where there is
- * more room, and scrolls on its own; the pointer can move into it.
- */
-function HoverCard({
-  card,
-  children,
-  className,
-  title,
-  onActivate,
-}: {
-  card: React.ReactNode;
-  children: React.ReactNode;
-  className?: string;
-  title?: string;
-  /** What a click does instead of pinning the card open. */
-  onActivate?: () => void;
-}) {
-  const anchor = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [rect, setRect] = useState<DOMRect | null>(null);
-  const id = useId();
-
-  const later = (f: () => void, ms: number) => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(f, ms);
-  };
-  const show = () => {
-    clearTimeout(timer.current);
-    if (anchor.current) setRect(anchor.current.getBoundingClientRect());
-  };
-  const hide = () => {
-    clearTimeout(timer.current);
-    setRect(null);
-  };
-  // Over the file or the card: a blur from clicking inside it does not close it.
-  const pointer = useRef(false);
-  const enter = () => {
-    pointer.current = true;
-    later(show, HOVER_OPEN_MS);
-  };
-  const leave = () => {
-    pointer.current = false;
-    later(hide, HOVER_CLOSE_MS);
-  };
-
-  useEffect(() => () => clearTimeout(timer.current), []);
-  // The card is placed once; when the transcript moves it goes.
-  useEffect(() => {
-    if (!rect) return;
-    const onScroll = (e: Event) => {
-      if (!(e.target instanceof Node && panel.current?.contains(e.target))) hide();
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && hide();
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", hide);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", hide);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [rect]);
-
-  let style: React.CSSProperties | undefined;
-  if (rect) {
-    const width = Math.min(CARD_WIDTH, window.innerWidth - 2 * EDGE);
-    const left = Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE));
-    const below = window.innerHeight - rect.bottom - EDGE;
-    const above = rect.top - EDGE;
-    style =
-      below >= Math.min(CARD_MAX_HEIGHT, 240) || below >= above
-        ? {
-            left,
-            width,
-            top: rect.bottom + 4,
-            maxHeight: Math.min(CARD_MAX_HEIGHT, below - 4),
-          }
-        : {
-            left,
-            width,
-            bottom: window.innerHeight - rect.top + 4,
-            maxHeight: Math.min(CARD_MAX_HEIGHT, above - 4),
-          };
-  }
-
-  return (
-    <button
-      type="button"
-      ref={anchor}
-      className={className}
-      title={title}
-      aria-expanded={Boolean(rect)}
-      onMouseEnter={enter}
-      onMouseLeave={leave}
-      // Focus from the keyboard opens it; a click's focus is the click's to decide.
-      onFocus={(e) => e.target.matches(":focus-visible") && show()}
-      onBlur={() => !pointer.current && hide()}
-      onClick={() => {
-        if (onActivate) {
-          hide();
-          onActivate();
-        } else if (rect) hide();
-        else show();
-      }}
-      aria-describedby={rect ? id : undefined}
-    >
-      {children}
-      {rect &&
-        createPortal(
-          <div
-            ref={panel}
-            id={id}
-            role="tooltip"
-            className="bg-popover text-card-foreground border-border animate-enter shadow-pop fixed z-50 flex flex-col divide-y overflow-auto rounded-lg border text-xs motion-reduce:animate-none"
-            style={style}
-            onMouseEnter={() => {
-              pointer.current = true;
-              clearTimeout(timer.current);
-            }}
-            onMouseLeave={leave}
-            data-testid="hover-card"
-          >
-            {card}
-          </div>,
-          document.body,
-        )}
-    </button>
-  );
-}
-
-/**
- * One tool call: what it does and on what. It opens to a command and its
- * output, an edit's change to its file, or a tool's input and output.
- */
-interface ToolCallProps {
-  tool: ToolSummary;
-  status: ToolCallStatus | null;
-  output?: string | null;
-  isError?: boolean;
-  images?: AgentImage[];
-  className?: string;
-  /** Where its open state is kept, for a history row. */
-  stateKey?: string;
-}
-
-/** The same call: its summary is rebuilt on every render, so it is compared by what it says. */
-function sameToolCall(a: ToolCallProps, b: ToolCallProps): boolean {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof ToolCallProps)[]);
-  for (const k of keys) if (k !== "tool" && !Object.is(a[k], b[k])) return false;
-  const t = a.tool;
-  const u = b.tool;
-  return (
-    t === u ||
-    (t.verb === u.verb &&
-      t.target === u.target &&
-      t.input === u.input &&
-      t.path === u.path &&
-      t.group === u.group &&
-      (t.changes === u.changes || (!t.changes?.length && !u.changes?.length)))
-  );
-}
-
-export const ToolCallView = memo(function ToolCallView(props: ToolCallProps) {
-  const { verb, target } = props.tool;
-  const images = props.images ?? [];
-  // The same words live and from the transcript.
-  const words = wordsFor(props.tool, images.length);
-  const verbLabel = words.target ? `${words.verb} ${words.target}` : words.verb;
-  const failed = props.status === "failed" || props.isError;
-  const running = props.status === "in_progress" || props.status === "pending";
-  // A live command's output lives in a terminal the agent does not share.
-  const output = props.output?.trim() === "[Terminal]" ? null : (props.output ?? null);
-  const diffs = (!failed && output ? parseUnifiedDiff(output) : null) ?? props.tool.changes ?? null;
-  const path = diffs?.[0]?.path ?? props.tool.path ?? null;
-  const command = verb === "Run" ? props.tool.input || target || null : null;
-  // A one-line input already reads in full on the row.
-  const input = props.tool.input?.trim() === target ? null : props.tool.input;
-  const Icon = (props.tool.group && GROUP_ICONS[props.tool.group]) ?? VERB_ICONS[verb] ?? Wrench;
-  const label = diffs && diffs.length > 1 ? `${diffs.length} files` : (words.chip ?? (diffs ? path : null));
-  // A file inside the workspace opens whole; several open from the card.
-  const links = useContext(FileLinksContext);
-  const opener = (p: string | null) => {
-    const file = links && workspaceFile(p, links.workspace);
-    return file ? () => (opensInPreview(file) ? links.open(file) : links.openDiff(file)) : undefined;
-  };
-  const title = diffs && diffs.length > 1 ? diffs.map((d) => d.path).join("\n") : (path ?? target);
-
-  // The row's file is the image the call returned: its chip opens it.
-  const [image, ...moreImages] = diffs ? [] : images;
-  const rest = diffs ? images : moreImages;
-
-  let details: React.ReactNode = null;
-  if (command) details = <CommandCard command={command} output={output} error={failed} />;
-  else if (input || output)
-    details = (
-      <>
-        {input && <Output text={input} />}
-        {output && <Output text={output} error={failed} />}
-      </>
-    );
-
-  const chip = "bg-muted text-muted-foreground min-w-0 truncate rounded-md px-1.5 py-0.5 font-mono text-xs";
-  const row = (
-    <Disclosure
-      stateKey={props.stateKey}
-      summary={
-        <>
-          <Icon className="text-muted-foreground size-3.5 shrink-0" />
-          {/* Running: the verb shimmers; no spinner. */}
-          <span className={cn("text-foreground/90 shrink-0", running && "animate-shimmer motion-reduce:animate-none")}>
-            {verbLabel}
-          </span>
-          {image ? (
-            <AgentImageChip path={image.path} name={label || image.name} compact />
-          ) : (
-            label &&
-            (diffs ? (
-              // The file shows its change over the transcript while the pointer rests on it.
-              <HoverCard
-                className={cn(chip, "hover:bg-accent hover:text-foreground cursor-pointer transition-colors")}
-                title={title}
-                onActivate={diffs.length === 1 ? opener(diffs[0]!.path) : undefined}
-                card={
-                  <>
-                    {diffs.map((d, i) => (
-                      <DiffCard key={i} diff={d} onOpen={opener(d.path)} />
-                    ))}
-                    {failed && output && <Output text={output} error />}
-                  </>
-                }
-              >
-                <code>{label}</code>
-              </HoverCard>
-            ) : (
-              <code className={cn(chip, running && "animate-fade-in motion-reduce:animate-none")} title={title}>
-                {label}
-              </code>
-            ))
-          )}
-          {diffs && <Counts diffs={diffs} />}
-          {failed && (
-            <span className="text-destructive flex shrink-0 items-center gap-0.5 text-xs">
-              <X className="size-3" /> failed
-            </span>
-          )}
-          {props.status && !failed && <span className="sr-only">{STATUS_LABEL[props.status] ?? props.status}</span>}
-        </>
-      }
-    >
-      {/* The image is the output; the row stays plain so its chip is a control of its own. */}
-      {!diffs && !image && details && <div className="mt-1 mb-2 ml-5 flex flex-col gap-2 text-xs">{details}</div>}
-    </Disclosure>
-  );
-  return (
-    <div className={cn("text-ui relative", props.className)} data-testid="tool-call" data-status={props.status ?? ""}>
-      {row}
-      {rest.length > 0 && (
-        <div className="mt-1 ml-5 flex flex-wrap gap-1.5">
-          {rest.map((img, j) => (
-            <AgentImageChip key={j} path={img.path} name={img.name} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}, sameToolCall);
 
 /** One row of a reply; a tool call's or sub-agent's says what its run's summary counts. */
 interface ReplyRow {
@@ -732,42 +245,6 @@ function ToolRun({ rows, stateKey, className }: { rows: readonly ReplyRow[]; sta
   );
 }
 
-/** Thinking: its first line on the row, all of it on expand (from the start where every tool call shows). */
-export function Thought({ text, className, stateKey }: { text: string; className?: string; stateKey?: string }) {
-  const expand = usePref(expandToolCalls);
-  const body = text.trim();
-  // Thinking often opens with a bold heading; the row shows its words.
-  const preview = body
-    .split("\n")[0]!
-    .replace(/^#+\s*|\*\*|__/g, "")
-    .trim();
-  return (
-    <div className={cn("text-ui relative", className)} data-testid="thought">
-      <Disclosure
-        stateKey={stateKey}
-        initiallyOpen={expand}
-        summary={(open) => (
-          <>
-            <Brain className="text-muted-foreground size-3.5 shrink-0" />
-            <span className="text-foreground/90 shrink-0">Thinking</span>
-            {preview && !open && (
-              <span className="text-muted-foreground min-w-0 truncate text-xs" data-testid="thought-preview">
-                {preview}
-              </span>
-            )}
-          </>
-        )}
-      >
-        {body && (
-          <div className="text-muted-foreground border-border mt-1 mb-2 ml-1.5 border-l-2 pl-3">
-            <Markdown text={body} />
-          </div>
-        )}
-      </Disclosure>
-    </div>
-  );
-}
-
 /**
  * One sub-agent, at its launch's place: "Agent • Sonnet 5", what it was sent
  * to do, how long it ran. It opens to the prompt it was given (behind its own
@@ -863,7 +340,7 @@ function SubagentCardView({
           </span>
         )}
         {card.status && !failed && !interrupted && (
-          <span className="sr-only">{STATUS_LABEL[card.status] ?? card.status}</span>
+          <span className="sr-only">{statusLabel(card.status)}</span>
         )}
         <ChevronRight
           className={cn(
