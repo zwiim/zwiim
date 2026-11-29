@@ -131,6 +131,7 @@ describe("follow-ups", () => {
     await status("prompting");
     // While the turn runs the queue is not paused.
     expect(screen.queryByTestId("queue-paused")).toBeNull();
+    expect(screen.getByRole("list", { name: "Sends when the agent finishes" })).toBeTruthy();
     const composer = screen.getByTestId("composer");
     const chips = within(composer).getAllByTestId("queued-chip");
     expect(chips).toHaveLength(2);
@@ -295,6 +296,8 @@ describe("follow-ups", () => {
     // Said as the chat's last line.
     const paused = screen.getByTestId("queue-paused");
     expect(paused.textContent).toBe("Paused · Send one to carry on");
+    expect(paused.getAttribute("role")).toBe("status");
+    expect(screen.getByRole("list", { name: "Held until you send one" })).toBeTruthy();
     expect(screen.getByTestId("transcript").contains(paused)).toBe(true);
     // A new message joins the held queue rather than going ahead of it.
     expect(screen.getByLabelText("Queue message")).toBeTruthy();

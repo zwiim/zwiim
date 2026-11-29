@@ -414,6 +414,20 @@ describe("plan history row and ⌘⇧L", () => {
     controller.dispose();
   });
 
+  it("leaves no space on a turn when its plan has no row to show", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, {
+      history: {
+        progress: { ...stopped, plan_id: "p-empty", steps: [], completed: 0, total: 0, resumable: false },
+        turns: [turn("u1", "user", [{ type: "text", text: "go" }]), turn("a1", "assistant", [{ type: "text", text: "Done." }])],
+      },
+    });
+    expect(screen.queryByTestId("plan-row")).toBeNull();
+    const row = screen.getByText("Done.").closest("[data-index]")!;
+    expect([...row.querySelectorAll("div")].filter((d) => d.childNodes.length === 0)).toEqual([]);
+    controller.dispose();
+  });
+
   it("opens and closes the list with ⌘⇧L, focus inside and back on the button", async () => {
     const t = new FakeTransport();
     const { controller } = await mountPlan(t, { history: { progress: stopped } });

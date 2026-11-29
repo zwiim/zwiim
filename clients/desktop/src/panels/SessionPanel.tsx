@@ -745,8 +745,8 @@ function OpenSession({
   );
   // The plan's row in the chat: under the running turn while it works through it, else where the
   // saved plan was made. It reads the session itself, so the rows around it do not redraw.
-  const planRow = useMemo(() => <PlanRow sessionId={sessionId} />, [sessionId]);
-  const livePlanRow = useMemo(() => <PlanRow sessionId={sessionId} side="top" />, [sessionId]);
+  const planRow = useMemo(() => <PlanRow sessionId={sessionId} className="mt-4" />, [sessionId]);
+  const livePlanRow = useMemo(() => <PlanRow sessionId={sessionId} side="top" className="mt-4 first:mt-0" />, [sessionId]);
   // A turn that just ended keeps its list until the history that saves it is read.
   const livePlan = planned && currentPlan(view)?.state === "working";
   const planAt = planned && view && !livePlan ? planTurn(view) : -1;
@@ -972,7 +972,7 @@ function OpenSession({
             </KeptStateContext.Provider>
             {/* A queue held after a stopped or failed turn waits for the person, as the chat's last line. */}
             {!running && queue.length > 0 && (
-              <p className="text-muted-foreground text-xs" data-testid="queue-paused">
+              <p className="text-muted-foreground text-xs" role="status" data-testid="queue-paused">
                 Paused · Send one to carry on
               </p>
             )}
@@ -1331,7 +1331,7 @@ const HistoryRow = memo(function HistoryRow({
         carried={carried}
         userCard={card}
       />
-      {plan && <div className="mt-4">{plan}</div>}
+      {plan}
       {group && <TurnFooter group={group} stateKey={`${turn.turn_id}/footer`} fork={fork} />}
     </div>
   );

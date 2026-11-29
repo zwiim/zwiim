@@ -65,7 +65,11 @@ export function QueueChips({
   if (items.length === 0) return alert ? <div className="px-4 pt-2">{alert}</div> : null;
   return (
     <div className="px-3 pt-3" data-testid="queued">
-      <div className="flex flex-wrap gap-1.5" role="list" aria-label="Sends when the agent finishes">
+      <div
+        className="flex flex-wrap gap-1.5"
+        role="list"
+        aria-label={running ? "Sends when the agent finishes" : "Held until you send one"}
+      >
         {items.map((f, i) => (
           <QueueChip
             key={f.follow_up_id}
