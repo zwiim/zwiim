@@ -785,6 +785,9 @@ function OpenSession({
     try {
       await controller.client.request("session.cancel", { session_id: sessionId });
       setConfirmCancel(false);
+      // A stop asked for with Esc hands focus back to the composer it came from.
+      stopFrom.current?.focus();
+      stopFrom.current = null;
     } catch (e) {
       setCancelError(errorMessage(e));
     } finally {
