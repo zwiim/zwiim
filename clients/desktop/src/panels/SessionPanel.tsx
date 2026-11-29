@@ -77,6 +77,8 @@ import {
   KeptStateContext,
   LiveTurnView,
   moveKept,
+  rowGap,
+  type RowKind,
   sentKeys,
   stopReasonText,
   TurnFooter,
@@ -612,7 +614,6 @@ function OpenSession({
     getScrollElement: () => scroller.current,
     estimateSize: estimateRow,
     getItemKey: useCallback((i: number) => turns[i]!.turn_id, [turns]),
-    gap: ROW_GAP_PX,
     overscan: ROW_OVERSCAN,
     scrollMargin: listTop,
     // Attaching to the transcript leaves it where it is.
@@ -857,7 +858,7 @@ function OpenSession({
           className="relative min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
           data-testid="transcript"
         >
-          <div className="mx-auto flex w-full max-w-chat flex-col gap-5 px-6 pt-4 pb-6">
+          <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-6 pt-4 pb-6">
             {view?.history === null && (
               <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
                 <Loader2 className="size-3 animate-spin" /> Loading the conversation…
@@ -875,7 +876,7 @@ function OpenSession({
               {turns.length > 0 && (
                 <div
                   ref={list}
-                  className="flex flex-col gap-5"
+                  className="flex flex-col"
                   // The rows above and below the mounted ones, as space.
                   style={{
                     paddingTop: first ? first.start - listTop : 0,
@@ -887,6 +888,7 @@ function OpenSession({
                     <HistoryRow
                       key={key}
                       index={i}
+                      gap={rowGap(i === 0 ? null : turnKind(turns[i - 1]!), turnKind(turns[i]!))}
                       measure={rows.measureElement}
                       turn={turns[i]!}
                       group={i !== runningEnd ? footers.get(i) : undefined}
@@ -905,6 +907,7 @@ function OpenSession({
               )}
               {view?.settled && (
                 <LiveTurnView
+                  className={startsTurn(view.settled)}
                   turn={view.settled}
                   userCard={liveFirst && liveFirst === view.settled.userMessage ? firstCard : undefined}
                   background={view.background}
@@ -915,6 +918,7 @@ function OpenSession({
               )}
               {view && (
                 <LiveTurnView
+                  className={startsTurn(view.live)}
                   turn={view.live}
                   userCard={liveFirst && liveFirst === view.live.userMessage ? firstCard : undefined}
                   streaming={running}
@@ -971,7 +975,7 @@ function OpenSession({
         </div>
         {!atBottom && (
           <Button
-            className="bg-popover shadow-pop animate-fade-in absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full"
+            className="bg-card shadow-pop animate-fade-in absolute bottom-1 left-1/2 z-10 -translate-x-1/2 rounded-full"
             size="xs"
             variant="outline"
             onClick={jump}
@@ -1220,11 +1224,14 @@ export function historyBefore(history: readonly HistoryTurn[], sent: readonly (P
 }
 const NO_FOLLOW_UPS: readonly QueuedFollowUp[] = [];
 
-/** A history row's height until it is measured, the space between rows (gap-5), and the rows mounted past the view. */
+/** A history row's height until it is measured, and the rows mounted past the view. Each row carries its own space above it (`rowGap`). */
 const ROW_ESTIMATE_PX = 160;
-const ROW_GAP_PX = 20;
 const ROW_OVERSCAN = 4;
 const estimateRow = () => ROW_ESTIMATE_PX;
+
+const turnKind = (t: HistoryTurn): RowKind => (t.role === "user" ? "user" : "prose");
+/** A live turn that opens with the user's message starts 24px down: the stack's 16 and 8 more. */
+const startsTurn = (t: { userMessage: unknown }) => (t.userMessage ? "mt-2 first:mt-0" : undefined);
 
 /**
  * One history turn and the row under it (how long it ran, what it changed),
@@ -1233,6 +1240,7 @@ const estimateRow = () => ROW_ESTIMATE_PX;
  */
 const HistoryRow = memo(function HistoryRow({
   index,
+  gap,
   measure,
   turn,
   group,
@@ -1247,6 +1255,8 @@ const HistoryRow = memo(function HistoryRow({
   card,
 }: {
   index: number;
+  /** The space above the row, from `rowGap`. */
+  gap: string;
   measure(el: HTMLElement | null): void;
   turn: HistoryTurn;
   group: TurnGroup | undefined;
@@ -1266,7 +1276,8 @@ const HistoryRow = memo(function HistoryRow({
 }) {
   const revert = useCallback(() => onRevert?.(index), [onRevert, index]);
   return (
-    <div ref={measure} data-index={index} className="flex flex-col gap-5">
+    // Padding, not margin, so the virtualizer's measure includes the space.
+    <div ref={measure} data-index={index} className={cn("flex flex-col", gap.replace("mt-", "pt-"))}>
       <HistoryTurnView
         turn={turn}
         onRevert={onRevert && revert}

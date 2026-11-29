@@ -18,6 +18,7 @@ import { errorMessage, HostProvider } from "@/lib/host-context";
 import { rememberExpandToolCalls } from "@/lib/prefs";
 import { dropForkedDraft, forkedDraft } from "@/panels/forkedDraft";
 import { RequestCard } from "@/panels/RequestCard";
+import { rowGap } from "@/panels/Transcript";
 import { SessionPanel } from "@/panels/SessionPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
@@ -66,7 +67,45 @@ async function openSession(t: FakeTransport, links?: FileLinks, onOpenSession?: 
   return { controller, frame };
 }
 
+describe("rowGap", () => {
+  it("starts a turn 24px down, spaces blocks 16px, and packs tool and thinking rows at 2px", () => {
+    expect(rowGap("prose", "user")).toBe("mt-6");
+    expect(rowGap("tool", "user")).toBe("mt-6");
+    expect(rowGap("user", "prose")).toBe("mt-4");
+    expect(rowGap("prose", "tool")).toBe("mt-4");
+    expect(rowGap("tool", "prose")).toBe("mt-4");
+    expect(rowGap("tool", "tool")).toBe("mt-0.5");
+    expect(rowGap("thought", "tool")).toBe("mt-0.5");
+    expect(rowGap("tool", "thought")).toBe("mt-0.5");
+    expect(rowGap(null, "prose")).toBe("");
+  });
+});
+
 describe("transcript", () => {
+  it("spaces a reply's rows by kind and a turn's start more", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t0", "user", [{ type: "text", text: "go" }]),
+        turn("t1", "assistant", [
+          { type: "text", text: "First" },
+          { type: "tool_call", tool_call_id: "c1", title: "Read", input_preview: "a.txt", status: "completed" },
+          { type: "tool_call", tool_call_id: "c2", title: "Read", input_preview: "b.txt", status: "completed" },
+          { type: "text", text: "Then" },
+        ]),
+        turn("t2", "user", [{ type: "text", text: "again" }]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const rows = [...screen.getByTestId("history").querySelectorAll(":scope > [data-index]")];
+    expect(rows.map((r) => /\bpt-\S+/.exec(r.className)?.[0] ?? "")).toEqual(["", "pt-4", "pt-6"]);
+    const reply = rows[1]!.querySelector(":scope > div")!;
+    const kids = [...reply.children];
+    expect(kids.map((k) => /\bmt-\S+/.exec(k.className)?.[0] ?? "")).toEqual(["", "mt-4", "mt-0.5", "mt-4"]);
+    controller.dispose();
+  });
+
   it("renders markdown and code blocks, never raw HTML", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({

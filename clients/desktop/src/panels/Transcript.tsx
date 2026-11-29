@@ -1,4 +1,4 @@
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { cloneElement, createContext, isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowRightLeft,
@@ -616,7 +616,32 @@ export const ToolCallView = memo(function ToolCallView(props: ToolCallProps) {
 interface ReplyRow {
   node: React.ReactNode;
   tool?: { failed: boolean; running: boolean; subagent?: boolean };
+  /** Thinking: it sits close to the tool rows around it, as they do to each other. */
+  thought?: boolean;
 }
+
+/** What a transcript row is, for the space before it. */
+export type RowKind = "user" | "prose" | "tool" | "thought";
+
+/**
+ * The top margin of a row from what comes before it: a turn starts 24px
+ * down, blocks within a turn sit 16px apart, and consecutive tool and
+ * thinking rows 2px. The first row has none.
+ */
+export function rowGap(prev: RowKind | null, row: RowKind): string {
+  if (prev === null) return "";
+  if (row === "user") return "mt-6";
+  const step = (k: RowKind) => k === "tool" || k === "thought";
+  return step(prev) && step(row) ? "mt-0.5" : "mt-4";
+}
+
+const rowKind = (r: ReplyRow): RowKind => (r.tool ? "tool" : r.thought ? "thought" : "prose");
+
+/** `node` with `gap` added to its classes (a row's nodes all take a className). */
+const spaced = (node: React.ReactNode, gap: string): React.ReactNode =>
+  gap && isValidElement<{ className?: string }>(node)
+    ? cloneElement(node, { className: cn(node.props.className, gap) })
+    : node;
 
 /** Consecutive tool calls and sub-agents fold into one row from this many, as on the phone. */
 export const FOLD_AT = 3;
@@ -641,16 +666,22 @@ function foldRuns(
   expand: boolean,
   scope?: string,
   className?: string,
+  /** What comes right before the first row (the user's message), for its space. */
+  after: RowKind | null = null,
 ): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
+  const out: { node: (gap: string) => React.ReactNode; kind: RowKind }[] = [];
   let run: { row: ReplyRow; at: number }[] = [];
   const flush = () => {
     if (!expand && run.length >= FOLD_AT) {
       const key = `run:${run[0]!.at}`;
-      out.push(
-        <ToolRun key={key} rows={run.map((r) => r.row)} stateKey={scope && `${scope}/${key}`} className={className} />,
-      );
-    } else out.push(...run.map((r) => r.row.node));
+      const rows = run.map((r) => r.row);
+      out.push({
+        kind: "tool",
+        node: (gap) => (
+          <ToolRun key={key} rows={rows} stateKey={scope && `${scope}/${key}`} className={cn(className, gap)} />
+        ),
+      });
+    } else out.push(...run.map((r) => ({ kind: rowKind(r.row), node: (gap: string) => spaced(r.row.node, gap) })));
     run = [];
   };
   rows.forEach((row, at) => {
@@ -658,11 +689,11 @@ function foldRuns(
     if (row.tool) run.push({ row, at });
     else {
       flush();
-      out.push(row.node);
+      out.push({ kind: rowKind(row), node: (gap) => spaced(row.node, gap) });
     }
   });
   flush();
-  return out;
+  return out.map((r, i) => r.node(rowGap(i === 0 ? after : out[i - 1]!.kind, r.kind)));
 }
 
 /** A run of tool calls and sub-agents: how many of each and how many failed, open to list them. */
@@ -842,11 +873,11 @@ function SubagentCardView({
       {open && (
         <div
           id={id}
-          className="border-border animate-fade-in mt-1 mb-2 ml-1.5 flex flex-col gap-2.5 border-l-2 pl-3 motion-reduce:animate-none"
+          className="border-border animate-fade-in mt-1 mb-2 ml-1.5 flex flex-col border-l-2 pl-3 motion-reduce:animate-none"
           data-testid="subagent-body"
         >
           {prompt && (
-            <div>
+            <div className="mb-4">
               <button
                 type="button"
                 className="text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1 text-xs transition-colors"
@@ -870,7 +901,7 @@ function SubagentCardView({
           )}
           {children()}
           {!!images?.length && (
-            <div className="flex flex-wrap gap-1.5" data-testid="subagent-images">
+            <div className="mt-4 flex flex-wrap gap-1.5" data-testid="subagent-images">
               {images.map((img, j) => (
                 <AgentImageChip key={j} path={img.path} name={img.name} />
               ))}
@@ -898,13 +929,13 @@ function UserMessage({
   blocks: readonly { type: string }[];
   className?: string;
 }) {
-  const files = <SentAttachments blocks={blocks} className={className} />;
-  if (!text) return files;
+  if (!text) return <SentAttachments blocks={blocks} className={className} />;
+  if (!blocks.some((b) => b.type === "attachment")) return <UserBubble className={className}>{text}</UserBubble>;
   return (
-    <>
-      {files}
-      <UserBubble className={className}>{text}</UserBubble>
-    </>
+    <div className={cn("flex flex-col gap-2.5", className)}>
+      <SentAttachments blocks={blocks} />
+      <UserBubble>{text}</UserBubble>
+    </div>
   );
 }
 
@@ -957,7 +988,7 @@ export const HistoryTurnView = memo(function HistoryTurnView({
     );
   }
   return (
-    <div className="text-body flex flex-col gap-2.5">
+    <div className="text-body flex flex-col">
       <HistoryBlocks
         blocks={turn.blocks}
         background={background ?? null}
@@ -1023,6 +1054,7 @@ function HistoryBlocks({
       case "thought":
         return {
           node: <Thought key={i} text={b.text} stateKey={`${scope}/${i}`} />,
+          thought: true,
         };
       case "tool_call": {
         const card = b.tool_call_id ? cards.get(b.tool_call_id) : undefined;
@@ -1077,7 +1109,7 @@ function HistoryBlocks({
         if (!shownResult(b, called)) return null;
         return {
           node: (
-            <Fragment key={i}>
+            <div key={i} className="flex flex-col gap-2.5">
               {b.is_error && b.output_preview && <Output text={b.output_preview} error />}
               {!!b.images?.length && (
                 <div className="flex flex-wrap gap-1.5">
@@ -1086,7 +1118,7 @@ function HistoryBlocks({
                   ))}
                 </div>
               )}
-            </Fragment>
+            </div>
           ),
         };
       case "agent_image":
@@ -1104,7 +1136,7 @@ function HistoryBlocks({
     const moreRows = liveRows(carry, more, liveSubagentCards(carry, more, background), cardView, ENTER, keys);
     // Keyed apart from the history's own rows.
     for (const [i, r] of moreRows.entries())
-      rows.push(r && { ...r, node: <Fragment key={`live:${i}`}>{r.node}</Fragment> });
+      rows.push(r && { ...r, node: isValidElement(r.node) ? cloneElement(r.node, { key: `live:${i}` }) : r.node });
   }
   return <>{foldRuns(rows, expand, scope)}</>;
 }
@@ -1123,6 +1155,7 @@ export function LiveTurnView({
   from,
   keys,
   userCard,
+  className,
 }: {
   turn: LiveTurn;
   streaming?: boolean;
@@ -1139,15 +1172,25 @@ export function LiveTurnView({
   keys?: LiveKeys;
   /** Shown in place of its message: a continued plan's first message is a card. */
   userCard?: React.ReactNode;
+  /** The space before the turn. */
+  className?: string;
 }) {
   const text = turn.userMessage ? userText(turn.userMessage.blocks) : "";
   const enter = animate ? ENTER : undefined;
   if (!turn.userMessage && !turn.message && !streaming) return null;
   return (
-    <div className="text-body flex flex-col gap-2.5" data-testid="live-turn">
+    <div className={cn("text-body flex flex-col", className)} data-testid="live-turn">
       {turn.userMessage && (userCard ?? <UserMessage text={text} blocks={turn.userMessage.blocks} className={enter} />)}
-      <LiveBlocks turn={turn} background={background ?? null} enter={enter} earlier={earlier} from={from} keys={keys} />
-      {streaming && <Working className={enter} turnId={turn.userMessage?.message_id} reconnecting={reconnecting} />}
+      <LiveBlocks
+        turn={turn}
+        background={background ?? null}
+        enter={enter}
+        earlier={earlier}
+        from={from}
+        keys={keys}
+        after={turn.userMessage ? "user" : null}
+      />
+      {streaming && <Working className={cn(enter, "mt-4 first:mt-0")} turnId={turn.userMessage?.message_id} reconnecting={reconnecting} />}
     </div>
   );
 }
@@ -1167,6 +1210,7 @@ function LiveBlocks({
   earlier,
   from = 0,
   keys,
+  after,
 }: {
   turn: LiveTurn;
   blocks?: readonly LiveBlock[];
@@ -1175,6 +1219,8 @@ function LiveBlocks({
   earlier?: ReadonlySet<string>;
   from?: number;
   keys?: LiveKeys;
+  /** What comes right before its first row, for the space there. */
+  after?: RowKind | null;
 }) {
   const expand = usePref(expandToolCalls);
   const scope = blocks ?? turn.message?.content ?? [];
@@ -1184,7 +1230,7 @@ function LiveBlocks({
   const cardView = liveCardView(turn, background, enter, keys);
   const rows = liveRows(turn, scope, all, cardView, enter, keys).map((r, i) => (i < from ? null : r));
   rows.push(...orphans.map((c) => cardRow(cardView(c), c)));
-  return <>{foldRuns(rows, expand, undefined, enter)}</>;
+  return <>{foldRuns(rows, expand, undefined, enter, after)}</>;
 }
 
 /**
@@ -1234,7 +1280,7 @@ function liveRows(
   let tools = keys?.tools ?? 0;
   return scope.map((b, i): ReplyRow | null => {
     if (b.type === "text") return b.text.trim() ? { node: <Markdown key={i} className={enter} text={b.text} /> } : null;
-    if (b.type === "thought") return { node: <Thought key={i} className={enter} text={b.text} /> };
+    if (b.type === "thought") return { node: <Thought key={i} className={enter} text={b.text} />, thought: true };
     if (b.type === "agent_image") return { node: <AgentImageChip key={i} path={b.path} name={b.name} /> };
     const card = cards.get(b.tool_call_id);
     if (card) return cardRow(cardView(card), card);
@@ -1421,7 +1467,7 @@ export const TurnFooter = memo(function TurnFooter({
     "bg-muted hover:bg-accent hover:text-foreground flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors";
   return (
     <div
-      className="text-muted-foreground -mt-2 flex flex-wrap items-center gap-1.5 font-mono text-xs"
+      className="text-muted-foreground mt-3 flex flex-wrap items-center gap-1.5 font-mono text-xs"
       data-testid="turn-footer"
     >
       {time && (

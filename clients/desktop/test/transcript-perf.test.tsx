@@ -42,7 +42,7 @@ afterEach(cleanup);
 const VIEW = 600;
 const ROW = 100;
 const CARD = 900;
-const GAP = 20;
+const GAP = 0;
 let below = 0;
 const isTranscript = (el: Element) => (el as HTMLElement).dataset?.testid === "transcript";
 const isRow = (el: Element) => el.hasAttribute("data-index");
