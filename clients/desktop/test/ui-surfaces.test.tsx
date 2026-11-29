@@ -73,6 +73,30 @@ describe("DialogHeader", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("closes through the dialog's own onClose when given none", () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog onClose={onClose}>
+        <DialogHeader title="Settings" />
+      </Dialog>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables its close button while the dialog is not dismissible", () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog onClose={onClose} dismissible={false}>
+        <DialogHeader title="Settings" />
+      </Dialog>,
+    );
+    const close = screen.getByRole("button", { name: "Close" }) as HTMLButtonElement;
+    expect(close.disabled).toBe(true);
+    fireEvent.click(close);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("labels the dialog with its header title and describes it", () => {
     render(
       <Dialog onClose={() => {}}>

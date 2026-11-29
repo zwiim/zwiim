@@ -10,9 +10,13 @@ const EXIT_MS = 150;
 
 /** What a `DialogHeader` tells its dialog: it is there (so it labels the dialog), and whether it has a description. */
 type HeaderState = { description: boolean } | null;
-const DialogContext = createContext<{ titleId: string; descriptionId: string; setHeader(header: HeaderState): void } | null>(
-  null,
-);
+const DialogContext = createContext<{
+  titleId: string;
+  descriptionId: string;
+  setHeader(header: HeaderState): void;
+  dismissible: boolean;
+  onClose(): void;
+} | null>(null);
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -75,7 +79,7 @@ export function Dialog({
   }, [opener]);
 
   return (
-    <DialogContext.Provider value={{ titleId, descriptionId, setHeader }}>
+    <DialogContext.Provider value={{ titleId, descriptionId, setHeader, dismissible, onClose }}>
       {createPortal(
     <div
       ref={overlay}
@@ -130,9 +134,10 @@ export function Dialog({
 
 /**
  * The dialog's one header: the title (which labels the dialog), an optional line under it, and the
- * close button, always top-right.
+ * close button, always top-right. The button closes through the dialog's `onClose` unless given its own,
+ * and is disabled while the dialog is not `dismissible`.
  */
-export function DialogHeader({ title, description, onClose }: { title: string; description?: string; onClose(): void }) {
+export function DialogHeader({ title, description, onClose }: { title: string; description?: string; onClose?(): void }) {
   const dialog = useContext(DialogContext);
   const setHeader = dialog?.setHeader;
   const hasDescription = Boolean(description);
@@ -152,7 +157,13 @@ export function DialogHeader({ title, description, onClose }: { title: string; d
           </p>
         )}
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Close"
+        disabled={dialog ? !dialog.dismissible : false}
+        onClick={onClose ?? dialog?.onClose}
+      >
         <X />
       </Button>
     </div>
