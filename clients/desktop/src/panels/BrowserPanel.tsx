@@ -51,6 +51,7 @@ import {
 } from "@zwiim/sdk";
 import { readBase64 } from "@/attachments/usePendingAttachments";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { openLink, isOpenableLink } from "@/lib/bridge";
 import {
   addressUrl,
@@ -382,13 +383,17 @@ export function BrowserPanel({
           <Notice>{unavailable}</Notice>
         ) : !tab ? (
           browser.status === "live" ? (
-            <Notice>
-              <Globe className="text-muted-foreground size-5" />
-              <span>No tabs open.</span>
-              <Button size="xs" variant="secondary" disabled={!online} onClick={() => void newTab()}>
-                New tab
-              </Button>
-            </Notice>
+            <div className="absolute inset-0 flex items-center justify-center">
+              <EmptyState
+                icon={<Globe />}
+                title="No page open"
+                actions={
+                  <Button size="sm" variant="secondary" disabled={!online} onClick={() => void newTab()}>
+                    New tab
+                  </Button>
+                }
+              />
+            </div>
           ) : null
         ) : (
           <>

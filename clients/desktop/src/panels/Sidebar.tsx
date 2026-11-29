@@ -83,6 +83,8 @@ export interface SidebarProps {
   remote: boolean;
   /** A read-only root session's Continue to a new worktree; each `nonce` is taken once, then `onContinued`. */
   continueRequest?: ContinueRequest | null;
+  /** The main area's Add repository: each increase runs the add-folder flow once. */
+  addRequest?: number;
   onContinued?(): void;
 }
 
@@ -391,6 +393,15 @@ export function Sidebar(props: SidebarProps) {
     const root = controller.store.getState().workspaces?.find((w) => w.workspace_id === request.root);
     if (root) void newWorktree(root.workspace_id);
   }, [request?.nonce]);
+
+  // The main area's Add repository, as the + does; each click runs once, as with Continue.
+  const addTaken = useRef(props.addRequest ?? 0);
+  useEffect(() => {
+    const n = props.addRequest ?? 0;
+    if (n === addTaken.current) return;
+    addTaken.current = n;
+    void addWorkspace();
+  }, [props.addRequest]);
 
   /**
    * Adds the folder as a local Git repository, with no GitHub repository

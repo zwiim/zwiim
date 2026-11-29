@@ -268,6 +268,18 @@ describe("agent picker", () => {
     c.dispose();
   });
 
+  it("hints at what to ask above the composer, with no title block", async () => {
+    const t = new FakeTransport();
+    t.handlers["workspace.list"] = () => [{ ...ws("w1"), kind: "worktree", parent_workspace_id: "r1" }, ws("r1")];
+    t.handlers["agent.list"] = () => [
+      { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", default: true, options: { model: null, effort: null, mode: null } },
+    ];
+    const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
+    expect(screen.getByText("Ask Claude Code anything in repo-w1")).toBeTruthy();
+    expect(screen.queryByText("Start a session")).toBeNull();
+    c.dispose();
+  });
+
   it("says so when no agent can run, and checks again on request", async () => {
     const t = new FakeTransport();
     t.handlers["agent.list"] = () => [
@@ -470,8 +482,9 @@ describe("workbench", () => {
     const dock = screen.getByRole("region", { name: "Terminal" });
     expect(dock.style.height).toBe("2.25rem");
     expect(screen.queryByRole("separator", { name: "Resize terminal" })).toBeNull();
-    // The stored fold is untouched.
+    // The stored fold is untouched, and the bar offers the way forward.
     expect(screen.getByTitle("Hide terminal")).toBeTruthy();
+    expect(within(dock).getByRole("button", { name: "New terminal" })).toBeTruthy();
     await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id: "w1" } });
     await tick();
     expect(dock.style.height).toBe("40%");
@@ -1455,7 +1468,7 @@ describe("start on a current Host", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     expect(shown()).toEqual({ workspaceId: null, sessionId: null });
     expect(selected()).toEqual([]);
-    expect(screen.getByText("Pick a repository to open a worktree.")).toBeTruthy();
+    expect(screen.getByText("Pick a repository to open one.")).toBeTruthy();
     expect(screen.queryByText("No workspace yet")).toBeNull();
     // Another client's change does not pick one either.
     await t.feedEvent("workspace.changed", { workspace: ws("r3") });
@@ -1484,14 +1497,19 @@ describe("start on a current Host", () => {
 
   it("shows the empty state when no root has a worktree, creating none", async () => {
     const t = currentHost([ws("r1"), { ...ws("p1"), is_git_repo: false, branch: null }]);
-    const c = await mount(t, <Workbench bridge={bridge()} />);
+    const pick = vi.fn(async () => null);
+    const c = await mount(t, <Workbench bridge={bridge({ pickFolder: pick })} />);
     expect(shown()).toEqual({ workspaceId: null, sessionId: null });
     expect(selected()).toEqual([]);
-    // DESIGN.md's empty state: a headline, then one line.
-    const body = screen.getByText("Pick a repository to open a worktree.");
+    // DESIGN.md's empty state: a headline, one line, then the way forward.
+    const body = screen.getByText("Pick a repository to open one.");
     const headline = screen.getByText("No worktree open");
     expect(headline.nextElementSibling).toBe(body);
     expect(headline.className).toContain("font-semibold");
+    // Its action is the sidebar's add-repository flow.
+    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    await tick();
+    expect(pick).toHaveBeenCalledTimes(1);
     expect(created(t)).toEqual([]);
     c.dispose();
   });
@@ -1500,7 +1518,7 @@ describe("start on a current Host", () => {
     const t = currentHost([]);
     const c = await mount(t, <Workbench bridge={bridge()} />);
     expect(screen.getByText("No workspace yet")).toBeTruthy();
-    expect(screen.queryByText("Pick a repository to open a worktree.")).toBeNull();
+    expect(screen.queryByText("Pick a repository to open one.")).toBeNull();
     c.dispose();
   });
 
@@ -1515,7 +1533,7 @@ describe("start on a current Host", () => {
     await tick();
     expect(shown()).toEqual({ workspaceId: null, sessionId: null });
     expect(selected()).toEqual([]);
-    expect(screen.getByText("Pick a repository to open a worktree.")).toBeTruthy();
+    expect(screen.getByText("Pick a repository to open one.")).toBeTruthy();
     c.dispose();
   });
 

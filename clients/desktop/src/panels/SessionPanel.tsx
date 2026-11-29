@@ -1,6 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, GitBranch, GitBranchPlus, Loader2, Paperclip, SquareDashedMousePointer, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, GitBranchPlus, Loader2, Paperclip, SquareDashedMousePointer, Square, X } from "lucide-react";
 import {
   effortFor,
   fastFor,
@@ -464,27 +464,22 @@ function NewSession({ workspaceId, onStarted }: { workspaceId: string; onStarted
   const picker = useNewSessionAgent();
   const { agents, agent, start, settingUp } = picker;
   const terminal = useAgentTerminal(workspaceId, agent);
+  const agentName = agents?.find((a) => a.agent === agent)?.name ?? null;
   const optionKeys = useOptionKeys(start?.shown ?? null, null, agent, picker.pick, () => {});
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-        <p className="text-xl font-semibold tracking-tight">Start a session</p>
-        {workspace && (
-          <p className="text-muted-foreground flex items-center gap-1.5 text-sm">
-            {workspace.alias ?? workspace.name}
-            {workspace.branch && (
-              <>
-                <GitBranch className="size-3.5" />
-                <span className="font-mono text-xs">{workspace.branch}</span>
-              </>
-            )}
-          </p>
-        )}
+      {/* Nothing to say until the person types: one muted line above the composer, no title block. */}
+      <div className="flex flex-1 flex-col items-center justify-end gap-2 px-6 pb-3 text-center">
         {agents === null && <p className="text-muted-foreground text-xs">Checking which agents this host can run…</p>}
         {agents !== null && agent === null && settingUp && (
           <p className="text-muted-foreground text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
         )}
         {agents !== null && agent === null && !settingUp && <NoAgents />}
+        {agentName && workspace && (
+          <p className="text-muted-foreground text-ui" data-testid="new-session-hint">
+            Ask {agentName} anything in {workspace.alias ?? workspace.name}
+          </p>
+        )}
       </div>
       <Composer
         workspaceId={workspaceId}

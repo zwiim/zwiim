@@ -715,6 +715,7 @@ describe("diff", () => {
     await mount(t, () => <DiffPanel workspace={root} selected={null} onOpen={() => {}} />);
     expect(screen.getByText("Uncommitted changes against HEAD")).toBeTruthy();
     expect(screen.getByText("No changes")).toBeTruthy();
+    expect(screen.getByText("Edits the agent makes show here.")).toBeTruthy();
   });
 });
 

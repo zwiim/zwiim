@@ -28,6 +28,7 @@ import {
 } from "@zwiim/sdk";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog } from "@/components/ui/dialog";
 import { useDrawer } from "@/components/ui/drawer";
 import { useAccount } from "@/lib/account";
@@ -397,6 +398,8 @@ export function Workbench({
   const reconnecting = status === "reconnecting" || status === "connecting" || status === "handshaking";
   /** A read-only root's Continue, until the sidebar takes it; numbered so each click runs once. */
   const [continueRequest, setContinueRequest] = useState<ContinueRequest | null>(null);
+  // The empty state's Add repository: the sidebar runs its own add flow once per click.
+  const [addRequest, setAddRequest] = useState(0);
   const continues = useRef(0);
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
   const current = shownDocs.find((d) => docKey(d) === activeDoc) ?? null;
@@ -604,6 +607,7 @@ export function Workbench({
           }
           remote={remote}
           continueRequest={continueRequest}
+          addRequest={addRequest}
           onContinued={() => setContinueRequest(null)}
         />
         {automations && (
@@ -776,18 +780,24 @@ export function Workbench({
             </div>
           </>
         ) : (
-          <div className="m-auto flex flex-col items-center gap-1.5 text-center">
-            {publishable && workspaces?.some((w) => w.parent_workspace_id === null) ? (
-              <>
-                <p className="text-lg font-semibold tracking-tight">No worktree open</p>
-                <p className="text-muted-foreground">Pick a repository to open a worktree.</p>
-              </>
-            ) : (
-              <>
-                <p className="text-lg font-semibold tracking-tight">No workspace yet</p>
-                <p className="text-muted-foreground">Add a project folder from the sidebar to get started.</p>
-              </>
-            )}
+          <div className="m-auto">
+            <EmptyState
+              title={
+                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                  ? "No worktree open"
+                  : "No workspace yet"
+              }
+              body={
+                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                  ? "Pick a repository to open one."
+                  : "Add a project folder from the sidebar to get started."
+              }
+              actions={
+                <Button size="sm" variant="secondary" onClick={() => setAddRequest((n) => n + 1)}>
+                  Add repository
+                </Button>
+              }
+            />
           </div>
         )}
       </main>
@@ -1404,6 +1414,7 @@ function WorkspacePanel({
             workspaceId={workspaceId}
             hidden={hiddenTerminals}
             remote={remote}
+            bar={terminalBar}
             onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
             leading={
               <Button

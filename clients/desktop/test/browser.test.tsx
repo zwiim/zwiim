@@ -281,6 +281,16 @@ describe("browser panel", () => {
     expect(screen.getAllByRole("tab").map((b) => b.textContent)).toContain("New tab");
   });
 
+  it("with no tab open, says so and offers a new one", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.tab.open"] = (p) => tab("n", { owner: p.owner, url: "about:blank", title: "", position: 1 });
+    await mount(t, []);
+    expect(screen.getByRole("heading", { name: "No page open" })).toBeTruthy();
+    fireEvent.click(screen.getByText("New tab", { selector: "button" }));
+    await tick();
+    expect(t.calls.some((c) => c.op === "browser.tab.open")).toBe(true);
+  });
+
   it("follows the agent to the tab it opens and the tab it acts on", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });

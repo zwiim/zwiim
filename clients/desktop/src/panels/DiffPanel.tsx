@@ -14,6 +14,7 @@ import {
 import { Markdown } from "@/components/Markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog } from "@/components/ui/dialog";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { diffLayout, markdownStyle, rememberDiffLayout, type DiffLayout } from "@/lib/prefs";
@@ -170,7 +171,7 @@ export function DiffPanel({
       )}
       <section className="min-h-0 flex-1 overflow-auto px-1 pb-1" data-testid="diff-files">
         {diff === null && !error && <ListSkeleton rows={5} />}
-        {diff?.files.length === 0 && <p className="text-muted-foreground p-2 text-xs">No changes</p>}
+        {diff?.files.length === 0 && <EmptyState title="No changes" body="Edits the agent makes show here." />}
         {diff?.files.map((f) => {
           const kind = uncommitted.get(f.path);
           return (

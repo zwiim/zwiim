@@ -14,6 +14,7 @@ import {
   type RepositoryScript,
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { TERMINAL_BG, TERMINAL_FG, terminalFonts } from "@/lib/appearance";
 import { openLink } from "@/lib/bridge";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
@@ -69,6 +70,7 @@ export function TerminalPanel({
   hidden,
   remote = false,
   onStarted,
+  bar = false,
 }: {
   workspaceId: string;
   /** Rendered before the terminal tabs (e.g. a collapse toggle). */
@@ -79,6 +81,8 @@ export function TerminalPanel({
   remote?: boolean;
   /** A terminal was started for the user to watch (e.g. so a collapsed panel opens). */
   onStarted?: () => void;
+  /** It has only its bar's height (a dock with no terminal): the bar says so, with no body below it. */
+  bar?: boolean;
 }) {
   const controller = useController();
   const online = useOnline();
@@ -215,9 +219,23 @@ export function TerminalPanel({
             )}
           </div>
         ))}
-        <Button size="icon-sm" variant="ghost" title="New terminal" onClick={spawn} disabled={!online}>
-          <Plus />
-        </Button>
+        {bar && list.length === 0 ? (
+          <Button size="xs" variant="ghost" onClick={spawn} disabled={!online}>
+            <Plus />
+            New terminal
+          </Button>
+        ) : (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            title="New terminal"
+            aria-label="New terminal"
+            onClick={spawn}
+            disabled={!online}
+          >
+            <Plus />
+          </Button>
+        )}
         {error && <span className="text-destructive ml-2 text-xs">{error}</span>}
         {scripts && (
           <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -322,26 +340,32 @@ export function TerminalPanel({
           </Button>
         </div>
       )}
-      <div className={cn("min-h-0 flex-1 overflow-hidden p-1", active && "bg-terminal")}>
-        {active ? (
-          <TerminalView
-            key={active}
-            controller={controller}
-            terminalId={active}
-            alive={list.find((t) => t.terminal_id === active)?.alive ?? false}
-            autoFocus={focusId === active}
-            onError={setError}
-          />
-        ) : (
-          <div className="text-muted-foreground flex h-full flex-col items-center justify-center gap-2 text-xs">
-            <SquareTerminal className="size-5" />
-            <p>No terminals in this workspace.</p>
-            <Button size="xs" variant="outline" onClick={spawn} disabled={!online}>
-              New terminal
-            </Button>
-          </div>
-        )}
-      </div>
+      {!(bar && !active) && (
+        <div className={cn("min-h-0 flex-1 overflow-hidden p-1", active && "bg-terminal")}>
+          {active ? (
+            <TerminalView
+              key={active}
+              controller={controller}
+              terminalId={active}
+              alive={list.find((t) => t.terminal_id === active)?.alive ?? false}
+              autoFocus={focusId === active}
+              onError={setError}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center">
+              <EmptyState
+                icon={<SquareTerminal />}
+                title="No terminal"
+                actions={
+                  <Button size="sm" variant="secondary" onClick={spawn} disabled={!online}>
+                    New terminal
+                  </Button>
+                }
+              />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

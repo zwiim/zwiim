@@ -293,8 +293,8 @@ describe("terminals on the host feed", () => {
     const t = new FakeTransport();
     t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
     await mount(t, <TerminalPanel workspaceId="w1" />);
-    expect(screen.getByText("No terminals in this workspace.")).toBeTruthy();
-    expect(screen.getByText("New terminal").tagName).toBe("BUTTON");
+    expect(screen.getByText("No terminal")).toBeTruthy();
+    expect(screen.getByText("New terminal").closest("button")).toBeTruthy();
 
     await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id: "w1" } });
     await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t2", title: "bash", workspace_id: "w1" } });
