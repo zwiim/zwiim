@@ -673,6 +673,11 @@ describe("model picker", () => {
     open();
     fireEvent.change(search(), { target: { value: "gpt-6" } });
     expect(within(dialog()).getByText("Nothing matches “gpt-6”.")).toBeTruthy();
+    // The combobox still controls a listbox, an empty one.
+    const results = document.getElementById(search().getAttribute("aria-controls")!)!;
+    expect(results.getAttribute("role")).toBe("listbox");
+    expect(within(results).queryAllByRole("option")).toEqual([]);
+    expect(results.textContent).toContain("Nothing matches");
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(dialog()).toBeTruthy();
     fireEvent.keyDown(search(), { key: "Escape" });

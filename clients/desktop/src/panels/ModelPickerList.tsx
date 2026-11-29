@@ -354,7 +354,12 @@ export function ModelList({
   );
   if (groups) {
     if (!groups.length) {
-      return <p className="text-muted-foreground px-2.5 pt-4 pb-3.5 text-center text-ui">Nothing matches “{query.trim()}”.</p>;
+      // Still a listbox, empty, so the combobox's aria-controls points at something.
+      return (
+        <div id={listId} role="listbox" aria-label="Results">
+          <p className="text-muted-foreground px-2.5 pt-4 pb-3.5 text-center text-ui">Nothing matches “{query.trim()}”.</p>
+        </div>
+      );
     }
     return (
       <div id={listId} role="listbox" aria-label="Results">
