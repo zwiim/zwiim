@@ -180,7 +180,7 @@ describe("the dispatcher", () => {
     expect(toggle).toHaveBeenCalledTimes(1);
   });
 
-  it("does nothing behind an open modal dialog, and works from inside it", () => {
+  it("does nothing while a modal dialog is open, also from inside it", () => {
     const run = vi.fn();
     render(<Bind id="toggle-sidebar" run={run} />);
     const modal = document.createElement("div");
@@ -194,6 +194,9 @@ describe("the dispatcher", () => {
     );
     expect(run).not.toHaveBeenCalled();
     fireEvent(inner, key({ key: "b", metaKey: true }));
+    expect(run).not.toHaveBeenCalled();
+    modal.remove();
+    fireEvent(document.body, key({ key: "b", metaKey: true }));
     expect(run).toHaveBeenCalledTimes(1);
   });
 

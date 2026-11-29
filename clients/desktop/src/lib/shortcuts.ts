@@ -358,17 +358,15 @@ function dispatch(e: KeyboardEvent): void {
     const handler = handlerFor(s.id);
     if (!handler) return;
     const target = e.target instanceof Element ? e.target : null;
-    if (!BEHIND_MODALS.has(s.id)) {
-      // A closing dialog's exit copy is hidden (and inert) on its outer wrapper, not on the box itself.
-      const modals = [
-        ...document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
-      ].filter((m) => !m.closest('[aria-hidden="true"], [inert]'));
-      if (
-        modals.length > 0 &&
-        !modals.some((m) => e.target instanceof Node && m.contains(e.target))
+    // An open dialog holds focus, so the key comes from inside it: the shell behind waits either way.
+    // A closing dialog's exit copy is hidden (and inert) on its outer wrapper, not on the box itself.
+    if (
+      !BEHIND_MODALS.has(s.id) &&
+      [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].some(
+        (m) => !m.closest('[aria-hidden="true"], [inert]'),
       )
-        return;
-    }
+    )
+      return;
     if (target?.closest(".xterm") && terminalKeeps(s)) return;
     e.preventDefault();
     handler.run(e);
@@ -378,10 +376,10 @@ function dispatch(e: KeyboardEvent): void {
 
 /**
  * Run `run` when the app shortcut `id` is pressed, wherever focus is (the
- * dispatcher's rules: not behind a modal dialog, not over what a terminal
- * keeps). While `enabled` is false the key is left alone. The latest `run` is
- * used without resubscribing; if two handlers bind one id, the newest enabled
- * one runs.
+ * dispatcher's rules: not while a modal dialog is open, not over what a
+ * terminal keeps). While `enabled` is false the key is left alone. The latest
+ * `run` is used without resubscribing; if two handlers bind one id, the newest
+ * enabled one runs.
  */
 export function useShortcut(
   id: ShortcutId,
