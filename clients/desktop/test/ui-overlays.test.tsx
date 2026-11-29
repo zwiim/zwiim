@@ -392,6 +392,27 @@ describe("Menu", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open" }));
   });
 
+  it("keeps its items out of the Tab order, so arrows move between them", () => {
+    render(<MenuHarness />);
+    openByKeyboard();
+    for (const item of screen.getAllByRole("menuitem")) expect(item.getAttribute("tabindex")).toBe("-1");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Middle" }));
+  });
+
+  it("closes with \"tab\" on Tab or Shift+Tab and lets focus move on", () => {
+    for (const shiftKey of [false, true]) {
+      const onClose = vi.fn();
+      const { unmount } = render(<MenuHarness onClose={onClose} />);
+      openByKeyboard();
+      const notCancelled = fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey });
+      expect(onClose).toHaveBeenCalledWith("tab");
+      expect(notCancelled).toBe(true);
+      expect(screen.getByRole("menu", { hidden: true }).getAttribute("data-state")).toBe("closed");
+      unmount();
+    }
+  });
+
   it("does not select a disabled item", () => {
     const onClose = vi.fn();
     render(<MenuHarness onClose={onClose} />);

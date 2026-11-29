@@ -13,13 +13,15 @@ import { Popover, type PopoverProps } from "./popover";
 
 /*
  * Menu: a frequent Popover (`role="menu"`, no enter animation, 130ms fade-out).
- *   onClose(how: "escape" | "outside" | "select")
+ *   onClose(how: "escape" | "outside" | "select" | "tab")
  *     escape  Esc was pressed; focus is back on the anchor.
  *     outside a pointer went down away from the menu and its anchor.
  *     select  a MenuItem was chosen: focus moved to the anchor first, then its onSelect ran (so a dialog
  *             it opens returns focus to the anchor).
+ *     tab     Tab or Shift+Tab was pressed in the menu; the key is not cancelled, so focus moves on.
  *   Arrow Up/Down wrap over the enabled items, Home/End jump; opened from the keyboard it focuses the
  *   first item, opened by a pointer it focuses the menu itself, so no item wears the keyboard ring.
+ *   Items are out of the Tab order (`tabIndex={-1}`); only the arrows move between them.
  */
 
 /** Arrow Up/Down, Home and End move focus between a menu's enabled items (the ARIA menu pattern). */
@@ -67,7 +69,7 @@ const MenuContext = createContext<{
 } | null>(null);
 
 export type MenuProps = Omit<PopoverProps, "frequent" | "role" | "onClose"> & {
-  onClose(how: "escape" | "outside" | "select"): void;
+  onClose(how: "escape" | "outside" | "select" | "tab"): void;
 };
 
 export function Menu({
@@ -94,6 +96,7 @@ export function Menu({
       onKeyDown={(e) => {
         onKeyDown?.(e);
         moveMenuFocus(e);
+        if (e.key === "Tab") onClose("tab");
       }}
       className={cn("flex min-w-44 flex-col gap-0.5 p-1", rest.className)}
     >
@@ -121,6 +124,7 @@ export function MenuItem({
       type="button"
       {...rest}
       role="menuitem"
+      tabIndex={-1}
       disabled={disabled}
       onClick={(e) => {
         // The menu goes inert as it closes; focus still in it would fall to body. Hand it to the trigger
