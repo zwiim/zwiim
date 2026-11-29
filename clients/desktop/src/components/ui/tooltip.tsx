@@ -72,7 +72,7 @@ const keyboardFocus = (el: Element) => {
 /**
  * A label for a control, shown after `delay` on hover and at once on keyboard focus; hidden on leave, blur,
  * press and Esc. The pointer listeners sit on a wrapping span, not the child, because WebKit sends no mouse
- * events to a disabled button; the child only gets `aria-describedby` (while the tooltip is up) and focus
+ * events to a disabled button (the span takes them in its place); the child only gets `aria-describedby` (while the tooltip is up) and focus
  * handlers. The tooltip is rendered only while shown (and for its exit), into `body` with fixed positioning,
  * so a panel that clips its overflow cannot cut it off; it flips to the other side at the window's edge.
  */
@@ -136,7 +136,12 @@ export function Tooltip({
   return (
     <span
       ref={root}
-      className={cn("inline-flex", className)}
+      // WebKit sends no pointer events to a disabled control or to its ancestors, and this span covers the
+      // button exactly; letting pointers through the disabled child makes the span the hit target.
+      className={cn(
+        "inline-flex has-[:disabled]:cursor-not-allowed [&>:disabled]:pointer-events-none",
+        className,
+      )}
       onPointerEnter={() => {
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setShown(true), delay);

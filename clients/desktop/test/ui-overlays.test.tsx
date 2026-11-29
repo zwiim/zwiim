@@ -549,6 +549,20 @@ describe("Tooltip", () => {
     expect(hovered().className).toContain("w-full");
   });
 
+  it("makes its wrapper the hit target over a disabled button, so hovering it still shows", () => {
+    // WebKit sends no pointer events to a disabled control or its ancestors; the span must take them.
+    render(
+      <Tooltip content="Nothing to save">
+        <button disabled>Save</button>
+      </Tooltip>,
+    );
+    expect(hovered().className).toContain("[&>:disabled]:pointer-events-none");
+    expect(hovered().className).toContain("has-[:disabled]:cursor-not-allowed");
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    expect(screen.getByRole("tooltip").textContent).toBe("Nothing to save");
+  });
+
   it("keeps the child's own handlers and description", () => {
     const onFocus = vi.fn();
     render(
