@@ -2,6 +2,7 @@ import { cleanup, render } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Button } from "@/components/ui/button";
+import { mergeTheme } from "@/lib/utils";
 
 // Reads src with node fs, as contrast.test.ts does; the package has no Node types.
 declare const process: { cwd(): string };
@@ -29,14 +30,53 @@ const hits = (re: RegExp): string[] =>
 
 const FORBIDDEN = [
   { name: "arbitrary text size", re: /\btext-\[[0-9.]+px\]/ },
-  { name: "arbitrary radius", re: /\brounded(-[a-z]+)?-\[[0-9.]+px\]/ },
-  { name: "arbitrary spacing", re: /\b(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y)-\[[0-9.]+px\]/ },
+  { name: "arbitrary radius", re: /\brounded(-[a-z]+)?-\[[0-9.]+(px|r?em)\]/ },
+  {
+    name: "arbitrary spacing",
+    re: /\b(p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|ms|me|gap|gap-x|gap-y|space-x|space-y)-\[[0-9.]+(px|r?em)\]/,
+  },
   { name: "transition-all", re: /\btransition-all\b|transition:\s*all\b/ },
 ];
 
 describe("design lint", () => {
   it("finds source files to lint", () => expect(files.length).toBeGreaterThan(20));
   it.each(FORBIDDEN)("src has no $name", ({ re }) => expect(hits(re)).toEqual([]));
+  it.each([
+    ["arbitrary radius", "rounded-[0.5rem]"],
+    ["arbitrary radius", "rounded-t-[1em]"],
+    ["arbitrary spacing", "pl-[2.5rem]"],
+    ["arbitrary spacing", "ps-[3px]"],
+    ["arbitrary spacing", "pe-[3px]"],
+    ["arbitrary spacing", "ms-[3px]"],
+    ["arbitrary spacing", "-me-[0.25rem]"],
+    ["arbitrary spacing", "space-x-[6px]"],
+    ["arbitrary spacing", "space-y-[1rem]"],
+  ])("its %s rule catches %s", (name, sample) => {
+    expect(FORBIDDEN.find((f) => f.name === name)!.re.test(sample)).toBe(true);
+  });
+  it("teaches cn every non-default text size and radius in the theme", () => {
+    // Tailwind's own names; tailwind-merge already knows them.
+    const defaults = {
+      text: ["xs", "sm", "base", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl", "8xl", "9xl"],
+      radius: ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl"],
+    };
+    const theme = [...css.matchAll(/@theme(?: inline)? \{/g)].map((m) => {
+      let depth = 0;
+      for (let i = m.index! + m[0].length - 1; i < css.length; i++) {
+        if (css[i] === "{") depth++;
+        else if (css[i] === "}" && --depth === 0) return css.slice(m.index!, i);
+      }
+      throw new Error("unclosed @theme");
+    });
+    for (const kind of ["text", "radius"] as const) {
+      const names = theme.flatMap((body) =>
+        [...body.matchAll(new RegExp(`--${kind}-([a-z0-9]+(?:-[a-z0-9]+)*):`, "g"))].map((m) => m[1]),
+      );
+      expect(names.length, kind).toBeGreaterThan(0);
+      const custom = [...new Set(names)].filter((n) => !defaults[kind].includes(n));
+      expect(custom.filter((n) => !mergeTheme[kind].includes(n)), kind).toEqual([]);
+    }
+  });
   it("defines the radius tokens", () => {
     for (const [k, v] of [
       ["chip", "4px"],
