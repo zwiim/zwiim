@@ -14,6 +14,7 @@ have their own versions and are listed under Compatibility.
 
 ### Changed
 - Zwiim sets up only Claude Code on first launch, so the first chat no longer waits on every agent; Codex and OpenCode download from Settings › Agents.
+- The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed
 - None.

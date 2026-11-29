@@ -1,7 +1,7 @@
 # Design System — Zwiim Mobile
 
 Source of truth for the Zwiim mobile client (`clients/mobile`, Expo + React Native).
-Desktop shares the color tokens; see "Desktop alignment" at the end.
+Desktop shares the color tokens; see "Desktop" near the end.
 
 Approved direction: variant A of the 2026-09-26 consultation (Now bar + approve
 from the list).
@@ -803,31 +803,220 @@ glyph, a title, one line, one action.
 6. **Switch Host:** tap Host bar → sheet listing Hosts with status → pick →
    reconnect; the Host bar changes name immediately and shows `connecting…`.
 
-## Desktop alignment
+## Desktop
 
-- Desktop (`clients/desktop/src/styles.css`) uses these Tide color values and the
-  status mapping above; `brand` there is `accent` here.
-- Desktop uses Inter + JetBrains Mono (bundled via `@fontsource-variable`, the
-  same two-voices rule); mobile uses Geist. Desktop type scale: `2xs` 11/14,
-  `xs` 12/16, `ui` 13/18 (rows, buttons), `sm` 14/20, `body` 14/22 (prose),
-  `base` 16/22, `xl` 20/26 (dialog titles); mono 12/18 in rows and the terminal.
-- Desktop motion: state changes 120ms standard curve; menus, popovers and dialogs
-  enter in 180ms (out-curve) and leave in 130ms (in-curve); a press scales to .98;
-  folds animate their height in 200ms. Transcript arrivals (messages, tool rows,
-  thinking) rise 12px and fade in over 320ms (`ease-rise`). Streaming text has no
-  caret on desktop; under it, the working mark (a 3×3 dot grid; a three-dot snake
-  walks its edge clockwise, 1.2s loop) with "Working" and the elapsed time says it is still arriving. A running tool row has
-  no spinner: its verb shimmers until it finishes. The same mark stands in for a
-  session tab's icon while it works, and for a sidebar worktree's (or repository's)
-  icon while any session in it works; desktop has no breathing dot there. Both
-  side panels slide to their rail and back, and the terminal folds to its tab
-  strip and back, in 200ms (`ease-std`); a drag-resize follows the pointer with
-  no animation. Reduce Motion stops everything.
-- Desktop's collapsed sidebar rail keeps the account: its avatar sits at the
-  rail's foot (update dot on its corner) and opens the same account and settings
-  menu, rightward.
-- Desktop focus: one ring everywhere, 2px `brand` at 55%, offset 2. Disabled
-  buttons keep their tooltip.
+Desktop is `clients/desktop`. It follows the mobile rules above for status
+meaning and the two-voices type, and sets its own values below. Where a later
+revamp plan has not built something yet, it is marked "(planned)". This section
+is the visual source of truth for desktop; the token values live in
+`clients/desktop/src/styles.css`.
+
+### Palettes and tokens
+
+Two palettes, **Warm** (default) and **Cool**, each with a light and a dark
+mode. Settings › Appearance picks the palette with two preview cards, beside
+Light / Dark / System. The palette is `data-palette="warm"` on `<html>`; Cool is
+unmarked. Cool is the Tide palette from before the revamp, unchanged. Warm is
+paper-and-ink neutrals with a slightly softer blue. `brand` here is `accent` in
+the mobile sections.
+
+| Token | Warm light | Warm dark | Cool light | Cool dark |
+|---|---|---|---|---|
+| `--background` | #FAF9F6 | #1C1B19 | #FFFFFF | #121416 |
+| `--sidebar` | #F2F1EC | #171614 | #F6F8F9 | #17191B |
+| `--card` | #F4F3EF | #252421 | #EFF1F4 | #1E2123 |
+| `--popover` | #FFFFFF | #2A2926 | #FFFFFF | #232629 |
+| `--foreground` | #1F1E1C | #E6E3DD | #101214 | #DFE1E3 |
+| `--muted-foreground` | #6E6C66 | #A8A49C | #5F6368 | #A3A6A9 |
+| `--faint` | #A19E97 | #77746D | #8C9094 | #75787C |
+| `--brand` | #2B6CB0 | #7DB3E8 | #1A68B3 | #6CB4F0 |
+| `--done` | #2E7350 | #6CC59A | #1B7A50 | #4CC38A |
+| `--destructive` | #B42E34 | #FF6B6B | #C8343A | #FF6467 |
+| `--warn` | #B7791F | #E0B062 | #B7791F | #E0B062 |
+| `--warn-text` | #925F17 | #E0B062 | #8A5A12 | #E0B062 |
+| `--control-off` | #8F8C85 | #8A867E | #868A8E | #8A8D91 |
+| `--code` | #F1EFEA | #141311 | #F3F5F6 | #0D0E10 |
+| `--muted` (hover) | rgba(31,30,28,.05) | rgba(255,255,255,.045) | rgba(0,0,0,.045) | rgba(255,255,255,.045) |
+| `--accent` (active) | rgba(31,30,28,.085) | rgba(255,255,255,.08) | rgba(0,0,0,.07) | rgba(255,255,255,.08) |
+| `--border` | rgba(31,30,28,.09) | rgba(255,255,255,.07) | rgba(0,0,0,.08) | rgba(255,255,255,.07) |
+
+Also set in every palette and mode: `--popover-foreground` (the same as
+`--foreground`), `--card-foreground`, `--primary`, `--secondary`, `--input`,
+`--ring`, `--brand-soft`, `--brand-halo`, `--add-bg`, `--del-bg`, `--selection`,
+`--pop-shadow`, `--scrim` and the `--syntax-*` set. Softer dark (below) lifts
+the dark surfaces a step in both palettes. The terminal (`--terminal`, #0D0E10)
+is dark in both themes.
+
+**Contrast rules.**
+
+1. Readable text (`--foreground`, `--muted-foreground`, `--brand`, `--done`,
+   `--destructive`, `--warn-text`) is at least 4.5:1 on `--background`, `--card`,
+   `--sidebar` and `--popover`. A test in `clients/desktop` checks every
+   palette and mode.
+2. `--faint` is for placeholders and decorative glyphs only. It is not held to
+   4.5:1. Never use it for text people must read.
+3. `--control-off`, the graphic of an off switch or an unchecked box, is at
+   least 3:1 on `--background` and `--card`. Warm light's `--card` is a step
+   lighter than its sidebar, and Cool light's `--control-off` is #868A8E, so
+   both hold 3:1.
+4. `--warn` is for fills and marks. Amber text uses `--warn-text`.
+5. Warm `--done` is #2E7350, not the mockup's #3F8F5A (3.8:1 on the Warm page).
+   The text rule wins over the mockup.
+
+**Color meaning.**
+
+1. `--brand` means selected or primary. It also carries links, mentions and
+   focus.
+2. Amber (`--warn`, `--warn-text`) means risk, and only warnings use it.
+3. `--done` and `--destructive` carry status, as in the mobile mapping above.
+4. **Exception: Auto mode stays brand blue** in the composer chip and its
+   banner. The user chose to keep today's composer as it is.
+5. The sidebar stays uncolored. Nothing else is chromatic.
+
+**Switching.** A theme or palette switch suppresses transitions for one frame,
+so surfaces change together instead of fading one by one. The saved palette is
+painted before the app loads.
+
+**Settings › Appearance** (this computer only, applied to the window root):
+Palette (Warm / Cool), Reduce motion and the options listed under "Screens
+carried over" below. Text size is the existing Zoom setting.
+
+### Spacing
+
+1. A 4px base. Steps: 2, 4, 8, 12, 16, 24, 32, 48. No arbitrary px values.
+2. Fixed heights: bar 44, toolbar 36, input and button 32, list row 28, menu
+   item and sidebar row 32, chip 24.
+
+### Type
+
+1. Inter and JetBrains Mono, bundled with `@fontsource-variable`; the same
+   two-voices rule as mobile (which uses Geist).
+2. Scale: 11 / 12 / 13 / 14 / 16 / 18 / 20 / 24, as the tokens `2xs`, `xs`,
+   `ui`, `sm` (and `body`), `base`, `lg`, `xl`, `2xl`. No `text-[Npx]`.
+3. Roles: body 14/22, UI 13/18, metadata 12, section caps 11/600, dialog
+   title 18/600, empty-state title 20/600. Dense controls use unitless
+   line-heights.
+4. Mono is for code, paths, commands, hashes and branches, and for model names
+   in the composer chip and the model picker.
+
+### Radius
+
+Chip 4. Control and row 6 to 8. Popover and card 10 to 12. Dialog and composer
+14 to 18. User bubble 16. Siblings share a radius.
+
+### Depth
+
+Three levels:
+
+1. **Flat**: a border only.
+2. **Raised**: popover, menu, composer (`--pop-shadow`).
+3. **Overlay**: dialog and drawer, over a scrim (`--scrim`).
+
+### Motion
+
+| Surface | Enter | Exit |
+| --- | --- | --- |
+| Tooltip | 150ms opacity + .97 | 100ms |
+| Frequent menus (model picker, slash, ⌘K, row ⋯, account) | **none** | 120–150ms opacity, scale .99 toward the trigger |
+| Occasional popovers | 180ms from the trigger origin, .97 | 130ms |
+| Dialog | 250ms .98 → 1 | 150ms → .99 |
+| Drawer | 300ms translateX `cubic-bezier(0.2,0,0,1)` | 200ms |
+| Disclosure | 200ms | 200ms |
+| Color / state | 120–150ms | — |
+
+1. Every popover goes through `usePresence`, so its exit plays.
+2. A press scales to .96.
+3. Name the transitioned properties. Never use `transition-all`.
+4. Reduced motion means opacity only. It follows the system setting, and
+   Settings › Appearance › **Reduce motion** ("Stops animations in Zwiim even
+   when the system allows them.") turns it on regardless.
+5. A docked panel's width snaps while its contents cross-fade over 150ms.
+   Drawers slide. (planned; until then both side panels slide to their rail and
+   back in 200ms, and the terminal folds to its tab strip the same way.)
+6. A drag-resize follows the pointer with no animation.
+7. Transcript arrivals (messages, tool rows, thinking) rise 12px and fade in
+   over 320ms. Streaming text has no caret; under it, the working mark with
+   "Working" and the elapsed time says it is still arriving.
+8. The working mark is a 3×3 dot grid; a three-dot snake walks its edge
+   clockwise, 1.2s loop. A running tool row has no spinner: its verb shimmers
+   until it finishes. The same mark stands in for a session tab's icon while it
+   works, and for a sidebar worktree's (or repository's) icon while any
+   session in it works. There is no breathing dot there.
+
+### Shared controls
+
+Shared controls live in `components/ui/`. Today that holds `Badge`, `Button`
+and `Dialog`. The rest are (planned):
+
+1. `Popover`, and `Menu` with `MenuItem`.
+2. `Tooltip`, replacing `title` on icon buttons.
+3. `Input`, `Textarea`, `Select`, `Switch` (role=switch) and
+   `SegmentedControl` (a radiogroup with a roving tabindex and arrow keys).
+4. `SettingsRow`.
+5. `EmptyState`: icon, title, body, actions.
+6. `PanelToolbar`: 36px.
+7. `Dialog`: one header, with the close button always top-right.
+8. `Kbd`.
+
+Each control carries the focus ring and an accessible name. Keep row classes
+scoped per surface, so one surface's `.row` never styles another's.
+
+### Shell and widths
+
+1. **Frame.** Sidebar 240 (200 to 360). Center tabs on a 44px bar. Conversation
+   max width 720, centered. Right panel 360 (300 to 720), with its tabs on the
+   same 44px line. The terminal docks at the bottom of the right panel.
+2. **Widths** (planned). The center keeps at least 480px. A docked panel that
+   would break that becomes an overlay drawer.
+
+   | Window | Sidebar | Right panel |
+   | --- | --- | --- |
+   | ≥ 1440 | docked | docked |
+   | 1100–1439 | docked | docked if the chat keeps ≥ 560, else drawer |
+   | 860–1099 | rail, expands as overlay | drawer |
+   | < 860 | overlay from ☰ | overlay |
+
+3. **Sidebar** lists worktrees only, each with a status dot and a count. Sessions
+   stay as center tabs.
+4. The collapsed sidebar rail keeps the account: its avatar sits at the rail's
+   foot (update dot on its corner) and opens the same account and settings
+   menu, rightward.
+5. The Updates card sits at the bottom of the sidebar, above the account
+   (planned).
+
+### Shortcuts
+
+Mac only. One registry feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
+accelerators and tooltip hints (planned). Focus wins on a clash: the terminal's
+⌘K clears, a browser page keeps ⌘T, ⌘W and ⌘P, and ⌘E edits in the file viewer
+and dictates in a text field.
+
+1. ⌘K palette, ⌘P file, ⌘/ sheet
+2. ⌘N new session, ⌘T new chat, ⌘W close tab, ⌘⇧T reopen
+3. ⌘1–9 go to tab, ⌃Tab / ⌃⇧Tab, ⌘⌥↓ / ↑ worktree
+4. ⌘J jump to what needs you
+5. ⌘B sidebar, ⌘⌥B right panel
+6. ⌘⇧E Files, ⌘⇧R review, ⌘⇧G Git, ⌘⇧B Browser, ⌃` terminal
+7. ⌘⇧A agents, ⌘. model picker, ⇧Tab mode, ⌘⇧L task list
+8. Effort moves from ⌘⇧/ to ⌘⇧. (⌘? is the macOS Help search)
+9. Esc stops the agent when the composer has focus and no approval card is open
+10. ⌘U attach, ⌘E dictate
+
+Not built yet (planned): the ⌘K palette (one box over actions, chats,
+worktrees, files and settings; ⌘P is the same box filtered to Files), the ⌘/
+sheet (three columns, searchable, with focus notes) and the menu bar (File,
+View, Go, Agent, Window, Help).
+
+### Focus
+
+One ring everywhere: `:focus-visible` draws a 2px outline in `--ring` (`brand`
+at 55%), offset 2px. Each palette sets its own `--ring`. Disabled buttons keep
+their tooltip.
+
+### Screens carried over
+
+These describe the screens as they are today. Later revamp plans rewrite them;
+where one disagrees with the sections above, the sections above win.
 - Desktop's composer carries the same context ring beside send (R8.15). Hover
   shows the window and last turn's tokens; a click pins them until Escape or a
   click elsewhere. Same rule as the phone: only reported figures, a missing one
@@ -1037,21 +1226,26 @@ glyph, a title, one line, one action.
   General → **Attach long pastes as a file** (on by default, offered when the
   host takes attachments) turns it off. A paste with files attaches the files.
 - Desktop Settings → Appearance (this computer only, applied to the window root):
-  1. **Softer dark theme** (off): with dark on, surfaces lift (`background`
+  1. **Palette** (Warm / Cool, Warm by default): two preview cards. See
+     "Palettes and tokens".
+  2. **Reduce motion** (off): opacity-only transitions even when the system
+     allows motion. See "Motion".
+  3. **Softer dark theme** (off): with dark on, Cool surfaces lift (`background`
      #1c1f22, `card` #25282b, `sidebar` #212427) and text dims (`foreground`
-     #c3c7ca, `muted-foreground` #979b9f), about 9.7:1 instead of 12.6:1.
-  2. **Color vision** (Default / Red-green / Blue-yellow) remaps only `done`,
+     #c3c7ca, `muted-foreground` #979b9f), about 9.7:1 instead of 12.6:1. Warm
+     lifts the same way (`background` #232220, `card` #2c2b28).
+  4. **Color vision** (Default / Red-green / Blue-yellow) remaps only `done`,
      `destructive` and the diff add/del tints. Red-green: done teal (#0b6e5a light,
      #5ccfb0 dark), failed orange (#b25e00 / #f39c3d), chosen by simulating
      protan/deutan vision (42–59 apart vs 10–26 for green/red). The orange is the
      one sanctioned exception to "no amber": in this mode it means failed, and
      needs-you stays the accent. Blue-yellow: done lime (#6b7a00 / #b8e05a) so it
      leaves the blue accent; red stays.
-  3. **Code ligatures** (on): off sets `calt`/`liga` 0 on code, kbd, pre and
+  5. **Code ligatures** (on): off sets `calt`/`liga` 0 on code, kbd, pre and
      `.font-mono`. The terminal (xterm) never draws ligatures.
-  4. **Markdown files** (Default / Book): Book sets a markdown file's preview as a
+  6. **Markdown files** (Default / Book): Book sets a markdown file's preview as a
      page (40rem measure, serif, 1.0625rem/1.75, hyphenated). Chat is unchanged.
-  5. **Code theme** (Zwiim / GitHub / One / Catppuccin / Vitesse / Solarized /
+  7. **Code theme** (Zwiim / GitHub / One / Catppuccin / Vitesse / Solarized /
      Rosé Pine): syntax colors for transcript code blocks, the file viewer and
      diffs. Each theme has a light and a dark variant and follows the window's
      theme. The background stays `code`, and diff tints stay `add-bg`/`del-bg`.
@@ -1124,3 +1318,4 @@ glyph, a title, one line, one action.
 | 2026-11-17 | Model picks the agent; recent & favorites; effort remembered per model (design-shotgun, prototype) | Found in design-shotgun and a prototype (`docs/design/composer-prototype.html`). One panel lists every agent's models, so one pick sets agent and model, and each model keeps the effort last used with it. |
 | 2026-11-17 | Agent icons are the one place colored tiles are allowed (user call) | User call. Agents must be told apart at a glance in the chip and the strip. The glyphs are Zwiim's own, not vendor logos. |
 | 2026-11-17 | Mobile session redesign: one-row header, desktop-like composer, one-page Agent & model sheet with sliding Effort and Mode switches | The two-row header repeated the open tab's title and kept a red Stop agent on screen; both move to `⋯`. Stop for the turn moves onto send, as on Desktop. The picker's pages became one page a thumb can work. User-approved exception: Effort's highlight heats from blue through violet and pink to fire orange (with glow, shine and edge sparks) so a higher level reads as more; those colours appear only inside that switch and never carry status. "Unattended" reads "Auto", as on Desktop |
+| 2026-11-29 | Desktop revamp: Warm default palette, desktop sections rewritten from the revamp spec | Warm (paper-and-ink neutrals, Cool kept as today's Tide) becomes the default, picked in Settings › Appearance. Contrast rules decide values over the mockup: Warm `done` is #2E7350 and Warm light `card` is a step lighter than the sidebar. Amber means risk only; Auto mode stays brand blue by the user's choice. `## Desktop alignment` became `## Desktop`, so later revamp plans cite one source |
