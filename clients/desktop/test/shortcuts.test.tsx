@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Dialog } from "@/components/ui/dialog";
 import {
   hint,
   matches,
@@ -26,6 +27,7 @@ vi.mock("@/lib/platform", async (original) => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
@@ -193,10 +195,42 @@ describe("the dispatcher", () => {
     expect(run).not.toHaveBeenCalled();
     fireEvent(inner, key({ key: "b", metaKey: true }));
     expect(run).toHaveBeenCalledTimes(1);
-    // A dialog leaving (its copy is hidden from assistive tech) no longer blocks.
-    modal.setAttribute("aria-hidden", "true");
+  });
+
+  it("is not blocked by a closing dialog's exit copy", () => {
+    const run = vi.fn();
+    render(<Bind id="toggle-sidebar" run={run} />);
+    // What Dialog leaves behind: the hidden wrapper, with the box inside it still marked modal.
+    const ghost = document.createElement("div");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.innerHTML = '<div role="dialog" aria-modal="true"></div>';
+    document.body.append(ghost);
     fireEvent(document.body, key({ key: "b", metaKey: true }));
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs shortcuts while a real Dialog plays its exit, and not before", async () => {
+    // A window that can tell motion is allowed makes Dialog leave an exit copy.
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const run = vi.fn();
+    const view = render(
+      <>
+        <Bind id="toggle-sidebar" run={run} />
+        <Dialog onClose={() => {}}>
+          <button>Inside</button>
+        </Dialog>
+      </>,
+    );
+    fireEvent(document.body, key({ key: "b", metaKey: true }));
+    expect(run).not.toHaveBeenCalled();
+    view.rerender(<Bind id="toggle-sidebar" run={run} />);
+    await Promise.resolve();
+    const ghost = document.querySelector(
+      '[data-state="closed"] [role="dialog"][aria-modal="true"]',
+    );
+    expect(ghost?.closest('[aria-hidden="true"]')).toBeTruthy();
+    fireEvent(document.body, key({ key: "b", metaKey: true }));
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("still opens settings and zooms with a dialog open", () => {

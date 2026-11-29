@@ -359,14 +359,13 @@ function dispatch(e: KeyboardEvent): void {
     if (!handler) return;
     const target = e.target instanceof Element ? e.target : null;
     if (!BEHIND_MODALS.has(s.id)) {
-      const modals = document.querySelectorAll(
-        '[role="dialog"][aria-modal="true"]:not([aria-hidden="true"])',
-      );
+      // A closing dialog's exit copy is hidden (and inert) on its outer wrapper, not on the box itself.
+      const modals = [
+        ...document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
+      ].filter((m) => !m.closest('[aria-hidden="true"], [inert]'));
       if (
         modals.length > 0 &&
-        ![...modals].some(
-          (m) => e.target instanceof Node && m.contains(e.target),
-        )
+        !modals.some((m) => e.target instanceof Node && m.contains(e.target))
       )
         return;
     }
