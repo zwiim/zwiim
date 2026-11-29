@@ -17,6 +17,12 @@ if (typeof window !== "undefined") {
 }
 beforeEach(() => storage.clear());
 
+// jsdom's window is 1024 wide, which the shell lays out with drawers. Tests
+// start in a desktop window wide enough to dock both sides; one can resize.
+if (typeof window !== "undefined") {
+  beforeEach(() => Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 }));
+}
+
 // Node's object URLs refuse jsdom's Blob; previews make them for images and
 // downloads, so tests get stand-ins.
 if (typeof window !== "undefined") {

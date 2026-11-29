@@ -7,6 +7,7 @@ import {
   GitBranch,
   Globe,
   Loader2,
+  Menu,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -29,6 +30,7 @@ import {
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Drawer } from "@/components/ui/drawer";
 import { useAccount } from "@/lib/account";
 import { stepZoom } from "@/lib/appearance";
 import { useTurnAlerts } from "@/lib/attention";
@@ -41,8 +43,6 @@ import {
   hostChoice,
   lastSelection,
   panelLayout,
-  PANEL_MAX,
-  PANEL_MIN,
   rememberConnectionMode,
   rememberHostChoice,
   rememberPanel,
@@ -51,16 +51,17 @@ import {
   rememberWelcomed,
   rememberZoom,
   sidebarLayout,
-  SIDEBAR_MAX,
-  SIDEBAR_MIN,
   TERMINAL_MAX,
   TERMINAL_MIN,
   welcomed,
   zoom,
   type HostChoice,
+  type PanelLayout,
+  type SidebarLayout,
 } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
+import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { hint, useShortcut, type ShortcutId } from "@/lib/shortcuts";
 import { Welcome } from "@/panels/Account";
 import { cn } from "@/lib/utils";
@@ -294,6 +295,27 @@ export function Workbench({
   // The browser widened over the chat (Expand): the chat narrows to a column
   // and the sidebar folds, until the person shrinks it again.
   const [browserWide, setBrowserWide] = useState(false);
+  // The side columns' layouts (client preferences) live here, where the window's width picks how each shows.
+  const [sideLayout, setSideLayout] = useState(sidebarLayout);
+  const [panelSize, setPanelSize] = useState(panelLayout);
+  useEffect(() => rememberSidebar(sideLayout), [sideLayout]);
+  useEffect(() => rememberPanel(panelSize), [panelSize]);
+  const windowWidth = useWindowWidth();
+  const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
+  const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
+  // Docked, a drag stops where the panel would stop docking, rather than flipping it to a drawer mid-drag.
+  const panelMax = Math.max(PANEL.min, Math.min(PANEL.max, panelRoom(windowWidth, sidebarTakes)));
+  /** The sidebar or the panel open as a drawer (in the modes that have one). */
+  const [sideDrawer, setSideDrawer] = useState(false);
+  const [panelDrawer, setPanelDrawer] = useState(false);
+  // Crossing a breakpoint closes any open drawer; the drawer gives focus back as it goes.
+  const modeKey = `${mode.sidebar}/${mode.panel}`;
+  const [shownMode, setShownMode] = useState(modeKey);
+  if (shownMode !== modeKey) {
+    setShownMode(modeKey);
+    setSideDrawer(false);
+    setPanelDrawer(false);
+  }
   const [docs, setDocs] = useState<OpenDoc[]>([]);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
@@ -455,6 +477,20 @@ export function Workbench({
     if (hostId && restored.current) rememberSelection(hostId, { workspaceId, sessionId });
   }, [hostId, workspaceId, sessionId]);
 
+  // Under 860 the sidebar has no rail: a ☰ at the start of the center's bar opens it.
+  const menu = mode.sidebar === "overlay" && (
+    <Button
+      className="text-muted-foreground my-auto shrink-0"
+      size="icon-sm"
+      variant="ghost"
+      title={`Show sidebar (${hint("toggle-sidebar")})`}
+      aria-label="Show sidebar"
+      onClick={() => setSideDrawer(true)}
+    >
+      <Menu />
+    </Button>
+  );
+
   const view = (
     <div className="relative flex h-full">
       {showWelcome && account.status?.available && !account.account && (
@@ -467,6 +503,11 @@ export function Workbench({
         />
       )}
       <SidebarFrame
+        layout={sideLayout}
+        onLayout={setSideLayout}
+        mode={mode.sidebar}
+        drawer={sideDrawer}
+        onDrawer={setSideDrawer}
         // A Continue shows the sidebar, where its dialog or "Preparing workspace…" appears.
         reveal={continueRequest !== null}
         folded={browserWide && !!workspace && !readOnly}
@@ -582,7 +623,7 @@ export function Workbench({
         />
       )}
       {pane === "automations" && (
-        <main className="flex min-w-0 flex-1 flex-col">
+        <main className="flex min-w-0 flex-1 flex-col outline-none" tabIndex={-1} data-shell-center="">
           <OfflineBanner />
           <AutomationsView
             onChat={() => setPane("workspace")}
@@ -595,8 +636,14 @@ export function Workbench({
         </main>
       )}
       {/* Hidden, not unmounted, behind the canvas: open files keep typing not yet saved. */}
-      <main className={cn("flex min-w-0 flex-1 flex-col", pane === "automations" && "hidden")}>
+      <main
+        className={cn("flex min-w-0 flex-1 flex-col outline-none", pane === "automations" && "hidden")}
+        // Where focus goes when a drawer closes and what opened it is gone.
+        tabIndex={-1}
+        data-shell-center={pane === "automations" ? undefined : ""}
+      >
         <OfflineBanner />
+        {!workspaceId && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
         {workspaceId ? (
           <>
             {removed && (
@@ -622,6 +669,7 @@ export function Workbench({
               onSelectSession={selectSession}
               onSelectDoc={setActiveDoc}
               onCloseDoc={closeDoc}
+              leading={menu}
             />
             <div
               className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
@@ -717,6 +765,13 @@ export function Workbench({
             onOpen={(kind, path) => openDoc({ kind, workspaceId: workspace.workspace_id, path })}
             wide={browserWide}
             onWide={setBrowserWide}
+            layout={panelSize}
+            onLayout={setPanelSize}
+            maxWidth={panelMax}
+            mode={mode.panel}
+            // Its drawer portals out of the hidden wrapper, so it stays shut behind the canvas.
+            drawer={panelDrawer && pane === "workspace"}
+            onDrawer={setPanelDrawer}
           />
         </div>
       )}
@@ -761,6 +816,7 @@ function CenterTabs({
   onSelectSession,
   onSelectDoc,
   onCloseDoc,
+  leading,
 }: {
   workspaceId: string;
   sessionId: string | null;
@@ -771,6 +827,8 @@ function CenterTabs({
   onSelectSession(id: string | null): void;
   onSelectDoc(key: string): void;
   onCloseDoc(key: string): void;
+  /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
+  leading?: React.ReactNode;
 }) {
   const listed = useHost((s) => s.sessionsByWorkspace[workspaceId] ?? NO_SESSIONS);
   // The host lists newest first; tabs open left to right.
@@ -822,6 +880,7 @@ function CenterTabs({
   return (
     <>
       <nav className="flex h-11 shrink-0 items-stretch overflow-x-auto border-b px-2" aria-label="Open tabs">
+        {leading}
         {sessions.map((s) => (
           <SessionTab
             key={s.session_id}
@@ -1024,8 +1083,9 @@ function DeleteSession({
 
 /**
  * The workspace beside the conversation: files, changes and history above,
- * its terminals below. Resizable and collapsible; the layout is a client
- * preference.
+ * its terminals below. Docked, it is resizable and collapsible (the layout is a
+ * client preference); in a narrower window the same contents open as a drawer
+ * from a rail, and the stored collapse does not apply.
  */
 function WorkspacePanel({
   workspace,
@@ -1036,6 +1096,12 @@ function WorkspacePanel({
   onOpen,
   wide,
   onWide,
+  layout,
+  onLayout: setLayout,
+  maxWidth,
+  mode,
+  drawer,
+  onDrawer,
 }: {
   workspace: WorkspaceInfo;
   /** The chat on screen, which resolves the branch's conflicts. */
@@ -1050,8 +1116,16 @@ function WorkspacePanel({
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
+  layout: PanelLayout;
+  onLayout: React.Dispatch<React.SetStateAction<PanelLayout>>;
+  /** The widest a resize takes it while it docks. */
+  maxWidth: number;
+  /** Docked beside the center, or a drawer over it (`shellMode`). */
+  mode: PanelMode;
+  /** The drawer is open (drawer modes). */
+  drawer: boolean;
+  onDrawer(open: boolean): void;
 }) {
-  const [layout, setLayout] = useState(panelLayout);
   const [tab, setTab] = useState<Tab>("files");
   // Views mount on first visit and then stay mounted, so switching tabs
   // keeps each one's state (open files, selected diff, scroll).
@@ -1067,49 +1141,247 @@ function WorkspacePanel({
   const [splitDrag, setSplitDrag] = useState(false);
   const workspaceId = workspace.workspace_id;
 
-  useEffect(() => rememberPanel(layout), [layout]);
+  const docked = mode === "docked";
+  // Collapsed, the docked panel narrows to a rail (sliding like the sidebar) and stays
+  // mounted, so open files and terminals survive. A closed drawer keeps them mounted too.
+  const collapsed = layout.collapsed;
+  /** Its contents are in view: docked and not collapsed, or the drawer open. */
+  const shown = docked ? !collapsed : drawer;
+  function setShown(open: boolean) {
+    if (!docked) return onDrawer(open);
+    setLayout((l) => (l.collapsed === !open ? l : { ...l, collapsed: !open }));
+  }
+  const latestSetShown = useRef(setShown);
+  latestSetShown.current = setShown;
 
   // A recording brings the browser forward, open.
   const showBrowser = useRecording()?.showBrowser ?? 0;
   useEffect(() => {
     if (!showBrowser) return;
     setTab("browser");
-    setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
+    latestSetShown.current(true);
   }, [showBrowser]);
 
   useEffect(() => {
     setVisited((v) => (v.has(tab) ? v : new Set([...v, tab])));
   }, [tab]);
 
-  // Collapsed, the panel narrows to a rail (sliding like the sidebar) and stays
-  // mounted, so open files and terminals survive.
-  const collapsed = layout.collapsed;
-  // Wide holds only for the browser, open.
-  const expanded = wide && tab === "browser" && !collapsed;
+  // Wide holds only for the browser, open and docked.
+  const expanded = docked && wide && tab === "browser" && !collapsed;
   useEffect(() => {
     if (wide && !expanded) onWide(false);
   }, [wide, expanded, onWide]);
   const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : layout.width;
 
-  useShortcut("toggle-panel", () => setLayout((l) => ({ ...l, collapsed: !l.collapsed })));
-  /** A view's shortcut opens it; pressed again while it shows, the panel collapses. */
+  useShortcut("toggle-panel", () => setShown(!shown));
+  /** A view's shortcut opens it; pressed again while it shows, the panel collapses (or its drawer closes). */
   const showView = (t: Tab) => {
-    if (!collapsed && tab === t) return setLayout((l) => ({ ...l, collapsed: true }));
+    if (shown && tab === t) return setShown(false);
     setTab(t);
-    setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
+    setShown(true);
   };
   useShortcut("show-files", () => showView("files"));
   useShortcut("show-review", () => showView("diff"));
   useShortcut("show-git", () => showView("git"));
   useShortcut("show-browser", () => showView("browser"));
   // A hidden panel opens with its terminal showing; an open one folds or unfolds it.
-  useShortcut("toggle-terminal", () =>
-    setLayout((l) =>
-      l.collapsed
-        ? { ...l, collapsed: false, terminalCollapsed: false }
-        : { ...l, terminalCollapsed: !l.terminalCollapsed },
-    ),
+  useShortcut("toggle-terminal", () => {
+    if (shown) return setLayout((l) => ({ ...l, terminalCollapsed: !l.terminalCollapsed }));
+    setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l));
+    setShown(true);
+  });
+  // Docked and collapsed, the contents stay mounted but out of reach under the rail.
+  const tucked = docked && collapsed;
+  const reveal = (
+    <Button
+      className="animate-fade-in absolute top-1.5 left-1.5"
+      size="icon-sm"
+      variant="ghost"
+      title={`Show panel (${hint("toggle-panel")})`}
+      aria-label="Show panel"
+      onClick={() => setShown(true)}
+    >
+      <PanelRightOpen />
+    </Button>
   );
+  // One tree, docked in the column or inside the drawer; moving between them remounts it.
+  const contents = (
+    <div
+      className={cn("flex h-full flex-col transition-opacity duration-200", tucked && "opacity-0")}
+      style={docked ? { width: expanded ? "100%" : layout.width - 1 } : undefined}
+      aria-hidden={tucked}
+      inert={tucked}
+      data-testid="workspace-panel"
+    >
+      <PrBanner workspaceId={workspaceId} sessionId={sessionId} />
+      <nav className="flex h-11 shrink-0 items-center gap-1 border-b px-2" aria-label="Views">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            className={cn(
+              "focus-visible:ring-ring/50 text-ui flex h-7 items-center gap-1.5 rounded-md px-2.5 transition-colors outline-none focus-visible:ring-2",
+              tab === t.id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+            aria-current={tab === t.id ? "page" : undefined}
+            title={t.id === "diff" && changes ? changedFiles(changes) : undefined}
+            onClick={() => setTab(t.id)}
+            // A file dragged from Files opens the browser on the way to a page.
+            onDragEnter={() => t.id === "browser" && draggedFile() && setTab("browser")}
+          >
+            <t.icon className="size-3.5" />
+            {t.label}
+            {t.id === "diff" && changes && (
+              <span className="text-muted-foreground text-xs tabular-nums" aria-hidden data-testid="diff-count">
+                {changes.count}
+                {changes.truncated && "+"}
+              </span>
+            )}
+          </button>
+        ))}
+        <Button
+          className="ml-auto"
+          size="icon-sm"
+          variant="ghost"
+          title={`Hide panel (${hint("toggle-panel")})`}
+          aria-label="Hide panel"
+          onClick={() => setShown(false)}
+        >
+          <PanelRightClose />
+        </Button>
+      </nav>
+      <div ref={split} className="flex min-h-0 flex-1 flex-col">
+        <div className="relative min-h-0 flex-1">
+          <TabPane active={tab === "files"}>
+            <FilesPanel
+              workspaceId={workspaceId}
+              selected={showing?.kind === "file" ? showing.path : null}
+              onOpen={(path) => onOpen("file", path)}
+            />
+          </TabPane>
+          {visited.has("diff") && (
+            <TabPane active={tab === "diff"}>
+              <DiffPanel
+                workspace={workspace}
+                selected={showing?.kind === "diff" ? showing.path : null}
+                onOpen={(path) => onOpen("diff", path)}
+                onCount={setChanges}
+                active={tab === "diff"}
+              />
+            </TabPane>
+          )}
+          {visited.has("git") && (
+            <TabPane active={tab === "git"}>
+              <GitPanel workspace={workspace} />
+            </TabPane>
+          )}
+          {visited.has("browser") && (
+            <TabPane active={tab === "browser"}>
+              <BrowserPanel
+                workspaceId={workspaceId}
+                sessionId={sessionId}
+                active={tab === "browser" && shown}
+                wide={expanded}
+                // A drawer has no room to widen into.
+                onWide={docked ? () => onWide(!expanded) : undefined}
+              />
+            </TabPane>
+          )}
+        </div>
+        {layout.terminalCollapsed ? (
+          <div className="shrink-0 border-t" />
+        ) : (
+          <div
+            className="hover:bg-sidebar-border focus-visible:bg-sidebar-border h-1 shrink-0 cursor-row-resize border-t transition-colors"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize terminal"
+            aria-valuenow={Math.round(layout.terminal * 100)}
+            aria-valuemin={Math.round(TERMINAL_MIN * 100)}
+            aria-valuemax={Math.round(TERMINAL_MAX * 100)}
+            tabIndex={0}
+            title="Drag to resize"
+            onKeyDown={(e) => {
+              const step = e.key === "ArrowUp" ? 0.05 : e.key === "ArrowDown" ? -0.05 : 0;
+              if (!step) return;
+              e.preventDefault();
+              setLayout((l) => ({
+                ...l,
+                terminal: Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, l.terminal + step)),
+              }));
+            }}
+            onPointerDown={(e) => {
+              splitting.current = true;
+              setSplitDrag(true);
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const box = split.current?.getBoundingClientRect();
+              if (!splitting.current || !box || box.height === 0) return;
+              const terminal = Math.min(
+                TERMINAL_MAX,
+                Math.max(TERMINAL_MIN, (box.bottom - e.clientY) / box.height),
+              );
+              setLayout((l) => ({ ...l, terminal }));
+            }}
+            onPointerUp={() => {
+              splitting.current = false;
+              setSplitDrag(false);
+            }}
+          />
+        )}
+        <section
+          className={cn(
+            "min-h-0 shrink-0 overflow-hidden",
+            !splitDrag && "ease-std transition-[height] duration-200",
+          )}
+          // Both heights inline (the tab strip's 2.25rem, or a share of the split) so the change animates.
+          style={{
+            height: layout.terminalCollapsed ? "2.25rem" : `${layout.terminal * 100}%`,
+          }}
+          aria-label="Terminal"
+        >
+          <TerminalPanel
+            workspaceId={workspaceId}
+            hidden={hiddenTerminals}
+            remote={remote}
+            onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
+            leading={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title={layout.terminalCollapsed ? "Show terminal" : "Hide terminal"}
+                onClick={() =>
+                  setLayout((l) => ({
+                    ...l,
+                    terminalCollapsed: !l.terminalCollapsed,
+                  }))
+                }
+              >
+                {layout.terminalCollapsed ? <ChevronUp /> : <ChevronDown />}
+              </Button>
+            }
+          />
+        </section>
+      </div>
+    </div>
+  );
+  if (!docked)
+    return (
+      <>
+        <aside className="bg-sidebar border-sidebar-border relative shrink-0 border-l" style={{ width: RAIL }}>
+          {reveal}
+        </aside>
+        <Drawer
+          open={drawer}
+          side="right"
+          width={layout.width}
+          aria-label="Workspace panel"
+          onClose={() => onDrawer(false)}
+        >
+          {contents}
+        </Drawer>
+      </>
+    );
   return (
     <aside
       className={cn(
@@ -1118,176 +1390,9 @@ function WorkspacePanel({
       )}
       style={{ width }}
     >
-      <div className="absolute inset-0 overflow-hidden">
-        <div
-          className={cn("flex h-full flex-col transition-opacity duration-200", collapsed && "opacity-0")}
-          style={{ width: expanded ? "100%" : layout.width - 1 }}
-          aria-hidden={collapsed}
-          inert={collapsed}
-          data-testid="workspace-panel"
-        >
-          <PrBanner workspaceId={workspaceId} sessionId={sessionId} />
-          <nav className="flex h-11 shrink-0 items-center gap-1 border-b px-2" aria-label="Views">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                className={cn(
-                  "focus-visible:ring-ring/50 text-ui flex h-7 items-center gap-1.5 rounded-md px-2.5 transition-colors outline-none focus-visible:ring-2",
-                  tab === t.id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-                aria-current={tab === t.id ? "page" : undefined}
-                title={t.id === "diff" && changes ? changedFiles(changes) : undefined}
-                onClick={() => setTab(t.id)}
-                // A file dragged from Files opens the browser on the way to a page.
-                onDragEnter={() => t.id === "browser" && draggedFile() && setTab("browser")}
-              >
-                <t.icon className="size-3.5" />
-                {t.label}
-                {t.id === "diff" && changes && (
-                  <span className="text-muted-foreground text-xs tabular-nums" aria-hidden data-testid="diff-count">
-                    {changes.count}
-                    {changes.truncated && "+"}
-                  </span>
-                )}
-              </button>
-            ))}
-            <Button
-              className="ml-auto"
-              size="icon-sm"
-              variant="ghost"
-              title={`Hide panel (${hint("toggle-panel")})`}
-              aria-label="Hide panel"
-              onClick={() => setLayout((l) => ({ ...l, collapsed: true }))}
-            >
-              <PanelRightClose />
-            </Button>
-          </nav>
-          <div ref={split} className="flex min-h-0 flex-1 flex-col">
-            <div className="relative min-h-0 flex-1">
-              <TabPane active={tab === "files"}>
-                <FilesPanel
-                  workspaceId={workspaceId}
-                  selected={showing?.kind === "file" ? showing.path : null}
-                  onOpen={(path) => onOpen("file", path)}
-                />
-              </TabPane>
-              {visited.has("diff") && (
-                <TabPane active={tab === "diff"}>
-                  <DiffPanel
-                    workspace={workspace}
-                    selected={showing?.kind === "diff" ? showing.path : null}
-                    onOpen={(path) => onOpen("diff", path)}
-                    onCount={setChanges}
-                    active={tab === "diff"}
-                  />
-                </TabPane>
-              )}
-              {visited.has("git") && (
-                <TabPane active={tab === "git"}>
-                  <GitPanel workspace={workspace} />
-                </TabPane>
-              )}
-              {visited.has("browser") && (
-                <TabPane active={tab === "browser"}>
-                  <BrowserPanel
-                    workspaceId={workspaceId}
-                    sessionId={sessionId}
-                    active={tab === "browser" && !collapsed}
-                    wide={expanded}
-                    onWide={() => onWide(!expanded)}
-                  />
-                </TabPane>
-              )}
-            </div>
-            {layout.terminalCollapsed ? (
-              <div className="shrink-0 border-t" />
-            ) : (
-              <div
-                className="hover:bg-sidebar-border focus-visible:bg-sidebar-border h-1 shrink-0 cursor-row-resize border-t transition-colors"
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label="Resize terminal"
-                aria-valuenow={Math.round(layout.terminal * 100)}
-                aria-valuemin={Math.round(TERMINAL_MIN * 100)}
-                aria-valuemax={Math.round(TERMINAL_MAX * 100)}
-                tabIndex={0}
-                title="Drag to resize"
-                onKeyDown={(e) => {
-                  const step = e.key === "ArrowUp" ? 0.05 : e.key === "ArrowDown" ? -0.05 : 0;
-                  if (!step) return;
-                  e.preventDefault();
-                  setLayout((l) => ({
-                    ...l,
-                    terminal: Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, l.terminal + step)),
-                  }));
-                }}
-                onPointerDown={(e) => {
-                  splitting.current = true;
-                  setSplitDrag(true);
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                }}
-                onPointerMove={(e) => {
-                  const box = split.current?.getBoundingClientRect();
-                  if (!splitting.current || !box || box.height === 0) return;
-                  const terminal = Math.min(
-                    TERMINAL_MAX,
-                    Math.max(TERMINAL_MIN, (box.bottom - e.clientY) / box.height),
-                  );
-                  setLayout((l) => ({ ...l, terminal }));
-                }}
-                onPointerUp={() => {
-                  splitting.current = false;
-                  setSplitDrag(false);
-                }}
-              />
-            )}
-            <section
-              className={cn(
-                "min-h-0 shrink-0 overflow-hidden",
-                !splitDrag && "ease-std transition-[height] duration-200",
-              )}
-              // Both heights inline (the tab strip's 2.25rem, or a share of the split) so the change animates.
-              style={{
-                height: layout.terminalCollapsed ? "2.25rem" : `${layout.terminal * 100}%`,
-              }}
-              aria-label="Terminal"
-            >
-              <TerminalPanel
-                workspaceId={workspaceId}
-                hidden={hiddenTerminals}
-                remote={remote}
-                onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
-                leading={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    title={layout.terminalCollapsed ? "Show terminal" : "Hide terminal"}
-                    onClick={() =>
-                      setLayout((l) => ({
-                        ...l,
-                        terminalCollapsed: !l.terminalCollapsed,
-                      }))
-                    }
-                  >
-                    {layout.terminalCollapsed ? <ChevronUp /> : <ChevronDown />}
-                  </Button>
-                }
-              />
-            </section>
-          </div>
-        </div>
-      </div>
+      <div className="absolute inset-0 overflow-hidden">{contents}</div>
       {expanded ? null : collapsed ? (
-        <Button
-          className="animate-fade-in absolute top-1.5 left-1.5"
-          size="icon-sm"
-          variant="ghost"
-          title={`Show panel (${hint("toggle-panel")})`}
-          aria-label="Show panel"
-          onClick={() => setLayout((l) => ({ ...l, collapsed: false }))}
-        >
-          <PanelRightOpen />
-        </Button>
+        reveal
       ) : (
         <div
           className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -left-1 z-10 h-full w-2 cursor-col-resize transition-colors"
@@ -1295,8 +1400,8 @@ function WorkspacePanel({
           aria-orientation="vertical"
           aria-label="Resize panel"
           aria-valuenow={layout.width}
-          aria-valuemin={PANEL_MIN}
-          aria-valuemax={PANEL_MAX}
+          aria-valuemin={PANEL.min}
+          aria-valuemax={maxWidth}
           tabIndex={0}
           title="Drag to resize"
           onKeyDown={(e) => {
@@ -1306,7 +1411,7 @@ function WorkspacePanel({
             e.preventDefault();
             setLayout((l) => ({
               ...l,
-              width: Math.min(PANEL_MAX, Math.max(PANEL_MIN, l.width + step)),
+              width: Math.min(maxWidth, Math.max(PANEL.min, l.width + step)),
             }));
           }}
           onPointerDown={(e) => {
@@ -1317,7 +1422,7 @@ function WorkspacePanel({
           onPointerMove={(e) => {
             const d = drag.current;
             if (!d) return;
-            const width = Math.min(PANEL_MAX, Math.max(PANEL_MIN, d.width - (e.clientX - d.x)));
+            const width = Math.min(maxWidth, Math.max(PANEL.min, d.width - (e.clientX - d.x)));
             setLayout((l) => ({ ...l, width }));
           }}
           onPointerUp={() => {
@@ -1376,8 +1481,18 @@ const RAIL = 41;
 /** The chat column beside an expanded browser. */
 const WIDE_CHAT = 400;
 
-/** Resizable, collapsible sidebar; its layout is a client preference. */
+/**
+ * The sidebar. Docked, it is resizable and collapsible (its layout is a client
+ * preference). In a narrower window it is a rail, or no column at all and a ☰
+ * in the center's bar, and opens as a drawer from the left; the stored
+ * collapse does not apply there.
+ */
 function SidebarFrame({
+  layout,
+  onLayout: setLayout,
+  mode,
+  drawer,
+  onDrawer,
   children,
   footer,
   rail,
@@ -1385,6 +1500,13 @@ function SidebarFrame({
   folded = false,
   onUnfold,
 }: {
+  layout: SidebarLayout;
+  onLayout: React.Dispatch<React.SetStateAction<SidebarLayout>>;
+  /** Docked, a rail, or no column (`shellMode`). */
+  mode: SideMode;
+  /** The drawer is open (rail and overlay modes). */
+  drawer: boolean;
+  onDrawer(open: boolean): void;
   children: React.ReactNode;
   footer: React.ReactNode;
   /** The collapsed rail's foot (account and settings). */
@@ -1396,22 +1518,91 @@ function SidebarFrame({
   /** Showing it again ends what folded it. */
   onUnfold?(): void;
 }) {
-  const [layout, setLayout] = useState(sidebarLayout);
   const drag = useRef<{ x: number; width: number } | null>(null);
   // Width follows the pointer directly while dragging; it animates only on collapse.
   const [resizing, setResizing] = useState(false);
 
-  useEffect(() => rememberSidebar(layout), [layout]);
-  useEffect(() => {
-    if (reveal) setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
-  }, [reveal]);
-
+  const docked = mode === "docked";
   const collapsed = layout.collapsed || folded;
   function show() {
+    if (!docked) return onDrawer(true);
     if (folded) onUnfold?.();
     setLayout((l) => ({ ...l, collapsed: false }));
   }
-  useShortcut("toggle-sidebar", () => (collapsed ? show() : setLayout((l) => ({ ...l, collapsed: true }))));
+  function hide() {
+    if (!docked) return onDrawer(false);
+    setLayout((l) => ({ ...l, collapsed: true }));
+  }
+  const latestReveal = useRef(() => {});
+  latestReveal.current = () => {
+    if (!docked) return onDrawer(true);
+    setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
+  };
+  useEffect(() => {
+    if (reveal) latestReveal.current();
+  }, [reveal]);
+  useShortcut("toggle-sidebar", () => ((docked ? collapsed : !drawer) ? show() : hide()));
+
+  // Docked and collapsed, the contents stay mounted but out of reach under the rail.
+  const tucked = docked && collapsed;
+  // One tree, docked in the column or inside the drawer; moving between them remounts it.
+  const contents = (
+    <div
+      className={cn(
+        "relative flex h-full flex-col gap-5 px-2.5 py-3 transition-opacity duration-200",
+        tucked && "opacity-0",
+      )}
+      style={docked ? { width: layout.width - 1 } : undefined}
+      aria-hidden={tucked || undefined}
+      inert={tucked}
+      data-testid="sidebar"
+    >
+      <Button
+        className="absolute top-2.5 right-2"
+        size="icon-sm"
+        variant="ghost"
+        title={`Hide sidebar (${hint("toggle-sidebar")})`}
+        aria-label="Hide sidebar"
+        onClick={hide}
+      >
+        <PanelLeftClose />
+      </Button>
+      {children}
+      <div className="-mx-2.5 -mb-1 flex flex-col px-1.5">{footer}</div>
+    </div>
+  );
+  // The collapsed or narrow window's rail: show, and the account at its foot.
+  const railed = (
+    <>
+      <Button
+        className="animate-fade-in absolute top-1.5 left-1.5"
+        size="icon-sm"
+        variant="ghost"
+        title={`Show sidebar (${hint("toggle-sidebar")})`}
+        aria-label="Show sidebar"
+        onClick={show}
+      >
+        <PanelLeftOpen />
+      </Button>
+      <div className="animate-fade-in absolute bottom-2 left-1.5">{rail}</div>
+    </>
+  );
+  if (!docked)
+    return (
+      <>
+        {mode === "rail" && (
+          <aside
+            className="bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r"
+            style={{ width: RAIL }}
+          >
+            {railed}
+          </aside>
+        )}
+        <Drawer open={drawer} side="left" width={SIDEBAR.initial} aria-label="Sidebar" onClose={() => onDrawer(false)}>
+          {contents}
+        </Drawer>
+      </>
+    );
   // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives.
   return (
     <aside
@@ -1421,45 +1612,9 @@ function SidebarFrame({
       )}
       style={{ width: collapsed ? RAIL : layout.width }}
     >
-      <div className="absolute inset-0 overflow-hidden">
-        <div
-          className={cn(
-            "relative flex h-full flex-col gap-5 px-2.5 py-3 transition-opacity duration-200",
-            collapsed && "opacity-0",
-          )}
-          style={{ width: layout.width - 1 }}
-          aria-hidden={collapsed || undefined}
-          inert={collapsed}
-          data-testid="sidebar"
-        >
-          <Button
-            className="absolute top-2.5 right-2"
-            size="icon-sm"
-            variant="ghost"
-            title={`Hide sidebar (${hint("toggle-sidebar")})`}
-            aria-label="Hide sidebar"
-            onClick={() => setLayout((l) => ({ ...l, collapsed: true }))}
-          >
-            <PanelLeftClose />
-          </Button>
-          {children}
-          <div className="-mx-2.5 -mb-1 flex flex-col px-1.5">{footer}</div>
-        </div>
-      </div>
+      <div className="absolute inset-0 overflow-hidden">{contents}</div>
       {collapsed ? (
-        <>
-          <Button
-            className="animate-fade-in absolute top-1.5 left-1.5"
-            size="icon-sm"
-            variant="ghost"
-            title={`Show sidebar (${hint("toggle-sidebar")})`}
-            aria-label="Show sidebar"
-            onClick={show}
-          >
-            <PanelLeftOpen />
-          </Button>
-          <div className="animate-fade-in absolute bottom-2 left-1.5">{rail}</div>
-        </>
+        railed
       ) : (
         <div
           className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize transition-colors"
@@ -1467,8 +1622,8 @@ function SidebarFrame({
           aria-orientation="vertical"
           aria-label="Resize sidebar"
           aria-valuenow={layout.width}
-          aria-valuemin={SIDEBAR_MIN}
-          aria-valuemax={SIDEBAR_MAX}
+          aria-valuemin={SIDEBAR.min}
+          aria-valuemax={SIDEBAR.max}
           tabIndex={0}
           title="Drag to resize"
           onKeyDown={(e) => {
@@ -1477,7 +1632,7 @@ function SidebarFrame({
             e.preventDefault();
             setLayout((l) => ({
               ...l,
-              width: Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, l.width + step)),
+              width: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, l.width + step)),
             }));
           }}
           onPointerDown={(e) => {
@@ -1488,7 +1643,7 @@ function SidebarFrame({
           onPointerMove={(e) => {
             const d = drag.current;
             if (!d) return;
-            const width = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, d.width + e.clientX - d.x));
+            const width = Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, d.width + e.clientX - d.x));
             setLayout((l) => ({ ...l, width }));
           }}
           onPointerUp={() => {

@@ -842,7 +842,7 @@ function OpenSession({
           className="relative min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
           data-testid="transcript"
         >
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-6 pt-4 pb-6">
+          <div className="mx-auto flex w-full max-w-chat flex-col gap-5 px-6 pt-4 pb-6">
             {view?.history === null && (
               <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
                 <Loader2 className="size-3 animate-spin" /> Loading the conversation…
@@ -967,7 +967,7 @@ function OpenSession({
       </div>
       {root ? (
         <div className="shrink-0 px-6 pt-1 pb-4">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+          <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
             {planNotice && (
               <p className="text-destructive text-xs" role="alert">
                 {planNotice}
@@ -1574,7 +1574,7 @@ function Composer(props: {
 
   return (
     <div className="shrink-0 px-6 pt-1 pb-4">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+      <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
         <HostDownloads />
         {props.notice}
         {held && props.waitingFor && (

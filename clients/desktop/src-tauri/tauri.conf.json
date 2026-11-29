@@ -17,7 +17,7 @@
         "title": "Zwiim",
         "width": 1280,
         "height": 820,
-        "minWidth": 900,
+        "minWidth": 720,
         "minHeight": 600,
         "dragDropEnabled": false
       }

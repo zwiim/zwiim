@@ -21,6 +21,27 @@ const DialogContext = createContext<{
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Keeps Tab and ⇧Tab cycling inside `box`, a modal surface (a dialog or a drawer). */
+export function trapTab(e: React.KeyboardEvent, box: HTMLElement | null): void {
+  if (e.key !== "Tab" || e.defaultPrevented) return;
+  const items = [...(box?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter(
+    (el) => !el.hidden && el.getClientRects().length > 0,
+  );
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (!first || !last) {
+    e.preventDefault();
+    return;
+  }
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 /**
  * A centered modal over the window: the scrim fades, the panel pops. Escape and
  * a click on the scrim close it unless `dismissible` is false (an action is
@@ -104,23 +125,7 @@ export function Dialog({
         {...panel}
         onKeyDown={(e) => {
           panel.onKeyDown?.(e);
-          if (e.key !== "Tab" || e.defaultPrevented) return;
-          const items = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter(
-            (el) => !el.hidden && el.getClientRects().length > 0,
-          );
-          const first = items[0];
-          const last = items[items.length - 1];
-          if (!first || !last) {
-            e.preventDefault();
-            return;
-          }
-          if (e.shiftKey && (document.activeElement === first || document.activeElement === box.current)) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
+          trapTab(e, box.current);
         }}
       >
         {children}

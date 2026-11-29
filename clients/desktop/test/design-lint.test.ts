@@ -101,6 +101,8 @@ describe("design lint", () => {
       ["dialog-out", 150],
       ["drawer-in", 300],
       ["drawer-out", 200],
+      ["drawer-left-in", 300],
+      ["drawer-left-out", 200],
     ] as const;
     // The body of the last CSS block that starts at `open` (the custom variants reuse the media
     // query earlier in the file), braces balanced.

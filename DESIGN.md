@@ -983,7 +983,7 @@ scoped per surface, so one surface's `.row` never styles another's.
 1. **Frame.** Sidebar 240 (200 to 360). Center tabs on a 44px bar. Conversation
    max width 720, centered. Right panel 360 (300 to 720), with its tabs on the
    same 44px line. The terminal docks at the bottom of the right panel.
-2. **Widths** (planned). The center keeps at least 480px. A docked panel that
+2. **Widths.** The center keeps at least 480px. A docked panel that
    would break that becomes an overlay drawer.
 
    | Window | Sidebar | Right panel |

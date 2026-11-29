@@ -1000,6 +1000,160 @@ describe("workbench", () => {
       c.dispose();
     });
   });
+
+  describe("widths", () => {
+    const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+    /** Sets the window's width and lets the shell's resize frame run. */
+    async function resize(width: number) {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      fireEvent(window, new Event("resize"));
+      await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    }
+    /** The drawer named `name`, once it shows. */
+    const drawer = (name: string) => screen.queryByRole("dialog", { name });
+    /** A scrim still catching clicks: any drawer that has not gone. */
+    const scrims = () =>
+      [...document.querySelectorAll("[data-app-shortcuts]")].filter((d) => !d.closest('[aria-hidden="true"]'));
+
+    it("opens the sidebar as an overlay drawer from the rail at 1000px", async () => {
+      await resize(1000);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      expect(drawer("Sidebar")).toBeNull();
+      const show = screen.getByRole("button", { name: "Show sidebar" });
+      show.focus();
+      fireEvent.click(show);
+      const open = drawer("Sidebar")!;
+      expect(open.getAttribute("aria-modal")).toBe("true");
+      expect(open.style.width).toBe("240px");
+      expect(open.contains(document.activeElement)).toBe(true);
+      expect(within(open).getByText("repo-w2")).toBeTruthy();
+      // A click on the scrim closes it, and focus goes back to the rail's button.
+      fireEvent.pointerDown(open.previousElementSibling!);
+      expect(drawer("Sidebar")).toBeNull();
+      expect(document.activeElement).toBe(show);
+      // ⌘B opens and closes the drawer; the docked choice stays as it was.
+      fireEvent.keyDown(window, { key: "b", ...MOD });
+      expect(drawer("Sidebar")).toBeTruthy();
+      fireEvent.keyDown(drawer("Sidebar")!, { key: "b", ...MOD });
+      expect(drawer("Sidebar")).toBeNull();
+      expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.sidebar")!).collapsed).toBe(false);
+      c.dispose();
+    });
+
+    it("puts a ☰ at the start of the tab bar under 860px", async () => {
+      await resize(800);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      const menu = within(screen.getByRole("navigation", { name: "Open tabs" })).getAllByRole("button")[0]!;
+      expect(menu.getAttribute("aria-label")).toBe("Show sidebar");
+      expect(menu.title).toBe(`Show sidebar (${hint("toggle-sidebar")})`);
+      fireEvent.click(menu);
+      expect(drawer("Sidebar")).toBeTruthy();
+      c.dispose();
+    });
+
+    it("opens the panel as a drawer that Esc closes, returning focus", async () => {
+      await resize(1000);
+      // Strict Mode runs the drawer's focus effects twice; focus still lands and returns once.
+      const c = await mount(
+        workbenchHost(),
+        <StrictMode>
+          <Workbench bridge={bridge()} />
+        </StrictMode>,
+      );
+      expect(drawer("Workspace panel")).toBeNull();
+      const show = screen.getByRole("button", { name: "Show panel" });
+      show.focus();
+      fireEvent.click(show);
+      const open = drawer("Workspace panel")!;
+      expect(open.style.width).toBe("360px");
+      expect(open.contains(document.activeElement)).toBe(true);
+      expect(within(open).getByTestId("file-tree")).toBeTruthy();
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(drawer("Workspace panel")).toBeNull();
+      expect(document.activeElement).toBe(show);
+      // A view's shortcut opens the drawer on it; pressed again, it closes.
+      fireEvent.keyDown(window, { key: "G", shiftKey: true, ...MOD });
+      expect(within(drawer("Workspace panel")!).getByRole("button", { name: "Git", current: "page" })).toBeTruthy();
+      fireEvent.keyDown(window, { key: "G", shiftKey: true, ...MOD });
+      expect(drawer("Workspace panel")).toBeNull();
+      c.dispose();
+    });
+
+    it("opens the panel's drawer with ⌘⌥B and ⌃`, whatever the docked panel was left as", async () => {
+      // Collapsed while docked: the drawer ignores that choice and keeps it.
+      window.localStorage.setItem(
+        "zwiim.desktop.panel",
+        JSON.stringify({ width: 360, collapsed: true, terminal: 0.4, terminalCollapsed: true }),
+      );
+      await resize(1000);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      fireEvent.keyDown(window, { key: "∫", altKey: true, code: "KeyB", ...MOD });
+      expect(within(drawer("Workspace panel")!).getByTestId("workspace-panel").getAttribute("aria-hidden")).not.toBe(
+        "true",
+      );
+      fireEvent.keyDown(window, { key: "∫", altKey: true, code: "KeyB", ...MOD });
+      expect(drawer("Workspace panel")).toBeNull();
+      // ⌃` opens it with the terminal showing, then folds the terminal inside the open drawer.
+      fireEvent.keyDown(window, { key: "`", ctrlKey: true, code: "Backquote" });
+      expect(within(drawer("Workspace panel")!).getByTitle("Hide terminal")).toBeTruthy();
+      fireEvent.keyDown(window, { key: "`", ctrlKey: true, code: "Backquote" });
+      expect(within(drawer("Workspace panel")!).getByTitle("Show terminal")).toBeTruthy();
+      expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(true);
+      c.dispose();
+    });
+
+    it("closes an open drawer when the window crosses a breakpoint", async () => {
+      await resize(1000);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      const show = screen.getByRole("button", { name: "Show panel" });
+      show.focus();
+      fireEvent.click(show);
+      expect(drawer("Workspace panel")).toBeTruthy();
+      // Wide enough to dock: the drawer goes, the panel docks, focus lands in the center.
+      await resize(1500);
+      expect(drawer("Workspace panel")).toBeNull();
+      expect(scrims()).toEqual([]);
+      expect(screen.getByTestId("workspace-panel").getAttribute("aria-hidden")).not.toBe("true");
+      expect(document.activeElement?.tagName).toBe("MAIN");
+      // From one drawer row to the next, the sidebar's drawer closes too.
+      await resize(1000);
+      fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
+      expect(drawer("Sidebar")).toBeTruthy();
+      await resize(800);
+      expect(drawer("Sidebar")).toBeNull();
+      expect(scrims()).toEqual([]);
+      expect(document.activeElement).not.toBe(document.body);
+      c.dispose();
+    });
+
+    it("docks the panel only while the chat keeps 560", async () => {
+      await resize(1200);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      // 1200 − 240 − 360 = 600: docked.
+      expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
+      // A resize stops at 400, where the chat would drop under 560, instead of undocking mid-drag.
+      const handle = screen.getByRole("separator", { name: "Resize panel" });
+      expect(handle.getAttribute("aria-valuemax")).toBe("400");
+      for (let i = 0; i < 6; i++) fireEvent.keyDown(handle, { key: "ArrowLeft" });
+      expect(handle.getAttribute("aria-valuenow")).toBe("400");
+      await resize(1150);
+      // 550: a drawer.
+      expect(screen.getByRole("button", { name: "Show panel" })).toBeTruthy();
+      c.dispose();
+    });
+
+    it("keeps the conversation at most 720 wide", async () => {
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      // A new session's composer, then a session's transcript and its composer.
+      expect(screen.getByPlaceholderText(/^Describe the task/).closest(".max-w-chat")).toBeTruthy();
+      fireEvent.click(screen.getByText("repo-w2"));
+      await tick();
+      expect(screen.getByTestId("transcript").firstElementChild!.classList).toContain("max-w-chat");
+      expect(screen.getByPlaceholderText("Send a message").closest(".max-w-chat")).toBeTruthy();
+      expect(document.querySelector(".max-w-3xl")).toBeNull();
+      c.dispose();
+    });
+  });
 });
 
 describe("start on a current Host", () => {

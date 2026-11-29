@@ -3,6 +3,7 @@
 // workspace or session the host no longer lists is simply ignored.
 
 import type { ConnectionMode } from "@zwiim/sdk";
+import { PANEL, SIDEBAR } from "./shell";
 
 const PREFIX = "zwiim.desktop.";
 
@@ -70,10 +71,6 @@ export function rememberSidebarFolds(folds: SidebarFolds): void {
   write("folds", folds);
 }
 
-export const SIDEBAR_MIN = 200;
-export const SIDEBAR_MAX = 480;
-const SIDEBAR_DEFAULT = 256;
-
 export interface SidebarLayout {
   width: number;
   collapsed: boolean;
@@ -81,9 +78,10 @@ export interface SidebarLayout {
 
 export function sidebarLayout(): SidebarLayout {
   const v = read<Partial<SidebarLayout>>("sidebar", {});
-  const width = typeof v.width === "number" ? v.width : SIDEBAR_DEFAULT;
+  const width = typeof v.width === "number" ? v.width : SIDEBAR.initial;
+  // A width stored under older, wider ranges clamps into today's.
   return {
-    width: Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)),
+    width: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, width)),
     collapsed: v.collapsed === true,
   };
 }
@@ -92,9 +90,6 @@ export function rememberSidebar(layout: SidebarLayout): void {
   write("sidebar", layout);
 }
 
-export const PANEL_MIN = 300;
-export const PANEL_MAX = 720;
-const PANEL_DEFAULT = 400;
 export const TERMINAL_MIN = 0.2;
 export const TERMINAL_MAX = 0.8;
 const TERMINAL_DEFAULT = 0.4;
@@ -109,10 +104,10 @@ export interface PanelLayout {
 
 export function panelLayout(): PanelLayout {
   const v = read<Partial<PanelLayout>>("panel", {});
-  const width = typeof v.width === "number" ? v.width : PANEL_DEFAULT;
+  const width = typeof v.width === "number" ? v.width : PANEL.initial;
   const terminal = typeof v.terminal === "number" ? v.terminal : TERMINAL_DEFAULT;
   return {
-    width: Math.min(PANEL_MAX, Math.max(PANEL_MIN, width)),
+    width: Math.min(PANEL.max, Math.max(PANEL.min, width)),
     collapsed: v.collapsed === true,
     terminal: Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, terminal)),
     terminalCollapsed: v.terminalCollapsed === true,

@@ -365,6 +365,9 @@
   --text-2xl--line-height: 30px;
   --text-2xl--letter-spacing: -0.024em;
 
+  /* The conversation's column (DESIGN.md "Shell and widths"): `max-w-chat`. */
+  --container-chat: 720px;
+
   /* Motion (DESIGN.md "Motion"): state 120ms, enter 180ms out-curve, exit 130ms in-curve. */
   --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -393,6 +396,9 @@
   --animate-dialog-out: dialog-out 150ms var(--ease-out) both;
   --animate-drawer-in: drawer-in 300ms var(--ease-drawer) both;
   --animate-drawer-out: drawer-out 200ms var(--ease-drawer) both;
+  /* The sidebar's drawer comes from the left edge. */
+  --animate-drawer-left-in: drawer-left-in 300ms var(--ease-drawer) both;
+  --animate-drawer-left-out: drawer-left-out 200ms var(--ease-drawer) both;
   --animate-breathe: breathe 1.6s ease-in-out infinite;
   --animate-blink: blink 1s step-end infinite;
   --animate-attention: attention 240ms cubic-bezier(0.23, 1, 0.32, 1);
@@ -493,6 +499,22 @@
     }
     to {
       transform: translateX(100%);
+    }
+  }
+  @keyframes drawer-left-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  @keyframes drawer-left-out {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-100%);
     }
   }
   @keyframes enter {
@@ -764,6 +786,8 @@
     --animate-dialog-out: fade-out 150ms var(--ease-out) both;
     --animate-drawer-in: fade-in 300ms var(--ease-drawer) both;
     --animate-drawer-out: fade-out 200ms var(--ease-drawer) both;
+    --animate-drawer-left-in: fade-in 300ms var(--ease-drawer) both;
+    --animate-drawer-left-out: fade-out 200ms var(--ease-drawer) both;
   }
 }
 :root.reduce-motion *,
@@ -785,6 +809,8 @@
   --animate-dialog-out: fade-out 150ms var(--ease-out) both;
   --animate-drawer-in: fade-in 300ms var(--ease-drawer) both;
   --animate-drawer-out: fade-out 200ms var(--ease-drawer) both;
+  --animate-drawer-left-in: fade-in 300ms var(--ease-drawer) both;
+  --animate-drawer-left-out: fade-out 200ms var(--ease-drawer) both;
 }
 /* A theme or palette switch lands at once: transitions are off for the one frame it takes. */
 :root.switching-theme *,
