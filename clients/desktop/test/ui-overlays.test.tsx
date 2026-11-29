@@ -151,6 +151,62 @@ describe("Popover", () => {
   });
 });
 
+describe("Popover focus", () => {
+  function Clicked() {
+    const anchor = useRef<HTMLButtonElement>(null);
+    const [open, setOpen] = useState(false);
+    return (
+      <div className="relative">
+        <button ref={anchor} onClick={() => setOpen(true)}>
+          Open
+        </button>
+        <Popover
+          open={open}
+          anchor={anchor}
+          label="Panel"
+          onClose={() => setOpen(false)}
+        >
+          <button>Inside</button>
+        </Popover>
+      </div>
+    );
+  }
+
+  it("takes focus when opened by a click, so Escape closes it and returns to the anchor", () => {
+    render(<Clicked />);
+    // WebKit does not focus a button on click: focus stays on body.
+    fireEvent.click(screen.getByRole("button", { name: "Open" }), {
+      detail: 1,
+    });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Inside" }),
+    );
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    expect(
+      screen.getByRole("dialog", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open" }),
+    );
+  });
+
+  it("takes focus itself when it has nothing focusable inside", () => {
+    function Empty() {
+      const anchor = useRef<HTMLButtonElement>(null);
+      return (
+        <div className="relative">
+          <button ref={anchor}>Open</button>
+          <Popover open anchor={anchor} label="Note" onClose={() => {}}>
+            Just text
+          </Popover>
+        </div>
+      );
+    }
+    render(<Empty />);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+});
+
 describe("Escape scoping", () => {
   function Nested() {
     const anchor = useRef<HTMLButtonElement>(null);
@@ -215,26 +271,40 @@ describe("Escape scoping", () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it("hides a shown tooltip without closing the popover around it", () => {
+  const showHint = () => {
     vi.useFakeTimers();
     render(<Nested />);
     fireEvent.pointerEnter(
       screen.getByRole("button", { name: "Hint" }).parentElement as HTMLElement,
     );
     act(() => void vi.advanceTimersByTime(500));
-    const more = screen.getByRole("button", { name: "More" });
-    more.focus();
-    fireEvent.keyDown(more, { key: "Escape" });
-    expect(
-      screen.getByRole("tooltip", { hidden: true }).getAttribute("data-state"),
-    ).toBe("closed");
-    expect(
-      screen.getByRole("dialog", { name: "Outer" }).getAttribute("data-state"),
-    ).toBe("open");
-    fireEvent.keyDown(more, { key: "Escape" });
-    expect(
-      screen.getByRole("dialog", { hidden: true }).getAttribute("data-state"),
-    ).toBe("closed");
+  };
+  const tooltipState = () =>
+    screen.getByRole("tooltip", { hidden: true }).getAttribute("data-state");
+  const outerState = () =>
+    screen.getByRole("dialog", { hidden: true }).getAttribute("data-state");
+
+  it("hides a tooltip on Escape with focus on its trigger, without closing the popover around it", () => {
+    showHint();
+    const hint = screen.getByRole("button", { name: "Hint" });
+    hint.focus();
+    fireEvent.keyDown(hint, { key: "Escape" });
+    expect(tooltipState()).toBe("closed");
+    expect(outerState()).toBe("open");
+    fireEvent.keyDown(hint, { key: "Escape" });
+    expect(outerState()).toBe("closed");
+  });
+
+  it("hides a tooltip on Escape but lets the key reach whatever else has focus", () => {
+    showHint();
+    const input = screen.getByLabelText("Unrelated");
+    const seen = vi.fn();
+    input.addEventListener("keydown", seen);
+    input.focus();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(tooltipState()).toBe("closed");
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(outerState()).toBe("open");
   });
 });
 

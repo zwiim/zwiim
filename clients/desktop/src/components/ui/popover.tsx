@@ -16,6 +16,9 @@ export type Align = "start" | "center" | "end";
 /** Exit length of a popover and a frequent menu (DESIGN.md "Motion": 130ms). Matches `animate-popover-out` / `animate-menu-out`. */
 const EXIT_MS = 130;
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 const PLACE: Record<Side, string> = {
   bottom: "top-full mt-1",
   top: "bottom-full mb-1",
@@ -94,6 +97,15 @@ export function Popover({
   const presence = usePresence(open, EXIT_MS);
   const latest = useRef(onClose);
   latest.current = onClose;
+
+  // A popover that is not a menu takes focus when it opens (a click does not focus a button in WebKit, and
+  // Esc follows focus): the first focusable thing in it, else the popover itself. A Menu does its own.
+  useEffect(() => {
+    const box = own.current;
+    if (!open || frequent || !box || box.contains(document.activeElement))
+      return;
+    (box.querySelector<HTMLElement>(FOCUSABLE) ?? box).focus();
+  }, [open, frequent]);
 
   // Esc belongs to the surface that has focus: a key pressed in the popover or on its anchor closes it and
   // goes no further, so an enclosing dialog or popover stays open and a key pressed elsewhere is not taken.

@@ -51,6 +51,7 @@ export function Tooltip({
   const id = useId();
   const [shown, setShown] = useState(false);
   const { mounted, state } = usePresence(shown, EXIT_MS);
+  const root = useRef<HTMLSpanElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const hide = () => {
     clearTimeout(timer.current);
@@ -59,11 +60,14 @@ export function Tooltip({
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     if (!shown) return;
-    // A shown tooltip is the topmost thing: it takes the Esc first (capture) and keeps it from the surface around it.
+    // Esc always hides a shown tooltip. Only when focus is on its trigger does the tooltip also keep the key
+    // from the surface around it (capture); anywhere else the key goes on to whatever has focus.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      e.stopPropagation();
-      e.preventDefault();
+      if (root.current?.contains(document.activeElement)) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
       hide();
     };
     document.addEventListener("keydown", onKey, true);
@@ -77,6 +81,7 @@ export function Tooltip({
       .join(" ") || undefined;
   return (
     <span
+      ref={root}
       className="relative inline-flex"
       onPointerEnter={() => {
         clearTimeout(timer.current);
