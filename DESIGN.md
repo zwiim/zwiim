@@ -925,9 +925,10 @@ Three levels:
 | Color / state | 120–150ms | — |
 
 1. Every popover goes through `usePresence`, so its exit plays.
-2. A press scales to .96.
+2. A press scales to .96. (Button still scales to .98 until the controls plan.)
 3. Name the transitioned properties. Never use `transition-all`.
-4. Reduced motion means opacity only. It follows the system setting, and
+4. Reduced motion means opacity only (planned; today the rule makes every
+   animation and transition instant). It follows the system setting, and
    Settings › Appearance › **Reduce motion** ("Stops animations in Zwiim even
    when the system allows them.") turns it on regardless.
 5. A docked panel's width snaps while its contents cross-fade over 150ms.
@@ -986,7 +987,7 @@ scoped per surface, so one surface's `.row` never styles another's.
 
 ### Shortcuts
 
-Mac only. One registry feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
+Mac only. Most of this map is planned except where noted. One registry feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
 accelerators and tooltip hints (planned). Focus wins on a clash: the terminal's
 ⌘K clears, a browser page keeps ⌘T, ⌘W and ⌘P, and ⌘E edits in the file viewer
 and dictates in a text field.
@@ -1001,6 +1002,10 @@ and dictates in a text field.
 8. Effort moves from ⌘⇧/ to ⌘⇧. (⌘? is the macOS Help search)
 9. Esc stops the agent when the composer has focus and no approval card is open
 10. ⌘U attach, ⌘E dictate
+
+Built today: ⌘. model picker, ⇧Tab mode, ⌘⇧/ effort, ⌘U attach, ⌘E dictate,
+⌘⇧↵ steer or queue, ⌘, settings, ⌘= ⌘- ⌘0 zoom, ⌘F in Settings, ⌘⌥F find in
+the preview. The rest of the map is planned.
 
 Not built yet (planned): the ⌘K palette (one box over actions, chats,
 worktrees, files and settings; ⌘P is the same box filtered to Files), the ⌘/
@@ -1051,7 +1056,7 @@ where one disagrees with the sections above, the sections above win.
   keeps its Auto note with **Ask first again**. Keys: In the session
   composer `⌘.` opens and closes the panel; in it `↑↓` move, `→` or `↵` open a side list, `←` or Escape step
   back, `⌃1`-`⌃9` pick a quick row, `⌘D` stars a model, `⌘[` and `⌘]` switch
-  agent. `⌘⇧/` cycles effort and `⇧Tab` cycles mode. The New Worktree dialog
+  agent. `⌘⇧/` cycles effort (becomes `⌘⇧.`, planned) and `⇧Tab` cycles mode. The New Worktree dialog
   has the chip but none of these three keys. Mid-turn the chip is disabled with
   the reason "Options change between turns", and a shortcut press shows the same
   message as an error line above the composer. The phone says Auto too, but
@@ -1238,8 +1243,8 @@ where one disagrees with the sections above, the sections above win.
      `destructive` and the diff add/del tints. Red-green: done teal (#0b6e5a light,
      #5ccfb0 dark), failed orange (#b25e00 / #f39c3d), chosen by simulating
      protan/deutan vision (42–59 apart vs 10–26 for green/red). The orange is the
-     one sanctioned exception to "no amber": in this mode it means failed, and
-     needs-you stays the accent. Blue-yellow: done lime (#6b7a00 / #b8e05a) so it
+     one sanctioned exception to "amber means risk only": in this mode it means
+     failed, and needs-you stays the accent. Blue-yellow: done lime (#6b7a00 / #b8e05a) so it
      leaves the blue accent; red stays.
   5. **Code ligatures** (on): off sets `calt`/`liga` 0 on code, kbd, pre and
      `.font-mono`. The terminal (xterm) never draws ligatures.
