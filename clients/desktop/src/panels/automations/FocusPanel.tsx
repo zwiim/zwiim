@@ -71,7 +71,7 @@ export function FocusPanel({ playbookName, item }: { playbookName: string; item:
                   <dt className="text-muted-foreground flex items-center gap-1.5 text-xs">
                     {field.target.name || field.target.role}
                     {field.prefilled && (
-                      <span className="bg-secondary text-secondary-foreground rounded-[6px] px-1.5 text-2xs">
+                      <span className="bg-secondary text-secondary-foreground rounded-md px-1.5 text-2xs">
                         Pre-filled
                       </span>
                     )}
@@ -145,7 +145,7 @@ export function FocusPanel({ playbookName, item }: { playbookName: string; item:
         >
           <p className="text-ui">{item.question}</p>
           <input
-            className="border-border bg-input/30 text-ui focus-visible:ring-ring rounded-[10px] border px-2.5 py-1.5 outline-none focus-visible:ring-2"
+            className="border-border bg-input/30 text-ui focus-visible:ring-ring rounded-popover border px-2.5 py-1.5 outline-none focus-visible:ring-2"
             aria-label="Your answer"
             value={answer}
             disabled={busy}

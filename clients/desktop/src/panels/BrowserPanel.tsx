@@ -1280,7 +1280,7 @@ export function BrowserView({
         <div
           aria-hidden
           data-testid="preview-outline"
-          className="ring-border pointer-events-none absolute rounded-[20px] ring-[6px]"
+          className="ring-border pointer-events-none absolute rounded-composer ring-[6px]"
           style={{ left: frameBox.x, top: frameBox.y, width: frameBox.width, height: frameBox.height }}
         />
       )}

@@ -514,6 +514,14 @@
   --radius-lg: 10px;
   --radius-xl: 14px;
   --radius-2xl: 16px;
+  /* Named by role (DESIGN.md "Desktop"). */
+  --radius-chip: 4px;
+  --radius-control: 8px;
+  --radius-popover: 10px;
+  --radius-card: 12px;
+  --radius-dialog: 16px;
+  --radius-composer: 18px;
+  --radius-bubble: 16px;
 }
 
 @layer base {

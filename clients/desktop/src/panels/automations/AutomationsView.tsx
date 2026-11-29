@@ -207,7 +207,7 @@ export function AutomationsView({
       {pausedSites.length > 0 && (
         <div className="flex flex-col gap-2 pb-2" data-testid="paused-sites">
           {pausedSites.map((s) => (
-            <div key={`${s.site} ${s.account}`} className="bg-card flex items-center gap-3 rounded-[10px] border px-3 py-2">
+            <div key={`${s.site} ${s.account}`} className="bg-card flex items-center gap-3 rounded-popover border px-3 py-2">
               <p className="text-ui flex-1">
                 <span className="font-medium">{s.site} is paused.</span> {pausedText(s.paused_cause)}
               </p>

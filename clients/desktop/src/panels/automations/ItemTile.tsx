@@ -44,13 +44,13 @@ export function ItemTile({ item, onOpen }: { item: RunItemView; onOpen?(): void 
   return (
     <button
       type="button"
-      className="focus-visible:ring-ring flex w-[156px] shrink-0 flex-col gap-1.5 rounded-[14px] text-left outline-none focus-visible:ring-2"
+      className="focus-visible:ring-ring flex w-[156px] shrink-0 flex-col gap-1.5 rounded-dialog text-left outline-none focus-visible:ring-2"
       onClick={onOpen}
     >
       <div
         data-testid="tile-frame"
         className={cn(
-          "bg-card relative flex h-[338px] w-[156px] flex-col overflow-hidden rounded-[14px] border transition-opacity duration-120",
+          "bg-card relative flex h-[338px] w-[156px] flex-col overflow-hidden rounded-dialog border transition-opacity duration-120",
           status.dot === "need" && "ring-brand ring-2",
           status.dot === "off" && "opacity-50",
         )}

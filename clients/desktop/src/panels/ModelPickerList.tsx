@@ -180,7 +180,7 @@ export function AgentStrip({
       aria-label="Agents"
       aria-orientation="vertical"
       onScroll={measure}
-      className="flex shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r px-[5px] py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="flex shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r px-1 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       style={fade ? { maskImage: FADE[fade] } : undefined}
     >
       {agents.map((a) => {
@@ -207,11 +207,11 @@ export function AgentStrip({
               !a.available && "opacity-50 grayscale",
             )}
           >
-            <span className={cn("rounded-[7px]", on && "ring-brand ring-offset-popover ring-[1.5px] ring-offset-2")}>
+            <span className={cn("rounded-control", on && "ring-brand ring-offset-popover ring-[1.5px] ring-offset-2")}>
               <AgentIcon agent={a.agent} name={a.name} />
             </span>
             {a.agent === inUse && <span aria-hidden className="bg-done absolute top-[3px] right-[3px] size-1.5 rounded-full" />}
-            {n > 0 && <span className="text-brand absolute right-1 bottom-0.5 font-mono text-[10px]">{n}</span>}
+            {n > 0 && <span className="text-brand absolute right-1 bottom-0.5 font-mono text-2xs">{n}</span>}
           </button>
         );
       })}
@@ -225,7 +225,7 @@ function Group({ id, label, aside, children }: { id: string; label: string; asid
       <div
         id={id}
         role="presentation"
-        className="text-muted-foreground flex items-center justify-between px-2 pt-2.5 pb-1 text-[10.5px] font-semibold tracking-[.06em] uppercase"
+        className="text-muted-foreground flex items-center justify-between px-2 pt-2.5 pb-1 text-2xs font-semibold tracking-[.06em] uppercase"
       >
         {label}
         {aside}
@@ -264,7 +264,7 @@ const Row = memo(
         onPointerMove={() => !active && h.current.onHover(e)}
         onClick={() => !e.blocked && h.current.onPick(e)}
         className={cn(
-          "group/row relative flex min-h-8 items-center gap-2.5 rounded-lg px-2 py-[7px]",
+          "group/row relative flex min-h-8 items-center gap-2.5 rounded-lg px-2 py-2",
           active && !e.blocked && "bg-muted",
           e.blocked ? "cursor-default opacity-50" : "cursor-pointer",
           e.kind === "more" && "text-muted-foreground text-xs",
@@ -276,7 +276,7 @@ const Row = memo(
         ) : (
           <>
             {quickRow && <AgentDot agent={e.agent} name={e.agentName} />}
-            <span className="text-foreground max-w-[62%] shrink-0 truncate font-mono text-[12.5px]">{e.label}</span>
+            <span className="text-foreground max-w-[62%] shrink-0 truncate font-mono text-xs">{e.label}</span>
             {quickRow && e.favorite && <Star aria-hidden className="text-muted-foreground -ml-1 size-[11px] fill-current" />}
             {quickRow && e.agent !== view && <span className="text-muted-foreground text-xs">{agentShort}</span>}
             {!quickRow && (e.blocked ?? e.description) && (
@@ -284,10 +284,10 @@ const Row = memo(
             )}
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
               {e.fast && <Zap aria-hidden className="text-brand size-3 fill-current" />}
-              {effort && <span className="text-muted-foreground font-mono text-[11.5px]">{effort}</span>}
+              {effort && <span className="text-muted-foreground font-mono text-2xs">{effort}</span>}
               {selected && <Check aria-hidden className="text-brand size-3.5" />}
               {quickRow && i < 9 && (
-                <kbd className={cn("text-muted-foreground rounded border px-1 font-mono text-[11px] leading-4", !active && "invisible")}>
+                <kbd className={cn("text-muted-foreground rounded border px-1 font-mono text-2xs leading-4", !active && "invisible")}>
                   ⌃{i + 1}
                 </kbd>
               )}
@@ -364,7 +364,7 @@ export function ModelList({
             <div className="text-muted-foreground flex items-center gap-1.5 px-2 pt-1 pb-1.5 text-xs">
               <Star aria-hidden className="size-[13px]" />
               Star a model to keep it here ·{" "}
-              <kbd className="text-muted-foreground rounded border px-1 font-mono text-[11px] leading-4">⌘D</kbd>
+              <kbd className="text-muted-foreground rounded border px-1 font-mono text-2xs leading-4">⌘D</kbd>
             </div>
           )}
         </Group>

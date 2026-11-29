@@ -503,7 +503,7 @@ export function Workbench({
         }
       >
         <div className="flex flex-col gap-2 px-1">
-          <span className="text-[15px] font-semibold tracking-tight">Zwiim</span>
+          <span className="text-base font-semibold tracking-tight">Zwiim</span>
           {bridge.remote && onChoose && (
             <HostPicker
               bridge={bridge}

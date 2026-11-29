@@ -182,7 +182,7 @@ export function PaletteSetting({ setting }: { setting: SettingMeta }) {
               aria-label={p.label}
               tabIndex={current === p.value ? 0 : -1}
               className={cn(
-                "hover:bg-muted flex flex-col gap-2 rounded-[10px] border p-2 text-left transition-[box-shadow,background-color]",
+                "hover:bg-muted flex flex-col gap-2 rounded-popover border p-2 text-left transition-[box-shadow,background-color]",
                 current === p.value && "ring-ring ring-2",
               )}
               onClick={() => rememberPalette(p.value)}

@@ -91,7 +91,7 @@ export function FocusView({
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 items-center justify-center p-6">
-          <div className="bg-card flex aspect-[430/932] h-full max-h-[932px] flex-col overflow-hidden rounded-[14px] border">
+          <div className="bg-card flex aspect-[430/932] h-full max-h-[932px] flex-col overflow-hidden rounded-dialog border">
             <div className="text-muted-foreground border-border truncate border-b px-3 py-1.5 font-mono text-xs">
               {item.url ?? item.site}
             </div>

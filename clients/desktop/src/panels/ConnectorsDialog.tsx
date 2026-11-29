@@ -121,7 +121,7 @@ export function ConnectorsButton({ workspaceId }: { workspaceId: string }) {
       >
         <Plug />
         {here > 0 && (
-          <span className="bg-brand text-brand-foreground absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-0.5 text-[10px] leading-none font-medium">
+          <span className="bg-brand text-brand-foreground absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-0.5 text-2xs leading-none font-medium">
             {here}
           </span>
         )}
@@ -297,7 +297,7 @@ function usage(c: Connector): string | null {
 function ListSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="pt-2">
-      <h3 className="text-muted-foreground px-2 pt-1.5 pb-1 text-[10px] font-semibold tracking-wider uppercase">{title}</h3>
+      <h3 className="text-muted-foreground px-2 pt-1.5 pb-1 text-2xs font-semibold tracking-wider uppercase">{title}</h3>
       {children}
     </div>
   );
@@ -368,7 +368,7 @@ function CloseButton({ onClose }: { onClose(): void }) {
 
 function Caption({ children }: { children: React.ReactNode }) {
   return (
-    <div className="text-muted-foreground flex h-7 items-center gap-2 text-[10px] font-semibold tracking-wider uppercase">
+    <div className="text-muted-foreground flex h-7 items-center gap-2 text-2xs font-semibold tracking-wider uppercase">
       {children}
     </div>
   );
@@ -627,7 +627,7 @@ function ConnectorDetail({
         )}
         <div>
           <Caption>Access</Caption>
-          <div className="ring-border divide-border divide-y rounded-[10px] bg-muted ring-1 ring-inset">
+          <div className="ring-border divide-border divide-y rounded-popover bg-muted ring-1 ring-inset">
             <Row
               title="Enabled"
               detail={
@@ -733,7 +733,7 @@ function ConnectorDetail({
                 {heavyTools.length} heavy · ~{count(heavyTools.reduce((sum, t) => sum + t.estimate, 0))}
               </span>
             )}
-            <span className="ml-auto flex items-center gap-2 font-mono text-[11.5px] font-normal tracking-normal normal-case">
+            <span className="ml-auto flex items-center gap-2 font-mono text-2xs font-normal tracking-normal normal-case">
               <span
                 className="bg-muted h-1 w-28 overflow-hidden rounded-full"
                 role="meter"
@@ -802,7 +802,7 @@ function ConnectorDetail({
               )}
             </span>
           </Caption>
-          <div className="ring-border rounded-[10px] bg-muted ring-1 ring-inset">
+          <div className="ring-border rounded-popover bg-muted ring-1 ring-inset">
             <div className="flex items-center gap-2.5 px-3.5 py-2">
               <label className="bg-background ring-border text-faint flex h-7 flex-1 items-center gap-1.5 rounded-md px-2 ring-1 ring-inset">
                 <Search className="size-3.5 shrink-0" />
@@ -840,7 +840,7 @@ function ConnectorDetail({
                   <button
                     type="button"
                     aria-expanded={open}
-                    className="border-border text-faint hover:text-foreground flex h-7 w-full items-center gap-1.5 border-t bg-white/[.015] px-3.5 text-[10px] font-semibold tracking-wider uppercase"
+                    className="border-border text-faint hover:text-foreground flex h-7 w-full items-center gap-1.5 border-t bg-white/[.015] px-3.5 text-2xs font-semibold tracking-wider uppercase"
                     onClick={() =>
                       setOpenGroups(open ? openGroups.filter((g) => g !== group) : [...openGroups, group])
                     }
@@ -993,7 +993,7 @@ function ConnectorActivity({
           <p className="text-muted-foreground text-xs">No calls yet. Calls agents make through {connector.name} show here.</p>
         )}
         {calls && calls.length > 0 && (
-          <div className="ring-border rounded-[10px] bg-muted ring-1 ring-inset">
+          <div className="ring-border rounded-popover bg-muted ring-1 ring-inset">
             {calls.map((e, i) => (
               <CallRow
                 key={e.execution_id}
@@ -1125,9 +1125,9 @@ function ToolRow({
           onClick={onOpen}
         >
           {tool.name}
-          {isNew && <span className="text-brand ml-2 font-sans text-[11.5px]">new · off</span>}
-          {changed && <span className="text-brand ml-2 font-sans text-[11.5px]">changed · asks again</span>}
-          {heavy(tool) && <span className="text-brand ml-2 font-sans text-[11.5px]">heavy</span>}
+          {isNew && <span className="text-brand ml-2 font-sans text-2xs">new · off</span>}
+          {changed && <span className="text-brand ml-2 font-sans text-2xs">changed · asks again</span>}
+          {heavy(tool) && <span className="text-brand ml-2 font-sans text-2xs">heavy</span>}
         </button>
         {busy && <Loader2 className="text-faint size-3 animate-spin" />}
         <span

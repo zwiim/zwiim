@@ -23,7 +23,7 @@ function rove(items: HTMLElement[], down: boolean) {
   if (n) items[(at + (down ? 1 : n - 1) + (at < 0 && !down ? 1 : 0)) % n]?.focus();
 }
 
-const kbd = "text-muted-foreground rounded border px-1 font-mono text-[11px] leading-4";
+const kbd = "text-muted-foreground rounded border px-1 font-mono text-2xs leading-4";
 const ring = "focus-visible:ring-ring/50 outline-none focus-visible:ring-2";
 
 const PANEL_WIDTH = 440;
@@ -346,7 +346,7 @@ export function ModelPicker({
     </button>
   );
 
-  const sideItem = "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2 rounded-lg px-2.5 py-[7px] text-left outline-none";
+  const sideItem = "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none";
 
   return (
     <div
@@ -372,7 +372,7 @@ export function ModelPicker({
         onClick={() => (open ? close() : openPanel())}
         className={cn(
           ring,
-          "flex h-7 max-w-full min-w-0 items-center gap-[7px] rounded-lg pr-2 pl-1 text-xs transition-colors duration-120",
+          "flex h-7 max-w-full min-w-0 items-center gap-2 rounded-lg pr-2 pl-1 text-xs transition-colors duration-120",
           disabled ? "cursor-default opacity-55" : "hover:bg-secondary",
           open && "bg-secondary",
         )}
@@ -380,7 +380,7 @@ export function ModelPicker({
         {mode && ModeIcon && (
           <span
             className={cn(
-              "flex h-[22px] shrink-0 items-center gap-[5px] rounded-md px-[7px] text-[11px] font-medium",
+              "flex h-[22px] shrink-0 items-center gap-1 rounded-md px-2 text-2xs font-medium",
               unattended ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground",
             )}
           >
@@ -496,7 +496,7 @@ export function ModelPicker({
                 ["⌘[ ]", "agent"],
                 ["⌘D", "favorite"],
               ].map(([k, label]) => (
-                <span key={k} className="flex items-center gap-[5px]">
+                <span key={k} className="flex items-center gap-1">
                   <kbd className={kbd}>{k}</kbd>
                   {label}
                 </span>
@@ -524,7 +524,7 @@ export function ModelPicker({
                 }
               }}
             >
-              <div className="text-muted-foreground px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-[.06em] uppercase">
+              <div className="text-muted-foreground px-2.5 pt-1.5 pb-1 text-2xs font-semibold tracking-[.06em] uppercase">
                 {side === "effort" ? `Effort · ${model ? currentLabel(model) : ""}` : `Mode · ${agentBrand(agent, agentName).short}`}
               </div>
               {side === "effort" &&
