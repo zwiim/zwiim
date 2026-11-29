@@ -294,9 +294,9 @@
  */
 :root[data-color-vision="red_green"] {
   --done: #0b6e5a;
-  --destructive: #b25e00;
+  --destructive: #9e5400;
   --add-bg: rgba(11, 110, 90, 0.1);
-  --del-bg: rgba(178, 94, 0, 0.1);
+  --del-bg: rgba(158, 84, 0, 0.1);
 }
 :root.dark[data-color-vision="red_green"] {
   --done: #5ccfb0;
@@ -307,8 +307,8 @@
 }
 /* Blue-yellow (tritanopia): red already reads; done moves to lime, away from the accent's blue. */
 :root[data-color-vision="blue_yellow"] {
-  --done: #6b7a00;
-  --add-bg: rgba(107, 122, 0, 0.1);
+  --done: #5f6c00;
+  --add-bg: rgba(95, 108, 0, 0.1);
 }
 :root.dark[data-color-vision="blue_yellow"] {
   --done: #b8e05a;

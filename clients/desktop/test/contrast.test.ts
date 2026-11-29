@@ -59,11 +59,31 @@ function ratio(a: string, b: string): number {
 const TEXT = ["--foreground", "--muted-foreground", "--brand", "--done", "--destructive", "--warn-text"];
 const SURFACES = ["--background", "--card", "--sidebar", "--popover"];
 
+// A color-vision choice lays its overrides over a mode; dark modes also take the `.dark` ones.
+const VISIONS = ["red_green", "blue_yellow"];
+const VISION_MODES = MODES.flatMap((mode) => VISIONS.map((vision) => [mode, vision] as const));
+function visionTokens(mode: keyof typeof LAYERS, vision: string): Record<string, string> {
+  const dark = mode.endsWith("dark") || mode.endsWith("soft");
+  const layers = [`:root[data-color-vision="${vision}"]`, ...(dark ? [`:root.dark[data-color-vision="${vision}"]`] : [])];
+  return Object.assign({}, tokens(mode), ...layers.map((selector) => blocks.get(selector) ?? {}));
+}
+
 describe("palette contrast", () => {
   it.each(MODES)("%s: readable text is at least 4.5:1 on every surface", (mode) => {
     const t = tokens(mode);
     const below: string[] = [];
     for (const fg of TEXT)
+      for (const bg of SURFACES) {
+        const r = ratio(t[fg], t[bg]);
+        if (r < 4.5) below.push(`${fg} ${t[fg]} on ${bg} ${t[bg]} = ${r.toFixed(2)}`);
+      }
+    expect(below).toEqual([]);
+  });
+
+  it.each(VISION_MODES)("%s with %s colors: done and failed text is at least 4.5:1 on every surface", (mode, vision) => {
+    const t = visionTokens(mode, vision);
+    const below: string[] = [];
+    for (const fg of ["--done", "--destructive"])
       for (const bg of SURFACES) {
         const r = ratio(t[fg], t[bg]);
         if (r < 4.5) below.push(`${fg} ${t[fg]} on ${bg} ${t[bg]} = ${r.toFixed(2)}`);

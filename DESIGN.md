@@ -1241,10 +1241,10 @@ where one disagrees with the sections above, the sections above win.
      lifts the same way (`background` #232220, `card` #2c2b28).
   4. **Color vision** (Default / Red-green / Blue-yellow) remaps only `done`,
      `destructive` and the diff add/del tints. Red-green: done teal (#0b6e5a light,
-     #5ccfb0 dark), failed orange (#b25e00 / #f39c3d), chosen by simulating
+     #5ccfb0 dark), failed orange (#9e5400 / #f39c3d), chosen by simulating
      protan/deutan vision (42–59 apart vs 10–26 for green/red). The orange is the
      one sanctioned exception to "amber means risk only": in this mode it means
-     failed, and needs-you stays the accent. Blue-yellow: done lime (#6b7a00 / #b8e05a) so it
+     failed, and needs-you stays the accent. Blue-yellow: done lime (#5f6c00 / #b8e05a) so it
      leaves the blue accent; red stays.
   5. **Code ligatures** (on): off sets `calt`/`liga` 0 on code, kbd, pre and
      `.font-mono`. The terminal (xterm) never draws ligatures.
