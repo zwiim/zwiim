@@ -571,7 +571,6 @@ export function Workbench({
         }
       >
         <div className="flex flex-col gap-2 px-1">
-          <span className="text-base font-semibold tracking-tight">Zwiim</span>
           {bridge.remote && onChoose && (
             <HostPicker
               bridge={bridge}
@@ -1617,27 +1616,32 @@ function SidebarFrame({
   });
   const contents = (
     <div
-      className={cn(
-        "relative flex h-full flex-col gap-5 px-2.5 py-3 transition-opacity duration-150 ease-out",
-        tucked && "opacity-0",
-      )}
+      className={cn("relative flex h-full flex-col transition-opacity duration-150 ease-out", tucked && "opacity-0")}
       style={docked ? { width: layout.width - 1 } : undefined}
       aria-hidden={tucked || undefined}
       inert={tucked}
       data-testid="sidebar"
     >
-      <Button
-        className="absolute top-2.5 right-2"
-        size="icon-sm"
-        variant="ghost"
-        title={`Hide sidebar (${hint("toggle-sidebar")})`}
-        aria-label="Hide sidebar"
-        onClick={hide}
+      {/* On the tab bars' 44px line. */}
+      <div
+        className="border-sidebar-border flex h-11 shrink-0 items-center justify-between border-b pr-2 pl-3.5"
+        data-testid="sidebar-header"
       >
-        <PanelLeftClose />
-      </Button>
-      {children}
-      <div className="-mx-2.5 -mb-1 flex flex-col px-1.5">{footer}</div>
+        <span className="text-base font-semibold tracking-tight">Zwiim</span>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Hide sidebar (${hint("toggle-sidebar")})`}
+          aria-label="Hide sidebar"
+          onClick={hide}
+        >
+          <PanelLeftClose />
+        </Button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-5 px-2.5 py-3">
+        {children}
+        <div className="-mx-2.5 -mb-1 flex flex-col px-1.5">{footer}</div>
+      </div>
     </div>
   );
   // The collapsed or narrow window's rail: show, and the account at its foot.

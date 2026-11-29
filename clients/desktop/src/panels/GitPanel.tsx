@@ -3,6 +3,7 @@ import { ArrowUp, Loader2, RefreshCw } from "lucide-react";
 import type { GitLogEntry, GitStatusEntry, WorkspaceInfo } from "@zwiim/sdk";
 import { ListSkeleton, NotGitRepository } from "@/panels/DiffPanel";
 import { Button } from "@/components/ui/button";
+import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 
@@ -136,11 +137,11 @@ export function GitPanel({ workspace }: { workspace: WorkspaceInfo }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 px-3 py-1">
+      <PanelToolbar label="Git">
         <Button className="ml-auto" size="icon-sm" variant="ghost" title="Refresh" onClick={refresh} disabled={loading}>
           <RefreshCw className={cn(loading && "animate-spin")} />
         </Button>
-      </div>
+      </PanelToolbar>
       {error && (
         <div className="flex items-center gap-2 px-3 py-2 text-xs">
           <p className="text-destructive min-w-0 flex-1" role="alert" data-testid="git-error">

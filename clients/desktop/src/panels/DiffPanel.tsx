@@ -15,6 +15,7 @@ import { Markdown } from "@/components/Markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { Dialog } from "@/components/ui/dialog";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { diffLayout, markdownStyle, rememberDiffLayout, type DiffLayout } from "@/lib/prefs";
@@ -153,12 +154,12 @@ export function DiffPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 px-3 py-1">
-        <span className="text-muted-foreground truncate text-xs">{againstLabel(workspace, diff?.base_commit)}</span>
-        <Button className="ml-auto" size="icon-sm" variant="ghost" title="Refresh" onClick={() => void refresh()} disabled={loading}>
+      <PanelToolbar label="Changes">
+        <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{againstLabel(workspace, diff?.base_commit)}</span>
+        <Button size="icon-sm" variant="ghost" title="Refresh" onClick={() => void refresh()} disabled={loading}>
           <RefreshCw className={cn(loading && "animate-spin")} />
         </Button>
-      </div>
+      </PanelToolbar>
       {error && (
         <div className="flex items-center gap-2 px-3 py-2 text-xs">
           <p className="text-destructive min-w-0 flex-1" role="alert" data-testid="diff-error">

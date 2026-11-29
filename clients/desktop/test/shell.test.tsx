@@ -518,6 +518,30 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("lines the bars up: 44 for the sidebar and tab bars, 36 for each panel's toolbar", async () => {
+    const t = workbenchHost();
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () => ({ entries: [] });
+    t.handlers["git.diff"] = () => ({ base_commit: "b", truncated: false, files: [] });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    const header = screen.getByTestId("sidebar-header");
+    expect(header.className).toContain("h-11");
+    expect(header.className).toContain("border-b");
+    expect(screen.getByRole("navigation", { name: "Open tabs" }).className).toContain("h-11");
+    expect(screen.getByRole("navigation", { name: "Views" }).className).toContain("h-11");
+    const panel = screen.getByTestId("workspace-panel");
+    expect(within(panel).getByRole("toolbar", { name: "Files" }).className).toContain("h-9");
+    fireEvent.click(within(panel).getByRole("button", { name: /^Diff/ }));
+    await tick();
+    expect(within(panel).getByRole("toolbar", { name: "Changes" }).className).toContain("h-9");
+    fireEvent.click(within(panel).getByRole("button", { name: /^Git/ }));
+    await tick();
+    expect(within(panel).getByRole("toolbar", { name: "Git" }).className).toContain("h-9");
+    // The terminal's bar is its tab strip, and the browser's its tabs and address bar.
+    expect(within(panel).getByRole("tablist", { name: "Terminals" }).className).toContain("h-9");
+    c.dispose();
+  });
+
   it("keeps panels mounted across tabs", async () => {
     const t = workbenchHost();
     t.handlers["git.status"] = () => [];

@@ -30,6 +30,7 @@ import {
 } from "@zwiim/sdk";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { fileDragProps } from "@/lib/file-drag";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
@@ -220,12 +221,12 @@ export function FilesPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between px-3 py-1">
-        <span className="text-muted-foreground text-xs">Workspace files</span>
+      <PanelToolbar label="Files">
+        <span className="text-muted-foreground flex-1 text-xs">Workspace files</span>
         <Button size="icon-sm" variant="ghost" title="Refresh" onClick={reset}>
           <RefreshCw />
         </Button>
-      </div>
+      </PanelToolbar>
       <div className="min-h-0 flex-1 overflow-auto px-1 pb-1" data-testid="file-tree">
         {renderListing("", 0)}
       </div>
