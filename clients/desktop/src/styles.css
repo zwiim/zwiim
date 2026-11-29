@@ -216,7 +216,8 @@
   --syntax-token-link: #2b6cb0;
   --syntax-token-changed: #2b6cb0;
 }
-/* Warm dark: the same paper tones turned to charcoal, each layer a clear step apart. */
+/* Warm dark: the same paper tones turned to charcoal, each layer a clear step apart.
+   It sets every token Warm light sets, since Warm light's selector outranks `.dark`. */
 :root.dark[data-palette="warm"] {
   --background: #1c1b19;
   --foreground: #e6e3dd;
@@ -230,17 +231,23 @@
   --primary-foreground: #1c1b19;
   --secondary: #2e2d2a;
   --secondary-foreground: #e6e3dd;
+  --muted: rgba(255, 255, 255, 0.045);
   --muted-foreground: #a8a49c;
   --faint: #77746d;
+  --accent: rgba(255, 255, 255, 0.08);
   --accent-foreground: #e6e3dd;
   --destructive: #ff6b6b;
   --done: #6cc59a;
   --warn: #e0b062;
   --warn-text: #e0b062;
   --control-off: #8a867e;
+  --border: rgba(255, 255, 255, 0.07);
+  --input: rgba(255, 255, 255, 0.1);
   --ring: color-mix(in srgb, #7db3e8 55%, transparent);
   --sidebar: #171614;
   --sidebar-foreground: #e6e3dd;
+  --sidebar-accent: rgba(255, 255, 255, 0.06);
+  --sidebar-border: rgba(255, 255, 255, 0.06);
   --code: #141311;
   --brand: #7db3e8;
   --brand-foreground: #071a2b;

@@ -7,7 +7,7 @@ const [fs, path] = await Promise.all(["node:fs", "node:path"].map(node));
 const css: string = fs.readFileSync(path.join(process.cwd(), "src", "styles.css"), "utf8");
 
 // The token blocks sit ahead of `@theme`; parse only that part of styles.css.
-const tokenCss = css.slice(0, css.indexOf("@theme")).replace(/\/\*[\s\S]*?\*\//g, "");
+const tokenCss = css.slice(0, css.search(/@theme\b/)).replace(/\/\*[\s\S]*?\*\//g, "");
 
 const blocks = new Map<string, Record<string, string>>();
 for (const [, selector, body] of tokenCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -17,19 +17,28 @@ for (const [, selector, body] of tokenCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
   blocks.set(name, { ...blocks.get(name), ...props });
 }
 
+const WARM_LIGHT = ':root[data-palette="warm"]';
+const WARM_DARK = ':root.dark[data-palette="warm"]';
+const WARM_SOFT = ':root.dark.soft-dark[data-palette="warm"]';
+
 const LAYERS = {
   "cool-light": [":root"],
   "cool-dark": [":root", ".dark"],
   "cool-soft": [":root", ".dark", ".dark.soft-dark"],
   "warm-light": [":root", ':root[data-palette="warm"]'],
-  "warm-dark": [":root", ".dark", ':root.dark[data-palette="warm"]'],
-  "warm-soft": [":root", ".dark", ':root.dark[data-palette="warm"]', ':root.dark.soft-dark[data-palette="warm"]'],
+  "warm-dark": [":root", ".dark", WARM_LIGHT, WARM_DARK],
+  "warm-soft": [":root", ".dark", ".dark.soft-dark", WARM_LIGHT, WARM_DARK, WARM_SOFT],
 } as const;
 const MODES = Object.keys(LAYERS) as (keyof typeof LAYERS)[];
 
-// `.dark` sits on <html> beside `data-palette`, so a mode is its layers applied in order.
+// `.dark` sits on <html> beside `data-palette`, so a mode is its layers applied in order
+// of specificity, then source: the Warm light block outranks `.dark` and applies in every Warm mode.
 function tokens(mode: keyof typeof LAYERS): Record<string, string> {
-  return Object.assign({}, ...LAYERS[mode].map((selector) => blocks.get(selector) ?? {}));
+  return Object.assign({}, ...LAYERS[mode].map((selector) => {
+      const block = blocks.get(selector);
+      if (!block) throw new Error(`styles.css has no ${selector} block`);
+      return block;
+    }));
 }
 
 function luminance(hex: string): number {
@@ -93,10 +102,18 @@ describe("palette values", () => {
   });
 
   it("lets color-vision overrides win over the Warm palette", () => {
-    const at = (selector: string) => css.indexOf(selector);
-    expect(at(':root.dark.soft-dark[data-palette="warm"]')).toBeGreaterThan(-1);
-    for (const warm of [':root[data-palette="warm"]', ':root.dark[data-palette="warm"]', ':root.dark.soft-dark[data-palette="warm"]'])
+    const at = (selector: string) => {
+      const i = css.indexOf(`${selector} {`);
+      expect(i, selector).not.toBe(-1);
+      return i;
+    };
+    for (const warm of [WARM_LIGHT, WARM_DARK, WARM_SOFT])
       for (const vision of [':root[data-color-vision="red_green"]', ':root.dark[data-color-vision="blue_yellow"]'])
         expect(at(warm)).toBeLessThan(at(vision));
+  });
+
+  it("sets every Warm light token in Warm dark, so none leaks through from light", () => {
+    const dark = blocks.get(WARM_DARK) ?? {};
+    expect(Object.keys(blocks.get(WARM_LIGHT) ?? {}).filter((k) => !(k in dark))).toEqual([]);
   });
 });
