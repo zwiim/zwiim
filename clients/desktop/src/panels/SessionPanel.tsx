@@ -62,6 +62,7 @@ import { UnreachableCard } from "./UnreachableCard";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
 import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type ComposerDraft } from "./forkedDraft";
 import { PlanStrip } from "./PlanStrip";
+import { TasksButton } from "./tasks/TasksButton";
 import { showsTurnRail, TurnRail } from "./TurnRail";
 import { HostDownloads } from "./HostDownloads";
 import { Dictation } from "./Dictation";
@@ -1128,6 +1129,18 @@ function OpenSession({
               )}
             </>
           }
+          tools={
+            view && (
+              <TasksButton
+                view={view}
+                root={root}
+                archived={gone}
+                cardShown={unreachable}
+                onOpenSession={onSessionStarted}
+                onNotice={setPlanNotice}
+              />
+            )
+          }
           banner={
             options && (
               <UnattendedBanner
@@ -1481,6 +1494,8 @@ function Composer(props: {
   banner?: React.ReactNode;
   leading?: React.ReactNode;
   controls?: React.ReactNode;
+  /** After the controls, before connectors and attach: the Tasks button and the context ring. */
+  tools?: React.ReactNode;
   /** Sees every key pressed inside the composer, for the option shortcuts. */
   onOptionKey?(e: React.KeyboardEvent): void;
   /** Replaces send (the stop button while the agent works). */
@@ -1715,6 +1730,7 @@ function Composer(props: {
           <div className="flex items-center gap-1 px-2 pb-2">
             {props.leading}
             <div className="flex min-w-0 flex-1 items-center gap-0.5">{props.controls}</div>
+            {props.tools}
             <ConnectorsButton workspaceId={props.workspaceId} />
             {attachments.enabled && (
               <Button

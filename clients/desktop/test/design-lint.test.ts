@@ -97,6 +97,7 @@ describe("design lint", () => {
       ["menu-out", 130],
       ["popover-in", 180],
       ["popover-out", 130],
+      ["tick-in", 300],
       ["dialog-in", 250],
       ["dialog-out", 150],
       ["drawer-in", 300],
