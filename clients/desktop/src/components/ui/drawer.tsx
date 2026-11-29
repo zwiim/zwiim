@@ -106,6 +106,8 @@ export function useDrawer({
         data-state={state}
         aria-hidden
         onPointerDown={onClose}
+        // The press's mousedown would move focus to the page, after it went back to the opener.
+        onMouseDown={(e) => e.preventDefault()}
       />
     ) : null,
     props: {

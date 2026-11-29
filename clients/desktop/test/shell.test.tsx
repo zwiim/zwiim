@@ -1058,8 +1058,11 @@ describe("workbench", () => {
       expect(open.style.width).toBe("240px");
       expect(open.contains(document.activeElement)).toBe(true);
       expect(within(open).getByText("repo-w2")).toBeTruthy();
-      // A click on the scrim closes it, and focus goes back to the rail's button.
-      fireEvent.pointerDown(open.previousElementSibling!);
+      // A click on the scrim closes it, and focus goes back to the rail's button; the press's
+      // mousedown, which would move focus to the page, is held back.
+      const scrim = open.previousElementSibling!;
+      fireEvent.pointerDown(scrim);
+      expect(fireEvent.mouseDown(scrim)).toBe(false);
       expect(drawer("Sidebar")).toBeNull();
       expect(document.activeElement).toBe(show);
       // ⌘B opens and closes the drawer; the docked choice stays as it was.

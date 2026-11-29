@@ -119,6 +119,18 @@ describe("DialogHeader", () => {
     expect(dialog.hasAttribute("aria-labelledby")).toBe(false);
   });
 
+  it("keeps a press on its scrim from moving focus to the page, and lets presses inside through", () => {
+    render(
+      <Dialog onClose={() => {}}>
+        <input aria-label="Name" />
+      </Dialog>,
+    );
+    const dialog = screen.getByRole("dialog");
+    // fireEvent returns false once the default (focus moving) is prevented.
+    expect(fireEvent.mouseDown(dialog.parentElement!)).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByRole("textbox", { name: "Name" }))).toBe(true);
+  });
+
   it("uses the dialog enter animation on the panel and fades the scrim", () => {
     render(<Dialog onClose={() => {}}>x</Dialog>);
     const dialog = screen.getByRole("dialog");

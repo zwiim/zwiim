@@ -109,6 +109,10 @@ export function Dialog({
       onPointerDown={(e) => {
         if (e.target === e.currentTarget && dismissible) onClose();
       }}
+      // A press on the scrim itself would move focus to the page, away from the dialog or its opener.
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) e.preventDefault();
+      }}
     >
       <div
         ref={box}
