@@ -247,6 +247,114 @@ describe("agent picker", () => {
     expect(t.calls.filter((x) => x.op === "agent.list").length).toBe(before + 1);
     c.dispose();
   });
+
+  const claudeSettingUp = {
+    agent: "claude_code",
+    name: "Claude Code",
+    available: false,
+    reason: "installing",
+    support: "supported",
+    default: true,
+    options: null,
+  };
+  const claudeReady = {
+    ...claudeSettingUp,
+    available: true,
+    reason: null,
+    options: { model: null, effort: null, mode: null },
+  };
+  const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  function typeAndSend(text: string) {
+    fireEvent.change(box(), { target: { value: text } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+  }
+  const starts = (t: FakeTransport) => t.calls.filter((x) => x.op === "session.start");
+
+  it("shows Claude Code setting up instead of no agent, and keeps the composer usable", async () => {
+    const t = new FakeTransport();
+    t.handlers["agent.list"] = () => [claudeSettingUp];
+    const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
+    expect(screen.getByText("Setting up Claude Code…")).toBeTruthy();
+    expect(screen.queryByTestId("no-agents")).toBeNull();
+    expect(box().disabled).toBe(false);
+    c.dispose();
+  });
+
+  it("holds the first message and sends it once Claude Code is ready", async () => {
+    const t = new FakeTransport();
+    let ready = false;
+    t.handlers["agent.list"] = () => [ready ? claudeReady : claudeSettingUp];
+    t.handlers["session.start"] = () => ({ session_id: "s1" });
+    const started = vi.fn();
+    const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={started} />);
+    typeAndSend("Fix the flaky test");
+    await tick();
+    expect(screen.getByText("Sends when Claude Code is ready")).toBeTruthy();
+    expect(starts(t)).toHaveLength(0);
+    // Still in the box, and still editable, while it waits.
+    expect(box().value).toBe("Fix the flaky test");
+    fireEvent.change(box(), { target: { value: "Fix the flaky tests" } });
+    ready = true;
+    await t.feedEvent("agent.list_changed", {});
+    await tick();
+    expect(starts(t).map((x) => [x.params.agent, x.params.blocks])).toEqual([
+      ["claude_code", [{ type: "text", text: "Fix the flaky tests" }]],
+    ]);
+    expect(started).toHaveBeenCalledWith("s1");
+    expect(screen.queryByText("Sends when Claude Code is ready")).toBeNull();
+    await t.feedEvent("agent.list_changed", {});
+    await tick();
+    expect(starts(t)).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("sends a held message at once when the person picks an agent that is already usable", async () => {
+    const t = new FakeTransport();
+    const codex = {
+      agent: "codex",
+      name: "Codex",
+      available: true,
+      reason: null,
+      support: "supported",
+      options: {
+        model: { current: "gpt-5.5", values: [{ value: "gpt-5.5", label: "GPT-5.5", description: null }] },
+        effort: null,
+        mode: null,
+      },
+    };
+    t.handlers["agent.list"] = () => [claudeSettingUp, codex];
+    t.handlers["session.start"] = () => ({ session_id: "s1" });
+    const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
+    expect(screen.getByText("Setting up Claude Code…")).toBeTruthy();
+    typeAndSend("Fix the flaky test");
+    await tick();
+    expect(screen.getByText("Sends when Claude Code is ready")).toBeTruthy();
+    expect(starts(t)).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Agent options" })).getByRole("tab", { name: /^Codex/ }));
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Models" })).getByRole("option", { name: /^GPT-5\.5/ }));
+    await tick();
+    expect(starts(t).map((x) => x.params.agent)).toEqual(["codex"]);
+    c.dispose();
+  });
+
+  it("keeps a held message in the box when setup fails", async () => {
+    const t = new FakeTransport();
+    let failed = false;
+    t.handlers["agent.list"] = () => [failed ? { ...claudeSettingUp, reason: "setup_failed" } : claudeSettingUp];
+    t.handlers["session.start"] = () => ({ session_id: "s1" });
+    const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
+    typeAndSend("Fix the flaky test");
+    await tick();
+    failed = true;
+    await t.feedEvent("agent.list_changed", {});
+    await tick();
+    expect(screen.getByTestId("no-agents")).toBeTruthy();
+    expect(screen.queryByText("Sends when Claude Code is ready")).toBeNull();
+    expect(starts(t)).toHaveLength(0);
+    expect(box().value).toBe("Fix the flaky test");
+    c.dispose();
+  });
 });
 
 describe("workbench", () => {

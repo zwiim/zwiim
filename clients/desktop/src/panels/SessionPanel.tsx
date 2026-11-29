@@ -152,17 +152,25 @@ export function newSessionOptions(
 
 /**
  * The agent to preselect: the one picked here if still usable, else the
- * Host's default agent, else the first usable supported one, else the first
- * usable one.
+ * Host's default agent, else none while that agent sets up, else the first
+ * usable supported one, else the first usable one.
  */
 export function defaultAgent(agents: AgentSummary[], preferred: string | null): string | null {
   const usable = agents.filter((a) => a.available);
+  const picked = usable.find((a) => a.agent === preferred);
+  if (!picked && agents.some((a) => a.default && a.reason === "installing")) return null;
   return (
-    usable.find((a) => a.agent === preferred) ??
+    picked ??
     usable.find((a) => a.default) ??
     usable.find((a) => a.support === "supported") ??
     usable[0]
   )?.agent ?? null;
+}
+
+/** The offered agent the Host is setting up (its default first), which a new session waits for. */
+export function settingUpAgent(agents: AgentSummary[]): AgentSummary | null {
+  const installing = offeredAgents(agents).filter((a) => a.reason === "installing");
+  return installing.find((a) => a.default) ?? installing[0] ?? null;
 }
 
 /** How often, and how many times, to look for an agent's options being learned. */
@@ -213,6 +221,8 @@ export function useNewSessionAgent() {
   return {
     agents,
     agent,
+    /** While no agent is usable: the one being set up, which a first message waits for. */
+    settingUp: agents && agent === null ? settingUpAgent(agents) : null,
     /** What the agent offers before any pick. */
     advertised,
     /** Its slash commands, from its last session on this host. */
@@ -289,7 +299,9 @@ export function NewSessionControls({
   disabled: boolean;
   handle?: React.Ref<{ toggle(): void }>;
 }) {
-  const { agents, agent, start } = picker;
+  const { agents, start } = picker;
+  // While it sets up, the picker shows that agent, and another can be picked.
+  const agent = picker.agent ?? picker.settingUp?.agent ?? null;
   if (!agents || agent === null) return null;
   return (
     <ModelPicker
@@ -427,7 +439,7 @@ function NewSession({ workspaceId, onStarted }: { workspaceId: string; onStarted
   const online = useOnline();
   const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId) ?? null);
   const picker = useNewSessionAgent();
-  const { agents, agent, start } = picker;
+  const { agents, agent, start, settingUp } = picker;
   const terminal = useAgentTerminal(workspaceId, agent);
   const optionKeys = useOptionKeys(start?.shown ?? null, null, agent, picker.pick, () => {});
   return (
@@ -446,12 +458,16 @@ function NewSession({ workspaceId, onStarted }: { workspaceId: string; onStarted
           </p>
         )}
         {agents === null && <p className="text-muted-foreground text-xs">Checking which agents this host can run…</p>}
-        {agents !== null && agent === null && <NoAgents />}
+        {agents !== null && agent === null && settingUp && (
+          <p className="text-muted-foreground text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
+        )}
+        {agents !== null && agent === null && !settingUp && <NoAgents />}
       </div>
       <Composer
         workspaceId={workspaceId}
         placeholder="Describe the task. Ask for a task list to track progress"
-        disabled={!online || agent === null}
+        disabled={!online || (agent === null && !settingUp)}
+        waitingFor={settingUp?.name ?? null}
         unattended={start?.shown.mode?.current === "unattended"}
         banner={start && <UnattendedBanner options={start.shown} disabled={!online} onChange={picker.pick} />}
         controls={<NewSessionControls picker={picker} disabled={!online} handle={optionKeys.handle} />}
@@ -1388,6 +1404,11 @@ function Composer(props: {
   unattended?: boolean;
   /** Above the composer: confirmations and errors. */
   notice?: React.ReactNode;
+  /**
+   * The agent being set up: a message sent now stays in the box and goes once
+   * this clears, unless the composer is disabled by then.
+   */
+  waitingFor?: string | null;
   /** On the composer's top edge, below the notices: the plan strip. */
   dock?: React.ReactNode;
   /** Inside, above the message: mode warnings. */
@@ -1408,6 +1429,8 @@ function Composer(props: {
   const [text, setText] = useState(props.initialDraft?.text ?? "");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Sent while the agent sets up: waits, still editable, for `waitingFor` to clear.
+  const [held, setHeld] = useState(false);
   const sendMode = usePref(sendKey);
   const steerFirst = usePref(followUpMode) === "steer";
   const area = useRef<HTMLTextAreaElement>(null);
@@ -1453,6 +1476,7 @@ function Composer(props: {
     const attaching = attachments.files.length > 0;
     const picks = handed;
     if ((!trimmed && !attaching && !picks.length && !props.transcript) || sending || props.busy) return;
+    if (props.waitingFor) return setHeld(true);
     setSending(true);
     setError(null);
     try {
@@ -1482,6 +1506,14 @@ function Composer(props: {
     }
   }
 
+  // Once, with what the box holds then; an agent that did not set up leaves it there.
+  useEffect(() => {
+    if (!held || props.waitingFor) return;
+    setHeld(false);
+    if (!props.disabled) void send();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [held, props.waitingFor, props.disabled]);
+
   const steering = !!props.steerable && steerFirst;
   const sendLabel = steering ? "Steer" : props.queueing ? "Queue message" : "Send";
   const sendTitle =
@@ -1508,6 +1540,9 @@ function Composer(props: {
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
         <HostDownloads />
         {props.notice}
+        {held && props.waitingFor && (
+          <p className="text-muted-foreground text-xs" role="status">{`Sends when ${props.waitingFor} is ready`}</p>
+        )}
         {error && (
           <p className="text-destructive text-xs" role="alert">
             {error}
