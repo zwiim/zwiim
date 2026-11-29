@@ -38,6 +38,12 @@ import boot from "../public/theme-boot.js?raw";
 import { FakeTransport, tick } from "./fakes";
 import { openSettings } from "./ui";
 
+// Vitest hands CSS imports back empty, so read the file; the package has no Node types.
+declare const process: { cwd(): string };
+const node = (m: string): Promise<any> => import(/* @vite-ignore */ m);
+const [fs, path] = await Promise.all(["node:fs", "node:path"].map(node));
+const styles: string = fs.readFileSync(path.join(process.cwd(), "src", "styles.css"), "utf8");
+
 afterEach(cleanup);
 beforeEach(() => {
   window.localStorage.clear();
@@ -241,6 +247,11 @@ describe("appearance preferences", () => {
     window.localStorage.setItem("zwiim.desktop.palette", "{not json");
     run();
     expect(root.getAttribute("data-palette")).toBe("warm");
+  });
+
+  it("makes Tailwind's motion-reduce and motion-safe variants follow the Reduce motion class", () => {
+    expect(styles).toMatch(/@custom-variant motion-reduce \{[^]*?:root\.reduce-motion/);
+    expect(styles).toMatch(/@custom-variant motion-safe \{[^]*?:root:not\(\.reduce-motion\)/);
   });
 
   it("counts the Reduce motion setting as reduced motion", () => {

@@ -4,6 +4,23 @@
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
 @custom-variant dark (&:is(.dark *));
+/* Tailwind's motion variants also follow Zwiim's own Reduce motion setting (the `reduce-motion`
+   class on <html>), not only the system's. */
+@custom-variant motion-reduce {
+  @media (prefers-reduced-motion: reduce) {
+    @slot;
+  }
+  &:where(:root.reduce-motion *) {
+    @slot;
+  }
+}
+@custom-variant motion-safe {
+  @media (prefers-reduced-motion: no-preference) {
+    &:where(:root:not(.reduce-motion) *) {
+      @slot;
+    }
+  }
+}
 
 /* Theme tokens: variable names adapted from the upstream web UI's `src/app/globals.css`
    (Apache-2.0; see NOTICE); values are Zwiim's Tide palette
