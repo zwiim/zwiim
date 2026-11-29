@@ -242,7 +242,7 @@ pub enum Setup {
     },
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Record {
     setup: Setup,
     /// The active version's probe result this run, by version.
@@ -268,7 +268,7 @@ fn record(adapter: ManagedAdapter) -> Record {
         .unwrap_or_default()
 }
 
-/// Counts changes to any adapter's setup state, for the Host feed.
+/// Counts changes to any adapter's setup or health, for the Host feed.
 static CHANGES: LazyLock<tokio::sync::watch::Sender<u64>> =
     LazyLock::new(|| tokio::sync::watch::channel(0).0);
 
@@ -277,6 +277,7 @@ pub fn changes() -> tokio::sync::watch::Receiver<u64> {
     CHANGES.subscribe()
 }
 
+/// Tells the Host feed an adapter's setup or health moved.
 pub(crate) fn announce_change() {
     CHANGES.send_modify(|n| *n += 1);
 }
@@ -285,9 +286,9 @@ fn update(adapter: ManagedAdapter, f: impl FnOnce(&mut Record)) {
     let changed = {
         let mut records = RECORDS.lock().unwrap();
         let record = records.entry(adapter).or_default();
-        let before = record.setup.clone();
+        let before = record.clone();
         f(record);
-        record.setup != before
+        *record != before
     };
     if changed {
         announce_change();

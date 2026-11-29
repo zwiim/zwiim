@@ -1091,3 +1091,16 @@ async fn start_up_still_updates_an_installed_codex() {
         vec![ManagedAdapter::Claude, ManagedAdapter::Codex]
     );
 }
+
+#[test]
+fn a_health_only_change_is_announced() {
+    let changes = changes();
+    let seen = *changes.borrow();
+    // A version no other test uses, so the write is a change however the
+    // parallel tests left the record.
+    update(ManagedAdapter::OpenCode, |r| {
+        r.health = Some(("health-only-announce".to_string(), true));
+    });
+    assert!(changes.has_changed().unwrap());
+    assert!(*changes.borrow() > seen);
+}

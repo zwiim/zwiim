@@ -691,7 +691,7 @@ use serde::{Deserialize, Serialize};
 /// as unknown and can't turn a connector off.
 ///
 /// 52 (agent list feed): the Host feed publishes `agent.list_changed`
-/// (payload `{}`) whenever a host-managed adapter starts or ends setting up;
+/// (payload `{}`) whenever a host-managed adapter's setup or health changes;
 /// clients re-read `agent.list`. Older clients ignore it.
 pub const PROTOCOL_REVISION: u32 = 52;
 
