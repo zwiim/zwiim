@@ -945,8 +945,7 @@ from `--origin`, which a popover sets from its trigger side.
    animations in Zwiim even when the system allows them.") turns it on
    regardless.
 5. A docked panel's width snaps while its contents cross-fade over 150ms.
-   Drawers slide. (planned; until then both side panels slide to their rail and
-   back in 200ms, and the terminal folds to its tab strip the same way.)
+   Drawers slide. The terminal folds to its tab strip over 200ms.
 6. A drag-resize follows the pointer with no animation.
 7. Transcript arrivals (messages, tool rows, thinking) rise 12px and fade in
    over 320ms. Streaming text has no caret; under it, the working mark with

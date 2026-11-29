@@ -600,7 +600,7 @@ export function TerminalView({
           .catch((e) => onError(errorMessage(e)));
       }, 100);
     });
-    // While a container slides open or shut, fit once at the end, not every frame.
+    // While the dock folds open or shut, fit once at the end, not every frame.
     let sliding = 0;
     const refit = () => {
       // A collapsed panel has no size; fitting to it would shrink the PTY.
@@ -612,7 +612,7 @@ export function TerminalView({
       }
     };
     const slides = (e: TransitionEvent) =>
-      (e.propertyName === "height" || e.propertyName === "width") && e.target instanceof Node && e.target.contains(el);
+      e.propertyName === "height" && e.target instanceof Node && e.target.contains(el);
     const onSlide = (e: TransitionEvent) => {
       if (slides(e)) sliding++;
     };

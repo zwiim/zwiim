@@ -1164,7 +1164,6 @@ function WorkspacePanel({
   const [changes, setChanges] = useState<DiffCount | null>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
   // Width follows the pointer directly while dragging; it animates only on collapse.
-  const [resizing, setResizing] = useState(false);
   const split = useRef<HTMLDivElement>(null);
   const splitting = useRef(false);
   // Height follows the pointer directly while dragging; it animates only on collapse.
@@ -1237,7 +1236,7 @@ function WorkspacePanel({
   // One tree, docked in the column or inside the drawer; moving between them remounts it.
   const contents = (
     <div
-      className={cn("flex h-full flex-col transition-opacity duration-200", tucked && "opacity-0")}
+      className={cn("flex h-full flex-col transition-opacity duration-150 ease-out", tucked && "opacity-0")}
       style={docked ? { width: expanded ? "100%" : layout.width - 1 } : undefined}
       aria-hidden={tucked}
       inert={tucked}
@@ -1414,10 +1413,7 @@ function WorkspacePanel({
     );
   return (
     <aside
-      className={cn(
-        "bg-sidebar border-sidebar-border relative shrink-0 border-l",
-        !resizing && "ease-std transition-[width] duration-200",
-      )}
+      className="bg-sidebar border-sidebar-border relative shrink-0 border-l"
       style={{ width }}
     >
       <div className="absolute inset-0 overflow-hidden">{contents}</div>
@@ -1446,7 +1442,6 @@ function WorkspacePanel({
           }}
           onPointerDown={(e) => {
             drag.current = { x: e.clientX, width: layout.width };
-            setResizing(true);
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
@@ -1457,7 +1452,6 @@ function WorkspacePanel({
           }}
           onPointerUp={() => {
             drag.current = null;
-            setResizing(false);
           }}
         />
       )}
@@ -1550,7 +1544,6 @@ function SidebarFrame({
 }) {
   const drag = useRef<{ x: number; width: number } | null>(null);
   // Width follows the pointer directly while dragging; it animates only on collapse.
-  const [resizing, setResizing] = useState(false);
 
   const docked = mode === "docked";
   const collapsed = layout.collapsed || folded;
@@ -1579,7 +1572,7 @@ function SidebarFrame({
   const contents = (
     <div
       className={cn(
-        "relative flex h-full flex-col gap-5 px-2.5 py-3 transition-opacity duration-200",
+        "relative flex h-full flex-col gap-5 px-2.5 py-3 transition-opacity duration-150 ease-out",
         tucked && "opacity-0",
       )}
       style={docked ? { width: layout.width - 1 } : undefined}
@@ -1636,10 +1629,7 @@ function SidebarFrame({
   // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives.
   return (
     <aside
-      className={cn(
-        "bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r",
-        !resizing && "ease-std transition-[width] duration-200",
-      )}
+      className="bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r"
       style={{ width: collapsed ? RAIL : layout.width }}
     >
       <div className="absolute inset-0 overflow-hidden">{contents}</div>
@@ -1667,7 +1657,6 @@ function SidebarFrame({
           }}
           onPointerDown={(e) => {
             drag.current = { x: e.clientX, width: layout.width };
-            setResizing(true);
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
@@ -1678,7 +1667,6 @@ function SidebarFrame({
           }}
           onPointerUp={() => {
             drag.current = null;
-            setResizing(false);
           }}
         />
       )}

@@ -706,6 +706,37 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("snaps the panel width with no width transition, and cross-fades its contents", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    const contents = screen.getByTestId("workspace-panel");
+    const column = contents.closest("aside")!;
+    expect(column.className).not.toContain("transition-[width]");
+    expect(column.className).not.toContain("duration-200");
+    for (const cls of ["transition-opacity", "duration-150", "ease-out"]) expect(contents.className).toContain(cls);
+    expect(contents.className).not.toContain("opacity-0");
+    fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+    // Collapsed, the contents fade out under the rail and cannot be reached; the column still has no width transition.
+    expect(contents.className).toContain("opacity-0");
+    expect(contents.hasAttribute("inert")).toBe(true);
+    expect(column.className).not.toContain("transition-[width]");
+    c.dispose();
+  });
+
+  it("snaps the sidebar width the same way", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    const contents = screen.getByTestId("sidebar");
+    const column = contents.closest("aside")!;
+    expect(column.className).not.toContain("transition-[width]");
+    expect(column.className).not.toContain("duration-200");
+    for (const cls of ["transition-opacity", "duration-150", "ease-out"]) expect(contents.className).toContain(cls);
+    expect(contents.className).not.toContain("opacity-0");
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    expect(contents.className).toContain("opacity-0");
+    expect(contents.hasAttribute("inert")).toBe(true);
+    expect(column.className).not.toContain("transition-[width]");
+    c.dispose();
+  });
+
   it("disables changes while the host is unreachable", async () => {
     vi.useFakeTimers();
     try {
