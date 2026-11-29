@@ -36,7 +36,6 @@ import { bootHost, type BootOptions, type BootPhase } from "@/lib/boot";
 import { VoiceContext, type NativeBridge } from "@/lib/bridge";
 import { draggedFile } from "@/lib/file-drag";
 import { errorMessage, HostProvider, useController, useHost, useOnline } from "@/lib/host-context";
-import { isModKey } from "@/lib/platform";
 import {
   connectionMode,
   hostChoice,
@@ -62,6 +61,7 @@ import {
 } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
+import { useShortcut } from "@/lib/shortcuts";
 import { Welcome } from "@/panels/Account";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
@@ -325,29 +325,10 @@ export function Workbench({
 
   // ⌘, opens settings, as in any Mac app; Mod with = - 0 zooms the window where it can.
   const zoomable = !!bridge.zoom;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        setSettings((t) => t ?? { tab: "general" });
-        return;
-      }
-      if (!zoomable || !isModKey(e) || e.altKey) return;
-      const next =
-        e.key === "=" || e.key === "+"
-          ? stepZoom(zoom(), 1)
-          : e.key === "-" || e.key === "_"
-            ? stepZoom(zoom(), -1)
-            : e.key === "0"
-              ? 1
-              : null;
-      if (next === null) return;
-      e.preventDefault();
-      rememberZoom(next);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoomable]);
+  useShortcut("settings", () => setSettings((t) => t ?? { tab: "general" }));
+  useShortcut("zoom-in", () => rememberZoom(stepZoom(zoom(), 1)), zoomable);
+  useShortcut("zoom-out", () => rememberZoom(stepZoom(zoom(), -1)), zoomable);
+  useShortcut("zoom-reset", () => rememberZoom(1), zoomable);
 
   // The host no longer trusts this device (revoked): its pairing is void.
   useEffect(() => {
