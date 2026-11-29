@@ -3,7 +3,7 @@
 // shows and changes the same one; it sends them in order as turns end, and
 // holds them after a stopped or failed turn until the user sends one.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock, Paperclip, X } from "lucide-react";
 import type { QueuedFollowUp } from "@zwiim/sdk";
 
@@ -41,13 +41,16 @@ export function QueueChips({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function act(run: () => Promise<unknown>) {
+  /** Whether it went through; what went wrong shows under the chips. */
+  async function act(run: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
       await run();
+      return true;
     } catch (e) {
       setError(errorMessage(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -106,14 +109,43 @@ function QueueChip({
   running: boolean;
   disabled: boolean;
   onPull(): void;
-  onEdit(text: string): Promise<void>;
+  /** Whether the Host took the new text. */
+  onEdit(text: string): Promise<boolean>;
   onRemove(): void;
   onSend(): void;
 }) {
   const text = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // The edit is being saved or dropped: the blur that follows is not another save.
+  const settling = useRef(false);
+  // Focus goes back to the text once the editor is gone and the chip takes it again.
+  const refocus = useRef(false);
   const name = start(item);
+  useEffect(() => {
+    if (editing !== null || disabled || !refocus.current) return;
+    refocus.current = false;
+    text.current?.focus();
+  }, [editing, disabled]);
+
+  function edit() {
+    settling.current = false;
+    setEditing(item.text);
+  }
+
+  /** Saves the edit (blur saves too); a failed save keeps the editor open with its error. */
+  async function save(back: boolean) {
+    if (editing === null || settling.current) return;
+    settling.current = true;
+    const next = editing.trim();
+    const ok = next === item.text.trim() || (await onEdit(next));
+    if (!ok) {
+      settling.current = false;
+      return;
+    }
+    refocus.current = back;
+    setEditing(null);
+  }
 
   return (
     <span
@@ -128,19 +160,22 @@ function QueueChip({
           aria-label="Queued message text"
           className="min-w-0 flex-1 bg-transparent outline-none"
           value={editing}
-          disabled={disabled}
+          // Read-only while it saves, not disabled: a disabled field loses focus, which would save again.
+          readOnly={disabled}
           onChange={(e) => setEditing(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              void onEdit(editing.trim()).then(() => setEditing(null));
+              void save(true);
             } else if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
+              settling.current = true;
+              refocus.current = true;
               setEditing(null);
             }
           }}
-          onBlur={() => setEditing(null)}
+          onBlur={() => void save(false)}
         />
       ) : (
         <Tooltip
@@ -153,7 +188,7 @@ function QueueChip({
             className="hover:decoration-faint min-w-0 max-w-75 truncate text-left underline-offset-2 outline-none hover:underline focus-visible:underline disabled:opacity-50"
             aria-label={`Edit queued message: ${name}`}
             disabled={disabled}
-            onClick={() => (item.attachments > 0 ? setEditing(item.text) : onPull())}
+            onClick={() => (item.attachments > 0 ? edit() : onPull())}
             onContextMenu={(e) => {
               e.preventDefault();
               if (!disabled) setMenu(true);

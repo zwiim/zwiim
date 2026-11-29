@@ -186,6 +186,58 @@ describe("follow-ups", () => {
     controller.dispose();
   });
 
+  it("hands focus back to the chip after an edit in place, saved or dropped", async () => {
+    const t = host([queued("f1", "see these", 2)]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    const text = () => screen.getByRole("button", { name: "Edit queued message: see these" });
+    fireEvent.click(text());
+    fireEvent.keyDown(screen.getByLabelText("Queued message text"), { key: "Escape" });
+    expect(screen.queryByLabelText("Queued message text")).toBeNull();
+    expect(document.activeElement).toBe(text());
+    fireEvent.click(text());
+    fireEvent.change(screen.getByLabelText("Queued message text"), { target: { value: "see these now" } });
+    fireEvent.keyDown(screen.getByLabelText("Queued message text"), { key: "Enter" });
+    await tick();
+    expect(calls(t, "session.follow_up_edit")).toHaveLength(1);
+    expect(document.activeElement).toBe(text());
+    controller.dispose();
+  });
+
+  it("keeps the editor open with its error when a save fails", async () => {
+    const t = host([queued("f1", "see these", 2)]);
+    t.handlers["session.follow_up_edit"] = () => {
+      throw new Error("the Host is busy");
+    };
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: see these" }));
+    const input = screen.getByLabelText("Queued message text") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "see these too" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await tick();
+    expect(screen.getByRole("alert").textContent).toContain("the Host is busy");
+    expect((screen.getByLabelText("Queued message text") as HTMLInputElement).value).toBe("see these too");
+    controller.dispose();
+  });
+
+  it("saves an edit in place when focus leaves it", async () => {
+    const t = host([queued("f1", "see these", 2)]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: see these" }));
+    const input = screen.getByLabelText("Queued message text");
+    fireEvent.blur(input);
+    // Nothing changed: nothing to save.
+    expect(calls(t, "session.follow_up_edit")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: see these" }));
+    fireEvent.change(screen.getByLabelText("Queued message text"), { target: { value: "see these, all" } });
+    fireEvent.blur(screen.getByLabelText("Queued message text"));
+    await tick();
+    expect(calls(t, "session.follow_up_edit")).toEqual([{ session_id: "s1", follow_up_id: "f1", text: "see these, all" }]);
+    controller.dispose();
+  });
+
   it("sends one next from the chip's context menu", async () => {
     const t = host([queued("f1", "first"), queued("f2", "second")]);
     const { controller, status } = await open(t);
