@@ -158,6 +158,12 @@ function QueueChip({
               e.preventDefault();
               if (!disabled) setMenu(true);
             }}
+            onKeyDown={(e) => {
+              // The keyboard's way to the context menu.
+              if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+              e.preventDefault();
+              if (!disabled) setMenu(true);
+            }}
           >
             {item.text || <span className="text-muted-foreground">Attachments only</span>}
           </button>

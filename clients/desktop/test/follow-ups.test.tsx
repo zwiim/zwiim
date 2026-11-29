@@ -201,6 +201,24 @@ describe("follow-ups", () => {
     controller.dispose();
   });
 
+  it("opens a chip's menu from the keyboard, with focus in it", async () => {
+    const t = host([queued("f1", "first"), queued("f2", "second")]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    const text = screen.getByRole("button", { name: "Edit queued message: second" });
+    fireEvent.keyDown(text, { key: "F10", shiftKey: true });
+    const menu = screen.getByRole("menu", { name: "Queued message" });
+    expect(menu.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(text);
+    fireEvent.keyDown(text, { key: "ContextMenu" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Send this one next" }));
+    await tick();
+    expect(calls(t, "session.follow_up_send")).toEqual([{ session_id: "s1", follow_up_id: "f2" }]);
+    controller.dispose();
+  });
+
   it("shows a held queue as paused, each one sendable now", async () => {
     const t = host([queued("f1", "first"), queued("f2", "second")]);
     const { controller, status } = await open(t);
