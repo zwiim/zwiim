@@ -18,6 +18,15 @@ describe("platform", () => {
     expect(formatShortcut("Mod+Shift+f", "unknown")).toBe("Ctrl+Shift+F");
   });
 
+  it("shows arrow keys and Escape as their glyphs", () => {
+    expect(formatShortcut("Mod+Alt+ArrowDown", "macos")).toBe("⌘⌥↓");
+    expect(formatShortcut("Mod+Alt+ArrowUp", "macos")).toBe("⌘⌥↑");
+    expect(formatShortcut("ArrowLeft", "macos")).toBe("←");
+    expect(formatShortcut("ArrowRight", "macos")).toBe("→");
+    expect(formatShortcut("Escape", "macos")).toBe("Esc");
+    expect(formatShortcut("Escape", "windows")).toBe("Esc");
+  });
+
   it("takes ⌘ as the main modifier on a Mac and Ctrl elsewhere", () => {
     const meta = { metaKey: true, ctrlKey: false };
     const ctrl = { metaKey: false, ctrlKey: true };
