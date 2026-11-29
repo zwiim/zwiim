@@ -62,7 +62,7 @@ import { WorkingMark } from "@/components/WorkingMark";
 import { SentAttachments } from "@/attachments/AttachmentChip";
 import { FileLinksContext, Markdown } from "@/components/Markdown";
 import { basename, parseUnifiedDiff, type FileDiff } from "@/lib/diff";
-import { clipToolText, historyTool, liveTool, type ToolSummary } from "@/lib/tools";
+import { clipToolText, historyTool, liveTool, wordsFor, type ToolSummary } from "@/lib/tools";
 import { usePresence } from "@/lib/presence";
 import { expandToolCalls } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
@@ -512,7 +512,9 @@ function sameToolCall(a: ToolCallProps, b: ToolCallProps): boolean {
 export const ToolCallView = memo(function ToolCallView(props: ToolCallProps) {
   const { verb, target } = props.tool;
   const images = props.images ?? [];
-  const verbLabel = verb === "Read" && images.length > 0 ? "Read image" : verb;
+  // The same words live and from the transcript.
+  const words = wordsFor(props.tool, images.length);
+  const verbLabel = words.target ? `${words.verb} ${words.target}` : words.verb;
   const failed = props.status === "failed" || props.isError;
   const running = props.status === "in_progress" || props.status === "pending";
   // A live command's output lives in a terminal the agent does not share.
@@ -523,7 +525,7 @@ export const ToolCallView = memo(function ToolCallView(props: ToolCallProps) {
   // A one-line input already reads in full on the row.
   const input = props.tool.input?.trim() === target ? null : props.tool.input;
   const Icon = (props.tool.group && GROUP_ICONS[props.tool.group]) ?? VERB_ICONS[verb] ?? Wrench;
-  const label = diffs && diffs.length > 1 ? `${diffs.length} files` : path ? basename(path) : target;
+  const label = diffs && diffs.length > 1 ? `${diffs.length} files` : (words.chip ?? (diffs ? path : null));
   // A file inside the workspace opens whole; several open from the card.
   const links = useContext(FileLinksContext);
   const opener = (p: string | null) => {

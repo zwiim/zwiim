@@ -236,7 +236,7 @@ describe("transcript", () => {
     });
     expect(screen.getByTestId("tool-call").textContent).toContain("running");
     // The verb in the title reads once, the file as what it works on.
-    expect(screen.getByTestId("tool-call").textContent).toBe("Edita.txtrunning");
+    expect(screen.getByTestId("tool-call").textContent).toBe("Edit a.txtrunning");
     await frame({
       type: "event",
       event: { session_id: "s1", seq: 3, type: "agent.tool_call_update", payload: { tool_call_id: "k", title: null, status: "completed", content: "--- a.txt\n+++ a.txt\n-old\n+new\n" } },
@@ -394,7 +394,7 @@ describe("transcript", () => {
     const [edit, write] = screen.getAllByTestId("tool-call");
     // Only the file opens the change; the row itself opens nothing.
     const file = within(edit!).getByRole("button");
-    expect(file.textContent).toBe("app.ts");
+    expect(file.textContent).toBe("/w/src/app.ts");
     expect(file.getAttribute("title")).toBe("/w/src/app.ts");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+1−1");
     expect(file.getAttribute("aria-expanded")).toBe("false");
@@ -426,11 +426,11 @@ describe("transcript", () => {
     });
     const { controller } = await openSession(t);
     const call = screen.getByTestId("tool-call");
-    const file = within(call).getByRole("button", { name: "a.ts" });
+    const file = within(call).getByRole("button", { name: "/w/a.ts" });
     vi.useFakeTimers();
     try {
       // The rest of the row does nothing.
-      fireEvent.mouseEnter(within(call).getByText("Edit"));
+      fireEvent.mouseEnter(within(call).getByText("Edit a.ts"));
       act(() => void vi.advanceTimersByTime(200));
       expect(screen.queryByTestId("hover-card")).toBeNull();
       fireEvent.mouseEnter(file);
@@ -553,7 +553,7 @@ describe("transcript", () => {
     fireEvent.click(files);
 
     expect(write!.textContent).toContain("Write");
-    expect(within(write!).getByRole("button").textContent).toBe("b.md");
+    expect(within(write!).getByRole("button").textContent).toBe("/w/b.md");
     expect(row(input!)).toContain("Input|npm run dev");
     expect(row(ask!)).toContain("Ask|Which mode?");
     expect(row(script!)).toContain("Script|const a = 1;");
@@ -592,11 +592,11 @@ describe("transcript", () => {
     expect(edit!.textContent).not.toContain("Editing files");
     expect(within(edit!).getByRole("button").textContent).toBe("2 files");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+2−1");
-    expect(read!.textContent).toBe("Reada.tsrunning");
+    expect(read!.textContent).toBe("Read a.tssrc/a.tsrunning");
     expect(read!.querySelector("code")?.getAttribute("title")).toBe("src/a.ts");
     expect(search!.textContent).toBe("Search'todo' in srcrunning");
-    expect(list!.textContent).toBe("Listsrcrunning");
-    expect(mcp!.textContent).toBe("session_infozwiimrunning");
+    expect(list!.textContent).toBe("List filessrcrunning");
+    expect(mcp!.textContent).toBe("Ask zwiimsession_inforunning");
     // `zsh -lc "…"`: the script, not the shell word.
     expect(quoted!.querySelector("code")?.textContent).toBe(`sed -n '1,9p' a.jsx && echo "hi"`);
     controller.dispose();
@@ -1274,15 +1274,15 @@ describe("changed files", () => {
     const l = links();
     const { controller } = await openSession(t, l);
     const [inside, outside, several] = screen.getAllByTestId("tool-call");
-    fireEvent.click(within(inside!).getByRole("button", { name: "a.ts" }));
+    fireEvent.click(within(inside!).getByRole("button", { name: /src\/a\.ts$/ }));
     expect(l.openDiff).toHaveBeenCalledWith("src/a.ts");
     expect(screen.queryByTestId("hover-card")).toBeNull();
 
     // Outside the workspace the chip only shows the change.
-    fireEvent.click(within(outside!).getByRole("button", { name: "hosts" }));
+    fireEvent.click(within(outside!).getByRole("button", { name: "/etc/hosts" }));
     expect(l.openDiff).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("hover-card")).toBeTruthy();
-    fireEvent.click(within(outside!).getByRole("button", { name: "hosts" }));
+    fireEvent.click(within(outside!).getByRole("button", { name: "/etc/hosts" }));
 
     // Several files: the chip shows them all, and each one opens.
     fireEvent.click(within(several!).getByRole("button", { name: /2 files/ }));
@@ -1632,7 +1632,7 @@ describe("changed files", () => {
     const l = links();
     const { controller } = await openSession(t, l);
     const card = screen.getByTestId("tool-call");
-    expect(card.textContent).toContain("Read image");
+    expect(card.textContent).toContain("View shot.png");
     // One chip in the row, named for the file the agent read; nothing under it.
     expect(within(card).getAllByTestId("agent-image")).toHaveLength(1);
     expect(card.querySelector("button button")).toBeNull();
@@ -1642,7 +1642,7 @@ describe("changed files", () => {
     // The message's image is a chip too.
     expect(screen.getAllByTestId("agent-image")).toHaveLength(2);
     expect(screen.getAllByTestId("agent-image")[1]!.textContent).toContain("cd.png");
-    fireEvent.click(within(card).getByRole("button", { name: "Open shot.png" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Open /tmp/shot.png" }));
     expect(l.open).toHaveBeenCalledWith(".zwiim/images/ab.png");
     controller.dispose();
   });
@@ -1675,9 +1675,9 @@ describe("changed files", () => {
     const l = links();
     const { controller } = await openSession(t, l);
     const [pdf, html, ts] = screen.getAllByTestId("tool-call");
-    fireEvent.click(within(pdf!).getByRole("button", { name: "report.pdf" }));
-    fireEvent.click(within(html!).getByRole("button", { name: "page.html" }));
-    fireEvent.click(within(ts!).getByRole("button", { name: "a.ts" }));
+    fireEvent.click(within(pdf!).getByRole("button", { name: "out/report.pdf" }));
+    fireEvent.click(within(html!).getByRole("button", { name: "out/page.html" }));
+    fireEvent.click(within(ts!).getByRole("button", { name: "src/a.ts" }));
     expect(l.open.mock.calls).toEqual([["out/report.pdf"], ["out/page.html"]]);
     expect(l.openDiff.mock.calls).toEqual([["src/a.ts"]]);
     // The turn footer chips split the same way.
@@ -1761,7 +1761,7 @@ describe("sub-agent cards", () => {
     // Drawn as the transcript draws a reply.
     expect(within(body).getByTestId("thought").textContent).toContain("child plans");
     expect(within(body).getAllByTestId("markdown").map((m) => m.textContent)).toContain("child found it");
-    expect(within(body).getByTestId("tool-call").textContent).toBe("Reada.tsdone");
+    expect(within(body).getByTestId("tool-call").textContent).toBe("Read a.tssrc/a.tsdone");
     // Shutting it unmounts what it did again.
     fireEvent.click(row(first!));
     expect(within(first!).queryByTestId("subagent-body")).toBeNull();
@@ -1894,7 +1894,7 @@ describe("sub-agent cards", () => {
     expect(screen.queryByText("child found it")).toBeNull();
     fireEvent.click(row(card!));
     expect(within(card!).getByTestId("markdown").textContent).toBe("child found it");
-    expect(within(card!).getByTestId("tool-call").textContent).toBe("Reada.tsdone");
+    expect(within(card!).getByTestId("tool-call").textContent).toBe("Read a.tssrc/a.tsdone");
     controller.dispose();
   });
 
