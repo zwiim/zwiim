@@ -6,6 +6,22 @@ import { trapTab } from "./dialog";
 /** The drawer's exit (DESIGN.md "Motion": drawers leave in 200ms). */
 const EXIT_MS = 200;
 
+/**
+ * Escape belongs to something inside the drawer, not to the drawer: a field (a
+ * rename cancels), an open menu, list, inline confirm or popup, or a terminal
+ * (vim, less). Many of them close on a window listener, which runs after this
+ * one, so they cannot claim the key first. A popup that portals out still has
+ * its trigger inside, marked expanded; a disclosure (a folded row) is expanded
+ * too but has no popup, and does not count. The scrim and the shortcut still
+ * close the drawer.
+ */
+function keepsEscape(target: Element, drawer: Element): boolean {
+  if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm')) return true;
+  return !!drawer.querySelector(
+    '[role="menu"], [role="listbox"], [role="alertdialog"], [aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]',
+  );
+}
+
 /** What a column spreads on itself while it is a drawer. */
 export type DrawerProps = Pick<
   React.ComponentProps<"aside">,
@@ -115,9 +131,8 @@ export function useDrawer({
       onKeyDown: (e) => {
         // A dialog opened from inside portals elsewhere; its keys are its own.
         if (!e.currentTarget.contains(e.target as Node)) return;
-        // A terminal keeps Escape (vim, less); the scrim and the shortcut still close.
-        if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element).closest(".xterm")) {
-          onClose();
+        if (e.key === "Escape") {
+          if (!e.defaultPrevented && !keepsEscape(e.target as Element, e.currentTarget)) onClose();
           return;
         }
         trapTab(e, ref.current);

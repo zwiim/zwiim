@@ -1254,6 +1254,33 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("leaves Esc in a field inside a drawer to the field; the next Esc closes the drawer", async () => {
+      await resize(1000);
+      const t = workbenchHost();
+      t.layout = {
+        entries: [
+          { kind: "group", group_id: "g1", name: "backend", workspaces: [{ workspace_id: "w1", worktrees: [] }] },
+          { kind: "workspace", workspace_id: "w2", worktrees: [] },
+        ],
+      };
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
+      const open = drawer("Sidebar")!;
+      fireEvent.click(within(open).getByTitle("Group actions", { exact: true }));
+      await tick();
+      fireEvent.click(within(screen.getByRole("menu", { name: "backend actions" })).getByRole("menuitem", { name: "Rename" }));
+      await tick();
+      const input = within(open).getByRole("textbox", { name: "Rename backend" });
+      fireEvent.keyDown(input, { key: "Escape" });
+      await tick();
+      expect(within(open).queryByRole("textbox", { name: "Rename backend" })).toBeNull();
+      expect(drawer("Sidebar")).toBeTruthy();
+      expect(open.contains(document.activeElement)).toBe(true);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(drawer("Sidebar")).toBeNull();
+      c.dispose();
+    });
+
     it("keeps the conversation at most 720 wide", async () => {
       const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
       // A new session's composer, then a session's transcript and its composer.
