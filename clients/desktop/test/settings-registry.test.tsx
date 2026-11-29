@@ -186,6 +186,8 @@ describe("settings registry", () => {
     ]);
     expect(ids(visibleSettings("appearance", ctx()))).toEqual([
       "theme",
+      "palette",
+      "reduce-motion",
       "soft-dark",
       "color-vision",
       "code-font",
@@ -198,6 +200,8 @@ describe("settings registry", () => {
     const zoom = { set: vi.fn() };
     expect(ids(visibleSettings("appearance", ctx({ bridge: bridge({ zoom }) })))).toEqual([
       "theme",
+      "palette",
+      "reduce-motion",
       "soft-dark",
       "color-vision",
       "zoom",
@@ -233,6 +237,11 @@ describe("searching settings", () => {
     const [hit] = searchSettings("light", ctx());
     expect(hit?.target).toEqual({ tab: "appearance", settingId: "theme" });
     expect(hit?.tabLabel).toBe("Appearance");
+  });
+
+  it("finds Palette and Reduce motion by their keywords", () => {
+    expect(targets("warm")).toContainEqual({ tab: "appearance", settingId: "palette" });
+    expect(targets("animation")).toContainEqual({ tab: "appearance", settingId: "reduce-motion" });
   });
 
   it("finds a tab by its label or keywords", () => {

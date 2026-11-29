@@ -2,7 +2,7 @@
 // colors, how big it draws, the fonts code and terminals use, and how a
 // markdown file reads. Local to this computer.
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, FileText, Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
 import { Markdown } from "@/components/Markdown";
 import {
@@ -22,11 +22,15 @@ import {
   colorVision,
   fonts,
   markdownStyle,
+  palette,
+  reduceMotion,
   rememberCodeLigatures,
   rememberCodeTheme,
   rememberColorVision,
   rememberFonts,
   rememberMarkdownStyle,
+  rememberPalette,
+  rememberReduceMotion,
   rememberSoftDark,
   rememberTheme,
   rememberZoom,
@@ -41,6 +45,7 @@ import {
   type ColorVision,
   type Fonts,
   type MarkdownStyle,
+  type Palette,
   type Theme,
 } from "@/lib/prefs";
 import { applyTheme } from "@/lib/theme";
@@ -84,6 +89,120 @@ export function ThemeSetting({ setting }: { setting: SettingMeta }) {
       </div>
     </SettingRow>
   );
+}
+
+/** A palette's swatch colors, as the app draws them: light and dark. These match the tokens in styles.css. */
+const PALETTES: {
+  value: Palette;
+  label: string;
+  light: PaletteSwatch;
+  dark: PaletteSwatch;
+}[] = [
+  {
+    value: "warm",
+    label: "Warm",
+    light: { background: "#FAF9F6", sidebar: "#F2F1EC", foreground: "#1F1E1C", muted: "#6E6C66", brand: "#2B6CB0" },
+    dark: { background: "#1C1B19", sidebar: "#171614", foreground: "#E6E3DD", muted: "#A8A49C", brand: "#7DB3E8" },
+  },
+  {
+    value: "cool",
+    label: "Cool",
+    light: { background: "#FFFFFF", sidebar: "#F6F8F9", foreground: "#101214", muted: "#5F6368", brand: "#1A68B3" },
+    dark: { background: "#121416", sidebar: "#17191B", foreground: "#DFE1E3", muted: "#A3A6A9", brand: "#6CB4F0" },
+  },
+];
+
+interface PaletteSwatch {
+  background: string;
+  sidebar: string;
+  foreground: string;
+  muted: string;
+  brand: string;
+}
+
+/** Whether the window is drawn dark now, whichever way the theme got it there. */
+function useWindowDark(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      const watch = new MutationObserver(notify);
+      watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+      return () => watch.disconnect();
+    },
+    () => document.documentElement.classList.contains("dark"),
+  );
+}
+
+/** A small window drawn in one palette's colors: sidebar, a line of text, a dimmer line, the accent. */
+function PalettePreview({ colors }: { colors: PaletteSwatch }) {
+  return (
+    <div
+      className="flex h-16 overflow-hidden rounded-md border"
+      style={{ backgroundColor: colors.background }}
+      data-swatch
+      aria-hidden
+    >
+      <div className="w-1/4" style={{ backgroundColor: colors.sidebar }} />
+      <div className="flex flex-1 flex-col justify-center gap-1.5 px-3">
+        <div className="h-1.5 w-3/4 rounded-full" style={{ backgroundColor: colors.foreground }} />
+        <div className="h-1.5 w-1/2 rounded-full" style={{ backgroundColor: colors.muted }} />
+        <div className="size-2.5 rounded-full" style={{ backgroundColor: colors.brand }} />
+      </div>
+    </div>
+  );
+}
+
+export function PaletteSetting({ setting }: { setting: SettingMeta }) {
+  const current = usePref(palette);
+  const dark = useWindowDark();
+  const cards = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function move(e: KeyboardEvent, from: number) {
+    const step = ["ArrowRight", "ArrowDown"].includes(e.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(e.key) ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const to = (from + step + PALETTES.length) % PALETTES.length;
+    rememberPalette(PALETTES[to]!.value);
+    cards.current[to]?.focus();
+  }
+
+  return (
+    <SettingRow
+      setting={setting}
+      below={
+        <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label={setting.title}>
+          {PALETTES.map((p, i) => (
+            <button
+              key={p.value}
+              ref={(el) => {
+                cards.current[i] = el;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={current === p.value}
+              aria-label={p.label}
+              tabIndex={current === p.value ? 0 : -1}
+              className={cn(
+                "hover:bg-muted flex flex-col gap-2 rounded-[10px] border p-2 text-left transition-[box-shadow,background-color]",
+                current === p.value && "ring-ring ring-2",
+              )}
+              onClick={() => rememberPalette(p.value)}
+              onKeyDown={(e) => move(e, i)}
+            >
+              <PalettePreview colors={dark ? p.dark : p.light} />
+              <span className="text-ui px-0.5">{p.label}</span>
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {null}
+    </SettingRow>
+  );
+}
+
+export function ReduceMotionToggle({ setting }: { setting: SettingMeta }) {
+  const on = usePref(reduceMotion);
+  return <ToggleRow setting={setting} testId="reduce-motion" checked={on} onChange={rememberReduceMotion} />;
 }
 
 /** A value stepped down and up, shown between its two buttons; the value itself resets it. */

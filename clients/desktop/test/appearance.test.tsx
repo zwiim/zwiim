@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
 import { Workbench } from "@/App";
@@ -379,5 +379,48 @@ describe("Appearance settings", () => {
     await tick();
     expect(preview().className).toContain("markdown-book");
     c.dispose();
+  });
+  it("picks the palette from preview cards, with arrows, and applies it", async () => {
+    const stop = watchAppearance(bridge());
+    const c = await mount(bridge());
+    const dialog = openSettings("Appearance");
+    const group = dialog.getByRole("radiogroup", { name: "Palette" });
+    const card = (name: string) => within(group).getByRole("radio", { name });
+    expect(card("Warm").getAttribute("aria-checked")).toBe("true");
+    expect(card("Cool").getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(card("Cool"));
+    expect(palette()).toBe("cool");
+    expect(document.documentElement.getAttribute("data-palette")).toBe("cool");
+    expect(card("Cool").getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(card("Cool"), { key: "ArrowLeft" });
+    expect(document.documentElement.getAttribute("data-palette")).toBe("warm");
+    fireEvent.keyDown(card("Warm"), { key: "ArrowRight" });
+    expect(document.documentElement.getAttribute("data-palette")).toBe("cool");
+    c.dispose();
+    stop();
+  });
+
+  it("draws each palette card in the colors of the window's current mode", async () => {
+    const c = await mount(bridge());
+    const dialog = openSettings("Appearance");
+    const warm = () => dialog.getByRole("radio", { name: "Warm" }).querySelector<HTMLElement>("[data-swatch]")!;
+    expect(warm().style.backgroundColor).toBe("rgb(250, 249, 246)");
+    act(() => document.documentElement.classList.add("dark"));
+    await tick();
+    expect(warm().style.backgroundColor).toBe("rgb(28, 27, 25)");
+    c.dispose();
+  });
+
+  it("turns Reduce motion on and off", async () => {
+    const stop = watchAppearance(bridge());
+    const c = await mount(bridge());
+    const dialog = openSettings("Appearance");
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Reduce motion" }));
+    expect(reduceMotion()).toBe(true);
+    expect(document.documentElement.classList.contains("reduce-motion")).toBe(true);
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Reduce motion" }));
+    expect(document.documentElement.classList.contains("reduce-motion")).toBe(false);
+    c.dispose();
+    stop();
   });
 });
