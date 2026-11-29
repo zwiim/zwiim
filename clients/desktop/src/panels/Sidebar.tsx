@@ -1244,7 +1244,7 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {nested && !folded && (
-        <div className="border-sidebar-border animate-fade-in ml-6 flex flex-col gap-px border-l py-0.5 pl-1.5">
+        <div className="border-sidebar-border animate-fade-in ml-7 flex flex-col gap-px border-l py-0.5 pl-1.5">
           {worktrees
             .filter((n) => !n.workspace.removed)
             .map((n) => (
@@ -1585,7 +1585,8 @@ function RepositoryMenu(props: {
                         )
                       }
                     >
-                      <span className="min-w-0 truncate pl-6">{g.name}</span>
+                      <span aria-hidden className="size-4 shrink-0" />
+                      <span className="min-w-0 truncate">{g.name}</span>
                     </button>
                   ))}
                 </div>
@@ -1599,7 +1600,8 @@ function RepositoryMenu(props: {
                     })
                   }
                 >
-                  <span className="pl-6">No group</span>
+                  <span aria-hidden className="size-4 shrink-0" />
+                  <span>No group</span>
                 </button>
                 <button
                   className={MENU_ITEM}
