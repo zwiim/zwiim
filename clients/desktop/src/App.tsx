@@ -1187,6 +1187,11 @@ function WorkspacePanel({
   // Height follows the pointer directly while dragging; otherwise it animates.
   const [splitDrag, setSplitDrag] = useState(false);
   const workspaceId = workspace.workspace_id;
+  // The dock is only its bar until this worktree has a terminal to show.
+  const hasTerminal = useHost((s) =>
+    Object.values(s.terminals).some((t) => t.workspace_id === workspaceId && !hiddenTerminals.has(t.terminal_id)),
+  );
+  const terminalBar = layout.terminalCollapsed || !hasTerminal;
 
   const docked = mode === "docked";
   // Collapsed, the docked panel snaps to a rail and its contents fade out but stay
@@ -1341,7 +1346,7 @@ function WorkspacePanel({
             </TabPane>
           )}
         </div>
-        {layout.terminalCollapsed ? (
+        {terminalBar ? (
           <div className="shrink-0 border-t" />
         ) : (
           <div
@@ -1390,7 +1395,7 @@ function WorkspacePanel({
           )}
           // Both heights inline (the tab strip's 2.25rem, or a share of the split) so the change animates.
           style={{
-            height: layout.terminalCollapsed ? "2.25rem" : `${layout.terminal * 100}%`,
+            height: terminalBar ? "2.25rem" : `${layout.terminal * 100}%`,
           }}
           aria-label="Terminal"
         >

@@ -25,9 +25,32 @@ import { DESKTOP_CHECK_MS, UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import pkg from "../package.json";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
+// jsdom cannot render xterm; only the terminal list matters here.
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    options = {};
+    loadAddon() {}
+    open() {}
+    focus() {}
+    reset() {}
+    write() {}
+    dispose() {}
+    onData() {
+      return { dispose() {} };
+    }
+    onResize() {
+      return { dispose() {} };
+    }
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+
 const NO_UPDATES = { desktop: null, host: null, unified: false, setDesktop: () => {}, hint: false, checks: 0, check: async () => false };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const host: DiscoveredHost = { host_id: "h1", url: "http://127.0.0.1:1", token: "t", pid: 7, running: true };
 
@@ -436,6 +459,23 @@ describe("workbench", () => {
     expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
     expect(panel.querySelector('[aria-label="Terminals"]')).toBeTruthy();
     expect(screen.getByTestId("file-tree")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("keeps the terminal dock a bar until a terminal exists, then expands it", async () => {
+    const t = workbenchHost();
+    t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    const dock = screen.getByRole("region", { name: "Terminal" });
+    expect(dock.style.height).toBe("2.25rem");
+    expect(screen.queryByRole("separator", { name: "Resize terminal" })).toBeNull();
+    // The stored fold is untouched.
+    expect(screen.getByTitle("Hide terminal")).toBeTruthy();
+    await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id: "w1" } });
+    await tick();
+    expect(dock.style.height).toBe("40%");
+    expect(screen.getByRole("separator", { name: "Resize terminal" })).toBeTruthy();
     c.dispose();
   });
 
