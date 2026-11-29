@@ -898,6 +898,29 @@ describe("HostController", () => {
     expect(t.transport.count("agent.list")).toBe(1);
   });
 
+  it("setupAgent returns the Host's answer when the re-read fails", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    t.transport.handlers["agent.setup"] = () => ({
+      version: null,
+      locked_version: "1.0.0",
+      installed: false,
+      healthy: null,
+      authenticated: false,
+      usable: false,
+      setup: { state: "installing" },
+      source: null,
+    });
+    t.transport.handlers["agent.list"] = () => {
+      throw new Error("list failed");
+    };
+    const status = await t.controller.setupAgent("codex");
+    expect(status.setup.state).toBe("installing");
+  });
+
   it("setupAgent asks the Host and re-reads agents", async () => {
     const t = setup();
     t.client.start();

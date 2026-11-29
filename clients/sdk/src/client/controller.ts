@@ -260,10 +260,13 @@ export class HostController {
     return read;
   }
 
-  /** Start downloading and installing `agent`'s adapter. Returns at once; the list follows the progress. */
+  /**
+   * Start downloading and installing `agent`'s adapter. Returns at once; the
+   * list follows the progress. A failed re-read is left to the feed.
+   */
   async setupAgent(agent: AgentType): Promise<AdapterStatus> {
     const status = await this.client.request("agent.setup", { agent });
-    await this.refreshAgents();
+    await this.refreshAgents().catch(() => {});
     return status;
   }
 
