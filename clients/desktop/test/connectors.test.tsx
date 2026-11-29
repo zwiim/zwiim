@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   HostClient,
   HostController,
@@ -682,10 +682,28 @@ describe("ConnectorsDialog", () => {
     expect(ops(t, "connector.create")[0]).toMatchObject({ auth: { kind: "header", header: "X-API-Key" }, secret: "k3y" });
   });
 
-  it("the composer's plug counts the connectors agents here can use", async () => {
+  it("the composer's plug counts the connectors agents here can use, on its corner and in its name", async () => {
     const { t } = connectorHost();
     await mount(t, "button");
-    expect(screen.getByRole("button", { name: "Connectors, 1 on here" })).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Connectors, 1 on" });
+    // Icon only: the count is a badge on the icon's corner, a number, not just a color.
+    const icon = within(button).getByTestId("connectors-icon");
+    const badge = within(icon).getByTestId("connectors-badge");
+    expect(icon.querySelector(".lucide-plug")).toBeTruthy();
+    expect(badge.textContent).toBe("1");
+    expect(badge.className).toContain("rounded-full");
+    expect(badge.className).toContain("text-2xs");
+    expect(badge.className).toContain("-right-2");
+    expect(badge.getAttribute("aria-hidden")).toBe("true");
+    // The tooltip says it too.
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerEnter(button.parentElement!);
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByRole("tooltip").textContent).toBe("Connectors · 1 on here");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the plug is hidden for a Host from before connectors", async () => {

@@ -16,6 +16,7 @@ import {
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   allowedHere,
   byWeight,
@@ -111,21 +112,28 @@ export function ConnectorsButton({ workspaceId }: { workspaceId: string }) {
       .length ?? 0;
   return (
     <>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        className="relative"
-        title="Connectors"
-        aria-label={here ? `Connectors, ${here} on here` : "Connectors"}
-        onClick={() => setOpen(true)}
-      >
-        <Plug />
-        {here > 0 && (
-          <span className="bg-brand text-brand-foreground absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-0.5 text-2xs leading-none font-medium">
-            {here}
+      {/* An icon with the count on its corner; the name and the tooltip say the count too. */}
+      <Tooltip content={here ? `Connectors · ${here} on here` : "Connectors"}>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={here ? `Connectors, ${here} on` : "Connectors"}
+          onClick={() => setOpen(true)}
+        >
+          <span className="relative grid place-items-center" data-testid="connectors-icon">
+            <Plug aria-hidden />
+            {here > 0 && (
+              <span
+                className="bg-brand text-brand-foreground ring-card absolute -top-1.5 -right-2 grid h-3.5 min-w-3.5 place-items-center rounded-full px-0.5 text-2xs leading-none font-medium tabular-nums ring-2"
+                aria-hidden
+                data-testid="connectors-badge"
+              >
+                {here}
+              </span>
+            )}
           </span>
-        )}
-      </Button>
+        </Button>
+      </Tooltip>
       {open && <ConnectorsDialog workspaceId={workspaceId} onClose={() => setOpen(false)} />}
     </>
   );

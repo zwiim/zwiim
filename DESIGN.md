@@ -1115,6 +1115,16 @@ where one disagrees with the sections above, the sections above win.
   (its own sub-agents nest the same way) and, once it is over, "Its answer" in
   a box. Failed reads `failed` in `destructive`; stopped reads a muted
   `interrupted`. A background sub-agent keeps its running row after the turn.
+- An answered approval leaves a one-line receipt at the end of the live chat
+  (spec §6.5): a `done` check or a `destructive` cross, what was decided
+  ("Allowed:", "Always allowed:", "Denied:", "Answered:", "Approved the plan"),
+  what it was about (the command or the connector's tool in a mono chip) and
+  the time. It is never saved: a reload, or the next message's turn, shows
+  none. The card itself and its keys are as before.
+- The composer's connectors control is an icon only: the plug, with the count
+  of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
+  top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the
+  count, so the badge is never the only sign.
 - An image a tool row read shows as its thumbnail; opened, the picture opens
   the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra

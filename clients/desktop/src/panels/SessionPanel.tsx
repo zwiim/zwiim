@@ -89,6 +89,7 @@ import {
   type KeptState,
 } from "./Transcript";
 import { FoldAllContext, type FoldAll } from "./activity/TurnFold";
+import { receiptOf, ReceiptLine, type Receipt } from "./activity/Receipt";
 
 const UNAVAILABLE: Record<string, string> = {
   not_installed: "not installed",
@@ -602,6 +603,9 @@ function OpenSession({
   const [planNotice, setPlanNotice] = useState<string | null>(null);
   // What is open in the history, kept while the session is open.
   const [kept] = useState<KeptState>(() => new Map());
+  // What the person answered the agent's approvals with, this turn: a line each in the live chat,
+  // never saved, so a reload shows none.
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
   // ⌥-click on a turn's line folds or opens every turn, kept while the session is open.
   const [foldAllState, setFoldAll] = useState<FoldAll["state"]>(null);
   const foldAll = useMemo<FoldAll>(
@@ -613,6 +617,15 @@ function OpenSession({
   // The history without the turn shown live: a history read during a turn can
   // already hold its start, which the live turn draws.
   const liveSent = view?.live.userMessage ?? null;
+  // A new message starts a new turn: the last one's receipts go (as they do with the session).
+  const receiptTurn = useRef<string | null>(null);
+  useEffect(() => {
+    const id = liveSent?.message_id;
+    if (!id || id === receiptTurn.current) return;
+    receiptTurn.current = id;
+    setReceipts([]);
+  }, [liveSent?.message_id]);
+  useEffect(() => setReceipts([]), [sessionId]);
   const settledSent = view?.settled?.userMessage ?? null;
   const turns = useMemo(
     () => (history ? historyBefore(history, [liveSent, settledSent]) : NO_TURNS),
@@ -978,6 +991,13 @@ function OpenSession({
                   keys={continues === view.live ? keys : sentKeys(view.live)}
                 />
               )}
+              {receipts.length > 0 && (
+                <div className="flex flex-col" data-testid="approval-receipts">
+                  {receipts.map((r) => (
+                    <ReceiptLine key={r.id} receipt={r} className="animate-fade-in motion-reduce:animate-none" />
+                  ))}
+                </div>
+              )}
               </FoldAllContext.Provider>
             </KeptStateContext.Provider>
             {/* A queue held after a stopped or failed turn waits for the person, as the chat's last line. */}
@@ -1022,11 +1042,14 @@ function OpenSession({
                 disabled={!online}
                 handOff={handOff}
                 onAnswer={async (answer) => {
+                  const request = view.pendingRequest!;
                   const result = await controller.client.request("session.respond", {
                     session_id: sessionId,
-                    request_id: view.pendingRequest!.request_id,
+                    request_id: request.request_id,
                     ...answer,
                   });
+                  const receipt = receiptOf(request, answer);
+                  if (receipt) setReceipts((rs) => [...rs.filter((r) => r.id !== receipt.id), receipt]);
                   if (result.session_id) onSessionStarted(result.session_id);
                 }}
               />
