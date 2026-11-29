@@ -198,8 +198,9 @@ export function ModelPicker({
     setAsking(false);
   }
 
+  /** Takes the question back; the agent shown and what was set for it stay. */
   function cancelNewChat() {
-    browse(agent);
+    setAsking(false);
     searchEl.current?.focus();
   }
 

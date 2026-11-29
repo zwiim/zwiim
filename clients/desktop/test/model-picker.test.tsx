@@ -380,10 +380,11 @@ describe("model picker", () => {
     const ask = () => within(dialog()).queryByText("Starts a new chat with Codex.");
     const status = () => within(dialog()).getByRole("status");
 
-    it("asks in place and changes nothing; Cancel goes back to this chat's list", () => {
+    it("asks in place and changes nothing; Cancel keeps that agent's list and what was set for it", () => {
       const { onNewChat, onChange } = started();
       fireEvent.click(agentChip({ name: "Codex" }));
       expect(ask()).toBeNull();
+      fireEvent.click(radio("Thinking", "High"));
       fireEvent.click(option(/^GPT-5\.5 mini$/));
       expect(ask()).toBeTruthy();
       expect(ask()!.parentElement!.textContent).toContain("This one stays.");
@@ -393,9 +394,16 @@ describe("model picker", () => {
       expect(dialog()).toBeTruthy();
       fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
       expect(ask()).toBeNull();
-      expect(agentChip({ name: "Claude Code, in use" }).getAttribute("aria-pressed")).toBe("true");
+      expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
+      expect(radio("Thinking", "High").getAttribute("aria-checked")).toBe("true");
       expect(document.activeElement).toBe(search());
       expect(onNewChat).not.toHaveBeenCalled();
+      // Esc takes a question back the same way.
+      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.keyDown(search(), { key: "Escape" });
+      expect(ask()).toBeNull();
+      expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
+      expect(dialog()).toBeTruthy();
     });
 
     it("starts the new chat with the thinking and mode set while viewing that agent", () => {
