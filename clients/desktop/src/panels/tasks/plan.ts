@@ -4,8 +4,11 @@
 
 import { derivePlanUi, firstSeen, type HistoryTurn, type ProgressStep, type SessionView } from "@zwiim/sdk";
 
-/** working: a turn runs through it; stopped: it ended part way and can be continued; done: every task is done. */
-export type PlanState = "working" | "stopped" | "done";
+/**
+ * working: a turn runs through it; stopped: it ended part way and can be continued; done: every task is
+ * done; ended: a saved plan that is none of these (taken over, or left), shown only as the history's.
+ */
+export type PlanState = "working" | "stopped" | "done" | "ended";
 
 export interface PlanList {
   state: PlanState;
@@ -46,6 +49,13 @@ export function currentPlan(view: SessionView | undefined): PlanList | null {
   if (ui.kind === "done" && plan && plan.steps.length > 0 && plan.steps.every((s) => s.status === "completed"))
     return { state: "done", steps: plan.steps, at: null, key: plan.plan_id };
   return null;
+}
+
+/** The plan the history's "Made a plan" row opens: the current one, else the newest saved one as it ended. */
+export function madePlan(view: SessionView | undefined): PlanList | null {
+  const plan = currentPlan(view);
+  if (plan || !view?.savedPlan?.steps.length) return plan;
+  return { state: "ended", steps: view.savedPlan.steps, at: null, key: view.savedPlan.plan_id };
 }
 
 /**

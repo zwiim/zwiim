@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { CLIENT_CAPABILITIES, type Progress } from "@zwiim/sdk";
+import { platform } from "@/lib/platform";
 import { ARCHIVED_REASON, ROOT_REASON } from "@/panels/tasks/ContinuePlan";
 
 import { FakeTransport, hostHello, tick } from "./fakes";
@@ -310,6 +311,83 @@ describe("the turn strip's other parts", () => {
     // Hover and click show what the agent reported.
     fireEvent.click(ring);
     expect(screen.getByRole("dialog", { name: "Context" }).textContent).toContain("380,000");
+    controller.dispose();
+  });
+});
+
+/** ⌘⇧L, or Ctrl+Shift+L off a Mac. */
+const pressTaskList = () =>
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "L",
+    code: "KeyL",
+    shiftKey: true,
+    metaKey: platform() === "macos",
+    ctrlKey: platform() !== "macos",
+  });
+
+describe("plan history row and ⌘⇧L", () => {
+  it("keeps a Made a plan row under the running turn, which opens the same list", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, { status: "prompting", progress: working });
+    const row = screen.getByTestId("plan-row");
+    expect(screen.getByTestId("live-turn").contains(row)).toBe(true);
+    const open = within(row).getByRole("button", { name: "Made a plan · 5 tasks" });
+    fireEvent.click(open);
+    const list = within(row).getByRole("dialog", { name: "Tasks" });
+    expect(within(list).getByTestId("tasks-header").textContent).toBe("Tasks · 2 of 5 done · 3 left");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(within(row).queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(open);
+    controller.dispose();
+  });
+
+  it("keeps the row where a saved plan was made, after the next message too", async () => {
+    const t = new FakeTransport();
+    const done = { ...stopped, plan_id: "p-history", steps: titles.map((title) => ({ title, status: "completed" as const })), completed: 5, state: "completed" as const, resumable: false };
+    const todo = { type: "tool_call" as const, tool_call_id: "t1", title: "TodoWrite", status: null, input_preview: JSON.stringify({ todos: titles.map((content) => ({ content })) }) };
+    const { controller } = await mountPlan(t, {
+      history: {
+        progress: done,
+        turns: [
+          turn("u1", "user", [{ type: "text", text: "fix it" }]),
+          turn("a1", "assistant", [todo, { type: "text", text: "Fixed." }]),
+          turn("u2", "user", [{ type: "text", text: "thanks" }]),
+          turn("a2", "assistant", [{ type: "text", text: "Any time." }]),
+        ],
+      },
+    });
+    const row = screen.getByTestId("plan-row");
+    expect(row.closest("[data-index]")?.getAttribute("data-index")).toBe("1");
+    expect(row.textContent).toBe("Made a plan · 5 tasks");
+    // A message came after the plan: all done has gone from the composer.
+    expect(screen.queryByTestId("tasks-button")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Made a plan · 5 tasks" }));
+    expect(within(row).getByTestId("tasks-header").textContent).toBe("Tasks · 5 of 5 done · 0 left");
+    controller.dispose();
+  });
+
+  it("opens and closes the list with ⌘⇧L, focus inside and back on the button", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, { history: { progress: stopped } });
+    pressTaskList();
+    const list = screen.getByRole("dialog", { name: "Tasks" });
+    expect(list.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(document.activeElement).toBe(tasksButton());
+    pressTaskList();
+    expect(screen.getByRole("dialog", { name: "Tasks" })).toBeTruthy();
+    pressTaskList();
+    expect(screen.queryByRole("dialog", { name: "Tasks" })).toBeNull();
+    expect(document.activeElement).toBe(tasksButton());
+    controller.dispose();
+  });
+
+  it("leaves ⌘⇧L alone without a plan", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, {});
+    pressTaskList();
+    expect(screen.queryByRole("dialog", { name: "Tasks" })).toBeNull();
     controller.dispose();
   });
 });

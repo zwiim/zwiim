@@ -1155,6 +1155,7 @@ export function LiveTurnView({
   from,
   keys,
   userCard,
+  plan,
   className,
 }: {
   turn: LiveTurn;
@@ -1172,6 +1173,8 @@ export function LiveTurnView({
   keys?: LiveKeys;
   /** Shown in place of its message: a continued plan's first message is a card. */
   userCard?: React.ReactNode;
+  /** The plan the turn made, after what it has done so far ("Made a plan · 6 tasks"). */
+  plan?: React.ReactNode;
   /** The space before the turn. */
   className?: string;
 }) {
@@ -1190,6 +1193,7 @@ export function LiveTurnView({
         keys={keys}
         after={turn.userMessage ? "user" : null}
       />
+      {plan && <div className={cn(enter, "mt-4 first:mt-0")}>{plan}</div>}
       {streaming && <Working className={cn(enter, "mt-4 first:mt-0")} turnId={turn.userMessage?.message_id} reconnecting={reconnecting} />}
     </div>
   );

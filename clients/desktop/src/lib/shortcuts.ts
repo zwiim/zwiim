@@ -38,7 +38,8 @@ export type ShortcutId =
   | "cycle-effort"
   | "stop-agent"
   | "attach"
-  | "dictate";
+  | "dictate"
+  | "task-list";
 
 export interface Shortcut {
   id: ShortcutId;
@@ -242,6 +243,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: "Chat",
     scope: "composer",
     note: "In the file viewer: edits",
+  },
+  {
+    id: "task-list",
+    combo: "Mod+Shift+L",
+    label: "Show tasks",
+    group: "Chat",
+    scope: "app",
   },
 ];
 

@@ -538,6 +538,46 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("shows a working plan's ring and tasks left on the session's tab", async () => {
+    const t = workbenchHost();
+    const running = {
+      session_id: "s1",
+      workspace_id: null,
+      title: "Fix login",
+      agent: "claude_code",
+      status: "in_progress",
+      live: true,
+      created_at: "",
+      updated_at: "",
+    };
+    const list = t.handlers["session.list"]!;
+    t.handlers["session.list"] = (p) => (p.workspace_id === "w1" ? [running] : list(p));
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Fix login, working" }));
+    await tick();
+    const sub = t.sent.find((m) => m.op === "session.subscribe" && m.session_id === "s1") as { subscription_id: string };
+    const steps = ["Read", "Fix", "Test", "Ship"].map((title, i) => ({
+      title,
+      status: i < 1 ? "completed" : i === 1 ? "in_progress" : "pending",
+    }));
+    await act(async () =>
+      t.frame({
+        type: "snapshot",
+        subscription_id: sub.subscription_id,
+        session_id: "s1",
+        epoch: "e",
+        event_seq: 1,
+        snapshot: { status: "prompting", live_message: null, tool_calls: [], pending_request: null, pending_user_message: null, last_error: null, usage: null, options: null, commands: [], progress: { steps, completed: 1, total: 4 } },
+      } as never),
+    );
+    const tab = screen.getByRole("button", { name: "Fix login, working, 3 of 4 tasks left" });
+    expect(within(tab).getByTestId("tab-tasks").textContent).toBe("3/4");
+    expect(within(tab).getByTestId("progress-ring")).toBeTruthy();
+    // The same count as the Tasks button.
+    expect(screen.getByRole("button", { name: "Tasks, 3 of 4 left" }).textContent).toBe("3/4");
+    c.dispose();
+  });
+
   it("lines the bars up: 44 for the sidebar and tab bars, 36 for each panel's toolbar", async () => {
     const t = workbenchHost();
     t.handlers["git.status"] = () => [];

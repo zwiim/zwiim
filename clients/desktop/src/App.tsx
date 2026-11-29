@@ -71,6 +71,8 @@ import { AutomationsRow } from "@/panels/automations/AutomationsRow";
 import { AutomationsView } from "@/panels/automations/AutomationsView";
 import { RecordingProvider, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
+import { planCount } from "@/panels/tasks/plan";
+import { ProgressRing } from "@/panels/tasks/ProgressRing";
 import { ControlCenter } from "@/panels/ControlCenter";
 import { BrowserPanel } from "@/panels/BrowserPanel";
 import { DiffPanel, DiffView, type DiffCount } from "@/panels/DiffPanel";
@@ -1052,19 +1054,33 @@ function SessionTab({
   onDelete(anchor: DOMRect): void;
 }) {
   const view = useHost((s) => s.sessions[session.session_id]);
+  const progress = useHost((s) => hasCapability(s.connection.compat, "agent.progress"));
   const state = sessionState(session, view);
   const dot = STATE_DOT[state];
   const label = session.title || "Untitled session";
+  // While the agent works through a plan: its ring and tasks left of the total, as the Tasks button shows.
+  const count = progress && state === "working" ? planCount(view) : null;
+  const tasks = count && !count.done && !count.stopped ? count : null;
+  const said = tasks ? `${state}, ${tasks.left} of ${tasks.total} tasks left` : state;
   return (
-    <div className={tabClass(selected)} title={dot ? `${label} · ${state}` : (session.title ?? undefined)}>
+    <div className={tabClass(selected)} title={dot ? `${label} · ${said}` : (session.title ?? undefined)}>
       <button
         className="flex min-w-0 items-center gap-1.5"
-        aria-label={dot ? `${label}, ${state}` : undefined}
+        aria-label={dot ? `${label}, ${said}` : undefined}
         aria-current={selected ? "page" : undefined}
         onClick={onSelect}
       >
-        {dot && <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />}
+        {tasks ? (
+          <ProgressRing done={tasks.total - tasks.left} total={tasks.total} className="text-muted-foreground size-3" />
+        ) : (
+          dot && <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />
+        )}
         <span className="truncate">{label}</span>
+        {tasks && (
+          <span className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums" data-testid="tab-tasks">
+            {`${tasks.left}/${tasks.total}`}
+          </span>
+        )}
       </button>
       <button
         className={cn(

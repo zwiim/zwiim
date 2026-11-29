@@ -62,6 +62,8 @@ import { UnreachableCard } from "./UnreachableCard";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
 import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type ComposerDraft } from "./forkedDraft";
 import { PlanStrip } from "./PlanStrip";
+import { planTurn } from "./tasks/plan";
+import { PlanRow } from "./tasks/PlanRow";
 import { QueueChips } from "./tasks/QueueChips";
 import { TasksButton } from "./tasks/TasksButton";
 import { HostDownloads } from "./HostDownloads";
@@ -741,6 +743,11 @@ function OpenSession({
       ),
     [planFrom, firstBlocks, onSessionStarted],
   );
+  // The plan's row in the chat: under the running turn while it works through it, else where the
+  // saved plan was made. It reads the session itself, so the rows around it do not redraw.
+  const planRow = useMemo(() => <PlanRow sessionId={sessionId} />, [sessionId]);
+  const livePlan = planned && running && (view?.progress?.steps.length ?? 0) > 0;
+  const planAt = planned && view && !livePlan ? planTurn(view) : -1;
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
   const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
@@ -928,6 +935,7 @@ function OpenSession({
                       carry={i === runningEnd && carried > 0 ? continues : undefined}
                       carried={i === runningEnd ? carried : 0}
                       card={i === firstUser ? firstCard : undefined}
+                      plan={i === planAt ? planRow : undefined}
                     />
                   ))}
                 </div>
@@ -951,6 +959,7 @@ function OpenSession({
                   streaming={running}
                   reconnecting={view.reconnecting}
                   animate
+                  plan={livePlan ? planRow : undefined}
                   background={view.background}
                   earlier={earlier}
                   from={continues === view.live ? carried : 0}
@@ -1280,6 +1289,7 @@ const HistoryRow = memo(function HistoryRow({
   carry,
   carried,
   card,
+  plan,
 }: {
   index: number;
   /** The space above the row, from `rowGap`. */
@@ -1300,6 +1310,8 @@ const HistoryRow = memo(function HistoryRow({
   carried: number;
   /** Shown in place of the user message: a continued plan's first message is a card. */
   card?: React.ReactNode;
+  /** After the turn: the plan it made ("Made a plan · 6 tasks"). */
+  plan?: React.ReactNode;
 }) {
   const revert = useCallback(() => onRevert?.(index), [onRevert, index]);
   return (
@@ -1316,6 +1328,7 @@ const HistoryRow = memo(function HistoryRow({
         carried={carried}
         userCard={card}
       />
+      {plan && <div className="mt-4">{plan}</div>}
       {group && <TurnFooter group={group} stateKey={`${turn.turn_id}/footer`} fork={fork} />}
     </div>
   );

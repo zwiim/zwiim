@@ -5,6 +5,7 @@ import { hasCapability, type SessionView } from "@zwiim/sdk";
 import { Popover } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/lib/host-context";
+import { hint, useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 import { ARCHIVED_REASON, ContinuePlan, ROOT_REASON } from "./ContinuePlan";
@@ -56,6 +57,16 @@ export function TasksButton({
     if (!shown) setOpen(false);
   }, [shown]);
 
+  useShortcut(
+    "task-list",
+    () => {
+      // Closed from inside the list, focus goes back to the button rather than to nothing.
+      if (open && pop.current?.contains(document.activeElement)) button.current?.focus();
+      setOpen((o) => !o);
+    },
+    shown,
+  );
+
   if (!plan || !count) return null;
   const { left, total } = count;
   const label = count.done
@@ -83,7 +94,7 @@ export function TasksButton({
 
   return (
     <span className="relative flex shrink-0">
-      <Tooltip content="Tasks">
+      <Tooltip content={`Tasks (${hint("task-list")})`}>
         <button
           ref={button}
           type="button"
