@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
-import type { AgentAuthStatus } from "@zwiim/sdk";
+import type { AgentAuthStatus, AgentSummary } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { ProgressBar } from "@/panels/GithubCloneDialog";
 
 /** While a sign-in page is open, how often to look for the result. */
 const POLL_MS = 2000;
@@ -60,6 +61,7 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
   }, [refresh]);
 
   const status = statuses?.find((s) => s.agent === agent) ?? null;
+  const summary = useHost((s) => s.agents?.find((a) => a.agent === agent) ?? null);
   const info = AGENTS.find((a) => a.id === agent)!;
   const signingIn = statuses?.some((s) => s.sign_in === "running") ?? false;
 
@@ -146,6 +148,7 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
         error ? null : <Loader2 className="text-muted-foreground size-4 animate-spin" />
       ) : status ? (
         <>
+          {summary?.adapter && !summary.adapter.installed && <SetupRow summary={summary} remote={remote} />}
           <StatusRow status={status} account={info.account} />
 
           {remote ? (
@@ -326,6 +329,53 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
         </p>
       )}
     </>
+  );
+}
+
+/** An agent the Host has not downloaded yet: its setup, and how to start or retry it. */
+function SetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean }) {
+  const controller = useController();
+  const online = useOnline();
+  const [error, setError] = useState<string | null>(null);
+  const download = useHost((s) => s.downloads.find((d) => d.label === summary.name) ?? null);
+  const setup = summary.adapter!.setup;
+  const percent =
+    download && !download.waiting && download.total ? Math.round((download.received / download.total) * 100) : null;
+
+  async function start() {
+    setError(null);
+    try {
+      await controller.setupAgent(summary.agent);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5 border-b pb-3" data-testid="agent-setup">
+      <div className="flex items-center gap-2">
+        <span className="text-ui font-medium">
+          {setup.state === "idle"
+            ? "Not downloaded"
+            : setup.state === "installing"
+              ? "Setting up…"
+              : `Couldn't set up: ${setup.message}`}
+        </span>
+        {!remote && setup.state !== "installing" && (
+          <Button className="ml-auto" size="xs" variant="outline" disabled={!online} onClick={() => void start()}>
+            {setup.state === "idle" ? "Set up" : "Try again"}
+          </Button>
+        )}
+      </div>
+      {setup.state === "installing" && (
+        <ProgressBar percent={percent} fill="bg-brand" label={`Setting up ${summary.name}`} />
+      )}
+      {error && (
+        <p className="text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

@@ -226,3 +226,91 @@ describe("agent sign-in", () => {
     c.dispose();
   });
 });
+
+describe("agent setup", () => {
+  const adapter = (setup: object, installed = false) => ({
+    version: null,
+    locked_version: "1.0.0",
+    installed,
+    healthy: null,
+    authenticated: false,
+    usable: false,
+    setup,
+    source: null,
+  });
+  const row = (agent: string, name: string, setup: object, installed = false) => ({
+    agent,
+    name,
+    available: installed,
+    reason: installed ? null : "not_installed",
+    support: "supported",
+    adapter: adapter(setup, installed),
+    options: null,
+  });
+  const setups = (t: FakeTransport) => t.calls.filter((x) => x.op === "agent.setup");
+
+  it("offers Set up for an agent that is not downloaded, and shows it setting up", async () => {
+    const { t } = hostWithAgents();
+    let codex = row("codex", "Codex", { state: "idle" });
+    t.handlers["agent.list"] = () => [row("claude_code", "Claude Code", { state: "idle" }, true), codex];
+    t.handlers["agent.setup"] = () => codex.adapter;
+    const c = await mountWorkbench(t);
+    const dialog = openSettings("Agents");
+    await tick();
+    // An agent that is installed has no setup to offer.
+    expect(dialog.queryByTestId("agent-setup")).toBeNull();
+
+    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
+    const setup = dialog.getByTestId("agent-setup");
+    expect(setup.textContent).toContain("Not downloaded");
+    fireEvent.click(within(setup).getByRole("button", { name: "Set up" }));
+    await tick();
+    expect(setups(t).map((x) => x.params)).toEqual([{ agent: "codex" }]);
+
+    codex = row("codex", "Codex", { state: "installing" });
+    await t.feedEvent("download.changed", {
+      download: { download_id: "d1", label: "Codex", received: 25, total: 100 },
+    });
+    await t.feedEvent("agent.list_changed", {});
+    await tick();
+    expect(dialog.getByTestId("agent-setup").textContent).toContain("Setting up…");
+    expect(dialog.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
+    expect(dialog.queryByRole("button", { name: "Set up" })).toBeNull();
+    c.dispose();
+  });
+
+  it("says why setup failed and offers Try again", async () => {
+    const { t } = hostWithAgents();
+    t.handlers["agent.list"] = () => [row("codex", "Codex", { state: "failed", message: "disk full" })];
+    t.handlers["agent.setup"] = () => row("codex", "Codex", { state: "installing" }).adapter;
+    const c = await mountWorkbench(t);
+    const dialog = openSettings("Agents");
+    await tick();
+    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
+    expect(dialog.getByTestId("agent-setup").textContent).toContain("Couldn't set up: disk full");
+    fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+    await tick();
+    expect(setups(t).map((x) => x.params)).toEqual([{ agent: "codex" }]);
+    c.dispose();
+  });
+
+  it("shows the state but no Set up button on a remote host", async () => {
+    const { t } = hostWithAgents();
+    t.handlers["agent.list"] = () => [row("codex", "Codex", { state: "idle" })];
+    const client = new HostClient({ transport: t, random: () => 0.5 });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={controller}>
+        <AgentsSettings remote />
+      </HostProvider>,
+    );
+    await tick();
+    fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
+    expect(screen.getByTestId("agent-setup").textContent).toContain("Not downloaded");
+    expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
+    controller.dispose();
+  });
+});
+

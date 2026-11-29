@@ -13,7 +13,7 @@ have their own versions and are listed under Compatibility.
 - Playbooks (Labs, off by default): the automation engine's foundation — playbooks that outlive sessions, runs that survive restarts without redoing sent items, approval rules, Host-checked done, caps and site pauses — with `playbook.*`, `run.*` and `site.*` protocol operations (including validated `format: 1` playbooks and "Try on one item"). Building; no UI yet.
 
 ### Changed
-- None.
+- Zwiim sets up only Claude Code on first launch, so the first chat no longer waits on every agent; Codex and OpenCode download from Settings › Agents.
 
 ### Fixed
 - None.
