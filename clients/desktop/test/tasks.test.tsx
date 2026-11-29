@@ -97,6 +97,38 @@ describe("Tasks button", () => {
     controller.dispose();
   });
 
+  it("keeps the list through the end of a turn until the history that saves it arrives", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, { status: "prompting", progress: working, sent: { message_id: "m-end", blocks: [{ type: "text", text: "go" }] } });
+    expect(tasksButton().textContent).toBe("3/5");
+    let read!: (v: unknown) => void;
+    t.handlers["session.history"] = () => new Promise((r) => (read = r));
+    await act(async () =>
+      t.frame({
+        subscription_id: "sub-1",
+        session_id: "s1",
+        type: "event",
+        event: { session_id: "s1", seq: 2, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } },
+      } as never),
+    );
+    await tick();
+    // No flicker: the button and the chat's row stay while the history is read.
+    expect(tasksButton().textContent).toBe("3/5");
+    expect(screen.getByTestId("plan-row")).toBeTruthy();
+    const saved = { ...stopped, plan_id: "p-end", steps: titles.map((title) => ({ title, status: "completed" as const })), completed: 5, state: "completed" as const, resumable: false };
+    const todo = { type: "tool_call" as const, tool_call_id: "t1", title: "TodoWrite", status: null, input_preview: JSON.stringify({ todos: titles.map((content) => ({ content })) }) };
+    await act(async () =>
+      read({
+        session_id: "s1",
+        turns: [turn("u1", "user", [{ type: "text", text: "go" }]), turn("a1", "assistant", [todo])],
+        progress: saved,
+      }),
+    );
+    await tick();
+    expect(tasksButton().textContent).toBe("All 5 done");
+    controller.dispose();
+  });
+
   it("is brand-tinted when stopped, and its list continues as the resume bar did", async () => {
     const t = new FakeTransport();
     t.handlers["session.continue_plan"] = () => ({ session_id: "s3", plan_id: "p1" });

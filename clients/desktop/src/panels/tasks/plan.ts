@@ -44,8 +44,14 @@ export function currentPlan(view: SessionView | undefined): PlanList | null {
     const plan: PlanList = { state: "working", steps: ui.progress.steps, at: ui.current, key: turnKey(view) };
     // The turn's first list, from the first render that sees it (the button's, the tab's), list open or not.
     addedTasks(plan);
+    remember(lastWorking, view.session_id, { turn: view.live.userMessage?.message_id ?? "", plan });
     return plan;
   }
+  // The turn just ended and the history that holds its saved plan is on its way: the list it ran
+  // stays rather than going and coming back.
+  const kept = lastWorking.get(view.session_id);
+  if (kept && view.agentStatus !== "prompting" && view.settled && (view.settled.userMessage?.message_id ?? "") === kept.turn)
+    return kept.plan;
   if (ui.kind === "stopped") {
     const { steps } = ui.plan;
     return { state: "stopped", steps, at: ui.stoppedAt < steps.length ? ui.stoppedAt : null, key: ui.plan.plan_id };
@@ -55,6 +61,9 @@ export function currentPlan(view: SessionView | undefined): PlanList | null {
     return { state: "done", steps: plan.steps, at: null, key: plan.plan_id };
   return null;
 }
+
+/** Each session's last running list and the message of its turn, kept until that turn's history is read. */
+const lastWorking = new Map<string, { turn: string; plan: PlanList }>();
 
 /** The plan the history's "Made a plan" row opens: the current one, else the newest saved one as it ended. */
 export function madePlan(view: SessionView | undefined): PlanList | null {

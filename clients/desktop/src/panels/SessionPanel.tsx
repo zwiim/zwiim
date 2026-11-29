@@ -62,7 +62,7 @@ import { UnreachableCard } from "./UnreachableCard";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
 import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type ComposerDraft } from "./forkedDraft";
 import { PlanStrip } from "./PlanStrip";
-import { planTurn } from "./tasks/plan";
+import { currentPlan, planTurn } from "./tasks/plan";
 import { PlanRow } from "./tasks/PlanRow";
 import { QueueChips } from "./tasks/QueueChips";
 import { TasksButton } from "./tasks/TasksButton";
@@ -746,7 +746,8 @@ function OpenSession({
   // The plan's row in the chat: under the running turn while it works through it, else where the
   // saved plan was made. It reads the session itself, so the rows around it do not redraw.
   const planRow = useMemo(() => <PlanRow sessionId={sessionId} />, [sessionId]);
-  const livePlan = planned && running && (view?.progress?.steps.length ?? 0) > 0;
+  // A turn that just ended keeps its list until the history that saves it is read.
+  const livePlan = planned && currentPlan(view)?.state === "working";
   const planAt = planned && view && !livePlan ? planTurn(view) : -1;
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
@@ -944,6 +945,7 @@ function OpenSession({
                 <LiveTurnView
                   className={startsTurn(view.settled)}
                   turn={view.settled}
+                  plan={livePlan && !running ? planRow : undefined}
                   userCard={liveFirst && liveFirst === view.settled.userMessage ? firstCard : undefined}
                   background={view.background}
                   earlier={earlier}
@@ -959,7 +961,7 @@ function OpenSession({
                   streaming={running}
                   reconnecting={view.reconnecting}
                   animate
-                  plan={livePlan ? planRow : undefined}
+                  plan={livePlan && running ? planRow : undefined}
                   background={view.background}
                   earlier={earlier}
                   from={continues === view.live ? carried : 0}
