@@ -8,6 +8,7 @@ import { createHostStore, type HostStore } from "../state/store";
 import type { TerminalOutput } from "../state/terminal";
 import { backgroundMovedHistory, historyCovers, type SessionFrame, type SessionView } from "../state/session";
 import type {
+  AdapterStatus,
   AgentSummary,
   AgentType,
   BrowserEngine,
@@ -130,6 +131,9 @@ export class HostController {
   private readonly openSessions = new Set<string>();
   private readonly historyInFlight = new Set<string>();
   private readonly historyDirty = new Set<string>();
+  /** The `agent.list` read in flight, and whether the Host said the list moved since it began. */
+  private agentsRead: Promise<AgentSummary[]> | null = null;
+  private agentsDirty = false;
   /** Sessions being or already deleted; their transcript and options are not re-read. */
   private readonly deleted = new Set<string>();
   /**
@@ -165,6 +169,11 @@ export class HostController {
         // first title or model), after which none.
         if (update.type === "event" && update.event.type === "session.changed") {
           void this.loadHistory(update.event.payload.session.session_id);
+        }
+        // An adapter's setup or health moved on the Host. Reads coalesce in
+        // `refreshAgents`; a failed one is retried on the next event or reconnect.
+        if (update.type === "event" && update.event.type === "agent.list_changed") {
+          void this.refreshAgents().catch(() => {});
         }
       },
       session: (session_id, frame) => {
@@ -220,11 +229,38 @@ export class HostController {
     return view.attach !== "live" && view.attach !== "attaching";
   }
 
-  /** Which agents this host can run. Detection only; nothing is installed. */
-  async refreshAgents(): Promise<AgentSummary[]> {
-    const agents = await this.client.request("agent.list", {});
-    this.store.dispatch({ type: "agents", agents });
-    return agents;
+  /**
+   * Which agents this host can run, and how far each one's setup is. Detection
+   * only; nothing is installed. Calls made while a read is in flight share it
+   * and cause one more read after it, so a burst costs at most two.
+   */
+  refreshAgents(): Promise<AgentSummary[]> {
+    if (this.agentsRead) {
+      this.agentsDirty = true;
+      return this.agentsRead;
+    }
+    const read = (async () => {
+      try {
+        let agents: AgentSummary[];
+        do {
+          this.agentsDirty = false;
+          agents = await this.client.request("agent.list", {});
+          this.store.dispatch({ type: "agents", agents });
+        } while (this.agentsDirty);
+        return agents;
+      } finally {
+        this.agentsRead = null;
+      }
+    })();
+    this.agentsRead = read;
+    return read;
+  }
+
+  /** Start downloading and installing `agent`'s adapter. Returns at once; the list follows the progress. */
+  async setupAgent(agent: AgentType): Promise<AdapterStatus> {
+    const status = await this.client.request("agent.setup", { agent });
+    await this.refreshAgents();
+    return status;
   }
 
   /**

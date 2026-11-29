@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 52 and re-reads agents when their setup moves", () => {
+    expect(CLIENT_REVISION).toBe(52);
+  });
+
   it("speaks revision 51 and turns a whole connector on and off", () => {
-    expect(CLIENT_REVISION).toBe(51);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(51);
   });
 
   it("speaks revision 49 and answers a connector's approvals", () => {

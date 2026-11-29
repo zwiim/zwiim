@@ -848,6 +848,53 @@ describe("HostController", () => {
       params: { path: ["Projects"], name: "new app" },
     });
   });
+
+  it("re-reads agents when the Host says the list changed", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const reads = t.transport.count("agent.list");
+    t.transport.feedEvent("agent.list_changed", {});
+    await flush();
+    expect(t.transport.count("agent.list")).toBe(reads + 1);
+  });
+
+  it("reads agents at most twice for a burst of list changes", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const reads = t.transport.count("agent.list");
+    for (let i = 0; i < 5; i++) t.transport.feedEvent("agent.list_changed", {});
+    await flush();
+    expect(t.transport.count("agent.list")).toBeLessThanOrEqual(reads + 2);
+    expect(t.transport.count("agent.list")).toBeGreaterThan(reads);
+  });
+
+  it("setupAgent asks the Host and re-reads agents", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    t.transport.handlers["agent.setup"] = () => ({
+      version: null,
+      locked_version: "1.0.0",
+      installed: false,
+      healthy: null,
+      authenticated: false,
+      usable: false,
+      setup: { state: "installing" },
+      source: null,
+    });
+    const reads = t.transport.count("agent.list");
+    const status = await t.controller.setupAgent("codex");
+    expect(status.setup.state).toBe("installing");
+    expect(t.transport.count("agent.list")).toBe(reads + 1);
+  });
 });
 
 describe("GitHub clone", () => {

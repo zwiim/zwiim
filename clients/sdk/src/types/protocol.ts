@@ -1961,6 +1961,8 @@ export type HostFeedEvent = { seq: number } & (
   | { type: "clone.changed"; payload: { clone: CloneJob } }
   | { type: "clone.removed"; payload: { clone_id: string } }
   | { type: "host.keep_awake_changed"; payload: KeepAwakeStatus }
+  /** Revision 52: an adapter's setup or health changed. Re-read `agent.list`. */
+  | { type: "agent.list_changed"; payload: Record<string, never> }
   /** Capability `downloads`: one started or moved (at most every 250 ms each). */
   | { type: "download.changed"; payload: { download: HostDownload } }
   | { type: "download.removed"; payload: { download_id: string } }
