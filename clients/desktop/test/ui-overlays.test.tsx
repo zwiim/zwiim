@@ -1,0 +1,340 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { useRef, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Menu, MenuItem } from "@/components/ui/menu";
+import { Popover } from "@/components/ui/popover";
+import { Tooltip } from "@/components/ui/tooltip";
+
+function PopoverHarness({
+  frequent = false,
+  onClose = () => {},
+}: {
+  frequent?: boolean;
+  onClose?(how: string): void;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(true);
+  return (
+    <div className="relative">
+      <button ref={anchor} onClick={() => setOpen((o) => !o)}>
+        Anchor
+      </button>
+      <Popover
+        open={open}
+        anchor={anchor}
+        label="Details"
+        frequent={frequent}
+        side="bottom"
+        align="start"
+        onClose={(how) => {
+          onClose(how);
+          setOpen(false);
+        }}
+      >
+        <input aria-label="Inside" />
+      </Popover>
+      <button>Elsewhere</button>
+    </div>
+  );
+}
+
+function MenuHarness({
+  onSelect = () => {},
+  onClose = () => {},
+}: {
+  onSelect?(): void;
+  onClose?(how: string): void;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button ref={anchor} onClick={() => setOpen((o) => !o)}>
+        Open
+      </button>
+      <Menu
+        open={open}
+        anchor={anchor}
+        label="Actions"
+        onClose={(how) => {
+          onClose(how);
+          setOpen(false);
+        }}
+      >
+        <MenuItem disabled>Off</MenuItem>
+        <MenuItem onSelect={onSelect} shortcut="⌘K">
+          First
+        </MenuItem>
+        <MenuItem>Middle</MenuItem>
+        <MenuItem>Last</MenuItem>
+      </Menu>
+    </div>
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("Popover", () => {
+  it("closes on Escape and returns focus to its anchor", () => {
+    const onClose = vi.fn();
+    render(<PopoverHarness onClose={onClose} />);
+    screen.getByLabelText("Inside").focus();
+    fireEvent.keyDown(screen.getByLabelText("Inside"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledWith("escape");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Anchor" }),
+    );
+  });
+
+  it("closes on an outside click without taking focus from what was clicked", () => {
+    const onClose = vi.fn();
+    render(<PopoverHarness onClose={onClose} />);
+    const other = screen.getByRole("button", { name: "Elsewhere" });
+    other.focus();
+    fireEvent.pointerDown(other);
+    expect(onClose).toHaveBeenCalledWith("outside");
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("ignores pointer presses inside it and on its anchor", () => {
+    const onClose = vi.fn();
+    render(<PopoverHarness onClose={onClose} />);
+    fireEvent.pointerDown(screen.getByLabelText("Inside"));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Anchor" }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps a closing popover mounted until its exit has played", () => {
+    vi.useFakeTimers();
+    render(<PopoverHarness />);
+    const popover = screen.getByRole("dialog", { name: "Details" });
+    expect(popover.getAttribute("data-state")).toBe("open");
+    fireEvent.click(screen.getByRole("button", { name: "Anchor" }));
+    expect(
+      screen.getByRole("dialog", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+    act(() => void vi.advanceTimersByTime(129));
+    expect(screen.queryByRole("dialog", { hidden: true })).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+  });
+
+  it("sets its transform origin from side and align", () => {
+    render(<PopoverHarness />);
+    expect(screen.getByRole("dialog").style.getPropertyValue("--origin")).toBe(
+      "top left",
+    );
+  });
+
+  it("animates in as an occasional popover and out as a frequent menu when frequent", () => {
+    const { unmount } = render(<PopoverHarness />);
+    expect(screen.getByRole("dialog").className).toContain(
+      "animate-popover-in",
+    );
+    unmount();
+    render(<PopoverHarness frequent />);
+    const popover = screen.getByRole("dialog");
+    expect(popover.className).not.toContain("animate-popover-in");
+    fireEvent.click(screen.getByRole("button", { name: "Anchor" }));
+    expect(screen.getByRole("dialog", { hidden: true }).className).toContain(
+      "animate-menu-out",
+    );
+  });
+});
+
+describe("Menu", () => {
+  const openByKeyboard = () => {
+    const trigger = screen.getByRole("button", { name: "Open" });
+    trigger.focus();
+    fireEvent.click(trigger, { detail: 0 });
+  };
+
+  it("moves through menu items with arrows, Home and End, skipping disabled ones", () => {
+    render(<MenuHarness />);
+    openByKeyboard();
+    const menu = screen.getByRole("menu", { name: "Actions" });
+    const [first, middle, last] = ["First", "Middle", "Last"].map((n) =>
+      screen.getByRole("menuitem", { name: new RegExp(n) }),
+    );
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(middle);
+    fireEvent.keyDown(menu, { key: "End" });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(menu, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(menu, { key: "Home" });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("selects with Enter and closes the menu", () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    render(<MenuHarness onSelect={onSelect} onClose={onClose} />);
+    openByKeyboard();
+    const first = screen.getByRole("menuitem", { name: /First/ });
+    fireEvent.keyDown(first, { key: "Enter" });
+    // A real browser turns Enter on a button into a click; jsdom does not.
+    fireEvent.click(first, { detail: 0 });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith("select");
+    expect(
+      screen.getByRole("menu", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+  });
+
+  it("does not select a disabled item", () => {
+    const onClose = vi.fn();
+    render(<MenuHarness onClose={onClose} />);
+    openByKeyboard();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Off" }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("focuses the first item when the menu opens from the keyboard", () => {
+    render(<MenuHarness />);
+    openByKeyboard();
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /First/ }),
+    );
+  });
+
+  it("focuses the menu itself when it opens from a pointer", () => {
+    render(<MenuHarness />);
+    fireEvent.click(screen.getByRole("button", { name: "Open" }), {
+      detail: 1,
+    });
+    expect(document.activeElement).toBe(screen.getByRole("menu"));
+  });
+
+  it("renders a shortcut in a kbd", () => {
+    render(<MenuHarness />);
+    openByKeyboard();
+    expect(
+      screen.getByRole("menuitem", { name: /First/ }).querySelector("kbd")
+        ?.textContent,
+    ).toBe("⌘K");
+  });
+
+  it("closes on Escape with focus back on the trigger", () => {
+    const onClose = vi.fn();
+    render(<MenuHarness onClose={onClose} />);
+    openByKeyboard();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledWith("escape");
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open" }),
+    );
+  });
+
+  it("opens frequent menus with no enter animation", () => {
+    render(<MenuHarness />);
+    openByKeyboard();
+    expect(screen.getByRole("menu").className).not.toContain(
+      "animate-popover-in",
+    );
+  });
+});
+
+describe("Tooltip", () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  const hovered = () => screen.getByRole("button").parentElement as HTMLElement;
+
+  it("shows after the delay on hover, at once on focus, and hides on Escape", () => {
+    render(
+      <Tooltip content="Save everything">
+        <button>Save</button>
+      </Tooltip>,
+    );
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(499));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByRole("tooltip").textContent).toBe("Save everything");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(
+      screen.getByRole("tooltip", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+    act(() => void vi.advanceTimersByTime(100));
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+
+    fireEvent.pointerLeave(hovered());
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    expect(screen.getByRole("tooltip").textContent).toBe("Save everything");
+    fireEvent.blur(screen.getByRole("button"));
+    act(() => void vi.advanceTimersByTime(100));
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+  });
+
+  it("does not show when the pointer leaves before the delay", () => {
+    render(
+      <Tooltip content="Tip" delay={300}>
+        <button>Go</button>
+      </Tooltip>,
+    );
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(200));
+    fireEvent.pointerLeave(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("hides when the trigger is pressed", () => {
+    render(
+      <Tooltip content="Tip">
+        <button>Go</button>
+      </Tooltip>,
+    );
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    fireEvent.pointerDown(screen.getByRole("button"));
+    expect(
+      screen.getByRole("tooltip", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+  });
+
+  it("describes its trigger, even a disabled button", () => {
+    render(
+      <Tooltip content="Nothing to save">
+        <button disabled>Save</button>
+      </Tooltip>,
+    );
+    const button = screen.getByRole("button", { name: "Save" });
+    expect(button.getAttribute("aria-describedby")).toBeNull();
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    const tip = screen.getByRole("tooltip");
+    expect(tip.id).not.toBe("");
+    expect(button.getAttribute("aria-describedby")).toBe(tip.id);
+  });
+
+  it("keeps the child's own handlers and description", () => {
+    const onFocus = vi.fn();
+    render(
+      <Tooltip content="Tip">
+        <button aria-describedby="hint" onFocus={onFocus}>
+          Go
+        </button>
+      </Tooltip>,
+    );
+    fireEvent.keyDown(document, { key: "Tab" });
+    act(() => screen.getByRole("button").focus());
+    expect(onFocus).toHaveBeenCalled();
+    expect(screen.getByRole("button").getAttribute("aria-describedby")).toBe(
+      `hint ${screen.getByRole("tooltip").id}`,
+    );
+  });
+});

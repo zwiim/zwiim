@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronsUpDown,
@@ -12,6 +12,7 @@ import {
   Smartphone,
   X,
 } from "lucide-react";
+import { focusMenu, moveMenuFocus } from "@/components/ui/menu";
 import type { AccountState } from "@/lib/account";
 import { errorMessage } from "@/lib/host-context";
 import { formatShortcut } from "@/lib/platform";
@@ -20,35 +21,11 @@ import { cn } from "@/lib/utils";
 import { Avatar } from "@/panels/Account";
 import type { SettingsTab } from "@/panels/Settings";
 
+// Moved to the shared Menu; re-exported so the panels that import them from here keep working.
+export { focusMenu, moveMenuFocus } from "@/components/ui/menu";
+
 const itemClass =
   "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-ui transition-colors disabled:opacity-50";
-
-/** Arrow Up/Down, Home and End move focus between a menu's enabled items (the ARIA menu pattern). */
-export function moveMenuFocus(e: ReactKeyboardEvent<HTMLElement>) {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
-  if (items.length === 0) return;
-  e.preventDefault();
-  const i = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    e.key === "Home"
-      ? 0
-      : e.key === "End"
-        ? items.length - 1
-        : e.key === "ArrowDown"
-          ? (i + 1) % items.length
-          : (i <= 0 ? items.length : i) - 1;
-  items[next].focus();
-}
-
-// Whether the last click came from a pointer: pressing Enter or Space on a button clicks it with detail 0.
-let clickedByPointer = false;
-window.addEventListener("click", (e) => (clickedByPointer = e.detail > 0), true);
-
-/** Focus for a menu that just opened: its first item from the keyboard; from a pointer, the menu, so no item wears the keyboard ring. */
-export function focusMenu(menu: HTMLElement | null) {
-  (clickedByPointer ? menu : menu?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)'))?.focus();
-}
 
 /**
  * The sidebar's footer: who is signed in, and a menu up from it to settings,
