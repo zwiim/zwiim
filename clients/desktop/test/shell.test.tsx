@@ -1569,10 +1569,24 @@ describe("start on a current Host", () => {
     c.dispose();
   });
 
+  it("reveals a collapsed sidebar when Add repository runs its flow there", async () => {
+    window.localStorage.setItem("zwiim.desktop.sidebar", JSON.stringify({ width: 240, collapsed: true }));
+    const t = currentHost([ws("r1"), { ...ws("p1"), is_git_repo: false, branch: null }]);
+    const pick = vi.fn(async () => null);
+    const c = await mount(t, <Workbench bridge={bridge({ pickFolder: pick })} />);
+    expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.sidebar")!).collapsed).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    await tick();
+    expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.sidebar")!).collapsed).toBe(false);
+    expect(pick).toHaveBeenCalledTimes(1);
+    c.dispose();
+  });
+
   it("with no workspaces at all, keeps the add-a-folder empty state", async () => {
     const t = currentHost([]);
     const c = await mount(t, <Workbench bridge={bridge()} />);
     expect(screen.getByText("No workspace yet")).toBeTruthy();
+    expect(screen.getByText("Add a project folder to get started.")).toBeTruthy();
     expect(screen.queryByText("Pick a repository to open one.")).toBeNull();
     c.dispose();
   });

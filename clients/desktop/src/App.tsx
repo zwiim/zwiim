@@ -400,6 +400,11 @@ export function Workbench({
   const [continueRequest, setContinueRequest] = useState<ContinueRequest | null>(null);
   // The empty state's Add repository: the sidebar runs its own add flow once per click.
   const [addRequest, setAddRequest] = useState(0);
+  const [revealAdd, setRevealAdd] = useState(false);
+  useEffect(() => {
+    if (revealAdd) setRevealAdd(false);
+  }, [revealAdd]);
+  const online = useOnline();
   const continues = useRef(0);
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
   const current = shownDocs.find((d) => docKey(d) === activeDoc) ?? null;
@@ -537,7 +542,7 @@ export function Workbench({
         drawer={sideDrawer}
         onDrawer={openSideDrawer}
         // A Continue shows the sidebar, where its dialog or "Preparing workspace…" appears.
-        reveal={continueRequest !== null}
+        reveal={continueRequest !== null || revealAdd}
         folded={browserWide && !!workspace && !readOnly}
         onUnfold={() => setBrowserWide(false)}
         rail={
@@ -789,10 +794,19 @@ export function Workbench({
               body={
                 publishable && workspaces?.some((w) => w.parent_workspace_id === null)
                   ? "Pick a repository to open one."
-                  : "Add a project folder from the sidebar to get started."
+                  : "Add a project folder to get started."
               }
               actions={
-                <Button size="sm" variant="secondary" onClick={() => setAddRequest((n) => n + 1)}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!online}
+                  onClick={() => {
+                    // The sidebar runs the flow and shows its errors and confirm, so it must be in view.
+                    setAddRequest((n) => n + 1);
+                    setRevealAdd(true);
+                  }}
+                >
                   Add repository
                 </Button>
               }
