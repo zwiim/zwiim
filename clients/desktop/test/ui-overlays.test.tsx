@@ -6,7 +6,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Popover } from "@/components/ui/popover";
@@ -69,7 +69,7 @@ function MenuHarness({
         }}
       >
         <MenuItem disabled>Off</MenuItem>
-        <MenuItem onSelect={onSelect} shortcut="⌘K">
+        <MenuItem onSelect={onSelect} shortcut="Mod+K">
           First
         </MenuItem>
         <MenuItem>Middle</MenuItem>
@@ -78,6 +78,13 @@ function MenuHarness({
     </div>
   );
 }
+
+// The platform is read once per module registry; pick the Mac before anything asks.
+beforeAll(() => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+  );
+});
 
 afterEach(() => {
   cleanup();
@@ -336,7 +343,7 @@ describe("Menu", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("selects with Enter and closes the menu", () => {
+  it("selects on the click that Enter produces, then closes with \"select\"", () => {
     const onSelect = vi.fn();
     const onClose = vi.fn();
     render(<MenuHarness onSelect={onSelect} onClose={onClose} />);
@@ -437,7 +444,7 @@ describe("Menu", () => {
     expect(document.activeElement).toBe(screen.getByRole("menu"));
   });
 
-  it("renders a shortcut in a kbd", () => {
+  it("renders a shortcut combo in a kbd, in the platform's keys", () => {
     render(<MenuHarness />);
     openByKeyboard();
     expect(

@@ -116,6 +116,7 @@ export function MenuItem({
   ...rest
 }: Omit<ComponentProps<"button">, "onClick" | "role"> & {
   onSelect?(): void;
+  /** A combo such as `"Mod+K"`, shown in this platform's keys by `Kbd`. */
   shortcut?: string;
 }) {
   const menu = useContext(MenuContext);
