@@ -478,6 +478,77 @@ describe("Tooltip", () => {
     expect(button.getAttribute("aria-describedby")).toBe(tip.id);
   });
 
+  it("renders into body with fixed positioning, out of reach of a clipping panel", () => {
+    render(
+      <div style={{ overflow: "hidden" }}>
+        <Tooltip content="Tip">
+          <button>Go</button>
+        </Tooltip>
+      </div>,
+    );
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    const tip = screen.getByRole("tooltip");
+    expect(tip.parentElement).toBe(document.body);
+    expect(hovered().contains(tip)).toBe(false);
+    expect(tip.style.position).toBe("fixed");
+    expect(tip.className).toContain("pointer-events-none");
+    expect(tip.className).toContain("animate-tooltip-in");
+  });
+
+  const rect = (top: number, left: number, width: number, height: number) =>
+    ({ top, left, width, height, bottom: top + height, right: left + width, x: left, y: top, toJSON() {} }) as DOMRect;
+
+  it("places itself above the trigger and flips below when there is no room on top", () => {
+    const { unmount } = render(
+      <Tooltip content="Tip">
+        <button>Go</button>
+      </Tooltip>,
+    );
+    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(rect(300, 100, 40, 20));
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    let tip = screen.getByRole("tooltip");
+    expect(tip.getAttribute("data-side")).toBe("top");
+    expect(tip.style.getPropertyValue("--origin")).toBe("bottom center");
+    expect(parseFloat(tip.style.top)).toBeLessThan(300);
+    unmount();
+
+    render(
+      <Tooltip content="Tip">
+        <button>Go</button>
+      </Tooltip>,
+    );
+    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(rect(2, 100, 40, 20));
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    tip = screen.getByRole("tooltip");
+    expect(tip.getAttribute("data-side")).toBe("bottom");
+    expect(tip.style.getPropertyValue("--origin")).toBe("top center");
+    expect(parseFloat(tip.style.top)).toBeGreaterThanOrEqual(22);
+  });
+
+  it("keeps itself 8px inside the viewport horizontally", () => {
+    render(
+      <Tooltip content="Tip">
+        <button>Go</button>
+      </Tooltip>,
+    );
+    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(rect(300, 0, 10, 20));
+    fireEvent.pointerEnter(hovered());
+    act(() => void vi.advanceTimersByTime(500));
+    expect(parseFloat(screen.getByRole("tooltip").style.left)).toBe(8);
+  });
+
+  it("passes a className to its wrapper", () => {
+    render(
+      <Tooltip content="Tip" className="w-full">
+        <button>Go</button>
+      </Tooltip>,
+    );
+    expect(hovered().className).toContain("w-full");
+  });
+
   it("keeps the child's own handlers and description", () => {
     const onFocus = vi.fn();
     render(
