@@ -52,7 +52,9 @@ export function Drawer({
     wasOpen.current = true;
     const active = document.activeElement;
     // A Strict Mode re-run finds focus already inside: the opener stays the one before.
-    if (active instanceof HTMLElement && !node?.contains(active)) opener.current = active;
+    // Nothing focused (body) is no opener: closing then goes to the center.
+    if (active instanceof HTMLElement && !node?.contains(active))
+      opener.current = active === document.body ? null : active;
     if (!node?.contains(document.activeElement)) node?.focus();
     // Unmounted while open (the shell changed mode); a Strict Mode re-run keeps the node.
     return () =>
@@ -68,7 +70,7 @@ export function Drawer({
       inert={!open}
     >
       <div
-        className="animate-fade-in data-[state=closed]:animate-fade-out absolute inset-0 bg-black/30"
+        className="animate-fade-in data-[state=closed]:animate-fade-out bg-scrim absolute inset-0"
         data-state={state}
         onPointerDown={onClose}
       />

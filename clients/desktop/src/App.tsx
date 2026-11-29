@@ -305,9 +305,28 @@ export function Workbench({
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
   // Docked, a drag stops where the panel would stop docking, rather than flipping it to a drawer mid-drag.
   const panelMax = Math.max(PANEL.min, Math.min(PANEL.max, panelRoom(windowWidth, sidebarTakes)));
-  /** The sidebar or the panel open as a drawer (in the modes that have one). */
+  /** The sidebar or the panel open as a drawer (in the modes that have one); one at a time. */
   const [sideDrawer, setSideDrawer] = useState(false);
   const [panelDrawer, setPanelDrawer] = useState(false);
+  function openSideDrawer(open: boolean) {
+    setSideDrawer(open);
+    if (open) setPanelDrawer(false);
+  }
+  function openPanelDrawer(open: boolean) {
+    setPanelDrawer(open);
+    if (open) setSideDrawer(false);
+  }
+  /** The workspace's center, where focus goes once a pick in the sidebar's drawer is done with it. */
+  const center = useRef<HTMLElement>(null);
+  // Read through a ref: a worktree created after an await is picked from an older render.
+  const sideDrawerOpen = useRef(false);
+  sideDrawerOpen.current = sideDrawer;
+  /** A worktree or session picked in the sidebar's drawer: the drawer closes and focus goes on to the center. */
+  function leaveSideDrawer() {
+    if (!sideDrawerOpen.current) return;
+    center.current?.focus();
+    setSideDrawer(false);
+  }
   // Crossing a breakpoint closes any open drawer; the drawer gives focus back as it goes.
   const modeKey = `${mode.sidebar}/${mode.panel}`;
   const [shownMode, setShownMode] = useState(modeKey);
@@ -386,6 +405,7 @@ export function Workbench({
 
   /** Show a workspace at the session last shown in it, else its newest one. */
   function selectWorkspace(id: string) {
+    leaveSideDrawer();
     setPane("workspace");
     if (id === workspaceId) return;
     const sessions = controller.store.getState().sessionsByWorkspace[id] ?? [];
@@ -485,7 +505,7 @@ export function Workbench({
       variant="ghost"
       title={`Show sidebar (${hint("toggle-sidebar")})`}
       aria-label="Show sidebar"
-      onClick={() => setSideDrawer(true)}
+      onClick={() => openSideDrawer(true)}
     >
       <Menu />
     </Button>
@@ -507,7 +527,7 @@ export function Workbench({
         onLayout={setSideLayout}
         mode={mode.sidebar}
         drawer={sideDrawer}
-        onDrawer={setSideDrawer}
+        onDrawer={openSideDrawer}
         // A Continue shows the sidebar, where its dialog or "Preparing workspace…" appears.
         reveal={continueRequest !== null}
         folded={browserWide && !!workspace && !readOnly}
@@ -570,6 +590,7 @@ export function Workbench({
           workspaceId={workspaceId}
           onSelectWorkspace={selectWorkspace}
           onSessionStarted={(wid, id) => {
+            leaveSideDrawer();
             setWorkspaceId(wid);
             selectSession(id);
           }}
@@ -580,7 +601,15 @@ export function Workbench({
           continueRequest={continueRequest}
           onContinued={() => setContinueRequest(null)}
         />
-        {automations && <AutomationsRow active={pane === "automations"} onOpen={() => setPane("automations")} />}
+        {automations && (
+          <AutomationsRow
+            active={pane === "automations"}
+            onOpen={() => {
+              setSideDrawer(false);
+              setPane("automations");
+            }}
+          />
+        )}
       </SidebarFrame>
       {settings && (
         <SettingsDialog
@@ -637,6 +666,7 @@ export function Workbench({
       )}
       {/* Hidden, not unmounted, behind the canvas: open files keep typing not yet saved. */}
       <main
+        ref={center}
         className={cn("flex min-w-0 flex-1 flex-col outline-none", pane === "automations" && "hidden")}
         // Where focus goes when a drawer closes and what opened it is gone.
         tabIndex={-1}
@@ -771,7 +801,7 @@ export function Workbench({
             mode={mode.panel}
             // Its drawer portals out of the hidden wrapper, so it stays shut behind the canvas.
             drawer={panelDrawer && pane === "workspace"}
-            onDrawer={setPanelDrawer}
+            onDrawer={openPanelDrawer}
           />
         </div>
       )}

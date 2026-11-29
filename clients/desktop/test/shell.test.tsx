@@ -1102,6 +1102,47 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("opens one drawer at a time: ⌘B over the panel's drawer swaps it for the sidebar's", async () => {
+      await resize(1000);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+      expect(drawer("Workspace panel")).toBeTruthy();
+      fireEvent.keyDown(document.activeElement!, { key: "b", ...MOD });
+      expect(drawer("Workspace panel")).toBeNull();
+      expect(drawer("Sidebar")!.contains(document.activeElement)).toBe(true);
+      // And back: a view's shortcut swaps the sidebar's for the panel's.
+      fireEvent.keyDown(document.activeElement!, { key: "E", shiftKey: true, ...MOD });
+      expect(drawer("Sidebar")).toBeNull();
+      expect(drawer("Workspace panel")!.contains(document.activeElement)).toBe(true);
+      c.dispose();
+    });
+
+    it("closes the sidebar's drawer on a worktree picked in it, focus going on to the center", async () => {
+      await resize(1000);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
+      fireEvent.click(within(drawer("Sidebar")!).getByText("repo-w2"));
+      await tick();
+      expect(drawer("Sidebar")).toBeNull();
+      expect(document.activeElement?.tagName).toBe("MAIN");
+      expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByText("old task")).toBeTruthy();
+      // The panel's drawer stays open on a file picked in it.
+      fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+      fireEvent.click(within(drawer("Workspace panel")!).getByText("a.txt"));
+      await tick();
+      expect(drawer("Workspace panel")).toBeTruthy();
+      expect(screen.getByText("hello from a")).toBeTruthy();
+      c.dispose();
+    });
+
+    it("dims under a drawer with the overlay scrim", async () => {
+      await resize(1000);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+      expect(drawer("Workspace panel")!.previousElementSibling!.classList).toContain("bg-scrim");
+      c.dispose();
+    });
+
     it("closes an open drawer when the window crosses a breakpoint", async () => {
       await resize(1000);
       const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
