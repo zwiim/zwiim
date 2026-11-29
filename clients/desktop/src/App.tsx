@@ -1247,7 +1247,17 @@ function WorkspacePanel({
   useShortcut("show-git", () => showView("git"), shortcuts);
   useShortcut("show-browser", () => showView("browser"), shortcuts);
   // A hidden panel opens with its terminal showing; an open one folds or unfolds it.
+  // With no terminal there is nothing to fold: the shortcut leads to New terminal instead, and the layout stays.
+  const [newTerminal, setNewTerminal] = useState(0);
+  const dock = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (newTerminal) dock.current?.querySelector<HTMLElement>("[data-new-terminal]")?.focus();
+  }, [newTerminal]);
   useShortcut("toggle-terminal", () => {
+    if (!hasTerminal) {
+      setShown(true);
+      return setNewTerminal((n) => n + 1);
+    }
     if (shown) return setLayout((l) => ({ ...l, terminalCollapsed: !l.terminalCollapsed }));
     setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l));
     setShown(true);
@@ -1399,6 +1409,7 @@ function WorkspacePanel({
           />
         )}
         <section
+          ref={dock}
           className={cn(
             "min-h-0 shrink-0 overflow-hidden",
             !splitDrag && "ease-std transition-[height] duration-200",
@@ -1416,6 +1427,7 @@ function WorkspacePanel({
             bar={terminalBar}
             onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
             leading={
+              hasTerminal && (
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -1429,6 +1441,7 @@ function WorkspacePanel({
               >
                 {layout.terminalCollapsed ? <ChevronUp /> : <ChevronDown />}
               </Button>
+              )
             }
           />
         </section>

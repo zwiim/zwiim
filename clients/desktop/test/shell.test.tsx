@@ -474,21 +474,41 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  /** A terminal in w1, as another client opens one (xterm is stood in for above). */
+  async function openTerminal(t: FakeTransport, workspace_id = "w1") {
+    t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    return async () => {
+      await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id } });
+      await tick();
+    };
+  }
+
   it("keeps the terminal dock a bar until a terminal exists, then expands it", async () => {
     const t = workbenchHost();
-    t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const open = await openTerminal(t);
     const c = await mount(t, <Workbench bridge={bridge()} />);
     const dock = screen.getByRole("region", { name: "Terminal" });
     expect(dock.style.height).toBe("2.25rem");
     expect(screen.queryByRole("separator", { name: "Resize terminal" })).toBeNull();
-    // The stored fold is untouched, and the bar offers the way forward.
-    expect(screen.getByTitle("Hide terminal")).toBeTruthy();
+    // Nothing to fold: no chevron, and the bar offers the way forward.
+    expect(screen.queryByTitle("Hide terminal")).toBeNull();
     expect(within(dock).getByRole("button", { name: "New terminal" })).toBeTruthy();
-    await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id: "w1" } });
-    await tick();
+    await open();
     expect(dock.style.height).toBe("40%");
     expect(screen.getByRole("separator", { name: "Resize terminal" })).toBeTruthy();
+    expect(screen.getByTitle("Hide terminal")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("sends ⌃` to New terminal while there is none, leaving the layout alone", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    const before = window.localStorage.getItem("zwiim.desktop.panel");
+    fireEvent.keyDown(window, { key: "`", ctrlKey: true, code: "Backquote" });
+    expect(document.activeElement).toBe(
+      within(screen.getByRole("region", { name: "Terminal" })).getByRole("button", { name: "New terminal" }),
+    );
+    expect(window.localStorage.getItem("zwiim.desktop.panel")).toBe(before);
     c.dispose();
   });
 
@@ -761,7 +781,9 @@ describe("workbench", () => {
 
   it("collapses the workspace panel without losing its state, and remembers it", async () => {
     const t = workbenchHost();
+    const open = await openTerminal(t);
     const c = await mount(t, <Workbench bridge={bridge()} />);
+    await open();
     fireEvent.click(screen.getByText("a.txt"));
     await tick();
     fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
@@ -953,7 +975,10 @@ describe("workbench", () => {
     });
 
     it("hides and shows the terminal with ⌃`, opening a hidden panel first", async () => {
-      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      const t = workbenchHost();
+      const open = await openTerminal(t);
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      await open();
       press("`", { ctrlKey: true, code: "Backquote" });
       expect(stored("panel").terminalCollapsed).toBe(true);
       expect(screen.getByTitle("Show terminal")).toBeTruthy();
@@ -1009,7 +1034,10 @@ describe("workbench", () => {
     });
 
     it("leaves ⌃Tab to a focused terminal, but ⌃` still hides it", async () => {
-      const c = await withFileTab();
+      const t = gitHost();
+      const open = await openTerminal(t, "w2");
+      const c = await withFileTab(t);
+      await open();
       const xterm = document.createElement("div");
       xterm.className = "xterm";
       xterm.tabIndex = 0;
@@ -1223,7 +1251,10 @@ describe("workbench", () => {
         JSON.stringify({ width: 360, collapsed: true, terminal: 0.4, terminalCollapsed: true }),
       );
       await resize(1000);
-      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      const t = workbenchHost();
+      const open = await openTerminal(t);
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      await open();
       fireEvent.keyDown(window, { key: "∫", altKey: true, code: "KeyB", ...MOD });
       expect(within(drawer("Workspace panel")!).getByTestId("workspace-panel").getAttribute("aria-hidden")).not.toBe(
         "true",

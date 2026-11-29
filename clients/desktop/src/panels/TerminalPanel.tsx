@@ -220,7 +220,7 @@ export function TerminalPanel({
           </div>
         ))}
         {bar && list.length === 0 ? (
-          <Button size="xs" variant="ghost" onClick={spawn} disabled={!online}>
+          <Button size="xs" variant="ghost" data-new-terminal onClick={spawn} disabled={!online}>
             <Plus />
             New terminal
           </Button>
@@ -230,6 +230,7 @@ export function TerminalPanel({
             variant="ghost"
             title="New terminal"
             aria-label="New terminal"
+            data-new-terminal
             onClick={spawn}
             disabled={!online}
           >
