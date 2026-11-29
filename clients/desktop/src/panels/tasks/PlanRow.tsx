@@ -12,7 +12,16 @@ import { TaskPanel } from "./TaskList";
  * the composer's Tasks button does, there in the chat. It reads the session itself, so the history row
  * that holds it does not redraw as the plan moves.
  */
-export function PlanRow({ sessionId, className }: { sessionId: string; className?: string }) {
+export function PlanRow({
+  sessionId,
+  side = "bottom",
+  className,
+}: {
+  sessionId: string;
+  /** Under the running turn, at the chat's foot, it opens upward. */
+  side?: "top" | "bottom";
+  className?: string;
+}) {
   const view = useHost((s) => s.sessions[sessionId]);
   const plan = madePlan(view);
   const [open, setOpen] = useState(false);
@@ -36,7 +45,7 @@ export function PlanRow({ sessionId, className }: { sessionId: string; className
         <Popover
           open={open}
           anchor={button}
-          side="bottom"
+          side={side}
           align="start"
           label="Tasks"
           onClose={() => setOpen(false)}

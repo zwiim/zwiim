@@ -379,6 +379,8 @@ describe("plan history row and ⌘⇧L", () => {
     const open = within(row).getByRole("button", { name: "Made a plan · 5 tasks" });
     fireEvent.click(open);
     const list = within(row).getByRole("dialog", { name: "Tasks" });
+    // At the chat's foot it opens upward.
+    expect(list.className).toMatch(/\bbottom-full\b/);
     expect(within(list).getByTestId("tasks-header").textContent).toBe("Tasks · 2 of 5 done · 3 left");
     expect(within(list).getAllByRole("listitem")).toHaveLength(5);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });

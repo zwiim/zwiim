@@ -746,6 +746,7 @@ function OpenSession({
   // The plan's row in the chat: under the running turn while it works through it, else where the
   // saved plan was made. It reads the session itself, so the rows around it do not redraw.
   const planRow = useMemo(() => <PlanRow sessionId={sessionId} />, [sessionId]);
+  const livePlanRow = useMemo(() => <PlanRow sessionId={sessionId} side="top" />, [sessionId]);
   // A turn that just ended keeps its list until the history that saves it is read.
   const livePlan = planned && currentPlan(view)?.state === "working";
   const planAt = planned && view && !livePlan ? planTurn(view) : -1;
@@ -945,7 +946,7 @@ function OpenSession({
                 <LiveTurnView
                   className={startsTurn(view.settled)}
                   turn={view.settled}
-                  plan={livePlan && !running ? planRow : undefined}
+                  plan={livePlan && !running ? livePlanRow : undefined}
                   userCard={liveFirst && liveFirst === view.settled.userMessage ? firstCard : undefined}
                   background={view.background}
                   earlier={earlier}
@@ -961,7 +962,7 @@ function OpenSession({
                   streaming={running}
                   reconnecting={view.reconnecting}
                   animate
-                  plan={livePlan && running ? planRow : undefined}
+                  plan={livePlan && running ? livePlanRow : undefined}
                   background={view.background}
                   earlier={earlier}
                   from={continues === view.live ? carried : 0}
