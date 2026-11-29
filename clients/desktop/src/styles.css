@@ -607,7 +607,8 @@
   }
 }
 
-/* Reduce Motion: nothing moves or loops; state changes stay as instant cross-fades. */
+/* Reduce Motion: nothing moves or loops; state changes stay as instant cross-fades.
+   The system's setting and Zwiim's own (the reduce-motion class) do the same. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -617,6 +618,20 @@
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
+}
+:root.reduce-motion *,
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  scroll-behavior: auto !important;
+}
+/* A theme or palette switch lands at once: transitions are off for the one frame it takes. */
+:root.switching-theme *,
+:root.switching-theme *::before,
+:root.switching-theme *::after {
+  transition: none !important;
 }
 /*
  * Book markdown (Settings → Appearance): a markdown file's preview set as a

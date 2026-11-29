@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 /** The exit animations' length (DESIGN.md "Motion": dialogs leave in 130ms). */
@@ -48,7 +49,7 @@ export function Dialog({
         if (opener?.isConnected && (document.activeElement === document.body || document.activeElement === null)) {
           opener.focus();
         }
-        const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? true;
+        const reduce = prefersReducedMotion(true);
         if (reduce) return;
         const ghost = node.cloneNode(true) as HTMLElement;
         ghost.setAttribute("aria-hidden", "true");

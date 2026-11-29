@@ -45,6 +45,7 @@ import { pastedFiles } from "@/attachments/long-paste";
 import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/usePendingAttachments";
 import { Button } from "@/components/ui/button";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
 import { agentChoices, autoConvertLongText, followUpMode, rememberAgentChoices, rememberModelEffort, modelFast, sendKey } from "@/lib/prefs";
@@ -1298,7 +1299,7 @@ function useStickToBottom(ref: React.RefObject<HTMLDivElement | null>, deps: unk
 
   const glide = useCallback(
     (el: HTMLDivElement, smooth: boolean) => {
-      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const reduce = prefersReducedMotion();
       if (!smooth || reduce || typeof requestAnimationFrame !== "function") {
         stop();
         el.scrollTop = el.scrollHeight;

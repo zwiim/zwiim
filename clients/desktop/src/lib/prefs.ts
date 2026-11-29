@@ -314,6 +314,26 @@ export function rememberCodeLigatures(on: boolean): void {
   write("code_ligatures", on);
 }
 
+/** The window's color set: warm neutrals, or the cooler greys. */
+export type Palette = "warm" | "cool";
+
+export function palette(): Palette {
+  return read<unknown>("palette", "warm") === "cool" ? "cool" : "warm";
+}
+
+export function rememberPalette(value: Palette): void {
+  write("palette", value);
+}
+
+/** Whether Zwiim stops its own animations even when the system allows them. */
+export function reduceMotion(): boolean {
+  return read<unknown>("reduce_motion", false) === true;
+}
+
+export function rememberReduceMotion(on: boolean): void {
+  write("reduce_motion", on);
+}
+
 /** Whether the dark theme draws with less contrast: lifted greys, dimmer text. */
 export function softDark(): boolean {
   return read<unknown>("soft_dark", false) === true;

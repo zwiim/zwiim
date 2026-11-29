@@ -6,6 +6,7 @@ import { Dialog } from "@/components/ui/dialog";
 import type { AccountState } from "@/lib/account";
 import type { NativeBridge } from "@/lib/bridge";
 import { useHost } from "@/lib/host-context";
+import { prefersReducedMotion } from "@/lib/motion";
 import { formatShortcut, isModKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { RemoteLink } from "@/panels/ConnectionStatus";
@@ -223,7 +224,7 @@ function useFlash(body: RefObject<HTMLDivElement | null>, target: SettingsTarget
       const row = root.querySelector<HTMLElement>(`[data-setting-id="${id}"]`);
       if (!row) return false;
       marked = row;
-      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? true;
+      const reduce = prefersReducedMotion(true);
       row.scrollIntoView?.({ block: "center", behavior: reduce ? "auto" : "smooth" });
       row.setAttribute("data-flash", "");
       unmark = setTimeout(() => row.removeAttribute("data-flash"), FLASH_MS);

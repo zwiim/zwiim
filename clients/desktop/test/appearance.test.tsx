@@ -13,21 +13,27 @@ import {
 } from "@/lib/appearance";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
+import { prefersReducedMotion } from "@/lib/motion";
 import { platform } from "@/lib/platform";
 import {
   codeLigatures,
   colorVision,
   fonts,
   markdownStyle,
+  palette,
+  reduceMotion,
   rememberCodeLigatures,
   rememberColorVision,
   rememberFonts,
+  rememberPalette,
+  rememberReduceMotion,
   rememberSoftDark,
   rememberWelcomed,
   rememberZoom,
   softDark,
   zoom,
 } from "@/lib/prefs";
+import { applyTheme } from "@/lib/theme";
 import { FakeTransport, tick } from "./fakes";
 import { openSettings } from "./ui";
 
@@ -37,8 +43,9 @@ beforeEach(() => {
   rememberWelcomed();
   const root = document.documentElement;
   root.style.removeProperty("--font-mono");
-  root.classList.remove("no-code-ligatures", "soft-dark");
+  root.classList.remove("no-code-ligatures", "soft-dark", "reduce-motion", "switching-theme", "dark");
   root.removeAttribute("data-color-vision");
+  root.removeAttribute("data-palette");
 });
 
 function bridge(extra: Partial<NativeBridge> = {}): NativeBridge {
@@ -157,6 +164,65 @@ describe("appearance preferences", () => {
     expect(root.classList.contains("soft-dark")).toBe(false);
     expect(root.hasAttribute("data-color-vision")).toBe(false);
     stop();
+  });
+
+  it("starts Warm, keeps only known palettes, and remembers Reduce motion", () => {
+    expect(palette()).toBe("warm");
+    rememberPalette("cool");
+    expect(palette()).toBe("cool");
+    window.localStorage.setItem("zwiim.desktop.palette", JSON.stringify("neon"));
+    expect(palette()).toBe("warm");
+    expect(reduceMotion()).toBe(false);
+    rememberReduceMotion(true);
+    expect(reduceMotion()).toBe(true);
+  });
+
+  it("marks the window with the palette and Reduce motion at once, and follows changes", () => {
+    const root = document.documentElement;
+    const stop = watchAppearance(bridge());
+    expect(root.getAttribute("data-palette")).toBe("warm");
+    expect(root.classList.contains("reduce-motion")).toBe(false);
+    rememberPalette("cool");
+    rememberReduceMotion(true);
+    expect(root.getAttribute("data-palette")).toBe("cool");
+    expect(root.classList.contains("reduce-motion")).toBe(true);
+    rememberReduceMotion(false);
+    expect(root.classList.contains("reduce-motion")).toBe(false);
+    stop();
+  });
+
+  describe("without transitions", () => {
+    const root = document.documentElement;
+    let frames: FrameRequestCallback[];
+    beforeEach(() => {
+      frames = [];
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("suppresses transitions for one frame while the theme switches", () => {
+      applyTheme("dark");
+      expect(root.classList.contains("dark")).toBe(true);
+      expect(root.classList.contains("switching-theme")).toBe(true);
+      frames.forEach((cb) => cb(0));
+      expect(root.classList.contains("switching-theme")).toBe(false);
+    });
+
+    it("suppresses transitions for one frame while the palette switches, but not at start", () => {
+      const stop = watchAppearance(bridge());
+      expect(root.classList.contains("switching-theme")).toBe(false);
+      rememberPalette("cool");
+      expect(root.classList.contains("switching-theme")).toBe(true);
+      frames.forEach((cb) => cb(0));
+      expect(root.classList.contains("switching-theme")).toBe(false);
+      stop();
+    });
+  });
+
+  it("counts the Reduce motion setting as reduced motion", () => {
+    expect(prefersReducedMotion()).toBe(false);
+    rememberReduceMotion(true);
+    expect(prefersReducedMotion()).toBe(true);
   });
 });
 
