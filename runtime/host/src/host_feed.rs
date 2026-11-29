@@ -31,6 +31,9 @@
 //! not part of the snapshot; a client that missed some lists them with
 //! `connector.executions`.
 //!
+//! Adapter setup and health come from the adapter watch: any move publishes
+//! `agent.list_changed`, with no payload, for clients to re-read `agent.list`.
+//!
 //! `epoch` names this feed's generation (one per host process) and `seq` is
 //! contiguous within it. There is no replay: a subscriber that falls behind
 //! gets a fresh snapshot instead.
