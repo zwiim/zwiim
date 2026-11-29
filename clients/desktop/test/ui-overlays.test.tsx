@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Dialog } from "@/components/ui/dialog";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Popover } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -349,6 +350,46 @@ describe("Menu", () => {
     expect(
       screen.getByRole("menu", { hidden: true }).getAttribute("data-state"),
     ).toBe("closed");
+  });
+
+  it("hands focus back to the trigger when an item is chosen, before the menu goes inert", () => {
+    render(<MenuHarness />);
+    openByKeyboard();
+    fireEvent.click(screen.getByRole("menuitem", { name: /First/ }), { detail: 0 });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open" }));
+  });
+
+  it("lets a dialog opened from an item return focus to the menu trigger", async () => {
+    vi.useFakeTimers();
+    function WithDialog() {
+      const anchor = useRef<HTMLButtonElement>(null);
+      const [open, setOpen] = useState(false);
+      const [dialog, setDialog] = useState(false);
+      return (
+        <div className="relative">
+          <button ref={anchor} onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <Menu open={open} anchor={anchor} label="Actions" onClose={() => setOpen(false)}>
+            <MenuItem onSelect={() => setDialog(true)}>Rename</MenuItem>
+          </Menu>
+          {dialog && (
+            <Dialog aria-label="Rename" onClose={() => setDialog(false)}>
+              <button>Done</button>
+            </Dialog>
+          )}
+        </div>
+      );
+    }
+    render(<WithDialog />);
+    openByKeyboard();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }), { detail: 0 });
+    // The menu's exit plays out and it unmounts while the dialog is up.
+    act(() => void vi.advanceTimersByTime(200));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open" }));
   });
 
   it("does not select a disabled item", () => {

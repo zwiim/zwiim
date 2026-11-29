@@ -5,6 +5,7 @@ import {
   useRef,
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from "react";
 import { cn } from "@/lib/utils";
 import { Kbd } from "./kbd";
@@ -15,7 +16,8 @@ import { Popover, type PopoverProps } from "./popover";
  *   onClose(how: "escape" | "outside" | "select")
  *     escape  Esc was pressed; focus is back on the anchor.
  *     outside a pointer went down away from the menu and its anchor.
- *     select  a MenuItem was chosen (its onSelect has already run).
+ *     select  a MenuItem was chosen: focus moved to the anchor first, then its onSelect ran (so a dialog
+ *             it opens returns focus to the anchor).
  *   Arrow Up/Down wrap over the enabled items, Home/End jump; opened from the keyboard it focuses the
  *   first item, opened by a pointer it focuses the menu itself, so no item wears the keyboard ring.
  */
@@ -59,7 +61,10 @@ export function focusMenu(menu: HTMLElement | null) {
   )?.focus();
 }
 
-const MenuContext = createContext<(() => void) | null>(null);
+const MenuContext = createContext<{
+  anchor: RefObject<HTMLElement | null>;
+  close(): void;
+} | null>(null);
 
 export type MenuProps = Omit<PopoverProps, "frequent" | "role" | "onClose"> & {
   onClose(how: "escape" | "outside" | "select"): void;
@@ -67,6 +72,7 @@ export type MenuProps = Omit<PopoverProps, "frequent" | "role" | "onClose"> & {
 
 export function Menu({
   open,
+  anchor,
   onClose,
   onKeyDown,
   children,
@@ -80,6 +86,7 @@ export function Menu({
     <Popover
       {...rest}
       ref={ref}
+      anchor={anchor}
       open={open}
       onClose={onClose}
       frequent
@@ -90,7 +97,7 @@ export function Menu({
       }}
       className={cn("flex min-w-44 flex-col gap-0.5 p-1", rest.className)}
     >
-      <MenuContext.Provider value={() => onClose("select")}>
+      <MenuContext.Provider value={{ anchor, close: () => onClose("select") }}>
         {children}
       </MenuContext.Provider>
     </Popover>
@@ -108,16 +115,21 @@ export function MenuItem({
   onSelect?(): void;
   shortcut?: string;
 }) {
-  const close = useContext(MenuContext);
+  const menu = useContext(MenuContext);
   return (
     <button
       type="button"
       {...rest}
       role="menuitem"
       disabled={disabled}
-      onClick={() => {
+      onClick={(e) => {
+        // The menu goes inert as it closes; focus still in it would fall to body. Hand it to the trigger
+        // first, so a dialog that `onSelect` opens takes the trigger as the place to return to.
+        const list = e.currentTarget.closest('[role="menu"]');
+        if (list?.contains(document.activeElement))
+          menu?.anchor.current?.focus();
         onSelect?.();
-        close?.();
+        menu?.close();
       }}
       className={cn(
         "rounded-control text-ui hover:bg-muted focus-visible:bg-muted flex h-8 w-full items-center gap-2 px-2 text-left transition-colors duration-120 disabled:cursor-not-allowed disabled:opacity-50",
