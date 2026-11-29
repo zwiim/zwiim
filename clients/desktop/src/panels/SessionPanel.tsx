@@ -62,6 +62,7 @@ import { UnreachableCard } from "./UnreachableCard";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
 import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type ComposerDraft } from "./forkedDraft";
 import { PlanStrip } from "./PlanStrip";
+import { QueueChips } from "./tasks/QueueChips";
 import { TasksButton } from "./tasks/TasksButton";
 import { showsTurnRail, TurnRail } from "./TurnRail";
 import { HostDownloads } from "./HostDownloads";
@@ -1129,6 +1130,9 @@ function OpenSession({
               )}
             </>
           }
+          queue={(put) => (
+            <QueueChips sessionId={sessionId} items={railFollowUps} running={running} disabled={!online} onPull={put} />
+          )}
           tools={
             view && (
               <TasksButton
@@ -1492,6 +1496,8 @@ function Composer(props: {
   dock?: React.ReactNode;
   /** Inside, above the message: mode warnings. */
   banner?: React.ReactNode;
+  /** Inside, above the message: the queued follow-ups, given what puts one back in the box. */
+  queue?(put: (text: string) => void): React.ReactNode;
   leading?: React.ReactNode;
   controls?: React.ReactNode;
   /** After the controls, before connectors and attach: the Tasks button and the context ring. */
@@ -1652,6 +1658,11 @@ function Composer(props: {
         >
           {slash.menu}
           {props.banner}
+          {props.queue?.((pulled) => {
+            // A draft already in the box stays, after the message taken back.
+            setText((t) => (t.trim() ? `${pulled}\n\n${t}` : pulled));
+            area.current?.focus();
+          })}
           <PendingAttachments
             className="px-4 pt-3"
             leading={

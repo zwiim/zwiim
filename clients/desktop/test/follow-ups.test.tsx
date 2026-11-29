@@ -125,37 +125,77 @@ describe("follow-ups", () => {
     controller.dispose();
   });
 
-  it("lists the queue to edit, remove, or send one next", async () => {
+  it("shows queued messages as chips inside the composer, above the text", async () => {
     const t = host([queued("f1", "first"), queued("f2", "", 2)]);
     const { controller, status } = await open(t);
     await status("prompting");
-    // The queue opens in the turn rail, beside how long the agent has worked.
-    const rail = within(screen.getByTestId("turn-rail"));
-    expect(rail.getByRole("status").textContent).toMatch(/^Working · /);
-    expect(rail.getByRole("button", { name: "Queue, 2 waiting" }).getAttribute("aria-expanded")).toBe("true");
-    const list = within(screen.getByTestId("follow-ups"));
-    const [first, second] = list.getAllByTestId("follow-up");
-    expect(first!.textContent).toContain("first");
-    expect(second!.textContent).toContain("Attachments only");
-    expect(second!.textContent).toContain("2");
-    // The first already goes next.
-    expect(within(first!).queryByText("Send next")).toBeNull();
+    const composer = screen.getByTestId("composer");
+    const chips = within(composer).getAllByTestId("queued-chip");
+    expect(chips).toHaveLength(2);
+    expect(chips[0]!.textContent).toContain("first");
+    expect(chips[1]!.textContent).toContain("Attachments only");
+    expect(chips[1]!.textContent).toContain("2");
+    const box = within(composer).getByRole("textbox");
+    expect(chips[0]!.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The full text shows in the tooltip.
+    const text = screen.getByRole("button", { name: "Edit queued message: first" });
+    fireEvent.pointerEnter(text.parentElement!);
+    await act(() => new Promise((r) => setTimeout(r, 550)));
+    expect(screen.getByRole("tooltip").textContent).toBe("first");
+    controller.dispose();
+  });
 
-    fireEvent.click(within(second!).getByText("Send next"));
-    await tick();
-    expect(calls(t, "session.follow_up_send")).toEqual([{ session_id: "s1", follow_up_id: "f2" }]);
-
-    fireEvent.click(within(first!).getByLabelText("Edit follow-up"));
-    const input = list.getByLabelText("Follow-up text");
-    fireEvent.change(input, { target: { value: "  first, but better " } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await tick();
-    expect(calls(t, "session.follow_up_edit")).toEqual([{ session_id: "s1", follow_up_id: "f1", text: "first, but better" }]);
-    expect(list.queryByLabelText("Follow-up text")).toBeNull();
-
-    fireEvent.click(within(first!).getByLabelText("Remove follow-up"));
+  it("deletes a chip with ×, named by the start of its text", async () => {
+    const long = "Then open a PR against master with a short summary of the lock and why it lives there";
+    const t = host([queued("f1", long)]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Remove queued message: Then open a PR against master with a…" }));
     await tick();
     expect(calls(t, "session.follow_up_remove")).toEqual([{ session_id: "s1", follow_up_id: "f1" }]);
+    controller.dispose();
+  });
+
+  it("pulls a chip's message back into the box to edit, out of the queue", async () => {
+    const t = host([queued("f1", "first"), queued("f2", "second")]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: second" }));
+    await tick();
+    expect(calls(t, "session.follow_up_remove")).toEqual([{ session_id: "s1", follow_up_id: "f2" }]);
+    const box = screen.getByPlaceholderText(/^Add a follow-up/) as HTMLTextAreaElement;
+    expect(box.value).toBe("second");
+    expect(document.activeElement).toBe(box);
+    controller.dispose();
+  });
+
+  it("edits a chip with files in place, so its files stay queued", async () => {
+    const t = host([queued("f1", "see these", 2)]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: see these" }));
+    const input = screen.getByLabelText("Queued message text");
+    fireEvent.change(input, { target: { value: "  see these, but better " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await tick();
+    expect(calls(t, "session.follow_up_edit")).toEqual([{ session_id: "s1", follow_up_id: "f1", text: "see these, but better" }]);
+    expect(calls(t, "session.follow_up_remove")).toEqual([]);
+    expect(screen.queryByLabelText("Queued message text")).toBeNull();
+    controller.dispose();
+  });
+
+  it("sends one next from the chip's context menu", async () => {
+    const t = host([queued("f1", "first"), queued("f2", "second")]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    // The first already goes next.
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Edit queued message: first" }));
+    expect((screen.getByRole("menuitem", { name: "Sends next" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Edit queued message: second" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Send this one next" }));
+    await tick();
+    expect(calls(t, "session.follow_up_send")).toEqual([{ session_id: "s1", follow_up_id: "f2" }]);
     controller.dispose();
   });
 
@@ -164,49 +204,24 @@ describe("follow-ups", () => {
     const { controller, status } = await open(t);
     await status("connected");
     expect(within(screen.getByTestId("turn-rail")).getByRole("status").textContent).toMatch(/^Paused/);
-    const list = within(screen.getByTestId("follow-ups"));
-    expect(list.getAllByText("Send now")).toHaveLength(2);
     // A new message joins the held queue rather than going ahead of it.
     expect(screen.getByLabelText("Queue message")).toBeTruthy();
-    fireEvent.click(list.getAllByText("Send now")[0]!);
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Edit queued message: first" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Send this one now" }));
     await tick();
     expect(calls(t, "session.follow_up_send")).toEqual([{ session_id: "s1", follow_up_id: "f1" }]);
     controller.dispose();
   });
 
-  it("opens the queue in the turn rail as one is added, and the context beside it", async () => {
+  it("follows the queue as the host changes it, with no chips when nothing waits", async () => {
     const t = host();
-    const { controller } = await open(t);
-    expect(screen.queryByTestId("turn-rail")).toBeNull();
-    await act(async () =>
-      t.frame({
-        subscription_id: "sub-1",
-        session_id: "s1",
-        type: "snapshot",
-        epoch: "e",
-        event_seq: 1,
-        snapshot: snapshot({ status: "prompting", usage: { used: 800000, size: 1000000 } }),
-      } as never),
-    );
-    const rail = within(screen.getByTestId("turn-rail"));
-    expect(rail.queryByRole("button", { name: /^Queue/ })).toBeNull();
-    fireEvent.click(rail.getByRole("button", { name: "Context, 80% in use" }));
-    expect(screen.getByTestId("rail-context").textContent).toContain("800,000");
-    await t.feedEvent("session.changed", { session: summary([queued("f1", "first")]) });
-    expect(rail.getByRole("button", { name: "Queue, 1 waiting" }).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.queryByTestId("rail-context")).toBeNull();
-    fireEvent.click(rail.getByRole("button", { name: "Queue, 1 waiting" }));
-    expect(screen.queryByTestId("follow-ups")).toBeNull();
-    controller.dispose();
-  });
-
-  it("follows the queue as the host changes it", async () => {
-    const t = host([queued("f1", "first")]);
     const { controller, status } = await open(t);
     await status("prompting");
-    expect(screen.getAllByTestId("follow-up")).toHaveLength(1);
+    expect(screen.queryByTestId("queued")).toBeNull();
+    await t.feedEvent("session.changed", { session: summary([queued("f1", "first")]) });
+    expect(screen.getAllByTestId("queued-chip")).toHaveLength(1);
     await t.feedEvent("session.changed", { session: summary([]) });
-    expect(screen.queryByTestId("follow-ups")).toBeNull();
+    expect(screen.queryByTestId("queued")).toBeNull();
     controller.dispose();
   });
 
@@ -217,7 +232,7 @@ describe("follow-ups", () => {
     await status("prompting");
     expect(screen.getByPlaceholderText(/^Draft your next message/)).toBeTruthy();
     expect(screen.queryByLabelText("Queue message")).toBeNull();
-    expect(screen.queryByTestId("follow-ups")).toBeNull();
+    expect(screen.queryByTestId("queued")).toBeNull();
     controller.dispose();
   });
 

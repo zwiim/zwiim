@@ -7,11 +7,10 @@ import { useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 
 import { ContextDetails } from "./ContextRing";
-import { FollowUpQueue } from "./FollowUpQueue";
 import { Popover, StepList } from "./PlanStrip";
 import { turnStart } from "./Transcript";
 
-type Panel = "queue" | "context";
+type Panel = "context";
 
 /** Whether the turn rail shows: a turn runs, or follow-ups wait. */
 export function showsTurnRail(running: boolean, followUps: readonly QueuedFollowUp[]): boolean {
@@ -44,15 +43,9 @@ export function TurnRail({
   const plan = progress ? derivePlanUi(view) : null;
   const working = plan?.kind === "working" ? plan : null;
   const fraction = contextFraction(view.usage);
-  const [open, setOpen] = useState<Panel | null>(followUps.length > 0 ? "queue" : null);
+  const [panel, setOpen] = useState<Panel | null>(null);
   const [steps, setSteps] = useState(false);
   const stepsButton = useRef<HTMLButtonElement>(null);
-  const queued = useRef(followUps.length);
-  useEffect(() => {
-    if (followUps.length > queued.current) setOpen("queue");
-    queued.current = followUps.length;
-  }, [followUps.length]);
-  const panel = open === "queue" && followUps.length === 0 ? null : open;
   const toggle = (p: Panel) => setOpen((o) => (o === p ? null : p));
   const tab = (on: boolean) =>
     cn(
@@ -90,18 +83,6 @@ export function TurnRail({
             <ChevronUp aria-hidden className={cn("text-faint size-3 shrink-0 transition-transform", steps && "rotate-180")} />
           </button>
         )}
-        {followUps.length > 0 && (
-          <button
-            type="button"
-            className={tab(panel === "queue")}
-            aria-label={`Queue, ${followUps.length} waiting`}
-            aria-expanded={panel === "queue"}
-            onClick={() => toggle("queue")}
-          >
-            Queue
-            <span className="text-foreground font-mono tabular-nums">{followUps.length}</span>
-          </button>
-        )}
         {fraction !== null && (
           <button
             type="button"
@@ -115,7 +96,6 @@ export function TurnRail({
           </button>
         )}
       </div>
-      {panel === "queue" && <FollowUpQueue sessionId={sessionId} items={followUps} running={running} disabled={disabled} />}
       {panel === "context" && (
         <div className="flex flex-col gap-2.5 px-3 pb-1 text-xs" data-testid="rail-context">
           <ContextDetails view={view} agent={agent} />
