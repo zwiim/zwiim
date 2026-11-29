@@ -12,6 +12,7 @@ import { HostProvider } from "@/lib/host-context";
 import { rememberAgentChoices } from "@/lib/prefs";
 import { UnattendedBanner } from "@/panels/OptionsBar";
 import { newSessionOptions, SessionPanel } from "@/panels/SessionPanel";
+import { hint, shortcut } from "@/lib/shortcuts";
 import { FakeTransport, tick } from "./fakes";
 
 afterEach(cleanup);
@@ -316,7 +317,7 @@ describe("new session options", () => {
   it("cycles effort and mode from the composer in a new session", async () => {
     const { controller } = await newSession([claude()]);
     const box = screen.getByPlaceholderText(/^Describe the task/);
-    fireEvent.keyDown(box, { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(box, { key: ">", code: "Period", ctrlKey: true, shiftKey: true });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
     expect(chip().getAttribute("aria-label")).toBe("Ask mode, Claude Code, Sonnet, High effort");
     controller.dispose();
@@ -361,7 +362,7 @@ describe("open session options", () => {
     controller.dispose();
   });
 
-  it("opens the picker with Command . and cycles effort and mode with Command Shift / and Shift Tab", async () => {
+  it("opens the picker with Command . and cycles effort and mode with Command Shift . and Shift Tab", async () => {
     const t = new FakeTransport();
     t.handlers["session.set_options"] = (p) => ({
       session_id: "s1",
@@ -373,7 +374,7 @@ describe("open session options", () => {
     fireEvent.keyDown(box, { key: ".", ctrlKey: true });
     expect(dialog()).toBeTruthy();
     fireEvent.keyDown(dialog(), { key: "Escape" });
-    fireEvent.keyDown(box, { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(box, { key: ">", code: "Period", ctrlKey: true, shiftKey: true });
     await tick();
     expect(t.calls.filter((c) => c.op === "session.set_options").at(-1)!.params).toEqual({ session_id: "s1", effort: "high" });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
@@ -382,12 +383,31 @@ describe("open session options", () => {
     controller.dispose();
   });
 
+  it("no longer cycles effort with Command Shift /", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await open(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts()) });
+    fireEvent.keyDown(composerBox(), { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    await tick();
+    expect(t.calls.some((c) => c.op === "session.set_options")).toBe(false);
+    controller.dispose();
+  });
+
+  it("reads every composer combo from the registry", () => {
+    expect(shortcut("model-picker").combo).toBe("Mod+.");
+    expect(shortcut("cycle-mode").combo).toBe("Shift+Tab");
+    expect(shortcut("cycle-effort").combo).toBe("Mod+Shift+.");
+    expect(shortcut("stop-agent").combo).toBe("Escape");
+    expect(shortcut("attach").combo).toBe("Mod+U");
+    expect(hint("cycle-effort")).toMatch(/\.$/);
+  });
+
   it("refuses the cycling keys mid-turn", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await open(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts(), "prompting") });
     const box = composerBox();
-    fireEvent.keyDown(box, { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(box, { key: ">", code: "Period", ctrlKey: true, shiftKey: true });
     expect(screen.getByTestId("options-error").textContent).toBe("Options change between turns");
     // The message goes when the turn ends.
     await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
@@ -480,5 +500,137 @@ describe("open session options", () => {
       expect(model("GPT-5\\.5,").getAttribute("aria-disabled")).toBe("true");
       controller.dispose();
     });
+  });
+});
+
+describe("Esc stops the agent", () => {
+  async function running(request = false) {
+    const t = new FakeTransport();
+    t.handlers["session.cancel"] = () => ({});
+    const client = new HostClient({ transport: t });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={controller}>
+        <SessionPanel workspaceId="w1" sessionId="s1" onSessionStarted={() => {}} />
+      </HostProvider>,
+    );
+    await tick();
+    const base = snapshot(opts(), "prompting");
+    await act(async () =>
+      t.frame({
+        subscription_id: "sub-1",
+        session_id: "s1",
+        type: "snapshot",
+        epoch: "e",
+        event_seq: 1,
+        snapshot: request
+          ? { ...base, pending_request: { kind: "plan_approval", request_id: "p1", plan_markdown: "1. do it" } }
+          : base,
+      } as never),
+    );
+    return { t, controller };
+  }
+  const cancels = (t: FakeTransport) => t.calls.filter((c) => c.op === "session.cancel");
+
+  it("asks to stop a running turn, and stops on the button", async () => {
+    const { t, controller } = await running();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    expect(cancels(t)).toHaveLength(0);
+    fireEvent.click(screen.getByText("Stop"));
+    await tick();
+    expect(cancels(t)).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("dismisses the confirm on a second Esc, from the box or the confirm", async () => {
+    const { t, controller } = await running();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    fireEvent.keyDown(screen.getByText("Keep going"), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    await tick();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("leaves Esc alone while an approval card is open", async () => {
+    const { t, controller } = await running(true);
+    expect(screen.getByText(/do it/)).toBeTruthy();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("does nothing with no turn running", async () => {
+    const t = new FakeTransport();
+    const client = new HostClient({ transport: t });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={controller}>
+        <SessionPanel workspaceId="w1" sessionId="s1" onSessionStarted={() => {}} />
+      </HostProvider>,
+    );
+    await tick();
+    await act(async () =>
+      t.frame({ subscription_id: "sub-1", session_id: "s1", type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts()) } as never),
+    );
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    controller.dispose();
+  });
+
+  it("leaves Esc to an open slash list, and the turn keeps running", async () => {
+    const { t, controller } = await running();
+    await act(async () =>
+      t.frame({
+        subscription_id: "sub-1",
+        session_id: "s1",
+        type: "event",
+        event: {
+          session_id: "s1",
+          seq: 2,
+          type: "session.commands",
+          payload: { commands: [{ name: "review", description: "Review", hint: null }] },
+        },
+      } as never),
+    );
+    fireEvent.change(composerBox(), { target: { value: "/" } });
+    expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    // The list is gone, so the next Esc asks to stop.
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("leaves Esc to anything that already handled it", async () => {
+    const { t, controller } = await running();
+    const box = composerBox();
+    const claim = (e: Event) => e.preventDefault();
+    box.addEventListener("keydown", claim);
+    fireEvent.keyDown(box, { key: "Escape" });
+    box.removeEventListener("keydown", claim);
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("does not stop from a key pressed elsewhere in the composer", async () => {
+    const { controller } = await running();
+    fireEvent.keyDown(screen.getByLabelText("Stop agent"), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    controller.dispose();
   });
 });

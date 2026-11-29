@@ -1019,7 +1019,7 @@ and dictates in a text field.
 9. Esc stops the agent when the composer has focus and no approval card is open
 10. ⌘U attach, ⌘E dictate
 
-Built today: ⌘. model picker, ⇧Tab mode, ⌘⇧/ effort, ⌘U attach, ⌘E dictate,
+Built today: ⌘. model picker, ⇧Tab mode, ⌘⇧. effort, Esc stops the agent, ⌘U attach, ⌘E dictate,
 ⌘⇧↵ steer or queue, ⌘, settings, ⌘= ⌘- ⌘0 zoom, ⌘F in Settings, ⌘⌥F find in
 the preview. The rest of the map is planned.
 
@@ -1072,7 +1072,7 @@ where one disagrees with the sections above, the sections above win.
   keeps its Auto note with **Ask first again**. Keys: In the session
   composer `⌘.` opens and closes the panel; in it `↑↓` move, `→` or `↵` open a side list, `←` or Escape step
   back, `⌃1`-`⌃9` pick a quick row, `⌘D` stars a model, `⌘[` and `⌘]` switch
-  agent. `⌘⇧/` cycles effort (becomes `⌘⇧.`, planned) and `⇧Tab` cycles mode. The New Worktree dialog
+  agent. `⌘⇧.` cycles effort and `⇧Tab` cycles mode. The New Worktree dialog
   has the chip but none of these three keys. Mid-turn the chip is disabled with
   the reason "Options change between turns", and a shortcut press shows the same
   message as an error line above the composer. The phone says Auto too, but

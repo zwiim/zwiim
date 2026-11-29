@@ -48,6 +48,7 @@ import { errorMessage, useController, useHost, useOnline } from "@/lib/host-cont
 import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
+import { hint, matches, shortcut } from "@/lib/shortcuts";
 import { agentChoices, autoConvertLongText, followUpMode, rememberAgentChoices, rememberModelEffort, modelFast, sendKey } from "@/lib/prefs";
 import { isOtherSendKey, isSendKey, sendShortcut } from "@/lib/send-key";
 import { usePref } from "@/lib/use-pref";
@@ -260,9 +261,12 @@ function nextValue(values: readonly string[], current: string): string | null {
 }
 
 /**
- * The composer's option keys: `Mod+.` toggles the picker; `Mod+Shift+/` cycles
- * the effort and `Shift+Tab` the mode from the message box, each refused (with
- * `locked` as the reason) while the options cannot change.
+ * The composer's keys, read from the shortcut table: `Mod+.` toggles the
+ * picker; `Mod+Shift+.` cycles the effort and `Shift+Tab` the mode from the
+ * message box, each refused (with `locked` as the reason) while the options
+ * cannot change. Escape runs `stop` from the message box, once nothing else
+ * (a picker, a menu, the slash list) has taken it; `stop` is null when there
+ * is nothing to stop.
  */
 function useOptionKeys(
   options: SessionOptions | null,
@@ -270,19 +274,25 @@ function useOptionKeys(
   agent: string | null,
   change: (request: OptionsRequest) => void,
   refuse: (reason: string) => void,
+  stop: (() => void) | null = null,
 ) {
   const handle = useRef<{ toggle(): void } | null>(null);
   function onKey(e: React.KeyboardEvent) {
     if (e.defaultPrevented || e.nativeEvent.isComposing) return;
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.shiftKey && e.key === ".") {
+    if (matches(e, shortcut("model-picker").combo)) {
       e.preventDefault();
       handle.current?.toggle();
       return;
     }
-    if (!options || !(e.target instanceof HTMLTextAreaElement)) return;
-    const effort = mod && e.shiftKey && (e.code === "Slash" || e.key === "/" || e.key === "?");
-    const mode = !mod && !e.altKey && e.shiftKey && e.key === "Tab";
+    if (!(e.target instanceof HTMLTextAreaElement)) return;
+    if (stop && matches(e, shortcut("stop-agent").combo)) {
+      e.preventDefault();
+      stop();
+      return;
+    }
+    if (!options) return;
+    const effort = matches(e, shortcut("cycle-effort").combo);
+    const mode = matches(e, shortcut("cycle-mode").combo);
     if (!effort && !mode) return;
     e.preventDefault();
     if (locked !== null) return refuse(locked);
@@ -808,6 +818,11 @@ function OpenSession({
     summary?.agent ?? null,
     (req) => void changeOptions(req),
     (reason) => reason && setOptionsError(reason),
+    // Esc asks to stop a running turn (as the Stop button does) and, with the
+    // question open, takes it back. An approval card has the turn's attention.
+    running && !removed && !view?.pendingRequest
+      ? () => (confirmCancel ? setConfirmCancel(false) : online && setConfirmCancel(true))
+      : null,
   );
   const offered = useHost((s) => s.agents);
   return (
@@ -1028,6 +1043,11 @@ function OpenSession({
                 <div
                   className="bg-card animate-enter flex items-center gap-2 rounded-lg px-3 py-2 text-xs shadow-sm"
                   data-testid="confirm-cancel"
+                  onKeyDown={(e) => {
+                    if (e.key !== "Escape" || cancelling) return;
+                    e.preventDefault();
+                    setConfirmCancel(false);
+                  }}
                 >
                   <span className="flex-1">Stop the agent's current turn?</span>
                   <Button size="xs" variant="ghost" disabled={cancelling} onClick={() => setConfirmCancel(false)}>
@@ -1645,7 +1665,7 @@ function Composer(props: {
               } else if (props.steerable && isOtherSendKey(e)) {
                 e.preventDefault();
                 void send(!steerFirst);
-              } else if (canAttach && e.key.toLowerCase() === "u" && (e.metaKey || e.ctrlKey)) {
+              } else if (canAttach && matches(e, shortcut("attach").combo)) {
                 e.preventDefault();
                 fileInput.current?.click();
               }
@@ -1670,7 +1690,7 @@ function Composer(props: {
               <Button
                 size="icon-sm"
                 variant="ghost"
-                title={`Attach files (${formatShortcut("Mod+U")})`}
+                title={`Attach files (${hint("attach")})`}
                 aria-label="Attach files"
                 disabled={!canAttach || sending}
                 onClick={() => fileInput.current?.click()}

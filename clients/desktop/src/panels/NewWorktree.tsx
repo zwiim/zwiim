@@ -19,7 +19,7 @@ import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/useP
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
-import { formatShortcut } from "@/lib/platform";
+import { hint, matches, shortcut } from "@/lib/shortcuts";
 import { autoConvertLongText, sendKey } from "@/lib/prefs";
 import { isSendKey } from "@/lib/send-key";
 import { usePref } from "@/lib/use-pref";
@@ -189,10 +189,10 @@ export function NewWorktree({
             if (isSendKey(e, sendMode)) {
               e.preventDefault();
               void create();
-            } else if (e.key === "Tab" && e.shiftKey && canPlan) {
+            } else if (matches(e, shortcut("cycle-mode").combo) && canPlan) {
               e.preventDefault();
               togglePlan();
-            } else if (attachments.enabled && e.key.toLowerCase() === "u" && (e.metaKey || e.ctrlKey)) {
+            } else if (attachments.enabled && matches(e, shortcut("attach").combo)) {
               e.preventDefault();
               fileInput.current?.click();
             }
@@ -341,7 +341,7 @@ function PlusMenu({
       >
         <Paperclip className="text-muted-foreground size-4" />
         <span className="flex-1">Add attachment</span>
-        <kbd className="text-muted-foreground font-sans text-xs">{formatShortcut("Mod+U")}</kbd>
+        <kbd className="text-muted-foreground font-sans text-xs">{hint("attach")}</kbd>
       </button>
       <button
         className={item}

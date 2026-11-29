@@ -4,6 +4,7 @@ import type { AgentSummary, ChoiceOption, OptionsRequest, SessionMode, SessionOp
 import { AgentIcon, agentBrand } from "@/components/AgentIcon";
 import { rememberModelEffort, rememberModelFast, rememberRecentModel, toggleFavoriteModel } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
+import { hint as shortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { searchTarget } from "./model-picker-state";
 import { AgentStrip, buildSections, ModelList, type Entry } from "./ModelPickerList";
@@ -368,7 +369,7 @@ export function ModelPicker({
         aria-expanded={open}
         aria-disabled={disabled || undefined}
         aria-label={chipLabel}
-        title={hint ?? "Agent, model, effort and mode (⌘.)"}
+        title={hint ?? `Agent, model, effort and mode (${shortcutHint("model-picker")})`}
         onClick={() => (open ? close() : openPanel())}
         className={cn(
           ring,

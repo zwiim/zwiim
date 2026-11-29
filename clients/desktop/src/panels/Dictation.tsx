@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { VoiceContext, type VoiceBridge } from "@/lib/bridge";
 import { cleanDictation, insertAtCaret } from "@/lib/dictation";
 import { errorMessage } from "@/lib/host-context";
-import { formatShortcut, isModKey } from "@/lib/platform";
+import { isModKey } from "@/lib/platform";
+import { hint } from "@/lib/shortcuts";
 import { usePresence } from "@/lib/presence";
 import { voice, type VoicePrefs } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
@@ -248,7 +249,7 @@ function DictationControl({
       <Button
         size="icon-sm"
         variant="ghost"
-        title={`Dictate (${formatShortcut("Mod+E")})`}
+        title={`Dictate (${hint("dictate")})`}
         aria-label="Dictate"
         aria-pressed={phase !== "idle"}
         disabled={disabled || !ready || phase === "stopping"}

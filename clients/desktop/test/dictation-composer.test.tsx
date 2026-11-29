@@ -140,6 +140,19 @@ describe("composer dictation", () => {
     expect(b.stop).not.toHaveBeenCalled();
     expect(area.value).toBe("hello world");
   });
+  it("keeps Escape from the composer's own keys while it drops a recording", async () => {
+    rememberVoice({ mode: "toggle" });
+    const { b } = mockVoice();
+    const { area } = await ready(b);
+    const seen = vi.fn();
+    area.closest('[data-testid="composer"]')!.addEventListener("keydown", (e) => seen((e as KeyboardEvent).key));
+    down();
+    up();
+    await waitFor(() => expect(screen.getByText("Listening…")).toBeTruthy());
+    fireEvent.keyDown(area, { key: "Escape" });
+    await waitFor(() => expect(b.cancel).toHaveBeenCalledTimes(1));
+    expect(seen).not.toHaveBeenCalledWith("Escape");
+  });
   it("finishes automatically on silence and cancels on microphone errors", async () => {
     const { b, emit } = mockVoice();
     const { area } = await ready(b);
