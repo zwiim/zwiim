@@ -21,7 +21,12 @@ const EXIT_MS = 100;
 const GAP = 4;
 const MARGIN = 8;
 
-const OPPOSITE: Record<Side, Side> = { top: "bottom", bottom: "top", left: "right", right: "left" };
+const OPPOSITE: Record<Side, Side> = {
+  top: "bottom",
+  bottom: "top",
+  left: "right",
+  right: "left",
+};
 
 type Box = { width: number; height: number };
 type Place = { top: number; left: number; side: Side };
@@ -34,12 +39,16 @@ function place(trigger: DOMRect, size: Box, wanted: Side): Place {
       return {
         side,
         left: trigger.left + trigger.width / 2 - size.width / 2,
-        top: side === "top" ? trigger.top - GAP - size.height : trigger.bottom + GAP,
+        top:
+          side === "top"
+            ? trigger.top - GAP - size.height
+            : trigger.bottom + GAP,
       };
     return {
       side,
       top: trigger.top + trigger.height / 2 - size.height / 2,
-      left: side === "left" ? trigger.left - GAP - size.width : trigger.right + GAP,
+      left:
+        side === "left" ? trigger.left - GAP - size.width : trigger.right + GAP,
     };
   };
   // Only the edge it is placed against decides a flip; across, it is clamped instead.

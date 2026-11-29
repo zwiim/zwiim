@@ -6,7 +6,15 @@ import {
   screen,
 } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { Dialog } from "@/components/ui/dialog";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Popover } from "@/components/ui/popover";
@@ -343,7 +351,7 @@ describe("Menu", () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it("selects on the click that Enter produces, then closes with \"select\"", () => {
+  it('selects on the click that Enter produces, then closes with "select"', () => {
     const onSelect = vi.fn();
     const onClose = vi.fn();
     render(<MenuHarness onSelect={onSelect} onClose={onClose} />);
@@ -362,8 +370,12 @@ describe("Menu", () => {
   it("hands focus back to the trigger when an item is chosen, before the menu goes inert", () => {
     render(<MenuHarness />);
     openByKeyboard();
-    fireEvent.click(screen.getByRole("menuitem", { name: /First/ }), { detail: 0 });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /First/ }), {
+      detail: 0,
+    });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open" }),
+    );
   });
 
   it("lets a dialog opened from an item return focus to the menu trigger", async () => {
@@ -377,7 +389,12 @@ describe("Menu", () => {
           <button ref={anchor} onClick={() => setOpen(true)}>
             Open
           </button>
-          <Menu open={open} anchor={anchor} label="Actions" onClose={() => setOpen(false)}>
+          <Menu
+            open={open}
+            anchor={anchor}
+            label="Actions"
+            onClose={() => setOpen(false)}
+          >
             <MenuItem onSelect={() => setDialog(true)}>Rename</MenuItem>
           </Menu>
           {dialog && (
@@ -390,32 +407,44 @@ describe("Menu", () => {
     }
     render(<WithDialog />);
     openByKeyboard();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }), { detail: 0 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }), {
+      detail: 0,
+    });
     // The menu's exit plays out and it unmounts while the dialog is up.
     act(() => void vi.advanceTimersByTime(200));
     fireEvent.keyDown(window, { key: "Escape" });
     await act(async () => {});
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open" }),
+    );
   });
 
   it("keeps its items out of the Tab order, so arrows move between them", () => {
     render(<MenuHarness />);
     openByKeyboard();
-    for (const item of screen.getAllByRole("menuitem")) expect(item.getAttribute("tabindex")).toBe("-1");
+    for (const item of screen.getAllByRole("menuitem"))
+      expect(item.getAttribute("tabindex")).toBe("-1");
     fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Middle" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "Middle" }),
+    );
   });
 
-  it("closes with \"tab\" on Tab or Shift+Tab and lets focus move on", () => {
+  it('closes with "tab" on Tab or Shift+Tab and lets focus move on', () => {
     for (const shiftKey of [false, true]) {
       const onClose = vi.fn();
       const { unmount } = render(<MenuHarness onClose={onClose} />);
       openByKeyboard();
-      const notCancelled = fireEvent.keyDown(document.activeElement as Element, { key: "Tab", shiftKey });
+      const notCancelled = fireEvent.keyDown(
+        document.activeElement as Element,
+        { key: "Tab", shiftKey },
+      );
       expect(onClose).toHaveBeenCalledWith("tab");
       expect(notCancelled).toBe(true);
-      expect(screen.getByRole("menu", { hidden: true }).getAttribute("data-state")).toBe("closed");
+      expect(
+        screen.getByRole("menu", { hidden: true }).getAttribute("data-state"),
+      ).toBe("closed");
       unmount();
     }
   });
@@ -566,7 +595,17 @@ describe("Tooltip", () => {
   });
 
   const rect = (top: number, left: number, width: number, height: number) =>
-    ({ top, left, width, height, bottom: top + height, right: left + width, x: left, y: top, toJSON() {} }) as DOMRect;
+    ({
+      top,
+      left,
+      width,
+      height,
+      bottom: top + height,
+      right: left + width,
+      x: left,
+      y: top,
+      toJSON() {},
+    }) as DOMRect;
 
   it("places itself above the trigger and flips below when there is no room on top", () => {
     const { unmount } = render(
@@ -574,7 +613,9 @@ describe("Tooltip", () => {
         <button>Go</button>
       </Tooltip>,
     );
-    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(rect(300, 100, 40, 20));
+    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(
+      rect(300, 100, 40, 20),
+    );
     fireEvent.pointerEnter(hovered());
     act(() => void vi.advanceTimersByTime(500));
     let tip = screen.getByRole("tooltip");
@@ -588,7 +629,9 @@ describe("Tooltip", () => {
         <button>Go</button>
       </Tooltip>,
     );
-    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(rect(2, 100, 40, 20));
+    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(
+      rect(2, 100, 40, 20),
+    );
     fireEvent.pointerEnter(hovered());
     act(() => void vi.advanceTimersByTime(500));
     tip = screen.getByRole("tooltip");
@@ -603,7 +646,9 @@ describe("Tooltip", () => {
         <button>Go</button>
       </Tooltip>,
     );
-    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(rect(300, 0, 10, 20));
+    vi.spyOn(hovered(), "getBoundingClientRect").mockReturnValue(
+      rect(300, 0, 10, 20),
+    );
     fireEvent.pointerEnter(hovered());
     act(() => void vi.advanceTimersByTime(500));
     expect(parseFloat(screen.getByRole("tooltip").style.left)).toBe(8);
