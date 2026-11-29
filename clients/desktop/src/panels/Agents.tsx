@@ -332,12 +332,18 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
   );
 }
 
+/**
+ * The label the Host gives each agent's adapter download (`ManagedAdapter::label`
+ * in runtime/host/src/adapters.rs), which is not always its `agent.list` name.
+ */
+const DOWNLOAD_LABELS: Record<Agent, string> = { claude_code: "Claude Code", codex: "Codex", open_code: "OpenCode" };
+
 /** An agent the Host has not downloaded yet: its setup, and how to start or retry it. */
 function SetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean }) {
   const controller = useController();
   const online = useOnline();
   const [error, setError] = useState<string | null>(null);
-  const download = useHost((s) => s.downloads.find((d) => d.label === summary.name) ?? null);
+  const download = useHost((s) => s.downloads.find((d) => d.label === DOWNLOAD_LABELS[summary.agent as Agent]) ?? null);
   const setup = summary.adapter!.setup;
   const percent =
     download && !download.waiting && download.total ? Math.round((download.received / download.total) * 100) : null;

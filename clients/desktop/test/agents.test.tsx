@@ -251,7 +251,7 @@ describe("agent setup", () => {
 
   it("offers Set up for an agent that is not downloaded, and shows it setting up", async () => {
     const { t } = hostWithAgents();
-    let codex = row("codex", "Codex", { state: "idle" });
+    let codex = row("codex", "Codex CLI", { state: "idle" });
     t.handlers["agent.list"] = () => [row("claude_code", "Claude Code", { state: "idle" }, true), codex];
     t.handlers["agent.setup"] = () => codex.adapter;
     const c = await mountWorkbench(t);
@@ -267,7 +267,7 @@ describe("agent setup", () => {
     await tick();
     expect(setups(t).map((x) => x.params)).toEqual([{ agent: "codex" }]);
 
-    codex = row("codex", "Codex", { state: "installing" });
+    codex = row("codex", "Codex CLI", { state: "installing" });
     await t.feedEvent("download.changed", {
       download: { download_id: "d1", label: "Codex", received: 25, total: 100 },
     });
@@ -281,8 +281,8 @@ describe("agent setup", () => {
 
   it("says why setup failed and offers Try again", async () => {
     const { t } = hostWithAgents();
-    t.handlers["agent.list"] = () => [row("codex", "Codex", { state: "failed", message: "disk full" })];
-    t.handlers["agent.setup"] = () => row("codex", "Codex", { state: "installing" }).adapter;
+    t.handlers["agent.list"] = () => [row("codex", "Codex CLI", { state: "failed", message: "disk full" })];
+    t.handlers["agent.setup"] = () => row("codex", "Codex CLI", { state: "installing" }).adapter;
     const c = await mountWorkbench(t);
     const dialog = openSettings("Agents");
     await tick();
@@ -296,7 +296,7 @@ describe("agent setup", () => {
 
   it("shows the state but no Set up button on a remote host", async () => {
     const { t } = hostWithAgents();
-    t.handlers["agent.list"] = () => [row("codex", "Codex", { state: "idle" })];
+    t.handlers["agent.list"] = () => [row("codex", "Codex CLI", { state: "idle" })];
     const client = new HostClient({ transport: t, random: () => 0.5 });
     const controller = new HostController(client);
     client.start();
