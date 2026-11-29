@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSummary, ChoiceOption, OptionValue, SessionMode, SessionOptions } from "@zwiim/sdk";
 import { favoriteModels, modelFast, recentModels, rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { alignsEnd, ModelPicker } from "@/panels/ModelPicker";
+import { OpenSettingsContext } from "@/settings/open";
 
 afterEach(cleanup);
 
@@ -94,17 +95,18 @@ function picker(p: Props = {}) {
   );
 }
 
-const chip = () => screen.getByRole("button", { name: / mode, |^Claude Code,/ });
-const dialog = () => screen.getByRole("dialog", { name: "Agent options" });
+const chip = () => screen.getByRole("button", { name: / mode, |^Claude Code, (?!in use$)/ });
+const dialog = () => screen.getByRole("dialog", { name: "Agent, model and mode" });
 const search = () => within(dialog()).getByRole("combobox") as HTMLInputElement;
 const open = () => {
-  if (!screen.queryByRole("dialog", { name: "Agent options" })) fireEvent.click(chip());
+  if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
   return dialog();
 };
 const group = (name: string) => within(screen.getByRole("listbox", { name: "Models" })).getByRole("group", { name });
 /** The browsed agent's section is the last one in the list. */
 const agentGroup = () => within(screen.getByRole("listbox", { name: "Models" })).getAllByRole("group").at(-1)!;
 const option = (name: RegExp) => within(agentGroup()).getByRole("option", { name });
+const agentChip = (q: { name: string | RegExp }) => within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", q);
 const effortRow = () => within(dialog()).getByRole("button", { name: /^Effort: / });
 const modeRow = () => within(dialog()).getByRole("button", { name: /^Mode: / });
 /** Opens the Mode or Effort side list and returns its entry for `item`. */
@@ -367,7 +369,7 @@ describe("model picker", () => {
     const onAgent = vi.fn();
     render(picker({ onChange, onAgent }));
     open();
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
+    fireEvent.click(agentChip({ name: /^Codex/ }));
     fireEvent.click(option(/^GPT-5\.5,/));
     expect(onAgent).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
     expect(onChange).not.toHaveBeenCalled();
@@ -378,7 +380,7 @@ describe("model picker", () => {
     const onAgent = vi.fn();
     render(picker({ started: true, onAgent }));
     open();
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
+    fireEvent.click(agentChip({ name: /^Codex/ }));
     const row = option(/^GPT-5\.5,/);
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.getAttribute("aria-description")).toBe("Start a new session to use Codex");
@@ -432,7 +434,7 @@ describe("model picker", () => {
     fireEvent.click(within(row).getByTitle("Add to favorites (⌘D)"));
     expect(favoriteModels()).toEqual([{ agent: "claude_code", model: "opus" }]);
     expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Agent options" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Agent, model and mode" })).toBeTruthy();
   });
 
   it("closes on a pointer press outside the panel", () => {
@@ -442,52 +444,98 @@ describe("model picker", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("moves the search to the first agent with a match and counts each agent's matches", () => {
-    render(picker());
+  it("searches every agent's models, groups them by agent and marks other agents as a new chat", () => {
+    render(picker({ onAgent: vi.fn() }));
     open();
+    expect(search().getAttribute("placeholder")).toBe("Search");
     fireEvent.change(search(), { target: { value: "gpt" } });
-    const codex = within(dialog()).getByRole("tab", { name: /^Codex/ });
-    expect(codex.getAttribute("aria-selected")).toBe("true");
-    expect(codex.textContent).toContain("2");
-    expect(within(dialog()).getByRole("tab", { name: /^OpenCode/ }).textContent).toContain("1");
-    expect(within(group("Codex")).getAllByRole("option")).toHaveLength(2);
-    expect(screen.queryByRole("group", { name: "Recent & favorites" })).toBeNull();
+    const results = screen.getByRole("listbox", { name: "Results" });
+    expect(within(dialog()).queryByRole("group", { name: "Agents" })).toBeNull();
+    const groups = within(results).getAllByRole("group");
+    expect(groups.map((g) => g.getAttribute("aria-labelledby") && document.getElementById(g.getAttribute("aria-labelledby")!)!.textContent)).toEqual([
+      "Codexnew chat",
+      "OpenCodenew chat",
+    ]);
+    expect(within(groups[0]!).getAllByRole("option")).toHaveLength(2);
+    // The matched characters are bold.
+    expect(within(groups[0]!).getAllByRole("option")[0]!.querySelector("mark")!.textContent).toBe("GPT");
+    expect(search().getAttribute("aria-activedescendant")).toBe(within(groups[0]!).getAllByRole("option")[0]!.id);
   });
 
-  it("walks the panel with Tab and switches agents from the strip or with Command ]", () => {
+  it("finds agents by name, and the chat's settings under Settings, which change in place on Enter", () => {
+    const onChange = vi.fn();
+    render(picker({ onChange }));
+    open();
+    fireEvent.change(search(), { target: { value: "claude" } });
+    expect(within(within(screen.getByRole("listbox", { name: "Results" })).getByRole("group", { name: "Claude Code" })).getAllByRole("option")).toHaveLength(3);
+    fireEvent.change(search(), { target: { value: "high" } });
+    const settings = within(screen.getByRole("listbox", { name: "Results" })).getByRole("group", { name: "Settings" });
+    const high = within(settings).getByRole("option", { name: /^Thinking: High/ });
+    expect(search().getAttribute("aria-activedescendant")).toBe(high.id);
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith({ effort: "high" });
+    expect(dialog()).toBeTruthy();
+    fireEvent.change(search(), { target: { value: "plan" } });
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Results" })).getByRole("option", { name: /^Mode: Plan/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ mode: "plan" });
+  });
+
+  it("says when nothing matches; Esc clears the search, then closes", () => {
+    render(picker());
+    open();
+    fireEvent.change(search(), { target: { value: "gpt-6" } });
+    expect(within(dialog()).getByText("Nothing matches “gpt-6”.")).toBeTruthy();
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(dialog()).toBeTruthy();
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(search().value).toBe("");
+    expect(dialog()).toBeTruthy();
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(chip());
+  });
+
+  it("shows the agents as chips, the browsed one pressed, and + opens Settings on the agents page", () => {
+    const openSettings = vi.fn();
+    render(<OpenSettingsContext.Provider value={openSettings}>{picker()}</OpenSettingsContext.Provider>);
+    open();
+    expect(agentChip({ name: "Claude Code, in use" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(agentChip({ name: "Codex" }));
+    expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
+    expect(agentChip({ name: "Claude Code, in use" }).getAttribute("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(search());
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Add or manage agents" }));
+    expect(openSettings).toHaveBeenCalledWith({ tab: "agents" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("walks the panel with Tab and switches agents with Command ]", () => {
     render(picker());
     open();
     expect(document.activeElement).toBe(search());
-    const claude = within(dialog()).getByRole("tab", { name: "Claude Code, in use" });
+    const claude = agentChip({ name: "Claude Code, in use" });
     fireEvent.keyDown(search(), { key: "Tab" });
     expect(document.activeElement).toBe(claude);
     fireEvent.keyDown(claude, { key: "Tab" });
-    expect(document.activeElement).toBe(effortRow());
-    fireEvent.keyDown(effortRow(), { key: "Tab" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Codex");
+    search().focus();
+    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(modeRow());
     fireEvent.keyDown(modeRow(), { key: "Tab" });
     expect(document.activeElement).toBe(search());
-    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(modeRow());
 
-    claude.focus();
-    fireEvent.keyDown(claude, { key: "ArrowDown" });
-    const codex = within(dialog()).getByRole("tab", { name: /^Codex/ });
-    expect(codex.getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(codex);
-    search().focus();
     fireEvent.keyDown(search(), { key: "]", metaKey: true });
-    expect(within(dialog()).getByRole("tab", { name: /^OpenCode/ }).getAttribute("aria-selected")).toBe("true");
+    expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.keyDown(search(), { key: "[", metaKey: true });
-    expect(codex.getAttribute("aria-selected")).toBe("true");
+    expect(claude.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("shows an unavailable agent's reason and no models", () => {
     render(picker());
     open();
-    const gemini = within(dialog()).getByRole("tab", { name: "Gemini CLI, not installed" });
+    const gemini = agentChip({ name: "Gemini CLI, not installed" });
     fireEvent.click(gemini);
-    expect(gemini.getAttribute("aria-selected")).toBe("true");
+    expect(gemini.getAttribute("aria-pressed")).toBe("true");
     expect(within(screen.getByRole("listbox", { name: "Models" })).getByText(/not installed/)).toBeTruthy();
     expect(within(screen.getByRole("listbox", { name: "Models" })).queryAllByRole("option")).toEqual([]);
   });
@@ -495,14 +543,14 @@ describe("model picker", () => {
   it("says an agent is still learning its models", () => {
     render(picker({ agents: [...AGENTS, agent("amp", "Amp")], onAgent: vi.fn() }));
     open();
-    fireEvent.click(within(dialog()).getByRole("tab", { name: "Amp" }));
+    fireEvent.click(agentChip({ name: "Amp" }));
     expect(within(screen.getByRole("listbox", { name: "Models" })).getByText("Learning its models…")).toBeTruthy();
   });
 
   it("collapses a long model list behind Show all", () => {
     render(picker());
     open();
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^OpenCode/ }));
+    fireEvent.click(agentChip({ name: /^OpenCode/ }));
     expect(within(group("OpenCode")).getAllByRole("option")).toHaveLength(6);
     fireEvent.click(option(/^Show all 9 models/));
     expect(within(group("OpenCode")).getAllByRole("option")).toHaveLength(9);

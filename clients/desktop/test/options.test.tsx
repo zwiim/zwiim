@@ -59,18 +59,18 @@ const snapshot = (options: SessionOptions, status = "connected"): SessionSnapsho
 
 const chip = () => screen.getByRole("button", { name: /^(Ask|Auto|Plan) mode, / }) as HTMLButtonElement;
 const composerBox = () => screen.getByTestId("composer").querySelector("textarea")!;
-const dialog = () => screen.getByRole("dialog", { name: "Agent options" });
+const dialog = () => screen.getByRole("dialog", { name: "Agent, model and mode" });
 
 /** Opens the picker and returns the side-list entry for `item` under `row`. */
 function pick(row: "Mode" | "Effort", item: string) {
-  if (!screen.queryByRole("dialog", { name: "Agent options" })) fireEvent.click(chip());
+  if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
   fireEvent.click(within(dialog()).getByRole("button", { name: new RegExp(`^${row}: `) }));
   return screen.queryByRole("menuitemradio", { name: new RegExp(`^${item}$`) });
 }
 
 /** Opens the picker and returns the model row whose name starts with `name`. */
 function model(name: string) {
-  if (!screen.queryByRole("dialog", { name: "Agent options" })) fireEvent.click(chip());
+  if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
   return within(screen.getByRole("listbox", { name: "Models" })).getAllByRole("option", { name: new RegExp(`^${name}`) }).at(-1)!;
 }
 
@@ -248,7 +248,7 @@ describe("new session options", () => {
     rememberAgentChoices("codex", { model: "gpt-5.5-mini", effort: "low" });
     const { t, controller } = await newSession([claude(), codex()]);
     fireEvent.click(chip());
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
+    fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
     fireEvent.click(model("GPT-5\\.5,"));
     expect(chip().getAttribute("aria-label")).toBe("Auto mode, Codex, GPT-5.5, Medium effort");
     const params = await send(t);
@@ -280,7 +280,7 @@ describe("new session options", () => {
   it("starts an agent the host has not learned yet with the host's defaults", async () => {
     const { t, controller } = await newSession([claude(), codex(null)]);
     fireEvent.click(chip());
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
+    fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
     expect(within(screen.getByRole("listbox", { name: "Models" })).getByText("Learning its models…")).toBeTruthy();
     fireEvent.click(within(screen.getByRole("listbox", { name: "Models" })).getByRole("option"));
     const params = await send(t);
@@ -293,11 +293,11 @@ describe("new session options", () => {
     const gone = { ...codex(null), available: false, reason: "not_installed" };
     const { t, controller } = await newSession([claude(), gone]);
     fireEvent.click(chip());
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
+    fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
     const list = within(screen.getByRole("listbox", { name: "Models" }));
     expect(list.getByText(/not installed/)).toBeTruthy();
     expect(list.queryAllByRole("option")).toEqual([]);
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search models" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search models, agents and settings" }), { key: "Enter" });
     fireEvent.keyDown(dialog(), { key: "Escape" });
     expect((await send(t)).agent).toBe("claude_code");
     controller.dispose();
@@ -308,8 +308,8 @@ describe("new session options", () => {
     const box = screen.getByPlaceholderText(/^Describe the task/);
     fireEvent.keyDown(box, { key: ".", ctrlKey: true });
     expect(dialog()).toBeTruthy();
-    fireEvent.keyDown(within(dialog()).getByRole("combobox", { name: "Search models" }), { key: ".", ctrlKey: true });
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    fireEvent.keyDown(within(dialog()).getByRole("combobox", { name: "Search models, agents and settings" }), { key: ".", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     expect(document.activeElement).toBe(chip());
     controller.dispose();
   });
@@ -351,7 +351,7 @@ describe("open session options", () => {
     expect(chip().getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByTestId("composer").textContent).toContain("between turns");
     fireEvent.click(chip());
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
     await frame({ type: "event", event: { session_id: "s1", seq: 3, type: "agent.status", payload: { status: "connected" } } });
     expect(chip().getAttribute("aria-disabled")).toBeNull();
@@ -416,7 +416,7 @@ describe("open session options", () => {
     await frame({ type: "snapshot", epoch: "e", event_seq: 4, snapshot: snapshot(opts(), "prompting") });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
     fireEvent.keyDown(box, { key: ".", ctrlKey: true });
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     expect(t.calls.some((c) => c.op === "session.set_options")).toBe(false);
     controller.dispose();
   });
@@ -428,7 +428,7 @@ describe("open session options", () => {
     fireEvent.click(chip());
     expect(dialog()).toBeTruthy();
     await frame({ type: "snapshot", epoch: "e", event_seq: 2, snapshot: snapshot(opts(), "prompting") });
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     expect(document.activeElement).toBe(chip());
     expect(t.calls.some((c) => c.op === "session.set_options")).toBe(false);
     controller.dispose();
@@ -480,7 +480,7 @@ describe("open session options", () => {
       t.handlers["session.set_agent"] = () => ({ session_id: "s1", options: codexOptions() });
       const { controller } = await fork(t);
       fireEvent.click(chip());
-      fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
+      fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
       fireEvent.click(model("GPT-5\\.5,"));
       await tick();
       expect(t.calls.find((c) => c.op === "session.set_agent")!.params).toEqual({
@@ -496,7 +496,7 @@ describe("open session options", () => {
       const said = { turn_id: "t1", role: "user", blocks: [{ type: "text", text: "go on" }], timestamp: "", completed_at: null, duration_ms: null, model: null, usage: null };
       const { controller } = await fork(t, [said]);
       fireEvent.click(chip());
-      fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
+      fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
       expect(model("GPT-5\\.5,").getAttribute("aria-disabled")).toBe("true");
       controller.dispose();
     });

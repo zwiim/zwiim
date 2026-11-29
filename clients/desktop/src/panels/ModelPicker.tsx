@@ -6,8 +6,9 @@ import { rememberModelEffort, rememberModelFast, rememberRecentModel, toggleFavo
 import { usePresence } from "@/lib/presence";
 import { hint as shortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { searchTarget } from "./model-picker-state";
-import { AgentStrip, buildSections, ModelList, type Entry } from "./ModelPickerList";
+import { useOpenSettings } from "@/settings/open";
+import { AgentChips } from "./ModelPickerAgents";
+import { buildSections, ModelList, type Entry } from "./ModelPickerList";
 import { MODE_HINT, MODE_ICON, MODE_LABEL } from "./OptionsBar";
 
 type Side = "effort" | "mode";
@@ -27,7 +28,7 @@ function rove(items: HTMLElement[], down: boolean) {
 const kbd = "text-muted-foreground rounded border px-1 font-mono text-2xs leading-4";
 const ring = "focus-visible:ring-ring/50 outline-none focus-visible:ring-2";
 
-const PANEL_WIDTH = 440;
+const PANEL_WIDTH = 500;
 /** The panel and its side list (220px) with the gap between them. */
 const PANEL_WITH_SIDE = PANEL_WIDTH + 6 + 220;
 
@@ -36,9 +37,18 @@ export function alignsEnd(chip: { left: number; right: number }, viewport: numbe
   return chip.left + PANEL_WITH_SIDE > viewport && chip.right > viewport - chip.left;
 }
 
+/** The controls in `root` that Tab reaches, in order. */
+function tabbable(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return [...root.querySelectorAll<HTMLElement>("input, button, [tabindex]")].filter(
+    (el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled,
+  );
+}
+
 /**
  * The composer's agent, model, effort, fast mode and mode, as one chip that
- * opens a panel: search, a strip of agents, their models, Effort and Mode side
+ * opens a panel: a search over every agent's models and the chat's settings,
+ * a row of agent chips, the browsed agent's models, Effort and Mode side
  * lists and a Fast switch. Another agent's model starts that agent in a new
  * session, or moves a fork that has not run yet.
  */
@@ -80,13 +90,14 @@ export function ModelPicker({
   const [expanded, setExpanded] = useState<string[]>([]);
   const [, setFavorites] = useState(0);
   const root = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
   const searchEl = useRef<HTMLInputElement>(null);
-  const tabEls = useRef<Record<string, HTMLButtonElement | null>>({});
+  const chipEls = useRef<Record<string, HTMLButtonElement | null>>({});
+  const openSettings = useOpenSettings();
   const rowEls = useRef<Partial<Record<Side, HTMLElement | null>>>({});
   const sideEl = useRef<HTMLDivElement>(null);
   const focusSide = useRef(false);
-  const focusTab = useRef(false);
   const panel = usePresence(open);
   const id = useId();
   const listId = `${id}-list`;
@@ -102,10 +113,17 @@ export function ModelPicker({
   const browsed = browsable.find((a) => a.agent === view) ?? browsable.find((a) => a.agent === agent)!;
   const agentName = own?.name ?? name ?? agent;
   const canSwitch = !started && !!onAgent;
-  const sections = buildSections(browsable, browsed, query, expanded.includes(browsed.agent), agent, canSwitch, id);
-  const entries = [...(sections.quick ?? []), ...sections.models];
+  const sections = buildSections(browsable, browsed, query, expanded.includes(browsed.agent), agent, canSwitch, id, options);
+  const entries = sections.groups ? sections.groups.flatMap((g) => g.entries) : [...(sections.quick ?? []), ...sections.models];
   const nav = entries.filter((e) => !e.blocked);
-  const isSelected = (e: Entry) => e.agent === agent && e.model != null && e.model === model?.current;
+  const isSelected = (e: Entry) =>
+    e.setting
+      ? e.setting.kind === "mode"
+        ? mode?.current === e.setting.value
+        : e.setting.kind === "effort"
+          ? effort?.current === e.setting.value
+          : !!fast
+      : e.agent === agent && e.model != null && e.model === model?.current;
   // When the highlighted row disappears (a star moved it), stay on the same model, else the same place.
   const actAt = useRef(0);
   const gone = act && !nav.some((e) => e.id === act);
@@ -159,13 +177,6 @@ export function ModelPicker({
     if (open) searchEl.current?.focus();
   }, [open]);
 
-  useEffect(() => {
-    const tab = tabEls.current[view];
-    if (focusTab.current) tab?.focus();
-    focusTab.current = false;
-    tab?.scrollIntoView?.({ block: "nearest" });
-  }, [view, open]);
-
   function focusIntoSide() {
     const el = sideEl.current;
     (el?.querySelector<HTMLElement>('[aria-checked="true"]') ?? el?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
@@ -203,6 +214,16 @@ export function ModelPicker({
 
   function pick(e: Entry) {
     if (e.blocked) return;
+    // A setting found by search changes in place; the panel stays.
+    if (e.setting) {
+      const { kind, value } = e.setting;
+      if (kind === "fast") return toggleFast();
+      if (kind === "effort") {
+        if (model) rememberModelEffort({ agent, model: model.current }, value);
+        if (value !== effort?.current) onChange({ effort: value });
+      } else if (value !== mode?.current) onChange({ mode: value as SessionMode });
+      return;
+    }
     if (e.kind === "more") return setExpanded((x) => [...x, e.agent]);
     if (e.agent !== agent) {
       close(true);
@@ -251,15 +272,10 @@ export function ModelPicker({
   function onPanelKey(e: KeyboardEvent<HTMLDivElement>) {
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === "Tab") {
+      // Tab goes round the panel's controls and stays in it.
       e.preventDefault();
       if (side) return closeSide();
-      const order = ([
-        searchEl.current,
-        tabEls.current[browsed.agent],
-        !effortOff && rowEls.current.effort,
-        !modeOff && rowEls.current.mode,
-        fastEl.current,
-      ] as (HTMLElement | null | false | undefined)[]).filter((el): el is HTMLElement => !!el);
+      const order = tabbable(dialog.current);
       const at = order.findIndex((el) => el === document.activeElement);
       order[(at + (e.shiftKey ? -1 : 1) + order.length) % order.length]?.focus();
       return;
@@ -294,14 +310,6 @@ export function ModelPicker({
     }
   }
 
-  function onTabKey(e: KeyboardEvent<HTMLButtonElement>) {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    focusTab.current = true;
-    step(e.key === "ArrowDown" ? 1 : -1);
-  }
-
-  const brand = agentBrand(browsed.agent, browsed.name);
   const unattended = mode?.current === "unattended";
   const ModeIcon = mode ? MODE_ICON[mode.current] : null;
   const chipLabel = [
@@ -358,8 +366,13 @@ export function ModelPicker({
         if (e.key !== "Escape" || !open) return;
         e.preventDefault();
         e.stopPropagation();
+        // Esc clears the search first, then closes.
         if (side) closeSide();
-        else close(true);
+        else if (query) {
+          setQuery("");
+          setAct(null);
+          searchEl.current?.focus();
+        } else close(true);
       }}
     >
       <button
@@ -403,58 +416,69 @@ export function ModelPicker({
           inert={!open}
         >
           <div
+            ref={dialog}
             role="dialog"
-            aria-label="Agent options"
+            aria-label="Agent, model and mode"
             data-state={panel.state}
             onKeyDown={onPanelKey}
             className={cn(
-              "bg-popover text-popover-foreground presence-pop shadow-pop flex w-[440px] flex-col overflow-hidden rounded-xl border",
+              "bg-popover text-popover-foreground presence-pop shadow-pop flex max-h-[min(640px,100vh-160px)] w-[500px] flex-col overflow-hidden rounded-xl border",
               alignEnd ? "origin-bottom-right" : "origin-bottom-left",
             )}
             data-align={alignEnd ? "end" : "start"}
           >
-            <div className="text-faint flex h-[42px] items-center gap-2 border-b px-3">
-              <Search aria-hidden className="size-[15px] shrink-0" />
+            <div className="text-muted-foreground flex h-[42px] shrink-0 items-center gap-2 border-b pr-3.5 pl-5">
+              <Search aria-hidden className="size-4 shrink-0" />
               <input
                 ref={searchEl}
                 role="combobox"
-                aria-label="Search models"
+                aria-label="Search models, agents and settings"
                 aria-expanded
                 aria-controls={listId}
+                aria-autocomplete="list"
                 aria-activedescendant={activeId ?? undefined}
                 autoComplete="off"
-                placeholder={`Search ${brand.short} models`}
+                spellCheck={false}
+                placeholder="Search"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
-                  browse(searchTarget(browsable, browsed.agent, e.target.value));
+                  setAct(null);
                 }}
-                className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent outline-none"
+                className="text-foreground placeholder:text-faint text-sm min-w-0 flex-1 bg-transparent outline-none"
               />
             </div>
             <div
-              className="flex h-[300px] min-h-0"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2"
               onPointerEnter={() => {
                 if (side && !sideEl.current?.contains(document.activeElement)) setSide(null);
               }}
             >
-              <AgentStrip
-                agents={browsable}
-                view={browsed.agent}
-                inUse={agent}
-                query={query}
-                listId={listId}
-                tabEls={tabEls}
-                onSelect={(a) => {
-                  browse(a);
-                  searchEl.current?.focus();
-                }}
-                onKeyDown={onTabKey}
-              />
+              {!query.trim() && (
+                <AgentChips
+                  agents={browsable}
+                  view={browsed.agent}
+                  inUse={agent}
+                  chipEls={chipEls}
+                  onSelect={(a) => {
+                    browse(a);
+                    searchEl.current?.focus();
+                  }}
+                  onManage={
+                    openSettings
+                      ? () => {
+                          close();
+                          openSettings({ tab: "agents" });
+                        }
+                      : undefined
+                  }
+                />
+              )}
               <ModelList
                 sections={sections}
                 listId={listId}
                 view={browsed.agent}
+                query={query}
                 activeId={activeId}
                 isSelected={isSelected}
                 onHover={(e) => setAct(e.id)}

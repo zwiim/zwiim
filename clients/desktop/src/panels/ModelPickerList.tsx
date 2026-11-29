@@ -1,15 +1,16 @@
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { memo, useRef, type MutableRefObject, type ReactNode } from "react";
 import { Check, Star, Zap } from "lucide-react";
-import { effortFor, type AgentSummary } from "@zwiim/sdk";
-import { AgentDot, AgentIcon, agentBrand } from "@/components/AgentIcon";
+import { effortFor, type AgentSummary, type SessionOptions } from "@zwiim/sdk";
+import { AgentDot, agentBrand } from "@/components/AgentIcon";
 import { favoriteModels, recentModels, modelEffort } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
-import { matchCount, modelRows, quickRows } from "./model-picker-state";
+import { reasonText } from "./ModelPickerAgents";
+import { matchRange, modelRows, quickRows, searchGroups, settingRows, type ModelRow, type SettingRow } from "./model-picker-state";
 
-/** One row of the picker's list: a model, the agent itself (models not learned yet), or "Show all". */
+/** One row of the picker's list: a model, the agent itself (models not learned yet), "Show all", or a setting. */
 export interface Entry {
   id: string;
-  kind: "quick" | "model" | "agent" | "more";
+  kind: "quick" | "model" | "agent" | "more" | "setting";
   agent: string;
   agentName: string;
   model: string | null;
@@ -25,6 +26,18 @@ export interface Entry {
   favorite: boolean;
   /** Why it cannot be picked. */
   blocked: string | null;
+  /** A setting of the chat in use that a search found. */
+  setting?: SettingRow;
+}
+
+/** One agent's search results, or the settings ones ("Settings", last). */
+export interface ResultGroup {
+  id: string;
+  label: string;
+  /** Picking from it starts a new chat. */
+  newChat: boolean;
+  settings?: boolean;
+  entries: Entry[];
 }
 
 export interface Sections {
@@ -32,11 +45,9 @@ export interface Sections {
   quick: Entry[] | null;
   browsed: AgentSummary;
   models: Entry[];
+  /** Search results; null while not searching. */
+  groups: ResultGroup[] | null;
   note: string | null;
-}
-
-export function reasonText(reason: string | null): string {
-  return reason ? reason.replace(/_/g, " ") : "unavailable";
 }
 
 function effortText(agent: AgentSummary | undefined, model: string, value: string | null): string | null {
@@ -52,6 +63,7 @@ export function buildSections(
   inUse: string,
   canSwitch: boolean,
   idPrefix: string,
+  options: SessionOptions,
 ): Sections {
   const short = (a: AgentSummary) => agentBrand(a.agent, a.name).short;
   const blocked = (a: AgentSummary | undefined): string | null =>
@@ -105,127 +117,81 @@ export function buildSections(
     favorite: false,
     blocked: null,
   };
-  if (!browsed.available) return { quick, browsed, models: [], note: `${browsed.name} — ${reasonText(browsed.reason)}` };
-  if (!browsed.options) {
-    const row: Entry = { ...base, id: `${idPrefix}-a`, kind: "agent", model: null, label: browsed.name, description: "Learning its models…", blocked: blocked(browsed) };
-    return { quick, browsed, models: [row], note: null };
-  }
-  const { rows, more } = modelRows(browsed, query, expanded);
-  const models = rows.map((r): Entry => {
-    const effort = effortOf(browsed.agent, r.value, r.effort);
+  const modelEntry = (owner: AgentSummary, r: ModelRow): Entry => {
+    const effort = effortOf(owner.agent, r.value, r.effort);
     return {
-      id: `${idPrefix}-m:${browsed.agent}/${r.value}`,
+      id: `${idPrefix}-m:${owner.agent}/${r.value}`,
       kind: "model",
-      agent: browsed.agent,
-      agentName: browsed.name,
+      agent: owner.agent,
+      agentName: owner.name,
       model: r.value,
       label: r.label,
       description: r.description,
       effort,
-      effortLabel: effortText(browsed, r.value, effort),
+      effortLabel: effortText(owner, r.value, effort),
       send:
-        !inEffect(browsed.agent, r.value) && r.effort && modelEffort({ agent: browsed.agent, model: r.value }) === r.effort
+        !inEffect(owner.agent, r.value) && r.effort && modelEffort({ agent: owner.agent, model: r.value }) === r.effort
           ? r.effort
           : null,
-      fast: fastOf(browsed.agent, r.value, r.fast),
-      favorite: isFavorite(browsed.agent, r.value),
-      blocked: blocked(browsed),
+      fast: fastOf(owner.agent, r.value, r.fast),
+      favorite: isFavorite(owner.agent, r.value),
+      blocked: blocked(owner),
     };
+  };
+  const learningEntry = (owner: AgentSummary): Entry => ({
+    ...base,
+    agent: owner.agent,
+    agentName: owner.name,
+    id: `${idPrefix}-a:${owner.agent}`,
+    kind: "agent",
+    model: null,
+    label: owner.name,
+    description: "Learning its models…",
+    blocked: blocked(owner),
   });
+
+  if (query.trim()) {
+    const groups: ResultGroup[] = searchGroups(agents, inUse, query).map((g) => ({
+      id: `${idPrefix}-g:${g.agent.agent}`,
+      label: g.agent.name,
+      newChat: g.agent.agent !== inUse,
+      entries: g.agent.options ? g.rows.map((r) => modelEntry(g.agent, r)) : [learningEntry(g.agent)],
+    }));
+    const settings = settingRows(options, query).map(
+      (r): Entry => ({ ...base, agent: inUse, id: `${idPrefix}-s:${r.kind}/${r.value}`, kind: "setting", model: null, label: r.label, description: r.description, setting: r }),
+    );
+    if (settings.length) groups.push({ id: `${idPrefix}-g:settings`, label: "Settings", newChat: false, settings: true, entries: settings });
+    return { quick, browsed, models: [], groups, note: null };
+  }
+
+  if (!browsed.available) return { quick, browsed, models: [], groups: null, note: `${browsed.name} — ${reasonText(browsed.reason)}` };
+  if (!browsed.options) return { quick, browsed, models: [learningEntry(browsed)], groups: null, note: null };
+  const { rows, more } = modelRows(browsed, query, expanded);
+  const models = rows.map((r) => modelEntry(browsed, r));
   if (more > 0) models.push({ ...base, id: `${idPrefix}-more`, kind: "more", model: null, label: `Show all ${rows.length + more} models` });
-  const note = query.trim() && !rows.length ? `No ${short(browsed)} models match` : null;
-  return { quick, browsed, models, note };
+  return { quick, browsed, models, groups: null, note: null };
 }
 
-const FADE = {
-  up: "linear-gradient(transparent, #000 22px)",
-  down: "linear-gradient(#000 calc(100% - 22px), transparent)",
-  both: "linear-gradient(transparent, #000 22px, #000 calc(100% - 22px), transparent)",
-};
-
-/** The vertical strip of agent tiles: scrolls on its own, fading whichever edge has more. */
-export function AgentStrip({
-  agents,
-  view,
-  inUse,
-  query,
-  listId,
-  tabEls,
-  onSelect,
-  onKeyDown,
-}: {
-  agents: AgentSummary[];
-  view: string;
-  inUse: string;
-  query: string;
-  listId: string;
-  tabEls: React.RefObject<Record<string, HTMLButtonElement | null>>;
-  onSelect(agent: string): void;
-  onKeyDown(e: KeyboardEvent<HTMLButtonElement>): void;
-}) {
-  const strip = useRef<HTMLDivElement>(null);
-  const [fade, setFade] = useState<keyof typeof FADE | null>(null);
-  const measure = () => {
-    const el = strip.current;
-    if (!el) return;
-    const up = el.scrollTop > 1;
-    const down = el.scrollTop < el.scrollHeight - el.clientHeight - 1;
-    setFade(up && down ? "both" : up ? "up" : down ? "down" : null);
-  };
-  useEffect(measure);
+/** `text` with the part that matches `query` in bold. */
+export function Marked({ text, query }: { text: string; query: string }) {
+  const at = matchRange(text, query);
+  if (!at) return <>{text}</>;
   return (
-    <div
-      ref={strip}
-      role="tablist"
-      aria-label="Agents"
-      aria-orientation="vertical"
-      onScroll={measure}
-      className="flex shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-r px-1 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      style={fade ? { maskImage: FADE[fade] } : undefined}
-    >
-      {agents.map((a) => {
-        const on = a.agent === view;
-        const n = query.trim() ? matchCount(a, query) : 0;
-        return (
-          <button
-            key={a.agent}
-            ref={(el) => {
-              tabEls.current[a.agent] = el;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={on}
-            aria-controls={listId}
-            aria-label={`${a.name}${a.available ? "" : `, ${reasonText(a.reason)}`}${a.agent === inUse ? ", in use" : ""}`}
-            title={a.available ? a.name : `${a.name} · ${reasonText(a.reason)}`}
-            tabIndex={on ? 0 : -1}
-            onClick={() => onSelect(a.agent)}
-            onKeyDown={onKeyDown}
-            className={cn(
-              "focus-visible:ring-ring/50 relative flex size-[38px] shrink-0 items-center justify-center rounded-lg transition-colors duration-120 outline-none focus-visible:ring-2",
-              on ? "bg-brand-soft" : "hover:bg-muted",
-              !a.available && "opacity-50 grayscale",
-            )}
-          >
-            <span className={cn("rounded-control", on && "ring-brand ring-offset-popover ring-[1.5px] ring-offset-2")}>
-              <AgentIcon agent={a.agent} name={a.name} />
-            </span>
-            {a.agent === inUse && <span aria-hidden className="bg-done absolute top-[3px] right-[3px] size-1.5 rounded-full" />}
-            {n > 0 && <span className="text-brand absolute right-1 bottom-0.5 font-mono text-2xs">{n}</span>}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      {text.slice(0, at[0])}
+      <mark className="text-foreground bg-transparent font-semibold">{text.slice(at[0], at[1])}</mark>
+      {text.slice(at[1])}
+    </>
   );
 }
 
-function Group({ id, label, aside, children }: { id: string; label: string; aside?: ReactNode; children: ReactNode }) {
+function Group({ id, label, aside, children }: { id: string; label: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <div role="group" aria-labelledby={id}>
       <div
         id={id}
         role="presentation"
-        className="text-muted-foreground flex items-center justify-between px-2 pt-2.5 pb-1 text-2xs font-semibold tracking-[.06em] uppercase"
+        className="text-muted-foreground flex items-baseline gap-1.5 px-2.5 pt-2.5 pb-0.5 text-2xs font-medium"
       >
         {label}
         {aside}
@@ -235,13 +201,40 @@ function Group({ id, label, aside, children }: { id: string; label: string; asid
   );
 }
 
+const SETTING_KIND = { mode: "Mode", effort: "Thinking", fast: "Speed" } as const;
+
 /** The list: Recent & favorites, then the browsed agent's models. Hover only moves the highlight. */
 type Handlers = { onHover(e: Entry): void; onPick(e: Entry): void; onStar(e: Entry): void };
 
 /** Re-renders only when its own row changes, so hovering never rebuilds the rows under the pointer. */
 const Row = memo(
-  function Row({ e, i, active, selected, view, h }: { e: Entry; i: number; active: boolean; selected: boolean; view: string; h: MutableRefObject<Handlers> }) {
+  function Row({ e, i, active, selected, view, query, h }: { e: Entry; i: number; active: boolean; selected: boolean; view: string; query: string; h: MutableRefObject<Handlers> }) {
     const quickRow = e.kind === "quick";
+    if (e.setting) {
+      const kind = SETTING_KIND[e.setting.kind];
+      return (
+        <div
+          id={e.id}
+          role="option"
+          aria-selected={selected}
+          aria-label={`${kind}: ${e.label}${e.description ? `, ${e.description}` : ""}${selected ? ", on" : ""}`}
+          onPointerMove={() => !active && h.current.onHover(e)}
+          onClick={() => h.current.onPick(e)}
+          className={cn("flex min-h-8 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2", active && "bg-muted")}
+        >
+          <span className="text-muted-foreground w-14 shrink-0 text-2xs">{kind}</span>
+          <span className="text-foreground shrink-0 text-xs font-medium">
+            <Marked text={e.label} query={query} />
+          </span>
+          {e.description && (
+            <span className="text-muted-foreground min-w-0 truncate text-xs">
+              <Marked text={e.description} query={query} />
+            </span>
+          )}
+          {selected && <Check aria-hidden className="text-brand ml-auto size-3.5 shrink-0" />}
+        </div>
+      );
+    }
     const effort = e.effortLabel;
     const agentShort = agentBrand(e.agent, e.agentName).short;
     const label =
@@ -276,11 +269,15 @@ const Row = memo(
         ) : (
           <>
             {quickRow && <AgentDot agent={e.agent} name={e.agentName} />}
-            <span className="text-foreground max-w-[62%] shrink-0 truncate font-mono text-xs">{e.label}</span>
+            <span className="text-foreground max-w-[62%] shrink-0 truncate font-mono text-xs">
+              <Marked text={e.label} query={query} />
+            </span>
             {quickRow && e.favorite && <Star aria-hidden className="text-muted-foreground -ml-1 size-[11px] fill-current" />}
             {quickRow && e.agent !== view && <span className="text-muted-foreground text-xs">{agentShort}</span>}
             {!quickRow && (e.blocked ?? e.description) && (
-              <span className="text-muted-foreground min-w-0 truncate text-xs">{e.blocked ?? e.description}</span>
+              <span className="text-muted-foreground min-w-0 truncate text-xs">
+                {e.blocked ?? <Marked text={e.description!} query={query} />}
+              </span>
             )}
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
               {e.fast && <Zap aria-hidden className="text-brand size-3 fill-current" />}
@@ -318,6 +315,7 @@ const Row = memo(
     a.active === b.active &&
     a.selected === b.selected &&
     a.view === b.view &&
+    a.query === b.query &&
     a.i === b.i &&
     a.e.id === b.e.id &&
     a.e.label === b.e.label &&
@@ -332,6 +330,7 @@ export function ModelList({
   sections,
   listId,
   view,
+  query,
   activeId,
   isSelected,
   onHover,
@@ -341,22 +340,46 @@ export function ModelList({
   sections: Sections;
   listId: string;
   view: string;
+  query: string;
   activeId: string | null;
   isSelected(e: Entry): boolean;
   onHover(e: Entry): void;
   onPick(e: Entry): void;
   onStar(e: Entry): void;
 }) {
-  const { quick, browsed, models, note } = sections;
+  const { quick, browsed, models, groups, note } = sections;
   const hasFavorite = quick?.some((q) => q.favorite) ?? false;
 
   const h = useRef<Handlers>({ onHover, onPick, onStar });
   h.current = { onHover, onPick, onStar };
   const row = (e: Entry, i: number) => (
-    <Row key={e.id} e={e} i={i} active={e.id === activeId} selected={isSelected(e)} view={view} h={h} />
+    <Row key={e.id} e={e} i={i} active={e.id === activeId} selected={isSelected(e)} view={view} query={query} h={h} />
   );
+  if (groups) {
+    if (!groups.length) {
+      return (
+        <p className="text-muted-foreground px-2 pt-4 pb-3.5 text-center text-ui">
+          Nothing matches “{query.trim()}”.
+        </p>
+      );
+    }
+    return (
+      <div id={listId} role="listbox" aria-label="Results">
+        {groups.map((g) => (
+          <Group
+            key={g.id}
+            id={g.id}
+            label={g.settings ? g.label : <Marked text={g.label} query={query} />}
+            aside={g.newChat && <span className="font-normal">new chat</span>}
+          >
+            {g.entries.map(row)}
+          </Group>
+        ))}
+      </div>
+    );
+  }
   return (
-    <div id={listId} role="listbox" aria-label="Models" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
+    <div id={listId} role="listbox" aria-label="Models">
       {quick && (
         <Group id={`${listId}-quick`} label="Recent & favorites">
           {quick.map(row)}

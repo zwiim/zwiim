@@ -262,7 +262,7 @@ describe("agent picker", () => {
     const t = new FakeTransport();
     const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
-    const codex = within(screen.getByRole("dialog", { name: "Agent options" })).getByRole("tab", { name: "Codex, not installed" });
+    const codex = within(within(screen.getByRole("dialog", { name: "Agent, model and mode" })).getByRole("group", { name: "Agents" })).getByRole("button", { name: "Codex, not installed" });
     fireEvent.click(codex);
     expect(within(screen.getByRole("listbox", { name: "Models" })).queryAllByRole("option")).toEqual([]);
     c.dispose();
@@ -378,7 +378,7 @@ describe("agent picker", () => {
     expect(screen.getByText("Sends when Claude Code is ready")).toBeTruthy();
     expect(starts(t)).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Agent options" })).getByRole("tab", { name: /^Codex/ }));
+    fireEvent.click(within(within(screen.getByRole("dialog", { name: "Agent, model and mode" })).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
     fireEvent.click(within(screen.getByRole("listbox", { name: "Models" })).getByRole("option", { name: /^GPT-5\.5/ }));
     await tick();
     expect(starts(t).map((x) => x.params.agent)).toEqual(["codex"]);

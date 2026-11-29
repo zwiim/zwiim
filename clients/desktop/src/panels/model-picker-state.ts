@@ -1,5 +1,6 @@
-import { effortFor, fastFor, type AgentSummary, type OptionValue } from "@zwiim/sdk";
+import { effortFor, fastFor, type AgentSummary, type OptionValue, type SessionMode, type SessionOptions } from "@zwiim/sdk";
 import { modelEffort, modelFast, type ModelRef } from "../lib/prefs";
+import { MODE_LABEL } from "./OptionsBar";
 
 export interface QuickRow {
   ref: ModelRef;
@@ -74,9 +75,63 @@ export function modelRows(agent: AgentSummary, query: string, expanded: boolean)
   return { rows, more: found.length - shown.length };
 }
 
-/** The agent to browse while searching: the current one if it matches, else the first available that does. */
-export function searchTarget(agents: AgentSummary[], browsed: string, query: string): string {
-  const current = agents.find((a) => a.agent === browsed);
-  if (!query.trim() || (current && matchCount(current, query) > 0)) return browsed;
-  return agents.find((a) => a.available && matchCount(a, query) > 0)?.agent ?? browsed;
+/** Where `query` first occurs in `text`, case-insensitively: `[start, end)`, or null. */
+export function matchRange(text: string, query: string): [number, number] | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return null;
+  const at = text.toLowerCase().indexOf(q);
+  return at < 0 ? null : [at, at + q.length];
+}
+
+export interface SearchGroup {
+  agent: AgentSummary;
+  /** Empty for an agent whose models are not known yet (its name matched). */
+  rows: ModelRow[];
+}
+
+/**
+ * Search results by agent, the one in use first: the models whose name, id or
+ * purpose match, or all of an agent's models when its name matches.
+ * Unavailable agents have none.
+ */
+export function searchGroups(agents: AgentSummary[], inUse: string, query: string): SearchGroup[] {
+  if (!query.trim()) return [];
+  const groups = agents
+    .filter((a) => a.available)
+    .flatMap((a): SearchGroup[] => {
+      const named = matchRange(a.name, query) !== null;
+      const rows = modelRows(a, named ? "" : query, true).rows;
+      return rows.length || (named && !a.options) ? [{ agent: a, rows }] : [];
+    });
+  return [...groups.filter((g) => g.agent.agent === inUse), ...groups.filter((g) => g.agent.agent !== inUse)];
+}
+
+/** What each mode means, in a few words. */
+export const MODE_MEANING: Record<SessionMode, string> = {
+  normal: "Asks before edits",
+  plan: "Plans, edits nothing",
+  unattended: "Runs without asking",
+};
+
+export interface SettingRow {
+  kind: "mode" | "effort" | "fast";
+  value: string;
+  label: string;
+  description: string | null;
+}
+
+/** The settings of the chat in use that match `query`: its modes, the thinking levels its model offers, Fast. */
+export function settingRows(options: SessionOptions, query: string): SettingRow[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const hit = (...texts: string[]) => texts.some((t) => t.toLowerCase().includes(q));
+  const rows: SettingRow[] = [];
+  for (const m of options.mode?.available ?? []) {
+    if (hit(`${MODE_LABEL[m]} mode`, MODE_MEANING[m])) rows.push({ kind: "mode", value: m, label: MODE_LABEL[m], description: MODE_MEANING[m] });
+  }
+  for (const v of options.effort?.values ?? []) {
+    if (hit(`${v.label} thinking`)) rows.push({ kind: "effort", value: v.value, label: v.label, description: null });
+  }
+  if (options.fast != null && hit("Fast speed")) rows.push({ kind: "fast", value: "fast", label: "Fast", description: null });
+  return rows;
 }

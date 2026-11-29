@@ -8,7 +8,7 @@ import {
   rememberRecentModel,
   toggleFavoriteModel,
 } from "../src/lib/prefs";
-import { matchCount, modelRows, quickRows, searchTarget } from "../src/panels/model-picker-state";
+import { matchCount, matchRange, modelRows, quickRows, searchGroups, settingRows } from "../src/panels/model-picker-state";
 
 function agent(id: string, models: string[], effortByModel: Record<string, string[]> = {}, available = true): AgentSummary {
   return {
@@ -118,14 +118,42 @@ describe("modelRows", () => {
   });
 });
 
-describe("searchTarget", () => {
-  const agents = [agent("claude_code", ["opus"]), agent("codex", ["gpt-5"])];
-  it("moves to the agent with a match", () => {
-    expect(searchTarget(agents, "claude_code", "gpt")).toBe("codex");
+describe("search", () => {
+  const agents = [agent("claude_code", ["opus", "sonnet"]), agent("codex", ["gpt-5", "gpt-5-mini"]), agent("gone", ["gpt-x"], {}, false)];
+
+  it("finds where a query matches, ignoring case", () => {
+    expect(matchRange("GPT-5 mini", "5 MI")).toEqual([4, 8]);
+    expect(matchRange("Opus", "x")).toBeNull();
+    expect(matchRange("Opus", "  ")).toBeNull();
   });
-  it("stays when the browsed agent matches or nothing does", () => {
-    expect(searchTarget(agents, "claude_code", "opus")).toBe("claude_code");
-    expect(searchTarget(agents, "claude_code", "zzz")).toBe("claude_code");
+
+  it("groups models across agents, the one in use first, and skips unavailable agents", () => {
+    const groups = searchGroups(agents, "codex", "o");
+    expect(groups.map((g) => g.agent.agent)).toEqual(["codex", "claude_code"]);
+    expect(searchGroups(agents, "claude_code", "gpt").map((g) => [g.agent.agent, g.rows.map((r) => r.value)])).toEqual([
+      ["codex", ["gpt-5", "gpt-5-mini"]],
+    ]);
+    expect(searchGroups(agents, "claude_code", "")).toEqual([]);
+  });
+
+  it("lists every model of an agent whose name matches, and an agent not learned yet", () => {
+    expect(searchGroups(agents, "claude_code", "codex")[0]!.rows).toHaveLength(2);
+    const learning = { ...agent("amp", []), options: null } as AgentSummary;
+    expect(searchGroups([learning], "claude_code", "am").map((g) => g.rows)).toEqual([[]]);
+  });
+
+  it("finds the chat's settings: modes, the model's thinking levels and Fast", () => {
+    const options = {
+      model: null,
+      effort: { current: "low", values: [{ value: "low", label: "Low", description: null }, { value: "high", label: "High", description: null }] },
+      mode: { current: "normal" as const, label: "", available: ["normal" as const, "plan" as const] },
+      fast: false,
+    };
+    expect(settingRows(options, "plan").map((r) => `${r.kind}:${r.value}`)).toEqual(["mode:plan"]);
+    expect(settingRows(options, "auto")).toEqual([]);
+    expect(settingRows(options, "thinking").map((r) => r.value)).toEqual(["low", "high"]);
+    expect(settingRows(options, "fast").map((r) => r.kind)).toEqual(["fast"]);
+    expect(settingRows({ ...options, fast: null }, "fast")).toEqual([]);
   });
 });
 
