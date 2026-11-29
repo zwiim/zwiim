@@ -480,7 +480,7 @@ describe("model picker", () => {
     });
   });
 
-  it("announces the result count, and rings the highlight only after an arrow key", () => {
+  it("has a polite status region, and rings the highlight only after an arrow key", () => {
     render(picker({ onAgent: vi.fn() }));
     open();
     const status = within(dialog()).getByRole("status");
@@ -492,10 +492,27 @@ describe("model picker", () => {
     expect(ringed().map((o) => o.getAttribute("aria-label"))).toEqual(["Haiku, Quick edits"]);
     fireEvent.pointerMove(dialog());
     expect(ringed()).toEqual([]);
-    fireEvent.change(search(), { target: { value: "gpt" } });
-    expect(status.textContent).toBe("3 results");
-    fireEvent.change(search(), { target: { value: "gpt-6" } });
-    expect(status.textContent).toBe("No match");
+  });
+
+  it("announces the result count once typing pauses", () => {
+    vi.useFakeTimers();
+    try {
+      render(picker({ onAgent: vi.fn() }));
+      open();
+      const status = within(dialog()).getByRole("status");
+      fireEvent.change(search(), { target: { value: "g" } });
+      act(() => void vi.advanceTimersByTime(200));
+      fireEvent.change(search(), { target: { value: "gpt" } });
+      act(() => void vi.advanceTimersByTime(200));
+      expect(status.textContent).toBe("");
+      act(() => void vi.advanceTimersByTime(150));
+      expect(status.textContent).toBe("3 results");
+      fireEvent.change(search(), { target: { value: "gpt-6" } });
+      act(() => void vi.advanceTimersByTime(350));
+      expect(status.textContent).toBe("No match");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens at once and closes with a 150ms fade toward the chip", () => {

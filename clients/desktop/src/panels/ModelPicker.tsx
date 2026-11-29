@@ -24,6 +24,8 @@ const ring = "focus-visible:ring-ring/50 outline-none focus-visible:ring-2";
 const PANEL_WIDTH = 500;
 /** The close (DESIGN.md "Motion"): a 150ms fade and scale to .99 toward the chip. It opens at once. */
 const EXIT_MS = 150;
+/** How long typing pauses before the result count is announced. */
+const COUNT_DELAY_MS = 300;
 
 /** Whether the panel hangs from the chip's right edge: the left-aligned one would run past the window. */
 export function alignsEnd(chip: { left: number; right: number }, viewport: number): boolean {
@@ -140,12 +142,17 @@ export function ModelPicker({
   // Viewing another agent, the settings are a new chat's with it.
   const other = !searching && browsed.agent !== agent && browsed.available && canSwitch;
   const newChat = other ? newChatFor(browsed, draft) : null;
+  const count = searching ? (entries.length ? `${entries.length} result${entries.length === 1 ? "" : "s"}` : "No match") : "";
+  // The count waits for typing to pause, so a screen reader is not read every keystroke's.
+  const [counted, setCounted] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setCounted(count), COUNT_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [count]);
   const status = asking
     ? `Starts a new chat with ${browsed.name}. This one stays. Press Enter to start.`
-    : searching
-      ? entries.length
-        ? `${entries.length} result${entries.length === 1 ? "" : "s"}`
-        : "No match"
+    : counted === count
+      ? count
       : "";
 
   function reset() {
