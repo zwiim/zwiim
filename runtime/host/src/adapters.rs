@@ -268,8 +268,30 @@ fn record(adapter: ManagedAdapter) -> Record {
         .unwrap_or_default()
 }
 
+/// Counts changes to any adapter's setup state, for the Host feed.
+static CHANGES: LazyLock<tokio::sync::watch::Sender<u64>> =
+    LazyLock::new(|| tokio::sync::watch::channel(0).0);
+
+/// Wakes when an adapter's setup state changes (the value only counts).
+pub fn changes() -> tokio::sync::watch::Receiver<u64> {
+    CHANGES.subscribe()
+}
+
+pub(crate) fn announce_change() {
+    CHANGES.send_modify(|n| *n += 1);
+}
+
 fn update(adapter: ManagedAdapter, f: impl FnOnce(&mut Record)) {
-    f(RECORDS.lock().unwrap().entry(adapter).or_default());
+    let changed = {
+        let mut records = RECORDS.lock().unwrap();
+        let record = records.entry(adapter).or_default();
+        let before = record.setup.clone();
+        f(record);
+        record.setup != before
+    };
+    if changed {
+        announce_change();
+    }
 }
 
 /// Everything a client is told about a managed adapter.

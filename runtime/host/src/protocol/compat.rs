@@ -689,7 +689,11 @@ use serde::{Deserialize, Serialize};
 /// keeps its key, tools and grants, but agents are shown none of its tools
 /// and its calls are refused with nothing sent. Older clients see the field
 /// as unknown and can't turn a connector off.
-pub const PROTOCOL_REVISION: u32 = 51;
+///
+/// 52 (agent list feed): the Host feed publishes `agent.list_changed`
+/// (payload `{}`) whenever a host-managed adapter starts or ends setting up;
+/// clients re-read `agent.list`. Older clients ignore it.
+pub const PROTOCOL_REVISION: u32 = 52;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1011,7 +1015,13 @@ mod tests {
 
     #[test]
     fn connector_switches_are_revision_51() {
-        assert_eq!(PROTOCOL_REVISION, 51);
+        assert!(PROTOCOL_REVISION >= 51);
+    }
+
+    #[test]
+    fn the_agent_list_feed_is_a_revision() {
+        // `agent.list_changed`.
+        const _: () = assert!(PROTOCOL_REVISION >= 52);
     }
 
     #[test]

@@ -316,6 +316,7 @@ async fn start(
     let clones_rx = state.clones.subscribe();
     let mut keep_awake_rx = state.keep_awake.subscribe();
     let mut downloads_rx = state.downloads.subscribe();
+    let mut adapters_rx = crate::adapters::changes();
     let mut approvals_rx = state.playbook_changes.subscribe();
     let executions_rx = state.connectors().await.subscribe_executions();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
@@ -349,6 +350,7 @@ async fn start(
     task.projection.clones = task.clones.list();
     task.projection.keep_awake = keep_awake_rx.borrow_and_update().clone();
     downloads_rx.borrow_and_update();
+    adapters_rx.borrow_and_update();
     task.projection.downloads = task.downloads.list();
     approvals_rx.borrow_and_update();
     task.projection.approvals = read_approvals(&task.db).await;
@@ -385,6 +387,7 @@ async fn start(
         clones_rx,
         keep_awake_rx,
         downloads_rx,
+        adapters_rx,
         approvals_rx,
         executions_rx,
     ));
@@ -623,6 +626,7 @@ impl FeedTask {
         mut clones_rx: tokio::sync::watch::Receiver<u64>,
         mut keep_awake_rx: tokio::sync::watch::Receiver<Option<KeepAwakeStatus>>,
         mut downloads_rx: tokio::sync::watch::Receiver<u64>,
+        mut adapters_rx: tokio::sync::watch::Receiver<u64>,
         mut approvals_rx: tokio::sync::watch::Receiver<u64>,
         mut executions_rx: broadcast::Receiver<Execution>,
     ) {
@@ -669,6 +673,17 @@ impl FeedTask {
                     Ok(()) => {
                         downloads_rx.borrow_and_update();
                         self.apply_downloads(&shared);
+                        continue;
+                    }
+                    Err(_) => return,
+                },
+                r = adapters_rx.changed() => match r {
+                    Ok(()) => {
+                        adapters_rx.borrow_and_update();
+                        self.publish(
+                            &shared,
+                            vec![("agent.list_changed", serde_json::json!({}))],
+                        );
                         continue;
                     }
                     Err(_) => return,
@@ -2954,6 +2969,23 @@ esac
             again.iter().all(|e| e.kind != "host.keep_awake_changed"),
             "{again:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_adapter_setup_change_tells_clients_to_reread_agents() {
+        let f = fixture().await;
+        let (_snapshot, mut feed) = f.subscribe().await;
+        crate::adapters::announce_change();
+        // At least one: the counter is process-wide, so a parallel adapter
+        // test can bump it too.
+        let changed: Vec<_> = feed
+            .drain(500)
+            .await
+            .into_iter()
+            .filter(|e| e.kind == "agent.list_changed")
+            .collect();
+        assert!(!changed.is_empty(), "{changed:?}");
+        assert_eq!(changed[0].payload, serde_json::json!({}));
     }
 
     #[tokio::test]

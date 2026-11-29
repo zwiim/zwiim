@@ -723,7 +723,7 @@ pub async fn agent_setup(
 ) -> ZResult<crate::adapters::AdapterStatus> {
     let Some(adapter) = crate::adapters::ManagedAdapter::for_agent(params.agent) else {
         return Err(ZwiimError::invalid_request(
-            "only Claude Code and Codex are set up by the host",
+            "this agent is not set up by the host",
         ));
     };
     crate::adapters::setup_in_background(adapter);
