@@ -874,6 +874,30 @@ describe("HostController", () => {
     expect(t.transport.count("agent.list")).toBeGreaterThan(reads);
   });
 
+  it("re-reads agents with the fresh snapshot after a feed gap", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const reads = t.transport.count("agent.list");
+    // A skipped seq: the client starts over from a snapshot, in which agents are not.
+    t.transport.feedSeq++;
+    t.transport.feedEvent("agent.list_changed", {});
+    await flush();
+    expect(t.transport.channel.sent.filter((m) => m.op === "host.subscribe")).toHaveLength(2);
+    expect(t.transport.count("agent.list")).toBe(reads + 1);
+  });
+
+  it("reads agents once on connect", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    expect(t.transport.count("agent.list")).toBe(1);
+  });
+
   it("setupAgent asks the Host and re-reads agents", async () => {
     const t = setup();
     t.client.start();

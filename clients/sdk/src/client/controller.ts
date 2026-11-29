@@ -170,9 +170,14 @@ export class HostController {
         if (update.type === "event" && update.event.type === "session.changed") {
           void this.loadHistory(update.event.payload.session.session_id);
         }
-        // An adapter's setup or health moved on the Host. Reads coalesce in
-        // `refreshAgents`; a failed one is retried on the next event or reconnect.
-        if (update.type === "event" && update.event.type === "agent.list_changed") {
+        // An adapter's setup or health moved on the Host, or the feed started
+        // over (connect, or missed events) and may have skipped such a move:
+        // agents are not in the snapshot. Reads coalesce in `refreshAgents`; a
+        // failed one is retried on the next event or snapshot.
+        if (
+          update.type === "snapshot" ||
+          (update.type === "event" && update.event.type === "agent.list_changed")
+        ) {
           void this.refreshAgents().catch(() => {});
         }
       },
@@ -203,14 +208,13 @@ export class HostController {
   // ─── lists ─────────────────────────────────────────────────────────────
 
   /**
-   * Lists arrive with the feed snapshot; agents and open sessions' options
-   * are re-read, and so is a transcript that may have moved on. A session
-   * that is re-attaching with a current transcript is not: its replay or
-   * snapshot says whether the history changed while the client was away.
+   * Lists arrive with the feed snapshot, and agents are re-read with it; open
+   * sessions' options are re-read, and so is a transcript that may have moved
+   * on. A session that is re-attaching with a current transcript is not: its
+   * replay or snapshot says whether the history changed while the client was away.
    */
   private async refreshAll(): Promise<void> {
     await Promise.allSettled([
-      this.refreshAgents(),
       ...[...this.openSessions].flatMap((sid) => [
         ...(this.historyMayBeBehind(sid) ? [this.loadHistory(sid)] : []),
         this.loadOptions(sid),
