@@ -190,6 +190,7 @@ const Row = memo(
     e,
     active,
     selected,
+    picked,
     ring,
     query,
     context,
@@ -200,6 +201,8 @@ const Row = memo(
     /** Ring the highlight: it was moved with the arrows. */
     ring: boolean;
     selected: boolean;
+    /** The ✓ marks the model picked for a new chat, not the one in use. */
+    picked: boolean;
     query: string;
     /** The model in use's context window, as the agent reported it. */
     context: string | null;
@@ -231,7 +234,7 @@ const Row = memo(
     const label =
       e.kind === "agent"
         ? `${e.label}, ${e.description}`
-        : `${e.label}${e.description ? `, ${e.description}` : ""}${selected ? ", in use" : ""}${e.favorite ? ", favorite" : ""}`;
+        : `${e.label}${e.description ? `, ${e.description}` : ""}${selected ? (picked ? ", picked" : ", in use") : ""}${e.favorite ? ", favorite" : ""}`;
     const description =
       e.blocked ??
       (e.kind === "model" ? `Press Command D to ${e.favorite ? "remove from" : "add to"} favorites` : undefined);
@@ -291,6 +294,7 @@ const Row = memo(
   (a, b) =>
     a.active === b.active &&
     a.selected === b.selected &&
+    a.picked === b.picked &&
     a.ring === b.ring &&
     a.query === b.query &&
     a.context === b.context &&
@@ -341,6 +345,7 @@ export function ModelList({
       e={e}
       active={e.id === activeId}
       selected={isSelected(e)}
+      picked={e.agent !== inUse.agent}
       ring={keyed}
       query={query}
       context={contextSize != null && e.agent === inUse.agent && e.model === inUse.model ? contextText(contextSize) : null}

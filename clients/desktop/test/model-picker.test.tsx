@@ -427,9 +427,23 @@ describe("model picker", () => {
       expect(search().value).toBe("");
       expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
       expect(ask()).toBeTruthy();
-      expect(search().getAttribute("aria-activedescendant")).toBe(option(/^GPT-5\.5 mini$/).id);
+      expect(search().getAttribute("aria-activedescendant")).toBe(option(/^GPT-5\.5 mini/).id);
       fireEvent.keyDown(search(), { key: "Enter" });
       expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5-mini", effort: "medium", mode: "normal" });
+    });
+
+    it("while asking, the arrows choose the model the new chat starts with, and ✓ follows", () => {
+      const { onNewChat } = started();
+      fireEvent.click(agentChip({ name: "Codex" }));
+      fireEvent.click(option(/^GPT-5\.5$/));
+      expect(option(/^GPT-5\.5(,|$)/).getAttribute("aria-label")).toBe("GPT-5.5, picked");
+      fireEvent.keyDown(search(), { key: "ArrowDown" });
+      expect(search().getAttribute("aria-activedescendant")).toBe(option(/^GPT-5\.5 mini/).id);
+      expect(option(/^GPT-5\.5 mini/).getAttribute("aria-label")).toBe("GPT-5.5 mini, picked");
+      expect(option(/^GPT-5\.5(,|$)/).getAttribute("aria-label")).toBe("GPT-5.5");
+      expect(ask()).toBeTruthy();
+      fireEvent.keyDown(search(), { key: "Enter" });
+      expect(onNewChat).toHaveBeenCalledWith("codex", expect.objectContaining({ model: "gpt-5.5-mini" }));
     });
 
     it("offers the agent-wide levels with no 'tops out' note for a model that has not run here", () => {

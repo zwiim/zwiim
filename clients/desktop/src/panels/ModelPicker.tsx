@@ -127,7 +127,9 @@ export function ModelPicker({
         : e.setting.kind === "effort"
           ? effort?.current === e.setting.value
           : !!fast
-      : e.agent === agent && e.model != null && e.model === model?.current;
+      : asking
+        ? e.agent === browsed.agent && e.model === (draft.model ?? null)
+        : e.agent === agent && e.model != null && e.model === model?.current;
   // The highlight stays on its row (a star moves the row, not the highlight); it starts on the model in use.
   const activeId =
     (act && nav.some((e) => e.id === act) ? act : null) ??
@@ -289,6 +291,8 @@ export function ModelPicker({
       const at = nav.findIndex((x) => x.id === activeId);
       const next = nav[(at + (e.key === "ArrowDown" ? 1 : -1) + nav.length) % nav.length];
       if (next) setAct(next.id);
+      // While asking, the highlighted model is the one the new chat starts with.
+      if (asking && next?.kind === "model" && next.model) setDraft((d) => ({ ...d, model: next.model! }));
       document.getElementById(next?.id ?? "")?.scrollIntoView?.({ block: "nearest" });
     } else if (e.key === "Enter") {
       if (e.nativeEvent.isComposing) return;
