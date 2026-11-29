@@ -815,8 +815,8 @@ is the visual source of truth for desktop; the token values live in
 
 Two palettes, **Warm** (default) and **Cool**, each with a light and a dark
 mode. Settings › Appearance picks the palette with two preview cards, beside
-Light / Dark / System. The palette is `data-palette="warm"` on `<html>`; Cool is
-unmarked. Cool is the Tide palette from before the revamp, unchanged. Warm is
+Light / Dark / System. The palette is `data-palette="warm"` on `<html>`; Cool has
+no block of its own. Cool is the Tide palette from before the revamp, unchanged. Warm is
 paper-and-ink neutrals with a slightly softer blue. `brand` here is `accent` in
 the mobile sections.
 
@@ -840,10 +840,11 @@ the mobile sections.
 | `--accent` (active) | rgba(31,30,28,.085) | rgba(255,255,255,.08) | rgba(0,0,0,.07) | rgba(255,255,255,.08) |
 | `--border` | rgba(31,30,28,.09) | rgba(255,255,255,.07) | rgba(0,0,0,.08) | rgba(255,255,255,.07) |
 
-Also set in every palette and mode: `--popover-foreground` (the same as
+Also present in every palette and mode: `--popover-foreground` (the same as
 `--foreground`), `--card-foreground`, `--primary`, `--secondary`, `--input`,
 `--ring`, `--brand-soft`, `--brand-halo`, `--add-bg`, `--del-bg`, `--selection`,
-`--pop-shadow`, `--scrim` and the `--syntax-*` set. Softer dark (below) lifts
+`--pop-shadow`, `--scrim` and the `--syntax-*` set. `--pop-shadow` and `--scrim`
+are shared by every palette rather than set in each. Softer dark (below) lifts
 the dark surfaces a step in both palettes. The terminal (`--terminal`, #0D0E10)
 is dark in both themes.
 
@@ -1233,8 +1234,9 @@ where one disagrees with the sections above, the sections above win.
 - Desktop Settings → Appearance (this computer only, applied to the window root):
   1. **Palette** (Warm / Cool, Warm by default): two preview cards. See
      "Palettes and tokens".
-  2. **Reduce motion** (off): opacity-only transitions even when the system
-     allows motion. See "Motion".
+  2. **Reduce motion** (off): stops animation even when the system allows
+     motion (opacity-only is the planned target; today everything is instant).
+     See "Motion".
   3. **Softer dark theme** (off): with dark on, Cool surfaces lift (`background`
      #1c1f22, `card` #25282b, `sidebar` #212427) and text dims (`foreground`
      #c3c7ca, `muted-foreground` #979b9f), about 9.7:1 instead of 12.6:1. Warm

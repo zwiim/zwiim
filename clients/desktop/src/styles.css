@@ -182,7 +182,8 @@
 /*
  * Warm palette (Settings → Appearance → Palette): paper-and-ink neutrals with the
  * same blue accent. Applied with `data-palette="warm"` on <html>, beside `.dark`
- * and `.soft-dark`; Cool is the unmarked default. The terminal stays dark in both.
+ * and `.soft-dark`; Cool has no block of its own (it is the base). The terminal stays
+ * dark in both.
  */
 :root[data-palette="warm"] {
   --background: #faf9f6;
