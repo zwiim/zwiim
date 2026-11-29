@@ -423,6 +423,8 @@ export function Workbench({
     leaveSideDrawer();
     setPane("workspace");
     if (id === workspaceId) return;
+    // A new chat the picker asked for belongs to the worktree it was asked in, once.
+    setNewChat(null);
     const sessions = controller.store.getState().sessionsByWorkspace[id] ?? [];
     const last = lastSession.current[id];
     // A removed worktree or read-only root cannot start a new session, so it opens at its newest.

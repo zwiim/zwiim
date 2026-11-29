@@ -717,6 +717,51 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("opens the picker's new chat with the other agent, and a workspace switch drops it", async () => {
+    const t = workbenchHost();
+    const options = (model: string, values: string[]) => ({
+      model: { current: model, values: values.map((v) => ({ value: v, label: v, description: null })) },
+      effort: null,
+      mode: { current: "normal", label: "", available: ["normal", "unattended"] },
+    });
+    t.handlers["agent.list"] = () => [
+      { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", options: options("opus", ["opus"]) },
+      { agent: "codex", name: "Codex", available: true, reason: null, support: "supported", options: options("gpt-5.5", ["gpt-5.5", "gpt-5.5-mini"]) },
+    ];
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    fireEvent.click(screen.getByText("repo-w2"));
+    await tick();
+    const sub = t.sent.find((m) => m.op === "session.subscribe" && m.session_id === "s9") as { subscription_id: string };
+    await act(async () =>
+      t.frame({
+        type: "snapshot",
+        subscription_id: sub.subscription_id,
+        session_id: "s9",
+        epoch: "e",
+        event_seq: 1,
+        snapshot: { status: "connected", live_message: null, tool_calls: [], pending_request: null, pending_user_message: null, last_error: null, usage: null, options: options("opus", ["opus"]), commands: [] },
+      } as never),
+    );
+    const chip = () => screen.getByRole("button", { name: / mode, / });
+    fireEvent.click(chip());
+    const dialog = screen.getByRole("dialog", { name: "Agent, model and mode" });
+    fireEvent.click(within(within(dialog).getByRole("group", { name: "Agents" })).getByRole("button", { name: "Codex" }));
+    fireEvent.click(within(within(dialog).getByRole("listbox", { name: /models$/ })).getByRole("option", { name: /^gpt-5\.5-mini/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
+    await tick();
+    // A new session in the same worktree, with Codex; the old one stays a tab.
+    expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+    expect(chip().getAttribute("aria-label")).toContain("Codex, gpt-5.5-mini");
+    expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).toContain("old task");
+    // Away and back: the new session no longer carries the picker's choice.
+    fireEvent.click(screen.getByText("repo-w1"));
+    await tick();
+    fireEvent.click(screen.getByText("repo-w2"));
+    await tick();
+    expect(chip().getAttribute("aria-label")).toContain("Claude Code");
+    c.dispose();
+  });
+
   it("keeps a root's sessions writable on a Host from before publishing", async () => {
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
