@@ -925,13 +925,19 @@ Three levels:
 | Disclosure | 200ms | 200ms |
 | Color / state | 120–150ms | — |
 
+The table is built as `animate-tooltip-in` / `-out`, `animate-menu-out`,
+`animate-popover-in` / `-out`, `animate-dialog-in` / `-out` and
+`animate-drawer-in` / `-out` (`styles.css`, with `--ease-drawer`). A scale starts
+from `--origin`, which a popover sets from its trigger side.
+
 1. Every popover goes through `usePresence`, so its exit plays.
-2. A press scales to .96. (Button still scales to .98 until the controls plan.)
+2. A press scales to .96.
 3. Name the transitioned properties. Never use `transition-all`.
-4. Reduced motion means opacity only (planned; today the rule makes every
-   animation and transition instant). It follows the system setting, and
-   Settings › Appearance › **Reduce motion** ("Stops animations in Zwiim even
-   when the system allows them.") turns it on regardless.
+4. Reduced motion means opacity only: the surface animations above fade, and
+   the global rule makes every animation and transition instant. It follows the
+   system setting, and Settings › Appearance › **Reduce motion** ("Stops
+   animations in Zwiim even when the system allows them.") turns it on
+   regardless.
 5. A docked panel's width snaps while its contents cross-fade over 150ms.
    Drawers slide. (planned; until then both side panels slide to their rail and
    back in 200ms, and the terminal folds to its tab strip the same way.)

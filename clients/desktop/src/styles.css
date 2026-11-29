@@ -370,6 +370,7 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-rise: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-drawer: cubic-bezier(0.2, 0, 0, 1);
   --default-transition-duration: 120ms;
   --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 
@@ -380,12 +381,120 @@
   --animate-pop-out: pop-out 130ms cubic-bezier(0.7, 0, 0.84, 0) both;
   --animate-fade-in: fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
   --animate-fade-out: fade-out 130ms cubic-bezier(0.7, 0, 0.84, 0) both;
+  /* The surface motion table (DESIGN.md "Motion"). A scale starts from `--origin` (a popover sets
+     it from its trigger side). Frequent menus have no enter, only an exit. Reduced motion
+     swaps each for an opacity-only fade (see the end of this file). */
+  --animate-tooltip-in: tooltip-in 150ms var(--ease-out) both;
+  --animate-tooltip-out: tooltip-out 100ms var(--ease-out) both;
+  --animate-menu-out: menu-out 130ms var(--ease-out) both;
+  --animate-popover-in: popover-in 180ms var(--ease-out) both;
+  --animate-popover-out: popover-out 130ms var(--ease-out) both;
+  --animate-dialog-in: dialog-in 250ms var(--ease-out) both;
+  --animate-dialog-out: dialog-out 150ms var(--ease-out) both;
+  --animate-drawer-in: drawer-in 300ms var(--ease-drawer) both;
+  --animate-drawer-out: drawer-out 200ms var(--ease-drawer) both;
   --animate-breathe: breathe 1.6s ease-in-out infinite;
   --animate-blink: blink 1s step-end infinite;
   --animate-attention: attention 240ms cubic-bezier(0.23, 1, 0.32, 1);
   --animate-shimmer: shimmer 1.6s ease-in-out infinite;
   /* The working mark: four dots light one after another, clockwise. */
   --animate-snake-dot: snake-dot 1.2s steps(1) infinite;
+  @keyframes tooltip-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes tooltip-out {
+    from {
+      opacity: 1;
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes menu-out {
+    from {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.99);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes popover-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes popover-out {
+    from {
+      opacity: 1;
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(0.98);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes dialog-out {
+    from {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.99);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  @keyframes drawer-out {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
   @keyframes enter {
     from {
       opacity: 0;
@@ -644,6 +753,18 @@
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
+  /* Reduced motion: the surfaces above only fade (opacity, no scale or slide). */
+  :root {
+    --animate-tooltip-in: fade-in 150ms var(--ease-out) both;
+    --animate-tooltip-out: fade-out 100ms var(--ease-out) both;
+    --animate-menu-out: fade-out 130ms var(--ease-out) both;
+    --animate-popover-in: fade-in 180ms var(--ease-out) both;
+    --animate-popover-out: fade-out 130ms var(--ease-out) both;
+    --animate-dialog-in: fade-in 250ms var(--ease-out) both;
+    --animate-dialog-out: fade-out 150ms var(--ease-out) both;
+    --animate-drawer-in: fade-in 300ms var(--ease-drawer) both;
+    --animate-drawer-out: fade-out 200ms var(--ease-drawer) both;
+  }
 }
 :root.reduce-motion *,
 :root.reduce-motion *::before,
@@ -652,6 +773,18 @@
   animation-iteration-count: 1 !important;
   transition-duration: 1ms !important;
   scroll-behavior: auto !important;
+}
+/* Reduced motion: the surfaces above only fade (opacity, no scale or slide). */
+:root.reduce-motion {
+  --animate-tooltip-in: fade-in 150ms var(--ease-out) both;
+  --animate-tooltip-out: fade-out 100ms var(--ease-out) both;
+  --animate-menu-out: fade-out 130ms var(--ease-out) both;
+  --animate-popover-in: fade-in 180ms var(--ease-out) both;
+  --animate-popover-out: fade-out 130ms var(--ease-out) both;
+  --animate-dialog-in: fade-in 250ms var(--ease-out) both;
+  --animate-dialog-out: fade-out 150ms var(--ease-out) both;
+  --animate-drawer-in: fade-in 300ms var(--ease-drawer) both;
+  --animate-drawer-out: fade-out 200ms var(--ease-drawer) both;
 }
 /* A theme or palette switch lands at once: transitions are off for the one frame it takes. */
 :root.switching-theme *,

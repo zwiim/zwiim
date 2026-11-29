@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { Button } from "@/components/ui/button";
 
 // Reads src with node fs, as contrast.test.ts does; the package has no Node types.
 declare const process: { cwd(): string };
@@ -45,5 +48,55 @@ describe("design lint", () => {
       ["bubble", "16px"],
     ])
       expect(css).toMatch(new RegExp(`--radius-${k}:\\s*${v}`));
+  });
+
+  describe("motion", () => {
+    const MOTION = [
+      ["tooltip-in", 150],
+      ["tooltip-out", 100],
+      ["menu-out", 130],
+      ["popover-in", 180],
+      ["popover-out", 130],
+      ["dialog-in", 250],
+      ["dialog-out", 150],
+      ["drawer-in", 300],
+      ["drawer-out", 200],
+    ] as const;
+    // The body of the last CSS block that starts at `open` (the custom variants reuse the media
+    // query earlier in the file), braces balanced.
+    const block = (open: string): string => {
+      const start = css.lastIndexOf(open);
+      expect(start, open).toBeGreaterThanOrEqual(0);
+      let depth = 0;
+      for (let i = css.indexOf("{", start); i < css.length; i++) {
+        if (css[i] === "{") depth++;
+        else if (css[i] === "}" && --depth === 0) return css.slice(css.indexOf("{", start) + 1, i);
+      }
+      throw new Error(`unclosed block: ${open}`);
+    };
+    const keyframes = (name: string): string => block(`@keyframes ${name} `);
+
+    afterEach(cleanup);
+
+    it("defines the motion table", () => {
+      for (const [name, ms] of MOTION) expect(css).toMatch(new RegExp(`--animate-${name}:\\s*[a-z-]+ ${ms}ms`));
+      expect(css).toMatch(/--ease-drawer:\s*cubic-bezier\(0\.2, 0, 0, 1\)/);
+      expect(css).toMatch(/--animate-drawer-in:[^;]*var\(--ease-drawer\)/);
+    });
+    it("gives frequent menus an exit and no enter", () => expect(css).not.toMatch(/--animate-menu-in/));
+    it("makes the new animations opacity-only under reduced motion", () => {
+      for (const open of ["@media (prefers-reduced-motion: reduce)", ":root.reduce-motion {"]) {
+        const reduced = block(open);
+        for (const [name] of MOTION) {
+          const decl = reduced.match(new RegExp(`--animate-${name}:\\s*([a-z-]+) `));
+          expect(decl, `${open} overrides --animate-${name}`).not.toBeNull();
+          expect(keyframes(decl![1]), `${decl![1]} under ${open}`).not.toMatch(/scale|translate|transform/);
+        }
+      }
+    });
+    it("presses buttons to .96", () => {
+      const { getByRole } = render(createElement(Button, null, "Go"));
+      expect(getByRole("button").className).toContain("enabled:active:scale-[.96]");
+    });
   });
 });
