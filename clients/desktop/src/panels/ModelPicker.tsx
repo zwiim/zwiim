@@ -139,7 +139,7 @@ export function ModelPicker({
   const active = nav.find((e) => e.id === activeId);
   // Viewing another agent, the settings are a new chat's with it.
   const other = !searching && browsed.agent !== agent && browsed.available && canSwitch;
-  const newChat = other ? newChatFor(browsed, draft, mode?.current ?? null) : null;
+  const newChat = other ? newChatFor(browsed, draft) : null;
   const status = asking
     ? `Starts a new chat with ${browsed.name}. This one stays. Press Enter to start.`
     : searching
@@ -204,7 +204,7 @@ export function ModelPicker({
   }
 
   function startNewChat() {
-    const next = newChatFor(browsed, draft, mode?.current ?? null);
+    const next = newChatFor(browsed, draft);
     close(true);
     onNewChat?.(browsed.agent, next.request);
   }
@@ -232,7 +232,7 @@ export function ModelPicker({
         return;
       }
       close(true);
-      return onAgent?.(e.agent, newChatFor(owner, kept, mode?.current ?? null).request);
+      return onAgent?.(e.agent, newChatFor(owner, kept).request);
     }
     if (!e.model) return close(true);
     close(true);

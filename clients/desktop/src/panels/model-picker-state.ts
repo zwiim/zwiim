@@ -185,10 +185,10 @@ export interface NewChat {
 /**
  * The settings a new chat with `target` starts with: the model picked (else the agent's own), the
  * thinking level picked if the model has it (else the one remembered for the model, else its own),
- * the mode picked (else this chat's, where the agent has it, else the agent's), and Fast as picked
- * (else as last chosen on the model) where the model has it.
+ * and Fast as picked (else as last chosen on the model) where the model has it. A mode is sent only
+ * when one was picked; otherwise the agent's own shows and the Host's start defaults apply.
  */
-export function newChatFor(target: AgentSummary, draft: Draft, chatMode: SessionMode | null): NewChat {
+export function newChatFor(target: AgentSummary, draft: Draft): NewChat {
   const value = draft.model ?? target.options?.model?.current ?? null;
   const model = value ? (target.options?.model?.values.find((m) => m.value === value) ?? { value, label: value, description: null }) : null;
   const byModel = target.effort_by_model ?? {};
@@ -200,7 +200,7 @@ export function newChatFor(target: AgentSummary, draft: Draft, chatMode: Session
   const modes = target.options?.mode ?? null;
   const mode = modes?.available.length
     ? {
-        current: [draft.mode, chatMode, modes.current].find((m): m is SessionMode => !!m && modes.available.includes(m)) ?? modes.available[0]!,
+        current: [draft.mode, modes.current].find((m): m is SessionMode => !!m && modes.available.includes(m)) ?? modes.available[0]!,
         available: modes.available,
       }
     : null;
@@ -208,7 +208,7 @@ export function newChatFor(target: AgentSummary, draft: Draft, chatMode: Session
   const request: OptionsRequest = {};
   if (model) request.model = model.value;
   if (model && effort) request.effort = effort;
-  if (mode) request.mode = mode.current;
+  if (mode && draft.mode && mode.current === draft.mode) request.mode = draft.mode;
   if (fast != null) request.fast = fast;
   return { model, thinking, effort, mode, fast, request };
 }

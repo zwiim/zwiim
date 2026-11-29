@@ -497,8 +497,7 @@ describe("open session options", () => {
       expect(t.calls.find((c) => c.op === "session.set_agent")!.params).toEqual({
         session_id: "s1",
         agent: "codex",
-        // The fork's mode carries over where Codex has it.
-        options: { model: "gpt-5.5", effort: "medium", mode: "normal" },
+        options: { model: "gpt-5.5", effort: "medium" },
       });
       controller.dispose();
     });

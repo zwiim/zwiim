@@ -346,14 +346,14 @@ describe("model picker", () => {
     expect(onChange).toHaveBeenLastCalledWith({ mode: "normal" });
   });
 
-  it("moves a session that has not run to another agent's model at once, with this chat's mode", () => {
+  it("moves a session that has not run to another agent's model at once", () => {
     const onChange = vi.fn();
     const onAgent = vi.fn();
     render(picker({ onChange, onAgent }));
     open();
     fireEvent.click(agentChip({ name: /^Codex/ }));
     fireEvent.click(option(/^GPT-5\.5$/));
-    expect(onAgent).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium", mode: "normal" });
+    expect(onAgent).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
     expect(modelEffort({ agent: "codex", model: "gpt-5.5" })).toBeNull();
@@ -429,7 +429,19 @@ describe("model picker", () => {
       expect(ask()).toBeTruthy();
       expect(search().getAttribute("aria-activedescendant")).toBe(option(/^GPT-5\.5 mini/).id);
       fireEvent.keyDown(search(), { key: "Enter" });
-      expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5-mini", effort: "medium", mode: "normal" });
+      expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5-mini", effort: "medium" });
+    });
+
+    it("leaves the mode to the other agent unless it was set while viewing it", () => {
+      const onNewChat = vi.fn();
+      render(picker({ started: true, onNewChat, options: claudeOptions("sonnet", "unattended") }));
+      open();
+      fireEvent.click(agentChip({ name: "Codex" }));
+      // The chat is in Auto; Codex shows its own mode.
+      expect(radio("Mode", "Ask").getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.keyDown(search(), { key: "Enter" });
+      expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
     });
 
     it("while asking, the arrows choose the model the new chat starts with, and ✓ follows", () => {
