@@ -479,6 +479,32 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("shows a session's state on its tab and in one live region, with no header row", async () => {
+    const t = workbenchHost();
+    const running = {
+      session_id: "s1",
+      workspace_id: null,
+      title: "Fix login",
+      agent: "claude_code",
+      status: "in_progress",
+      live: true,
+      created_at: "",
+      updated_at: "",
+    };
+    const list = t.handlers["session.list"]!;
+    t.handlers["session.list"] = (p) => (p.workspace_id === "w1" ? [running] : list(p));
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    const tab = screen.getByRole("button", { name: "Fix login, working" });
+    expect(tab.querySelector(".bg-brand")).toBeTruthy();
+    expect(screen.queryByTestId("session-status")).toBeNull();
+    expect(document.querySelector("header")).toBeNull();
+    // Opening it: the live region starts quiet, and the tab says all there is to say.
+    fireEvent.click(tab);
+    await tick();
+    expect(screen.getByTestId("session-announcement").getAttribute("aria-live")).toBe("polite");
+    c.dispose();
+  });
+
   it("keeps panels mounted across tabs", async () => {
     const t = workbenchHost();
     t.handlers["git.status"] = () => [];

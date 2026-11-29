@@ -52,6 +52,7 @@ import { hint, matches, shortcut } from "@/lib/shortcuts";
 import { agentChoices, autoConvertLongText, followUpMode, rememberAgentChoices, rememberModelEffort, modelFast, sendKey } from "@/lib/prefs";
 import { isOtherSendKey, isSendKey, sendShortcut } from "@/lib/send-key";
 import { usePref } from "@/lib/use-pref";
+import { sessionState, type SessionState } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
 import { ContextRing } from "./ContextRing";
 import { ModelPicker } from "./ModelPicker";
@@ -841,15 +842,13 @@ function OpenSession({
     if (confirmCancel && stopFrom.current) stopButton.current?.focus();
   }, [confirmCancel]);
   const offered = useHost((s) => s.agents);
+  const announcement = useStateAnnouncement(sessionId, summary ? sessionState(summary, view) : "idle");
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-2.5 px-5">
-        <span className="truncate text-sm font-medium">{summary?.title || "Session"}</span>
-        {(agentName ?? summary?.agent) && (
-          <span className="text-muted-foreground shrink-0 text-xs">{agentName ?? summary?.agent}</span>
-        )}
-        <SessionStatus view={view} />
-      </header>
+      {/* The tab carries the state; this says its changes aloud, once. */}
+      <p className="sr-only" aria-live="polite" aria-atomic data-testid="session-announcement">
+        {announcement}
+      </p>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scroller}
@@ -1284,40 +1283,6 @@ const HistoryRow = memo(function HistoryRow({
   );
 });
 
-/** Where the agent is: a dot and a word, next to the session title. */
-function SessionStatus({ view }: { view: SessionView | undefined }) {
-  if (!view) return null;
-  let text: string;
-  let dot: string;
-  if (view.attach === "live") {
-    const s = view.agentStatus;
-    text = s === "prompting" ? "Working" : s === "connecting" ? "Starting…" : "Agent ready";
-    dot =
-      s === "prompting"
-        ? "bg-muted-foreground animate-breathe"
-        : s === "connecting"
-          ? "bg-faint animate-breathe"
-          : "bg-done";
-  } else if (view.attach === "attaching") {
-    text = "Attaching…";
-    dot = "bg-faint animate-breathe";
-  } else if (view.attach === "error") {
-    text = view.attachError?.message ?? "Error";
-    dot = "bg-destructive";
-  } else if (view.attach === "detached") {
-    text = "Idle";
-    dot = "bg-faint";
-  } else {
-    return null;
-  }
-  return (
-    <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs" data-testid="session-status">
-      <span className={cn("size-2 shrink-0 rounded-full", dot)} />
-      <span className="truncate">{text}</span>
-    </span>
-  );
-}
-
 /**
  * Follow new content while the reader is at the bottom, gliding down to what
  * arrives; once they scroll up, stay put and offer a jump back.
@@ -1751,4 +1716,29 @@ function Composer(props: {
       </div>
     </div>
   );
+}
+
+/** The words a polite live region says when a session's state changes: working, needs you, failed, done. */
+function useStateAnnouncement(sessionId: string | null, state: SessionState): string {
+  const [said, setSaid] = useState("");
+  const before = useRef<{ id: string | null; state: SessionState }>({ id: sessionId, state });
+  useEffect(() => {
+    const prev = before.current;
+    before.current = { id: sessionId, state };
+    // Another session opened: say nothing for what was already so.
+    if (prev.id !== sessionId) return setSaid("");
+    if (prev.state === state) return;
+    setSaid(
+      state === "working"
+        ? "Working"
+        : state === "needs you"
+          ? "Needs your input"
+          : state === "failed"
+            ? "Failed"
+            : prev.state === "working" || prev.state === "needs you"
+              ? "Done"
+              : "",
+    );
+  }, [sessionId, state]);
+  return said;
 }

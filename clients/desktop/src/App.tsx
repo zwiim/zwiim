@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import {
   hasCapability,
-  isSessionWorking,
   openTarget,
   type ConnectionMode,
   type ConnectionPath,
@@ -37,6 +36,7 @@ import { useTurnAlerts } from "@/lib/attention";
 import { bootHost, type BootOptions, type BootPhase } from "@/lib/boot";
 import { VoiceContext, type NativeBridge } from "@/lib/bridge";
 import { draggedFile } from "@/lib/file-drag";
+import { sessionState, STATE_DOT } from "@/lib/session-state";
 import { errorMessage, HostProvider, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   connectionMode,
@@ -78,7 +78,6 @@ import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
 import { PrBanner } from "@/panels/PrBanner";
 import { SessionPanel } from "@/panels/SessionPanel";
-import { WorkingMark } from "@/components/WorkingMark";
 import { SettingsDialog } from "@/panels/Settings";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
 import { Sidebar, type ContinueRequest } from "@/panels/Sidebar";
@@ -1004,7 +1003,7 @@ function CenterTabs({
   );
 }
 
-/** A session's tab: its title, a dot while its agent works, and delete. */
+/** A session's tab: a dot for its state (working, needs you, failed), its title, and delete. */
 function SessionTab({
   session,
   selected,
@@ -1017,16 +1016,18 @@ function SessionTab({
   onDelete(anchor: DOMRect): void;
 }) {
   const view = useHost((s) => s.sessions[session.session_id]);
-  const working = isSessionWorking(session, view);
+  const state = sessionState(session, view);
+  const dot = STATE_DOT[state];
   const label = session.title || "Untitled session";
   return (
-    <div className={tabClass(selected)} title={working ? `${label} · working` : (session.title ?? undefined)}>
+    <div className={tabClass(selected)} title={dot ? `${label} · ${state}` : (session.title ?? undefined)}>
       <button
         className="flex min-w-0 items-center gap-1.5"
+        aria-label={dot ? `${label}, ${state}` : undefined}
         aria-current={selected ? "page" : undefined}
         onClick={onSelect}
       >
-        {working ? <WorkingMark /> : <MessageSquare className="size-3.5 shrink-0" />}
+        {dot && <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />}
         <span className="truncate">{label}</span>
       </button>
       <button
