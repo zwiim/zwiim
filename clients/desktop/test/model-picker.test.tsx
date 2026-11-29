@@ -79,6 +79,7 @@ interface Props {
   disabled?: boolean;
   onChange?: (r: object) => void;
   onAgent?: (agent: string, r: object) => void;
+  onNewChat?: (agent: string, r: object) => void;
 }
 
 function picker(p: Props = {}) {
@@ -92,6 +93,7 @@ function picker(p: Props = {}) {
       disabledReason="Options change between turns"
       onChange={p.onChange ?? (() => {})}
       onAgent={p.onAgent}
+      onNewChat={p.onNewChat}
     />
   );
 }
@@ -344,19 +346,20 @@ describe("model picker", () => {
     expect(onChange).toHaveBeenLastCalledWith({ mode: "normal" });
   });
 
-  it("starts a new session's agent from another agent's model", () => {
+  it("moves a session that has not run to another agent's model at once, with this chat's mode", () => {
     const onChange = vi.fn();
     const onAgent = vi.fn();
     render(picker({ onChange, onAgent }));
     open();
     fireEvent.click(agentChip({ name: /^Codex/ }));
     fireEvent.click(option(/^GPT-5\.5$/));
-    expect(onAgent).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
+    expect(onAgent).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium", mode: "normal" });
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
     expect(modelEffort({ agent: "codex", model: "gpt-5.5" })).toBeNull();
   });
 
-  it("keeps a started session's agent: other agents' models are disabled", () => {
+  it("keeps a started session's agent where no new chat can open: other agents' models are disabled", () => {
     const onAgent = vi.fn();
     render(picker({ started: true, onAgent }));
     open();
@@ -366,6 +369,144 @@ describe("model picker", () => {
     expect(row.getAttribute("aria-description")).toBe("Start a new session to use Codex");
     fireEvent.click(row);
     expect(onAgent).not.toHaveBeenCalled();
+  });
+
+  describe("another agent's model in a chat that has run", () => {
+    const started = (onNewChat = vi.fn(), onChange = vi.fn()) => {
+      render(picker({ started: true, onNewChat, onChange }));
+      open();
+      return { onNewChat, onChange };
+    };
+    const ask = () => within(dialog()).queryByText("Starts a new chat with Codex.");
+    const status = () => within(dialog()).getByRole("status");
+
+    it("asks in place and changes nothing; Cancel goes back to this chat's list", () => {
+      const { onNewChat, onChange } = started();
+      fireEvent.click(agentChip({ name: "Codex" }));
+      expect(ask()).toBeNull();
+      fireEvent.click(option(/^GPT-5\.5 mini$/));
+      expect(ask()).toBeTruthy();
+      expect(ask()!.parentElement!.textContent).toContain("This one stays.");
+      expect(status().textContent).toBe("Starts a new chat with Codex. This one stays. Press Enter to start.");
+      expect(onNewChat).not.toHaveBeenCalled();
+      expect(onChange).not.toHaveBeenCalled();
+      expect(dialog()).toBeTruthy();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+      expect(ask()).toBeNull();
+      expect(agentChip({ name: "Claude Code, in use" }).getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(search());
+      expect(onNewChat).not.toHaveBeenCalled();
+    });
+
+    it("starts the new chat with the thinking and mode set while viewing that agent", () => {
+      const { onNewChat, onChange } = started();
+      fireEvent.click(agentChip({ name: "Codex" }));
+      // Codex's settings, not this chat's: Codex has no Plan mode.
+      expect(radio("Mode", "Plan").getAttribute("aria-disabled")).toBe("true");
+      expect(within(dialog()).getAllByText("Codex has no Plan mode").length).toBeGreaterThan(0);
+      fireEvent.click(radio("Thinking", "High"));
+      fireEvent.click(radio("Mode", "Auto"));
+      expect(onChange).not.toHaveBeenCalled();
+      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Start" }));
+      expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "high", mode: "unattended" });
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("Enter starts it and Esc takes the question back", () => {
+      const { onNewChat } = started();
+      fireEvent.click(agentChip({ name: "Codex" }));
+      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.keyDown(search(), { key: "Escape" });
+      expect(ask()).toBeNull();
+      expect(dialog()).toBeTruthy();
+      // From search: a match in another agent asks too, on its agent's list.
+      fireEvent.change(search(), { target: { value: "mini" } });
+      fireEvent.keyDown(search(), { key: "Enter" });
+      expect(search().value).toBe("");
+      expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
+      expect(ask()).toBeTruthy();
+      expect(search().getAttribute("aria-activedescendant")).toBe(option(/^GPT-5\.5 mini$/).id);
+      fireEvent.keyDown(search(), { key: "Enter" });
+      expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5-mini", effort: "medium", mode: "normal" });
+    });
+
+    it("offers the agent-wide levels with no 'tops out' note for a model that has not run here", () => {
+      started();
+      fireEvent.click(agentChip({ name: "Codex" }));
+      expect(within(thinking()!).getAllByRole("radio").map((r) => [r.textContent, r.getAttribute("aria-disabled")])).toEqual([
+        ["Minimal", null],
+        ["Low", null],
+        ["Medium", null],
+        ["High", null],
+      ]);
+      expect(within(dialog()).queryByText(/tops out/)).toBeNull();
+      expect(radio("Thinking", "Medium").getAttribute("aria-checked")).toBe("true");
+    });
+  });
+
+  it("announces the result count, and rings the highlight only after an arrow key", () => {
+    render(picker({ onAgent: vi.fn() }));
+    open();
+    const status = within(dialog()).getByRole("status");
+    expect(status.getAttribute("aria-live")).toBe("polite");
+    expect(status.textContent).toBe("");
+    const ringed = () => within(list()).getAllByRole("option").filter((o) => o.className.includes("ring-brand"));
+    expect(ringed()).toEqual([]);
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    expect(ringed().map((o) => o.getAttribute("aria-label"))).toEqual(["Haiku, Quick edits"]);
+    fireEvent.pointerMove(dialog());
+    expect(ringed()).toEqual([]);
+    fireEvent.change(search(), { target: { value: "gpt" } });
+    expect(status.textContent).toBe("3 results");
+    fireEvent.change(search(), { target: { value: "gpt-6" } });
+    expect(status.textContent).toBe("No match");
+  });
+
+  it("opens at once and closes with a 150ms fade toward the chip", () => {
+    vi.useFakeTimers();
+    try {
+      render(picker());
+      const panel = open();
+      expect(panel.className).not.toMatch(/animate-/);
+      expect(panel.style.getPropertyValue("--origin")).toBe("bottom left");
+      fireEvent.keyDown(search(), { key: "Escape" });
+      const closing = document.querySelector('[data-state="closed"]')!;
+      expect(closing.className).toContain("animate-menu-out");
+      act(() => void vi.advanceTimersByTime(140));
+      expect(document.querySelector('[data-state="closed"]')).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(20));
+      expect(document.querySelector('[data-state="closed"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("scrolls a row of many agents sideways, wheel included, with a fade on the side that has more", () => {
+    const many = [...AGENTS, ...["Goose", "Qwen Code", "Auggie", "Junie", "Mistral Vibe"].map((n) => agent(n.toLowerCase().replace(/ /g, "_"), n))];
+    render(picker({ agents: many }));
+    open();
+    const row = within(dialog()).getByRole("group", { name: "Agents" });
+    Object.defineProperty(row, "scrollWidth", { configurable: true, value: 900 });
+    Object.defineProperty(row, "clientWidth", { configurable: true, value: 400 });
+    fireEvent.scroll(row);
+    expect(row.getAttribute("data-fade")).toBe("right");
+    expect(row.style.maskImage).toBe("linear-gradient(to left, transparent, rgb(0, 0, 0) 28px)");
+    fireEvent.wheel(row, { deltaY: 120 });
+    expect(row.scrollLeft).toBe(120);
+    fireEvent.scroll(row);
+    expect(row.getAttribute("data-fade")).toBe("both");
+    row.scrollLeft = 500;
+    fireEvent.scroll(row);
+    expect(row.getAttribute("data-fade")).toBe("left");
+    expect(row.className).toContain("[scrollbar-width:none]");
+    // The picked chip scrolls into view.
+    const spy = vi.fn();
+    const junie = agentChip({ name: "Junie" });
+    junie.scrollIntoView = spy;
+    fireEvent.click(junie);
+    expect(spy).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
   });
 
   it("lists the browsed agent's models in one list: name, purpose, in use; favorites first", () => {
@@ -505,7 +646,7 @@ describe("model picker", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("walks the panel with Tab and switches agents with Command ]", () => {
+  it("walks the panel with Tab; the old agent keys and key-hint footer are gone", () => {
     render(picker());
     open();
     expect(document.activeElement).toBe(search());
@@ -525,9 +666,9 @@ describe("model picker", () => {
     expect(document.activeElement).toBe(search());
 
     fireEvent.keyDown(search(), { key: "]", metaKey: true });
-    expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.keyDown(search(), { key: "[", metaKey: true });
     expect(claude.getAttribute("aria-pressed")).toBe("true");
+    expect(within(dialog()).queryByText("favorite")).toBeNull();
+    expect(dialog().querySelector("kbd")).toBeNull();
   });
 
   it("shows an unavailable agent's reason and no models", () => {

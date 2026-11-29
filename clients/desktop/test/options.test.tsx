@@ -11,7 +11,7 @@ import {
 import { HostProvider } from "@/lib/host-context";
 import { rememberAgentChoices } from "@/lib/prefs";
 import { UnattendedBanner } from "@/panels/OptionsBar";
-import { newSessionOptions, SessionPanel } from "@/panels/SessionPanel";
+import { newSessionOptions, SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { hint, shortcut } from "@/lib/shortcuts";
 import { FakeTransport, tick } from "./fakes";
 
@@ -217,7 +217,7 @@ describe("new session options", () => {
   });
   const claude = () => ({ agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", options: opts() });
 
-  async function newSession(agents: object[]) {
+  async function newSession(agents: object[], newChat: NewChatSeed | null = null) {
     const t = new FakeTransport();
     t.handlers["agent.list"] = () => agents;
     t.handlers["session.start"] = () => ({ session_id: "s1" });
@@ -227,12 +227,24 @@ describe("new session options", () => {
     await tick();
     render(
       <HostProvider value={controller}>
-        <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />
+        <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} newChat={newChat} />
       </HostProvider>,
     );
     await tick();
     return { t, controller };
   }
+
+  it("starts a new chat the picker asked for with that agent and its picks", async () => {
+    const { t, controller } = await newSession([claude(), codex()], {
+      agent: "codex",
+      request: { model: "gpt-5.5-mini", effort: "high", mode: "normal" },
+    });
+    expect(chip().getAttribute("aria-label")).toBe("Ask mode, Codex, GPT-5.5 mini, High effort");
+    const params = await send(t);
+    expect(params.agent).toBe("codex");
+    expect(params.options).toEqual({ model: "gpt-5.5-mini", effort: "high" });
+    controller.dispose();
+  });
 
   async function send(t: FakeTransport) {
     const box = screen.getByPlaceholderText(/^Describe the task/);
@@ -485,7 +497,8 @@ describe("open session options", () => {
       expect(t.calls.find((c) => c.op === "session.set_agent")!.params).toEqual({
         session_id: "s1",
         agent: "codex",
-        options: { model: "gpt-5.5", effort: "medium" },
+        // The fork's mode carries over where Codex has it.
+        options: { model: "gpt-5.5", effort: "medium", mode: "normal" },
       });
       controller.dispose();
     });

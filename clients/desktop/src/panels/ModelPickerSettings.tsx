@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SessionMode } from "@zwiim/sdk";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
@@ -24,6 +25,7 @@ export function PickerSettings({
   onEffort,
   onFast,
   onMode,
+  children,
 }: {
   agentName: string;
   thinking: Thinking;
@@ -36,6 +38,8 @@ export function PickerSettings({
   onEffort(value: string): void;
   onFast(on: boolean): void;
   onMode(mode: SessionMode): void;
+  /** Below the settings: the question before a new chat. */
+  children?: ReactNode;
 }) {
   return (
     <div className="shrink-0 border-t px-3 pt-1.5 pb-2.5">
@@ -78,6 +82,7 @@ export function PickerSettings({
           <span className={why}>Set by {agentName}</span>
         )}
       </div>
+      {children}
     </div>
   );
 }

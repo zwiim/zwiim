@@ -77,7 +77,8 @@ export function AgentChips({
         aria-label="Agents"
         onScroll={measure}
         className="flex min-w-0 flex-1 gap-1 overflow-x-auto overscroll-x-contain scroll-px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        style={fade ? { maskImage: FADE[fade] } : undefined}
+        data-fade={fade ?? undefined}
+        style={fade ? { maskImage: FADE[fade], WebkitMaskImage: FADE[fade] } : undefined}
       >
         {agents.map((a) => {
           const on = a.agent === view;

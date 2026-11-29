@@ -178,6 +178,7 @@ const SETTING_KIND = { mode: "Mode", effort: "Thinking", fast: "Speed" } as cons
 type Handlers = { onHover(e: Entry): void; onPick(e: Entry): void; onStar(e: Entry): void };
 
 const row = "flex h-9 items-center gap-3 rounded-control px-2.5";
+const keyRing = "ring-brand ring-[1.5px] ring-inset";
 
 /**
  * Re-renders only when its own row changes, so hovering never rebuilds the rows under the pointer.
@@ -189,12 +190,15 @@ const Row = memo(
     e,
     active,
     selected,
+    ring,
     query,
     context,
     h,
   }: {
     e: Entry;
     active: boolean;
+    /** Ring the highlight: it was moved with the arrows. */
+    ring: boolean;
     selected: boolean;
     query: string;
     /** The model in use's context window, as the agent reported it. */
@@ -211,7 +215,7 @@ const Row = memo(
           aria-label={`${kind}: ${e.label}${e.description ? `, ${e.description}` : ""}${selected ? ", on" : ""}`}
           onPointerMove={() => !active && h.current.onHover(e)}
           onClick={() => h.current.onPick(e)}
-          className={cn(row, "hover:bg-muted cursor-default", active && "bg-muted")}
+          className={cn(row, "hover:bg-muted cursor-default", active && "bg-muted", active && ring && keyRing)}
         >
           <span className="text-muted-foreground w-14 shrink-0 text-2xs">{kind}</span>
           <span className="text-foreground shrink-0 text-ui font-medium">
@@ -246,6 +250,7 @@ const Row = memo(
           "group/row w-full cursor-default",
           e.blocked ? "opacity-50" : "hover:bg-muted",
           active && !e.blocked && "bg-muted",
+          active && ring && keyRing,
         )}
       >
         <span className="text-foreground max-w-[200px] min-w-28 shrink-0 truncate font-mono text-xs font-medium">
@@ -286,6 +291,7 @@ const Row = memo(
   (a, b) =>
     a.active === b.active &&
     a.selected === b.selected &&
+    a.ring === b.ring &&
     a.query === b.query &&
     a.context === b.context &&
     a.e.id === b.e.id &&
@@ -303,6 +309,7 @@ export function ModelList({
   listId,
   query,
   activeId,
+  keyed,
   contextSize,
   inUse,
   isSelected,
@@ -314,6 +321,8 @@ export function ModelList({
   listId: string;
   query: string;
   activeId: string | null;
+  /** The highlight was moved with the arrows: it shows a ring. */
+  keyed: boolean;
   /** The context window of the model in use, in tokens; null where not reported. */
   contextSize: number | null;
   /** The agent and model in use. */
@@ -332,6 +341,7 @@ export function ModelList({
       e={e}
       active={e.id === activeId}
       selected={isSelected(e)}
+      ring={keyed}
       query={query}
       context={contextSize != null && e.agent === inUse.agent && e.model === inUse.model ? contextText(contextSize) : null}
       h={h}

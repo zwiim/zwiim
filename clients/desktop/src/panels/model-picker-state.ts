@@ -1,4 +1,4 @@
-import { effortFor, fastFor, type AgentSummary, type OptionValue, type SessionMode, type SessionOptions } from "@zwiim/sdk";
+import { effortFor, fastFor, type AgentSummary, type OptionsRequest, type OptionValue, type SessionMode, type SessionOptions } from "@zwiim/sdk";
 import { modelEffort, modelFast } from "../lib/prefs";
 import { MODE_LABEL } from "./OptionsBar";
 
@@ -162,4 +162,53 @@ export function thinkingFor(
     reason: offered.has(v.value) ? null : i > top ? `${name} tops out at ${all[top]!.label}` : `${name} has no ${v.label}`,
   }));
   return { levels, note: levels.find((l) => l.reason)?.reason ?? null };
+}
+
+/** What was picked for a new chat while viewing its agent; the rest comes from the agent and this client. */
+export interface Draft {
+  model?: string;
+  effort?: string;
+  mode?: SessionMode;
+  fast?: boolean;
+}
+
+export interface NewChat {
+  model: OptionValue | null;
+  thinking: Thinking;
+  effort: string | null;
+  mode: { current: SessionMode; available: SessionMode[] } | null;
+  fast: boolean | null;
+  /** What the new chat starts with. */
+  request: OptionsRequest;
+}
+
+/**
+ * The settings a new chat with `target` starts with: the model picked (else the agent's own), the
+ * thinking level picked if the model has it (else the one remembered for the model, else its own),
+ * the mode picked (else this chat's, where the agent has it, else the agent's), and Fast as picked
+ * (else as last chosen on the model) where the model has it.
+ */
+export function newChatFor(target: AgentSummary, draft: Draft, chatMode: SessionMode | null): NewChat {
+  const value = draft.model ?? target.options?.model?.current ?? null;
+  const model = value ? (target.options?.model?.values.find((m) => m.value === value) ?? { value, label: value, description: null }) : null;
+  const byModel = target.effort_by_model ?? {};
+  const own = model && Object.prototype.hasOwnProperty.call(byModel, model.value) ? byModel[model.value] : undefined;
+  const thinking = thinkingFor(target, target.name, model, own);
+  const open = thinking.levels?.filter((l) => !l.reason).map((l) => l.value) ?? [];
+  const usual = model ? resolveEffort(target, model.value, modelEffort({ agent: target.agent, model: model.value })) : null;
+  const effort = [draft.effort, usual].find((v): v is string => !!v && open.includes(v)) ?? open[0] ?? null;
+  const modes = target.options?.mode ?? null;
+  const mode = modes?.available.length
+    ? {
+        current: [draft.mode, chatMode, modes.current].find((m): m is SessionMode => !!m && modes.available.includes(m)) ?? modes.available[0]!,
+        available: modes.available,
+      }
+    : null;
+  const fast = model && fastFor(target, model.value) ? (draft.fast ?? modelFast({ agent: target.agent, model: model.value })) : null;
+  const request: OptionsRequest = {};
+  if (model) request.model = model.value;
+  if (model && effort) request.effort = effort;
+  if (mode) request.mode = mode.current;
+  if (fast != null) request.fast = fast;
+  return { model, thinking, effort, mode, fast, request };
 }

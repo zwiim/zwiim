@@ -78,7 +78,7 @@ import { FilesPanel, FileView } from "@/panels/FilesPanel";
 import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
 import { PrBanner } from "@/panels/PrBanner";
-import { SessionPanel } from "@/panels/SessionPanel";
+import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
 import { Sidebar, type ContinueRequest } from "@/panels/Sidebar";
@@ -289,6 +289,8 @@ export function Workbench({
   const [askFile, setAskFile] = useState<((path: string | null) => void) | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  /** A new chat the model picker asked for, with the agent and options it starts with. */
+  const [newChat, setNewChat] = useState<(NewChatSeed & { workspaceId: string }) | null>(null);
   /** What the middle shows: the workspace's sessions and files, or the Automations canvas. */
   const [pane, setPane] = useState<"workspace" | "automations">("workspace");
   const automations = useHost((s) => AUTOMATIONS_SHOWN && hasCapability(s.connection.compat, "playbooks"));
@@ -413,6 +415,7 @@ export function Workbench({
     setPane("workspace");
     setSessionId(id);
     setActiveDoc(null);
+    setNewChat(null);
   }
 
   /** Show a workspace at the session last shown in it, else its newest one. */
@@ -747,11 +750,19 @@ export function Workbench({
                     <SessionPanel
                       workspaceId={workspaceId}
                       sessionId={sessionId}
-                      onSessionStarted={setSessionId}
+                      onSessionStarted={(id) => {
+                        setNewChat(null);
+                        setSessionId(id);
+                      }}
                 onOpenSession={(wid, id) => {
                   setWorkspaceId(wid);
                   selectSession(id);
                 }}
+                      onNewChat={(agent, request) => {
+                        selectSession(null);
+                        setNewChat({ workspaceId, agent, request });
+                      }}
+                      newChat={newChat?.workspaceId === workspaceId ? newChat : null}
                       onContinue={
                         readOnlyRoot
                           ? () =>

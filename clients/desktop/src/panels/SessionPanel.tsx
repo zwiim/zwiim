@@ -182,11 +182,17 @@ export function settingUpAgent(agents: AgentSummary[]): AgentSummary | null {
 const LEARN_POLL_MS = 2000;
 const LEARN_POLLS = 30;
 
+/** A new session's agent and picks, chosen before it was shown (a new chat with another agent). */
+export interface NewChatSeed {
+  agent: string;
+  request: OptionsRequest;
+}
+
 /**
  * The agent a new session starts with and its options: the agent picked here
- * (else the first usable one), and the model/effort/mode picks for it.
+ * (else `seed`'s, else the first usable one), and the model/effort/mode picks for it.
  */
-export function useNewSessionAgent() {
+export function useNewSessionAgent(seed: NewChatSeed | null = null) {
   const controller = useController();
   const listed = useHost((s) => s.agents);
   const agents = useMemo(() => listed && offeredAgents(listed), [listed]);
@@ -195,7 +201,7 @@ export function useNewSessionAgent() {
   useEffect(() => {
     void controller.refreshAgents().catch(() => {});
   }, [controller]);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(seed?.agent ?? null);
   const agent = agents ? defaultAgent(agents, chosen) : null;
   const settingUp = agents && agent === null ? settingUpAgent(agents) : null;
   // The agent a held first message waits for, remembered after its setup ends.
@@ -215,7 +221,7 @@ export function useNewSessionAgent() {
     }, LEARN_POLL_MS);
     return () => window.clearInterval(timer);
   }, [controller, learning, agent]);
-  const [picks, setPicks] = useState<OptionsRequest>({});
+  const [picks, setPicks] = useState<OptionsRequest>(seed?.request ?? {});
   const start =
     advertised && summary
       ? newSessionOptions(
@@ -400,6 +406,10 @@ export function SessionPanel(props: {
   onOpenSession?(workspaceId: string, id: string): void;
   /** A repository-folder session's Continue: a new worktree for its root. */
   onContinue?(): void;
+  /** The model picker's "new chat with another agent": show a new session that starts with `agent` and `request`. */
+  onNewChat?(agent: string, request: OptionsRequest): void;
+  /** What a new session shown for `onNewChat` starts with. */
+  newChat?: NewChatSeed | null;
 }) {
   const removed = useHost((s) => s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.removed ?? false);
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
@@ -424,7 +434,9 @@ export function SessionPanel(props: {
         </p>
       );
     }
-    return <NewSession key={props.workspaceId} workspaceId={props.workspaceId} onStarted={props.onSessionStarted} />;
+    return (
+      <NewSession key={props.workspaceId} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
+    );
   }
   return (
     <OpenSession
@@ -436,6 +448,7 @@ export function SessionPanel(props: {
       onContinue={props.onContinue}
       onSessionStarted={props.onSessionStarted}
       onOpenSession={props.onOpenSession}
+      onNewChat={props.onNewChat}
     />
   );
 }
@@ -457,11 +470,11 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
   );
 }
 
-function NewSession({ workspaceId, onStarted }: { workspaceId: string; onStarted(id: string): void }) {
+function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; seed: NewChatSeed | null; onStarted(id: string): void }) {
   const controller = useController();
   const online = useOnline();
   const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId) ?? null);
-  const picker = useNewSessionAgent();
+  const picker = useNewSessionAgent(seed);
   const { agents, agent, start, settingUp } = picker;
   const terminal = useAgentTerminal(workspaceId, agent);
   const agentName = agents?.find((a) => a.agent === agent)?.name ?? null;
@@ -527,6 +540,7 @@ function OpenSession({
   onContinue,
   onSessionStarted,
   onOpenSession,
+  onNewChat,
 }: {
   workspaceId: string;
   sessionId: string;
@@ -537,6 +551,7 @@ function OpenSession({
   /** A plan was handed off to a new session in this workspace. */
   onSessionStarted(id: string): void;
   onOpenSession?(workspaceId: string, id: string): void;
+  onNewChat?(agent: string, request: OptionsRequest): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
@@ -1127,6 +1142,7 @@ function OpenSession({
                   disabledReason={optionsLock}
                   onChange={(req) => void changeOptions(req)}
                   onAgent={agentOpen ? (agent, req) => void changeAgent(agent as AgentType, req) : undefined}
+                  onNewChat={agentOpen ? undefined : onNewChat}
                   contextSize={view?.usage?.size ?? null}
                   handle={optionKeys.handle}
                 />

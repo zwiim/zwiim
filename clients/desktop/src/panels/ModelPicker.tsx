@@ -1,7 +1,8 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import { ChevronDown, Search, Zap } from "lucide-react";
 import type { AgentSummary, ChoiceOption, OptionsRequest, SessionMode, SessionOptions } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
+import { Button } from "@/components/ui/button";
 import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { hint as shortcutHint } from "@/lib/shortcuts";
@@ -10,7 +11,7 @@ import { useOpenSettings } from "@/settings/open";
 import { AgentChips } from "./ModelPickerAgents";
 import { buildSections, ModelList, type Entry } from "./ModelPickerList";
 import { PickerSettings } from "./ModelPickerSettings";
-import { thinkingFor } from "./model-picker-state";
+import { newChatFor, thinkingFor, type Draft } from "./model-picker-state";
 import { MODE_ICON, MODE_LABEL } from "./OptionsBar";
 
 /** The label of the current value, or the raw value the agent holds when it no longer lists it. */
@@ -18,10 +19,11 @@ function currentLabel(option: ChoiceOption): string {
   return option.values.find((v) => v.value === option.current)?.label ?? (option.current || "Default");
 }
 
-const kbd = "text-muted-foreground rounded border px-1 font-mono text-2xs leading-4";
 const ring = "focus-visible:ring-ring/50 outline-none focus-visible:ring-2";
 
 const PANEL_WIDTH = 500;
+/** The close (DESIGN.md "Motion"): a 150ms fade and scale to .99 toward the chip. It opens at once. */
+const EXIT_MS = 150;
 
 /** Whether the panel hangs from the chip's right edge: the left-aligned one would run past the window. */
 export function alignsEnd(chip: { left: number; right: number }, viewport: number): boolean {
@@ -40,8 +42,10 @@ function tabbable(root: HTMLElement | null): HTMLElement[] {
  * The composer's agent, model, effort, fast mode and mode, as one chip that
  * opens a panel: a search over every agent's models and the chat's settings,
  * a row of agent chips, the browsed agent's models, and under a divider
- * Thinking, Fast and Mode. Another agent's model starts that agent in a new
- * session, or moves a fork that has not run yet.
+ * Thinking, Fast and Mode. While another agent is browsed, the settings are
+ * the ones a chat with it would start with. Picking its model starts that
+ * agent (`onAgent`) in a session that has not run, or, in one that has, asks
+ * in place and then opens a new chat with it (`onNewChat`); this one stays.
  */
 export function ModelPicker({
   agents,
@@ -53,6 +57,7 @@ export function ModelPicker({
   disabledReason,
   onChange,
   onAgent,
+  onNewChat,
   contextSize = null,
   handle,
 }: {
@@ -65,7 +70,10 @@ export function ModelPicker({
   disabled: boolean;
   disabledReason?: string | null;
   onChange(request: OptionsRequest): void;
+  /** Before the session has run: moves it to another agent. */
   onAgent?(agent: string, request: OptionsRequest): void;
+  /** Once it has run: opens a new chat with another agent, started with `request`. */
+  onNewChat?(agent: string, request: OptionsRequest): void;
   /** The context window of the model in use, in tokens, as the agent reported it. */
   contextSize?: number | null;
   /** Lets the composer open and close the panel from its keys. */
@@ -79,6 +87,12 @@ export function ModelPicker({
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
   const [act, setAct] = useState<string | null>(null);
+  /** What was set while viewing another agent, for a chat with it. */
+  const [draft, setDraft] = useState<Draft>({});
+  /** A model of another agent was picked: ask before the new chat. */
+  const [asking, setAsking] = useState(false);
+  /** The highlight ring shows only once the arrows have moved it. */
+  const [keyed, setKeyed] = useState(false);
   const [, setFavorites] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
@@ -86,7 +100,7 @@ export function ModelPicker({
   const searchEl = useRef<HTMLInputElement>(null);
   const chipEls = useRef<Record<string, HTMLButtonElement | null>>({});
   const openSettings = useOpenSettings();
-  const panel = usePresence(open);
+  const panel = usePresence(open, EXIT_MS);
   const id = useId();
   const listId = `${id}-list`;
 
@@ -99,8 +113,10 @@ export function ModelPicker({
         ...agents,
       ];
   const browsed = browsable.find((a) => a.agent === view) ?? browsable.find((a) => a.agent === agent)!;
+  const current = browsable.find((a) => a.agent === agent)!;
   const agentName = own?.name ?? name ?? agent;
-  const canSwitch = !started && !!onAgent;
+  const canSwitch = started ? !!onNewChat : !!onAgent;
+  const searching = !!query.trim();
   const sections = buildSections(browsable, browsed, query, agent, canSwitch, id, options);
   const entries = sections.groups ? sections.groups.flatMap((g) => g.entries) : sections.models;
   const nav = entries.filter((e) => !e.blocked);
@@ -115,21 +131,39 @@ export function ModelPicker({
   // The highlight stays on its row (a star moves the row, not the highlight); it starts on the model in use.
   const activeId =
     (act && nav.some((e) => e.id === act) ? act : null) ??
-    (query.trim() ? null : nav.find((e) => e.kind === "model" && isSelected(e))?.id) ??
+    (searching ? null : nav.find((e) => e.kind === "model" && isSelected(e))?.id) ??
     nav[0]?.id ??
     null;
   const active = nav.find((e) => e.id === activeId);
+  // Viewing another agent, the settings are a new chat's with it.
+  const other = !searching && browsed.agent !== agent && browsed.available && canSwitch;
+  const newChat = other ? newChatFor(browsed, draft, mode?.current ?? null) : null;
+  const status = asking
+    ? `Starts a new chat with ${browsed.name}. This one stays. Press Enter to start.`
+    : searching
+      ? entries.length
+        ? `${entries.length} result${entries.length === 1 ? "" : "s"}`
+        : "No match"
+      : "";
+
+  function reset() {
+    setQuery("");
+    setAct(null);
+    setDraft({});
+    setAsking(false);
+    setKeyed(false);
+  }
 
   function close(refocus = false) {
     setOpen(false);
-    setQuery("");
+    reset();
     if (refocus) chip.current?.focus();
   }
 
   function openPanel() {
     if (disabled) return;
     setView(agent);
-    setAct(null);
+    reset();
     const rect = chip.current?.getBoundingClientRect();
     setAlignEnd(!!rect && alignsEnd(rect, window.innerWidth));
     setOpen(true);
@@ -158,11 +192,19 @@ export function ModelPicker({
   function browse(next: string) {
     setView(next);
     setAct(null);
+    setDraft({});
+    setAsking(false);
   }
 
-  function step(by: 1 | -1) {
-    const i = browsable.findIndex((a) => a.agent === browsed.agent);
-    browse(browsable[(i + by + browsable.length) % browsable.length].agent);
+  function cancelNewChat() {
+    browse(agent);
+    searchEl.current?.focus();
+  }
+
+  function startNewChat() {
+    const next = newChatFor(browsed, draft, mode?.current ?? null);
+    close(true);
+    onNewChat?.(browsed.agent, next.request);
   }
 
   function pick(e: Entry) {
@@ -174,10 +216,21 @@ export function ModelPicker({
       return kind === "effort" ? pickEffort(value) : pickMode(value as SessionMode);
     }
     if (e.agent !== agent) {
+      const owner = browsable.find((a) => a.agent === e.agent)!;
+      // What was set while viewing that agent carries into its chat.
+      const kept: Draft = { ...(owner.agent === browsed.agent && !searching ? draft : {}), model: e.model ?? undefined };
+      if (started) {
+        // Ask in place; nothing changes until Start.
+        setView(owner.agent);
+        setQuery("");
+        setDraft(kept);
+        setAct(e.id);
+        setAsking(true);
+        searchEl.current?.focus();
+        return;
+      }
       close(true);
-      const request: OptionsRequest = e.model ? { model: e.model, ...(e.effort ? { effort: e.effort } : {}) } : {};
-      if (e.model && e.fast != null) request.fast = e.fast;
-      return onAgent?.(e.agent, request);
+      return onAgent?.(e.agent, newChatFor(owner, kept, mode?.current ?? null).request);
     }
     if (!e.model) return close(true);
     close(true);
@@ -224,10 +277,6 @@ export function ModelPicker({
       order[(at + (e.shiftKey ? -1 : 1) + order.length) % order.length]?.focus();
       return;
     }
-    if (mod && (e.key === "[" || e.key === "]")) {
-      e.preventDefault();
-      return step(e.key === "]" ? 1 : -1);
-    }
     if (mod && e.key.toLowerCase() === "d") {
       e.preventDefault();
       if (active) star(active);
@@ -236,6 +285,7 @@ export function ModelPicker({
     if (e.target !== searchEl.current) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      setKeyed(true);
       const at = nav.findIndex((x) => x.id === activeId);
       const next = nav[(at + (e.key === "ArrowDown" ? 1 : -1) + nav.length) % nav.length];
       if (next) setAct(next.id);
@@ -243,7 +293,8 @@ export function ModelPicker({
     } else if (e.key === "Enter") {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
-      if (active) pick(active);
+      if (asking) startNewChat();
+      else if (active) pick(active);
     }
   }
 
@@ -268,12 +319,13 @@ export function ModelPicker({
         if (e.key !== "Escape" || !open) return;
         e.preventDefault();
         e.stopPropagation();
-        // Esc clears the search first, then closes.
+        // Esc clears the search, then takes back a new-chat question, then closes.
         if (query) {
           setQuery("");
           setAct(null);
           searchEl.current?.focus();
-        } else close(true);
+        } else if (asking) cancelNewChat();
+        else close(true);
       }}
     >
       <button
@@ -321,12 +373,14 @@ export function ModelPicker({
             role="dialog"
             aria-label="Agent, model and mode"
             data-state={panel.state}
-            onKeyDown={onPanelKey}
-            className={cn(
-              "bg-popover text-popover-foreground presence-pop shadow-pop flex max-h-[min(640px,100vh-160px)] w-[500px] flex-col overflow-hidden rounded-xl border",
-              alignEnd ? "origin-bottom-right" : "origin-bottom-left",
-            )}
             data-align={alignEnd ? "end" : "start"}
+            onKeyDown={onPanelKey}
+            onPointerMove={() => keyed && setKeyed(false)}
+            style={{ "--origin": alignEnd ? "bottom right" : "bottom left" } as CSSProperties}
+            className={cn(
+              "bg-popover text-popover-foreground shadow-pop flex max-h-[min(640px,100vh-160px)] w-[500px] flex-col overflow-hidden rounded-xl border",
+              !open && "animate-menu-out pointer-events-none [animation-duration:150ms]",
+            )}
           >
             <div className="text-muted-foreground flex h-[42px] shrink-0 items-center gap-2 border-b pr-3.5 pl-5">
               <Search aria-hidden className="size-4 shrink-0" />
@@ -345,12 +399,13 @@ export function ModelPicker({
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setAct(null);
+                  setAsking(false);
                 }}
                 className="text-foreground placeholder:text-faint text-sm min-w-0 flex-1 bg-transparent outline-none"
               />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2">
-              {!query.trim() && (
+              {!searching && (
                 <AgentChips
                   agents={browsable}
                   view={browsed.agent}
@@ -375,6 +430,7 @@ export function ModelPicker({
                 listId={listId}
                 query={query}
                 activeId={activeId}
+                keyed={keyed}
                 contextSize={contextSize}
                 inUse={{ agent, model: model?.current ?? null }}
                 isSelected={isSelected}
@@ -383,29 +439,45 @@ export function ModelPicker({
                 onStar={star}
               />
             </div>
-            <PickerSettings
-              agentName={agentName}
-              thinking={thinkingFor(browsable.find((a) => a.agent === agent)!, agentName, model && { value: model.current, label: currentLabel(model) }, effort)}
-              effort={effort?.current ?? null}
-              fast={fast}
-              mode={mode}
-              onEffort={pickEffort}
-              onFast={toggleFast}
-              onMode={pickMode}
-            />
-            <div className="text-muted-foreground flex items-center gap-3 border-t bg-black/10 px-3 py-2 text-xs">
-              {[
-                ["↑↓", "move"],
-                ["↵", "pick"],
-                ["⌘[ ]", "agent"],
-                ["⌘D", "favorite"],
-              ].map(([k, label]) => (
-                <span key={k} className="flex items-center gap-1">
-                  <kbd className={kbd}>{k}</kbd>
-                  {label}
-                </span>
-              ))}
-              <kbd className={cn(kbd, "ml-auto")}>esc</kbd>
+            {newChat ? (
+              <PickerSettings
+                agentName={browsed.name}
+                thinking={newChat.thinking}
+                effort={newChat.effort}
+                fast={newChat.fast}
+                mode={newChat.mode}
+                onEffort={(v) => setDraft((d) => ({ ...d, effort: v }))}
+                onFast={(on) => setDraft((d) => ({ ...d, fast: on }))}
+                onMode={(m) => setDraft((d) => ({ ...d, mode: m }))}
+              >
+                {asking && (
+                  <div className="bg-card text-muted-foreground mt-1.5 flex items-center gap-2 rounded-popover py-1.5 pr-2 pl-3 text-xs">
+                    <p className="min-w-0 flex-1">
+                      <span className="text-foreground font-medium">Starts a new chat with {browsed.name}.</span> This one stays.
+                    </p>
+                    <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={cancelNewChat}>
+                      Cancel
+                    </Button>
+                    <Button size="xs" onClick={startNewChat}>
+                      Start <span aria-hidden>↵</span>
+                    </Button>
+                  </div>
+                )}
+              </PickerSettings>
+            ) : (
+              <PickerSettings
+                agentName={agentName}
+                thinking={thinkingFor(current, agentName, model && { value: model.current, label: currentLabel(model) }, effort)}
+                effort={effort?.current ?? null}
+                fast={fast}
+                mode={mode}
+                onEffort={pickEffort}
+                onFast={toggleFast}
+                onMode={pickMode}
+              />
+            )}
+            <div role="status" aria-live="polite" className="sr-only">
+              {open ? status : ""}
             </div>
           </div>
         </div>
