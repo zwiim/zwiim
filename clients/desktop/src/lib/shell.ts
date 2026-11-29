@@ -29,16 +29,24 @@ export function panelRoom(window: number, sidebar: number): number {
 
 /**
  * The width table: `window` is the window's width, `sidebar` what the sidebar
- * takes when docked, `panel` the panel's width when open.
+ * takes when docked, `panel` the panel's stored width. From 1100 the panel
+ * docks wherever the room left for it holds its minimum, at its stored width
+ * or the room, whichever is less; `panelWidth` is the width it shows at
+ * (docked, the narrower of the two; otherwise the stored width). The stored
+ * width itself stays, for a wider window.
  */
 export function shellMode({ window, sidebar, panel }: { window: number; sidebar: number; panel: number }): {
   sidebar: SideMode;
   panel: PanelMode;
+  panelWidth: number;
 } {
-  if (window < 860) return { sidebar: "overlay", panel: "overlay" };
+  if (window < 860) return { sidebar: "overlay", panel: "overlay", panelWidth: panel };
+  const room = panelRoom(window, sidebar);
+  const docks = room >= PANEL.min;
   return {
     sidebar: window >= 1100 ? "docked" : "rail",
-    panel: panel <= panelRoom(window, sidebar) ? "docked" : "drawer",
+    panel: docks ? "docked" : "drawer",
+    panelWidth: docks ? Math.min(panel, room) : panel,
   };
 }
 

@@ -303,7 +303,7 @@ export function Workbench({
   const windowWidth = useWindowWidth();
   const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
-  // Docked, a drag stops where the panel would stop docking, rather than flipping it to a drawer mid-drag.
+  // Docked, a drag stops at the room beside the center: the panel never shows wider than that.
   const panelMax = Math.max(PANEL.min, Math.min(PANEL.max, panelRoom(windowWidth, sidebarTakes)));
   /** The sidebar or the panel open as a drawer (in the modes that have one); one at a time. */
   const [sideDrawer, setSideDrawer] = useState(false);
@@ -798,6 +798,7 @@ export function Workbench({
             layout={panelSize}
             onLayout={setPanelSize}
             maxWidth={panelMax}
+            panelWidth={mode.panelWidth}
             mode={mode.panel}
             // Kept shut behind the canvas: a drawer there would open on nothing.
             drawer={panelDrawer && pane === "workspace"}
@@ -1129,6 +1130,7 @@ function WorkspacePanel({
   layout,
   onLayout: setLayout,
   maxWidth,
+  panelWidth,
   mode,
   drawer,
   onDrawer,
@@ -1150,6 +1152,8 @@ function WorkspacePanel({
   onLayout: React.Dispatch<React.SetStateAction<PanelLayout>>;
   /** The widest a resize takes it while it docks. */
   maxWidth: number;
+  /** The width it shows at (`shellMode`): docked, the stored width or the room left, whichever is less. */
+  panelWidth: number;
   /** Docked beside the center, or a drawer over it (`shellMode`). */
   mode: PanelMode;
   /** The drawer is open (drawer modes). */
@@ -1199,7 +1203,7 @@ function WorkspacePanel({
   useEffect(() => {
     if (wide && !expanded) onWide(false);
   }, [wide, expanded, onWide]);
-  const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : layout.width;
+  const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : panelWidth;
 
   useShortcut("toggle-panel", () => setShown(!shown));
   /** A view's shortcut opens it; pressed again while it shows, the panel collapses (or its drawer closes). */
@@ -1243,7 +1247,7 @@ function WorkspacePanel({
   const contents = (
     <div
       className={cn("flex h-full flex-col transition-opacity duration-150 ease-out", tucked && "opacity-0")}
-      style={docked ? { width: expanded ? "100%" : layout.width - 1 } : undefined}
+      style={docked ? { width: expanded ? "100%" : panelWidth - 1 } : undefined}
       aria-hidden={tucked}
       inert={tucked}
       data-testid="workspace-panel"
@@ -1424,7 +1428,7 @@ function WorkspacePanel({
             role="separator"
             aria-orientation="vertical"
             aria-label="Resize panel"
-            aria-valuenow={layout.width}
+            aria-valuenow={panelWidth}
             aria-valuemin={PANEL.min}
             aria-valuemax={maxWidth}
             tabIndex={0}
@@ -1436,11 +1440,12 @@ function WorkspacePanel({
               e.preventDefault();
               setLayout((l) => ({
                 ...l,
-                width: Math.min(maxWidth, Math.max(PANEL.min, l.width + step)),
+                // From the width it shows: a stored width wider than the room steps from the room.
+                width: Math.min(maxWidth, Math.max(PANEL.min, panelWidth + step)),
               }));
             }}
             onPointerDown={(e) => {
-              drag.current = { x: e.clientX, width: layout.width };
+              drag.current = { x: e.clientX, width: panelWidth };
               e.currentTarget.setPointerCapture(e.pointerId);
             }}
             onPointerMove={(e) => {

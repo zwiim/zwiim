@@ -1209,8 +1209,9 @@ describe("workbench", () => {
       for (let i = 0; i < 6; i++) fireEvent.keyDown(handle, { key: "ArrowLeft" });
       expect(handle.getAttribute("aria-valuenow")).toBe("400");
       await resize(1150);
-      // 550: a drawer.
-      expect(screen.getByRole("button", { name: "Show panel" })).toBeTruthy();
+      // 1150 − 240 − 560 leaves 350: it docks there instead of keeping 400.
+      expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
+      expect(handle.getAttribute("aria-valuenow")).toBe("350");
       c.dispose();
     });
 
@@ -1278,6 +1279,24 @@ describe("workbench", () => {
       expect(open.contains(document.activeElement)).toBe(true);
       fireEvent.keyDown(document.activeElement!, { key: "Escape" });
       expect(drawer("Sidebar")).toBeNull();
+      c.dispose();
+    });
+
+    it("docks a stored panel too wide for the window at the room it has, keeping the stored width", async () => {
+      const panel = { width: 700, collapsed: false, terminal: 0.4, terminalCollapsed: false };
+      window.localStorage.setItem("zwiim.desktop.panel", JSON.stringify(panel));
+      await resize(1280);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      // 1280 − 240 − 560 = 480: docked there, and resizable.
+      expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
+      const handle = screen.getByRole("separator", { name: "Resize panel" });
+      expect(handle.getAttribute("aria-valuenow")).toBe("480");
+      expect(handle.getAttribute("aria-valuemax")).toBe("480");
+      expect(handle.closest("aside")!.style.width).toBe("480px");
+      expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).width).toBe(700);
+      // A step narrows it from what shows, not from the stored 700.
+      fireEvent.keyDown(handle, { key: "ArrowRight" });
+      expect(handle.getAttribute("aria-valuenow")).toBe("464");
       c.dispose();
     });
 
