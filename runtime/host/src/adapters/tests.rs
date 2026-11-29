@@ -177,6 +177,11 @@ impl World {
 
     /// Publish `release` of the `claude` adapter and return its lock.
     fn publish(&self, release: Release) -> Lock {
+        self.publish_adapter("claude", release)
+    }
+
+    /// Publish `release` of the node adapter `id` and return its lock.
+    fn publish_adapter(&self, id: &str, release: Release) -> Lock {
         let v = release.version;
         let top = targz(&[
             (
@@ -253,7 +258,7 @@ impl World {
                 },
             },
             "adapters": {
-                "claude": {
+                id: {
                     "version": v,
                     "entry": "node_modules/acp/dist/index.js",
                     "packages": packages,
@@ -1059,5 +1064,30 @@ async fn a_native_adapter_is_probed_with_its_launch_env() {
     assert!(
         matches!(outcome, Ok(Outcome::Installed { .. })),
         "{outcome:?}"
+    );
+}
+
+// ─── start-up ───────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn start_up_sets_up_only_claude_on_a_fresh_host() {
+    let w = World::new();
+    assert_eq!(provisioned_at_start(w.root()), vec![ManagedAdapter::Claude]);
+}
+
+#[tokio::test]
+async fn start_up_still_updates_an_installed_codex() {
+    let w = World::new();
+    let lock = w.publish_adapter(
+        "codex",
+        Release {
+            version: "1.0.0",
+            healthy: true,
+        },
+    );
+    w.installer(&lock).ensure("codex").await.unwrap();
+    assert_eq!(
+        provisioned_at_start(w.root()),
+        vec![ManagedAdapter::Claude, ManagedAdapter::Codex]
     );
 }

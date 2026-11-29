@@ -388,9 +388,19 @@ async fn setup_with(
     result.map(|_| ())
 }
 
-/// Set up every managed adapter, one after another, in the background.
-/// `ZWIIM_ADAPTER_SETUP=manual` leaves it to `agent.setup` (tests, and hosts
-/// that must not download at start).
+/// The adapters to set up at start: Claude Code, then each other managed
+/// adapter that is already installed (so it keeps updating).
+pub(crate) fn provisioned_at_start(root: &Path) -> Vec<ManagedAdapter> {
+    ManagedAdapter::ALL
+        .into_iter()
+        .filter(|a| *a == ManagedAdapter::Claude || install::active(root, a.id()).is_some())
+        .collect()
+}
+
+/// Set up Claude Code, and update any other managed adapter already
+/// installed, one after another, in the background. Others install on
+/// `agent.setup`. `ZWIIM_ADAPTER_SETUP=manual` leaves it all to `agent.setup`
+/// (tests, and hosts that must not download at start).
 pub fn provision_at_start() {
     if dev_path().is_some() {
         tracing::warn!(
@@ -402,7 +412,7 @@ pub fn provision_at_start() {
         return;
     }
     tokio::spawn(async {
-        for adapter in ManagedAdapter::ALL {
+        for adapter in provisioned_at_start(&root()) {
             let _ = setup(adapter).await;
         }
     });
