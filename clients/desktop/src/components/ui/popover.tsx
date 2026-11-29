@@ -84,6 +84,7 @@ export function Popover({
   role = "dialog",
   className,
   style,
+  onKeyDown,
   ref,
   children,
   ...rest
@@ -94,10 +95,14 @@ export function Popover({
   const latest = useRef(onClose);
   latest.current = onClose;
 
+  // Esc belongs to the surface that has focus: a key pressed in the popover or on its anchor closes it and
+  // goes no further, so an enclosing dialog or popover stays open and a key pressed elsewhere is not taken.
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
+    const onAnchorKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.stopPropagation();
+      e.preventDefault();
       latest.current("escape");
       anchor.current?.focus();
     };
@@ -107,10 +112,11 @@ export function Popover({
         return;
       latest.current("outside");
     };
-    document.addEventListener("keydown", onKey);
+    const trigger = anchor.current;
+    trigger?.addEventListener("keydown", onAnchorKey);
     document.addEventListener("pointerdown", onDown, true);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      trigger?.removeEventListener("keydown", onAnchorKey);
       document.removeEventListener("pointerdown", onDown, true);
     };
   }, [open, anchor]);
@@ -121,6 +127,14 @@ export function Popover({
     <div
       {...rest}
       ref={own}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        if (e.key !== "Escape" || !open) return;
+        e.stopPropagation();
+        e.preventDefault();
+        latest.current("escape");
+        anchor.current?.focus();
+      }}
       role={role}
       aria-label={label}
       tabIndex={-1}

@@ -59,9 +59,15 @@ export function Tooltip({
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     if (!shown) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && hide();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    // A shown tooltip is the topmost thing: it takes the Esc first (capture) and keeps it from the surface around it.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      e.preventDefault();
+      hide();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
   }, [shown]);
 
   const child = children.props;

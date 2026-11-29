@@ -151,6 +151,93 @@ describe("Popover", () => {
   });
 });
 
+describe("Escape scoping", () => {
+  function Nested() {
+    const anchor = useRef<HTMLButtonElement>(null);
+    const menuAnchor = useRef<HTMLButtonElement>(null);
+    const [open, setOpen] = useState(true);
+    const [menuOpen, setMenuOpen] = useState(false);
+    return (
+      <div className="relative">
+        <button ref={anchor}>Outer anchor</button>
+        <input aria-label="Unrelated" />
+        <Popover
+          open={open}
+          anchor={anchor}
+          label="Outer"
+          onClose={() => setOpen(false)}
+        >
+          <div className="relative">
+            <button ref={menuAnchor} onClick={() => setMenuOpen(true)}>
+              More
+            </button>
+            <Menu
+              open={menuOpen}
+              anchor={menuAnchor}
+              label="More actions"
+              onClose={() => setMenuOpen(false)}
+            >
+              <MenuItem>Item</MenuItem>
+            </Menu>
+            <Tooltip content="Tip">
+              <button>Hint</button>
+            </Tooltip>
+          </div>
+        </Popover>
+      </div>
+    );
+  }
+
+  it("closes only the nested menu on one Escape", () => {
+    render(<Nested />);
+    const more = screen.getByRole("button", { name: "More" });
+    more.focus();
+    fireEvent.click(more, { detail: 0 });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    expect(
+      screen.getByRole("menu", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+    expect(
+      screen.getByRole("dialog", { name: "Outer" }).getAttribute("data-state"),
+    ).toBe("open");
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("leaves an open popover and an unrelated focused input alone", () => {
+    render(<Nested />);
+    const input = screen.getByLabelText("Unrelated");
+    input.focus();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(
+      screen.getByRole("dialog", { name: "Outer" }).getAttribute("data-state"),
+    ).toBe("open");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("hides a shown tooltip without closing the popover around it", () => {
+    vi.useFakeTimers();
+    render(<Nested />);
+    fireEvent.pointerEnter(
+      screen.getByRole("button", { name: "Hint" }).parentElement as HTMLElement,
+    );
+    act(() => void vi.advanceTimersByTime(500));
+    const more = screen.getByRole("button", { name: "More" });
+    more.focus();
+    fireEvent.keyDown(more, { key: "Escape" });
+    expect(
+      screen.getByRole("tooltip", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+    expect(
+      screen.getByRole("dialog", { name: "Outer" }).getAttribute("data-state"),
+    ).toBe("open");
+    fireEvent.keyDown(more, { key: "Escape" });
+    expect(
+      screen.getByRole("dialog", { hidden: true }).getAttribute("data-state"),
+    ).toBe("closed");
+  });
+});
+
 describe("Menu", () => {
   const openByKeyboard = () => {
     const trigger = screen.getByRole("button", { name: "Open" });
