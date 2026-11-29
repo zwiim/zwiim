@@ -171,6 +171,23 @@ describe("follow-ups", () => {
     controller.dispose();
   });
 
+  it("still says why a pull failed once the queue is empty", async () => {
+    const t = host([queued("f1", "first")]);
+    t.handlers["session.follow_up_remove"] = () => {
+      throw new Error("that one was already sent");
+    };
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: first" }));
+    await tick();
+    await t.feedEvent("session.changed", { session: summary([]) });
+    expect(screen.queryAllByTestId("queued-chip")).toHaveLength(0);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("that one was already sent");
+    expect(screen.getByTestId("composer").contains(alert)).toBe(true);
+    controller.dispose();
+  });
+
   it("edits a chip with files in place, so its files stay queued", async () => {
     const t = host([queued("f1", "see these", 2)]);
     const { controller, status } = await open(t);
