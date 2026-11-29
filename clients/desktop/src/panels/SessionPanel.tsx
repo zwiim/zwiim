@@ -192,6 +192,10 @@ export function useNewSessionAgent() {
   }, [controller]);
   const [chosen, setChosen] = useState<string | null>(null);
   const agent = agents ? defaultAgent(agents, chosen) : null;
+  const settingUp = agents && agent === null ? settingUpAgent(agents) : null;
+  // The agent a held first message waits for, remembered after its setup ends.
+  const [waited, setWaited] = useState<string | null>(null);
+  if (settingUp && settingUp.agent !== waited) setWaited(settingUp.agent);
   const summary = agents?.find((a) => a.agent === agent) ?? null;
   const advertised = summary?.options ?? null;
   // A supported agent that has not run on this host yet: the host learns its
@@ -222,7 +226,12 @@ export function useNewSessionAgent() {
     agents,
     agent,
     /** While no agent is usable: the one being set up, which a first message waits for. */
-    settingUp: agents && agent === null ? settingUpAgent(agents) : null,
+    settingUp,
+    /**
+     * A message held for `settingUp` may go to `agent` now: it is the agent the
+     * message waited for, or the one the person picked. Not one the list fell to.
+     */
+    heldGoes: agent !== null && (agent === waited || agent === chosen),
     /** What the agent offers before any pick. */
     advertised,
     /** Its slash commands, from its last session on this host. */
@@ -468,6 +477,7 @@ function NewSession({ workspaceId, onStarted }: { workspaceId: string; onStarted
         placeholder="Describe the task. Ask for a task list to track progress"
         disabled={!online || (agent === null && !settingUp)}
         waitingFor={settingUp?.name ?? null}
+        heldGoes={picker.heldGoes}
         unattended={start?.shown.mode?.current === "unattended"}
         banner={start && <UnattendedBanner options={start.shown} disabled={!online} onChange={picker.pick} />}
         controls={<NewSessionControls picker={picker} disabled={!online} handle={optionKeys.handle} />}
@@ -1409,6 +1419,11 @@ function Composer(props: {
    * this clears, unless the composer is disabled by then.
    */
   waitingFor?: string | null;
+  /**
+   * Once `waitingFor` clears, whether a held message goes. Otherwise the hold
+   * drops and the message stays in the box for the person to send.
+   */
+  heldGoes?: boolean;
   /** On the composer's top edge, below the notices: the plan strip. */
   dock?: React.ReactNode;
   /** Inside, above the message: mode warnings. */
@@ -1506,13 +1521,14 @@ function Composer(props: {
     }
   }
 
-  // Once, with what the box holds then; an agent that did not set up leaves it there.
+  // Once, with what the box holds then; an agent that did not set up, or one
+  // the person did not pick, leaves it there.
   useEffect(() => {
     if (!held || props.waitingFor) return;
     setHeld(false);
-    if (!props.disabled) void send();
+    if (!props.disabled && props.heldGoes) void send();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [held, props.waitingFor, props.disabled]);
+  }, [held, props.waitingFor, props.disabled, props.heldGoes]);
 
   const steering = !!props.steerable && steerFirst;
   const sendLabel = steering ? "Steer" : props.queueing ? "Queue message" : "Send";

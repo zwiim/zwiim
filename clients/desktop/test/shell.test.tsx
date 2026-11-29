@@ -355,6 +355,32 @@ describe("agent picker", () => {
     expect(box().value).toBe("Fix the flaky test");
     c.dispose();
   });
+
+  it("does not send a held message to an agent the person never picked when setup fails", async () => {
+    const t = new FakeTransport();
+    let failed = false;
+    const codex = {
+      agent: "codex",
+      name: "Codex CLI",
+      available: true,
+      reason: null,
+      support: "supported",
+      options: { model: null, effort: null, mode: null },
+    };
+    t.handlers["agent.list"] = () => [failed ? { ...claudeSettingUp, reason: "setup_failed" } : claudeSettingUp, codex];
+    t.handlers["session.start"] = () => ({ session_id: "s1" });
+    const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
+    typeAndSend("Fix the flaky test");
+    await tick();
+    expect(screen.getByText("Sends when Claude Code is ready")).toBeTruthy();
+    failed = true;
+    await t.feedEvent("agent.list_changed", {});
+    await tick();
+    expect(screen.queryByText("Sends when Claude Code is ready")).toBeNull();
+    expect(starts(t)).toHaveLength(0);
+    expect(box().value).toBe("Fix the flaky test");
+    c.dispose();
+  });
 });
 
 describe("workbench", () => {
