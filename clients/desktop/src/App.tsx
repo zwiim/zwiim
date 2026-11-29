@@ -457,7 +457,7 @@ export function Workbench({
       const doc = stack.pop();
       if (doc) openDoc(doc);
     },
-    !!workspace && !readOnly,
+    !!workspace && !readOnly && pane === "workspace",
   );
 
   useEffect(() => {
@@ -706,6 +706,8 @@ export function Workbench({
               onSelectDoc={setActiveDoc}
               onCloseDoc={closeDoc}
               leading={menu}
+              // Behind the Automations canvas the tabs are out of view: their keys are left alone.
+              shortcuts={pane === "workspace"}
             />
             <div
               className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
@@ -806,8 +808,9 @@ export function Workbench({
             maxWidth={panelMax}
             panelWidth={mode.panelWidth}
             mode={mode.panel}
-            // Kept shut behind the canvas: a drawer there would open on nothing.
+            // Kept shut behind the canvas: a drawer there would open on nothing; its keys wait too.
             drawer={panelDrawer && pane === "workspace"}
+            shortcuts={pane === "workspace"}
             onDrawer={openPanelDrawer}
           />
         </div>
@@ -854,6 +857,7 @@ function CenterTabs({
   onSelectDoc,
   onCloseDoc,
   leading,
+  shortcuts,
 }: {
   workspaceId: string;
   sessionId: string | null;
@@ -866,6 +870,8 @@ function CenterTabs({
   onCloseDoc(key: string): void;
   /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
   leading?: React.ReactNode;
+  /** The tabs' shortcuts run (they are on screen). */
+  shortcuts: boolean;
 }) {
   const listed = useHost((s) => s.sessionsByWorkspace[workspaceId] ?? NO_SESSIONS);
   // The host lists newest first; tabs open left to right.
@@ -897,14 +903,14 @@ function CenterTabs({
   };
   // A fixed list, so the hooks run in the same order every render.
   for (const [i, id] of TAB_SHORTCUTS.entries()) {
-    useShortcut(id, () => order[i === 8 ? order.length - 1 : i]?.show());
+    useShortcut(id, () => order[i === 8 ? order.length - 1 : i]?.show(), shortcuts);
   }
-  useShortcut("next-tab", () => cycle(1));
-  useShortcut("prev-tab", () => cycle(-1));
-  useShortcut("new-session", () => onSelectSession(null), !removed);
-  useShortcut("new-chat", () => onSelectSession(null), !removed);
+  useShortcut("next-tab", () => cycle(1), shortcuts);
+  useShortcut("prev-tab", () => cycle(-1), shortcuts);
+  useShortcut("new-session", () => onSelectSession(null), shortcuts && !removed);
+  useShortcut("new-chat", () => onSelectSession(null), shortcuts && !removed);
   // A session's × deletes it, so ⌘W closes only a file.
-  useShortcut("close-tab", () => active && onCloseDoc(active));
+  useShortcut("close-tab", () => active && onCloseDoc(active), shortcuts);
 
   /** After a delete, the tab beside the deleted one shows (or a new session). */
   function deleted(id: string) {
@@ -1140,6 +1146,7 @@ function WorkspacePanel({
   mode,
   drawer,
   onDrawer,
+  shortcuts,
 }: {
   workspace: WorkspaceInfo;
   /** The chat on screen, which resolves the branch's conflicts. */
@@ -1165,6 +1172,8 @@ function WorkspacePanel({
   /** The drawer is open (drawer modes). */
   drawer: boolean;
   onDrawer(open: boolean): void;
+  /** The panel's shortcuts run (it is on screen, not behind the Automations canvas). */
+  shortcuts: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("files");
   // Views mount on first visit and then stay mounted, so switching tabs
@@ -1211,23 +1220,23 @@ function WorkspacePanel({
   }, [wide, expanded, onWide]);
   const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : panelWidth;
 
-  useShortcut("toggle-panel", () => setShown(!shown));
+  useShortcut("toggle-panel", () => setShown(!shown), shortcuts);
   /** A view's shortcut opens it; pressed again while it shows, the panel collapses (or its drawer closes). */
   const showView = (t: Tab) => {
     if (shown && tab === t) return setShown(false);
     setTab(t);
     setShown(true);
   };
-  useShortcut("show-files", () => showView("files"));
-  useShortcut("show-review", () => showView("diff"));
-  useShortcut("show-git", () => showView("git"));
-  useShortcut("show-browser", () => showView("browser"));
+  useShortcut("show-files", () => showView("files"), shortcuts);
+  useShortcut("show-review", () => showView("diff"), shortcuts);
+  useShortcut("show-git", () => showView("git"), shortcuts);
+  useShortcut("show-browser", () => showView("browser"), shortcuts);
   // A hidden panel opens with its terminal showing; an open one folds or unfolds it.
   useShortcut("toggle-terminal", () => {
     if (shown) return setLayout((l) => ({ ...l, terminalCollapsed: !l.terminalCollapsed }));
     setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l));
     setShown(true);
-  });
+  }, shortcuts);
   // Docked and collapsed, the contents stay mounted but out of reach under the rail.
   const tucked = docked && collapsed;
   const reveal = (

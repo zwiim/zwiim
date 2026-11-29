@@ -4,6 +4,7 @@ import { CLIENT_CAPABILITIES, HostClient, HostController, type PendingApproval, 
 import { Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
+import { platform } from "@/lib/platform";
 import { rememberWelcomed } from "@/lib/prefs";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
@@ -101,6 +102,30 @@ describe("Automations in the sidebar", () => {
     } finally {
       automations.shown = true;
     }
+  });
+
+  it("leaves the hidden workspace's panel and tabs alone while the canvas shows", async () => {
+    const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+    const t = host();
+    t.handlers["workspace.tree"] = () => [];
+    const c = await mount(t);
+    fireEvent.click(screen.getByTestId("automations-row"));
+    await tick();
+    // Not taken: the keys go on to whatever else wants them.
+    expect(fireEvent.keyDown(window, { key: "G", shiftKey: true, ...MOD })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: "∫", altKey: true, code: "KeyB", ...MOD })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: "`", ctrlKey: true, code: "Backquote" })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: "1", code: "Digit1", ...MOD })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: "n", ...MOD })).toBe(true);
+    expect(screen.getByTestId("automations-header")).toBeTruthy();
+    fireEvent.click(document.querySelector('[data-row="w1"]')!);
+    await tick();
+    expect(screen.getByRole("button", { name: "Files", current: "page" })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(false);
+    // Back on the workspace, they work again.
+    expect(fireEvent.keyDown(window, { key: "G", shiftKey: true, ...MOD })).toBe(false);
+    expect(screen.getByRole("button", { name: "Git", current: "page" })).toBeTruthy();
+    c.dispose();
   });
 
   it("the row shows waiting approvals and opens the canvas", async () => {
