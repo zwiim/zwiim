@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
-import { Drawer } from "@/components/ui/drawer";
 import {
   hint,
   matches,
@@ -11,6 +10,7 @@ import {
   useShortcut,
   type ShortcutId,
 } from "@/lib/shortcuts";
+import { ShellDrawer } from "./ui";
 
 // The shortcut map is Mac-only; jsdom is not a Mac, so these tests are.
 vi.mock("@/lib/platform", async (original) => {
@@ -263,16 +263,12 @@ describe("the dispatcher", () => {
     expect(modalOpen()).toBe(false);
     // A closed drawer is no dialog at all, and an open one lets the shell's keys through.
     const view = render(
-      <Drawer open={false} side="left" width={240} aria-label="Sidebar" onClose={() => {}}>
-        <button>Inside</button>
-      </Drawer>,
+      <ShellDrawer open={false} side="left" />,
     );
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(modalOpen()).toBe(false);
     view.rerender(
-      <Drawer open side="left" width={240} aria-label="Sidebar" onClose={() => {}}>
-        <button>Inside</button>
-      </Drawer>,
+      <ShellDrawer open />,
     );
     expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-modal")).toBe("true");
     expect(modalOpen()).toBe(false);

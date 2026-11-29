@@ -1,5 +1,7 @@
-// Reaching what lives behind the sidebar's account menu.
+// Reaching what lives behind the sidebar's account menu, and a stand-in shell drawer.
+import { createElement, Fragment } from "react";
 import { fireEvent, screen, within } from "@testing-library/react";
+import { useDrawer } from "@/components/ui/drawer";
 
 /** Open the account menu at the foot of the sidebar. */
 export function openMenu() {
@@ -27,4 +29,15 @@ export function openProject() {
   fireEvent.click(addButton());
   const menu = screen.queryByRole("menu", { name: "Add" });
   if (menu) fireEvent.click(within(menu).getByRole("menuitem", { name: "Open project" }));
+}
+
+/** A column as the shell renders it as a drawer (under 1100px), with a button inside. */
+export function ShellDrawer({ open, side = "left" }: { open: boolean; side?: "left" | "right" }) {
+  const d = useDrawer({ open, enabled: true, side, width: 240, label: "Sidebar", onClose: () => {} });
+  return createElement(
+    Fragment,
+    null,
+    d.scrim,
+    createElement("aside", { ref: d.ref, ...d.props }, createElement("button", null, "Inside")),
+  );
 }

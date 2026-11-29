@@ -1214,6 +1214,46 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("keeps the panel's state when it moves between a drawer and its column", async () => {
+      // 1200 − 360 − 560 leaves the panel too little room to dock; ⌘B folds the sidebar and it docks.
+      window.localStorage.setItem("zwiim.desktop.sidebar", JSON.stringify({ width: 360, collapsed: false }));
+      window.localStorage.setItem(
+        "zwiim.desktop.panel",
+        JSON.stringify({ width: 420, collapsed: false, terminal: 0.4, terminalCollapsed: false }),
+      );
+      await resize(1200);
+      const t = workbenchHost();
+      t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+      t.handlers["git.log"] = () => ({ entries: [] });
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      fireEvent.keyDown(window, { key: "G", shiftKey: true, ...MOD });
+      await tick();
+      const open = drawer("Workspace panel")!;
+      fireEvent.change(within(open).getByLabelText("Commit message"), { target: { value: "keep me" } });
+      fireEvent.keyDown(document.activeElement!, { key: "b", ...MOD });
+      await tick();
+      expect(drawer("Workspace panel")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
+      expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("keep me");
+      c.dispose();
+    });
+
+    it("keeps the sidebar's open dialog when the sidebar moves to its rail", async () => {
+      await resize(1200);
+      const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+      fireEvent.click(within(screen.getByTestId("sidebar")).getAllByTitle("New worktree")[0]!);
+      await tick();
+      const prompt = () =>
+        within(screen.getByRole("dialog", { name: "New worktree" })).getByLabelText(
+          "What do you want to work on?",
+        ) as HTMLTextAreaElement;
+      fireEvent.change(prompt(), { target: { value: "a task" } });
+      await resize(1000);
+      expect(screen.getByRole("button", { name: "Show sidebar" })).toBeTruthy();
+      expect(prompt().value).toBe("a task");
+      c.dispose();
+    });
+
     it("keeps the conversation at most 720 wide", async () => {
       const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
       // A new session's composer, then a session's transcript and its composer.

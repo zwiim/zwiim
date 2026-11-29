@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { HostClient, HostController, ZwiimClientError, type PendingApproval, type RunItemView } from "@zwiim/sdk";
-import { Drawer } from "@/components/ui/drawer";
 import { HostProvider } from "@/lib/host-context";
 import { AutomationsView, resetAutomationsView } from "@/panels/automations/AutomationsView";
 import { FocusPanel } from "@/panels/automations/FocusPanel";
 import { FakeTransport, tick } from "./fakes";
+import { ShellDrawer } from "./ui";
 
 afterEach(() => {
   cleanup();
@@ -314,9 +314,7 @@ describe("focus view", () => {
     const { t } = host();
     const c = await mountView(t);
     render(
-      <Drawer open={false} side="left" width={240} aria-label="Sidebar" onClose={() => {}}>
-        <button>Inside</button>
-      </Drawer>,
+      <ShellDrawer open={false} side="left" />,
     );
     fireEvent.click(screen.getByRole("button", { name: /Job b/ }));
     key("ArrowRight");

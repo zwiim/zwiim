@@ -30,7 +30,7 @@ import {
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Drawer } from "@/components/ui/drawer";
+import { useDrawer } from "@/components/ui/drawer";
 import { useAccount } from "@/lib/account";
 import { stepZoom } from "@/lib/appearance";
 import { useTurnAlerts } from "@/lib/attention";
@@ -799,7 +799,7 @@ export function Workbench({
             onLayout={setPanelSize}
             maxWidth={panelMax}
             mode={mode.panel}
-            // Its drawer portals out of the hidden wrapper, so it stays shut behind the canvas.
+            // Kept shut behind the canvas: a drawer there would open on nothing.
             drawer={panelDrawer && pane === "workspace"}
             onDrawer={openPanelDrawer}
           />
@@ -1163,15 +1163,14 @@ function WorkspacePanel({
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set(["files", "diff"]));
   const [changes, setChanges] = useState<DiffCount | null>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
-  // Width follows the pointer directly while dragging; it animates only on collapse.
   const split = useRef<HTMLDivElement>(null);
   const splitting = useRef(false);
-  // Height follows the pointer directly while dragging; it animates only on collapse.
+  // Height follows the pointer directly while dragging; otherwise it animates.
   const [splitDrag, setSplitDrag] = useState(false);
   const workspaceId = workspace.workspace_id;
 
   const docked = mode === "docked";
-  // Collapsed, the docked panel narrows to a rail (sliding like the sidebar) and stays
+  // Collapsed, the docked panel snaps to a rail and its contents fade out but stay
   // mounted, so open files and terminals survive. A closed drawer keeps them mounted too.
   const collapsed = layout.collapsed;
   /** Its contents are in view: docked and not collapsed, or the drawer open. */
@@ -1233,7 +1232,14 @@ function WorkspacePanel({
       <PanelRightOpen />
     </Button>
   );
-  // One tree, docked in the column or inside the drawer; moving between them remounts it.
+  const sheet = useDrawer({
+    open: drawer,
+    enabled: !docked,
+    side: "right",
+    width: layout.width,
+    label: "Workspace panel",
+    onClose: () => onDrawer(false),
+  });
   const contents = (
     <div
       className={cn("flex h-full flex-col transition-opacity duration-150 ease-out", tucked && "opacity-0")}
@@ -1394,68 +1400,62 @@ function WorkspacePanel({
       </div>
     </div>
   );
-  if (!docked)
-    return (
-      <>
+  // Docked or a drawer, the column is one element in one place, so its contents never remount.
+  return (
+    <>
+      {!docked && (
         <aside className="bg-sidebar border-sidebar-border relative shrink-0 border-l" style={{ width: RAIL }}>
           {reveal}
         </aside>
-        <Drawer
-          open={drawer}
-          side="right"
-          width={layout.width}
-          aria-label="Workspace panel"
-          onClose={() => onDrawer(false)}
-        >
-          {contents}
-        </Drawer>
-      </>
-    );
-  return (
-    <aside
-      className="bg-sidebar border-sidebar-border relative shrink-0 border-l"
-      style={{ width }}
-    >
-      <div className="absolute inset-0 overflow-hidden">{contents}</div>
-      {expanded ? null : collapsed ? (
-        reveal
-      ) : (
-        <div
-          className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -left-1 z-10 h-full w-2 cursor-col-resize transition-colors"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize panel"
-          aria-valuenow={layout.width}
-          aria-valuemin={PANEL.min}
-          aria-valuemax={maxWidth}
-          tabIndex={0}
-          title="Drag to resize"
-          onKeyDown={(e) => {
-            // The panel sits on the right: Left widens it.
-            const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
-            if (!step) return;
-            e.preventDefault();
-            setLayout((l) => ({
-              ...l,
-              width: Math.min(maxWidth, Math.max(PANEL.min, l.width + step)),
-            }));
-          }}
-          onPointerDown={(e) => {
-            drag.current = { x: e.clientX, width: layout.width };
-            e.currentTarget.setPointerCapture(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d) return;
-            const width = Math.min(maxWidth, Math.max(PANEL.min, d.width - (e.clientX - d.x)));
-            setLayout((l) => ({ ...l, width }));
-          }}
-          onPointerUp={() => {
-            drag.current = null;
-          }}
-        />
       )}
-    </aside>
+      {sheet.scrim}
+      <aside
+        ref={sheet.ref}
+        {...sheet.props}
+        className={cn("bg-sidebar border-sidebar-border", docked ? "relative shrink-0 border-l" : sheet.props.className)}
+        style={docked ? { width } : sheet.props.style}
+      >
+        <div className="absolute inset-0 overflow-hidden">{contents}</div>
+        {!docked || expanded ? null : collapsed ? (
+          reveal
+        ) : (
+          <div
+            className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -left-1 z-10 h-full w-2 cursor-col-resize transition-colors"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize panel"
+            aria-valuenow={layout.width}
+            aria-valuemin={PANEL.min}
+            aria-valuemax={maxWidth}
+            tabIndex={0}
+            title="Drag to resize"
+            onKeyDown={(e) => {
+              // The panel sits on the right: Left widens it.
+              const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
+              if (!step) return;
+              e.preventDefault();
+              setLayout((l) => ({
+                ...l,
+                width: Math.min(maxWidth, Math.max(PANEL.min, l.width + step)),
+              }));
+            }}
+            onPointerDown={(e) => {
+              drag.current = { x: e.clientX, width: layout.width };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (!d) return;
+              const width = Math.min(maxWidth, Math.max(PANEL.min, d.width - (e.clientX - d.x)));
+              setLayout((l) => ({ ...l, width }));
+            }}
+            onPointerUp={() => {
+              drag.current = null;
+            }}
+          />
+        )}
+      </aside>
+    </>
   );
 }
 
@@ -1543,7 +1543,6 @@ function SidebarFrame({
   onUnfold?(): void;
 }) {
   const drag = useRef<{ x: number; width: number } | null>(null);
-  // Width follows the pointer directly while dragging; it animates only on collapse.
 
   const docked = mode === "docked";
   const collapsed = layout.collapsed || folded;
@@ -1568,7 +1567,14 @@ function SidebarFrame({
 
   // Docked and collapsed, the contents stay mounted but out of reach under the rail.
   const tucked = docked && collapsed;
-  // One tree, docked in the column or inside the drawer; moving between them remounts it.
+  const sheet = useDrawer({
+    open: drawer,
+    enabled: !docked,
+    side: "left",
+    width: SIDEBAR.initial,
+    label: "Sidebar",
+    onClose: () => onDrawer(false),
+  });
   const contents = (
     <div
       className={cn(
@@ -1610,67 +1616,68 @@ function SidebarFrame({
       <div className="animate-fade-in absolute bottom-2 left-1.5">{rail}</div>
     </>
   );
-  if (!docked)
-    return (
-      <>
-        {mode === "rail" && (
-          <aside
-            className="bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r"
-            style={{ width: RAIL }}
-          >
-            {railed}
-          </aside>
-        )}
-        <Drawer open={drawer} side="left" width={SIDEBAR.initial} aria-label="Sidebar" onClose={() => onDrawer(false)}>
-          {contents}
-        </Drawer>
-      </>
-    );
-  // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives.
+  // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives. Docked
+  // or a drawer, the column is one element in one place, so its contents never remount.
   return (
-    <aside
-      className="bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r"
-      style={{ width: collapsed ? RAIL : layout.width }}
-    >
-      <div className="absolute inset-0 overflow-hidden">{contents}</div>
-      {collapsed ? (
-        railed
-      ) : (
-        <div
-          className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize transition-colors"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          aria-valuenow={layout.width}
-          aria-valuemin={SIDEBAR.min}
-          aria-valuemax={SIDEBAR.max}
-          tabIndex={0}
-          title="Drag to resize"
-          onKeyDown={(e) => {
-            const step = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
-            if (!step) return;
-            e.preventDefault();
-            setLayout((l) => ({
-              ...l,
-              width: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, l.width + step)),
-            }));
-          }}
-          onPointerDown={(e) => {
-            drag.current = { x: e.clientX, width: layout.width };
-            e.currentTarget.setPointerCapture(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d) return;
-            const width = Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, d.width + e.clientX - d.x));
-            setLayout((l) => ({ ...l, width }));
-          }}
-          onPointerUp={() => {
-            drag.current = null;
-          }}
-        />
+    <>
+      {mode === "rail" && (
+        <aside
+          className="bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r"
+          style={{ width: RAIL }}
+        >
+          {railed}
+        </aside>
       )}
-    </aside>
+      {sheet.scrim}
+      <aside
+        ref={sheet.ref}
+        {...sheet.props}
+        className={cn(
+          "bg-sidebar text-sidebar-foreground border-sidebar-border",
+          docked ? "relative shrink-0 border-r" : sheet.props.className,
+        )}
+        style={docked ? { width: collapsed ? RAIL : layout.width } : sheet.props.style}
+      >
+        <div className="absolute inset-0 overflow-hidden">{contents}</div>
+        {!docked ? null : collapsed ? (
+          railed
+        ) : (
+          <div
+            className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize transition-colors"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuenow={layout.width}
+            aria-valuemin={SIDEBAR.min}
+            aria-valuemax={SIDEBAR.max}
+            tabIndex={0}
+            title="Drag to resize"
+            onKeyDown={(e) => {
+              const step = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
+              if (!step) return;
+              e.preventDefault();
+              setLayout((l) => ({
+                ...l,
+                width: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, l.width + step)),
+              }));
+            }}
+            onPointerDown={(e) => {
+              drag.current = { x: e.clientX, width: layout.width };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (!d) return;
+              const width = Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, d.width + e.clientX - d.x));
+              setLayout((l) => ({ ...l, width }));
+            }}
+            onPointerUp={() => {
+              drag.current = null;
+            }}
+          />
+        )}
+      </aside>
+    </>
   );
 }
 

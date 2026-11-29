@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Drawer } from "@/components/ui/drawer";
 import { VoiceContext, type VoiceBridge, type VoiceEvents } from "@/lib/bridge";
 import { platform } from "@/lib/platform";
 import { rememberVoice } from "@/lib/prefs";
 import { Dictation } from "@/panels/Dictation";
 import { type OpenSettings, OpenSettingsContext } from "@/settings/open";
+import { ShellDrawer } from "./ui";
 
 function mockVoice() {
   const events = new Map<string, (p: never) => void>();
@@ -242,9 +242,7 @@ describe("composer dictation", () => {
     const { b } = mockVoice();
     await ready(b);
     render(
-      <Drawer open={false} side="right" width={360} aria-label="Workspace panel" onClose={() => {}}>
-        <button>Inside</button>
-      </Drawer>,
+      <ShellDrawer open={false} side="right" />,
     );
     down();
     up();
