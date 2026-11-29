@@ -722,7 +722,7 @@ function ToolRun({ rows, stateKey, className }: { rows: readonly ReplyRow[]; sta
           </>
         }
       >
-        <div className="border-border mt-1 mb-2 ml-1.5 flex flex-col gap-2.5 border-l-2 pl-3">
+        <div className="border-border mt-1 mb-2 ml-1.5 flex flex-col gap-0.5 border-l-2 pl-3">
           {rows.map((r) => r.node)}
         </div>
       </Disclosure>

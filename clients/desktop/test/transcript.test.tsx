@@ -920,6 +920,10 @@ describe("tool runs", () => {
     expect(row.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(row);
     expect(row.getAttribute("aria-expanded")).toBe("true");
+    // An opened run keeps the 2px grouping of its rows.
+    const body = within(run).getAllByTestId("tool-call")[0]!.parentElement!;
+    expect(body.className).toContain("gap-0.5");
+    expect(body.className).not.toContain("gap-2.5");
     controller.dispose();
   });
 
