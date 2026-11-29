@@ -838,7 +838,7 @@ function OpenSession({
     if (confirmCancel && stopFrom.current) stopButton.current?.focus();
   }, [confirmCancel]);
   const offered = useHost((s) => s.agents);
-  const announcement = useStateAnnouncement(sessionId, summary ? sessionState(summary, view) : "idle");
+  const announcement = useStateAnnouncement(sessionState(summary, view), view?.attach === "live");
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* The tab carries the state; this says its changes aloud, once. */}
@@ -931,6 +931,11 @@ function OpenSession({
             {stopped && (
               <p className="text-muted-foreground text-xs" data-testid="stop-reason">
                 {stopped}
+              </p>
+            )}
+            {view?.attach === "error" && (
+              <p className="text-destructive text-xs" role="alert" data-testid="attach-error">
+                {view.attachError?.message ?? "Could not open this session."}
               </p>
             )}
             {view?.lastError &&
@@ -1725,15 +1730,18 @@ function Composer(props: {
 }
 
 /** The words a polite live region says when a session's state changes: working, needs you, failed, done. */
-function useStateAnnouncement(sessionId: string | null, state: SessionState): string {
+function useStateAnnouncement(state: SessionState, attached: boolean): string {
   const [said, setSaid] = useState("");
-  const before = useRef<{ id: string | null; state: SessionState }>({ id: sessionId, state });
+  // What the session was when last seen attached; none until it is, so what a session opens with is not announced.
+  const before = useRef<SessionState | null>(null);
   useEffect(() => {
+    if (!attached) {
+      before.current = null;
+      return setSaid("");
+    }
     const prev = before.current;
-    before.current = { id: sessionId, state };
-    // Another session opened: say nothing for what was already so.
-    if (prev.id !== sessionId) return setSaid("");
-    if (prev.state === state) return;
+    before.current = state;
+    if (prev === null || prev === state) return;
     setSaid(
       state === "working"
         ? "Working"
@@ -1741,10 +1749,10 @@ function useStateAnnouncement(sessionId: string | null, state: SessionState): st
           ? "Needs your input"
           : state === "failed"
             ? "Failed"
-            : prev.state === "working" || prev.state === "needs you"
+            : prev === "working" || prev === "needs you"
               ? "Done"
               : "",
     );
-  }, [sessionId, state]);
+  }, [state, attached]);
   return said;
 }

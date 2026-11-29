@@ -192,6 +192,40 @@ describe("transcript", () => {
     controller.dispose();
   });
 
+  it("shows why an attach failed, as an alert", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "error", error: { code: "session_gone", message: "That session is gone.", status: 404 } });
+    expect(screen.getByRole("alert").textContent).toContain("That session is gone.");
+    controller.dispose();
+  });
+
+  describe("status announcements", () => {
+    const said = () => screen.getByTestId("session-announcement").textContent;
+    it("says Done when a working turn ends", async () => {
+      const t = new FakeTransport();
+      const { controller, frame } = await openSession(t);
+      await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+      expect(said()).toBe("");
+      await frame({ type: "snapshot", epoch: "e", event_seq: 2, snapshot: snapshot({ status: "connected" }) });
+      expect(said()).toBe("Done");
+      controller.dispose();
+    });
+
+    it("says nothing for a session that opens already waiting or failed", async () => {
+      const t = new FakeTransport();
+      const { controller, frame } = await openSession(t);
+      await frame({
+        type: "snapshot",
+        epoch: "e",
+        event_seq: 1,
+        snapshot: snapshot({ last_error: { code: "turn_failed", message: "boom" } as never }),
+      });
+      expect(said()).toBe("");
+      controller.dispose();
+    });
+  });
+
   it("shows live tool calls as they run and finish, with edits as a diff", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);

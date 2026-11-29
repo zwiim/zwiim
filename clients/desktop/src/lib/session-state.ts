@@ -4,9 +4,10 @@ import { isSessionWorking, type SessionSummary, type SessionView } from "@zwiim/
 export type SessionState = "working" | "needs you" | "failed" | "idle";
 
 /** A question or approval waits first, then work under way, then a failure; otherwise the session is idle. */
-export function sessionState(summary: SessionSummary, view?: SessionView): SessionState {
+export function sessionState(summary: SessionSummary | undefined, view?: SessionView): SessionState {
   if (view?.pendingRequest) return "needs you";
-  if (isSessionWorking(summary, view)) return "working";
+  const working = summary ? isSessionWorking(summary, view) : view?.attach === "live" && view.agentStatus === "prompting";
+  if (working) return "working";
   if (view?.lastError || view?.attach === "error") return "failed";
   return "idle";
 }
