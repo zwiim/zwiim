@@ -34,6 +34,7 @@ import {
   zoom,
 } from "@/lib/prefs";
 import { applyTheme } from "@/lib/theme";
+import boot from "../public/theme-boot.js?raw";
 import { FakeTransport, tick } from "./fakes";
 import { openSettings } from "./ui";
 
@@ -217,6 +218,26 @@ describe("appearance preferences", () => {
       expect(root.classList.contains("switching-theme")).toBe(false);
       stop();
     });
+  });
+
+  it("paints the saved palette and Reduce motion before the app loads", () => {
+    const root = document.documentElement;
+    const run = () => {
+      root.removeAttribute("data-palette");
+      root.classList.remove("reduce-motion");
+      new Function(boot)();
+    };
+    run();
+    expect(root.getAttribute("data-palette")).toBe("warm");
+    expect(root.classList.contains("reduce-motion")).toBe(false);
+    rememberPalette("cool");
+    rememberReduceMotion(true);
+    run();
+    expect(root.getAttribute("data-palette")).toBe("cool");
+    expect(root.classList.contains("reduce-motion")).toBe(true);
+    window.localStorage.setItem("zwiim.desktop.palette", "{not json");
+    run();
+    expect(root.getAttribute("data-palette")).toBe("warm");
   });
 
   it("counts the Reduce motion setting as reduced motion", () => {
