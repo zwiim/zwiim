@@ -78,6 +78,7 @@ export async function mountPlan(
     sessionId?: string;
     status?: AgentStatus;
     progress?: Progress | null;
+    usage?: { used: number | null; size: number | null } | null;
     lastError?: { message: string; code: string } | null;
     history?: {
       turns?: HistoryTurn[];
@@ -121,7 +122,7 @@ export async function mountPlan(
         pending_request: null,
         pending_user_message: null,
         last_error: opts.lastError ?? null,
-        usage: null,
+        usage: opts.usage ?? null,
         options: null,
         commands: [],
         progress: opts.progress ?? null,

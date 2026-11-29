@@ -71,7 +71,7 @@ export function ContinuedCard({
   );
 }
 
-/** Where this session's plan went: one row in place of the resume bar. */
+/** Where this session's plan went: one row on the composer's top edge. */
 export function ContinuedInRow({ sessionId, onOpenSession }: { sessionId: string; onOpenSession(id: string): void }) {
   const title = useSessionTitle(sessionId);
   return (

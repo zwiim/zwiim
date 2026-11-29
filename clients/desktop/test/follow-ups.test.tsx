@@ -129,6 +129,8 @@ describe("follow-ups", () => {
     const t = host([queued("f1", "first"), queued("f2", "", 2)]);
     const { controller, status } = await open(t);
     await status("prompting");
+    // While the turn runs the queue is not paused.
+    expect(screen.queryByTestId("queue-paused")).toBeNull();
     const composer = screen.getByTestId("composer");
     const chips = within(composer).getAllByTestId("queued-chip");
     expect(chips).toHaveLength(2);
@@ -203,7 +205,10 @@ describe("follow-ups", () => {
     const t = host([queued("f1", "first"), queued("f2", "second")]);
     const { controller, status } = await open(t);
     await status("connected");
-    expect(within(screen.getByTestId("turn-rail")).getByRole("status").textContent).toMatch(/^Paused/);
+    // Said as the chat's last line.
+    const paused = screen.getByTestId("queue-paused");
+    expect(paused.textContent).toBe("Paused · Send one to carry on");
+    expect(screen.getByTestId("transcript").contains(paused)).toBe(true);
     // A new message joins the held queue rather than going ahead of it.
     expect(screen.getByLabelText("Queue message")).toBeTruthy();
     fireEvent.contextMenu(screen.getByRole("button", { name: "Edit queued message: first" }));

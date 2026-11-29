@@ -64,7 +64,6 @@ import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type Compos
 import { PlanStrip } from "./PlanStrip";
 import { QueueChips } from "./tasks/QueueChips";
 import { TasksButton } from "./tasks/TasksButton";
-import { showsTurnRail, TurnRail } from "./TurnRail";
 import { HostDownloads } from "./HostDownloads";
 import { Dictation } from "./Dictation";
 import { useSlashMenu } from "./SlashCommands";
@@ -742,10 +741,12 @@ function OpenSession({
       ),
     [planFrom, firstBlocks, onSessionStarted],
   );
-  // The can't-reach card shows in place of the error line, and of the plan's resume bar.
+  // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
-  const strip = view && (
-    <PlanStrip
+  const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
+  const queue = canFollowUp && !removed ? followUps : NO_FOLLOW_UPS;
+  const tasks = view && (
+    <TasksButton
       view={view}
       root={root}
       archived={gone}
@@ -754,8 +755,14 @@ function OpenSession({
       onNotice={setPlanNotice}
     />
   );
-  const railFollowUps = canFollowUp && !removed ? followUps : [];
-  const rail = !!view && showsTurnRail(running && !removed, railFollowUps);
+  // Read back up the chat: the way down sits in the composer's top gutter, over no text.
+  const jumpToLatest = !atBottom && (
+    <div className="flex justify-center">
+      <Button className="animate-fade-in rounded-full" size="xs" variant="outline" onClick={jump}>
+        <ArrowDown /> Jump to latest
+      </Button>
+    </div>
+  );
   const empty =
     view?.history?.length === 0 && !view.settled && !view.live.userMessage && !view.live.message && !running;
   // A fork can still change agent until its first message.
@@ -951,6 +958,12 @@ function OpenSession({
                 />
               )}
             </KeptStateContext.Provider>
+            {/* A queue held after a stopped or failed turn waits for the person, as the chat's last line. */}
+            {!running && queue.length > 0 && (
+              <p className="text-muted-foreground text-xs" data-testid="queue-paused">
+                Paused · Send one to carry on
+              </p>
+            )}
             {/* The turn is over but its background work is not: say so where the turn ended. */}
             <BackgroundWaiting background={view?.background} className="animate-fade-in motion-reduce:animate-none" />
             {stopped && (
@@ -998,20 +1011,11 @@ function OpenSession({
             )}
           </div>
         </div>
-        {!atBottom && (
-          <Button
-            className="bg-card shadow-pop animate-fade-in absolute bottom-1 left-1/2 z-10 -translate-x-1/2 rounded-full"
-            size="xs"
-            variant="outline"
-            onClick={jump}
-          >
-            <ArrowDown /> Jump to latest
-          </Button>
-        )}
       </div>
       {root ? (
         <div className="shrink-0 px-6 pt-1 pb-4">
           <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
+            {jumpToLatest}
             {planNotice && (
               <p className="text-destructive text-xs" role="alert">
                 {planNotice}
@@ -1024,6 +1028,7 @@ function OpenSession({
               data-testid="root-continue"
             >
               <span className="text-muted-foreground min-w-0 flex-1">This session ran in the repository folder.</span>
+              {tasks}
               <ContinueButton onContinue={onContinue} />
             </div>
           </div>
@@ -1037,6 +1042,7 @@ function OpenSession({
           handoffChat={sessionId}
           transcript={waitingTranscript(view)}
           onRemoveTranscript={() => controller.removeTranscript(sessionId)}
+          top={jumpToLatest}
           placeholder={
             removed
               ? "This worktree was archived — the session is read-only"
@@ -1115,35 +1121,15 @@ function OpenSession({
               )}
             </>
           }
-          dock={
-            <>
-              {strip}
-              {rail && (
-                <TurnRail
-                  view={view}
-                  sessionId={sessionId}
-                  followUps={railFollowUps}
-                  running={running}
-                  disabled={!online}
-                  agent={agentName ?? summary?.agent ?? null}
-                />
-              )}
-            </>
-          }
+          dock={strip}
           queue={(put) => (
-            <QueueChips sessionId={sessionId} items={railFollowUps} running={running} disabled={!online} onPull={put} />
+            <QueueChips sessionId={sessionId} items={queue} running={running} disabled={!online} onPull={put} />
           )}
           tools={
-            view && (
-              <TasksButton
-                view={view}
-                root={root}
-                archived={gone}
-                cardShown={unreachable}
-                onOpenSession={onSessionStarted}
-                onNotice={setPlanNotice}
-              />
-            )
+            <>
+              {tasks}
+              {(options || view?.usage) && <ContextRing view={view} agent={agentName ?? summary?.agent ?? null} />}
+            </>
           }
           banner={
             options && (
@@ -1171,7 +1157,6 @@ function OpenSession({
                   contextSize={view?.usage?.size ?? null}
                   handle={optionKeys.handle}
                 />
-                {!rail && <ContextRing view={view} agent={agentName ?? summary?.agent ?? null} />}
               </>
             )
           }
@@ -1480,6 +1465,8 @@ function Composer(props: {
   steerable?: boolean;
   /** Unattended is on: the frame says so. */
   unattended?: boolean;
+  /** First in the composer's top gutter: the way back down the chat. */
+  top?: React.ReactNode;
   /** Above the composer: confirmations and errors. */
   notice?: React.ReactNode;
   /**
@@ -1492,7 +1479,7 @@ function Composer(props: {
    * drops and the message stays in the box for the person to send.
    */
   heldGoes?: boolean;
-  /** On the composer's top edge, below the notices: the plan strip. */
+  /** On the composer's top edge, below the notices: where a continued plan went. */
   dock?: React.ReactNode;
   /** Inside, above the message: mode warnings. */
   banner?: React.ReactNode;
@@ -1626,6 +1613,7 @@ function Composer(props: {
   return (
     <div className="shrink-0 px-6 pt-1 pb-4">
       <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
+        {props.top}
         <HostDownloads />
         {props.notice}
         {held && props.waitingFor && (

@@ -1,13 +1,20 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { CLIENT_CAPABILITIES, type Progress } from "@zwiim/sdk";
+import { ARCHIVED_REASON, ROOT_REASON } from "@/panels/tasks/ContinuePlan";
 
 import { FakeTransport, hostHello, tick } from "./fakes";
-import { mountPlan, stopped, titles, turn, working } from "./plan-harness";
+import { continueCalls, historyReads, mountPlan, refuse, stopped, titles, turn, working } from "./plan-harness";
 
 afterEach(cleanup);
 
 const tasksButton = () => screen.getByTestId("tasks-button") as HTMLButtonElement;
+const continueButton = () => screen.getByRole("button", { name: "Continue with Claude Code" }) as HTMLButtonElement;
+/** Opens the stopped plan's list: its footer holds Continue. */
+const openList = () => {
+  fireEvent.click(tasksButton());
+  return screen.getByRole("dialog", { name: "Tasks" });
+};
 const progressEvent = (t: FakeTransport, seq: number, payload: Progress) =>
   act(async () =>
     t.frame({
@@ -124,3 +131,186 @@ describe("Tasks button", () => {
     c2.controller.dispose();
   });
 });
+
+// Continue, at the foot of a stopped plan's list: what the resume bar did.
+describe("Continue in the task list", () => {
+  it("continues with another agent from the menu, with focus in it and back on Esc", async () => {
+    const t = new FakeTransport();
+    t.handlers["agent.list"] = () => [
+      { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", options: null },
+      { agent: "codex", name: "Codex", available: true, reason: null, support: "supported", options: null },
+    ];
+    t.handlers["session.continue_plan"] = () => ({ session_id: "s3", plan_id: "p1" });
+    const { controller, onSessionStarted } = await mountPlan(t, { history: { progress: stopped } });
+    openList();
+    const trigger = screen.getByRole("button", { name: "Continue with another agent" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu", { name: "Continue with" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    // The list stays open behind the menu.
+    expect(screen.getByRole("dialog", { name: "Tasks" })).toBeTruthy();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Codex" }));
+    await tick();
+    expect(t.calls.filter((c) => c.op === "session.continue_plan").map((c) => c.params)).toEqual([
+      { session_id: "s1", agent: "codex" },
+    ]);
+    expect(onSessionStarted).toHaveBeenCalledWith("s3");
+    controller.dispose();
+  });
+
+  it("disables Continue in the root workspace", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, { history: { progress: stopped }, parent: null });
+    const list = openList();
+    expect(continueButton().disabled).toBe(true);
+    expect(within(list).getByTestId("tasks-footer").textContent).toContain(ROOT_REASON);
+    controller.dispose();
+  });
+
+  it("disables Continue in an archived worktree", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, { history: { progress: stopped }, removed: true });
+    const list = openList();
+    expect(continueButton().disabled).toBe(true);
+    expect(within(list).getByTestId("tasks-footer").textContent).toContain(ARCHIVED_REASON);
+    controller.dispose();
+  });
+
+  it("re-reads history on nothing_to_continue, and the plan goes", async () => {
+    const t = new FakeTransport();
+    refuse(t, "nothing_to_continue");
+    const { controller, onSessionStarted } = await mountPlan(t, { history: { progress: stopped } });
+    const before = historyReads(t);
+    openList();
+    fireEvent.click(continueButton());
+    await tick();
+    expect(historyReads(t)).toBeGreaterThan(before);
+    expect(screen.queryByTestId("tasks-button")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onSessionStarted).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it("shows the generic notice on other errors, ready to try again", async () => {
+    const t = new FakeTransport();
+    refuse(t, "agent_not_installed");
+    const { controller, onSessionStarted } = await mountPlan(t, { history: { progress: stopped } });
+    openList();
+    fireEvent.click(continueButton());
+    await tick();
+    expect(screen.getByRole("alert").textContent).toBe("That agent is not installed on the host.");
+    expect(continueButton().disabled).toBe(false);
+    expect(onSessionStarted).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it.each([
+    ["root_workspace", ROOT_REASON],
+    ["workspace_removed", ARCHIVED_REASON],
+  ])("says why when the Host refuses with %s", async (code, said) => {
+    const t = new FakeTransport();
+    refuse(t, code);
+    const { controller } = await mountPlan(t, { history: { progress: stopped } });
+    openList();
+    fireEvent.click(continueButton());
+    await tick();
+    expect(screen.getByRole("alert").textContent).toBe(said);
+    controller.dispose();
+  });
+
+  it("keeps Continue on turn_in_progress, once history says it stopped", async () => {
+    const t = new FakeTransport();
+    refuse(t, "turn_in_progress");
+    const { controller, onSessionStarted } = await mountPlan(t, { history: { progress: stopped } });
+    const before = historyReads(t);
+    openList();
+    fireEvent.click(continueButton());
+    await tick();
+    expect(historyReads(t)).toBeGreaterThan(before);
+    expect(tasksButton().textContent).toBe("Stopped · 3/5");
+    expect(continueButton().disabled).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onSessionStarted).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it("shows the loading state while Continue waits on the Host, and asks once", async () => {
+    const t = new FakeTransport();
+    let resolve!: (v: unknown) => void;
+    t.handlers["session.continue_plan"] = () => new Promise((r) => (resolve = r));
+    const { controller, onSessionStarted } = await mountPlan(t, { history: { progress: stopped } });
+    openList();
+    expect(continueButton().querySelector(".animate-spin")).toBeNull();
+    fireEvent.click(continueButton());
+    await tick();
+    expect(continueButton().disabled).toBe(true);
+    expect(continueButton().querySelector(".animate-spin")).not.toBeNull();
+    fireEvent.click(continueButton());
+    await tick();
+    expect(continueCalls(t)).toBe(1);
+    await act(async () => resolve({ session_id: "s3", plan_id: "p1" }));
+    await tick();
+    expect(onSessionStarted).toHaveBeenCalledWith("s3");
+    controller.dispose();
+  });
+
+  it("holds no Continue while the can't-reach card shows", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, {
+      lastError: { message: "provider unreachable", code: "agent_unreachable" },
+      history: { progress: stopped },
+    });
+    expect(screen.getByTestId("unreachable-card")).toBeTruthy();
+    const list = openList();
+    expect(within(list).queryByTestId("tasks-footer")).toBeNull();
+    controller.dispose();
+  });
+
+  it("clears a refused Continue's notice once the plan goes", async () => {
+    const t = new FakeTransport();
+    refuse(t, "agent_not_installed");
+    const { controller } = await mountPlan(t, { history: { progress: stopped } });
+    openList();
+    fireEvent.click(continueButton());
+    await tick();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [],
+      progress: { ...stopped, resumable: false },
+      continued_in: { session_id: "s2" },
+    });
+    await act(async () => controller.openSession("s1"));
+    await tick();
+    expect(screen.queryByTestId("tasks-button")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    controller.dispose();
+  });
+});
+
+describe("the turn strip's other parts", () => {
+  it("puts the working time on the chat's last line and the context ring in the composer row", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, { status: "prompting", progress: working, usage: { used: 380000, size: 1000000 } });
+    expect(screen.queryByTestId("turn-rail")).toBeNull();
+    expect(screen.queryByTestId("plan-strip")).toBeNull();
+    const line = screen.getByTestId("working");
+    expect(line.textContent).toMatch(/^Working · \d+s$/);
+    expect(screen.getByTestId("transcript").contains(line)).toBe(true);
+    // Status shows once.
+    expect(document.body.textContent!.match(/Working · /g)).toHaveLength(1);
+    const ring = screen.getByRole("button", { name: "Context: 38% in use" });
+    expect(ring.textContent).toBe("38%");
+    expect(screen.getByTestId("composer").contains(ring)).toBe(true);
+    expect(ring.querySelector(".stroke-muted-foreground")).not.toBeNull();
+    expect(ring.querySelector(".stroke-brand")).toBeNull();
+    // Hover and click show what the agent reported.
+    fireEvent.click(ring);
+    expect(screen.getByRole("dialog", { name: "Context" }).textContent).toContain("380,000");
+    controller.dispose();
+  });
+});
+

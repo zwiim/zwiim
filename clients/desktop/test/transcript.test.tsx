@@ -654,7 +654,12 @@ describe("transcript", () => {
     // Positioned, so nothing absolutely placed inside (screen-reader labels)
     // escapes it and scrolls the whole window.
     expect(el.className).toContain("relative");
-    fireEvent.click(screen.getByText("Jump to latest"));
+    // In the composer's top gutter, over no text.
+    const button = screen.getByRole("button", { name: "Jump to latest" });
+    expect(el.contains(button)).toBe(false);
+    expect(el.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button.className).not.toMatch(/\babsolute\b/);
+    fireEvent.click(button);
     // It glides down rather than jumping.
     expect(el.scrollTop).toBe(100);
     await vi.waitFor(() => expect(el.scrollTop).toBe(700), { timeout: 3000 });

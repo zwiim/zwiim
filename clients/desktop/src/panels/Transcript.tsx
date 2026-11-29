@@ -1349,8 +1349,8 @@ export function sentKeys(turn: LiveTurn): LiveKeys | undefined {
 /** When each live turn was first seen, so its timer survives a remount (switching sessions). */
 const turnStarts = new Map<string, number>();
 
-/** When the live turn for `id` began, as its working row counts; the plan strip counts from the same moment. */
-export function turnStart(id: string | undefined): number {
+/** When the live turn for `id` began, as its working line counts. */
+function turnStart(id: string | undefined): number {
   return id ? firstSeen(turnStarts, id) : Date.now();
 }
 
@@ -1368,7 +1368,7 @@ function SubagentClock({ card }: { card: SubagentCard<unknown> }) {
   return <span data-testid="subagent-elapsed">{turnDuration(Math.max(0, now - since))}</span>;
 }
 
-/** While the agent works: four dots lighting in turn, and how long it has been at it. */
+/** While the agent works, the chat's last line: the working mark and "Working · 3m 40s". */
 function Working({ className, turnId, reconnecting }: { className?: string; turnId?: string; reconnecting?: boolean }) {
   const [since] = useState(() => turnStart(turnId));
   const [now, setNow] = useState(since);
@@ -1379,8 +1379,10 @@ function Working({ className, turnId, reconnecting }: { className?: string; turn
   return (
     <span className={cn("text-muted-foreground flex items-center gap-2 text-xs", className)} data-testid="working">
       <WorkingMark />
-      {reconnecting ? "Reconnecting…" : "Working"}
-      <span className="font-mono tabular-nums">{turnDuration(now - since)}</span>
+      <span>
+        {reconnecting ? "Reconnecting… · " : "Working · "}
+        <span className="font-mono tabular-nums">{turnDuration(Math.max(0, now - since))}</span>
+      </span>
     </span>
   );
 }

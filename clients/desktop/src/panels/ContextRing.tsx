@@ -49,7 +49,7 @@ const C = 2 * Math.PI * R;
 export const CONTEXT_NEARLY_FULL = 0.7;
 
 /**
- * The share of the context window in use, as a ring beside send: always, or
+ * The share of the context window in use, as a small grey ring in the composer row: always, or
  * (Settings) only once the window is nearly full. Hover or click shows the
  * figures the agent reported; nothing is estimated, and a figure it didn't
  * report says so.
@@ -119,7 +119,7 @@ export function ContextRing({ view, agent }: { view: SessionView | undefined; ag
                 cy="8"
                 r={R}
                 fill="none"
-                className="stroke-brand ease-std transition-[stroke-dasharray] duration-300"
+                className="stroke-muted-foreground ease-std transition-[stroke-dasharray] duration-300"
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeDasharray={`${Math.max(0.02, fraction) * C} ${C}`}
