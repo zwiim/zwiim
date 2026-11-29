@@ -56,8 +56,9 @@ describe("planCount", () => {
 
   it("raises the total for a task added mid-turn, and tags it added for that turn", () => {
     const live = { userMessage: { message_id: "m1", blocks: [] }, message: null, toolCalls: {} } as SessionView["live"];
+    // Only the count is read before the task is added (the list was never opened).
     const before = view({ agentStatus: "prompting", progress: progress(3, 6), live });
-    expect(addedTasks(currentPlan(before)!).size).toBe(0);
+    expect(planCount(before)).toMatchObject({ left: 3, total: 6 });
     const more = progress(3, 6);
     more.steps.splice(4, 0, { title: "Fix the second race", status: "pending" });
     const after = view({ agentStatus: "prompting", progress: { ...more, total: 7 }, live });

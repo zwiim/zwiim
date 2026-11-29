@@ -79,6 +79,8 @@ export async function mountPlan(
     status?: AgentStatus;
     progress?: Progress | null;
     usage?: { used: number | null; size: number | null } | null;
+    /** The running turn's message, so the turn settles when it ends. */
+    sent?: { message_id: string; blocks: { type: "text"; text: string }[] } | null;
     lastError?: { message: string; code: string } | null;
     history?: {
       turns?: HistoryTurn[];
@@ -120,7 +122,7 @@ export async function mountPlan(
         live_message: null,
         tool_calls: [],
         pending_request: null,
-        pending_user_message: null,
+        pending_user_message: opts.sent ?? null,
         last_error: opts.lastError ?? null,
         usage: opts.usage ?? null,
         options: null,

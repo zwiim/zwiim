@@ -40,7 +40,12 @@ function turnKey(view: SessionView): string {
 export function currentPlan(view: SessionView | undefined): PlanList | null {
   if (!view) return null;
   const ui = derivePlanUi(view);
-  if (ui.kind === "working") return { state: "working", steps: ui.progress.steps, at: ui.current, key: turnKey(view) };
+  if (ui.kind === "working") {
+    const plan: PlanList = { state: "working", steps: ui.progress.steps, at: ui.current, key: turnKey(view) };
+    // The turn's first list, from the first render that sees it (the button's, the tab's), list open or not.
+    addedTasks(plan);
+    return plan;
+  }
   if (ui.kind === "stopped") {
     const { steps } = ui.plan;
     return { state: "stopped", steps, at: ui.stoppedAt < steps.length ? ui.stoppedAt : null, key: ui.plan.plan_id };

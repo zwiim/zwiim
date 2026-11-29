@@ -85,6 +85,18 @@ describe("Tasks button", () => {
     controller.dispose();
   });
 
+  it("tags a task added before the list is first opened", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mountPlan(t, { status: "prompting", progress: working, sent: { message_id: "m-added", blocks: [] } });
+    const steps = [...working.steps];
+    steps.splice(4, 0, { title: "Fix the second race", status: "pending" });
+    await progressEvent(t, 2, { steps, completed: 2, total: 6 });
+    const rows = within(openList()).getAllByRole("listitem");
+    expect(within(rows[4]!).getByText("added")).toBeTruthy();
+    expect(rows.filter((r) => within(r).queryByText("added"))).toHaveLength(1);
+    controller.dispose();
+  });
+
   it("is brand-tinted when stopped, and its list continues as the resume bar did", async () => {
     const t = new FakeTransport();
     t.handlers["session.continue_plan"] = () => ({ session_id: "s3", plan_id: "p1" });
