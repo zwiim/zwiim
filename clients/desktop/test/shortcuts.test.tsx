@@ -200,6 +200,27 @@ describe("the dispatcher", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it("runs app shortcuts over a drawer, which marks itself data-app-shortcuts", () => {
+    const run = vi.fn();
+    render(<Bind id="toggle-sidebar" run={run} />);
+    const drawer = document.createElement("div");
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-modal", "true");
+    drawer.setAttribute("data-app-shortcuts", "");
+    const inner = document.createElement("button");
+    drawer.append(inner);
+    document.body.append(drawer);
+    fireEvent(inner, key({ key: "b", metaKey: true }));
+    expect(run).toHaveBeenCalledTimes(1);
+    // A real dialog over the drawer still holds the shell.
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    fireEvent(inner, key({ key: "b", metaKey: true }));
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("is not blocked by a closing dialog's exit copy", () => {
     const run = vi.fn();
     render(<Bind id="toggle-sidebar" run={run} />);
