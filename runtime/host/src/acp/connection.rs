@@ -1162,41 +1162,70 @@ fn write_opencode_instructions(scratch: &Path, instructions: &str) -> bool {
 /// `instructions` at the file [`write_opencode_instructions`] wrote, after any
 /// the user listed in their own `OPENCODE_CONFIG_CONTENT`. Without the file, or
 /// when that config is not a JSON object with an `instructions` list, nothing
-/// changes.
+/// changes and it returns false.
 fn apply_opencode_instructions_policy(
     agent_type: AgentType,
     merged: &mut Vec<(String, String)>,
     scratch: Option<&Path>,
-) {
-    const KEY: &str = "OPENCODE_CONFIG_CONTENT";
+) -> bool {
     if agent_type != AgentType::OpenCode {
-        return;
+        return false;
     }
     let Some(file) = scratch
         .map(|s| s.join(OPENCODE_INSTRUCTIONS_FILE))
         .filter(|f| f.is_file())
     else {
-        return;
+        return false;
     };
-    let mut config = match merged.iter().rev().find(|(k, _)| k == KEY) {
-        Some((_, raw)) => match serde_json::from_str::<serde_json::Value>(raw) {
+    let own = merged
+        .iter()
+        .rev()
+        .find(|(k, _)| k == OPENCODE_CONFIG_KEY)
+        .map(|(_, v)| v.as_str());
+    let Some(config) = opencode_config_with_instructions(own, &file) else {
+        return false;
+    };
+    merged.retain(|(k, _)| k != OPENCODE_CONFIG_KEY);
+    merged.push((OPENCODE_CONFIG_KEY.to_string(), config));
+    true
+}
+
+const OPENCODE_CONFIG_KEY: &str = "OPENCODE_CONFIG_CONTENT";
+
+/// OpenCode's inline config `own` with `file` added to its `instructions`, or
+/// `None` when `own` is not a JSON object or its `instructions` is not a list.
+fn opencode_config_with_instructions(own: Option<&str>, file: &Path) -> Option<String> {
+    let mut config = match own {
+        Some(raw) => match serde_json::from_str::<serde_json::Value>(raw) {
             Ok(serde_json::Value::Object(map)) => map,
-            _ => return,
+            _ => return None,
         },
         None => serde_json::Map::new(),
     };
     let mut files = match config.remove("instructions") {
         Some(serde_json::Value::Array(files)) => files,
         None => Vec::new(),
-        Some(_) => return,
+        Some(_) => return None,
     };
     files.push(serde_json::json!(file.to_string_lossy()));
     config.insert("instructions".to_string(), serde_json::Value::Array(files));
-    merged.retain(|(k, _)| k != KEY);
-    merged.push((
-        KEY.to_string(),
-        serde_json::Value::Object(config).to_string(),
-    ));
+    Some(serde_json::Value::Object(config).to_string())
+}
+
+/// Whether an OpenCode launch with `launch_env` takes `instructions` natively:
+/// its inline config can point at the file ([`opencode_config_with_instructions`])
+/// and the file was written into `scratch`. Otherwise it gets the block.
+fn opencode_native_instructions(
+    launch_env: &BTreeMap<String, String>,
+    scratch: Option<&Path>,
+    instructions: Option<&str>,
+) -> bool {
+    let (Some(scratch), Some(text)) = (scratch, instructions) else {
+        return false;
+    };
+    let own = launch_env.get(OPENCODE_CONFIG_KEY).map(String::as_str);
+    opencode_config_with_instructions(own, &scratch.join(OPENCODE_INSTRUCTIONS_FILE)).is_some()
+        && write_opencode_instructions(scratch, text)
 }
 
 /// Zwiim's session instructions for Qoder. qodercli reads
@@ -2288,6 +2317,8 @@ async fn build_agent(
             // installer appended.
             prepend_agent_install_dirs_path(&mut merged_env, agent_type);
             apply_opencode_env_policy(agent_type, &mut merged_env);
+            // Applies exactly when `opencode_native_instructions` said so at
+            // spawn: same inline config, same file.
             apply_opencode_instructions_policy(agent_type, &mut merged_env, scratch);
             if agent_type == AgentType::Cursor {
                 apply_cursor_env_policy(&mut merged_env, runtime_env);
@@ -2591,10 +2622,11 @@ pub async fn spawn_agent_connection(
     }
     // OpenCode reads its instructions from a file (`apply_opencode_instructions_policy`).
     let opencode_file = agent_type == AgentType::OpenCode
-        && match (instructions.as_deref(), scratch.as_ref()) {
-            (Some(text), Some(scratch)) => write_opencode_instructions(scratch.path(), text),
-            _ => false,
-        };
+        && opencode_native_instructions(
+            &launch_env,
+            scratch.as_ref().map(|s| s.path()),
+            instructions.as_deref(),
+        );
     // An agent with no channel of its own gets them as a block on the first
     // turn of each agent session.
     if let Some(text) = instructions.as_deref() {
@@ -20366,7 +20398,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "Z");
 
         let mut env = Vec::new();
-        apply_opencode_instructions_policy(AgentType::OpenCode, &mut env, Some(scratch.path()));
+        assert!(apply_opencode_instructions_policy(AgentType::OpenCode, &mut env, Some(scratch.path())));
         let config: serde_json::Value =
             serde_json::from_str(env_value(&env, "OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
         assert_eq!(
@@ -20379,7 +20411,7 @@ mod tests {
             "OPENCODE_CONFIG_CONTENT".to_string(),
             r#"{"model":"m","instructions":["a.md"]}"#.to_string(),
         )];
-        apply_opencode_instructions_policy(AgentType::OpenCode, &mut own, Some(scratch.path()));
+        assert!(apply_opencode_instructions_policy(AgentType::OpenCode, &mut own, Some(scratch.path())));
         let config: serde_json::Value =
             serde_json::from_str(env_value(&own, "OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
         assert_eq!(
@@ -20398,15 +20430,52 @@ mod tests {
             (AgentType::Codex, Some(empty.path())),
         ] {
             let mut env = vec![("PATH".to_string(), "/usr/bin".to_string())];
-            apply_opencode_instructions_policy(agent, &mut env, scratch);
+            assert!(!apply_opencode_instructions_policy(agent, &mut env, scratch));
             assert_eq!(env, [("PATH".to_string(), "/usr/bin".to_string())]);
         }
         let full = tempfile::tempdir().unwrap();
         assert!(write_opencode_instructions(full.path(), "Z"));
         // An inline config that is not an object is the user's; left as it is.
         let mut odd = vec![("OPENCODE_CONFIG_CONTENT".to_string(), "[1]".to_string())];
-        apply_opencode_instructions_policy(AgentType::OpenCode, &mut odd, Some(full.path()));
+        assert!(!apply_opencode_instructions_policy(AgentType::OpenCode, &mut odd, Some(full.path())));
         assert_eq!(env_value(&odd, "OPENCODE_CONFIG_CONTENT"), Some("[1]"));
+    }
+
+    /// OpenCode counts as taking the instructions natively only when its
+    /// config can point at the file; otherwise it gets the first-turn block.
+    #[test]
+    fn opencode_falls_back_to_the_block_when_its_config_cant_take_the_file() {
+        let env = |value: Option<&str>| -> BTreeMap<String, String> {
+            value
+                .map(|v| [("OPENCODE_CONFIG_CONTENT".to_string(), v.to_string())].into())
+                .unwrap_or_default()
+        };
+        for own in [None, Some(r#"{"model":"m"}"#), Some(r#"{"instructions":["a.md"]}"#)] {
+            let scratch = tempfile::tempdir().unwrap();
+            assert!(
+                opencode_native_instructions(&env(own), Some(scratch.path()), Some("Z")),
+                "{own:?}"
+            );
+            assert!(scratch.path().join(OPENCODE_INSTRUCTIONS_FILE).is_file());
+        }
+        for own in [Some("[1]"), Some("not json"), Some(r#"{"instructions":"a.md"}"#)] {
+            let scratch = tempfile::tempdir().unwrap();
+            assert!(
+                !opencode_native_instructions(&env(own), Some(scratch.path()), Some("Z")),
+                "{own:?}"
+            );
+            // And the policy, given the file anyway, says it did nothing.
+            assert!(write_opencode_instructions(scratch.path(), "Z"));
+            let mut merged: Vec<(String, String)> = env(own).into_iter().collect();
+            assert!(!apply_opencode_instructions_policy(
+                AgentType::OpenCode,
+                &mut merged,
+                Some(scratch.path())
+            ));
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        assert!(!opencode_native_instructions(&env(None), None, Some("Z")));
+        assert!(!opencode_native_instructions(&env(None), Some(scratch.path()), None));
     }
 
     #[test]
