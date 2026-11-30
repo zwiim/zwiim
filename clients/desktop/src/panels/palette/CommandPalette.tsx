@@ -455,7 +455,15 @@ export function CommandPalette({
                 : found.state === "error" && scope === "file"
                   ? found.error
                   : "Nothing matches.";
-  const announce = shown.length === 0 ? (empty ?? "") : rows.length === 0 ? `Nothing matches “${typed}”` : `${rows.length} ${rows.length === 1 ? "result" : "results"}`;
+  // Said politely after each change, with the filter or step it is in: "Files: 12 results".
+  const listName = drill ? DRILL_LABEL[drill] : scope !== "all" ? SCOPES.find(([k]) => k === scope)![1] : null;
+  const count =
+    shown.length === 0
+      ? (empty ?? "")
+      : rows.length === 0
+        ? `Nothing matches “${typed}”`
+        : `${rows.length} ${rows.length === 1 ? "result" : "results"}`;
+  const announce = listName && count ? `${listName}: ${count}` : count;
 
   let index = -1;
   const optionFor = (row: Row) => {
@@ -579,25 +587,26 @@ export function CommandPalette({
           ))}
         </div>
       )}
-      <div id={listId} role="listbox" aria-label="Results" className="max-h-105 overflow-y-auto px-1.5 pt-1 pb-1.5">
-        {rows.length > 0 &&
-          groups.map((g, gi) => (
-            <div key={`${g.caption ?? ""}/${gi}`} role="group" aria-label={g.caption ?? undefined}>
-              {g.caption && (
-                <div className="text-muted-foreground flex h-7 items-end px-2.5 pb-1 text-2xs font-medium" aria-hidden>
-                  {g.caption}
-                </div>
-              )}
-              {g.rows.map(optionFor)}
-            </div>
-          ))}
+      <div className="max-h-105 overflow-y-auto px-1.5 pt-1 pb-1.5">
+        {/* The notes sit outside the listbox: it holds options and their groups only. */}
         {rows.length === 0 && fallback.length > 0 && (
-          <>
-            <p className="text-muted-foreground px-3 pt-3.5 pb-2 text-xs">{`Nothing in Zwiim matches “${typed}”.`}</p>
-            {fallback.map(optionFor)}
-          </>
+          <p className="text-muted-foreground px-3 pt-3.5 pb-2 text-xs">{`Nothing in Zwiim matches “${typed}”.`}</p>
         )}
         {empty && fallback.length === 0 && <p className="text-muted-foreground px-3 pt-3.5 pb-2 text-xs">{empty}</p>}
+        <div id={listId} role="listbox" aria-label="Results">
+          {rows.length > 0
+            ? groups.map((g, gi) => (
+                <div key={`${g.caption ?? ""}/${gi}`} role="group" aria-label={g.caption ?? undefined}>
+                  {g.caption && (
+                    <div className="text-muted-foreground flex h-7 items-end px-2.5 pb-1 text-2xs font-medium" aria-hidden>
+                      {g.caption}
+                    </div>
+                  )}
+                  {g.rows.map(optionFor)}
+                </div>
+              ))
+            : fallback.map(optionFor)}
+        </div>
       </div>
       {error && (
         <p className="text-destructive border-t px-4 py-2 text-xs" role="alert">

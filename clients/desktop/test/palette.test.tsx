@@ -196,6 +196,7 @@ describe("the ⌘K palette", () => {
     await settle();
     expect(t.calls.filter((x) => x.op === "files.find").at(-1)?.params).toMatchObject({ query: "readme", limit: 50, workspace_id: "w1" });
     expect(options().map((o) => o.textContent)).toEqual(["README.md"]);
+    expect(screen.getByText("Files: 1 result")).toBeTruthy();
     press("Enter");
     await tick();
     expect(palette()).toBeNull();
@@ -221,7 +222,9 @@ describe("the ⌘K palette", () => {
     await tick();
     await type("why is the build slow");
     await settle();
-    expect(screen.getByText("Nothing in Zwiim matches “why is the build slow”.")).toBeTruthy();
+    const note = screen.getByText("Nothing in Zwiim matches “why is the build slow”.");
+    // Only options live in the listbox; the note sits outside it.
+    expect(screen.getByRole("listbox", { name: "Results" }).contains(note)).toBe(false);
     expect(options().map((o) => o.querySelector(".truncate")?.textContent)).toEqual([
       "Ask Claude Code in repo-w1",
       "Start a new session with this task",
