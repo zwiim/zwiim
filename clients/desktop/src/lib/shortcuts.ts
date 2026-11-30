@@ -1,18 +1,25 @@
 // Every keyboard shortcut the app owns, in one table, and the one place that
 // listens for them. Shell commands subscribe with `useShortcut`; the composer
 // reads its own entries (`scope: "composer"`) from its key handler with
-// `matches`. Labels and groups are what a command palette or a shortcut sheet
-// will list. Combos are written `Mod+Shift+E` and shown through `formatShortcut`.
+// `matches`. The ⌘K palette, the ⌘/ sheet, the menu bar and tooltip hints all
+// read this table, and all run a command through `runCommand`, so a combo or a
+// label changed here changes everywhere. Combos are written `Mod+Shift+E` and
+// shown through `formatShortcut`.
 
 import { useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
 export type ShortcutScope = "app" | "composer" | "review" | "terminal";
-export type ShortcutGroup = "General" | "Go" | "View" | "Chat";
+/** The sections of the ⌘/ sheet. */
+export type ShortcutGroup = "Anywhere" | "Sessions and worktrees" | "Composer" | "Panels" | "Diff" | "Terminal";
 
 type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export type ShortcutId =
+  | "palette"
+  | "open-file"
+  | "shortcut-sheet"
+  | "agents"
   | "settings"
   | "zoom-in"
   | "zoom-out"
@@ -26,6 +33,7 @@ export type ShortcutId =
   | "prev-tab"
   | "next-worktree"
   | "prev-worktree"
+  | "jump"
   | "toggle-sidebar"
   | "toggle-panel"
   | "show-files"
@@ -53,7 +61,7 @@ export interface Shortcut {
   label: string;
   group: ShortcutGroup;
   scope: ShortcutScope;
-  /** What focus changes, for a shortcut sheet: "In a text field: dictates". */
+  /** What focus changes, for the shortcut sheet: "In the file viewer: edits". */
   note?: string;
   /** Other combos that also run it: keys the app took before the table existed. Not shown. */
   aliases?: readonly string[];
@@ -63,25 +71,55 @@ const TABS = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n): Shortcut => ({
   id: `tab-${n}`,
   combo: `Mod+${n}`,
   label: `Go to tab ${n}`,
-  group: "Go",
+  group: "Sessions and worktrees",
   scope: "app",
 }));
 
 export const SHORTCUTS: readonly Shortcut[] = [
+  {
+    id: "palette",
+    combo: "Mod+K",
+    label: "Search or run a command",
+    group: "Anywhere",
+    scope: "app",
+    note: "In the terminal: clears it",
+  },
+  {
+    id: "open-file",
+    combo: "Mod+P",
+    label: "Open a file",
+    group: "Anywhere",
+    scope: "app",
+    note: "In the page: prints it",
+  },
+  {
+    id: "shortcut-sheet",
+    combo: "Mod+/",
+    label: "Keyboard shortcuts",
+    group: "Anywhere",
+    scope: "app",
+  },
   // The old handler took ⌘, or Ctrl+, on any platform, and ⇧ with zoom's keys.
   {
     id: "settings",
     combo: "Mod+,",
     label: "Open settings",
-    group: "General",
+    group: "Anywhere",
     scope: "app",
     aliases: ["Meta+,", "Ctrl+,"],
+  },
+  {
+    id: "agents",
+    combo: "Mod+Shift+A",
+    label: "Manage agents",
+    group: "Anywhere",
+    scope: "app",
   },
   {
     id: "zoom-in",
     combo: "Mod+=",
     label: "Zoom in",
-    group: "General",
+    group: "Anywhere",
     scope: "app",
     aliases: ["Mod+Shift+=", "Mod++", "Mod+Shift++"],
   },
@@ -89,43 +127,45 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: "zoom-out",
     combo: "Mod+-",
     label: "Zoom out",
-    group: "General",
+    group: "Anywhere",
     scope: "app",
     aliases: ["Mod+Shift+-"],
   },
   {
     id: "zoom-reset",
     combo: "Mod+0",
-    label: "Reset zoom",
-    group: "General",
+    label: "Actual size",
+    group: "Anywhere",
     scope: "app",
   },
   {
     id: "new-session",
     combo: "Mod+N",
     label: "New session",
-    group: "Go",
+    group: "Sessions and worktrees",
     scope: "app",
   },
   {
     id: "new-chat",
     combo: "Mod+T",
-    label: "New chat",
-    group: "Go",
+    label: "New chat in this worktree",
+    group: "Sessions and worktrees",
     scope: "app",
+    note: "In the page: opens a tab",
   },
   {
     id: "close-tab",
     combo: "Mod+W",
     label: "Close tab",
-    group: "Go",
+    group: "Sessions and worktrees",
     scope: "app",
+    note: "In the page: closes its tab",
   },
   {
     id: "reopen-tab",
     combo: "Mod+Shift+T",
     label: "Reopen closed tab",
-    group: "Go",
+    group: "Sessions and worktrees",
     scope: "app",
   },
   ...TABS,
@@ -133,119 +173,129 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: "next-tab",
     combo: "Ctrl+Tab",
     label: "Next tab",
-    group: "Go",
+    group: "Sessions and worktrees",
     scope: "app",
   },
   {
     id: "prev-tab",
     combo: "Ctrl+Shift+Tab",
     label: "Previous tab",
-    group: "Go",
+    group: "Sessions and worktrees",
     scope: "app",
   },
   {
     id: "next-worktree",
     combo: "Mod+Alt+ArrowDown",
     label: "Next worktree",
-    group: "Go",
+    group: "Sessions and worktrees",
     scope: "app",
   },
   {
     id: "prev-worktree",
     combo: "Mod+Alt+ArrowUp",
     label: "Previous worktree",
-    group: "Go",
+    group: "Sessions and worktrees",
+    scope: "app",
+  },
+  {
+    id: "jump",
+    combo: "Mod+J",
+    label: "Jump to what needs you",
+    group: "Sessions and worktrees",
     scope: "app",
   },
   {
     id: "toggle-sidebar",
     combo: "Mod+B",
-    label: "Toggle sidebar",
-    group: "View",
+    label: "Show or hide sidebar",
+    group: "Panels",
     scope: "app",
   },
   {
     id: "toggle-panel",
     combo: "Mod+Alt+B",
-    label: "Toggle right panel",
-    group: "View",
+    label: "Show or hide right panel",
+    group: "Panels",
     scope: "app",
   },
   {
     id: "show-files",
     combo: "Mod+Shift+E",
-    label: "Show files",
-    group: "View",
+    label: "Files",
+    group: "Panels",
     scope: "app",
   },
   {
     id: "show-review",
     combo: "Mod+Shift+R",
-    label: "Show review",
-    group: "View",
+    label: "Review changes",
+    group: "Panels",
     scope: "app",
   },
   {
     id: "show-git",
     combo: "Mod+Shift+G",
-    label: "Show Git",
-    group: "View",
+    label: "Git",
+    group: "Panels",
     scope: "app",
   },
   {
     id: "show-browser",
     combo: "Mod+Shift+B",
-    label: "Show browser",
-    group: "View",
+    label: "Browser",
+    group: "Panels",
     scope: "app",
   },
   {
     id: "toggle-terminal",
     combo: "Ctrl+`",
-    label: "Toggle terminal",
-    group: "View",
+    label: "Terminal",
+    group: "Panels",
     scope: "app",
   },
   {
     id: "model-picker",
     combo: "Mod+.",
-    label: "Choose model",
-    group: "Chat",
+    label: "Agent, model and effort",
+    group: "Composer",
     scope: "composer",
   },
   {
     id: "cycle-mode",
     combo: "Shift+Tab",
-    label: "Cycle mode",
-    group: "Chat",
+    label: "Next mode",
+    group: "Composer",
     scope: "composer",
   },
+  // Moved from ⌘⇧/ (⌘?), which is the macOS Help search. The old combo is no
+  // alias: the Help menu keeps it.
   {
     id: "cycle-effort",
     combo: "Mod+Shift+.",
-    label: "Cycle effort",
-    group: "Chat",
+    label: "Next effort",
+    group: "Composer",
     scope: "composer",
   },
   {
     id: "stop-agent",
     combo: "Escape",
     label: "Stop the agent",
-    group: "Chat",
+    group: "Composer",
     scope: "composer",
+    note: "With no approval card open",
   },
   {
     id: "attach",
     combo: "Mod+U",
-    label: "Attach a file",
-    group: "Chat",
+    label: "Attach files",
+    group: "Composer",
     scope: "composer",
   },
   {
     id: "dictate",
     combo: "Mod+E",
     label: "Dictate",
-    group: "Chat",
+    group: "Composer",
     scope: "composer",
     note: "In the file viewer: edits",
   },
@@ -253,45 +303,47 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: "task-list",
     combo: "Mod+Shift+L",
     label: "Show tasks",
-    group: "Chat",
+    group: "Composer",
     scope: "app",
   },
   // The Diff review reads these from its own key handler, while it has focus.
   {
     id: "review-next",
     combo: "J",
-    label: "Next file in the review",
-    group: "View",
+    label: "Next file",
+    group: "Diff",
     scope: "review",
   },
   {
     id: "review-prev",
     combo: "K",
-    label: "Previous file in the review",
-    group: "View",
+    label: "Previous file",
+    group: "Diff",
     scope: "review",
   },
   {
     id: "review-viewed",
     combo: "V",
-    label: "Mark the file viewed and go on",
-    group: "View",
+    label: "Mark viewed and go on",
+    group: "Diff",
     scope: "review",
   },
   // A focused terminal reads these from its own key handler (it keeps ⌘K, `terminalKeeps`).
   {
     id: "terminal-find",
     combo: "Mod+F",
-    label: "Find in the terminal",
-    group: "View",
+    label: "Find",
+    group: "Terminal",
     scope: "terminal",
+    note: "In the terminal",
   },
   {
     id: "terminal-clear",
     combo: "Mod+K",
-    label: "Clear the terminal",
-    group: "View",
+    label: "Clear",
+    group: "Terminal",
     scope: "terminal",
+    note: "In the terminal",
   },
 ];
 
@@ -375,13 +427,29 @@ export function matches(e: KeyLike, combo: string): boolean {
 const matchesShortcut = (e: KeyLike, s: Shortcut) =>
   matches(e, s.combo) || (s.aliases?.some((a) => matches(e, a)) ?? false);
 
-/** Opening settings and zooming work behind a dialog: settings is one, and zoom is the window's own. */
+/** The key event is this command's combo, or one of its aliases. */
+export function matchesCommand(e: KeyLike, id: ShortcutId): boolean {
+  return matchesShortcut(e, shortcut(id));
+}
+
+/**
+ * What works behind a dialog: settings is one, zoom is the window's own, and
+ * the palette, ⌘P and the sheet open over anything (and toggle each other).
+ */
 const BEHIND_MODALS: ReadonlySet<ShortcutId> = new Set([
+  "palette",
+  "open-file",
+  "shortcut-sheet",
   "settings",
   "zoom-in",
   "zoom-out",
   "zoom-reset",
 ]);
+
+/** The command still runs while a modal dialog is open. */
+export function runsBehindModals(id: ShortcutId): boolean {
+  return BEHIND_MODALS.has(id);
+}
 
 /**
  * What a focused terminal keeps for itself: ⌘K, and every key without Mod
@@ -405,7 +473,8 @@ export function appTakesFromPage(e: KeyLike): boolean {
 }
 
 interface Subscription {
-  run: (e: KeyboardEvent) => void;
+  /** No event when the palette, the sheet or the menu bar runs it. */
+  run: (e?: KeyboardEvent) => void;
   enabled: boolean;
 }
 
@@ -454,17 +523,19 @@ function dispatch(e: KeyboardEvent): void {
 /**
  * Run `run` when the app shortcut `id` is pressed, wherever focus is (the
  * dispatcher's rules: not while a modal dialog other than a shell drawer is open, not over what a
- * terminal keeps). While `enabled` is false the key is left alone. The latest
- * `run` is used without resubscribing; if two handlers bind one id, the newest
- * enabled one runs.
+ * terminal keeps), or when `runCommand(id)` asks. While `enabled` is false the key is left alone
+ * and the command is off. The latest `run` is used without resubscribing; if two handlers bind
+ * one id, the newest enabled one runs. A composer entry is never dispatched from the keyboard
+ * (the composer reads its own keys): binding one only lets the palette and the menu run it.
  */
 export function useShortcut(
   id: ShortcutId,
-  run: (e: KeyboardEvent) => void,
+  run: (e?: KeyboardEvent) => void,
   enabled = true,
 ): void {
   const ref = useRef<Subscription>({ run, enabled });
   ref.current = { run, enabled };
+  useEffect(changed, [id, enabled]);
   useEffect(() => {
     let subs = subscribers.get(id);
     if (!subs) subscribers.set(id, (subs = new Set()));
@@ -473,9 +544,101 @@ export function useShortcut(
     if (first) window.addEventListener("keydown", dispatch);
     return () => {
       subs.delete(ref);
+      changed();
       if (subs.size === 0) subscribers.delete(id);
       if (subscribers.size === 0)
         window.removeEventListener("keydown", dispatch);
     };
   }, [id]);
+}
+
+/** Who wants to know when a command turns on or off (the menu bar). */
+const listeners = new Set<() => void>();
+let pending = false;
+
+/** A command's handler came, went, or turned on or off: tell the listeners once, after this render. */
+function changed(): void {
+  if (pending || listeners.size === 0) return;
+  pending = true;
+  queueMicrotask(() => {
+    pending = false;
+    for (const l of listeners) l();
+  });
+}
+
+/** Calls `listener` whenever a command turns on or off; returns the unsubscribe. */
+export function onCommandsChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Something on screen runs `id` now. */
+export function commandEnabled(id: ShortcutId): boolean {
+  return handlerFor(id) !== null;
+}
+
+/**
+ * Run the command `id` as its key would, from the palette, the sheet or the
+ * menu bar: the one dispatch path they share. It runs whatever dialog is open
+ * (the palette is one as it closes); the menu bar checks the modal rule itself.
+ * False when nothing on screen runs it.
+ */
+export function runCommand(id: ShortcutId): boolean {
+  const handler = handlerFor(id);
+  if (!handler) return false;
+  handler.run();
+  return true;
+}
+
+/** The menus of the macOS menu bar, in order, after the app menu and Edit. "-" is a separator. */
+export const MENU_BAR: readonly { title: string; items: readonly (ShortcutId | "-")[] }[] = [
+  { title: "File", items: ["new-session", "new-chat", "-", "close-tab", "reopen-tab"] },
+  {
+    title: "View",
+    items: [
+      "palette",
+      "-",
+      "toggle-sidebar",
+      "toggle-panel",
+      "show-files",
+      "show-review",
+      "show-git",
+      "show-browser",
+      "toggle-terminal",
+      "-",
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
+    ],
+  },
+  {
+    title: "Go",
+    items: ["jump", "-", "next-tab", "prev-tab", "next-worktree", "prev-worktree", "-", "open-file"],
+  },
+  { title: "Agent", items: ["model-picker", "stop-agent", "task-list", "-", "agents"] },
+  // The Window menu is the system's own (minimize, zoom); the shell fills it.
+  { title: "Window", items: [] },
+  { title: "Help", items: ["shortcut-sheet"] },
+];
+
+/** A menu item as the shell builds it: the command, its label, and its accelerator in Tauri's words. */
+export interface MenuItemSpec {
+  id: ShortcutId;
+  label: string;
+  accelerator: string;
+}
+
+/** What the shell's menu bar is built from: `MENU_BAR`, with each command's label and combo. */
+export function menuSpec(): { title: string; items: (MenuItemSpec | null)[] }[] {
+  return MENU_BAR.map((m) => ({
+    title: m.title,
+    items: m.items.map((id) =>
+      id === "-" ? null : { id, label: shortcut(id).label, accelerator: accelerator(shortcut(id).combo) },
+    ),
+  }));
+}
+
+/** A combo in Tauri's accelerator words: `Mod+Shift+E` is `CmdOrCtrl+Shift+E`. */
+export function accelerator(combo: string): string {
+  return combo.replace(/^Mod\+/, "CmdOrCtrl+");
 }

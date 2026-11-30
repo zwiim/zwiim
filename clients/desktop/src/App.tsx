@@ -62,6 +62,7 @@ import {
 import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
 import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
+import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, useShortcut, type ShortcutId } from "@/lib/shortcuts";
 import { Welcome } from "@/panels/Account";
 import { cn } from "@/lib/utils";
@@ -86,6 +87,7 @@ import { MergeCard } from "@/panels/merge/MergeCard";
 import { PrPill } from "@/panels/merge/PrPill";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
+import { AGENT_SIGN_IN } from "@/settings/agents";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
 import { Sidebar, type ContinueRequest } from "@/panels/Sidebar";
 import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/TerminalPanel";
@@ -398,6 +400,8 @@ export function Workbench({
   useShortcut("zoom-in", () => rememberZoom(stepZoom(zoom(), 1)), zoomable);
   useShortcut("zoom-out", () => rememberZoom(stepZoom(zoom(), -1)), zoomable);
   useShortcut("zoom-reset", () => rememberZoom(1), zoomable);
+  // ⌘⇧A: sign-in and keys for every agent, until the Agents library ships.
+  useShortcut("agents", () => setSettings({ tab: "agents", settingId: AGENT_SIGN_IN }));
 
   // The host no longer trusts this device (revoked): its pairing is void.
   useEffect(() => {
@@ -548,6 +552,23 @@ export function Workbench({
       setActiveDoc(next ? docKey(next) : null);
     }
   }
+
+  /** ⌘J: the next chat that waits on the person, this worktree's first. */
+  const anyWaiting = useHost((s) =>
+    Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")),
+  );
+  useShortcut(
+    "jump",
+    () => {
+      const state = controller.store.getState();
+      const shown = pane === "workspace" && activeDoc === null ? sessionId : null;
+      const next = nextNeedingYou(needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId), shown);
+      if (!next) return;
+      setWorkspaceId(next.workspaceId);
+      selectSession(next.sessionId);
+    },
+    anyWaiting,
+  );
 
   /** ⌘⇧T: the file tab last closed in this workspace opens again, if files open here. */
   useShortcut(

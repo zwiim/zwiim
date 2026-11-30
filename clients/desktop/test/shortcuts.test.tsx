@@ -1,10 +1,16 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
+import { browserShortcut } from "@/lib/browser-input";
 import {
+  commandEnabled,
   hint,
   matches,
+  MENU_BAR,
+  menuSpec,
   modalOpen,
+  onCommandsChanged,
+  runCommand,
   SHORTCUTS,
   shortcut,
   useShortcut,
@@ -47,7 +53,7 @@ function Bind({
   enabled,
 }: {
   id: ShortcutId;
-  run: (e: KeyboardEvent) => void;
+  run: (e?: KeyboardEvent) => void;
   enabled?: boolean;
 }) {
   useShortcut(id, run, enabled);
@@ -66,6 +72,52 @@ describe("the shortcut table", () => {
     }
     expect(shortcut("tab-9").combo).toBe("Mod+9");
     expect(shortcut("dictate").note).toBe("In the file viewer: edits");
+  });
+
+  it("holds the whole Mac map (spec 5.5)", () => {
+    const map: Partial<Record<ShortcutId, string>> = {
+      palette: "Mod+K",
+      "open-file": "Mod+P",
+      "shortcut-sheet": "Mod+/",
+      "new-session": "Mod+N",
+      "new-chat": "Mod+T",
+      "close-tab": "Mod+W",
+      "reopen-tab": "Mod+Shift+T",
+      "tab-1": "Mod+1",
+      "tab-9": "Mod+9",
+      "next-tab": "Ctrl+Tab",
+      "prev-tab": "Ctrl+Shift+Tab",
+      "next-worktree": "Mod+Alt+ArrowDown",
+      "prev-worktree": "Mod+Alt+ArrowUp",
+      jump: "Mod+J",
+      "toggle-sidebar": "Mod+B",
+      "toggle-panel": "Mod+Alt+B",
+      "show-files": "Mod+Shift+E",
+      "show-review": "Mod+Shift+R",
+      "show-git": "Mod+Shift+G",
+      "show-browser": "Mod+Shift+B",
+      "toggle-terminal": "Ctrl+`",
+      agents: "Mod+Shift+A",
+      "model-picker": "Mod+.",
+      "cycle-mode": "Shift+Tab",
+      "task-list": "Mod+Shift+L",
+      "cycle-effort": "Mod+Shift+.",
+      "stop-agent": "Escape",
+      attach: "Mod+U",
+      dictate: "Mod+E",
+    };
+    for (const [id, combo] of Object.entries(map)) expect([id, shortcut(id as ShortcutId).combo]).toEqual([id, combo]);
+    // Effort left ⌘⇧/ (⌘?, the macOS Help search) and keeps no alias there.
+    expect(SHORTCUTS.some((s) => s.combo === "Mod+Shift+/" || s.aliases?.includes("Mod+Shift+/"))).toBe(false);
+    // Every entry can be listed: a label, a section, and the ones a focus changes say so.
+    for (const s of SHORTCUTS) expect(s.label && s.group).toBeTruthy();
+    expect(shortcut("terminal-clear").note).toBe("In the terminal");
+    expect(shortcut("close-tab").note).toMatch(/^In the page/);
+  });
+
+  it("never gives an app combo to the composer as well", () => {
+    const app = new Set(SHORTCUTS.filter((s) => s.scope === "app").map((s) => s.combo));
+    for (const s of SHORTCUTS.filter((x) => x.scope === "composer")) expect([s.id, app.has(s.combo)]).toEqual([s.id, false]);
   });
 
   it("formats a hint in Mac keys", () => {
@@ -383,5 +435,113 @@ describe("the dispatcher", () => {
     expect(count(remove)).toBe(1);
     add.mockRestore();
     remove.mockRestore();
+  });
+});
+
+describe("focus wins on clashes", () => {
+  it("leaves ⌘K to a focused terminal, which clears it", () => {
+    const palette = vi.fn();
+    render(<Bind id="palette" run={palette} />);
+    const term = document.createElement("div");
+    term.className = "xterm";
+    const area = document.createElement("textarea");
+    term.append(area);
+    document.body.append(term);
+    expect(fireEvent(area, key({ key: "k", metaKey: true }))).toBe(true);
+    expect(palette).not.toHaveBeenCalled();
+    fireEvent(document.body, key({ key: "k", metaKey: true }));
+    expect(palette).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves ⌘T, ⌘W and ⌘P to a browser page, which takes them before the app", () => {
+    for (const k of ["t", "w", "p"]) {
+      expect(browserShortcut({ key: k, code: "", keyCode: 0, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }, "macos")).not.toBeNull();
+    }
+    expect(shortcut("new-chat").note).toBe("In the page: opens a tab");
+    expect(shortcut("open-file").note).toBe("In the page: prints it");
+  });
+
+  it("leaves ⌘E to whoever has focus: the file viewer edits, a text field dictates", () => {
+    const run = vi.fn();
+    render(<Bind id="dictate" run={run} />);
+    expect(fireEvent(window, key({ key: "e", metaKey: true }))).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+    expect(shortcut("dictate").note).toBe("In the file viewer: edits");
+  });
+
+  it("opens the palette, ⌘P and the sheet over a dialog, the palette's own included", () => {
+    const palette = vi.fn();
+    const sheet = vi.fn();
+    const files = vi.fn();
+    render(
+      <>
+        <Bind id="palette" run={palette} />
+        <Bind id="shortcut-sheet" run={sheet} />
+        <Bind id="open-file" run={files} />
+      </>,
+    );
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    fireEvent(window, key({ key: "k", metaKey: true }));
+    fireEvent(window, key({ key: "/", metaKey: true }));
+    fireEvent(window, key({ key: "p", metaKey: true }));
+    expect([palette, sheet, files].map((f) => f.mock.calls.length)).toEqual([1, 1, 1]);
+  });
+});
+
+describe("runCommand", () => {
+  it("runs the newest enabled handler, with no key event, and says when nothing runs it", () => {
+    const older = vi.fn();
+    const newer = vi.fn();
+    render(<Bind id="toggle-sidebar" run={older} />);
+    const second = render(<Bind id="toggle-sidebar" run={newer} />);
+    expect(runCommand("toggle-sidebar")).toBe(true);
+    expect(newer).toHaveBeenCalledWith();
+    second.rerender(<Bind id="toggle-sidebar" run={newer} enabled={false} />);
+    runCommand("toggle-sidebar");
+    expect(older).toHaveBeenCalledTimes(1);
+    expect(runCommand("jump")).toBe(false);
+    expect(commandEnabled("jump")).toBe(false);
+  });
+
+  it("runs a composer command the keyboard never dispatches", () => {
+    const run = vi.fn();
+    render(<Bind id="model-picker" run={run} />);
+    fireEvent(window, key({ key: ".", code: "Period", metaKey: true }));
+    expect(run).not.toHaveBeenCalled();
+    expect(runCommand("model-picker")).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells listeners once when a command turns on or off", async () => {
+    const heard = vi.fn();
+    const off = onCommandsChanged(heard);
+    const view = render(<Bind id="jump" run={() => {}} />);
+    await Promise.resolve();
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(commandEnabled("jump")).toBe(true);
+    view.rerender(<Bind id="jump" run={() => {}} enabled={false} />);
+    await Promise.resolve();
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(commandEnabled("jump")).toBe(false);
+    off();
+  });
+});
+
+describe("the menu bar", () => {
+  it("carries each command's label and combo from the table", () => {
+    const spec = menuSpec();
+    expect(spec.map((m) => m.title)).toEqual(["File", "View", "Go", "Agent", "Window", "Help"]);
+    const items = spec.flatMap((m) => m.items).filter((i) => i !== null);
+    expect(items.length).toBe(MENU_BAR.flatMap((m) => m.items).filter((i) => i !== "-").length);
+    for (const item of items) {
+      const s = shortcut(item.id);
+      expect(item.label).toBe(s.label);
+      expect(item.accelerator).toBe(s.combo.replace(/^Mod\+/, "CmdOrCtrl+"));
+    }
+    expect(items.find((i) => i.id === "show-files")?.accelerator).toBe("CmdOrCtrl+Shift+E");
+    expect(items.find((i) => i.id === "next-tab")?.accelerator).toBe("Ctrl+Tab");
   });
 });

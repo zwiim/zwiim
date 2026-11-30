@@ -59,7 +59,7 @@ import { errorMessage, useController, useHost, useOnline } from "@/lib/host-cont
 import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
-import { hint, matches, shortcut } from "@/lib/shortcuts";
+import { hint, matches, shortcut, useShortcut } from "@/lib/shortcuts";
 import { agentChoices, autoConvertLongText, followUpMode, rememberAgentChoices, rememberModelEffort, modelFast, sendKey } from "@/lib/prefs";
 import { isOtherSendKey, isSendKey, sendShortcut } from "@/lib/send-key";
 import { usePref } from "@/lib/use-pref";
@@ -503,6 +503,8 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
   const terminal = useAgentTerminal(workspaceId, agent);
   const agentName = agents?.find((a) => a.agent === agent)?.name ?? null;
   const optionKeys = useOptionKeys(start?.shown ?? null, null, agent, picker.pick, () => {});
+  // The palette and the menu bar open the picker too (the composer reads ⌘. itself).
+  useShortcut("model-picker", () => optionKeys.handle.current?.toggle(), agent !== null);
   return (
     <div className="flex h-full flex-col">
       {/* Nothing to say until the person types: one muted line above the composer, no title block. */}
@@ -936,6 +938,16 @@ function OpenSession({
           setConfirmCancel(true);
         }
       : null,
+  );
+  // The palette and the menu bar run these too; the composer reads their keys itself.
+  useShortcut("model-picker", () => optionKeys.handle.current?.toggle(), !!options);
+  useShortcut(
+    "stop-agent",
+    () => {
+      stopFrom.current = null;
+      setConfirmCancel(true);
+    },
+    running && !removed && !view?.pendingRequest && online && !confirmCancel,
   );
   // The confirm Esc opened takes focus on its Stop button.
   useEffect(() => {
