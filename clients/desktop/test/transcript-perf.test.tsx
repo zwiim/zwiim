@@ -259,6 +259,22 @@ describe("long transcript", () => {
     controller.dispose();
   });
 
+  it("redraws no history turn as the answer streams after a step the history row carries", async () => {
+    const { controller, event } = await openSession(conversation(30));
+    // The turn the history ends with goes on with a call: it folds there, in that row.
+    await event("agent.tool_call", { tool_call_id: "k1", title: "Read a.txt", kind: "read", status: "completed", content: null });
+    await settle();
+    expect(screen.getByTestId("history").querySelectorAll('[data-testid="tool-call"]')).toHaveLength(1);
+    drawn.replies = 0;
+    drawn.messages = 0;
+    await event("agent.message_delta", { text: "streaming " });
+    await event("agent.message_delta", { text: "the answer" });
+    await settle();
+    expect(screen.getByText(/streaming the answer/)).toBeTruthy();
+    expect(drawn).toEqual({ replies: 0, messages: 0 });
+    controller.dispose();
+  });
+
   it("mounts a few rows of a 5,000-message history, and opens at its end", async () => {
     const { controller, el } = await openSession(conversation(5000));
     const rows = mounted();

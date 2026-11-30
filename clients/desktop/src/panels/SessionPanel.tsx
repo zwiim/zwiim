@@ -1315,29 +1315,7 @@ const turnKind = (t: HistoryTurn): RowKind => (t.role === "user" ? "user" : "pro
 /** A live turn that opens with the user's message starts 24px down: the stack's 16 and 8 more. */
 const startsTurn = (t: { userMessage: unknown }) => (t.userMessage ? "mt-2 first:mt-0" : undefined);
 
-/**
- * One history turn and the row under it (how long it ran, what it changed),
- * measured where it sits. It redraws only when what it shows changes, not as
- * the live turn streams.
- */
-const HistoryRow = memo(function HistoryRow({
-  index,
-  gap,
-  measure,
-  turn,
-  group,
-  fork,
-  onRevert,
-  revertDisabled,
-  background,
-  ended,
-  running,
-  live,
-  carry,
-  carried,
-  card,
-  plan,
-}: {
+interface HistoryRowProps {
   index: number;
   /** The space above the row, from `rowGap`. */
   gap: string;
@@ -1361,7 +1339,48 @@ const HistoryRow = memo(function HistoryRow({
   card?: React.ReactNode;
   /** After the turn: the plan it made ("Made a plan · 6 tasks"). */
   plan?: React.ReactNode;
-}) {
+}
+
+/**
+ * The same history row: what it carries of the live turn is compared by what
+ * the row draws from it (its first `carried` blocks, its calls, its
+ * sub-agents), not by the live turn itself, which the session makes anew on
+ * every streamed word of the answer that follows.
+ */
+function sameHistoryRow(a: HistoryRowProps, b: HistoryRowProps): boolean {
+  for (const k of Object.keys({ ...a, ...b }) as (keyof HistoryRowProps)[])
+    if (k !== "carry" && !Object.is(a[k], b[k])) return false;
+  const [x, y] = [a.carry, b.carry];
+  if (x === y) return true;
+  if (!x || !y || x.toolCalls !== y.toolCalls || x.subagents !== y.subagents) return false;
+  const [p, q] = [x.message?.content ?? [], y.message?.content ?? []];
+  for (let i = 0; i < a.carried; i++) if (p[i] !== q[i]) return false;
+  return true;
+}
+
+/**
+ * One history turn and the row under it (how long it ran, what it changed),
+ * measured where it sits. It redraws only when what it shows changes, not as
+ * the live turn streams.
+ */
+const HistoryRow = memo(function HistoryRow({
+  index,
+  gap,
+  measure,
+  turn,
+  group,
+  fork,
+  onRevert,
+  revertDisabled,
+  background,
+  ended,
+  running,
+  live,
+  carry,
+  carried,
+  card,
+  plan,
+}: HistoryRowProps) {
   const revert = useCallback(() => onRevert?.(index), [onRevert, index]);
   return (
     // Padding, not margin, so the virtualizer's measure includes the space.
@@ -1382,7 +1401,7 @@ const HistoryRow = memo(function HistoryRow({
       {group && <TurnFooter group={group} stateKey={`${turn.turn_id}/footer`} fork={fork} />}
     </div>
   );
-});
+}, sameHistoryRow);
 
 /**
  * Follow new content while the reader is at the bottom, gliding down to what

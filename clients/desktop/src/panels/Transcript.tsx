@@ -460,7 +460,15 @@ function HistoryBlocks({
           const late = live ? lateSubagentBlocks(card, live) : [];
           const now = running ? nowText(live && late.length ? liveNow(live, late) : historyNow(card.blocks)) : null;
           return cardRow(
-            <SubagentRow key={key} card={card} title={b.title} images={images} stateKey={stateKey} now={now}>
+            <SubagentRow
+              key={key}
+              card={card}
+              title={b.title}
+              images={images}
+              stateKey={stateKey}
+              now={now}
+              deps={[background, ended, live]}
+            >
               {() => (
                 <>
                   <HistoryBlocks
@@ -671,6 +679,7 @@ function liveCardView(turn: LiveTurn, background: SessionBackground | null, ente
         images={turn.toolCalls[card.parent_id]?.images}
         stateKey={stateKey}
         now={running ? nowText(liveNow(turn, card.blocks)) : null}
+        deps={[turn.toolCalls, turn.subagents, background]}
       >
         {() => (
           <LiveBlocks

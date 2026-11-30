@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Bot } from "lucide-react";
 import {
   launchFirstSeen,
@@ -75,26 +75,7 @@ export function SubagentAnswer({ children }: { children: React.ReactNode }) {
   );
 }
 
-/**
- * One sub-agent, as a row in its turn's list: a robot (or the logo of the
- * agent Zwiim handed the work to), "Agent · Sonnet 5.5", its task in the
- * chip, then tools · tokens · time. Running, its name shimmers, its clock
- * ticks and a "Now:" line says what it is doing, folded or not. It opens to
- * what it was asked (behind its own toggle), what it did (its own rows under
- * a guide line, its sub-agents nesting the same way) and its answer. What it
- * did mounts only while it is open.
- */
-export function SubagentRow({
-  card,
-  title,
-  images,
-  className,
-  stateKey,
-  now,
-  delegate,
-  answer,
-  children,
-}: {
+interface SubagentRowProps {
   card: SubagentCard<unknown>;
   /** The launch's title, for a sub-agent that says nothing of what it does. */
   title?: string | null;
@@ -111,7 +92,44 @@ export function SubagentRow({
   answer?: string | null;
   /** What it did, its answer last; rendered only while open. */
   children?: () => React.ReactNode;
-}) {
+  /** What `children` draws from besides `card` (the live turn's calls, the background work): it redraws when they change. */
+  deps?: readonly unknown[];
+}
+
+const sameList = (a: readonly unknown[] | undefined, b: readonly unknown[] | undefined) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => Object.is(x, b[i])));
+
+/** The same sub-agent: its card is rebuilt on every render, so it is compared by what it holds. */
+function sameSubagentRow(a: SubagentRowProps, b: SubagentRowProps): boolean {
+  for (const k of Object.keys({ ...a, ...b }) as (keyof SubagentRowProps)[])
+    if (k !== "card" && k !== "children" && k !== "deps" && k !== "images" && !Object.is(a[k], b[k])) return false;
+  if (!sameList(a.deps, b.deps) || !sameList(a.images, b.images)) return false;
+  const [x, y] = [a.card, b.card];
+  for (const k of Object.keys({ ...x, ...y }) as (keyof SubagentCard<unknown>)[])
+    if (k !== "blocks" && !Object.is(x[k], y[k])) return false;
+  return sameList(x.blocks, y.blocks);
+}
+
+/**
+ * One sub-agent, as a row in its turn's list: a robot (or the logo of the
+ * agent Zwiim handed the work to), "Agent · Sonnet 5.5", its task in the
+ * chip, then tools · tokens · time. Running, its name shimmers, its clock
+ * ticks and a "Now:" line says what it is doing, folded or not. It opens to
+ * what it was asked (behind its own toggle), what it did (its own rows under
+ * a guide line, its sub-agents nesting the same way) and its answer. What it
+ * did mounts only while it is open.
+ */
+export const SubagentRow = memo(function SubagentRow({
+  card,
+  title,
+  images,
+  className,
+  stateKey,
+  now,
+  delegate,
+  answer,
+  children,
+}: SubagentRowProps) {
   const [open, setOpen] = useKeptState(stateKey, false);
   const model = modelShortName(card.model);
   const description = subagentDescription(card.description, title);
@@ -201,4 +219,4 @@ export function SubagentRow({
       </ActivityRow>
     </div>
   );
-}
+}, sameSubagentRow);

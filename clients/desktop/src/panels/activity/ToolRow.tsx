@@ -420,7 +420,15 @@ export const ToolCallView = memo(function ToolCallView(props: ToolCallProps) {
 }, sameToolCall);
 
 /** Thinking: a brain, "Thinking" and its first line in a chip; all of it once opened. */
-export function Thought({ text, className, stateKey }: { text: string; className?: string; stateKey?: string }) {
+export const Thought = memo(function Thought({
+  text,
+  className,
+  stateKey,
+}: {
+  text: string;
+  className?: string;
+  stateKey?: string;
+}) {
   const [open, setOpen] = useKeptState(stateKey, false);
   const body = text.trim();
   // Thinking often opens with a bold heading; the row shows its words.
@@ -447,6 +455,6 @@ export function Thought({ text, className, stateKey }: { text: string; className
       </ActivityRow>
     </div>
   );
-}
+});
 
 export { KIND_ICONS };
