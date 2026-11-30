@@ -711,6 +711,7 @@ describe("workbench", () => {
     await tick();
     fireEvent.click(screen.getByRole("link", { name: "a.txt" }));
     await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const area = () => screen.getByRole("textbox", { name: "File text" }) as HTMLTextAreaElement;
     fireEvent.change(area(), { target: { value: "edited" } });
 
@@ -1015,6 +1016,18 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("shows a viewer's path in Files from its breadcrumb", async () => {
+      const c = await withFileTab();
+      fireEvent.click(within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: /Git/ }));
+      expect(view()).toContain("Git");
+      fireEvent.click(within(screen.getByRole("navigation", { name: "Path" })).getByRole("button", { name: "a.txt" }));
+      await tick();
+      await tick();
+      expect(view()).toContain("Files");
+      expect(document.activeElement?.getAttribute("data-row")).toBe("file:a.txt");
+      c.dispose();
+    });
+
     it("toggles the sidebar with ⌘B, from a text field too, and remembers it", async () => {
       const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
       press("b", MOD);
@@ -1148,6 +1161,7 @@ describe("workbench", () => {
 
     it("⌘W closes the file tab showing, asking first when it is unsaved", async () => {
       const c = await withFileTab();
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
       fireEvent.change(screen.getByRole("textbox", { name: "File text" }), { target: { value: "edited" } });
       press("w", MOD);
       const ask = screen.getByRole("dialog", { name: "Discard unsaved edits?" });

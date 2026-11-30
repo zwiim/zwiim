@@ -53,6 +53,7 @@ export function FilesPanel({
   onOpen,
   onAddToChat,
   onMoved,
+  reveal,
   active = true,
 }: {
   workspaceId: string;
@@ -65,6 +66,8 @@ export function FilesPanel({
   onAddToChat?(path: string): void;
   /** A file or folder was renamed: what is open at or under `from` is now at `to`. */
   onMoved?(from: string, to: string): void;
+  /** A path to show: its folders open and its row focused; a new `n` shows it again. */
+  reveal?: { path: string; n: number } | null;
   /** Its tab is the one showing. */
   active?: boolean;
 }) {
@@ -160,6 +163,34 @@ export function FilesPanel({
     });
   }
 
+  // Open each folder down to the path, then focus its row.
+  const [target, setTarget] = useState<string | null>(null);
+  const revealN = reveal?.n ?? 0;
+  useEffect(() => {
+    if (!reveal) return;
+    let live = true;
+    setFilter("");
+    setChangedOnly(false);
+    const parts = reveal.path.split("/");
+    void (async () => {
+      for (let i = 1; i <= parts.length; i++) {
+        const folder = parts.slice(0, i).join("/");
+        const parent = parts.slice(0, i - 1).join("/");
+        const listing = shown.current.listings[parent] ?? (await load(parent).then((nodes) => nodes && { nodes }));
+        if (!live || !listing || "error" in listing) return;
+        if (!listing.nodes.some((n) => n.kind === "dir" && n.path === folder)) break;
+        setOpen((o) => new Set(o).add(folder));
+        if (!shown.current.listings[folder]) await load(folder);
+      }
+      if (live) setTarget(reveal.path);
+    })();
+    return () => {
+      live = false;
+    };
+    // Once per reveal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealN]);
+
   const changes = useChangedFiles(workspaceId, isGitRepo, active);
   const letters = useMemo(() => changeLetters(changes ?? []), [changes]);
   const folders = useMemo(() => changedFolders(letters), [letters]);
@@ -204,6 +235,17 @@ export function FilesPanel({
     want.current = true;
     setFocusKey(key);
   }
+  // A revealed path's row: the file, or the folder row that shows it (a folded chain holds it too).
+  useEffect(() => {
+    if (target === null) return;
+    const row = rows.find(
+      (r) =>
+        (r.kind === "file" && r.path === target) ||
+        (r.kind === "dir" && (r.path === target || (target.startsWith(r.top) && r.path.startsWith(target)))),
+    );
+    if (row) moveTo(keyOfRow(row));
+    setTarget(null);
+  }, [target, rows]);
 
   // One row's menu at a time; it opens beside the row, above it near the bottom.
   const [menu, setMenu] = useState<{ key: string; side: "top" | "bottom" } | null>(null);

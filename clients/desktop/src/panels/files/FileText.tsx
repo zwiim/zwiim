@@ -1,0 +1,358 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { previewKind, type FindMatch } from "@zwiim/preview";
+import { isTauri } from "@/lib/bridge";
+import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
+import { cn } from "@/lib/utils";
+
+/**
+ * The one line ending `text` can be typed in with: "\n", or "\r\n" when every
+ * line has it. Null for mixed endings or a lone "\r", which a textarea would rewrite.
+ */
+export function lineEnding(text: string): "\n" | "\r\n" | null {
+  if (/\r(?!\n)/.test(text)) return null;
+  if (!text.includes("\r\n")) return "\n";
+  return /(^|[^\r])\n/.test(text) ? null : "\r\n";
+}
+
+/**
+ * Whether `path` opens as text that can be typed into, read as `content`:
+ * not an image, table, document or rendered page, with one kind of line
+ * ending and no bytes the Host could not decode. A read-only file shows as
+ * read-only once open.
+ */
+export function typesInPlace(path: string, content: string): boolean {
+  const kind = previewKind(path.slice(path.lastIndexOf("/") + 1));
+  const text = kind === "text" || (kind === "html" && !isTauri());
+  return text && !content.includes("\uFFFD") && lineEnding(content) !== null;
+}
+
+/** Lines changed against a base, by index in the text shown: added or changed, and where lines were removed. */
+export interface LineChanges {
+  added: ReadonlySet<number>;
+  /** A removal sits before this line; the line count for one at the end. */
+  removedBefore: ReadonlySet<number>;
+}
+
+/** The lines of `text`, without a final newline's empty line. */
+function splitLines(text: string): string[] {
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  return body.split(/\r?\n/);
+}
+
+/**
+ * `changes`, made for the text `from`, carried over to the text `to`: lines
+ * kept before and after an edit keep their marks, and the lines in between
+ * were typed, so they are changed.
+ */
+export function carryChanges(changes: LineChanges, from: string, to: string): LineChanges {
+  if (from === to) return changes;
+  const a = splitLines(from);
+  const b = splitLines(to);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const shift = b.length - a.length;
+  const added = new Set<number>();
+  const removedBefore = new Set<number>();
+  for (const i of changes.added) {
+    if (i < head) added.add(i);
+    else if (i >= a.length - tail) added.add(i + shift);
+  }
+  for (const i of changes.removedBefore) {
+    if (i <= head) removedBefore.add(i);
+    else if (i >= a.length - tail) removedBefore.add(i + shift);
+  }
+  for (let i = head; i < b.length - tail; i++) added.add(i);
+  // Lines taken out with nothing typed in their place.
+  if (head === b.length - tail && a.length > b.length) removedBefore.add(head);
+  return { added, removedBefore };
+}
+
+/**
+ * Text in numbered lines, colored by its language, with find's `matches`
+ * marked and the `current` one scrolled to; `changes` tint changed lines (or,
+ * with `bars`, mark them beside their numbers) and mark removed ones. With
+ * `onChange` it is typed in: a textarea with clear text lies over the lines,
+ * so colors and marks still show beneath the caret. `flash` lines glow once.
+ */
+export function FileText({
+  text,
+  path,
+  matches = [],
+  current = 0,
+  changes,
+  bars = false,
+  flash,
+  onChange,
+  onCaret,
+  onDoubleClick,
+}: {
+  text: string;
+  /** The file's path, which names its language. */
+  path?: string;
+  matches?: FindMatch[];
+  current?: number;
+  changes?: LineChanges;
+  /** Changed lines get a bar beside their numbers rather than a tint. */
+  bars?: boolean;
+  /** Lines (by index) that just changed; bumping the set's identity flashes them again. */
+  flash?: ReadonlySet<number>;
+  onChange?(text: string): void;
+  /** Where the caret is, 1-based, as it moves. */
+  onCaret?(line: number, column: number): void;
+  onDoubleClick?(): void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => {
+    const out: { start: number; text: string }[] = [];
+    const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+    const re = /\r?\n/g;
+    let start = 0;
+    for (let m = re.exec(body); m; m = re.exec(body)) {
+      out.push({ start, text: body.slice(start, m.index) });
+      start = m.index + m[0].length;
+    }
+    out.push({ start, text: body.slice(start) });
+    return out;
+  }, [text]);
+  // Each line's matches, in order: lines and matches both run forward.
+  const marks = useMemo(() => {
+    const out = new Map<number, number[]>();
+    let line = 0;
+    matches.forEach((m, i) => {
+      while (line + 1 < lines.length && lines[line + 1]!.start <= m.start) line++;
+      out.set(line, [...(out.get(line) ?? []), i]);
+    });
+    return out;
+  }, [matches, lines]);
+  // Colored once typing settles, the whole file at once: meanwhile a line an
+  // edit only moved keeps its colors, and one it changed draws plain.
+  const colored = useSettled(text, COLOR_SETTLE_MS);
+  const [tokens] = useHighlighted(
+    useMemo(() => [splitLines(colored).join("\n")], [colored]),
+    path ? languageFor(path) : null,
+  );
+  const colorsOf = useMemo(() => lineColorer(tokens), [tokens]);
+  useEffect(() => {
+    box.current?.querySelector("[data-current]")?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }, [matches, current]);
+  // Set through the element, not as a child, so the text is in the page once.
+  const area = useRef<HTMLTextAreaElement>(null);
+  const typed = useMemo(() => (onChange ? text.replace(/\r\n/g, "\n") : ""), [onChange, text]);
+  const filled = useRef(false);
+  const typing = !!onChange;
+  // A textarea that comes back (editing again) is filled afresh.
+  useLayoutEffect(() => {
+    if (!typing) filled.current = false;
+  }, [typing]);
+  const caret = () => {
+    const el = area.current;
+    if (!el || !onCaret) return;
+    const before = el.value.slice(0, el.selectionStart);
+    const line = before.split("\n").length;
+    onCaret(line, before.length - before.lastIndexOf("\n"));
+  };
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el || el.value === typed) return;
+    // The first fill is the file as read: nothing to undo back to.
+    if (!filled.current) {
+      el.value = typed;
+      filled.current = true;
+      return;
+    }
+    replaceOutside(el, typed);
+  }, [typed]);
+  // A removal draws as a red rule at the top of the line after it, which never moves a line.
+  const removed = (i: number) => changes?.removedBefore.has(i) && "shadow-[inset_0_2px_0_var(--destructive)]";
+  const tint = !bars;
+  const flashKey = useFlashKey(flash);
+  return (
+    <div ref={box} className="min-h-0 flex-1 overflow-auto" data-testid="file-content" onDoubleClick={onDoubleClick}>
+      <div className="flex min-w-max font-mono text-xs leading-5">
+        <div className="text-muted-foreground border-r text-right select-none" aria-hidden>
+          {lines.map((_, i) => (
+            <div
+              key={i}
+              className={cn(
+                "px-2",
+                tint && changes?.added.has(i) && "bg-add text-done",
+                bars && changes?.added.has(i) && "shadow-[inset_-3px_0_0_var(--done)]",
+                removed(i),
+              )}
+              data-changed={bars && changes?.added.has(i) ? "" : undefined}
+            >
+              {i + 1}
+            </div>
+          ))}
+          {changes?.removedBefore.has(lines.length) && <div className={cn("h-0", removed(lines.length))} />}
+        </div>
+        <div className="grid flex-1">
+          {/* One more line under the text, for the caret after a final newline. */}
+          <div className={cn("col-start-1 row-start-1 whitespace-pre", onChange && "pb-5")}>
+            {lines.map((line, i) => {
+              const colors = marks.has(i) ? null : colorsOf(i, line.text);
+              return (
+                <FileLine
+                  key={flash?.has(i) ? `${i}:${flashKey}` : i}
+                  text={line.text}
+                  colors={colors}
+                  className={cn(
+                    "px-3",
+                    tint && changes?.added.has(i) && "bg-add",
+                    removed(i),
+                    flash?.has(i) && "motion-safe:animate-line-flash",
+                  )}
+                >
+                  {marks.has(i) ? <Marked line={line} matches={matches} at={marks.get(i)!} current={current} /> : null}
+                </FileLine>
+              );
+            })}
+          </div>
+          {onChange && (
+            <textarea
+              className="caret-foreground col-start-1 row-start-1 resize-none overflow-hidden bg-transparent px-3 font-mono text-xs leading-5 whitespace-pre text-transparent outline-none"
+              ref={area}
+              aria-label="File text"
+              wrap="off"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              onChange={(e) => {
+                onChange(e.target.value);
+                caret();
+              }}
+              onSelect={caret}
+              onKeyDown={(e) => {
+                // Tab types a tab, as in an editor, rather than leaving the file.
+                if (e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+                e.preventDefault();
+                document.execCommand("insertText", false, "\t");
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A number that moves each time a new `flash` set arrives, so its lines remount and glow again. */
+function useFlashKey(flash: ReadonlySet<number> | undefined): number {
+  const seen = useRef<{ set: ReadonlySet<number> | undefined; n: number }>({ set: undefined, n: 0 });
+  if (seen.current.set !== flash) seen.current = { set: flash, n: seen.current.n + 1 };
+  return seen.current.n;
+}
+
+/** How long typing pauses before the file is colored again. */
+const COLOR_SETTLE_MS = 300;
+
+/** `value` once it has stayed the same for `ms`; the first value at once. */
+export function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/**
+ * Each line's colors from a coloring of the file: the line at its index,
+ * else (it moved since) a colored line with the same text; null for one
+ * typed since.
+ */
+export function lineColorer(tokens: ThemedToken[][] | null): (i: number, line: string) => ThemedToken[] | null {
+  const textOf = (t: ThemedToken[]) => t.map((x) => x.content).join("");
+  let byText: Map<string, ThemedToken[]> | null = null;
+  return (i, line) => {
+    const at = tokens?.[i];
+    if (!tokens) return null;
+    if (at && textOf(at) === line) return at;
+    if (!byText) {
+      byText = new Map();
+      for (const t of tokens) if (!byText.has(textOf(t))) byText.set(textOf(t), t);
+    }
+    return byText.get(line) ?? null;
+  };
+}
+
+/** One line of a file; redrawn only when its text, colors or look change. Matches draw as `children`. */
+const FileLine = memo(function FileLine({
+  text,
+  colors,
+  className,
+  children,
+}: {
+  text: string;
+  colors: ThemedToken[] | null;
+  className: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className={className} data-line>
+      {children ?? (colors && text ? <TokenLine tokens={colors} /> : text || " ")}
+    </div>
+  );
+});
+
+/** The one span `before` and `after` differ in: where it starts and ends in `before`, and what replaces it. */
+export function textChange(before: string, after: string): { start: number; end: number; text: string } | null {
+  if (before === after) return null;
+  let start = 0;
+  const most = Math.min(before.length, after.length);
+  while (start < most && before[start] === after[start]) start++;
+  let tail = 0;
+  while (tail < most - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  return { start, end: before.length - tail, text: after.slice(start, after.length - tail) };
+}
+
+/**
+ * Put `next` in the textarea after a change made outside it (replace, or the
+ * file changing on disk): only the span that differs is replaced, so the
+ * caret stays where it was. Through the editing commands where the textarea
+ * can take focus, so ⌘Z undoes it as it does typing.
+ */
+function replaceOutside(el: HTMLTextAreaElement, next: string) {
+  const before = el.value;
+  const change = textChange(before, next);
+  if (!change) return;
+  const { selectionStart: from, selectionEnd: to } = el;
+  const delta = change.text.length - (change.end - change.start);
+  const shift = (at: number) => (at <= change.start ? at : at >= change.end ? at + delta : change.start + change.text.length);
+  const back = document.activeElement;
+  el.focus({ preventScroll: true });
+  let done = false;
+  // Only into this textarea: a hidden tab cannot take focus, and the command would type elsewhere.
+  if (document.activeElement === el) {
+    el.setSelectionRange(change.start, change.end);
+    done = document.execCommand?.(change.text ? "insertText" : "delete", false, change.text) && el.value === next;
+  }
+  if (!done) {
+    if (el.value !== before) el.value = before;
+    el.setRangeText(change.text, change.start, change.end);
+  }
+  el.setSelectionRange(shift(from), shift(to));
+  if (back instanceof HTMLElement && back !== el) back.focus({ preventScroll: true });
+}
+
+/** One line split around its matches (`at`, indexes into `matches`). */
+function Marked({ line, matches, at, current }: { line: { start: number; text: string }; matches: FindMatch[]; at: number[]; current: number }) {
+  const parts: React.ReactNode[] = [];
+  let from = 0;
+  for (const i of at) {
+    const m = matches[i]!;
+    const start = m.start - line.start;
+    const end = Math.min(m.end - line.start, line.text.length);
+    parts.push(line.text.slice(from, start));
+    parts.push(
+      <mark key={i} className={cn("text-foreground rounded-xs", i === current ? "bg-brand/40" : "bg-brand-halo")} data-current={i === current || undefined}>
+        {line.text.slice(start, end)}
+      </mark>,
+    );
+    from = end;
+  }
+  parts.push(line.text.slice(from));
+  return <>{parts}</>;
+}

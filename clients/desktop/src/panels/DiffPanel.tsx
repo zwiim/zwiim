@@ -451,17 +451,8 @@ export function DiffView({
         active={active}
         changes={changes}
         onDirty={setDirty}
-        actions={
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={dirty}
-            title={dirty ? "Save or cancel your edits first" : "Back to the diff"}
-            onClick={() => setEditing(false)}
-          >
-            <Check /> Done
-          </Button>
-        }
+        startEditing
+        onStopEditing={() => setEditing(false)}
       />
     );
   return (

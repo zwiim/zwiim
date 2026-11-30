@@ -181,8 +181,21 @@ describe("files panel", () => {
     expect([...rows].map((r) => r.textContent)).toEqual(["one", "two"]);
     cleanup();
 
+    // Too large to open whole: its start, read only, from a range.
+    t.handlers["files.download"] = (p) => ({ name: "big.bin", mime_type: "text/plain", size: 60 * 1024 * 1024, offset: p.offset, data: btoa("head\nmore\n") });
     await mount(t, <FileView workspaceId="w1" path="big.bin" />);
-    expect(screen.getByTestId("file-error").textContent).toBe("File is too large to open in editor");
+    expect(screen.getByTestId("file-banner").textContent).toContain("Large file, 60.0 MB. Showing the first 2.0 MB, read only.");
+    expect(screen.queryByRole("button", { name: "Load all" })).toBeNull();
+    expect([...screen.getByTestId("file-content").querySelectorAll("[data-line]")].map((r) => r.textContent)).toEqual(["head", "more"]);
+    expect(screen.getByTestId("file-status").textContent).toContain("Read only");
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    cleanup();
+
+    t.handlers["files.read"] = () => {
+      throw new ZwiimClientError("permission_denied", "Permission denied", 403);
+    };
+    await mount(t, <FileView workspaceId="w1" path="big.bin" />);
+    expect(screen.getByTestId("file-error").textContent).toBe("Permission denied");
     expect(screen.queryByTestId("file-content")).toBeNull();
   });
 
@@ -198,12 +211,18 @@ describe("files panel", () => {
     });
     await mount(t, <FileView workspaceId="w1" path="README.md" />);
     await tick();
-    expect(screen.getByTestId("file-content")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    // Markdown opens as its page.
     expect(screen.getByTestId("file-markdown").querySelector("h1")?.textContent).toBe("Title");
     expect(screen.queryByTestId("file-content")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.getByTestId("file-status").textContent).toContain("2 words");
+    fireEvent.click(screen.getByRole("radio", { name: "Source" }));
     expect(screen.getByTestId("file-content")).toBeTruthy();
+    expect(screen.queryByTestId("file-markdown")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Split" }));
+    expect(screen.getByTestId("file-content")).toBeTruthy();
+    expect(screen.getByTestId("file-markdown")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
+    expect(screen.queryByTestId("file-content")).toBeNull();
   });
 
   it("shows an empty workspace and a folder that failed to list", async () => {

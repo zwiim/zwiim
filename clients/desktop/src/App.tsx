@@ -347,6 +347,8 @@ export function Workbench({
     setPanelDrawer(false);
   }
   const [docs, setDocs] = useState<OpenDoc[]>([]);
+  /** A path to show in the Files list (a viewer's breadcrumb); numbered so each click runs once. */
+  const [reveal, setReveal] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   /** Open files with typing not yet saved; closing one asks first. */
@@ -821,7 +823,16 @@ export function Workbench({
                     {d.kind === "diff" ? (
                       <DiffView workspace={own} path={d.path} active={current === d} onDirty={onDirty} />
                     ) : (
-                      <FileView workspaceId={d.workspaceId} path={d.path} active={current === d} onDirty={onDirty} />
+                      <FileView
+                        workspaceId={d.workspaceId}
+                        path={d.path}
+                        active={current === d}
+                        onDirty={onDirty}
+                        onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
+                        onAddToChat={
+                          chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
+                        }
+                      />
                     )}
                   </TabPane>
                 );
@@ -870,6 +881,7 @@ export function Workbench({
             onOpen={(kind, path) => openDoc({ kind, workspaceId: workspace.workspace_id, path })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
+            reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             wide={browserWide}
             onWide={setBrowserWide}
             layout={panelSize}
@@ -1224,6 +1236,7 @@ function WorkspacePanel({
   onOpen,
   onAddToChat,
   onMoved,
+  reveal: revealAt,
   wide,
   onWide,
   layout,
@@ -1248,6 +1261,8 @@ function WorkspacePanel({
   /** Hand a file to the worktree's chat; absent while it has none. */
   onAddToChat?(path: string): void;
   onMoved(from: string, to: string): void;
+  /** A path to show in Files; a new `n` shows it again. */
+  reveal: { path: string; n: number } | null;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
@@ -1295,6 +1310,14 @@ function WorkspacePanel({
   }
   const latestSetShown = useRef(setShown);
   latestSetShown.current = setShown;
+
+  // A breadcrumb brings Files forward, open, at its path.
+  const revealN = revealAt?.n ?? 0;
+  useEffect(() => {
+    if (!revealN) return;
+    setTab("files");
+    latestSetShown.current(true);
+  }, [revealN]);
 
   // A recording brings the browser forward, open.
   const showBrowser = useRecording()?.showBrowser ?? 0;
@@ -1418,6 +1441,7 @@ function WorkspacePanel({
               onOpen={(path) => onOpen("file", path)}
               onAddToChat={onAddToChat}
               onMoved={onMoved}
+              reveal={revealAt}
               active={tab === "files" && shown}
             />
           </TabPane>

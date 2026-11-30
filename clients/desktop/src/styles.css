@@ -406,6 +406,16 @@
   --animate-shimmer: shimmer 1.6s ease-in-out infinite;
   /* The working mark: four dots light one after another, clockwise. */
   --animate-snake-dot: snake-dot 1.2s steps(1) infinite;
+  /* A line the agent just changed glows once (motion-safe only). */
+  --animate-line-flash: line-flash 1600ms ease-out both;
+  @keyframes line-flash {
+    from {
+      background-color: var(--brand-halo);
+    }
+    to {
+      background-color: transparent;
+    }
+  }
   @keyframes tooltip-in {
     from {
       opacity: 0;

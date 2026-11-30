@@ -193,15 +193,15 @@ describe("editing from the diff", () => {
 
     fireEvent.change(area, { target: { value: "a\nb\nc\nd\nE\nf\n" } });
     expect(tinted()).toEqual(["b", "E", "f"]);
-    const done = screen.getByRole("button", { name: "Done" }) as HTMLButtonElement;
-    expect(done.disabled).toBe(true);
+    // Unsaved, it can be reverted, not left.
+    expect(screen.getByRole("button", { name: "Revert" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     fireEvent.keyDown(area, { key: "s", metaKey: true, ctrlKey: true });
     await tick();
     expect(t.calls.filter((c) => c.op === "files.write").map((c) => c.params)).toEqual([
       { workspace_id: "root", path: "a.txt", content: "a\nb\nc\nd\nE\nf\n", etag: "e" },
     ]);
-    expect(done.disabled).toBe(false);
-    fireEvent.click(done);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByTestId("diff-view")).toBeTruthy();
   });
 
