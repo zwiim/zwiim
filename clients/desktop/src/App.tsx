@@ -86,6 +86,7 @@ import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panel
 import { MergeCard } from "@/panels/merge/MergeCard";
 import { PrPill } from "@/panels/merge/PrPill";
 import { CommandPalette, type PaletteRequest } from "@/panels/palette/CommandPalette";
+import { ShortcutSheet } from "@/panels/palette/ShortcutSheet";
 import type { Scope } from "@/panels/palette/providers";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
@@ -559,10 +560,18 @@ export function Workbench({
   const [palette, setPalette] = useState<PaletteRequest | null>(null);
   const paletteOpens = useRef(0);
   /** ⌘K toggles the palette; ⌘P opens it on Files, or closes it there. */
-  const togglePalette = (scope: Scope) =>
+  const togglePalette = (scope: Scope) => {
+    setSheet(false);
     setPalette((p) => (p && (scope === "all" || p.scope === scope) ? null : { scope, n: ++paletteOpens.current }));
+  };
   useShortcut("palette", () => togglePalette("all"));
   useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace");
+  /** The ⌘/ sheet of every shortcut; it takes the palette's place. */
+  const [sheet, setSheet] = useState(false);
+  useShortcut("shortcut-sheet", () => {
+    setPalette(null);
+    setSheet((s) => !s);
+  });
   const seeds = useRef(0);
 
   /** "Ask <agent>" in the palette: the text goes to the worktree's chat, as its composer would send it, and that chat shows. */
@@ -802,6 +811,7 @@ export function Workbench({
           }
         />
       )}
+      {sheet && <ShortcutSheet onClose={() => setSheet(false)} />}
       {closing && (
         <UnsavedDialog
           name={docs.find((d) => docKey(d) === closing)?.path ?? closing}

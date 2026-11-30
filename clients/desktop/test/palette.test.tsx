@@ -271,4 +271,25 @@ describe("the ⌘K palette", () => {
     expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByRole("button", { name: /^old task/ })).toBeTruthy();
     c.dispose();
   });
+
+  it("⌘/ opens the shortcut sheet in the palette's place, and toggles it shut", async () => {
+    const c = await mount(paletteHost());
+    const sheet = () => screen.queryByRole("dialog", { name: "Keyboard shortcuts" });
+    mod("k");
+    await tick();
+    mod("/");
+    await tick();
+    expect(palette()).toBeNull();
+    expect(sheet()).toBeTruthy();
+    mod("/");
+    await tick();
+    expect(sheet()).toBeNull();
+    // From the palette's footer too.
+    mod("k");
+    await tick();
+    fireEvent.click(within(palette()!).getByRole("button", { name: /All shortcuts/ }));
+    await tick();
+    expect(sheet()).toBeTruthy();
+    c.dispose();
+  });
 });

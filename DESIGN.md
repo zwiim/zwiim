@@ -1040,6 +1040,12 @@ Esc go back. When nothing matches it offers "Ask <agent> in <worktree>" (↵) an
 session with this task" (⌘↵). The results are a listbox driven by `aria-activedescendant`, with
 the count said politely. While it is open it holds the app's other shortcuts.
 
+**⌘/ sheet.** Every shortcut in the registry, 1040 wide (`max-w-sheet`): a header with the title,
+a search field and the close button, then three columns of sections (Anywhere and Sessions and
+worktrees; Composer and Diff; Panels and Terminal). Each row is the label, its focus note in small
+muted type ("In the terminal", "In the page: closes its tab") and its keys as `Kbd`. A footer says
+that shortcuts follow focus. ⌘/ toggles it and it takes the palette's place.
+
 ### Focus
 
 One ring everywhere: `:focus-visible` draws a 2px outline in `--ring` (`brand`
