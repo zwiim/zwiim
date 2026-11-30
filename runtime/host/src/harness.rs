@@ -2,7 +2,7 @@
 //! agent receives it is provider delivery's job, in the agent connection
 //! (`acp::connection`): Claude through its session requests' system prompt,
 //! Codex through its developer instructions, OpenCode through an instructions
-//! file in its config, Qoder through its appended system prompt. Every other
+//! file in its config. Every other
 //! agent, a custom one too, gets them as a framed block on the first turn of
 //! each agent session ([`instructions_block`]), which history readers strip.
 //!

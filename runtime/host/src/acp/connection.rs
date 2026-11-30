@@ -2060,7 +2060,9 @@ async fn build_agent(
                     .and(crate::commands::acp::codex_config_string("developer_instructions"))
                     .as_deref(),
             );
-            apply_qoder_instructions_policy(agent_type, &mut merged_env, instructions);
+            if QODER_NATIVE_INSTRUCTIONS {
+                apply_qoder_instructions_policy(agent_type, &mut merged_env, instructions);
+            }
             // codex-acp 1.0.0 honors APP_SERVER_LOGS as a directory for its
             // adapter-side logs. Surface it only under ZWIIM_ACP_DEBUG so
             // default runs are unchanged; a directory-creation failure silently
@@ -4585,15 +4587,23 @@ fn scrub_engine_env(env: &mut BTreeMap<String, String>, agent_type: AgentType) {
 
 /// Whether the agent takes Zwiim's session instructions through a channel of
 /// its own, which keeps them out of every transcript. Claude takes them in its
-/// session requests (`_meta.systemPrompt`); Codex (`CODEX_CONFIG`), OpenCode
-/// (`OPENCODE_CONFIG_CONTENT`) and Qoder (`QODER_APPEND_SYSTEM_PROMPT`) at
-/// launch, alongside any instructions the user set for them there.
+/// session requests (`_meta.systemPrompt`); Codex (`CODEX_CONFIG`) and
+/// OpenCode (`OPENCODE_CONFIG_CONTENT`) at launch, alongside any instructions
+/// the user set for them there. Qoder's (`QODER_APPEND_SYSTEM_PROMPT`) is
+/// built but off ([`QODER_NATIVE_INSTRUCTIONS`]).
 fn has_native_instructions_channel(agent_type: AgentType) -> bool {
-    matches!(
-        agent_type,
-        AgentType::ClaudeCode | AgentType::Codex | AgentType::OpenCode | AgentType::Qoder
-    )
+    match agent_type {
+        AgentType::ClaudeCode | AgentType::Codex | AgentType::OpenCode => true,
+        AgentType::Qoder => QODER_NATIVE_INSTRUCTIONS,
+        _ => false,
+    }
 }
+
+/// Whether Qoder takes Zwiim's instructions through its own channel
+/// ([`apply_qoder_instructions_policy`]). Off: the channel is read from
+/// qodercli's bundle but was never verified in a live session (it needs a Qoder
+/// sign-in), so Qoder gets the first-turn block. Turning it on is this line.
+const QODER_NATIVE_INSTRUCTIONS: bool = false;
 
 /// How a launch delivers Zwiim's session instructions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20320,14 +20330,15 @@ mod tests {
 
     #[test]
     fn agents_with_a_native_channel() {
-        for agent in [
-            AgentType::ClaudeCode,
-            AgentType::Codex,
-            AgentType::OpenCode,
-            AgentType::Qoder,
-        ] {
+        for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::OpenCode] {
             assert!(has_native_instructions_channel(agent), "{agent:?}");
         }
+        // Qoder's channel is built but off until verified live.
+        assert_eq!(
+            has_native_instructions_channel(AgentType::Qoder),
+            QODER_NATIVE_INSTRUCTIONS
+        );
+        assert!(!QODER_NATIVE_INSTRUCTIONS);
         for agent in crate::models::agent::BUILTIN_AGENT_TYPES
             .iter()
             .copied()
@@ -20430,7 +20441,7 @@ mod tests {
 
     #[test]
     fn claude_and_codex_get_the_harness_instructions() {
-        for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::Qoder] {
+        for agent in [AgentType::ClaudeCode, AgentType::Codex] {
             for opencode_file in [false, true] {
                 assert_eq!(
                     delivers_session_instructions(agent, opencode_file),
@@ -20448,7 +20459,7 @@ mod tests {
             delivers_session_instructions(AgentType::OpenCode, false),
             InstructionsDelivery::FirstTurnBlock
         );
-        for agent in [AgentType::Grok, AgentType::OpenClaw] {
+        for agent in [AgentType::Grok, AgentType::OpenClaw, AgentType::Qoder] {
             assert_eq!(
                 delivers_session_instructions(agent, true),
                 InstructionsDelivery::FirstTurnBlock,
@@ -20818,12 +20829,7 @@ mod tests {
             assert_eq!(prompts[0], format!("fix it\n\n{block}"), "{agent:?}");
             assert_eq!(prompts[1], "and this", "{agent:?}");
         }
-        for agent in [
-            AgentType::ClaudeCode,
-            AgentType::Codex,
-            AgentType::OpenCode,
-            AgentType::Qoder,
-        ] {
+        for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::OpenCode] {
             let (prompts, _) =
                 run_fake_sessions(agent, None, &[&["fix it"]], no_updates, always).await;
             assert_eq!(prompts, ["fix it"], "{agent:?}");
