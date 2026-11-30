@@ -1655,19 +1655,15 @@ function WorkspacePanel({
   // Docked or a drawer, the column is one element in one place, so its contents never remount.
   return (
     <>
-      {sessionId && (
-        <BrowserPipLayer
-          pip={autoOpen.pip}
-          workspaceId={workspaceId}
-          sessionId={sessionId}
-          // The size the Browser tab would show the page at, so it never reflows.
-          viewport={() => lastBrowserViewport() ?? viewportOf({ width: panelWidth, height: window.innerHeight - 200 })}
-          onOpen={showBrowserTab}
-          onShrink={autoOpen.shrink}
-          onGrow={autoOpen.grow}
-          onHide={autoOpen.hide}
-        />
-      )}
+      <BrowserPipLayer
+        pip={autoOpen.pip}
+        // The size the Browser tab would show the page at, so it never reflows.
+        viewport={() => lastBrowserViewport() ?? viewportOf({ width: panelWidth, height: window.innerHeight - 200 })}
+        onOpen={showBrowserTab}
+        onShrink={autoOpen.shrink}
+        onGrow={autoOpen.grow}
+        onHide={autoOpen.hide}
+      />
       {!docked && (
         <aside className="bg-sidebar border-sidebar-border relative shrink-0 border-l" style={{ width: RAIL }}>
           {reveal}

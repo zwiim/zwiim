@@ -1204,7 +1204,8 @@ where one disagrees with the sections above, the sections above win.
   leaving it while the agent works; it follows the agent to its other tabs.
   When the agent closes the tab or the turn ends, the last frame stays 5s
   with a "Done" chip. It opens at once and fades toward the corner over
-  150ms. It only watches: no input reaches the page from it, and it streams
+  150ms, streaming nothing while it fades. It belongs to its chat: another
+  chat on screen never shows it. It only watches: no input reaches the page from it, and it streams
   only while it shows as a card, at the size the Browser tab last showed
   pages, so the page never reflows.
 - Desktop's **Git** tab (spec §7.3) is a commit graph, 28px rows drawn a

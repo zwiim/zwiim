@@ -1261,6 +1261,22 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("goes with its chat: another chat on screen neither shows nor streams it", async () => {
+      const { t, c, opens, streams } = await working();
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b1");
+      await tick();
+      expect(pip()).toBeTruthy();
+      const opened = t.calls.filter((x) => x.op === "browser.view.open").length;
+      fireEvent.click(screen.getByText("repo-w1"));
+      await tick();
+      expect(pip()).toBeNull();
+      await exited();
+      expect(t.calls.filter((x) => x.op === "browser.view.open")).toHaveLength(opened);
+      expect(streams.every((s) => s.closed)).toBe(true);
+      c.dispose();
+    });
+
     it("says when the page needs the person, and opens it in the Browser", async () => {
       const { t, c, opens } = await working();
       fireEvent.pointerDown(screen.getByTestId("file-tree"));

@@ -96,6 +96,9 @@ function hostOf(url: string): string {
 
 /** The picture-in-picture's state, as the panel keeps it. */
 export interface PipState {
+  /** The chat whose agent opened it: another chat on screen never shows it. */
+  workspaceId: string;
+  sessionId: string;
   tabId: string;
   /** Shrunk to a pill. */
   small: boolean;
@@ -109,8 +112,6 @@ export interface PipState {
  */
 export function BrowserPipLayer({
   pip,
-  workspaceId,
-  sessionId,
   viewport,
   onOpen,
   onShrink,
@@ -118,8 +119,6 @@ export function BrowserPipLayer({
   onHide,
 }: {
   pip: PipState | null;
-  workspaceId: string;
-  sessionId: string;
   /** The size the tab is shown at, so the page never reflows for the card. */
   viewport(): BrowserViewport;
   onOpen(tabId: string): void;
@@ -141,10 +140,9 @@ export function BrowserPipLayer({
       className="data-[state=closed]:animate-pip-out fixed right-4 bottom-4 z-20 origin-bottom-right data-[state=closed]:pointer-events-none"
     >
       <BrowserPip
-        key={sessionId}
         pip={shown}
-        workspaceId={workspaceId}
-        sessionId={sessionId}
+        // Leaving, it keeps its last frame and streams nothing.
+        leaving={state === "closed"}
         viewport={viewport}
         onOpen={onOpen}
         onShrink={onShrink}
@@ -157,8 +155,7 @@ export function BrowserPipLayer({
 
 function BrowserPip({
   pip,
-  workspaceId,
-  sessionId,
+  leaving,
   viewport,
   onOpen,
   onShrink,
@@ -166,8 +163,7 @@ function BrowserPip({
   onHide,
 }: {
   pip: PipState;
-  workspaceId: string;
-  sessionId: string;
+  leaving: boolean;
   viewport(): BrowserViewport;
   onOpen(tabId: string): void;
   onShrink(): void;
@@ -179,6 +175,7 @@ function BrowserPip({
   const lastTab = useRef<BrowserTab | undefined>(tabNow);
   if (tabNow) lastTab.current = tabNow;
   const tab = tabNow ?? lastTab.current;
+  const { workspaceId, sessionId } = pip;
   const agentId = useHost((s) => s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId)?.agent ?? null);
   const agentName = useHost((s) => (agentId ? (s.agents?.find((a) => a.agent === agentId)?.name ?? agentId) : null));
   const agent = agentId && agentName ? { id: agentId, name: agentName } : null;
@@ -223,7 +220,7 @@ function BrowserPip({
       aria-label={label}
     >
       <div className="bg-background relative h-93.5 overflow-hidden">
-        <PipScreen tabId={pip.tabId} live={!pip.done} viewport={viewport} at={at} />
+        <PipScreen tabId={pip.tabId} live={!pip.done && !leaving} viewport={viewport} at={at} />
         <span className="bg-foreground/70 text-background text-2xs absolute top-2 left-2 flex h-5.5 items-center gap-1 rounded-full pr-2 pl-0.5">
           {agent && <AgentIcon agent={agent.id} name={agent.name} size={18} />}
           {name}

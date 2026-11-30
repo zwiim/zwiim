@@ -128,7 +128,7 @@ export function useBrowserAutoOpen({
   useAgentNewTab(workspaceId, sessionId, (tabId) => {
     const action = autoOpenAction({ setting: browserAutoOpen(), shown, onBrowser, busy: busy(), docked });
     if (action === "none") return;
-    setPip({ tabId, small: false, done: false });
+    if (sessionId) setPip({ workspaceId, sessionId, tabId, small: false, done: false });
     if (action === "small") setDot(true);
     else onShow(tabId);
   });
@@ -158,7 +158,8 @@ export function useBrowserAutoOpen({
   return {
     dot,
     /** The picture-in-picture while it shows; null when hidden or gone. */
-    pip: pip && !onScreen && !hidden.has(pip.tabId) ? pip : null,
+    // Until the reset above lands, another chat's picture never shows (nor streams).
+    pip: pip && pip.sessionId === sessionId && !onScreen && !hidden.has(pip.tabId) ? pip : null,
     shrink: () => setPip((p) => p && { ...p, small: true }),
     grow: () => setPip((p) => p && { ...p, small: false }),
     hide: (tabId: string) => setHidden((h) => new Set([...h, tabId])),
