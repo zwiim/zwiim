@@ -582,10 +582,18 @@ export class HostController {
   /**
    * Merge the workspace's pull request now, pinned to the head the user saw.
    * Never retried. The feed's `workspace.pr_changed` brings the merged state.
+   * `admin` merges past required checks or review, and is sent only where
+   * the Host said the user can (`merge.can_bypass`).
    */
-  async mergePr(workspace_id: string, pr: PrState, method?: MergeMethod): Promise<PrMerged> {
-    const params = { workspace_id, number: pr.number, head_sha: pr.head_sha };
-    return this.client.request("git.pr_merge", method === undefined ? params : { ...params, method });
+  async mergePr(workspace_id: string, pr: PrState, method?: MergeMethod, admin = false): Promise<PrMerged> {
+    const params = {
+      workspace_id,
+      number: pr.number,
+      head_sha: pr.head_sha,
+      ...(method === undefined ? {} : { method }),
+      ...(admin && pr.merge?.can_bypass ? { admin: true } : {}),
+    };
+    return this.client.request("git.pr_merge", params);
   }
 
   /**

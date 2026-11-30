@@ -185,7 +185,15 @@ pub(super) async fn pr_state(
         Err(e) => return Err(e),
     };
     let methods = merge_methods(host, root).await?;
-    Ok(Some(raw.into_state(methods)))
+    let mut state = raw.into_state(methods);
+    // Asked only where an admin merge could help: held by required checks or review.
+    if state.state == PrLifecycle::Open
+        && state.merge.status.bypassable()
+        && !state.merge.methods.is_empty()
+    {
+        state.merge.can_bypass = super::bypass::can_bypass(host, root, &state.base).await;
+    }
+    Ok(Some(state))
 }
 
 /// Merge pull request `number` (else the current branch's) now with `method`
@@ -196,14 +204,16 @@ pub(super) async fn pr_state(
 /// not mergeable is refused before `gh` runs, the merge is pinned to the head
 /// it was checked at, and a merge `gh` queued for later instead (auto-merge)
 /// is turned off again and reported as `not_mergeable` (an auto-merge the
-/// user turned on before stays on). Keeps the head branch; never bypasses
-/// branch protection.
+/// user turned on before stays on). Keeps the head branch. Bypasses branch
+/// protection only with `admin`, for a pull request held by nothing but
+/// required checks or review; GitHub decides whether the user may.
 pub(super) async fn pr_merge(
     host: &GitHost<'_>,
     root: &str,
     number: Option<u64>,
     method: Option<MergeMethod>,
     expected_head: Option<&str>,
+    admin: bool,
 ) -> Result<PrMerged, GitError> {
     // Pin the number first so the merge acts on exactly the pull request
     // reported back.
@@ -221,7 +231,12 @@ pub(super) async fn pr_merge(
     let head = pr.head_ref_oid.clone();
     let was_auto = pr.auto_merge_request.is_some();
     let state = pr.into_state(methods);
-    if !state.merge.allowed {
+    let admin = admin
+        && !state.merge.allowed
+        && state.state == PrLifecycle::Open
+        && state.merge.status.bypassable()
+        && !state.merge.methods.is_empty();
+    if !state.merge.allowed && !admin {
         let why = match state.state {
             PrLifecycle::Merged => "it is already merged".to_string(),
             PrLifecycle::Closed => "it is closed".to_string(),
@@ -242,6 +257,9 @@ pub(super) async fn pr_merge(
         number.to_string(),
         method.flag().to_string(),
     ];
+    if admin {
+        args.push("--admin".to_string());
+    }
     if !head.is_empty() {
         args.extend(["--match-head-commit".to_string(), head]);
     }
@@ -358,7 +376,7 @@ pub(super) async fn pr_auto_merge(
     let head = pr.head_ref_oid.clone();
     let state = pr.into_state(methods);
     if state.merge.allowed {
-        let done = pr_merge(host, root, Some(number), Some(method), expected_head).await?;
+        let done = pr_merge(host, root, Some(number), Some(method), expected_head, false).await?;
         return Ok(merged(Some(done.method)));
     }
     if !state.merge.auto_available {
@@ -390,7 +408,8 @@ pub(super) async fn pr_auto_merge(
         // refuses to queue a pull request it would merge now.
         let detail = e.detail.as_deref().unwrap_or_default().to_lowercase();
         if detail.contains("is in clean status") || detail.contains("is in unstable status") {
-            let done = pr_merge(host, root, Some(number), Some(method), expected_head).await?;
+            let done =
+                pr_merge(host, root, Some(number), Some(method), expected_head, false).await?;
             return Ok(merged(Some(done.method)));
         }
         return Err(e);

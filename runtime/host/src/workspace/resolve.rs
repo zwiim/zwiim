@@ -965,6 +965,7 @@ mod tests {
                 methods: Vec::new(),
                 auto: None,
                 auto_available: false,
+                can_bypass: false,
             },
         };
         let on_github = |state, status| conflicts_on_github(Some(&pr(state, status)));

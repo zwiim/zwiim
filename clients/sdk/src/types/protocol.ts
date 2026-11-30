@@ -1947,6 +1947,12 @@ export interface PrMergeInfo {
   auto?: PrAutoMerge | null;
   /** Auto-merge can be turned on: open and waiting only on required checks or review. Revision 22+. */
   auto_available?: boolean;
+  /**
+   * The user can merge it anyway with their admin rights (`git.pr_merge`
+   * `admin`): it waits only on required checks or review, and GitHub says
+   * they may bypass every rule on its base. False when unknown. Revision 55+.
+   */
+  can_bypass?: boolean;
 }
 
 /** An auto-merge GitHub has queued for a pull request. */
@@ -2872,7 +2878,14 @@ export interface Operations {
    * `not_mergeable` (details.reason) if GitHub would not merge it now.
    */
   "git.pr_merge": [
-    { workspace_id: string; number: number; head_sha: string; method?: MergeMethod },
+    {
+      workspace_id: string;
+      number: number;
+      head_sha: string;
+      method?: MergeMethod;
+      /** Past required checks or review with the user's admin rights; send only where `merge.can_bypass`. Revision 55+. */
+      admin?: boolean;
+    },
     PrMerged,
   ];
   /**

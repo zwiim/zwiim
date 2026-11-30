@@ -2060,10 +2060,15 @@ pub struct GitPrMergeParams {
     /// Defaults to the repository's preferred method.
     #[serde(default)]
     pub method: Option<MergeMethod>,
+    /// Merge one held only by required checks or review with the user's
+    /// admin rights (`gh pr merge --admin`). Offered where the pull request
+    /// says `can_bypass`.
+    #[serde(default)]
+    pub admin: bool,
 }
 
-/// Merge the workspace's pull request now. Never queues an automatic merge,
-/// bypasses branch protection or deletes the branch.
+/// Merge the workspace's pull request now. Never queues an automatic merge
+/// or deletes the branch; bypasses branch protection only with `admin`.
 pub async fn git_pr_merge(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -2072,7 +2077,7 @@ pub async fn git_pr_merge(
     workspace::resolve(&state.db.conn, &p.workspace_id).await?;
     let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
     let host = GitHost::new(&state.db.conn, &state.data_dir);
-    let result = git_harness::merge_pr(&host, &caller, p.number, &p.head_sha, p.method).await;
+    let result = git_harness::merge_pr(&host, &caller, p.number, &p.head_sha, p.method, p.admin).await;
     let by = match principal.as_deref() {
         Some(Principal::Device(id)) => id.as_str(),
         Some(Principal::Host) => "host",
@@ -2082,6 +2087,7 @@ pub async fn git_pr_merge(
         workspace_id = %p.workspace_id,
         number = p.number,
         by,
+        admin = p.admin,
         outcome = result.as_ref().err().map_or("merged", |e| e.code.as_str()),
         "[git] pull request merge"
     );

@@ -27,6 +27,7 @@
 //! depend on it; it never depends on them.
 
 mod account;
+mod bypass;
 pub mod checkpoint;
 mod clone;
 mod conflicts;
@@ -214,13 +215,16 @@ pub async fn pr_state(
 
 /// Merge pull request `number` for the user, but only if its head is still
 /// `head_sha` — the commit they saw — and GitHub would merge it now. `method`
-/// defaults to the repository's preferred one.
+/// defaults to the repository's preferred one. `admin` merges one held only
+/// by required checks or review with the user's admin rights
+/// (`gh pr merge --admin`); GitHub refuses it if they don't have them.
 pub async fn merge_pr(
     host: &GitHost<'_>,
     caller: &GitCaller,
     number: u64,
     head_sha: &str,
     method: Option<MergeMethod>,
+    admin: bool,
 ) -> Result<PrMerged, GitError> {
     let started = Instant::now();
     let result = async {
@@ -232,7 +236,7 @@ pub async fn merge_pr(
         }
         let row = resolve_workspace(host.db, &caller.workspace_id).await?;
         crate::git_repo::ensure_git_repo(&row.path).map_err(GitError::from_app)?;
-        github::pr_merge(host, &row.path, Some(number), method, Some(head_sha)).await
+        github::pr_merge(host, &row.path, Some(number), method, Some(head_sha), admin).await
     }
     .await;
     log_result("pr_merge", caller, started, result.as_ref().err());
@@ -322,7 +326,7 @@ async fn run_op(host: &GitHost<'_>, caller: &GitCaller, op: GitOp) -> Result<Git
             .await
             .map(GitOutcome::PrComments),
         GitOp::PrMerge { number, method } => {
-            github::pr_merge(host, root, number, Some(method), None)
+            github::pr_merge(host, root, number, Some(method), None, false)
                 .await
                 .map(GitOutcome::PrMerge)
         }

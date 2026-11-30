@@ -732,7 +732,13 @@ use serde::{Deserialize, Serialize};
 /// takes `all_branches` (every branch, remote branch and tag, never Zwiim's
 /// own refs; the current branch when absent, as before) and `with_files`
 /// (`false` leaves each row's `files` empty). A detached head's commits read
-/// `pushed` against every remote branch. `git.log_graph`.
+/// `pushed` against every remote branch. `git.log_graph`. Also: the pull
+/// request's `merge.can_bypass`, true only while it waits on nothing but
+/// required checks or review and GitHub says the user may bypass every rule
+/// on its base (admin or maintainer, protection not enforced on admins, each
+/// ruleset bypassable); false when unknown. `git.pr_merge` takes `admin`,
+/// which merges such a pull request with `gh pr merge --admin`; a client
+/// sends it only where `can_bypass` is true, so older Hosts never see it.
 pub const PROTOCOL_REVISION: u32 = 55;
 
 /// Oldest client revision this Host serves. Raise only after a release that

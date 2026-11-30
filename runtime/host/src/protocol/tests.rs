@@ -3215,6 +3215,15 @@ async fn pull_request_ops_answer_in_zwiim_shape() {
         .await,
         (StatusCode::BAD_REQUEST, "invalid_request".into())
     );
+    // `admin` is a yes or no, nothing else.
+    assert_eq!(
+        h.err(
+            "git.pr_merge",
+            json!({"workspace_id": wid, "number": 1, "head_sha": "a", "admin": "yes"})
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid_request".into())
+    );
     // Auto-merge says on or off, and turning it on names the head.
     assert_eq!(
         h.err(

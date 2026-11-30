@@ -796,6 +796,18 @@ describe("HostController", () => {
     });
     await t.controller.mergePr("a", pr, "rebase");
     expect(t.transport.requests.at(-1)?.params).toMatchObject({ method: "rebase" });
+    // Admin goes only where the Host said the user can bypass.
+    await t.controller.mergePr("a", pr, undefined, true);
+    expect(t.transport.requests.at(-1)?.params).not.toHaveProperty("admin");
+    const bypassable = { ...pr, merge: { can_bypass: true } } as PrState;
+    await t.controller.mergePr("a", bypassable, "squash", true);
+    expect(t.transport.requests.at(-1)?.params).toEqual({
+      workspace_id: "a",
+      number: 7,
+      head_sha: "abc123",
+      method: "squash",
+      admin: true,
+    });
     await t.controller.refreshPr("a");
     expect(t.transport.requests.at(-1)).toMatchObject({ op: "git.pr", params: { workspace_id: "a", refresh: true } });
   });
