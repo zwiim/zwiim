@@ -121,6 +121,7 @@ export function BrowserPanel({
   // The tab an element pick is armed in, and its last ended pick's seq then.
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
   const address = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const recording = useRecording();
   // What the session's agent did, along the bottom; a replay draws over the page.
   const { steps, more, older } = useBrowserSteps(sessionId);
@@ -300,6 +301,7 @@ export function BrowserPanel({
   const replaying = stepsShown && replay.view !== null ? replay.view : null;
   return (
     <div
+      ref={root}
       className="flex h-full min-h-0 flex-col"
       onKeyDown={(e) => {
         const s = browserShortcut(e);
@@ -455,6 +457,7 @@ export function BrowserPanel({
               .map((r) => (
                 <PageRequest
                   key={r.request_id}
+                  panel={root}
                   request={r}
                   workspaceId={workspaceId}
                   disabled={!online}
@@ -551,26 +554,40 @@ type ChooserRequest = Extract<BrowserUiRequest, { kind: "file_chooser" }>;
 type SiteRequest = Extract<BrowserUiRequest, { kind: "site" }>;
 
 /** What a tab waits on, over the tab: the first answer from any client wins. */
+/**
+ * Focus is the browser's to move: nothing has it, or it is in the panel. A
+ * page an agent opened while the person types elsewhere (the composer) must
+ * not take their keys, or their typing would land in a site's sign-in.
+ */
+function focusIsOurs(panel: HTMLElement | null): boolean {
+  const at = document.activeElement;
+  return !at || at === document.body || (!!panel && panel.contains(at));
+}
+
 function PageRequest({
+  panel,
   request,
   workspaceId,
   disabled,
   onAnswer,
 }: {
+  panel: React.RefObject<HTMLDivElement | null>;
   request: BrowserUiRequest;
   workspaceId: string;
   disabled: boolean;
   onAnswer: Answer;
 }) {
+  // Asked once, as it appears.
+  const [focus] = useState(() => focusIsOurs(panel.current));
   switch (request.kind) {
     case "dialog":
-      return <PageDialog request={request} disabled={disabled} onAnswer={onAnswer} />;
+      return <PageDialog request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     case "auth":
-      return <SignIn request={request} disabled={disabled} onAnswer={onAnswer} />;
+      return <SignIn request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     case "file_chooser":
       return <FileChooser request={request} workspaceId={workspaceId} disabled={disabled} onAnswer={onAnswer} />;
     case "site":
-      return <SiteQuestion request={request} disabled={disabled} onAnswer={onAnswer} />;
+      return <SiteQuestion request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     // Drawn by the view, where the element is.
     case "select":
     case "date":
@@ -633,7 +650,10 @@ function Sheet({
 const FIELD = "border-border bg-input/30 text-ui h-8 rounded-md border px-2 outline-none focus-visible:ring-2";
 
 /** A page's `alert`, `confirm`, `prompt` or leave-page question. */
-function PageDialog({ request, disabled, onAnswer }: { request: DialogRequest; disabled: boolean; onAnswer: Answer }) {
+/** `focus`: the box may take the focus as it appears (`focusIsOurs`). */
+type Focus = { focus: boolean };
+
+function PageDialog({ request, focus, disabled, onAnswer }: { request: DialogRequest; disabled: boolean; onAnswer: Answer } & Focus) {
   const [text, setText] = useState(request.default_text ?? "");
   const { busy, send } = useAnswer(disabled, onAnswer);
   const leaving = request.dialog === "beforeunload";
@@ -649,14 +669,14 @@ function PageDialog({ request, disabled, onAnswer }: { request: DialogRequest; d
       <p className="text-ui max-h-48 overflow-y-auto break-words whitespace-pre-wrap">
         {leaving ? "Changes you made may not be saved." : request.message}
       </p>
-      {prompt && <input autoFocus className={FIELD} aria-label="Answer" value={text} onChange={(e) => setText(e.target.value)} />}
+      {prompt && <input autoFocus={focus} className={FIELD} aria-label="Answer" value={text} onChange={(e) => setText(e.target.value)} />}
       <div className="flex justify-end gap-2">
         {request.dialog !== "alert" && (
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => answer(false)}>
             {leaving ? "Stay" : "Cancel"}
           </Button>
         )}
-        <Button type="submit" size="sm" autoFocus={!prompt} disabled={busy}>
+        <Button type="submit" size="sm" autoFocus={focus && !prompt} disabled={busy}>
           {leaving ? "Leave" : "OK"}
         </Button>
       </div>
@@ -665,7 +685,7 @@ function PageDialog({ request, disabled, onAnswer }: { request: DialogRequest; d
 }
 
 /** The agent's page wants a site nobody allowed for the session; the page waits. */
-function SiteQuestion({ request, disabled, onAnswer }: { request: SiteRequest; disabled: boolean; onAnswer: Answer }) {
+function SiteQuestion({ request, focus, disabled, onAnswer }: { request: SiteRequest; disabled: boolean; onAnswer: Answer } & Focus) {
   const { busy, send } = useAnswer(disabled, onAnswer);
   const deny = () => void send({ kind: "site", allow: false });
   const site = request.site.replace(/:(80|443)$/, "");
@@ -689,7 +709,7 @@ function SiteQuestion({ request, disabled, onAnswer }: { request: SiteRequest; d
         >
           Always allow
         </Button>
-        <Button type="submit" size="sm" autoFocus disabled={busy}>
+        <Button type="submit" size="sm" autoFocus={focus} disabled={busy}>
           Allow
         </Button>
       </div>
@@ -698,7 +718,7 @@ function SiteQuestion({ request, disabled, onAnswer }: { request: SiteRequest; d
 }
 
 /** A site (or a proxy) asks for a username and password. They go to the Host's browser and nowhere else. */
-function SignIn({ request, disabled, onAnswer }: { request: AuthRequest; disabled: boolean; onAnswer: Answer }) {
+function SignIn({ request, focus, disabled, onAnswer }: { request: AuthRequest; disabled: boolean; onAnswer: Answer } & Focus) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const { busy, send } = useAnswer(disabled, onAnswer);
@@ -714,7 +734,7 @@ function SignIn({ request, disabled, onAnswer }: { request: AuthRequest; disable
         {request.origin} asks for a username and password{request.realm ? ` for “${request.realm}”` : ""}.
       </p>
       <input
-        autoFocus
+        autoFocus={focus}
         className={FIELD}
         aria-label="Username"
         placeholder="Username"

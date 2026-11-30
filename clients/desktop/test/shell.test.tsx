@@ -1232,6 +1232,35 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("never moves the person's typing from the composer to a page's sign-in", async () => {
+      const { t, c, opens } = await working();
+      const composer = screen.getByPlaceholderText(/follow-up|Draft your next message|Send a message/) as HTMLTextAreaElement;
+      composer.focus();
+      // The agent's tab arrives already asking for a sign-in.
+      await act(async () =>
+        t.frame({
+          type: "browser.ui.request",
+          request: { request_id: "ui-1", tab_id: "b1", owner: { kind: "session", session_id: "s1" }, kind: "auth", origin: "https://github.com", realm: null, proxy: false },
+        } as never),
+      );
+      await opens("b1");
+      await tick();
+      expect(view()).toBe("Browser");
+      expect(screen.getByRole("alertdialog", { name: "Sign in" })).toBeTruthy();
+      expect(document.activeElement).toBe(composer);
+      // And one arriving while the Browser shows waits too.
+      await act(async () =>
+        t.frame({
+          type: "browser.ui.request",
+          request: { request_id: "ui-2", tab_id: "b1", owner: { kind: "session", session_id: "s1" }, kind: "site", site: "example.com:443", url: "https://example.com/", local: false },
+        } as never),
+      );
+      await act(async () => t.frame({ type: "browser.ui.done", request_id: "ui-1" } as never));
+      expect(screen.getByRole("alertdialog", { name: "Let the agent open example.com?" })).toBeTruthy();
+      expect(document.activeElement).toBe(composer);
+      c.dispose();
+    });
+
     it("says when the page needs the person, and opens it in the Browser", async () => {
       const { t, c, opens } = await working();
       fireEvent.pointerDown(screen.getByTestId("file-tree"));
