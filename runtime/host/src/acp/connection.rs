@@ -12584,7 +12584,9 @@ fn compaction_chunk(agent_type: AgentType, text: &str) -> bool {
             text == "Automatic compaction finished; context was summarized to continue the session."
                 || text.starts_with("Compaction completed.")
         }
-        AgentType::KimiCode => text.starts_with("Compaction completed.\n- Messages compacted: "),
+        AgentType::KimiCode => text
+            .trim_start()
+            .starts_with("Compaction completed.\n- Messages compacted: "),
         _ => false,
     }
 }
@@ -20955,6 +20957,10 @@ mod tests {
         assert!(compaction_chunk(
             AgentType::KimiCode,
             "Compaction completed.\n- Messages compacted: 3\n- Tokens before: 9\n- Tokens after: 2"
+        ));
+        assert!(compaction_chunk(
+            AgentType::KimiCode,
+            "\nCompaction completed.\n- Messages compacted: 3"
         ));
         assert!(!compaction_chunk(AgentType::KimiCode, "Compaction completed."));
         for agent in [AgentType::Gemini, AgentType::Grok, AgentType::DeepSeek] {
