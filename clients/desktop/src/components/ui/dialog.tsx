@@ -21,6 +21,14 @@ const DialogContext = createContext<{
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** `box` is the open modal shown last, so the one on top: exit copies and closed drawers are not open. */
+function topmost(box: HTMLElement | null): boolean {
+  const open = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].filter(
+    (m) => !m.closest('[aria-hidden="true"], [inert]'),
+  );
+  return open.at(-1) === box;
+}
+
 /** Keeps Tab and ⇧Tab cycling inside `box`, a modal surface (a dialog or a drawer). */
 export function trapTab(e: React.KeyboardEvent, box: HTMLElement | null): void {
   if (e.key !== "Tab" || e.defaultPrevented) return;
@@ -72,7 +80,8 @@ export function Dialog({
   useEffect(() => {
     if (!box.current?.contains(document.activeElement)) box.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && latest.current.dismissible) latest.current.onClose();
+      // Of stacked dialogs (the palette over Settings), only the top one closes.
+      if (e.key === "Escape" && latest.current.dismissible && topmost(box.current)) latest.current.onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

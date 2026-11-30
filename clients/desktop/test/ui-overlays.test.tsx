@@ -224,6 +224,31 @@ describe("Popover focus", () => {
 });
 
 describe("Escape scoping", () => {
+  it("closes only the top one of stacked dialogs (the palette over Settings)", () => {
+    const under = vi.fn();
+    const over = vi.fn();
+    const view = render(
+      <>
+        <Dialog aria-label="Under" onClose={under}>
+          <button>In the one under</button>
+        </Dialog>
+        <Dialog aria-label="Over" onClose={over}>
+          <button>In the one on top</button>
+        </Dialog>
+      </>,
+    );
+    fireEvent.keyDown(screen.getByRole("button", { name: "In the one on top" }), { key: "Escape" });
+    expect([under.mock.calls.length, over.mock.calls.length]).toEqual([0, 1]);
+    // Once the top one is gone, the one under it closes on Escape again.
+    view.rerender(
+      <Dialog aria-label="Under" onClose={under}>
+        <button>In the one under</button>
+      </Dialog>,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(under).toHaveBeenCalledTimes(1);
+  });
+
   function Nested() {
     const anchor = useRef<HTMLButtonElement>(null);
     const menuAnchor = useRef<HTMLButtonElement>(null);
