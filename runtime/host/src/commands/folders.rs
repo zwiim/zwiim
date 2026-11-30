@@ -7289,7 +7289,7 @@ mod tests {
         let hashes: Vec<_> = all.entries.iter().map(|e| e.full_hash.clone()).collect();
         assert!(hashes.contains(&spike), "all branches lists every branch");
         assert!(!hashes.contains(&checkpoint), "Zwiim's own refs are not history");
-        assert_eq!(entry(&all, &spike).0, [root.clone()]);
+        assert_eq!(entry(&all, &spike).0, std::slice::from_ref(&root));
     }
 
     /// `git commit --allow-empty` in `dir` at committer date `date`.

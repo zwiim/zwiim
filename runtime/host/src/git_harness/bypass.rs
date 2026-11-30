@@ -19,6 +19,8 @@ const UNKNOWN_FOR: Duration = Duration::from_secs(60);
 
 /// When GitHub was asked, and what it said (`None`: it didn't say).
 type Answer = (Instant, Option<bool>);
+/// Repository root, base branch, `gh` login.
+type Key = (String, String, String);
 
 /// Whether the user may bypass every rule GitHub enforces on `base` in
 /// `root`'s repository: a repository admin (or maintainer) whom branch
@@ -26,7 +28,7 @@ type Answer = (Instant, Option<bool>);
 /// branch lets bypass. Cached per repository, branch and `gh` account for
 /// [`FRESH_FOR`], so signing in as someone else asks again.
 pub(super) async fn can_bypass(host: &GitHost<'_>, root: &str, base: &str) -> bool {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String, String), Answer>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<Key, Answer>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     // From gh's own config: no network.
     let login = super::account::github_login_local(host.gh, root)
