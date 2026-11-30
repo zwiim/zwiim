@@ -2149,6 +2149,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn attention_follows_a_permission_request_and_its_answer() {
+        let f = fixture().await;
+        let (conv, sid) = f.new_session(f.folder_id).await;
+        let (_, mut feed) = f.subscribe().await;
+        let _rx = f
+            .state
+            .connection_manager
+            .insert_test_connection_live(
+                CONN,
+                AgentType::ClaudeCode,
+                Some(f.root.clone().into()),
+                f.state.emitter.clone(),
+            )
+            .await;
+        let st = f.state.connection_manager.get_state(CONN).await.unwrap();
+        st.write().await.conversation_id = Some(conv);
+        f.emit(AcpEvent::StatusChanged {
+            status: ConnectionStatus::Connected,
+        })
+        .await;
+        feed.until(
+            "attached",
+            session_is(sid.clone(), |s| {
+                s["live"] == true && s.get("attention").is_none()
+            }),
+        )
+        .await;
+
+        f.emit(AcpEvent::PermissionRequest {
+            request_id: "perm-1".into(),
+            tool_call: json!({"toolCallId": "tc-1", "title": "Run ls"}),
+            options: vec![],
+            queued: 0,
+        })
+        .await;
+        feed.until(
+            "needs you",
+            session_is(sid.clone(), |s| s["attention"] == "needs_you"),
+        )
+        .await;
+
+        f.emit(AcpEvent::PermissionResolved {
+            request_id: "perm-1".into(),
+        })
+        .await;
+        feed.until(
+            "answered",
+            session_is(sid.clone(), |s| s.get("attention").is_none()),
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn idle_sweep_detaches_the_session() {
         let f = fixture().await;
         let (conv, sid) = f.new_session(f.folder_id).await;

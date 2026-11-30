@@ -833,6 +833,13 @@ pub struct SessionState {
     /// like `turn_in_flight`.
     pub last_turn_ended_abnormally: bool,
 
+    /// The last turn failed: a terminal error or failure ended it, the
+    /// provider was unreachable, or the agent's connection broke. Unlike
+    /// `last_error`, a recoverable error (a load fallback, a refused mode)
+    /// never sets it. Cleared by the next prompt. Read for a session's
+    /// `attention`; backend-internal, like `turn_in_flight`.
+    pub turn_failed: bool,
+
     /// This turn saw a connection retry (a Codex `connection` warning or a
     /// Claude `api_retry` without an HTTP status), so a connection-flavoured
     /// error that ends the turn means the provider is unreachable. Reset by
@@ -973,6 +980,7 @@ impl SessionState {
             background_tasks: Vec::new(),
             emitted_background: BackgroundView::default(),
             last_turn_ended_abnormally: false,
+            turn_failed: false,
             turn_connection_retried: false,
             turn_unreachable: false,
             reconnecting: false,
@@ -1363,6 +1371,7 @@ impl SessionState {
                     // new error scope, so stale recoverable errors must not be
                     // resurrected by a later snapshot attach.
                     self.last_error = None;
+                    self.turn_failed = false;
                     self.turn_connection_retried = false;
                     self.turn_unreachable = false;
                     self.connection_retry_since = None;
@@ -1879,8 +1888,14 @@ impl SessionState {
                 message,
                 code,
                 details,
+                terminal,
                 ..
             } => {
+                // A turn's own error fails it; a load fallback or a refused
+                // mode (no turn running) does not.
+                self.turn_failed |= *terminal
+                    || self.turn_in_flight
+                    || matches!(self.status, ConnectionStatus::Prompting);
                 // Capture so post-mortem readers (probe path, debug
                 // snapshots) can surface the agent's own error message
                 // after the connection task has cleaned up its map
@@ -2029,6 +2044,7 @@ impl SessionState {
                         .insert(record.id.clone(), record.clone());
                     // A terminal failure ends the turn with no reply; a
                     // client attaching later must still see why.
+                    self.turn_failed |= record.as_error().is_some();
                     let terminal = record.as_error().filter(|_| !self.turn_unreachable);
                     if let Some((code, message)) = terminal {
                         self.last_error = Some(SessionLastError {
@@ -2075,6 +2091,7 @@ impl SessionState {
                     details: None,
                 });
                 self.turn_unreachable = true;
+                self.turn_failed = true;
                 self.reconnecting = false;
                 self.connection_retry_since = None;
             }

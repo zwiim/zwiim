@@ -55,8 +55,10 @@ pub struct SessionInfo {
 }
 
 /// Why a session wants the person: `needs_you` while a question, an approval
-/// or a plan waits on them; `failed` once a turn ended in an error, until the
-/// next prompt. Only a session with a live agent says either.
+/// or a plan waits on them; `failed` once a turn failed (a terminal error,
+/// an unreachable provider) or the agent's connection broke, until the next
+/// prompt. A recoverable error is neither. Only a session whose agent the
+/// Host still holds says either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Attention {
@@ -73,8 +75,9 @@ impl Attention {
             || !s.pending_connector_approvals.is_empty()
         {
             Some(Self::NeedsYou)
-        } else if s.last_error.is_some()
-            && !matches!(s.status, crate::acp::types::ConnectionStatus::Prompting)
+        } else if matches!(s.status, crate::acp::types::ConnectionStatus::Error)
+            || (s.turn_failed
+                && !matches!(s.status, crate::acp::types::ConnectionStatus::Prompting))
         {
             Some(Self::Failed)
         } else {
@@ -1397,22 +1400,40 @@ mod tests {
 
     #[test]
     fn attention_is_needs_you_over_failed_and_failed_clears_on_prompting() {
-        use crate::acp::session_state::{PendingPermissionState, SessionLastError};
-        use crate::acp::types::ConnectionStatus;
+        use crate::acp::session_state::PendingPermissionState;
+        use crate::acp::types::{AcpEvent, ConnectionStatus};
         let mut s =
             crate::acp::SessionState::new("c".into(), AgentType::Codex, None, "w".into(), None);
-        s.status = ConnectionStatus::Connected;
-        assert_eq!(Attention::of(&s), None);
-
-        s.last_error = Some(SessionLastError {
+        let error = |terminal: bool| AcpEvent::Error {
             message: "boom".into(),
+            agent_type: "codex".into(),
             code: None,
             details: None,
-        });
-        assert_eq!(Attention::of(&s), Some(Attention::Failed));
-        // The next prompt is under way: no longer failed.
-        s.status = ConnectionStatus::Prompting;
+            terminal,
+        };
+        let status = |status: ConnectionStatus| AcpEvent::StatusChanged { status };
+        s.apply_event(&status(ConnectionStatus::Connected));
         assert_eq!(Attention::of(&s), None);
+
+        // A recoverable error outside a turn (a load fallback, a refused
+        // mode) is not a failure.
+        s.apply_event(&error(false));
+        assert!(s.last_error.is_some());
+        assert_eq!(Attention::of(&s), None);
+
+        // A turn's error is, once the turn is over.
+        s.apply_event(&status(ConnectionStatus::Prompting));
+        s.apply_event(&error(false));
+        assert_eq!(Attention::of(&s), None);
+        s.apply_event(&status(ConnectionStatus::Connected));
+        assert_eq!(Attention::of(&s), Some(Attention::Failed));
+        // The next prompt clears it.
+        s.apply_event(&status(ConnectionStatus::Prompting));
+        assert_eq!(Attention::of(&s), None);
+
+        // A crashed agent is failed, not idle.
+        s.apply_event(&status(ConnectionStatus::Error));
+        assert_eq!(Attention::of(&s), Some(Attention::Failed));
 
         s.pending_permission = Some(PendingPermissionState {
             request_id: "r".into(),
@@ -1422,8 +1443,6 @@ mod tests {
             created_at: chrono::Utc::now(),
             queued: 0,
         });
-        assert_eq!(Attention::of(&s), Some(Attention::NeedsYou));
-        s.status = ConnectionStatus::Connected;
         assert_eq!(Attention::of(&s), Some(Attention::NeedsYou));
     }
 
