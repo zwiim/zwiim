@@ -87,8 +87,9 @@ export function browserShortcut(e: KeyLike, p: Platform = platform()): BrowserSh
       return e.shiftKey ? null : "new_tab";
     case "w":
       return e.shiftKey ? null : "close_tab";
+    // ⌘⇧R is the app's (Show review).
     case "r":
-      return "reload";
+      return e.shiftKey ? null : "reload";
     case "f":
       return e.shiftKey ? null : "find";
     case "p":

@@ -89,7 +89,9 @@ describe("browser input", () => {
     expect(browserShortcut(key("l", { metaKey: true }), "macos")).toBe("address");
     expect(browserShortcut(key("t", { metaKey: true }), "macos")).toBe("new_tab");
     expect(browserShortcut(key("w", { metaKey: true }), "macos")).toBe("close_tab");
-    expect(browserShortcut(key("R", { metaKey: true, shiftKey: true }), "macos")).toBe("reload");
+    expect(browserShortcut(key("r", { metaKey: true }), "macos")).toBe("reload");
+    // ⌘⇧R is the app's Show review.
+    expect(browserShortcut(key("R", { metaKey: true, shiftKey: true }), "macos")).toBeNull();
     expect(browserShortcut(key("[", { metaKey: true }), "macos")).toBe("back");
     expect(browserShortcut(key("]", { metaKey: true }), "macos")).toBe("forward");
     expect(browserShortcut(key("p", { metaKey: true }), "macos")).toBe("print");
@@ -390,31 +392,53 @@ describe("browser panel", () => {
     expect(t.calls.filter((c) => c.op === "browser.tab.find").at(-1)!.params).toEqual({ tab_id: "a", query: "", backwards: false });
   });
 
-  it("keeps ⌘T, ⌘W and ⌘B from the app's shortcuts while the page has focus", async () => {
+  it("keeps ⌘T and ⌘W for the page and lets the app's other shortcuts through, typing staying with the page", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});
     t.handlers["browser.tab.close"] = () => ({});
     await mount(t, [tab("a")]);
-    const app = vi.fn();
+    const app = { close: vi.fn(), chat: vi.fn(), sidebar: vi.fn(), files: vi.fn(), review: vi.fn(), tab: vi.fn() };
     function Shell() {
-      useShortcut("close-tab", app);
-      useShortcut("new-chat", app);
-      useShortcut("toggle-sidebar", app);
+      useShortcut("close-tab", app.close);
+      useShortcut("new-chat", app.chat);
+      useShortcut("toggle-sidebar", app.sidebar);
+      useShortcut("show-files", app.files);
+      useShortcut("show-review", app.review);
+      useShortcut("tab-1", app.tab);
       return null;
     }
     render(<Shell />);
     const mod = navigator.userAgent.includes("Mac") ? { metaKey: true } : { ctrlKey: true };
     const page = screen.getByLabelText("Page: Example");
+    const sent = () => t.streams[0]!.sent.filter((i) => i.type === "key");
+
+    // The browser's own: its tab closes, the app's tab does not.
     fireEvent.keyDown(page, { key: "w", code: "KeyW", ...mod });
     fireEvent.keyDown(page, { key: "t", code: "KeyT", ...mod });
-    fireEvent.keyDown(page, { key: "b", code: "KeyB", ...mod });
     await tick();
-    expect(app).not.toHaveBeenCalled();
+    expect(app.close).not.toHaveBeenCalled();
+    expect(app.chat).not.toHaveBeenCalled();
     expect(t.calls.filter((c) => c.op === "browser.tab.close").map((c) => c.params)).toEqual([{ tab_id: "a" }]);
-    // Away from the page the app has them again.
-    fireEvent.keyDown(window, { key: "b", code: "KeyB", ...mod });
-    expect(app).toHaveBeenCalledTimes(1);
+
+    // The app's: they reach it, and the page gets nothing of them.
+    for (const k of [
+      { key: "b", code: "KeyB", ...mod },
+      { key: "E", code: "KeyE", shiftKey: true, ...mod },
+      { key: "R", code: "KeyR", shiftKey: true, ...mod },
+      { key: "1", code: "Digit1", ...mod },
+    ]) {
+      fireEvent.keyDown(page, k);
+      fireEvent.keyUp(page, k);
+    }
+    expect([app.sidebar, app.files, app.review, app.tab].map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1]);
+    expect(sent()).toEqual([]);
+
+    // Typing, and the page's own ⌘ keys, stay with the page.
+    fireEvent.keyDown(page, { key: "b", code: "KeyB", keyCode: 66 });
+    fireEvent.keyDown(page, { key: "a", code: "KeyA", keyCode: 65, ...mod });
+    expect(sent().map((i) => (i as { key: string }).key)).toEqual(["b", "a"]);
+    expect(app.sidebar).toHaveBeenCalledTimes(1);
   });
 
   it("saves the page as a PDF from the button or the shortcut", async () => {

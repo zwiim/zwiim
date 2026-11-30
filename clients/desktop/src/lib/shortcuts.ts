@@ -367,6 +367,17 @@ function terminalKeeps(s: Shortcut): boolean {
   return s.combo === "Mod+K" || !s.combo.split("+").includes("Mod");
 }
 
+/**
+ * A key a focused browser page leaves to the app: an app shortcut someone
+ * handles. The page keeps its own (⌘T, ⌘W, ⌘P and the rest of
+ * `browserShortcut`), which its panel takes before asking, and every key that
+ * is no app shortcut: typing, Tab, Esc, ⌘A, ⌘C and the like.
+ */
+export function appTakesFromPage(e: KeyLike): boolean {
+  const s = SHORTCUTS.find((x) => x.scope === "app" && matchesShortcut(e, x));
+  return !!s && !!handlerFor(s.id);
+}
+
 interface Subscription {
   run: (e: KeyboardEvent) => void;
   enabled: boolean;

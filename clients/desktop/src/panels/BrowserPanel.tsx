@@ -71,6 +71,7 @@ import { draggedFile, type DraggedFile } from "@/lib/file-drag";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { handToChat } from "@/lib/page-handoff";
 import { isModKey } from "@/lib/platform";
+import { appTakesFromPage } from "@/lib/shortcuts";
 import { DatePicker, FindBar, isPick, PageMenu, SelectPicker, type MenuAction, type PickRequest } from "@/panels/BrowserPageUi";
 import { RecordingBar, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
@@ -1004,7 +1005,7 @@ function viewportOf(box: { width: number; height: number }) {
 
 /**
  * The selected tab, streamed. The canvas takes the page's pointer and keys;
- * the panel's shortcuts pass through to the panel.
+ * the panel's shortcuts pass through to the panel, and the app's to the app.
  */
 export function BrowserView({
   tab,
@@ -1285,13 +1286,15 @@ export function BrowserView({
             onShortcut(s);
             return;
           }
+          // The app's own shortcuts (⌘B, ⌘⇧E, ⌘1…) go on to the app; the page never sees them.
+          if (appTakesFromPage(e)) return;
           // Paste arrives as the paste event's text, not as the key.
           if (isModKey(e) && e.key.toLowerCase() === "v") return;
           e.preventDefault();
           send(keyInput(e, "down"));
         }}
         onKeyUp={(e) => {
-          if (browserShortcut(e) || (isModKey(e) && e.key.toLowerCase() === "v")) return;
+          if (browserShortcut(e) || appTakesFromPage(e) || (isModKey(e) && e.key.toLowerCase() === "v")) return;
           e.preventDefault();
           send(keyInput(e, "up"));
         }}

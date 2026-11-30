@@ -1005,7 +1005,9 @@ scoped per surface, so one surface's `.row` never styles another's.
 Mac only. Most of this map is planned except where noted. One registry feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
 accelerators and tooltip hints (planned). Focus wins on a clash: the terminal's
 ⌘K clears, a browser page keeps ⌘T, ⌘W and ⌘P, and ⌘E edits in the file viewer
-and dictates in a text field.
+and dictates in a text field. Over a focused browser page the page keeps its
+own keys (⌘L, ⌘T, ⌘W, ⌘R, ⌘F, ⌘P, ⌘[ and ⌘]) and all typing; every other app
+shortcut (⌘B, ⌘⇧E, ⌘⇧R, ⌘1…) reaches the app and never the page.
 
 1. ⌘K palette, ⌘P file, ⌘/ sheet
 2. ⌘N new session, ⌘T new chat, ⌘W close tab, ⌘⇧T reopen
