@@ -2711,6 +2711,7 @@ impl ConnectionManager {
                         session_id: NotSet,
                         unreachable_turn: Set(None),
                         follow_ups: Set(None),
+                        instructions_delivered: Set(None),
                     };
                     let inserted = sibling.insert(txn).await?;
                     Ok((inserted.id, false))

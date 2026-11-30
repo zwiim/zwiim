@@ -5316,6 +5316,48 @@ pub struct DelegationInjection {
     /// proxies a session is offered, and at teardown to end what it was
     /// allowed. A session launched before they are made gets none.
     pub connectors: crate::connectors::runtime::SharedConnectors,
+    /// Which agent session already holds which instructions block, by
+    /// conversation, so a respawned connection resuming it sends nothing.
+    pub instructions_ledger: Arc<dyn InstructionsLedger>,
+}
+
+/// The Host's record, per conversation, of the instructions block its agent
+/// session holds (`SessionState::take_instructions_ledger_write`).
+#[async_trait::async_trait]
+pub trait InstructionsLedger: Send + Sync {
+    async fn delivered(&self, conversation_id: i32) -> Option<String>;
+    async fn set_delivered(&self, conversation_id: i32, record: Option<&str>);
+}
+
+/// [`InstructionsLedger`] on the conversation row
+/// (`conversation.instructions_delivered`). A database error reads as no
+/// record, so the block goes again.
+pub struct DbInstructionsLedger {
+    pub db: Arc<crate::db::AppDatabase>,
+}
+
+#[async_trait::async_trait]
+impl InstructionsLedger for DbInstructionsLedger {
+    async fn delivered(&self, conversation_id: i32) -> Option<String> {
+        crate::db::service::conversation_service::instructions_delivered(&self.db.conn, conversation_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(conversation_id, "[Harness] reading the instructions record failed: {e}");
+                None
+            })
+    }
+
+    async fn set_delivered(&self, conversation_id: i32, record: Option<&str>) {
+        if let Err(e) = crate::db::service::conversation_service::set_instructions_delivered(
+            &self.db.conn,
+            conversation_id,
+            record,
+        )
+        .await
+        {
+            tracing::warn!(conversation_id, "[Harness] saving the instructions record failed: {e}");
+        }
+    }
 }
 
 /// The user's instructions that apply to an agent launched in `cwd`.
@@ -10711,7 +10753,7 @@ async fn run_conversation_loop<'a>(
     let mut config_drift_to_reassert: Vec<(String, String)> = Vec::new();
     // A session opened here (new, load, resume, or a fork carrying on in its
     // child) may not hold Zwiim's instructions block: its first turn carries it.
-    state.write().await.instructions_lost();
+    state.write().await.instructions_session_opened();
     // Set on Cancel until the agent answers the cancelled prompt; see
     // `is_cancelled_turn_prose`.
     let mut cancelled_prompt: Option<CancelledPrompt> = None;
@@ -10834,6 +10876,15 @@ async fn run_conversation_loop<'a>(
                 // and cross-client broadcast. Only the final agent-bound prompt
                 // receives Host notices and the machine routing block derived
                 // from agent badges.
+                // A resumed agent session may already hold the block: ask the
+                // Host's record once, before the session's first turn.
+                if let Some(ledger) = delegation_injection.map(|i| &i.instructions_ledger) {
+                    let due = state.read().await.instructions_ledger_due();
+                    if let Some(conversation_id) = due {
+                        let saved = ledger.delivered(conversation_id).await;
+                        state.write().await.apply_instructions_ledger(saved);
+                    }
+                }
                 let (delegation_enabled, instructions, notices) = {
                     let mut st = state.write().await;
                     let notices = with_plan_mode_notice(notices, &blocks, st.config_options.as_deref());
@@ -11684,6 +11735,19 @@ async fn run_conversation_loop<'a>(
                                 _ => {}
                             }
                         }
+                    }
+                }
+
+                // The turn delivered the block, or the agent compacted: keep
+                // the Host's record in step.
+                if let Some(ledger) = delegation_injection.map(|i| &i.instructions_ledger) {
+                    let write = {
+                        let mut st = state.write().await;
+                        st.conversation_id
+                            .zip(st.take_instructions_ledger_write())
+                    };
+                    if let Some((conversation_id, record)) = write {
+                        ledger.set_delivered(conversation_id, record.as_deref()).await;
                     }
                 }
 
@@ -20706,6 +20770,22 @@ mod tests {
         updates: fn(usize) -> Vec<SessionUpdate>,
         settled: fn(&SessionState) -> bool,
     ) -> (Vec<String>, Arc<RwLock<SessionState>>) {
+        let ids: Vec<String> = (0..sessions.len()).map(|i| format!("s-{i}")).collect();
+        let sessions: Vec<(&str, &[&str])> =
+            ids.iter().map(String::as_str).zip(sessions.iter().copied()).collect();
+        Box::pin(run_fake_sessions_on(agent_type, block, &sessions, updates, settled, None)).await
+    }
+
+    /// [`run_fake_sessions`] with each session's agent session id given, and
+    /// the connection made with `injection` for conversation 7.
+    async fn run_fake_sessions_on(
+        agent_type: AgentType,
+        block: Option<&str>,
+        sessions: &[(&str, &[&str])],
+        updates: fn(usize) -> Vec<SessionUpdate>,
+        settled: fn(&SessionState) -> bool,
+        injection: Option<DelegationInjection>,
+    ) -> (Vec<String>, Arc<RwLock<SessionState>>) {
         let (host_end, agent_end) = sacp::Channel::duplex();
         let received = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let recorded = Arc::clone(&received);
@@ -20749,10 +20829,13 @@ mod tests {
             None,
         );
         initial.instructions_block = block.map(Arc::from);
+        if injection.is_some() {
+            initial.conversation_id = Some(7);
+        }
         let state = Arc::new(RwLock::new(initial));
-        let sessions: Vec<Vec<String>> = sessions
+        let sessions: Vec<(String, Vec<String>)> = sessions
             .iter()
-            .map(|prompts| prompts.iter().map(|p| p.to_string()).collect())
+            .map(|(id, prompts)| (id.to_string(), prompts.iter().map(|p| p.to_string()).collect()))
             .collect();
         let host_state = Arc::clone(&state);
         Client
@@ -20765,11 +20848,13 @@ mod tests {
                 let ledger = background_watch::PromptLedger::shared();
                 let stderr_tail = Arc::new(StderrTail::new());
                 let mut sent = 0u64;
-                for (i, prompts) in sessions.into_iter().enumerate() {
+                for (id, prompts) in sessions {
                     let mut session = cx.attach_session(
-                        NewSessionResponse::new(SessionId::new(format!("s-{i}"))),
+                        NewSessionResponse::new(SessionId::new(id.clone())),
                         Default::default(),
                     )?;
+                    emit_with_state(&host_state, &emitter, AcpEvent::SessionStarted { session_id: id })
+                        .await;
                     let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
                     let driver_state = Arc::clone(&host_state);
                     let driver = tokio::spawn(async move {
@@ -20803,7 +20888,9 @@ mod tests {
                         cmd_tx.send(ConnectionCommand::Disconnect).await.unwrap();
                         sent
                     });
-                    run_conversation_loop(
+                    // Boxed: the loop's future is far too big for a test
+                    // thread's stack (production runs it on its own thread).
+                    Box::pin(run_conversation_loop(
                         &mut session,
                         "conn-harness",
                         &emitter,
@@ -20815,9 +20902,9 @@ mod tests {
                         "/tmp",
                         false,
                         &ledger,
-                        None,
+                        injection.as_ref(),
                         &stderr_tail,
-                    )
+                    ))
                     .await?;
                     sent = driver.await.unwrap();
                 }
@@ -20828,6 +20915,82 @@ mod tests {
         agent.abort();
         let received = received.lock().unwrap().clone();
         (received, state)
+    }
+
+    /// A respawned connection (a fresh state, as after the idle sweep or a
+    /// Host restart) resuming the agent session that already holds the block
+    /// sends nothing. A new agent session, or changed instructions, does.
+    #[tokio::test]
+    async fn a_respawn_resuming_the_same_agent_session_sends_no_block() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let changed = crate::harness::instructions_block("Be brief.");
+        for agent in [AgentType::Gemini, AgentType::Grok] {
+            let ledger = Arc::new(MemoryInstructionsLedger::default());
+            let injection = || DelegationInjection {
+                instructions_ledger: Arc::clone(&ledger) as Arc<dyn InstructionsLedger>,
+                ..test_delegation_injection(Arc::new(TestAllAgentsAvailable))
+            };
+            let run = async |block: &str, sid: &str, prompt: &str| {
+                Box::pin(run_fake_sessions_on(
+                    agent,
+                    Some(block),
+                    &[(sid, &[prompt])],
+                    no_updates,
+                    always,
+                    Some(injection()),
+                ))
+                .await
+                .0
+            };
+            assert_eq!(run(&block, "s-1", "a").await, [format!("a\n\n{block}")], "{agent:?}");
+            assert_eq!(run(&block, "s-1", "b").await, ["b"], "respawn: {agent:?}");
+            assert_eq!(run(&block, "s-1", "c").await, ["c"], "again: {agent:?}");
+            assert_eq!(
+                run(&block, "s-2", "d").await,
+                [format!("d\n\n{block}")],
+                "a new agent session: {agent:?}"
+            );
+            assert_eq!(
+                run(&changed, "s-2", "e").await,
+                [format!("e\n\n{changed}")],
+                "changed instructions: {agent:?}"
+            );
+            assert_eq!(run(&changed, "s-2", "f").await, ["f"], "{agent:?}");
+        }
+    }
+
+    /// A compaction since the block was delivered clears the record: the
+    /// respawned connection sends it again.
+    #[tokio::test]
+    async fn a_respawn_after_a_compaction_sends_the_block() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let ledger = Arc::new(MemoryInstructionsLedger::default());
+        let injection = || DelegationInjection {
+            instructions_ledger: Arc::clone(&ledger) as Arc<dyn InstructionsLedger>,
+            ..test_delegation_injection(Arc::new(TestAllAgentsAvailable))
+        };
+        let compact_second: fn(usize) -> Vec<SessionUpdate> =
+            |n| if n == 1 { compaction_tool_call(0) } else { Vec::new() };
+        let (first, _) = Box::pin(run_fake_sessions_on(
+            AgentType::Gemini,
+            Some(&block),
+            &[("s-1", &["a", "b"])],
+            compact_second,
+            |s| s.turns_completed != 2 || s.owes_instructions(),
+            Some(injection()),
+        ))
+        .await;
+        assert_eq!(first, [format!("a\n\n{block}"), "b".to_string()]);
+        let (again, _) = Box::pin(run_fake_sessions_on(
+            AgentType::Gemini,
+            Some(&block),
+            &[("s-1", &["c"])],
+            no_updates,
+            always,
+            Some(injection()),
+        ))
+        .await;
+        assert_eq!(again, [format!("c\n\n{block}")]);
     }
 
     fn no_updates(_: usize) -> Vec<SessionUpdate> {
@@ -27239,6 +27402,26 @@ mod tests {
                 as Arc<dyn crate::acp::plan_approval::SessionPlanApprovalAccess>,
             user_instructions: Arc::new(TestNoUserInstructions),
             connectors: Default::default(),
+            instructions_ledger: Arc::new(MemoryInstructionsLedger::default()),
+        }
+    }
+
+    /// An [`InstructionsLedger`] in memory, by conversation.
+    #[derive(Default)]
+    pub(crate) struct MemoryInstructionsLedger(std::sync::Mutex<HashMap<i32, String>>);
+
+    #[async_trait::async_trait]
+    impl InstructionsLedger for MemoryInstructionsLedger {
+        async fn delivered(&self, conversation_id: i32) -> Option<String> {
+            self.0.lock().unwrap().get(&conversation_id).cloned()
+        }
+
+        async fn set_delivered(&self, conversation_id: i32, record: Option<&str>) {
+            let mut saved = self.0.lock().unwrap();
+            match record {
+                Some(record) => saved.insert(conversation_id, record.to_string()),
+                None => saved.remove(&conversation_id),
+            };
         }
     }
 

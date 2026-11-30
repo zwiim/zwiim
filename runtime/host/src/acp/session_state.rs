@@ -894,6 +894,13 @@ pub struct SessionState {
     instructions_sent: Option<u64>,
     /// The epoch whose block a turn the agent completed carried.
     instructions_delivered: Option<u64>,
+    /// The epoch the agent session was opened at; a later one is a compaction.
+    instructions_opened: u64,
+    /// The Host's record of what the opened session holds was read.
+    instructions_ledger_read: bool,
+    /// What to save on the conversation row once the turn ends: the record of
+    /// the delivered block, or `None` once the agent compacted.
+    instructions_ledger_write: Option<Option<String>>,
 }
 
 impl SessionState {
@@ -979,14 +986,66 @@ impl SessionState {
             instructions_epoch: 0,
             instructions_sent: None,
             instructions_delivered: None,
+            instructions_opened: 0,
+            instructions_ledger_read: false,
+            instructions_ledger_write: None,
         }
     }
 
-    /// The agent session may no longer hold the instructions block: the
-    /// connection opened a session on it, or the agent compacted its context.
-    /// The next turn that can carry the block does.
+    /// The connection opened an agent session (new, load, resume, or a fork
+    /// carrying on in its child). Its first turn carries the block, unless the
+    /// Host's record says this session already holds it
+    /// ([`Self::apply_instructions_ledger`]).
+    pub fn instructions_session_opened(&mut self) {
+        self.instructions_epoch += 1;
+        self.instructions_opened = self.instructions_epoch;
+        self.instructions_ledger_read = false;
+    }
+
+    /// `<block digest> <agent session id>`: what the conversation row keeps
+    /// once the block reached this agent session.
+    fn instructions_record(&self) -> Option<String> {
+        let block = self.instructions_block.as_deref()?;
+        let session = self.external_id.as_deref()?;
+        Some(format!("{} {session}", crate::harness::block_digest(block)))
+    }
+
+    /// The conversation whose record to read before this session's first
+    /// turn: owed, nothing compacted since it opened, not read yet.
+    pub fn instructions_ledger_due(&self) -> Option<i32> {
+        (!self.instructions_ledger_read
+            && self.owes_instructions()
+            && self.instructions_epoch == self.instructions_opened)
+            .then_some(self.conversation_id)
+            .flatten()
+    }
+
+    /// The conversation row's record, read: when it names this very block on
+    /// this very agent session, the session already holds it.
+    pub fn apply_instructions_ledger(&mut self, saved: Option<String>) {
+        self.instructions_ledger_read = true;
+        if self.owes_instructions()
+            && self.instructions_epoch == self.instructions_opened
+            && saved.is_some()
+            && saved == self.instructions_record()
+        {
+            self.instructions_delivered = Some(self.instructions_epoch);
+        }
+    }
+
+    /// What to save on the conversation row, once.
+    pub fn take_instructions_ledger_write(&mut self) -> Option<Option<String>> {
+        self.instructions_ledger_write.take()
+    }
+
+    /// The agent compacted its context, so its session may no longer hold
+    /// the instructions block: the next turn that can carry it does, and the
+    /// conversation row forgets it was delivered.
     pub fn instructions_lost(&mut self) {
         self.instructions_epoch += 1;
+        if self.instructions_block.is_some() {
+            self.instructions_ledger_write = Some(None);
+        }
     }
 
     /// The instructions block for the turn `blocks` is about to start, when
@@ -1026,6 +1085,11 @@ impl SessionState {
             "end_turn" | "max_tokens" | "max_turn_requests" | "refusal"
         ) {
             self.instructions_delivered = Some(epoch);
+            if epoch == self.instructions_epoch {
+                if let Some(record) = self.instructions_record() {
+                    self.instructions_ledger_write = Some(Some(record));
+                }
+            }
         }
     }
 
@@ -6109,7 +6173,7 @@ mod tests {
     #[test]
     fn the_instructions_block_goes_once_per_agent_session() {
         let mut s = fresh_state();
-        s.instructions_lost();
+        s.instructions_session_opened();
         assert_eq!(s.take_instructions(&says("hi")), None, "no block, nothing owed");
         assert!(!s.owes_instructions());
 
@@ -6121,7 +6185,7 @@ mod tests {
         assert_eq!(s.take_instructions(&says("again")), None);
         turn_end(&mut s, "end_turn");
 
-        s.instructions_lost();
+        s.instructions_session_opened();
         assert_eq!(s.take_instructions(&says("resumed")).as_deref(), Some("BLOCK"));
         turn_end(&mut s, "end_turn");
         assert_eq!(s.take_instructions(&says("then")), None);
@@ -6199,5 +6263,85 @@ mod tests {
             s.apply_event(&compaction(meta));
         }
         assert!(!s.owes_instructions());
+    }
+
+    /// A connection on agent session `sid` of conversation 7, the block open.
+    fn opened(block: &str, sid: &str) -> SessionState {
+        let mut s = fresh_state();
+        s.instructions_block = Some(Arc::from(block));
+        s.conversation_id = Some(7);
+        s.external_id = Some(sid.into());
+        s.instructions_session_opened();
+        s
+    }
+
+    /// The record a turn that carried `block` on `sid` saves.
+    fn delivered_record(block: &str, sid: &str) -> Option<String> {
+        let mut s = opened(block, sid);
+        assert_eq!(s.instructions_ledger_due(), Some(7));
+        s.apply_instructions_ledger(None);
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "end_turn");
+        s.take_instructions_ledger_write().expect("a record to save")
+    }
+
+    /// A respawned connection resuming the agent session that already holds
+    /// this very block sends nothing; another session, or another block, does.
+    #[test]
+    fn a_resumed_session_that_holds_the_block_is_not_sent_it_again() {
+        let saved = delivered_record("BLOCK", "s-1");
+        assert!(saved.is_some());
+
+        let mut same = opened("BLOCK", "s-1");
+        assert_eq!(same.instructions_ledger_due(), Some(7));
+        same.apply_instructions_ledger(saved.clone());
+        assert!(!same.owes_instructions());
+        assert_eq!(same.take_instructions(&says("hi")), None);
+        assert_eq!(same.instructions_ledger_due(), None, "read once");
+
+        // A new agent session (new, the load→new fallback, a fork).
+        let mut other = opened("BLOCK", "s-2");
+        other.apply_instructions_ledger(saved.clone());
+        assert!(other.take_instructions(&says("hi")).is_some());
+
+        // Instructions that changed since.
+        let mut changed = opened("BLOCK 2", "s-1");
+        changed.apply_instructions_ledger(saved.clone());
+        assert!(changed.take_instructions(&says("hi")).is_some());
+
+        // A compaction since the session opened.
+        let mut compacted = opened("BLOCK", "s-1");
+        compacted.instructions_lost();
+        assert_eq!(compacted.instructions_ledger_due(), None);
+        compacted.apply_instructions_ledger(saved);
+        assert!(compacted.take_instructions(&says("hi")).is_some());
+    }
+
+    /// What the connection saves: the record once a turn delivered the block,
+    /// a clear once the agent compacted, nothing otherwise.
+    #[test]
+    fn the_ledger_learns_deliveries_and_compactions() {
+        let mut s = opened("BLOCK", "s-1");
+        assert_eq!(s.take_instructions_ledger_write(), None);
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "cancelled");
+        assert_eq!(s.take_instructions_ledger_write(), None, "not delivered");
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "end_turn");
+        let saved = s.take_instructions_ledger_write().unwrap();
+        assert_eq!(
+            saved,
+            Some(format!("{} s-1", crate::harness::block_digest("BLOCK")))
+        );
+        assert_eq!(s.take_instructions_ledger_write(), None, "taken once");
+        s.instructions_lost();
+        assert_eq!(s.take_instructions_ledger_write(), Some(None));
+        // No block (a native agent): nothing to keep.
+        let mut native = fresh_state();
+        native.conversation_id = Some(7);
+        native.instructions_session_opened();
+        native.instructions_lost();
+        assert_eq!(native.instructions_ledger_due(), None);
+        assert_eq!(native.take_instructions_ledger_write(), None);
     }
 }

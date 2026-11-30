@@ -231,6 +231,12 @@ pub fn instructions_block(text: &str) -> String {
     )
 }
 
+/// A short digest of an instructions block, for the Host's record of which
+/// agent session already holds it.
+pub fn block_digest(block: &str) -> String {
+    digest(block)
+}
+
 /// Stage 3: the user's turn as the agent receives it. The session's
 /// instructions block ([`instructions_block`]), when the session still owes
 /// it, then the Host notices queued for the session, ride on the turn's last

@@ -195,6 +195,9 @@ pub fn build_delegation_stack(
         db: db_arc.clone(),
         path: instructions_path,
     }) as Arc<dyn crate::acp::connection::UserInstructionsLookup>;
+    let instructions_ledger = Arc::new(crate::acp::connection::DbInstructionsLedger {
+        db: db_arc.clone(),
+    }) as Arc<dyn crate::acp::connection::InstructionsLedger>;
     let status_lookup = Arc::new(DbChildStatusLookup { db: db_arc }) as Arc<dyn ChildStatusLookup>;
     let meta_writer = Arc::new(ConnectionManagerMetaWriter {
         manager: cm_arc.clone(),
@@ -245,6 +248,7 @@ pub fn build_delegation_stack(
         }) as Arc<dyn crate::acp::plan_approval::SessionPlanApprovalAccess>,
         user_instructions,
         connectors,
+        instructions_ledger,
     });
 
     (

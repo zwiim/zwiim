@@ -90,6 +90,12 @@ pub struct Model {
     /// queued.
     #[sea_orm(column_type = "Text", nullable)]
     pub follow_ups: Option<String>,
+    /// Zwiim-owned: the session-instructions block the agent session already
+    /// holds, as `<block digest> <agent session id>`, so resuming that session
+    /// doesn't send it again. NULL means none known: never sent, or lost to a
+    /// compaction since.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub instructions_delivered: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
