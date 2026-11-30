@@ -217,6 +217,11 @@ describe("worktree operations", () => {
     expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a", delete_branch: false });
     await t.controller.removeWorktree("a");
     expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a" });
+    // Only a forced removal names what it discards.
+    await t.controller.removeWorktree("a", { force: true, discard: ["x.ts"] });
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a", force: true, discard: ["x.ts"] });
+    await t.controller.removeWorktree("a", { discard: ["x.ts"] });
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a" });
   });
 
   it("continues a worktree after its merged PR, as a mutating request, and shows the new branch at once", async () => {

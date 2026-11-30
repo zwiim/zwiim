@@ -3848,6 +3848,19 @@ async fn worktree_create_diff_and_guarded_removal() {
         )
     );
     assert!(terminal_ids(h.ok("terminal.list", json!({})).await).contains(&tid));
+    // Forced, it discards only what the person was shown.
+    assert_eq!(
+        h.err_details(
+            "workspace.remove_worktree",
+            json!({"workspace_id": wt_id, "force": true, "discard": ["not-this.txt"]})
+        )
+        .await,
+        (
+            StatusCode::CONFLICT,
+            "workspace_dirty".into(),
+            Some(json!({"changes": 1}))
+        )
+    );
     let removed = h
         .ok(
             "workspace.remove_worktree",

@@ -764,7 +764,9 @@ use serde::{Deserialize, Serialize};
 /// `{pull_requests: [{number, title, head, author, draft, fork, updated_at}]}`,
 /// the open ones, most recently updated first. `git.push {workspace_id}`
 /// pushes the branch (never forced) and returns `{remote, branch}`.
-/// `workspace.remove_worktree` takes `delete_branch`, over the setting. A
+/// `workspace.remove_worktree` takes `delete_branch`, over the setting, and
+/// `discard`: with `force`, the uncommitted files the person saw; any other
+/// change is refused with `workspace_dirty` instead of discarded. A
 /// session summary carries `attention`, `needs_you` or `failed`, while its
 /// live agent waits on the person or its last turn failed; absent otherwise.
 /// `workspace.worktree_options`.

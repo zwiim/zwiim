@@ -1271,6 +1271,10 @@ pub struct WorktreeRemoveParams {
     /// `git.delete_branch_on_remove` setting decides when absent.
     #[serde(default)]
     pub delete_branch: Option<bool>,
+    /// With `force`: the uncommitted files the person saw. Any other change
+    /// is refused with `workspace_dirty` instead of discarded.
+    #[serde(default)]
+    pub discard: Option<Vec<String>>,
 }
 
 pub async fn workspace_remove_worktree(
@@ -1285,13 +1289,14 @@ pub async fn workspace_remove_worktree(
     };
     let delete_branch = delete.then_some(&host);
     Ok(Json(
-        workspace::remove_worktree(
+        workspace::remove_worktree_discarding(
             &state.db,
             &state.emitter,
             &state.connection_manager,
             &state.terminal_manager,
             &p.workspace_id,
             p.force,
+            p.discard.as_deref(),
             delete_branch,
         )
         .await?,

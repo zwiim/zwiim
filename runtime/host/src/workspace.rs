@@ -1308,6 +1308,34 @@ pub async fn remove_worktree(
     force: bool,
     delete_branch: Option<&GitHost<'_>>,
 ) -> Result<WorktreeRemoved, ZwiimError> {
+    remove_worktree_discarding(
+        db,
+        emitter,
+        connections,
+        terminals,
+        workspace_id,
+        force,
+        None,
+        delete_branch,
+    )
+    .await
+}
+
+/// [`remove_worktree`], discarding only the uncommitted files the person
+/// was shown: with `force` and `discard`, any other change (one made since
+/// they were listed), or a listed file no longer changed, is refused with
+/// `workspace_dirty` rather than thrown away.
+#[allow(clippy::too_many_arguments)]
+pub async fn remove_worktree_discarding(
+    db: &AppDatabase,
+    emitter: &EventEmitter,
+    connections: &ConnectionManager,
+    terminals: &TerminalManager,
+    workspace_id: &str,
+    force: bool,
+    discard: Option<&[String]>,
+    delete_branch: Option<&GitHost<'_>>,
+) -> Result<WorktreeRemoved, ZwiimError> {
     let wt = resolve(&db.conn, workspace_id).await?;
     let Some(root_id) = wt.parent_id else {
         return Err(ZwiimError::invalid_input(
@@ -1353,10 +1381,19 @@ pub async fn remove_worktree(
         ));
     }
 
-    if !force && path.exists() {
-        let changes = folders::git_status(wt.path.clone(), None).await?.len();
-        if changes > 0 {
-            return Err(ZwiimError::workspace_dirty(changes));
+    if path.exists() && (!force || discard.is_some()) {
+        let changed = folders::git_status(wt.path.clone(), None).await?;
+        let refused = match discard.filter(|_| force) {
+            None => !changed.is_empty(),
+            Some(listed) => {
+                let listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
+                let now: HashSet<&str> = changed.iter().map(|c| c.file.as_str()).collect();
+                // Nothing changed is nothing lost.
+                !now.is_empty() && listed != now
+            }
+        };
+        if refused {
+            return Err(ZwiimError::workspace_dirty(changed.len()));
         }
     }
 
@@ -3575,6 +3612,54 @@ mod tests {
         crate::repository_settings::update(&db.conn, workspace_id, &values)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn forced_removal_discards_only_the_files_listed() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let agents = ConnectionManager::new();
+        let terminals = TerminalManager::new();
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let path = Path::new(&wt.path);
+        std::fs::write(path.join("seen"), "").unwrap();
+        let remove = |discard: Vec<String>| {
+            let (db, emitter, agents, terminals, id) =
+                (&db, &emitter, &agents, &terminals, wt.workspace_id.clone());
+            async move {
+                remove_worktree_discarding(
+                    db,
+                    emitter,
+                    agents,
+                    terminals,
+                    &id,
+                    true,
+                    Some(&discard),
+                    None,
+                )
+                .await
+            }
+        };
+
+        // A change made after the list was read is refused, never discarded.
+        std::fs::write(path.join("made-since"), "").unwrap();
+        let err = remove(vec!["seen".into()]).await.unwrap_err();
+        assert_eq!(err.code, "workspace_dirty");
+        assert!(path.join("made-since").exists());
+
+        // So is a listed file that is no longer the only change.
+        std::fs::remove_file(path.join("made-since")).unwrap();
+        let err = remove(vec!["seen".into(), "gone".into()])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "workspace_dirty");
+
+        // Exactly what was shown: discarded and removed.
+        remove(vec!["seen".into()]).await.expect("removed");
+        assert!(!path.exists());
     }
 
     #[cfg(unix)]

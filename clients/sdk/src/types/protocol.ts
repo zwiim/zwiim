@@ -2963,9 +2963,13 @@ export interface Operations {
     { workspace_id: string; base?: string; from_pr?: number; run_setup?: boolean },
     WorktreeCreated,
   ];
-  /** `delete_branch` overrides `git.delete_branch_on_remove` for this call (`workspace.worktree_options`). */
+  /**
+   * `delete_branch` overrides `git.delete_branch_on_remove` for this call. `discard` (with `force`): the
+   * uncommitted files the person saw; any other change is refused with `workspace_dirty`. Both
+   * `workspace.worktree_options`.
+   */
   "workspace.remove_worktree": [
-    { workspace_id: string; force?: boolean; delete_branch?: boolean },
+    { workspace_id: string; force?: boolean; delete_branch?: boolean; discard?: string[] },
     WorktreeRemoved,
   ];
   "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];

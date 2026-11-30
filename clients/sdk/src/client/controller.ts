@@ -420,12 +420,13 @@ export class HostController {
    */
   async removeWorktree(
     workspace_id: string,
-    opts: { force?: boolean; delete_branch?: boolean } = {},
+    opts: { force?: boolean; delete_branch?: boolean; discard?: string[] } = {},
   ): Promise<WorktreeRemoved> {
     const removed = await this.client.request("workspace.remove_worktree", {
       workspace_id,
       ...(opts.force ? { force: true } : {}),
       ...(opts.delete_branch !== undefined ? { delete_branch: opts.delete_branch } : {}),
+      ...(opts.force && opts.discard ? { discard: opts.discard } : {}),
     });
     return removed;
   }
