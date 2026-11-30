@@ -5,6 +5,7 @@ import { UPLOAD_TIMEOUT_MS } from "./attachments";
 import { hasCapability } from "./client/compat";
 import type { ConnectionState } from "./client/connection";
 import type { HostClient } from "./client/host-client";
+import type { FileTreeNode } from "./types/protocol";
 
 /** Bytes asked for per range; the Host returns at most 8 MiB. */
 export const RANGE_BYTES = 4 * 1024 * 1024;
@@ -102,4 +103,34 @@ export async function readRange(
     { timeoutMs: RANGE_TIMEOUT_MS },
   );
   return { bytes: decodeBase64(f.data), size: f.size, name: f.name, mime_type: f.mime_type };
+}
+
+/** Which entries a folder listing shows beyond the default. */
+export interface ListRules {
+  /** What `.gitignore` names; such entries come back marked `ignored`. */
+  ignored?: boolean;
+  /** Dotfiles. */
+  hidden?: boolean;
+}
+
+/**
+ * One folder's entries (`""` for the workspace root). The rules go only to a
+ * Host with `workspace.tree_filter`: an older one refuses the fields, and lists
+ * everything anyway.
+ */
+export function listFolder(
+  client: FileReader,
+  workspaceId: string,
+  path: string,
+  rules: ListRules = {},
+): Promise<FileTreeNode[]> {
+  const filters = hasCapability(client.state.compat, "workspace.tree_filter")
+    ? { include_ignored: !!rules.ignored, include_hidden: !!rules.hidden }
+    : {};
+  return client.request("workspace.tree", {
+    workspace_id: workspaceId,
+    ...(path ? { path } : {}),
+    max_depth: 1,
+    ...filters,
+  });
 }

@@ -873,9 +873,47 @@ export interface WorkspaceDetail extends WorkspaceInfo {
   default_agent: AgentType | null;
 }
 
+/** `ignored`: named by `.gitignore` (or `.ignore`); listed only with `include_ignored`. */
 export type FileTreeNode =
-  | { kind: "file"; name: string; path: string }
-  | { kind: "dir"; name: string; path: string; children: FileTreeNode[]; symlink?: boolean };
+  | { kind: "file"; name: string; path: string; ignored?: boolean }
+  | { kind: "dir"; name: string; path: string; children: FileTreeNode[]; symlink?: boolean; ignored?: boolean };
+
+/** `files.find`: files whose name or path holds the query, best first. */
+export interface FoundFiles {
+  files: { name: string; path: string }[];
+  /** More may match than were returned. */
+  truncated: boolean;
+}
+
+/** One matching line. `start`/`end` mark the match in `text` (JavaScript string offsets). */
+export interface SearchMatch {
+  path: string;
+  /** 1-based. */
+  line: number;
+  /** The line, or the part of a long one around the match. */
+  text: string;
+  start: number;
+  end: number;
+}
+
+/** `files.search`: matching lines, file by file. */
+export interface SearchResults {
+  matches: SearchMatch[];
+  /** More may match: a cap or the time limit ended the search. */
+  truncated: boolean;
+}
+
+/** Which files `files.find` and `files.search` look at, and how many they return. */
+export interface FileQueryScope {
+  /** A folder to look in; the whole workspace when absent. */
+  path?: string;
+  include_ignored?: boolean;
+  include_hidden?: boolean;
+  /** 200 unless asked; 1,000 at most. */
+  limit?: number;
+  /** A newer call with the same id stops this one on the Host. */
+  query_id?: string;
+}
 
 export interface FileContent {
   path: string;
@@ -2723,10 +2761,29 @@ export interface Operations {
   /** Make one folder `name` inside the folder `path` (folder names under home); `already_exists` if taken. */
   "workspace.create_folder": [{ path: string[]; name: string }, BrowseEntry];
   "workspace.open": [{ workspace_id: string }, WorkspaceDetail];
+  /**
+   * A folder's entries. Ignored files and dotfiles are left out unless
+   * `include_ignored` / `include_hidden` (Hosts with `workspace.tree_filter`;
+   * older ones refuse the fields and list everything).
+   */
   "workspace.tree": [
-    { workspace_id: string; path?: string; max_depth?: number },
+    { workspace_id: string; path?: string; max_depth?: number; include_ignored?: boolean; include_hidden?: boolean },
     FileTreeNode[],
   ];
+  /** Files by name or path, ignoring case (Hosts with `files.find`). */
+  "files.find": [{ workspace_id: string; query: string } & FileQueryScope, FoundFiles];
+  /**
+   * Lines in text files that match (Hosts with `files.search`); links, binary
+   * files and files over 1 MB are skipped. A bad regex is `invalid_input`.
+   */
+  "files.search": [
+    { workspace_id: string; query: string; regex?: boolean; case_sensitive?: boolean; whole_word?: boolean } & FileQueryScope,
+    SearchResults,
+  ];
+  /** Rename in the same folder (Hosts with `files.rename`); a taken name is `already_exists`. */
+  "files.rename": [{ workspace_id: string; path: string; new_name: string }, { path: string }];
+  /** Delete a file, or a folder and what it holds (Hosts with `files.delete`). A link goes, not its target. */
+  "files.delete": [{ workspace_id: string; path: string }, Record<string, never>];
   "files.read": [{ workspace_id: string; path: string }, FileContent];
   /**
    * Replace a text file's content (Hosts with `files.write`). With `etag` from
@@ -3282,6 +3339,8 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "workspace.create_worktree",
   "attachments.upload",
   "files.write",
+  "files.rename",
+  "files.delete",
   "workspace.remove_worktree",
   "workspace.remove",
   "workspace.group_create",

@@ -64,6 +64,10 @@ const OPS: &[&str] = &[
     "files.read",
     "files.write",
     "files.create",
+    "files.rename",
+    "files.delete",
+    "files.find",
+    "files.search",
     "files.download",
     "attachments.upload",
     "git.status",
@@ -6474,6 +6478,146 @@ async fn files_download_guard_keeps_a_link_away_from_hidden_files() {
         json!({"workspace_id": wid, "path": "env.txt"}),
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_tree_hides_ignored_and_hidden_files_unless_asked() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::write(wt.join(".gitignore"), "build/\n").unwrap();
+    std::fs::create_dir(wt.join("build")).unwrap();
+    std::fs::write(wt.join("build/out.js"), "x").unwrap();
+    std::fs::write(wt.join(".env"), "x").unwrap();
+    let names = |tree: &Value| -> Vec<(String, bool)> {
+        tree.as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["name"].as_str().unwrap().to_string(), n["ignored"] == true))
+            .collect()
+    };
+    let plain = names(&h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1})).await);
+    assert!(!plain.iter().any(|(n, _)| n == "build" || n.starts_with('.')), "{plain:?}");
+    let all = names(
+        &h.ok(
+            "workspace.tree",
+            json!({"workspace_id": wid, "max_depth": 1, "include_ignored": true, "include_hidden": true}),
+        )
+        .await,
+    );
+    assert!(all.contains(&("build".into(), true)), "{all:?}");
+    assert!(all.contains(&(".env".into(), false)), "{all:?}");
+}
+
+#[tokio::test]
+async fn find_and_search_list_matches_and_stay_inside_the_workspace() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::create_dir_all(wt.join("src")).unwrap();
+    std::fs::write(wt.join("src/needle.txt"), "one\nfind the needle here\n").unwrap();
+    let outside = h._dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("needle-secret.txt"), "needle outside\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
+
+    let found = h
+        .ok("files.find", json!({"workspace_id": wid, "query": "needle", "query_id": "panel"}))
+        .await;
+    assert_eq!(found["files"], json!([{"name": "needle.txt", "path": "src/needle.txt"}]), "{found}");
+    assert_eq!(found["truncated"], false);
+    let hits = h
+        .ok("files.search", json!({"workspace_id": wid, "query": "NEEDLE"}))
+        .await;
+    assert_eq!(
+        hits["matches"],
+        json!([{"path": "src/needle.txt", "line": 2, "text": "find the needle here", "start": 9, "end": 15}]),
+        "{hits}"
+    );
+    let scoped = h
+        .ok("files.search", json!({"workspace_id": wid, "query": "needle", "path": "src", "limit": 1}))
+        .await;
+    assert_eq!(scoped["matches"].as_array().unwrap().len(), 1);
+
+    let outside_path = outside.to_string_lossy().into_owned();
+    for op in ["files.find", "files.search"] {
+        for path in ["../", outside_path.as_str(), "away", "src/../.."] {
+            let (status, _) = h
+                .err(op, json!({"workspace_id": wid, "query": "needle", "path": path}))
+                .await;
+            assert!(status.is_client_error(), "{op} {path}: {status}");
+        }
+        assert_eq!(
+            h.err(op, json!({"workspace_id": wid, "query": ""})).await.1,
+            "invalid_input",
+            "{op}"
+        );
+    }
+    assert_eq!(
+        h.err("files.search", json!({"workspace_id": wid, "query": "(", "regex": true}))
+            .await
+            .1,
+        "invalid_input"
+    );
+}
+
+#[tokio::test]
+async fn rename_and_delete_stay_inside_the_workspace() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::create_dir_all(wt.join("dir/sub")).unwrap();
+    std::fs::write(wt.join("dir/sub/a.txt"), "a").unwrap();
+    std::fs::write(wt.join("b.txt"), "b").unwrap();
+
+    let renamed = h
+        .ok("files.rename", json!({"workspace_id": wid, "path": "dir/sub/a.txt", "new_name": "c.txt"}))
+        .await;
+    assert_eq!(renamed["path"], "dir/sub/c.txt");
+    assert!(wt.join("dir/sub/c.txt").is_file() && !wt.join("dir/sub/a.txt").exists());
+    assert_eq!(
+        h.err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "dir"}))
+            .await
+            .1,
+        "already_exists"
+    );
+    for new_name in ["../b.txt", "x/y", "", ".git"] {
+        let (status, _) = h
+            .err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": new_name}))
+            .await;
+        assert!(status.is_client_error(), "{new_name}: {status}");
+    }
+
+    let outside = h._dir.path().join("keep");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious.txt"), "keep me").unwrap();
+    let outside_file = outside.join("precious.txt").to_string_lossy().into_owned();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
+    for path in ["../keep/precious.txt", outside_file.as_str(), "away/precious.txt", "", ".git", ".git/HEAD"] {
+        for (op, body) in [
+            ("files.delete", json!({"workspace_id": wid, "path": path})),
+            ("files.rename", json!({"workspace_id": wid, "path": path, "new_name": "z"})),
+        ] {
+            let (status, _) = h.err(op, body).await;
+            assert!(status.is_client_error(), "{op} {path}: {status}");
+        }
+    }
+    assert!(outside.join("precious.txt").is_file());
+
+    // A link goes, never what it points at.
+    #[cfg(unix)]
+    {
+        h.ok("files.delete", json!({"workspace_id": wid, "path": "away"})).await;
+        assert!(!wt.join("away").exists() && outside.join("precious.txt").is_file());
+    }
+    h.ok("files.delete", json!({"workspace_id": wid, "path": "dir"})).await;
+    assert!(!wt.join("dir").exists());
+    assert_eq!(
+        h.err("files.delete", json!({"workspace_id": wid, "path": "dir"})).await.1,
+        "not_found"
+    );
 }
 
 #[tokio::test]

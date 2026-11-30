@@ -184,3 +184,5 @@ runtime/host/src/acp/connector_proxies.rs
 runtime/host/src/acp/connector_proxies/tests.rs
 runtime/host/src/connectors/runtime/breaker.rs
 runtime/host/src/connectors/runtime/breaker/tests.rs
+runtime/host/src/file_search.rs
+runtime/host/src/file_search/tests.rs

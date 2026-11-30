@@ -4053,7 +4053,7 @@ pub async fn git_continue_operation(
     Ok(())
 }
 
-const FILE_TREE_IGNORED_DIRS: &[&str] = &[".git", "__pycache__"];
+pub(crate) const FILE_TREE_IGNORED_DIRS: &[&str] = &[".git", "__pycache__"];
 
 /// Hard limit: refuse to open files larger than 50 MB in the text editor.
 const FILE_OPEN_HARD_LIMIT: usize = 50_000_000;
@@ -5605,7 +5605,8 @@ pub async fn rename_file_tree_entry(
     }
 
     let target = resolve_tree_path(&root, &path)?;
-    if !target.exists() {
+    // The entry itself, not what a link points at: a dangling link renames too.
+    if std::fs::symlink_metadata(&target).is_err() {
         return Err(AppCommandError::not_found("Target file does not exist"));
     }
     ensure_entry_is_in_workspace(&root, &target, "rename")?;
@@ -5619,7 +5620,8 @@ pub async fn rename_file_tree_entry(
     if next_path == target {
         return Ok(path);
     }
-    if next_path.exists() {
+    // Any entry of that name blocks it, a dangling link too, so nothing is clobbered.
+    if std::fs::symlink_metadata(&next_path).is_ok() {
         return Err(AppCommandError::already_exists(
             "A file with this name already exists",
         ));

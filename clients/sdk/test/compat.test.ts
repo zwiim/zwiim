@@ -107,8 +107,15 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 53 and filters, finds, searches, renames and deletes files", () => {
+    expect(CLIENT_REVISION).toBe(53);
+    for (const cap of ["workspace.tree_filter", "files.find", "files.search", "files.rename", "files.delete"]) {
+      expect(CLIENT_CAPABILITIES).toContain(cap);
+    }
+  });
+
   it("speaks revision 52 and re-reads agents when their setup moves", () => {
-    expect(CLIENT_REVISION).toBe(52);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(52);
   });
 
   it("speaks revision 51 and turns a whole connector on and off", () => {

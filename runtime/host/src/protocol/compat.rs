@@ -693,7 +693,26 @@ use serde::{Deserialize, Serialize};
 /// 52 (agent list feed): the Host feed publishes `agent.list_changed`
 /// (payload `{}`) whenever a host-managed adapter's setup or health changes;
 /// clients re-read `agent.list`. Older clients ignore it.
-pub const PROTOCOL_REVISION: u32 = 52;
+///
+/// 53 (Files panel): `workspace.tree` leaves out what `.gitignore` (or
+/// `.ignore`, `.git/info/exclude`) names and dotfiles; `include_ignored` and
+/// `include_hidden` list them, ignored entries marked `ignored: true`
+/// (`workspace.tree_filter`). `files.find {workspace_id, query, path?,
+/// include_ignored?, include_hidden?, limit?, query_id?}` returns `{files
+/// [{name, path}], truncated}`, files whose name or path holds the query.
+/// `files.search {workspace_id, query, path?, regex?, case_sensitive?,
+/// whole_word?, include_ignored?, include_hidden?, limit?, query_id?}` returns
+/// `{matches [{path, line, text, start, end}], truncated}`, `start`/`end` in
+/// UTF-16 units of `text`. Both are capped (200 results unless `limit` asks,
+/// 1,000 at most) and stop after 3 seconds; search skips links, binary files
+/// and files over 1 MB. A newer call with the same `query_id` stops the older,
+/// which returns what it had with `truncated`. `files.rename {workspace_id,
+/// path, new_name}` returns `{path}`; `files.delete {workspace_id, path}`
+/// returns `{}`. Neither follows a link out of the workspace nor touches
+/// `.git`. A `path` outside the workspace is refused by all four. Older Hosts
+/// refuse the tree's new fields, so a client sends them only to a Host that
+/// offers `workspace.tree_filter`.
+pub const PROTOCOL_REVISION: u32 = 53;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -763,6 +782,11 @@ pub const CAPABILITIES: &[&str] = &[
     "session.fast",
     "git.discard",
     "playbooks",
+    "workspace.tree_filter",
+    "files.find",
+    "files.search",
+    "files.rename",
+    "files.delete",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -991,6 +1015,20 @@ mod tests {
     #[test]
     fn connectors_are_revision_46() {
         assert!(PROTOCOL_REVISION >= 46);
+    }
+
+    #[test]
+    fn the_files_panel_ops_are_revision_53() {
+        assert!(PROTOCOL_REVISION >= 53);
+        for cap in [
+            "workspace.tree_filter",
+            "files.find",
+            "files.search",
+            "files.rename",
+            "files.delete",
+        ] {
+            assert!(CAPABILITIES.contains(&cap), "{cap}");
+        }
     }
 
     #[test]

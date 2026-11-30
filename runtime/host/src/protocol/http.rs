@@ -21,6 +21,7 @@ use crate::commands::folders::{self as folder_commands, FileTreeNode};
 use crate::commands::terminal::prepare_credential_env;
 use crate::db::entities::conversation::ConversationStatus;
 use crate::db::service::folder_service;
+use crate::file_search;
 use crate::git_harness::{self, GitCaller, GitHost, MergeMethod, PrAutoMerged, PrMerged};
 use crate::harness::ResolveStrategy;
 use crate::models::agent::AgentType;
@@ -1447,6 +1448,12 @@ pub struct TreeParams {
     pub path: Option<String>,
     #[serde(default)]
     pub max_depth: Option<usize>,
+    /// Also list what `.gitignore` (or `.ignore`, `.git/info/exclude`) names, marked `ignored`.
+    #[serde(default)]
+    pub include_ignored: bool,
+    /// Also list dotfiles.
+    #[serde(default)]
+    pub include_hidden: bool,
 }
 
 /// Re-root node paths returned for a subdirectory walk onto the workspace.
@@ -1465,7 +1472,7 @@ fn prefix_tree(nodes: &mut [FileTreeNode], prefix: &str) {
 pub async fn workspace_tree(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<TreeParams>,
-) -> ZResult<Vec<FileTreeNode>> {
+) -> ZResult<Vec<file_search::TreeEntry>> {
     let root = workspace::resolve(&state.db.conn, &p.workspace_id)
         .await?
         .path;
@@ -1486,6 +1493,15 @@ pub async fn workspace_tree(
     if let Some(rel) = sub {
         prefix_tree(&mut tree, rel);
     }
+    let rules = file_search::Rules {
+        include_ignored: p.include_ignored,
+        include_hidden: p.include_hidden,
+    };
+    let root = std::path::PathBuf::from(root);
+    let depth = p.max_depth;
+    let tree = tokio::task::spawn_blocking(move || file_search::filter_tree(&root, &dir, tree, rules, depth))
+        .await
+        .map_err(|_| ZwiimError::internal())?;
     Ok(Json(tree))
 }
 
@@ -1689,6 +1705,163 @@ pub async fn files_create(
         .path;
     let path = folder_commands::create_file_tree_entry(root, p.path, p.name, p.kind).await?;
     Ok(Json(json!({ "path": path })))
+}
+
+/// A Git repository's own files, which no file operation may touch.
+fn refuse_git_dir(path: &str) -> Result<(), ZwiimError> {
+    if std::path::Path::new(path)
+        .components()
+        .any(|c| c.as_os_str() == ".git")
+    {
+        return Err(ZwiimError::invalid_input("Git's own files can't be changed here"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileRenameParams {
+    pub workspace_id: String,
+    pub path: String,
+    /// The new name, in the same folder.
+    pub new_name: String,
+}
+
+/// Rename a file or folder in place; a link is renamed, never what it points at.
+pub async fn files_rename(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileRenameParams>,
+) -> ZResult<Value> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    refuse_git_dir(&p.path)?;
+    refuse_git_dir(&p.new_name)?;
+    let path = folder_commands::rename_file_tree_entry(root, p.path, p.new_name).await?;
+    Ok(Json(json!({ "path": path.replace('\\', "/") })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileDeleteParams {
+    pub workspace_id: String,
+    pub path: String,
+}
+
+/// Delete a file, or a folder with what it holds; a link is removed, never
+/// what it points at.
+pub async fn files_delete(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileDeleteParams>,
+) -> ZResult<Value> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    refuse_git_dir(&p.path)?;
+    folder_commands::delete_file_tree_entry(root, p.path).await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileFindParams {
+    pub workspace_id: String,
+    pub query: String,
+    /// Folder to look in; the whole workspace when absent.
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub include_ignored: bool,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// A newer call with the same id stops this one.
+    #[serde(default)]
+    pub query_id: Option<String>,
+}
+
+/// Files by name, for the Files filter and quick open.
+pub async fn files_find(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileFindParams>,
+) -> ZResult<file_search::FindResult> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    if p.query.trim().is_empty() {
+        return Err(ZwiimError::invalid_input("Look for something"));
+    }
+    let root = std::path::PathBuf::from(root);
+    let dir = file_search::scope_dir(&root, p.path.as_deref())?;
+    let rules = file_search::Rules {
+        include_ignored: p.include_ignored,
+        include_hidden: p.include_hidden,
+    };
+    let limit = p.limit.unwrap_or(file_search::FIND_LIMIT).clamp(1, file_search::RESULT_LIMIT_MAX);
+    let run = file_search::Run::start(p.query_id.map(|id| format!("files.find:{}:{id}", p.workspace_id)));
+    let stop = run.stop_flag();
+    let found = tokio::task::spawn_blocking(move || file_search::find(&root, &dir, &p.query, rules, limit, stop))
+        .await
+        .map_err(|_| ZwiimError::internal())?;
+    drop(run);
+    Ok(Json(found))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileSearchParams {
+    pub workspace_id: String,
+    pub query: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `query` is a regular expression.
+    #[serde(default)]
+    pub regex: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    #[serde(default)]
+    pub include_ignored: bool,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub query_id: Option<String>,
+}
+
+/// Lines in the workspace's text files that match.
+pub async fn files_search(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileSearchParams>,
+) -> ZResult<file_search::SearchResult> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    let re = file_search::pattern(
+        &p.query,
+        file_search::Matching {
+            regex: p.regex,
+            case_sensitive: p.case_sensitive,
+            whole_word: p.whole_word,
+        },
+    )?;
+    let root = std::path::PathBuf::from(root);
+    let dir = file_search::scope_dir(&root, p.path.as_deref())?;
+    let rules = file_search::Rules {
+        include_ignored: p.include_ignored,
+        include_hidden: p.include_hidden,
+    };
+    let limit = p.limit.unwrap_or(file_search::SEARCH_LIMIT).clamp(1, file_search::RESULT_LIMIT_MAX);
+    let run = file_search::Run::start(p.query_id.map(|id| format!("files.search:{}:{id}", p.workspace_id)));
+    let stop = run.stop_flag();
+    let found = tokio::task::spawn_blocking(move || file_search::search(&root, &dir, &re, rules, limit, stop))
+        .await
+        .map_err(|_| ZwiimError::internal())?;
+    drop(run);
+    Ok(Json(found))
 }
 
 // ─── git ─────────────────────────────────────────────────────────────────

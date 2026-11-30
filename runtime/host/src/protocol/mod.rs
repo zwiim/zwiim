@@ -211,6 +211,10 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/files.read", post(http::files_read))
         .route("/files.write", post(http::files_write))
         .route("/files.create", post(http::files_create))
+        .route("/files.rename", post(http::files_rename))
+        .route("/files.delete", post(http::files_delete))
+        .route("/files.find", post(http::files_find))
+        .route("/files.search", post(http::files_search))
         .route("/files.download", post(http::files_download))
         .route(
             "/attachments.upload",
