@@ -45,6 +45,7 @@ function host(files: DiffFile[] | ((scope: string) => DiffFile[])) {
       truncated: false,
       files: one,
       ...(p.scope === "last_commit" ? { commit: { sha: "1a2b3c4d".padEnd(40, "0"), subject: "Fix it" } } : {}),
+      ...(p.scope === "commit" ? { commit: { sha: p.commit, subject: "From the graph" } } : {}),
       ...(p.file ? { patch: `@@ -1 +1 @@\n-old ${p.file}\n+new ${p.file}\n`, whole_file: true } : {}),
     };
   };
@@ -89,6 +90,29 @@ describe("the Diff tab's scope", () => {
     expect(screen.getByTestId("diff-files").textContent).not.toContain("a.rs");
     // Committed work has nothing to discard.
     expect(t.calls.filter((c) => c.op === "git.status")).toHaveLength(1);
+  });
+
+  it("shows a commit from the Git tab, and goes back to the chosen scope after", async () => {
+    const sha = "9f8e7d6".padEnd(40, "c");
+    const t = host((scope) => (scope === "commit" ? [file("c.rs")] : [file("a.rs")]));
+    const ws = worktree();
+    const onMissing = vi.fn();
+    const { rerender } = await mount(t, <DiffPanel workspace={ws} review onMissing={onMissing} />);
+    rerender(<DiffPanel workspace={ws} review onMissing={onMissing} focus={{ path: "c.rs", n: 1, commit: sha }} />);
+    await tick();
+    expect(diffCalls(t)).toContainEqual({ workspace_id: ws.workspace_id, scope: "commit", commit: sha, renames: true });
+    expect(onMissing).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("diff-card").map((c) => c.dataset.path)).toEqual(["c.rs"]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Compare: Commit 9f8e7d6" })[0]!);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items.at(-1)!.textContent).toBe("A commit from the Git tab9f8e7d6 · From the graph");
+    expect(items.at(-1)!.getAttribute("aria-current")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    // A link from the chat shows the branch again.
+    rerender(<DiffPanel workspace={ws} review onMissing={onMissing} focus={{ path: "a.rs", n: 2 }} />);
+    await tick();
+    expect(diffCalls(t).at(-1)).toMatchObject({ scope: "base" });
+    expect(onMissing).not.toHaveBeenCalled();
   });
 
   it("offers a repository's own folder no branch scope", async () => {

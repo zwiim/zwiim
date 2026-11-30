@@ -619,6 +619,38 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("opens a commit's file from the Git tab in the Diff tab's review", async () => {
+    const t = workbenchHost();
+    const sha = "c".repeat(40);
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () => ({
+      entries: [{ hash: "ccccccc", full_hash: sha, author: "A", date: "2026-09-24T00:00:00Z", message: "Fix", files: [], pushed: true, parents: [], refs: [] }],
+      has_upstream: true,
+    });
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: null,
+      truncated: false,
+      ...(p.scope === "commit" ? { commit: { sha: p.commit, subject: "Fix" } } : {}),
+      files: [{ path: "src/a.txt", change: "modified", additions: 1, deletions: 0, binary: false, too_large: false, untracked: false }],
+      ...(p.file ? { patch: "@@ -1 +1 @@\n-old\n+new" } : {}),
+    });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    const panel = screen.getByTestId("workspace-panel");
+    fireEvent.click(within(panel).getByRole("button", { name: /^Git/ }));
+    await tick();
+    fireEvent.click(within(panel).getByRole("option", { name: /^Fix/ }));
+    await tick();
+    const sheet = within(panel).getByRole("dialog", { name: "Commit details" });
+    fireEvent.click(within(sheet).getByRole("button", { name: /a\.txt/ }));
+    await tick();
+    expect(within(panel).getByRole("button", { name: /^Diff/, current: "page" })).toBeTruthy();
+    expect(t.calls.filter((x) => x.op === "git.diff").map((x) => x.params)).toContainEqual(
+      expect.objectContaining({ scope: "commit", commit: sha, file: "src/a.txt" }),
+    );
+    expect(within(panel).getByTestId("diff-review")).toBeTruthy();
+    c.dispose();
+  });
+
   it("reviews a changed file in the panel, beside the conversation, never over it", async () => {
     const t = workbenchHost();
     t.handlers["git.diff"] = (p) => ({

@@ -53,8 +53,15 @@ export interface DiffCount {
 /** While the Diff tab is hidden, its count is refreshed at most this often. */
 export const HIDDEN_DIFF_EVERY_MS = 3000;
 
-/** The scope each workspace was left on, for the window's life. */
+/** The scope each workspace was left on, for the window's life. A commit from the Git tab is never kept. */
 const chosenScopes = new Map<string, DiffScope>();
+
+/** A file to open in the review; with `commit`, as that commit changed it. */
+export interface DiffFocus {
+  path: string;
+  n: number;
+  commit?: string;
+}
 
 /**
  * A workspace's changed files, as the host computes them for the chosen
@@ -87,8 +94,8 @@ export function DiffPanel({
   /** The review shows, not the list. */
   review?: boolean;
   onReview?(on: boolean): void;
-  /** A file to review (a link in the chat); a new `n` asks again. */
-  focus?: { path: string; n: number } | null;
+  /** A file to review (a link in the chat, or a commit's file in the Git tab); a new `n` asks again. */
+  focus?: DiffFocus | null;
   onOpenFile?(path: string): void;
   /** `focus` named a file with no changes here. */
   onMissing?(path: string): void;
@@ -102,14 +109,19 @@ export function DiffPanel({
   const workspaceId = workspace.workspace_id;
   const revision = useHost((s) => s.diffRevision[workspaceId] ?? 0);
   const canScope = useHost((s) => hasCapability(s.connection.compat, "git.diff_scopes"));
-  const [scopeState, setScopeState] = useState<{ id: string; scope: DiffScope } | null>(null);
-  const scope = scopeState?.id === workspaceId ? scopeState.scope : (chosenScopes.get(workspaceId) ?? defaultScope(workspace));
+  const [scopeState, setScopeState] = useState<{ id: string; scope: DiffScope; commit?: string } | null>(null);
+  const mine = scopeState?.id === workspaceId ? scopeState : null;
+  const commit = mine?.scope === "commit" ? mine.commit : undefined;
+  const scope: DiffScope = commit ? "commit" : mine && mine.scope !== "commit" ? mine.scope : (chosenScopes.get(workspaceId) ?? defaultScope(workspace));
   const hideWhitespace = usePref(diffHideWhitespace);
   const request = useMemo<DiffRequest>(
-    () => (canScope ? { scope, renames: true, ...(hideWhitespace ? { ignore_whitespace: true } : {}) } : {}),
-    [canScope, scope, hideWhitespace],
+    () =>
+      canScope
+        ? { scope, renames: true, ...(commit ? { commit } : {}), ...(hideWhitespace ? { ignore_whitespace: true } : {}) }
+        : {},
+    [canScope, scope, commit, hideWhitespace],
   );
-  const viewed = useViewed(workspaceId, scope);
+  const viewed = useViewed(workspaceId, commit ? `commit:${commit}` : scope);
   const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
   const files: readonly DiffFile[] = diff?.files ?? [];
   const count = diff && workspace.is_git_repo ? diff.files.length : null;
@@ -119,7 +131,8 @@ export function DiffPanel({
   }, [onCount, count, truncated]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const canDiscard = useHost((s) => hasCapability(s.connection.compat, "git.discard")) && scope !== "last_commit";
+  const canDiscard =
+    useHost((s) => hasCapability(s.connection.compat, "git.discard")) && scope !== "last_commit" && scope !== "commit";
   const [uncommitted, setUncommitted] = useState<Map<string, "new" | "changed">>(new Map());
   const [discarding, setDiscarding] = useState<{ paths: string[]; kind: "new" | "changed" } | null>(null);
   /** Where the review goes: a row chosen here, or `focus` from outside. */
@@ -131,6 +144,8 @@ export function DiffPanel({
   }, [review]);
   /** Bumped per load; answers to older loads are dropped. */
   const loads = useRef(0);
+  /** The request the diff on screen answers. */
+  const diffFor = useRef<DiffRequest | null>(null);
 
   /** `full`: also which files are uncommitted, for Discard; a hidden panel skips it. */
   const refresh = useCallback(async (full = true) => {
@@ -149,6 +164,7 @@ export function DiffPanel({
       const [next, paths] = await Promise.all([controller.loadDiff(workspaceId, undefined, request), status]);
       if (load === loads.current) {
         setDiff(next);
+        diffFor.current = request;
         if (paths) setUncommitted(paths);
       }
     } catch (e) {
@@ -161,7 +177,7 @@ export function DiffPanel({
   useEffect(() => {
     setDiff(null);
     setUncommitted(new Map());
-  }, [workspaceId, scope]);
+  }, [workspaceId, scope, commit]);
 
   const isRepo = workspace.is_git_repo;
   const hiddenAt = useRef(0);
@@ -186,20 +202,26 @@ export function DiffPanel({
   const checked = useRef(0);
   useEffect(() => {
     if (!focus) return;
+    // A commit's file shows that commit; anything else leaves a commit for the scope chosen before.
+    if (focus.commit) setScopeState({ id: workspaceId, scope: "commit", commit: focus.commit });
+    else if (scope === "commit") setScopeState(null);
     setJump((j) => ({ path: focus.path, n: (j?.n ?? 0) + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusN]);
   useEffect(() => {
     // Checked once, against the first list that arrives: a file committed away later is not handed back.
     if (!focus || !diff || checked.current === focusN) return;
+    // Wait for the list of what the focus asked to compare.
+    if (diffFor.current !== request || (focus.commit ? commit !== focus.commit : scope === "commit")) return;
     checked.current = focusN;
     if (!diff.files.some((f) => f.path === focus.path)) onMissing?.(focus.path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusN, diff]);
+  }, [focusN, diff, request]);
 
   if (!isRepo) return <NotGitRepository name={workspace.alias ?? workspace.name} />;
 
   const chooseScope = (next: DiffScope) => {
+    if (next === "commit") return;
     chosenScopes.set(workspaceId, next);
     setScopeState({ id: workspaceId, scope: next });
   };

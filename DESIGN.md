@@ -1170,7 +1170,9 @@ where one disagrees with the sections above, the sections above win.
   author when widened, the short hash in mono and the age (`5h`). The toolbar
   has the branch, `↑n`, Refresh and widen; under it "History" and All
   branches / the branch. Uncommitted changes are a dashed row on top that
-  opens the commit sheet; sheets slide up from the bottom over the list
+  opens the commit sheet, a commit's row its detail sheet (message, author,
+  age, parents as links, refs, files changed; a file opens in the Diff tab's
+  review with "A commit from the Git tab" as its scope, Copy hash); sheets slide up from the bottom over the list
   (300ms in, 200ms out) and Esc returns focus to the list. The list is one tab
   stop: arrows, Page Up/Down, Home, End and Enter. A Host without
   `git.log_graph` gets the rows without lanes, pills or the scope control.

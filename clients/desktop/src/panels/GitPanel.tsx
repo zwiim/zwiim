@@ -11,6 +11,7 @@ import { layoutGraph } from "@/lib/git-graph";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { CommitSheetBody } from "./git/CommitSheet";
+import { DetailSheetBody } from "./git/DetailSheet";
 import { GraphList, type GitRow } from "./git/GraphList";
 import { GitSheet } from "./git/Sheet";
 
@@ -27,12 +28,13 @@ type Scope = "all" | "current";
 /** The history each workspace was left on, for the window's life. */
 const chosenScopes = new Map<string, Scope>();
 
-type Sheet = { kind: "commit" } | null;
+type Sheet = { kind: "commit" } | { kind: "detail"; sha: string } | null;
 
 /**
  * Git as the host reports it: the commit graph (lanes, branch and tag pills,
  * ↑ on commits not pushed yet), every branch or the current one, with the
- * uncommitted changes as a row on top that opens the commit sheet. A Host
+ * uncommitted changes as a row on top that opens the commit sheet; a commit's
+ * row opens its details, whose files open in the panel's review. A Host
  * without `git.log_graph` gets the same list without lanes or pills.
  * Refetched when the host says the workspace's diff may have changed.
  */
@@ -40,11 +42,14 @@ export function GitPanel({
   workspace,
   wide = false,
   onWide,
+  onOpenDiff,
 }: {
   workspace: WorkspaceInfo;
   /** The panel is widened beside a narrow chat; rows show their author. */
   wide?: boolean;
   onWide?(wide: boolean): void;
+  /** Review `path` as commit `commit` changed it, in the Diff tab. */
+  onOpenDiff?(path: string, commit: string): void;
 }) {
   const workspaceId = workspace.workspace_id;
   const isRepo = workspace.is_git_repo;
@@ -65,6 +70,7 @@ export function GitPanel({
   const [message, setMessage] = useState("");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const list = useRef<HTMLDivElement | null>(null);
+  const lastDetail = useRef<GitLogEntry | undefined>(undefined);
   const loads = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -138,8 +144,14 @@ export function GitPanel({
     const row = rows[index];
     if (!row) return;
     setNotice(null);
-    if (row.kind === "wip") setSheet({ kind: "commit" });
+    setSheet(row.kind === "wip" ? { kind: "commit" } : { kind: "detail", sha: row.entry.full_hash });
   };
+  const indexOf = (sha: string) => rows.findIndex((r) => r.kind === "commit" && r.entry.full_hash === sha);
+  const detail = sheet?.kind === "detail" ? entries.find((e) => e.full_hash === sheet.sha) : undefined;
+  // The last commit shown stays in the sheet while it slides away.
+  if (detail) lastDetail.current = detail;
+  const showing = detail ?? lastDetail.current;
+  const detailIndex = detail ? indexOf(detail.full_hash) : -1;
   const chooseScope = (next: Scope) => {
     chosenScopes.set(workspaceId, next);
     setScopeState({ id: workspaceId, scope: next });
@@ -248,6 +260,21 @@ export function GitPanel({
               closeSheet();
             }}
             onSettled={() => void refresh()}
+          />
+        )}
+      </GitSheet>
+      <GitSheet open={!!detail} label="Commit details" onClose={closeSheet}>
+        {showing && (
+          <DetailSheetBody
+            workspaceId={workspaceId}
+            entry={showing}
+            lane={layout?.rows[detailIndex]?.lane ?? 0}
+            listed={(sha) => indexOf(sha) >= 0}
+            onShow={(sha) => {
+              setActive(indexOf(sha));
+              setSheet({ kind: "detail", sha });
+            }}
+            onOpenDiff={onOpenDiff}
           />
         )}
       </GitSheet>

@@ -16,7 +16,7 @@ export function defaultScope(workspace: WorkspaceInfo): DiffScope {
   return workspace.parent_workspace_id === null ? "uncommitted" : "base";
 }
 
-/** The scopes a workspace offers, in the picker's order; `diff` fills in what it knows. */
+/** The scopes a workspace offers, in the picker's order; `diff` fills in what it knows. A commit opened from the Git tab is a choice only while it shows. */
 export function scopeChoices(workspace: WorkspaceInfo, diff: WorkspaceDiff | null, scope: DiffScope): ScopeChoice[] {
   const base = `${workspace.base_branch ?? "base"}@${short(scope === "base" ? diff?.base_commit : null) || short(workspace.base_commit)}`;
   const last = scope === "last_commit" && diff?.commit ? `${short(diff.commit.sha)} · ${diff.commit.subject}` : "The newest commit, against the one before";
@@ -26,6 +26,15 @@ export function scopeChoices(workspace: WorkspaceInfo, diff: WorkspaceDiff | nul
       : [{ value: "base" as const, title: "All changes on this branch", detail: `Committed and not committed, vs ${base}` }]),
     { value: "uncommitted", title: "Uncommitted only", detail: "What is not in a commit yet, vs HEAD" },
     { value: "last_commit", title: "Last commit", detail: last },
+    ...(scope === "commit"
+      ? [
+          {
+            value: "commit" as const,
+            title: "A commit from the Git tab",
+            detail: diff?.commit ? `${short(diff.commit.sha)} · ${diff.commit.subject}` : "Against its first parent",
+          },
+        ]
+      : []),
   ];
 }
 
@@ -33,6 +42,7 @@ export function scopeChoices(workspace: WorkspaceInfo, diff: WorkspaceDiff | nul
 export function scopeLabel(workspace: WorkspaceInfo, diff: WorkspaceDiff | null, scope: DiffScope): { label: string; detail: string } {
   if (scope === "uncommitted") return { label: "Uncommitted", detail: "vs HEAD" };
   if (scope === "last_commit") return { label: "Last commit", detail: short(diff?.commit?.sha) };
+  if (scope === "commit") return { label: "Commit", detail: short(diff?.commit?.sha) };
   return {
     label: "Branch changes",
     detail: `vs ${workspace.base_branch ?? "base"}@${short(diff?.base_commit ?? workspace.base_commit)}`,

@@ -16,15 +16,15 @@ function changed() {
   for (const l of [...listeners]) l();
 }
 
-const keyOf = (scope: DiffScope, path: string) => `${scope}\0${path}`;
+const keyOf = (scope: string, path: string) => `${scope}\0${path}`;
 
 export interface Viewed {
   has(file: DiffFile): boolean;
   set(files: readonly DiffFile[], on: boolean): void;
 }
 
-/** The viewed marks of `workspaceId`'s files in `scope`. */
-export function useViewed(workspaceId: string, scope: DiffScope): Viewed {
+/** The viewed marks of `workspaceId`'s files in `scope` (a commit's scope names the commit). */
+export function useViewed(workspaceId: string, scope: DiffScope | `commit:${string}`): Viewed {
   const v = useSyncExternalStore(
     (l) => {
       listeners.add(l);

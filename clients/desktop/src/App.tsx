@@ -75,7 +75,7 @@ import { planCount } from "@/panels/tasks/plan";
 import { ProgressRing } from "@/panels/tasks/ProgressRing";
 import { ControlCenter } from "@/panels/ControlCenter";
 import { BrowserPanel } from "@/panels/BrowserPanel";
-import { DiffPanel, type DiffCount } from "@/panels/DiffPanel";
+import { DiffPanel, type DiffCount, type DiffFocus } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
 import { movedPath } from "@/panels/files/tree";
 import { fileBlock, handToChat, type FileLineRef, type PageBlock } from "@/lib/page-handoff";
@@ -1339,14 +1339,19 @@ function WorkspacePanel({
 
   // The Diff tab's review, or its list.
   const [reviewing, setReviewing] = useState(false);
-  // A file asked for from the chat: the review opens at it.
-  const showChangeN = showChange?.n ?? 0;
-  useEffect(() => {
-    if (!showChangeN) return;
+  // A file asked for from the chat, or a commit's file from the Git tab: the review opens at it.
+  const [diffFocus, setDiffFocus] = useState<DiffFocus | null>(null);
+  const reviewChange = (path: string, commit?: string) => {
+    setDiffFocus((f) => ({ path, commit, n: (f?.n ?? 0) + 1 }));
     setTab("diff");
     latestSetShown.current(true);
     setReviewing(true);
     if (docked) onWide(true);
+  };
+  const showChangeN = showChange?.n ?? 0;
+  useEffect(() => {
+    if (!showChangeN || !showChange) return;
+    reviewChange(showChange.path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showChangeN]);
 
@@ -1476,7 +1481,7 @@ function WorkspacePanel({
                   // The review takes the room beside a narrow chat; the list gives it back.
                   if (docked) onWide(on);
                 }}
-                focus={showChange}
+                focus={diffFocus}
                 onOpenFile={onOpen}
                 onMissing={(path) => {
                   // No changes to review: the file opens as it is.
@@ -1491,7 +1496,12 @@ function WorkspacePanel({
           )}
           {visited.has("git") && (
             <TabPane active={tab === "git"}>
-              <GitPanel workspace={workspace} wide={expanded} onWide={docked ? onWide : undefined} />
+              <GitPanel
+                workspace={workspace}
+                wide={expanded}
+                onWide={docked ? onWide : undefined}
+                onOpenDiff={reviewChange}
+              />
             </TabPane>
           )}
           {visited.has("browser") && (

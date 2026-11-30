@@ -205,6 +205,51 @@ describe("git panel", () => {
     expect(screen.getByRole("dialog", { name: "Commit changes" })).toBeTruthy();
   });
 
+  it("opens a commit's details, its parent, and its files in the review", async () => {
+    const t = new FakeTransport();
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () =>
+      log([
+        { hash: "aaaaaaa", full_hash: a, author: "Claude", date: "2026-09-24T00:00:00Z", message: "Add audit line\n\nWhy it matters.", files: [], pushed: false, parents: [b], refs: [{ name: "main", kind: "head" }] },
+        { hash: "bbbbbbb", full_hash: b, author: "Ashish", date: "2026-09-23T00:00:00Z", message: "Root", files: [], pushed: true, parents: [], refs: [] },
+      ]);
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: null,
+      truncated: false,
+      commit: { sha: p.commit, subject: "x" },
+      files:
+        p.commit === a
+          ? [{ path: "src/README.md", change: "modified", additions: 2, deletions: 1, binary: false, too_large: false, untracked: false }]
+          : [{ path: "root.txt", change: "added", additions: 1, deletions: 0, binary: false, too_large: false, untracked: false }],
+    });
+    const onOpenDiff = vi.fn();
+    await mount(t, <GitPanel workspace={W1} onOpenDiff={onOpenDiff} />);
+    const list = screen.getByRole("listbox", { name: "Commits" });
+    list.focus();
+    await tick();
+    fireEvent.keyDown(list, { key: "Enter" });
+    await tick();
+    const sheet = screen.getByRole("dialog", { name: "Commit details" });
+    expect(within(sheet).getByText("Add audit line")).toBeTruthy();
+    expect(within(sheet).getByText("Why it matters.")).toBeTruthy();
+    expect(within(sheet).getByText("not pushed")).toBeTruthy();
+    expect(t.calls.find((c) => c.op === "git.diff")!.params).toEqual({ workspace_id: "w1", scope: "commit", commit: a, renames: true });
+    expect(within(sheet).getByText("1 file changed")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: /README\.md/ }));
+    expect(onOpenDiff).toHaveBeenCalledWith("src/README.md", a);
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "Show parent bbbbbbb" }));
+    await tick();
+    expect(within(sheet).getByText("Root")).toBeTruthy();
+    expect(within(sheet).getByText("root.txt")).toBeTruthy();
+    expect(document.getElementById(list.getAttribute("aria-activedescendant")!)!.getAttribute("aria-label")).toMatch(/^Root/);
+
+    fireEvent.keyDown(sheet, { key: "Escape" });
+    expect(document.activeElement).toBe(list);
+  });
+
   it("lists commits without lanes from a Host without the graph", async () => {
     const t = new FakeTransport();
     t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "git.log_graph") });
