@@ -358,6 +358,18 @@ describe("file cards", () => {
     expect(screen.getByTestId("diff-review").textContent).toContain("2 of 2 viewed");
   });
 
+  it("draws a big file a thousand lines at a time", async () => {
+    const patch = `@@ -0,0 +1,2500 @@\n${Array.from({ length: 2500 }, (_, i) => `+l${i}`).join("\n")}\n`;
+    const t = cardHost([file("big.txt", { change: "added", additions: 2500, deletions: 0 })], { "big.txt": patch });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const rows = () => cardOf("big.txt").querySelectorAll("tr[data-kind]").length;
+    expect(rows()).toBe(1000);
+    fireEvent.click(within(cardOf("big.txt")).getByRole("button", { name: /^Show 1,000 more lines/ }));
+    expect(rows()).toBe(2000);
+    fireEvent.click(within(cardOf("big.txt")).getByRole("button", { name: "Show 500 more lines" }));
+    expect(rows()).toBe(2500);
+  });
+
   it("draws a big file's first lines, and the rest when asked", async () => {
     const patch = `@@ -0,0 +1,1500 @@\n${Array.from({ length: 1500 }, (_, i) => `+l${i}`).join("\n")}\n`;
     const t = cardHost([file("big.txt", { change: "added", additions: 1500, deletions: 0 })], { "big.txt": patch });
@@ -392,6 +404,29 @@ describe("asking about a line", () => {
     fireEvent.keyDown(again, { key: "Escape" });
     expect(screen.queryByRole("group", { name: /Ask about/ })).toBeNull();
     expect(onAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it("reaches every line from the keyboard: one stop, arrows, Enter asks", async () => {
+    const t = cardHost([file("src/a.rs")], { "src/a.rs": "@@ -1,2 +1,2 @@\n keep\n-let x = 1;\n+let x = 2;\n" });
+    const onAsk = vi.fn();
+    await mount(t, <DiffPanel workspace={worktree()} review onAsk={onAsk} />);
+    const lines = within(cardOf("src/a.rs")).getByRole("table", { name: /src\/a\.rs lines/ });
+    expect(lines.tabIndex).toBe(0);
+    fireEvent.focus(lines);
+    const on = () => lines.querySelector("[data-cursor]")?.textContent;
+    expect(on()).toContain("keep");
+    fireEvent.keyDown(lines, { key: "ArrowDown" });
+    fireEvent.keyDown(lines, { key: "ArrowDown" });
+    expect(on()).toContain("let x = 2;");
+    expect(lines.getAttribute("aria-activedescendant")).toBe(lines.querySelector("[data-cursor]")!.id);
+    fireEvent.keyDown(lines, { key: "ArrowUp" });
+    expect(on()).toContain("let x = 1;");
+    fireEvent.keyDown(lines, { key: "End" });
+    fireEvent.keyDown(lines, { key: "Enter" });
+    const box = screen.getByRole("group", { name: "Ask about a.rs:2" });
+    fireEvent.change(within(box).getByRole("textbox", { name: "Question" }), { target: { value: "Why?" } });
+    fireEvent.keyDown(within(box).getByRole("textbox", { name: "Question" }), { key: "Enter" });
+    expect(onAsk).toHaveBeenCalledWith("src/a.rs", { line: 2, snippet: "let x = 2;", removed: false, question: "Why?" });
   });
 
   it("offers no + without a chat to ask", async () => {

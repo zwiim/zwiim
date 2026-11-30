@@ -288,7 +288,8 @@ function Body({
         whole={whole}
         words
         limit={limit}
-        onMore={() => setLimit(Infinity)}
+        moreStep={CARD_LINES}
+        onMore={() => setLimit((n) => n + CARD_LINES)}
         onAsk={
           onAsk &&
           ((l) => {

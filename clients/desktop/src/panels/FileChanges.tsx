@@ -1,7 +1,7 @@
 // A whole file with its changes marked, as the diff tab shows it: unchanged
 // stretches folded behind bars, in one column or old beside new.
 
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { fileSegments, revealStep, type FileLine, type FileSegment } from "@zwiim/sdk";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
@@ -24,13 +24,20 @@ const SIGN_COLOR: Record<FileLine["kind"], string> = {
 };
 const WORD: Record<FileLine["kind"], string> = { add: "bg-done/25", del: "bg-destructive/25", ctx: "" };
 
-/** What a line shows beyond its text: word marks, and the review's "+" and what opens under it. */
+/** What a line shows beyond its text: word marks, the review's "+" and what opens under it, and the keyboard's line. */
 interface LineExtras {
   colors: Map<FileLine, ThemedToken[]>;
   words: Map<FileLine, Range[]> | null;
   wrap: boolean;
   onAsk?(line: FileLine): void;
+  /** The line the arrows are on, while the card has focus. */
+  cursor: FileLine | null;
+  /** An id for the line, for `aria-activedescendant`. */
+  idOf(line: FileLine): string;
 }
+
+/** The keyboard's line: a ring inside it. */
+const CURSOR = "shadow-[inset_0_0_0_1px_var(--ring)]";
 
 /** `segments` cut to show at most `limit` lines; how many lines were left out. */
 function capped(segments: FileSegment[], limit: number): { shown: FileSegment[]; left: number } {
@@ -63,6 +70,7 @@ export function FileChanges({
   whole = false,
   words = false,
   limit = Infinity,
+  moreStep = Infinity,
   onMore,
   onAsk,
   below,
@@ -80,19 +88,48 @@ export function FileChanges({
   whole?: boolean;
   /** Mark the words that changed between a removed line and the added one in its place. */
   words?: boolean;
-  /** Draw at most this many lines; `onMore` shows the rest. */
+  /** Draw at most this many lines; `onMore` shows `moreStep` more. */
   limit?: number;
+  moreStep?: number;
   onMore?(): void;
   /** A line's "+": ask about it. */
   onAsk?(line: FileLine): void;
   /** What shows under a line, such as the question being asked about it. */
   below?(line: FileLine): ReactNode;
 }) {
-  const all = whole ? (lines.length ? [{ kind: "lines" as const, from: 0, to: lines.length }] : []) : fileSegments(lines, opened);
-  const { shown: segments, left } = capped(all, limit);
-  const colors = useLineColors(lines, path ? languageFor(path) : null);
-  const marks = useMemo(() => (words ? wordHighlights(lines) : null), [words, lines]);
-  const extras: LineExtras = { colors, words: marks, wrap, onAsk };
+  const { shown: segments, left } = useMemo(() => {
+    const all = whole ? (lines.length ? [{ kind: "lines" as const, from: 0, to: lines.length }] : []) : fileSegments(lines, opened);
+    return capped(all, limit);
+  }, [whole, lines, opened, limit]);
+  // Only the lines drawn are colored and word-marked: a big file costs what it shows.
+  const visible = useMemo(() => segments.flatMap((s) => (s.kind === "lines" ? lines.slice(s.from, s.to) : [])), [segments, lines]);
+  const colors = useLineColors(visible, path ? languageFor(path) : null);
+  const marks = useMemo(() => (words ? wordHighlights(visible) : null), [words, visible]);
+  // From the keyboard the card is one stop: the arrows move between its lines, Enter asks about one.
+  const [cursor, setCursor] = useState<FileLine | null>(null);
+  const focused = useRef(false);
+  const table = useRef<HTMLTableElement>(null);
+  const base = useId();
+  const index = useMemo(() => new Map(visible.map((l, i) => [l, i])), [visible]);
+  const idOf = (l: FileLine) => `${base}-line-${index.get(l) ?? 0}`;
+  const at = cursor && index.has(cursor) ? cursor : null;
+  useEffect(() => {
+    if (at && focused.current) table.current?.querySelector("[data-cursor]")?.scrollIntoView?.({ block: "nearest" });
+  }, [at]);
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (!onAsk || e.target !== e.currentTarget || visible.length === 0) return;
+    const i = at ? index.get(at)! : -1;
+    const go = (n: number) => setCursor(visible[Math.max(0, Math.min(visible.length - 1, n))]!);
+    if (e.key === "ArrowDown") go(i + 1);
+    else if (e.key === "ArrowUp") go(i < 0 ? 0 : i - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(visible.length - 1);
+    else if (e.key === "Enter" && at) onAsk(at);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const extras: LineExtras = { colors, words: marks, wrap, onAsk, cursor: onAsk ? at : null, idOf };
   const columns = layout === "split" ? 6 : 4;
   const under = (l: FileLine | null, key: string) => {
     const node = l && below?.(l);
@@ -106,8 +143,23 @@ export function FileChanges({
   };
   return (
     <table
-      className={cn("border-collapse font-mono text-xs leading-5", wrap ? "w-full table-fixed" : "w-max min-w-full")}
+      ref={table}
+      className={cn(
+        "focus-visible:ring-ring/50 border-collapse font-mono text-xs leading-5 outline-none focus-visible:ring-2",
+        wrap ? "w-full table-fixed" : "w-max min-w-full",
+      )}
       data-testid="file-changes"
+      {...(onAsk && {
+        tabIndex: 0,
+        "aria-label": `${path ?? "File"} lines: arrows move, Enter asks about the line`,
+        "aria-activedescendant": at ? idOf(at) : undefined,
+        onKeyDown,
+        onFocus: () => {
+          focused.current = true;
+          if (!at && visible.length) setCursor(visible[0]!);
+        },
+        onBlur: () => void (focused.current = false),
+      })}
     >
       <colgroup>
         {layout === "split" ? (
@@ -161,7 +213,12 @@ export function FileChanges({
             <Fragment key={`lines-${s.from}`}>
               {lines.slice(s.from, s.to).map((l, i) => (
                 <Fragment key={s.from + i}>
-                  <tr className={cn("group/line align-top", TINT[l.kind])} data-kind={l.kind}>
+                  <tr
+                    id={idOf(l)}
+                    className={cn("group/line align-top", TINT[l.kind], extras.cursor === l && CURSOR)}
+                    data-kind={l.kind}
+                    data-cursor={extras.cursor === l || undefined}
+                  >
                     <Gutter n={l.old} kind={l.kind} ask={onAsk && (() => onAsk(l))} />
                     <Gutter n={l.new} kind={l.kind} />
                     <td className={cn("text-center select-none", SIGN_COLOR[l.kind])}>{SIGN[l.kind]}</td>
@@ -180,7 +237,8 @@ export function FileChanges({
                 className="bg-muted text-brand hover:bg-accent flex w-full items-center gap-2 px-3 py-1 text-left font-sans transition-colors"
                 onClick={onMore}
               >
-                Show {left.toLocaleString()} more {left === 1 ? "line" : "lines"}
+                Show {Math.min(left, moreStep).toLocaleString()} more {Math.min(left, moreStep) === 1 ? "line" : "lines"}
+                {left > moreStep && <span className="text-muted-foreground">of {left.toLocaleString()} left</span>}
               </button>
             </td>
           </tr>
@@ -286,7 +344,11 @@ function SplitHalf({ line, side, extras }: { line: FileLine | null; side: "old" 
   const ask = extras.onAsk && (side === "new" || line.kind === "del") ? () => extras.onAsk!(line) : undefined;
   return (
     <>
-      <td className={cn("text-muted-foreground relative pr-2 text-right tabular-nums select-none", TINT[line.kind], edge)}>
+      <td
+        id={side === "new" || line.kind === "del" ? extras.idOf(line) : undefined}
+        className={cn("text-muted-foreground relative pr-2 text-right tabular-nums select-none", TINT[line.kind], edge, extras.cursor === line && CURSOR)}
+        data-cursor={extras.cursor === line || undefined}
+      >
         {side === "old" ? line.old : line.new}
         {ask && <AskButton onAsk={ask} />}
       </td>
