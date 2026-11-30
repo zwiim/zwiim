@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
 import { Workbench } from "@/App";
@@ -6,6 +6,7 @@ import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { deviceNoun } from "@/lib/platform";
 import { rememberWelcomed, theme } from "@/lib/prefs";
+import { SETTINGS, TABS } from "@/settings/registry";
 import { FakeTransport, tick } from "./fakes";
 import { closeMenu, on, openMenu, openSettings } from "./ui";
 
@@ -140,11 +141,15 @@ describe("searching settings", () => {
     fireEvent.keyDown(dialog.getByRole("navigation", { name: "Settings sections" }), { key: "f", ctrlKey: true });
     expect(document.activeElement).toBe(search());
     fireEvent.change(search(), { target: { value: "light" } });
-    expect(results()[0]).toBe("ThemeAppearance");
+    expect(results()[0]).toBe("ThemeAppearance · Look");
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(section()).toBe("Appearance");
     expect(search().value).toBe("");
-    expect(document.querySelector('[data-setting-id="theme"]')!.hasAttribute("data-flash")).toBe(true);
+    const row = document.querySelector('[data-setting-id="theme"]')!;
+    expect(row.hasAttribute("data-flash")).toBe(true);
+    // Focus lands on the row's control: the chosen theme.
+    expect(row.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.getAttribute("role")).toBe("radio");
     c.dispose();
   });
 
@@ -170,6 +175,34 @@ describe("searching settings", () => {
     fireEvent.change(search(), { target: { value: "codex" } });
     fireEvent.mouseDown(screen.getByRole("option", { name: "Agents & models" }));
     expect(section()).toBe("Agents & models");
+    c.dispose();
+  });
+
+  it("finds a row a page draws itself, and lands on it in its new page", async () => {
+    const c = await mount();
+    openSettings("General");
+    fireEvent.change(search(), { target: { value: "diagnostics" } });
+    expect(results()).toContain("DiagnosticsVersions and the host's state, for a bug report. No keys or chat text.Advanced");
+    fireEvent.keyDown(search(), { key: "Enter" });
+    await tick();
+    expect(section()).toBe("Advanced");
+    expect(document.querySelector('[data-setting-id="diagnostics"]')!.hasAttribute("data-flash")).toBe(true);
+    c.dispose();
+  });
+
+  it("moves through the pages with the arrow keys", async () => {
+    const c = await mount();
+    const dialog = openSettings("General");
+    const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+    const general = nav.getByRole("button", { name: "General" });
+    general.focus();
+    fireEvent.keyDown(general, { key: "ArrowDown" });
+    expect(section()).toBe("Appearance");
+    expect(document.activeElement).toBe(nav.getByRole("button", { name: "Appearance" }));
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(section()).toBe("About");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(section()).toBe("General");
     c.dispose();
   });
 
@@ -236,6 +269,103 @@ describe("saving", () => {
       expect(within(dialog).queryByRole("button", { name: "Save" }), page).toBeNull();
     }
     c.dispose();
+  });
+});
+
+describe("every row is searchable", () => {
+  it("declares in the registry each row every page draws", async () => {
+    const t = new FakeTransport();
+    const repo = {
+      workspace_id: "w1",
+      name: "zwiim",
+      alias: null,
+      kind: "root",
+      parent_workspace_id: null,
+      is_git_repo: true,
+      branch: "main",
+      base_branch: null,
+      base_commit: null,
+      removed: false,
+      display_path: "~/zwiim",
+    };
+    t.handlers["workspace.list"] = () => [repo];
+    t.handlers["settings.get"] = () => ({
+      values: { "git.branch_prefix": "custom", "browser.search_engine": null, "terminal.scrollback": null },
+    });
+    t.handlers["repository.settings.get"] = () => ({ values: { env: { A: "1" } } });
+    t.handlers["host.instructions"] = () => ({ host: { general: null, resolve_conflicts: null }, workspaces: {} });
+    t.handlers["host.folders"] = () => ({ worktrees: "/w", repositories: "/r", data: "/d" });
+    t.handlers["device.list"] = () => ({ devices: [] });
+    t.handlers["lan.status"] = () => ({ enabled: false, listening: false, port: null, last_error: null });
+    t.handlers["cloud.status"] = () => ({ enrolled: false, connection: "not_enrolled", cloud_url: null, last_error: null });
+    t.handlers["browser.downloads.location"] = () => ({ root: null });
+    t.handlers["github.auth_status"] = () => ({ state: "signed_out" });
+    t.handlers["agent.auth_status"] = () => [];
+    t.handlers["host.keep_awake.status"] = () => status();
+    const c = await mount(t);
+    const dialog = openSettings("General");
+    const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+    const pages = nav.getAllByRole("button").map((b) => b.textContent!);
+    expect(pages.length).toBeGreaterThan(8);
+    const drawn: string[] = [];
+    for (const page of pages) {
+      fireEvent.click(nav.getByRole("button", { name: page }));
+      await tick();
+      const tab = TABS.find((x) => x.label === page)!;
+      const declared = new Set(SETTINGS.filter((x) => x.tab === tab.id).map((x) => x.id));
+      for (const el of screen.getByRole("dialog", { name: "Settings" }).querySelectorAll("[data-setting-id]")) {
+        const id = el.getAttribute("data-setting-id")!;
+        drawn.push(id);
+        expect(declared.has(id), `${page} draws "${id}"`).toBe(true);
+      }
+    }
+    for (const id of ["branch-prefix", "push-sets-upstream", "env", "preview-urls", "diagnostics", "terminal-scrollback"]) {
+      expect(drawn).toContain(id);
+    }
+    c.dispose();
+  });
+});
+
+describe("Mac offline", () => {
+  it("greys out the pages that need the Mac with a strip, and brings them back on reconnect", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    try {
+      const t = new FakeTransport();
+      t.handlers["host.folders"] = () => ({ worktrees: "/w", repositories: "/r", data: "/d" });
+      t.handlers["settings.get"] = () => ({ values: {} });
+      t.handlers["host.diagnostics"] = () => {
+        throw new Error("not now");
+      };
+      const c = await mount(t);
+      const dialog = openSettings("Advanced");
+      await tick();
+      const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      const reads = () => t.calls.filter((x) => x.op === "host.folders").length;
+      const before = reads();
+      await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+      await tick();
+      expect(screen.getByTestId("settings-offline").textContent).toContain("This Mac isn't reachable");
+      expect(screen.getByTestId("settings-advanced").querySelector("[inert]")).toBeTruthy();
+      // A page of this app's own stays as it is, and so does About.
+      fireEvent.click(nav.getByText("Appearance"));
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      fireEvent.click(nav.getByText("About"));
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      fireEvent.click(nav.getByText("Advanced"));
+      expect(screen.getByTestId("settings-offline")).toBeTruthy();
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await tick();
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      expect(screen.getByTestId("settings-advanced").querySelector("[inert]")).toBeNull();
+      // Read again without a reload.
+      expect(reads()).toBeGreaterThan(before + 1);
+      c.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1,11 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { Check, Search, X } from "lucide-react";
+import { Check, Search, TriangleAlert, X } from "lucide-react";
 import { hasCapability } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import type { AccountState } from "@/lib/account";
 import type { NativeBridge } from "@/lib/bridge";
-import { useHost } from "@/lib/host-context";
+import { useHost, useOnline } from "@/lib/host-context";
 import { prefersReducedMotion } from "@/lib/motion";
 import { formatShortcut, isModKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -31,6 +31,9 @@ export type { SettingsTab } from "@/settings/registry";
 const SAVED_MS = 1600;
 /** How long a setting opened by a link or a search stays marked. */
 const FLASH_MS = 1500;
+/** What in a row takes focus when a link or a search opens it: its first enabled control. */
+const ROW_CONTROL =
+  'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [role="radio"][tabindex="0"]';
 /** How long to wait for that setting to appear (some read their state first). */
 const FIND_MS = 3000;
 
@@ -101,6 +104,16 @@ export function SettingsDialog({
   const [active, setActive] = useState(0);
   const searchField = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const navButtons = useRef(new Map<string, HTMLButtonElement>());
+  const online = useOnline();
+  // A page that needs the Mac waits while it is out of reach, and starts over once it is back.
+  const offline = !online && current.needsMac !== false && current.group === "This Mac";
+  const [epoch, setEpoch] = useState(0);
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnline.current) setEpoch((n) => n + 1);
+    wasOnline.current = online;
+  }, [online]);
   const searching = query.trim() !== "";
   const hits = searchSettings(query, ctx);
 
@@ -143,7 +156,7 @@ export function SettingsDialog({
             aria-label="Search settings"
             aria-controls={searching ? "settings-search-results" : undefined}
             aria-activedescendant={searching && hits.length > 0 ? `settings-search-${active}` : undefined}
-            placeholder="Search"
+            placeholder="Search settings"
             className="text-ui min-w-0 flex-1 bg-transparent outline-none"
             value={query}
             onChange={(e) => {
@@ -190,8 +203,23 @@ export function SettingsDialog({
                         ? "bg-sidebar-accent text-foreground"
                         : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60",
                     )}
+                    ref={(el) => {
+                      if (el) navButtons.current.set(t.id, el);
+                      else navButtons.current.delete(t.id);
+                    }}
                     aria-current={t.id === current.id ? "page" : undefined}
+                    tabIndex={t.id === current.id ? 0 : -1}
                     onClick={() => pick({ tab: t.id })}
+                    onKeyDown={(e) => {
+                      // The arrows move through the pages, opening each; Home and End go to the ends.
+                      const at = tabs.findIndex((x) => x.id === t.id);
+                      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+                      if (to === undefined) return;
+                      e.preventDefault();
+                      const next = tabs[(to + tabs.length) % tabs.length]!;
+                      pick({ tab: next.id });
+                      navButtons.current.get(next.id)?.focus();
+                    }}
                   >
                     <t.icon className="size-4 shrink-0" />
                     <span className="flex-1">{t.label}</span>
@@ -240,8 +268,26 @@ export function SettingsDialog({
               )}
               data-testid={`settings-${current.id}`}
             >
-              {current.panel?.(ctx)}
-              <GroupedRows settings={visibleSettings(current.id, ctx)} ctx={ctx} />
+              {offline && (
+                <div
+                  className="bg-muted text-foreground mb-3 flex items-center gap-2 rounded-control px-3 py-2 text-xs"
+                  role="status"
+                  data-testid="settings-offline"
+                >
+                  <TriangleAlert className="text-warn size-3.5 shrink-0" aria-hidden />
+                  This Mac isn&apos;t reachable. These settings come back when it reconnects.
+                </div>
+              )}
+              {/* Keyed so a page that needs the Mac reads it again once it is back. */}
+              <div
+                key={`${current.id}:${epoch}`}
+                className={cn("flex flex-col transition-opacity duration-150 ease-std", offline && "opacity-50")}
+                inert={offline}
+                aria-disabled={offline || undefined}
+              >
+                {current.panel?.(ctx)}
+                <GroupedRows settings={visibleSettings(current.id, ctx)} ctx={ctx} />
+              </div>
             </div>
           )}
         </SavedContext.Provider>
@@ -272,8 +318,8 @@ function GroupedRows({ settings, ctx }: { settings: SettingDef[]; ctx: SettingsC
 }
 
 /**
- * Scrolls to the setting `target` names and marks it for a moment. A row that
- * reads its state before showing is waited for, briefly.
+ * Scrolls to the setting `target` names, marks it for a moment and focuses its
+ * control. A row that reads its state before showing is waited for, briefly.
  */
 function useFlash(body: RefObject<HTMLDivElement | null>, target: SettingsTarget) {
   useEffect(() => {
@@ -290,6 +336,9 @@ function useFlash(body: RefObject<HTMLDivElement | null>, target: SettingsTarget
       row.scrollIntoView?.({ block: "center", behavior: reduce ? "auto" : "smooth" });
       row.setAttribute("data-flash", "");
       unmark = setTimeout(() => row.removeAttribute("data-flash"), FLASH_MS);
+      // Focus lands on the row's control, so the keyboard can change it at once.
+      const control = row.querySelector<HTMLElement>(ROW_CONTROL) ?? row;
+      control.focus({ preventScroll: true });
       return true;
     };
     const watch = new MutationObserver(() => {

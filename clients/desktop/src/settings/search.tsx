@@ -1,5 +1,6 @@
-// Finding a tab or setting by typing: every tab and setting this window offers,
-// matched loosely on what it shows (title, description) and on its keywords.
+// Finding a page or setting by typing: every page and every row this window
+// offers (those a page's panel draws included), matched loosely on what it
+// shows (title, description, the heading over it) and on its keywords.
 
 import type { ReactNode } from "react";
 import fuzzysort from "fuzzysort";
@@ -24,6 +25,8 @@ interface Entry {
   setting?: SettingDef;
   title: string;
   description: string;
+  /** The heading the row sits under on its page. */
+  group: string;
   keywords: string;
 }
 
@@ -31,8 +34,10 @@ export interface SearchHit {
   target: SettingsTarget;
   /** The title with what matched marked. */
   title: ReactNode[];
-  /** The tab it is in; absent for a tab itself. */
+  /** The page it is on, and the heading it sits under; absent for a page itself. */
   tabLabel?: string;
+  group?: string;
+  description?: string;
 }
 
 /** The tabs and settings `query` finds, best first. */
@@ -46,27 +51,34 @@ export function searchSettings(
   if (!q) return [];
   const entries: Entry[] = [];
   for (const tab of visibleTabs(ctx, tabs)) {
-    entries.push({ tab, title: tab.label, description: "", keywords: (tab.keywords ?? []).join(" ") });
+    entries.push({ tab, title: tab.label, description: "", group: "", keywords: (tab.keywords ?? []).join(" ") });
     for (const setting of visibleSettings(tab.id, ctx, settings)) {
       entries.push({
         tab,
         setting,
         title: setting.title,
         description: setting.description ?? "",
+        group: setting.group && setting.group !== setting.title ? setting.group : "",
         keywords: (setting.keywords ?? []).join(" "),
       });
     }
   }
   const results = fuzzysort.go(q, entries, {
-    keys: ["title", "description", "keywords"],
+    keys: ["title", "description", "group", "keywords"],
     threshold: THRESHOLD,
     limit: LIMIT,
   });
   return results.map((r) => {
-    const { tab, setting, title } = r.obj;
+    const { tab, setting, title, group, description } = r.obj;
     const marked = r[0]!.indexes.length > 0 ? r[0]!.highlight((m, i) => <mark key={i}>{m}</mark>) : [title];
     return setting
-      ? { target: { tab: tab.id, settingId: setting.id }, title: marked, tabLabel: tab.label }
+      ? {
+          target: { tab: tab.id, settingId: setting.id },
+          title: marked,
+          tabLabel: tab.label,
+          group: group || undefined,
+          description: description || undefined,
+        }
       : { target: { tab: tab.id }, title: marked };
   });
 }
@@ -104,8 +116,16 @@ export function SearchResults({
             onPick(hit.target);
           }}
         >
-          <span className="min-w-0 flex-1 truncate">{hit.title}</span>
-          {hit.tabLabel && <span className="text-muted-foreground shrink-0 text-xs">{hit.tabLabel}</span>}
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate">{hit.title}</span>
+            {hit.description && <span className="text-muted-foreground truncate text-xs">{hit.description}</span>}
+          </span>
+          {hit.tabLabel && (
+            <span className="text-muted-foreground shrink-0 text-xs">
+              {hit.tabLabel}
+              {hit.group && ` · ${hit.group}`}
+            </span>
+          )}
         </li>
       ))}
     </ul>

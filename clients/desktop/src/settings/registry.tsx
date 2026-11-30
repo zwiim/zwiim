@@ -146,6 +146,8 @@ export interface TabDef {
   available?(ctx: SettingsContext): boolean;
   /** A dot beside the label, named by this text; absent when there is nothing to point at. */
   hint?(ctx: SettingsContext): string | null;
+  /** False for a "This Mac" page that still works while the Mac is out of reach. */
+  needsMac?: boolean;
   /** A page that draws its own rows; drawn before the page's registry rows. */
   panel?(ctx: SettingsContext): ReactNode;
 }
@@ -314,6 +316,8 @@ export const TABS: readonly TabDef[] = [
     icon: Info,
     group: "This Mac",
     keywords: ["update", "version", "release", "restart"],
+    // This app's version and updates need no Mac.
+    needsMac: false,
     hint: (ctx) => (ctx.updateHint ? "Update available" : null),
     panel: (ctx) => <AboutUpdates bridge={ctx.bridge} remote={ctx.remote} />,
   },
@@ -661,6 +665,13 @@ export const SETTINGS: readonly SettingDef[] = [
       group: "Branches",
       title: "Branch name prefix",
       keywords: ["branch", "prefix", "username", "custom"],
+      available: (ctx) => ctx.gitSettings,
+    },
+    {
+      id: "branch-prefix-custom",
+      group: "Branches",
+      title: "Custom prefix",
+      keywords: ["branch", "prefix", "team"],
       available: (ctx) => ctx.gitSettings,
     },
     {
