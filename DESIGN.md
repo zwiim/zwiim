@@ -1184,12 +1184,12 @@ where one disagrees with the sections above, the sections above win.
   failed) with `3/5`, and one main button: **Auto-merge** while checks run
   (GitHub merges it later, Mac asleep or not), the method's own words
   (`done`, "Squash and merge", the other methods in the menu beside it) once
-  GitHub would merge, **Merge anyway** (`destructive` outline) once a check
-  failed or GitHub holds it for review: a failed check never disables it. It
-  asks first in a dialog with focus on Cancel; it uses `gh pr merge --admin`
-  only where the Host's `can_bypass` says GitHub lets this user, and otherwise
-  says GitHub may refuse and shows GitHub's words if it does. **Cancel** while
-  auto-merge is on. Conflicts turn the card amber (`warn` 7% fill, 35% ring):
+  GitHub would merge, **Merge anyway** (`destructive` outline) after a failed
+  check GitHub doesn't require, or past a required check or review where the
+  Host's `can_bypass` says GitHub lets this user (`gh pr merge --admin`). It
+  asks first in a dialog with focus on Cancel. Zwiim never blocks a merge
+  GitHub would allow, and never offers one it would refuse: there, a disabled
+  Merge carries GitHub's reason. **Cancel** while auto-merge is on. Conflicts turn the card amber (`warn` 7% fill, 35% ring):
   the files fold open from the line, **Resolve with agent** (merge the base
   in; the menu beside it rebases instead), then "Resolving conflicts…" with
   **Stop**. Merged turns it `merged` violet: "Merged into main · 5 min ago",

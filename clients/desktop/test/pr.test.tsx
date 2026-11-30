@@ -155,14 +155,9 @@ describe("the Merge card", () => {
     expect(t.calls.some((c) => c.op === "git.pr")).toBe(false);
   });
 
-  it("never disables Merge for a failed check: Merge anyway asks first, then admin only where it works", async () => {
+  it("offers Merge anyway past a failed required check only where GitHub lets the user bypass it", async () => {
     const t = new FakeTransport();
-    const calls: unknown[] = [];
-    t.handlers["git.pr_merge"] = (p) => {
-      calls.push(p);
-      if (!p.admin) throw new ZwiimClientError("not_mergeable", "Not mergeable", 409, { reason: "Waiting for required checks or review" });
-      return { number: 12, method: "squash", merged_at: null };
-    };
+    t.handlers["git.pr_merge"] = () => ({ number: 12, method: "squash", merged_at: null });
     await mount(t);
     expect(screen.queryByTestId("pr-banner")).toBeNull();
     const failed = {
@@ -175,46 +170,69 @@ describe("the Merge card", () => {
       checks: failed,
       merge: { allowed: false, status: "blocked", reason: "Waiting for required checks or review", method: "squash", methods: ["squash"] },
     });
-    await t.feedEvent("workspace.pr_changed", { workspace_id: "a", pr: blocked, error: null });
-    expect(screen.getByTestId("pr-banner").dataset.state).toBe("failed");
-    expect(screen.getByTestId("pr-status").textContent).toBe("desktop-tests failed");
-    expect(anyway().disabled).toBe(false);
+    // An older Host says nothing of bypassing; one at 55 says the user can't: GitHub's reason, Merge disabled.
+    for (const merge of [blocked.merge, { ...blocked.merge, can_bypass: false }]) {
+      await t.feedEvent("workspace.pr_changed", { workspace_id: "a", pr: { ...blocked, merge }, error: null });
+      expect(screen.getByTestId("pr-banner").dataset.state).toBe("failed");
+      expect(screen.getByTestId("pr-status").textContent).toBe("desktop-tests failed");
+      expect(screen.queryByRole("button", { name: "Merge anyway" })).toBeNull();
+      expect((screen.getByRole("button", { name: "Merge" }) as HTMLButtonElement).disabled).toBe(true);
+    }
 
-    // It asks first, with focus on Cancel; Cancel merges nothing.
-    fireEvent.click(anyway());
-    let dialog = screen.getByRole("dialog", { name: "Merge #12 anyway?" });
-    expect(dialog.textContent).toContain("1 check failed: desktop-tests.");
-    expect(dialog.textContent).toContain("GitHub may refuse");
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(calls).toHaveLength(0);
-
-    // Without the bypass, a plain merge GitHub refuses: its words, and the card stays usable.
-    fireEvent.click(anyway());
-    fireEvent.click(screen.getByRole("button", { name: "Squash and merge anyway" }));
-    await tick();
-    expect(calls.at(-1)).toEqual({ workspace_id: "a", number: 12, head_sha: "abc123", method: "squash" });
-    expect(screen.getByRole("alert").textContent).toBe("Waiting for required checks or review");
-    expect(anyway().disabled).toBe(false);
-
-    // Where GitHub says the user can bypass: admin rights, said so first.
+    // Where GitHub says the user can bypass: it asks first, focus on Cancel, and Cancel merges nothing.
     await t.feedEvent("workspace.pr_changed", {
       workspace_id: "a",
-      pr: { ...blocked, head_sha: "def456", merge: { ...blocked.merge, can_bypass: true } },
+      pr: { ...blocked, merge: { ...blocked.merge, can_bypass: true } },
       error: null,
     });
     fireEvent.click(anyway());
-    dialog = screen.getByRole("dialog", { name: "Merge #12 anyway?" });
+    let dialog = screen.getByRole("dialog", { name: "Merge #12 anyway?" });
+    expect(dialog.textContent).toContain("1 check failed: desktop-tests.");
     expect(dialog.textContent).toContain("using your admin rights on GitHub");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(t.calls.some((c) => c.op === "git.pr_merge")).toBe(false);
+    fireEvent.click(anyway());
+    dialog = screen.getByRole("dialog", { name: "Merge #12 anyway?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Squash and merge anyway" }));
     await tick();
-    expect(calls.at(-1)).toEqual({ workspace_id: "a", number: 12, head_sha: "def456", method: "squash", admin: true });
+    expect(t.calls.find((c) => c.op === "git.pr_merge")!.params).toEqual({
+      workspace_id: "a",
+      number: 12,
+      head_sha: "abc123",
+      method: "squash",
+      admin: true,
+    });
     expect(screen.getByTestId("pr-banner").dataset.state).toBe("merged");
 
     await t.feedEvent("workspace.pr_changed", { workspace_id: "a", pr: pr({ number: 13, state: "closed" }), error: null });
     expect(screen.getByTestId("pr-status").textContent).toBe("Closed");
     await t.feedEvent("workspace.pr_changed", { workspace_id: "a", pr: null, error: null });
     expect(screen.queryByTestId("pr-banner")).toBeNull();
+  });
+
+  it("asks before merging past a failed check GitHub doesn't require, without admin", async () => {
+    const t = new FakeTransport();
+    t.handlers["git.pr_merge"] = () => ({ number: 12, method: "squash", merged_at: null });
+    await mount(t);
+    const unstable = pr({
+      checks: { ...pr().checks, failed: 1, pending: 0, items: [{ name: "lint", workflow: "CI", state: "failed", link: null }] },
+      merge: { allowed: true, status: "unstable", reason: null, method: "squash", methods: ["squash"] },
+    });
+    await t.feedEvent("workspace.pr_changed", { workspace_id: "a", pr: unstable, error: null });
+    expect(screen.getByTestId("pr-banner").dataset.state).toBe("failed");
+    expect(screen.queryByRole("button", { name: "Squash and merge" })).toBeNull();
+    fireEvent.click(anyway());
+    const dialog = screen.getByRole("dialog", { name: "Merge #12 anyway?" });
+    expect(dialog.textContent).toContain("GitHub doesn't require it");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Squash and merge anyway" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "git.pr_merge")!.params).toEqual({
+      workspace_id: "a",
+      number: 12,
+      head_sha: "abc123",
+      method: "squash",
+    });
   });
 
   it("merges with the method picked beside the button", async () => {
@@ -324,7 +342,7 @@ describe("the Merge card", () => {
     expect(screen.getByTestId("pr-banner").dataset.state).toBe("merged");
   });
 
-  it("offers Merge anyway, not Auto-merge, on a Host without auto-merge", async () => {
+  it("keeps a disabled Merge, not Auto-merge, on a Host without auto-merge", async () => {
     const t = new FakeTransport();
     t.handlers["host.hello"] = () =>
       hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "git.pr_auto_merge") });
@@ -334,7 +352,8 @@ describe("the Merge card", () => {
       pr: pr({ merge: { allowed: false, status: "blocked", reason: "Waiting", method: "squash", methods: ["squash"], auto_available: true } }),
       error: null,
     });
-    expect(anyway().disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Merge" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Merge anyway" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Auto-merge" })).toBeNull();
   });
 
@@ -350,7 +369,7 @@ describe("the Merge card", () => {
       error: null,
     });
     expect(screen.queryByRole("button", { name: "Auto-merge" })).toBeNull();
-    expect(anyway()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Merge" })).toBeTruthy();
 
     // Turned on from another device: this one can still cancel it.
     await t.feedEvent("workspace.pr_changed", {

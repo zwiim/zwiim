@@ -198,7 +198,14 @@ export function MergeCard({ workspaceId, sessionId }: { workspaceId: string; ses
   const base = shownPr?.base ?? workspace?.base_branch?.replace(/^origin\//, "") ?? "base";
   const liveWorktree = shownPr?.state === "merged" && workspace?.kind === "worktree" && !workspace.removed;
   const canAuto = autoOffered && autoButton && !!shownPr && !shownPr.merge.allowed && !!shownPr.merge.auto_available;
-  const anyway = !!shownPr && !shownPr.merge.allowed && shownPr.merge.status === "blocked" && methods.length > 0;
+  /** Merge past GitHub's hold with admin rights: only where GitHub says this user has them. */
+  const bypass = !!shownPr && !shownPr.merge.allowed && shownPr.merge.status === "blocked" && shownPr.merge.can_bypass === true;
+  /**
+   * Merge anyway, which asks first: a failed check GitHub doesn't require
+   * (it would merge now), or a hold the user can bypass. Never offered where
+   * GitHub would refuse it: that is a disabled Merge with GitHub's reason.
+   */
+  const anyway = methods.length > 0 && ((card === "failed" && !!shownPr?.merge.allowed) || bypass);
   const hasChecks = !!shownPr && !settled && shownPr.checks.items.length > 0 && card !== "conflicts" && card !== "resolving";
   const failedNames = shownPr?.checks.items.filter((c) => c.state === "failed").map((c) => c.name) ?? [];
 
@@ -219,6 +226,20 @@ export function MergeCard({ workspaceId, sessionId }: { workspaceId: string; ses
     <CardStatus card={card} pr={shownPr} method={method} checks={hasChecks} live={liveWorktree} failed={failedNames} />
   ) : null;
 
+  const anywayButton = (
+    <Button
+      className={cn(CARD_BUTTON, "text-destructive ring-destructive/40 enabled:hover:bg-destructive/8 ring-1 ring-inset")}
+      size="xs"
+      variant="ghost"
+      disabled={!online || !!busy}
+      title={online ? undefined : offline}
+      onClick={() => setConfirming(true)}
+    >
+      {busy === "merge" ? <Loader2 className="animate-spin" /> : <GitMerge />}
+      Merge anyway
+    </Button>
+  );
+
   const mainButton = (() => {
     if (!shownPr || settled || conflict?.resolve) return null;
     if (autoOn) {
@@ -231,6 +252,7 @@ export function MergeCard({ workspaceId, sessionId }: { workspaceId: string; ses
         </Tooltip>
       );
     }
+    if (anyway && card === "failed") return anywayButton;
     if (shownPr.merge.allowed && method) {
       return (
         <div className="flex shrink-0">
@@ -283,21 +305,7 @@ export function MergeCard({ workspaceId, sessionId }: { workspaceId: string; ses
         </Tooltip>
       );
     }
-    if (anyway) {
-      return (
-        <Button
-          className={cn(CARD_BUTTON, "text-destructive ring-destructive/40 enabled:hover:bg-destructive/8 ring-1 ring-inset")}
-          size="xs"
-          variant="ghost"
-          disabled={!online || !!busy}
-          title={online ? undefined : offline}
-          onClick={() => setConfirming(true)}
-        >
-          {busy === "merge" ? <Loader2 className="animate-spin" /> : <GitMerge />}
-          Merge anyway
-        </Button>
-      );
-    }
+    if (anyway) return anywayButton;
     return (
       <Tooltip content={online ? (shownPr.merge.reason ?? "GitHub won't merge it yet") : offline}>
         <Button className={CARD_BUTTON} size="xs" variant="done" disabled>
@@ -448,7 +456,8 @@ export function MergeCard({ workspaceId, sessionId }: { workspaceId: string; ses
           pr={shownPr}
           method={method}
           failed={failedNames}
-          onMerge={() => void merge(!!shownPr.merge.can_bypass)}
+          admin={bypass}
+          onMerge={() => void merge(bypass)}
           onClose={() => setConfirming(false)}
         />
       )}
