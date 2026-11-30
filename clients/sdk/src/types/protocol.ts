@@ -974,6 +974,19 @@ export interface GitLogEntry {
   message: string;
   files: GitLogFileChange[];
   pushed: boolean | null;
+  /** Full hashes of the parents, first parent first; empty for a root commit (Hosts with `git.log_graph`). */
+  parents?: string[];
+  /** Names pointing at the commit (Hosts with `git.log_graph`). */
+  refs?: GitLogRef[];
+}
+
+/** `head`: the checked-out branch, or `HEAD` itself when detached. */
+export type GitLogRefKind = "head" | "local" | "remote" | "tag";
+
+export interface GitLogRef {
+  /** `main`, `origin/main`, `v1.0`; `HEAD` for a detached head. */
+  name: string;
+  kind: GitLogRefKind;
 }
 
 /** Branches a new worktree can start from, and the one to suggest (the remote's default branch, else the checked-out one). */
@@ -2828,7 +2841,18 @@ export interface Operations {
   /** Store a file (base64, up to 10 MB) in the workspace for an `attachment` prompt block. */
   "attachments.upload": [{ workspace_id: string; name: string; data: string }, UploadedAttachment];
   "git.status": [{ workspace_id: string; show_all_untracked?: boolean }, GitStatusEntry[]];
-  "git.log": [{ workspace_id: string; limit?: number; skip?: number }, GitLogResult];
+  "git.log": [
+    {
+      workspace_id: string;
+      limit?: number;
+      skip?: number;
+      /** Every branch, remote branch and tag; the current branch when absent. */
+      all_branches?: boolean;
+      /** `false` leaves each row's `files` empty. */
+      with_files?: boolean;
+    },
+    GitLogResult,
+  ];
   "git.commit": [
     { workspace_id: string; message: string; files: string[] },
     { committed_files: number },

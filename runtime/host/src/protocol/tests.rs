@@ -10132,3 +10132,60 @@ async fn git_diff_takes_scopes_renames_whitespace_whole_files_and_images() {
         );
     }
 }
+
+#[tokio::test]
+async fn git_log_carries_parents_and_refs_for_the_branch_or_all_branches() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    git(wt, &["commit", "-q", "--allow-empty", "-m", "on the branch"]);
+    let head = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(wt)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    git(wt, &["tag", "v-test"]);
+    git(wt, &["branch", "elsewhere", "HEAD~1"]);
+    git(wt, &["switch", "-q", "elsewhere"]);
+    git(wt, &["commit", "-q", "--allow-empty", "-m", "only elsewhere"]);
+    git(wt, &["switch", "-q", "-"]);
+
+    // The call as older clients make it: today's rows, for the branch only.
+    let log = h
+        .ok("git.log", json!({"workspace_id": wid, "limit": 5}))
+        .await;
+    let top = &log["entries"][0];
+    assert_eq!(top["message"], "on the branch", "{log}");
+    for key in ["hash", "full_hash", "author", "date", "files", "pushed"] {
+        assert!(top.get(key).is_some(), "{key}: {top}");
+    }
+    assert!(log.get("has_upstream").is_some());
+    assert!(!log.to_string().contains("only elsewhere"), "{log}");
+    // Additive: the parents and the refs pointing at each row.
+    assert_eq!(top["full_hash"], head.as_str());
+    assert_eq!(top["parents"].as_array().unwrap().len(), 1);
+    let refs = top["refs"].as_array().unwrap();
+    assert!(refs.iter().any(|r| r["kind"] == "head"), "{top}");
+    assert!(refs.contains(&json!({"name": "v-test", "kind": "tag"})), "{top}");
+
+    let all = h
+        .ok(
+            "git.log",
+            json!({"workspace_id": wid, "limit": 10, "all_branches": true, "with_files": false}),
+        )
+        .await;
+    let only = all["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["message"] == "only elsewhere")
+        .expect("all branches lists the other branch");
+    assert_eq!(only["refs"], json!([{"name": "elsewhere", "kind": "local"}]));
+    assert_eq!(only["files"], json!([]));
+}

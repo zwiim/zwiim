@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 55 and draws the Git graph from parents and refs", () => {
+    expect(CLIENT_REVISION).toBe(55);
+    expect(CLIENT_CAPABILITIES).toContain("git.log_graph");
+  });
+
   it("speaks revision 54 and asks for diff scopes, renames, whitespace, whole files and images", () => {
-    expect(CLIENT_REVISION).toBe(54);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(54);
     expect(CLIENT_CAPABILITIES).toContain("git.diff_scopes");
   });
 

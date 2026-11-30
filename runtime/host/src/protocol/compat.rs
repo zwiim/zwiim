@@ -725,7 +725,15 @@ use serde::{Deserialize, Serialize};
 /// is missing or over 8 MB). The client still never names a commit or a ref.
 /// Older Hosts refuse the new fields, so a client sends them only to a Host
 /// that offers `git.diff_scopes`; without `renames` nothing is `renamed`.
-pub const PROTOCOL_REVISION: u32 = 54;
+///
+/// 55 (Git graph): `git.log` rows carry `parents` (full hashes, first parent
+/// first) and `refs` (`{name, kind}`, `kind` one of `head` for the checked-out
+/// branch or a detached `HEAD`, `local`, `remote`, `tag`), and `git.log`
+/// takes `all_branches` (every branch, remote branch and tag, never Zwiim's
+/// own refs; the current branch when absent, as before) and `with_files`
+/// (`false` leaves each row's `files` empty). A detached head's commits read
+/// `pushed` against every remote branch. `git.log_graph`.
+pub const PROTOCOL_REVISION: u32 = 55;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -801,6 +809,7 @@ pub const CAPABILITIES: &[&str] = &[
     "files.rename",
     "files.delete",
     "git.diff_scopes",
+    "git.log_graph",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1029,6 +1038,12 @@ mod tests {
     #[test]
     fn connectors_are_revision_46() {
         assert!(PROTOCOL_REVISION >= 46);
+    }
+
+    #[test]
+    fn the_log_graph_is_revision_55() {
+        assert!(PROTOCOL_REVISION >= 55);
+        assert!(CAPABILITIES.contains(&"git.log_graph"));
     }
 
     #[test]
