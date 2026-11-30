@@ -85,6 +85,8 @@ import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
 import { MergeCard } from "@/panels/merge/MergeCard";
 import { PrPill } from "@/panels/merge/PrPill";
+import { CommandPalette, type PaletteRequest } from "@/panels/palette/CommandPalette";
+import type { Scope } from "@/panels/palette/providers";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
 import { AGENT_SIGN_IN } from "@/settings/agents";
@@ -553,6 +555,26 @@ export function Workbench({
     }
   }
 
+  /** The ⌘K palette, and the scope it opened at; null while closed. */
+  const [palette, setPalette] = useState<PaletteRequest | null>(null);
+  const paletteOpens = useRef(0);
+  /** ⌘K toggles the palette; ⌘P opens it on Files, or closes it there. */
+  const togglePalette = (scope: Scope) =>
+    setPalette((p) => (p && (scope === "all" || p.scope === scope) ? null : { scope, n: ++paletteOpens.current }));
+  useShortcut("palette", () => togglePalette("all"));
+  useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace");
+  const seeds = useRef(0);
+
+  /** "Ask <agent>" in the palette: the text goes to the worktree's chat, as its composer would send it, and that chat shows. */
+  async function ask(text: string) {
+    const chat = workspace ? chatFor(workspace.workspace_id) : null;
+    if (!chat) return;
+    const params = { session_id: chat, blocks: [{ type: "text" as const, text }], client_message_id: crypto.randomUUID() };
+    if (hasCapability(controller.store.getState().connection.compat, "session.follow_ups")) await controller.sendFollowUp(params);
+    else await controller.sendMessage(params);
+    selectSession(chat);
+  }
+
   /** ⌘J: the next chat that waits on the person, this worktree's first. */
   const anyWaiting = useHost((s) =>
     Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")),
@@ -749,6 +771,35 @@ export function Workbench({
           target={settings}
           onTarget={setSettings}
           onClose={() => setSettings(null)}
+        />
+      )}
+      {palette && (
+        <CommandPalette
+          request={palette}
+          workspace={workspace && !readOnly ? workspace : null}
+          sessionId={pane === "workspace" ? sessionId : null}
+          askChat={workspace && !readOnly ? chatFor(workspace.workspace_id) : null}
+          settings={{ bridge, remote, account, link: remote ? link : undefined, updateHint: updates.hint, workspaceId }}
+          onClose={() => setPalette(null)}
+          onOpenChat={(wid, id) => {
+            setWorkspaceId(wid);
+            selectSession(id);
+          }}
+          onOpenWorktree={selectWorkspace}
+          onOpenFile={(path) => workspace && openDoc({ workspaceId: workspace.workspace_id, path })}
+          onAddFile={
+            workspace && chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined
+          }
+          onOpenSetting={setSettings}
+          onAsk={ask}
+          onNewSession={
+            workspace && !readOnly
+              ? (text) => {
+                  selectSession(null);
+                  setNewChat({ workspaceId: workspace.workspace_id, text, n: ++seeds.current });
+                }
+              : undefined
+          }
         />
       )}
       {closing && (

@@ -40,17 +40,18 @@ function useQuery<T>(key: string | null, ask: (queryId: string) => Promise<T>): 
   return answer;
 }
 
-/** Files whose name or path holds `query`; idle for an empty one. */
-export function useFindFiles(workspaceId: string, query: string, rules: QueryRules): Answer<FoundFiles> {
+/** Files whose name or path holds `query` (at most `limit`, else the Host's 200); idle for an empty one. */
+export function useFindFiles(workspaceId: string, query: string, rules: QueryRules, limit?: number): Answer<FoundFiles> {
   const controller = useController();
   const q = query.trim();
-  return useQuery(q ? JSON.stringify([workspaceId, q, rules.ignored, rules.hidden]) : null, (query_id) =>
+  return useQuery(q ? JSON.stringify([workspaceId, q, rules.ignored, rules.hidden, limit]) : null, (query_id) =>
     controller.client.request("files.find", {
       workspace_id: workspaceId,
       query: q,
       include_ignored: rules.ignored,
       include_hidden: rules.hidden,
       query_id,
+      ...(limit ? { limit } : {}),
     }),
   );
 }

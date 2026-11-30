@@ -198,10 +198,16 @@ export function settingUpAgent(agents: AgentSummary[]): AgentSummary | null {
 const LEARN_POLL_MS = 2000;
 const LEARN_POLLS = 30;
 
-/** A new session's agent and picks, chosen before it was shown (a new chat with another agent). */
+/**
+ * What a new session starts with, chosen before it was shown: an agent and its picks (a new chat
+ * with another agent), or a task typed in the palette. Each seed is a new `n`.
+ */
 export interface NewChatSeed {
-  agent: string;
-  request: OptionsRequest;
+  agent?: string;
+  request?: OptionsRequest;
+  /** The message the composer starts with. */
+  text?: string;
+  n?: number;
 }
 
 /**
@@ -247,9 +253,9 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
   // A seed is applied once, as that pick would be, before the first paint.
   const seeded = useRef(false);
   useLayoutEffect(() => {
-    if (seeded.current || !seed) return;
+    if (seeded.current || !seed?.agent) return;
     seeded.current = true;
-    chooseWith(seed.agent, seed.request);
+    chooseWith(seed.agent, seed.request ?? {});
   });
   const start =
     advertised && summary
@@ -459,7 +465,7 @@ export function SessionPanel(props: {
       );
     }
     return (
-      <NewSession key={props.workspaceId} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
+      <NewSession key={`${props.workspaceId}/${props.newChat?.n ?? ""}`} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
     );
   }
   return (
@@ -522,6 +528,8 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
       </div>
       <Composer
         workspaceId={workspaceId}
+        initialDraft={seed?.text ? { text: seed.text, files: [] } : undefined}
+        autoFocus={!!seed?.text}
         placeholder="Describe the task. Ask for a task list to track progress"
         disabled={!online || (agent === null && !settingUp)}
         waitingFor={settingUp?.name ?? null}
@@ -1614,6 +1622,8 @@ function Composer(props: {
   placeholder: string;
   /** What the message and its files start as. */
   initialDraft?: ComposerDraft;
+  /** The message box takes focus once shown (a task handed over from the palette). */
+  autoFocus?: boolean;
   /** Kept up to date with the message and its files, for the panel to read. */
   draftRef?: React.RefObject<ComposerDraft>;
   /** The chat whose page picks (browser design 10.6) go with the next message. */
@@ -1849,6 +1859,7 @@ function Composer(props: {
           />
           <textarea
             ref={area}
+            autoFocus={props.autoFocus}
             // The composer's ring shows its focus.
             className="placeholder:text-muted-foreground text-body block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 outline-none disabled:cursor-not-allowed"
             placeholder={placeholder}

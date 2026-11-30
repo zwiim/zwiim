@@ -37,6 +37,7 @@ const MAC_KEYS: Record<string, string> = {
   ArrowLeft: "←",
   ArrowRight: "→",
   Escape: "Esc",
+  Backspace: "⌫",
 };
 const OTHER_KEYS: Record<string, string> = { Mod: "Ctrl", Escape: "Esc" };
 

@@ -37,6 +37,37 @@ const ROW_CONTROL =
 /** How long to wait for that setting to appear (some read their state first). */
 const FIND_MS = 3000;
 
+/** What decides which settings pages and rows this window offers: the window's own facts and the Host's capabilities. */
+export function useSettingsContext(
+  base: Pick<SettingsContext, "bridge" | "remote" | "account" | "link" | "updateHint" | "workspaceId" | "settingId">,
+): SettingsContext {
+  const githubOffered = useGithubSignInOffered();
+  const instructions = useInstructionsOffered();
+  const hostSettings = useHost((s) => hasCapability(s.connection.compat, "settings"));
+  const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
+  const promptSettings = useHost((s) => hasCapability(s.connection.compat, "settings.prompts"));
+  const repositorySettings = useHost((s) => hasCapability(s.connection.compat, "repository.settings"));
+  const advancedSettings = useHost((s) => hasCapability(s.connection.compat, "settings.advanced"));
+  const browser = useHost((s) => hasCapability(s.connection.compat, "browser"));
+  const steer = useHost((s) => hasCapability(s.connection.compat, "session.steer"));
+  const attachments = useHost((s) => hasCapability(s.connection.compat, "attachments"));
+  const autoMerge = useHost((s) => hasCapability(s.connection.compat, "git.pr_auto_merge"));
+  return {
+    ...base,
+    githubOffered,
+    hostSettings,
+    instructions,
+    gitSettings,
+    promptSettings,
+    repositorySettings,
+    advancedSettings,
+    browser,
+    steer,
+    attachments,
+    autoMerge,
+  };
+}
+
 /**
  * Everything about this app and the host it shows, one pane per tab. What
  * belongs to this computer's host only (its devices, starting at login) is
@@ -67,37 +98,15 @@ export function SettingsDialog({
   onTarget(target: SettingsTarget): void;
   onClose(): void;
 }) {
-  const githubOffered = useGithubSignInOffered();
-  const instructions = useInstructionsOffered();
-  const hostSettings = useHost((s) => hasCapability(s.connection.compat, "settings"));
-  const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
-  const promptSettings = useHost((s) => hasCapability(s.connection.compat, "settings.prompts"));
-  const repositorySettings = useHost((s) => hasCapability(s.connection.compat, "repository.settings"));
-  const advancedSettings = useHost((s) => hasCapability(s.connection.compat, "settings.advanced"));
-  const browser = useHost((s) => hasCapability(s.connection.compat, "browser"));
-  const steer = useHost((s) => hasCapability(s.connection.compat, "session.steer"));
-  const attachments = useHost((s) => hasCapability(s.connection.compat, "attachments"));
-  const autoMerge = useHost((s) => hasCapability(s.connection.compat, "git.pr_auto_merge"));
-  const ctx: SettingsContext = {
+  const ctx = useSettingsContext({
     bridge,
     remote,
     account,
     link,
     updateHint,
-    githubOffered,
-    hostSettings,
-    instructions,
-    gitSettings,
-    promptSettings,
-    repositorySettings,
-    advancedSettings,
-    browser,
-    steer,
-    attachments,
-    autoMerge,
     workspaceId: target.workspaceId ?? workspaceId,
     settingId: target.settingId,
-  };
+  });
   const tabs = visibleTabs(ctx);
   const landing = landingTab(target.tab, target.settingId);
   const current = tabs.find((t) => t.id === landing) ?? tabs[0]!;

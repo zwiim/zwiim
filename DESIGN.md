@@ -1008,8 +1008,8 @@ scoped per surface, so one surface's `.row` never styles another's.
 
 ### Shortcuts
 
-Mac only. Most of this map is planned except where noted. One registry feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
-accelerators and tooltip hints (planned). Focus wins on a clash: the terminal's
+Mac only. One registry (`lib/shortcuts.ts`) feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
+accelerators and tooltip hints, and all of them run a command through its one `runCommand`. Focus wins on a clash: the terminal's
 ⌘K clears, a browser page keeps ⌘T, ⌘W and ⌘P, and ⌘E edits in the file viewer
 and dictates in a text field. Over a focused browser page the page keeps its
 own keys (⌘L, ⌘T, ⌘W, ⌘R, ⌘F, ⌘P, ⌘[ and ⌘]) and all typing; every other app
@@ -1026,14 +1026,19 @@ shortcut (⌘B, ⌘⇧E, ⌘⇧R, ⌘1…) reaches the app and never the page.
 9. Esc stops the agent when the composer has focus and no approval card is open
 10. ⌘U attach, ⌘E dictate
 
-Built today: ⌘. model picker, ⇧Tab mode, ⌘⇧. effort, Esc stops the agent, ⌘U attach, ⌘E dictate,
-⌘⇧↵ steer or queue, ⌘, settings, ⌘= ⌘- ⌘0 zoom, ⌘F in Settings, ⌘⌥F find in
-the preview. The rest of the map is planned.
+The whole map is built, with ⌘⇧↵ steer or queue, ⌘, settings, ⌘= ⌘- ⌘0 zoom, ⌘F in Settings and
+⌘⌥F find in the preview besides.
 
-Not built yet (planned): the ⌘K palette (one box over actions, chats,
-worktrees, files and settings; ⌘P is the same box filtered to Files), the ⌘/
-sheet (three columns, searchable, with focus notes) and the menu bar (File,
-View, Go, Agent, Window, Help).
+**⌘K palette.** One box (640 wide, 64px under the window's top, `max-w-palette`) over actions,
+chats, worktrees, files and settings rows; each row shows its shortcut as a `Kbd`. It opens at
+once and only its close fades (`Dialog instant`). Filter chips All / Actions / Chats / Files /
+Worktrees / Settings sit under the box; Tab and ⇧Tab move between them and ⌫ on an empty box goes
+back to All. Empty under All it shows "Suggested in <worktree>" (what needs you ⌘J, changes to
+review ⌘⇧R) and Recent chats. ⌘P is the same box on Files (`files.find`, at most 50); ⌘↵ adds the
+file to the chat. Agent and model, and Switch worktree, open in place as a chip in the box; ⌫ and
+Esc go back. When nothing matches it offers "Ask <agent> in <worktree>" (↵) and "Start a new
+session with this task" (⌘↵). The results are a listbox driven by `aria-activedescendant`, with
+the count said politely. While it is open it holds the app's other shortcuts.
 
 ### Focus
 

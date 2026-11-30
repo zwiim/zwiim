@@ -425,6 +425,9 @@
 
   /* The conversation's column (DESIGN.md "Shell and widths"): `max-w-chat`. */
   --container-chat: 720px;
+  /* The ⌘K palette and the ⌘/ sheet (spec 5.5, mockup v24). */
+  --container-palette: 640px;
+  --container-sheet: 1040px;
 
   /* Motion (DESIGN.md "Motion"): state 120ms, enter 180ms out-curve, exit 130ms in-curve. */
   --ease-std: cubic-bezier(0.4, 0, 0.2, 1);

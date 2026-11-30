@@ -48,15 +48,17 @@ export function trapTab(e: React.KeyboardEvent, box: HTMLElement | null): void {
  * running). Focus moves in on open, Tab cycles inside, and focus goes back to
  * what had it once the dialog is gone. It renders into `body`, so no ancestor
  * stacking context or transform can trap it under the page. The parent unmounts it to close; a
- * still copy of it then plays the exit, so `onClose` stays immediate.
+ * still copy of it then plays the exit, so `onClose` stays immediate. An `instant` dialog (one
+ * opened many times a day, like the palette) shows at once; only its close fades.
  */
 export function Dialog({
   onClose,
   dismissible = true,
+  instant = false,
   className,
   children,
   ...panel
-}: React.ComponentProps<"div"> & { onClose(): void; dismissible?: boolean }) {
+}: React.ComponentProps<"div"> & { onClose(): void; dismissible?: boolean; instant?: boolean }) {
   const overlay = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -104,7 +106,10 @@ export function Dialog({
       {createPortal(
     <div
       ref={overlay}
-      className="bg-scrim presence-fade fixed inset-0 z-50 grid place-items-center p-6"
+      className={cn(
+        "bg-scrim fixed inset-0 z-50 grid place-items-center p-6",
+        instant ? "data-[state=closed]:animate-fade-out" : "presence-fade",
+      )}
       data-state="open"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget && dismissible) onClose();
@@ -117,7 +122,8 @@ export function Dialog({
       <div
         ref={box}
         className={cn(
-          "bg-popover text-foreground ring-border shadow-pop animate-dialog-in data-[state=closed]:animate-dialog-out flex w-full flex-col rounded-dialog ring-1 focus:outline-none",
+          "bg-popover text-foreground ring-border shadow-pop data-[state=closed]:animate-dialog-out flex w-full flex-col rounded-dialog ring-1 focus:outline-none",
+          !instant && "animate-dialog-in",
           className,
         )}
         role="dialog"
