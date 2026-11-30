@@ -904,7 +904,8 @@ carried over" below. Text size is the existing Zoom setting.
 
 Use the role tokens (`styles.css`): `rounded-chip` 4, `rounded-control` 8 (also
 rows), `rounded-popover` 10, `rounded-card` 12, `rounded-dialog` 16,
-`rounded-composer` 18 and `rounded-bubble` 16 (the user bubble). Siblings share a
+`rounded-composer` 18, `rounded-bubble` 16 (the user bubble) and `rounded-pip` 18
+(the browser's picture-in-picture). Siblings share a
 radius. No `rounded-[Npx]`.
 
 `rounded-sm` (6px), `rounded-md` (8px), `rounded-lg` (10px) and `rounded-xl`
@@ -930,10 +931,11 @@ Three levels:
 | Drawer | 300ms translateX `cubic-bezier(0.2,0,0,1)` | 200ms |
 | Disclosure | 200ms | 200ms |
 | Color / state | 120–150ms | — |
+| Browser picture-in-picture | **none** | 150ms opacity, scale .97 toward the corner |
 
 The table is built as `animate-tooltip-in` / `-out`, `animate-menu-out`,
 `animate-popover-in` / `-out`, `animate-dialog-in` / `-out` and
-`animate-drawer-in` / `-out` (`styles.css`, with `--ease-drawer`). A scale starts
+`animate-drawer-in` / `-out` and `animate-pip-out` (`styles.css`, with `--ease-drawer`). A scale starts
 from `--origin`, which a popover sets from its trigger side.
 
 1. Every popover goes through `usePresence`, so its exit plays.
@@ -1182,6 +1184,28 @@ where one disagrees with the sections above, the sections above win.
   (ringed in `sidebar`) until it is shown. A drawer never opens by itself.
   Settings › Browser › "When an agent opens a page": Show it / Show it small /
   Don't, on this computer.
+- Desktop's browser **picture-in-picture** (spec §7.4.5, mockup v37): while
+  the person is busy in the panel, or the setting says Show it small, the
+  agent's tab shows in a phone-shaped card fixed 16px from the window's
+  bottom-right corner: 216×374, `rounded-pip`, `popover` with a `border` ring
+  and `--pop-shadow`, under popovers (z-20). It zooms to where the agent
+  acts (the Host's `browser.agent.action` point; 432 page px across the
+  card), gliding there over 300ms (`ease-drawer`, none under reduced motion);
+  a page just loaded fits the card's width from its top. On it: the agent
+  badge top-left (its icon and name on `foreground` 70%), a `brand` ring
+  where the agent acts, and a 28×20 page map bottom-right with the part in
+  view outlined in `brand`; no caption. Hover or focus shows ↗ Open in
+  Browser, – Shrink and × Hide for this tab (28px buttons on `foreground`
+  70%). Shrunk it is a 32px pill: the agent's icon, "**Claude Code** is
+  browsing github.com". A page waiting on the person rings it in `brand`
+  (2px) with a `brand-soft` bar, "Needs you: sign in to github.com" and
+  **Open**. It hides while the Browser tab is on screen and returns on
+  leaving it while the agent works; it follows the agent to its other tabs.
+  When the agent closes the tab or the turn ends, the last frame stays 5s
+  with a "Done" chip. It opens at once and fades toward the corner over
+  150ms. It only watches: no input reaches the page from it, and it streams
+  only while it shows as a card, at the size the Browser tab last showed
+  pages, so the page never reflows.
 - Desktop's **Git** tab (spec §7.3) is a commit graph, 28px rows drawn a
   window at a time: each row's band of lanes (`--lane-1` brand, `--lane-2`
   violet, `--lane-3` teal, `--lane-4` muted, in turn; merges a ringed dot),

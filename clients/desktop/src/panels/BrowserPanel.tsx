@@ -1004,13 +1004,21 @@ const shrink = (box: { width: number; height: number }) => ({
 const inset = (f: Fit): Fit => ({ ...f, x: f.x + PREVIEW_MARGIN, y: f.y + PREVIEW_MARGIN });
 
 /** The viewport the Host's tab takes for a box this size. */
-function viewportOf(box: { width: number; height: number }) {
+export function viewportOf(box: { width: number; height: number }) {
   return {
     width: Math.min(8192, Math.max(100, Math.round(box.width))),
     height: Math.min(8192, Math.max(100, Math.round(box.height))),
     scale: Math.min(4, Math.max(0.5, window.devicePixelRatio || 1)),
   };
 }
+
+/**
+ * The size the panel last showed a page at. The Host keeps one size per tab,
+ * so the picture-in-picture opens its stream at this size and the page never
+ * reflows between the two.
+ */
+let shownViewport: ReturnType<typeof viewportOf> | null = null;
+export const lastBrowserViewport = () => shownViewport;
 
 /**
  * The selected tab, streamed. The canvas takes the page's pointer and keys;
@@ -1124,7 +1132,8 @@ export function BrowserView({
 
     void (async () => {
       try {
-        const id = await controller.openBrowserView(tab.tab_id, viewportOf({ width: el.clientWidth, height: el.clientHeight }));
+        shownViewport = viewportOf({ width: el.clientWidth, height: el.clientHeight });
+        const id = await controller.openBrowserView(tab.tab_id, shownViewport);
         if (gone) {
           void controller.closeBrowserView(id).catch(() => {});
           return;
@@ -1148,7 +1157,8 @@ export function BrowserView({
     const resized = new ResizeObserver(() => {
       if (settle) clearTimeout(settle);
       settle = setTimeout(() => {
-        stream.current?.send({ type: "viewport", ...viewportOf({ width: el.clientWidth, height: el.clientHeight }) });
+        shownViewport = viewportOf({ width: el.clientWidth, height: el.clientHeight });
+        stream.current?.send({ type: "viewport", ...shownViewport });
       }, RESIZE_SETTLE_MS);
     });
     resized.observe(el);

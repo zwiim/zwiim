@@ -74,8 +74,9 @@ import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
 import { planCount } from "@/panels/tasks/plan";
 import { ProgressRing } from "@/panels/tasks/ProgressRing";
 import { ControlCenter } from "@/panels/ControlCenter";
-import { BrowserPanel } from "@/panels/BrowserPanel";
+import { BrowserPanel, lastBrowserViewport, viewportOf } from "@/panels/BrowserPanel";
 import { useBrowserAutoOpen } from "@/panels/browser-auto-open";
+import { BrowserPipLayer } from "@/panels/BrowserPip";
 import { DiffPanel, type DiffCount, type DiffFocus } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
 import { movedPath } from "@/panels/files/tree";
@@ -1357,7 +1358,7 @@ function WorkspacePanel({
     setTab("browser");
     latestSetShown.current(true);
   };
-  const { dot: browserDot } = useBrowserAutoOpen({
+  const autoOpen = useBrowserAutoOpen({
     workspaceId,
     sessionId,
     panel: panelBox,
@@ -1488,7 +1489,7 @@ function WorkspacePanel({
                 {changes.truncated && "+"}
               </span>
             )}
-            {t.id === "browser" && browserDot && (
+            {t.id === "browser" && autoOpen.dot && (
               <span className="bg-brand ring-sidebar absolute top-1 right-0.5 size-1.5 rounded-full ring-2" data-testid="browser-dot">
                 <span className="sr-only">, an agent opened a page</span>
               </span>
@@ -1654,6 +1655,19 @@ function WorkspacePanel({
   // Docked or a drawer, the column is one element in one place, so its contents never remount.
   return (
     <>
+      {sessionId && (
+        <BrowserPipLayer
+          pip={autoOpen.pip}
+          workspaceId={workspaceId}
+          sessionId={sessionId}
+          // The size the Browser tab would show the page at, so it never reflows.
+          viewport={() => lastBrowserViewport() ?? viewportOf({ width: panelWidth, height: window.innerHeight - 200 })}
+          onOpen={showBrowserTab}
+          onShrink={autoOpen.shrink}
+          onGrow={autoOpen.grow}
+          onHide={autoOpen.hide}
+        />
+      )}
       {!docked && (
         <aside className="bg-sidebar border-sidebar-border relative shrink-0 border-l" style={{ width: RAIL }}>
           {reveal}

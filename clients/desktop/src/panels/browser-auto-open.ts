@@ -7,6 +7,7 @@ import { isSessionWorking, sessionTabs } from "@zwiim/sdk";
 import { useController, useHost } from "@/lib/host-context";
 import { usePanelBusy } from "@/lib/panel-busy";
 import { browserAutoOpen, type BrowserAutoOpen } from "@/lib/prefs";
+import { PIP_DONE_MS, type PipState } from "@/panels/BrowserPip";
 
 /**
  * What a new agent tab does: open the closed panel on Browser, switch the
@@ -41,6 +42,13 @@ export function autoOpenAction({
   return busy ? "small" : "switch";
 }
 
+function useSessionWorking(workspaceId: string, sessionId: string | null): boolean {
+  return useHost((s) => {
+    const summary = sessionId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId) : undefined;
+    return summary ? isSessionWorking(summary, s.sessions[summary.session_id]) : false;
+  });
+}
+
 /**
  * Calls `onNewTab` with each tab the session's agent opens while it works.
  * The first snapshot, a reconnect and a change of session count no tab as new.
@@ -53,10 +61,7 @@ export function useAgentNewTab(workspaceId: string, sessionId: string | null, on
           .join("\n")
       : null,
   );
-  const working = useHost((s) => {
-    const summary = sessionId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId) : undefined;
-    return summary ? isSessionWorking(summary, s.sessions[summary.session_id]) : false;
-  });
+  const working = useSessionWorking(workspaceId, sessionId);
   const known = useRef<{ sessionId: string; ids: Set<string> } | null>(null);
   const latest = useRef({ onNewTab, working });
   latest.current = { onNewTab, working };
@@ -77,7 +82,14 @@ export function useAgentNewTab(workspaceId: string, sessionId: string | null, on
 /**
  * The right panel's side of auto-open: it watches the browser (so a page an
  * agent opens is seen before the Browser tab ever was), decides what each new
- * agent tab does, and keeps the dot on the Browser tab until it is shown.
+ * agent tab does, keeps the dot on the Browser tab until it is shown, and
+ * keeps the picture-in-picture (spec 7.4.5).
+ *
+ * The picture-in-picture starts with the tab, follows the agent to its other
+ * tabs, and hides while the Browser tab is on screen; leaving the Browser
+ * while the agent is still at work brings it back. When the agent closes the
+ * tab or its turn ends it shows "Done" for PIP_DONE_MS, then goes. × hides
+ * it for that tab only.
  */
 export function useBrowserAutoOpen({
   workspaceId,
@@ -102,15 +114,53 @@ export function useBrowserAutoOpen({
   useEffect(() => controller.watchBrowser(), [controller]);
   const busy = usePanelBusy(panel);
   const [dot, setDot] = useState(false);
+  const [pip, setPip] = useState<PipState | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const onScreen = shown && onBrowser;
   useEffect(() => {
     if (onScreen) setDot(false);
   }, [onScreen]);
-  useEffect(() => setDot(false), [sessionId]);
+  useEffect(() => {
+    setDot(false);
+    setPip(null);
+    setHidden(new Set());
+  }, [sessionId]);
   useAgentNewTab(workspaceId, sessionId, (tabId) => {
     const action = autoOpenAction({ setting: browserAutoOpen(), shown, onBrowser, busy: busy(), docked });
-    if (action === "open" || action === "switch") onShow(tabId);
-    else if (action === "small") setDot(true);
+    if (action === "none") return;
+    setPip({ tabId, small: false, done: false });
+    if (action === "small") setDot(true);
+    else onShow(tabId);
   });
-  return { dot };
+
+  // The agent moving to another of the session's tabs takes the picture with it.
+  const agentTab = useHost((s) => {
+    const a = s.browser.agentTab;
+    if (!a || !sessionId) return null;
+    return sessionTabs(s.browser, sessionId).some((t) => t.tab_id === a.tab_id) ? a.tab_id : null;
+  });
+  useEffect(() => {
+    if (agentTab) setPip((p) => (p && !p.done && p.tabId !== agentTab ? { ...p, tabId: agentTab } : p));
+  }, [agentTab]);
+  // The tab closed, or the turn over: "Done", then gone.
+  const working = useSessionWorking(workspaceId, sessionId);
+  const open = useHost((s) => !!pip && s.browser.tabs.some((t) => t.tab_id === pip.tabId));
+  useEffect(() => {
+    if (pip && !pip.done && (!open || !working)) setPip({ ...pip, done: true });
+  }, [pip, open, working]);
+  const done = !!pip?.done;
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setPip(null), PIP_DONE_MS);
+    return () => clearTimeout(t);
+  }, [done]);
+
+  return {
+    dot,
+    /** The picture-in-picture while it shows; null when hidden or gone. */
+    pip: pip && !onScreen && !hidden.has(pip.tabId) ? pip : null,
+    shrink: () => setPip((p) => p && { ...p, small: true }),
+    grow: () => setPip((p) => p && { ...p, small: false }),
+    hide: (tabId: string) => setHidden((h) => new Set([...h, tabId])),
+  };
 }

@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUSY_MS, usePanelBusy } from "@/lib/panel-busy";
 import { autoOpenAction } from "@/panels/browser-auto-open";
+import { needsYou, pipView, PIP, ZOOM_WIDTH } from "@/panels/BrowserPip";
 
 afterEach(cleanup);
 
@@ -83,5 +84,43 @@ describe("busy in the panel", () => {
     expect(s.busy()).toBe(true);
     (s.view.getByLabelText("File text") as HTMLTextAreaElement).blur();
     expect(s.busy()).toBe(false);
+  });
+});
+
+describe("picture-in-picture view", () => {
+  it("zooms in where the agent acts, centred and kept inside the page", () => {
+    const page = { width: 1280, height: 800 };
+    const v = pipView(page, { x: 640, y: 400 });
+    expect(v.scale).toBe(PIP.width / ZOOM_WIDTH);
+    // The point sits in the card's middle.
+    expect(640 * v.scale + v.x).toBeCloseTo(PIP.width / 2);
+    expect(400 * v.scale + v.y).toBeCloseTo(PIP.height / 2);
+    // Near the corner, the view stops at the page's edge.
+    const corner = pipView(page, { x: 10, y: 790 });
+    expect(corner.x).toBe(0);
+    expect(corner.y).toBeCloseTo(-(800 - PIP.height / corner.scale) * corner.scale);
+    expect(corner.map.left).toBe(0);
+    expect(corner.map.top + corner.map.height).toBeCloseTo(1);
+  });
+
+  it("fits a page to the card's width from its top when the agent has not acted on it", () => {
+    const v = pipView({ width: 1280, height: 800 }, null);
+    expect(v).toMatchObject({ scale: PIP.width / 1280, x: 0, y: 0 });
+    expect(v.map).toMatchObject({ left: 0, top: 0, width: 1 });
+  });
+
+  it("shows all of a page narrower than the zoom across the card", () => {
+    const v = pipView({ width: 360, height: 2000 }, { x: 100, y: 1000 });
+    expect(v.scale).toBe(PIP.width / 360);
+    expect(v.x).toBe(0);
+    expect(v.map.width).toBe(1);
+  });
+
+  it("says what a page waits on in a few words", () => {
+    const base = { request_id: "r", tab_id: "t", owner: { kind: "personal" as const } };
+    expect(needsYou({ ...base, kind: "auth", origin: "https://github.com", realm: null, proxy: false } as never)).toBe("sign in to github.com");
+    expect(needsYou({ ...base, kind: "site", site: "example.com:443", url: "https://example.com/", local: false } as never)).toBe("allow example.com");
+    expect(needsYou({ ...base, kind: "select", x: 0, y: 0, width: 1, height: 1, options: [] } as never)).toBeNull();
+    expect(needsYou(undefined)).toBeNull();
   });
 });

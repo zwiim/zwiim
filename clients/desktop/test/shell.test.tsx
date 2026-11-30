@@ -1147,6 +1147,18 @@ describe("workbench", () => {
         p.workspace_id === "w2"
           ? [{ session_id: "s1", workspace_id: "w2", title: "Open the PR", agent: "claude_code", status: "in_progress", live: true, created_at: "", updated_at: "" }]
           : [];
+      // The browser's streams, as the desktop's transport opens them.
+      const streams: { id: string; closed: boolean; sent: unknown[] }[] = [];
+      let views = 0;
+      t.handlers["browser.view.open"] = () => ({ stream_id: `st${++views}` });
+      t.handlers["browser.view.close"] = () => ({});
+      Object.assign(t, {
+        openBrowserStream(id: string) {
+          const s = { id, closed: false, sent: [] as unknown[] };
+          streams.push(s);
+          return { send: (i: unknown) => void s.sent.push(i), close: () => void (s.closed = true) };
+        },
+      });
       const c = await mount(t, <Workbench bridge={bridge()} />);
       fireEvent.click(screen.getByText("repo-w2"));
       await tick();
@@ -1155,8 +1167,109 @@ describe("workbench", () => {
       await tick();
       expect(view()).toBe("Files");
       const opens = (tab_id: string) => act(async () => t.frame({ type: "browser.tab.state", tab: browserTab(tab_id) } as never));
-      return { t, c, opens };
+      return { t, c, opens, streams };
     }
+
+    const pip = () => screen.queryByRole("region", { name: "Claude Code's browser" });
+    /** Past the picture-in-picture's 150ms exit. */
+    const exited = () => act(() => new Promise((r) => setTimeout(r, 200)));
+    const views = () => within(screen.getByRole("navigation", { name: "Views" }));
+
+    it("shows a busy person the page small, hidden while the Browser tab shows and back after", async () => {
+      const { t, c, opens, streams } = await working();
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b1");
+      await tick();
+      expect(pip()).toBeTruthy();
+      expect(t.calls.filter((x) => x.op === "browser.view.open").map((x) => x.params.tab_id)).toEqual(["b1"]);
+      expect(streams.map((s) => s.closed)).toEqual([false]);
+      // It only watches: a press on it sends the page nothing.
+      fireEvent.pointerDown(screen.getByTestId("pip-screen"));
+      fireEvent.keyDown(pip()!, { key: "a" });
+      expect(streams[0]!.sent).toEqual([]);
+      // The ring marks where the agent acts; a new page shows its top until it acts again.
+      expect(screen.queryByTestId("pip-ring")).toBeNull();
+      await act(async () => t.frame({ type: "browser.agent.action", action: { tab_id: "b1", kind: "click", x: 40, y: 50 } } as never));
+      expect(screen.getByTestId("pip-ring").style.left).toBe("40px");
+      await act(async () => t.frame({ type: "browser.tab.state", tab: { ...browserTab("b1"), url: "https://github.com/new" } } as never));
+      expect(screen.queryByTestId("pip-ring")).toBeNull();
+
+      // The Browser tab on screen: the small one goes, and so does its stream.
+      fireEvent.click(views().getByText("Browser"));
+      await exited();
+      expect(pip()).toBeNull();
+      expect(streams[0]!.closed).toBe(true);
+      expect(t.calls.filter((x) => x.op === "browser.view.close").map((x) => x.params)).toContainEqual({ stream_id: "st1" });
+
+      // Leaving it while the agent still works there brings it back, streaming again.
+      fireEvent.click(views().getByText("Files"));
+      await tick();
+      expect(pip()).toBeTruthy();
+      expect(streams.filter((s) => !s.closed)).toHaveLength(1);
+      c.dispose();
+    });
+
+    it("shrinks to a pill and back, and × hides it for that tab only", async () => {
+      const { c, opens, streams } = await working();
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b1");
+      fireEvent.click(screen.getByRole("button", { name: "Shrink" }));
+      const pill = screen.getByRole("button", { name: "Show Claude Code's browser" });
+      expect(pill.textContent).toBe("Claude Code is browsing github.com");
+      // A pill streams nothing.
+      await tick();
+      expect(streams.every((s) => s.closed)).toBe(true);
+      fireEvent.click(pill);
+      expect(pip()).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Hide for this tab (the agent keeps going)" }));
+      await exited();
+      expect(pip()).toBeNull();
+      expect(streams.every((s) => s.closed)).toBe(true);
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b2");
+      expect(pip()).toBeTruthy();
+      c.dispose();
+    });
+
+    it("says when the page needs the person, and opens it in the Browser", async () => {
+      const { t, c, opens } = await working();
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b1");
+      await act(async () =>
+        t.frame({
+          type: "browser.ui.request",
+          request: { request_id: "ui-1", tab_id: "b1", owner: { kind: "session", session_id: "s1" }, kind: "auth", origin: "https://github.com", realm: null, proxy: false },
+        } as never),
+      );
+      expect(within(pip()!).getByRole("status").textContent).toBe("Needs you: sign in to github.comOpen");
+      fireEvent.click(within(pip()!).getByText("Open"));
+      expect(view()).toBe("Browser");
+      await exited();
+      expect(pip()).toBeNull();
+      c.dispose();
+    });
+
+    it("shows Done for 5s when the agent closes its tab or its turn ends, then goes", async () => {
+      const { t, c, opens, streams } = await working();
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b1");
+      await act(async () => t.frame({ type: "browser.tab.removed", tab_id: "b1" } as never));
+      expect(within(pip()!).getByText("Done")).toBeTruthy();
+      await tick();
+      expect(streams.every((s) => s.closed)).toBe(true);
+      await act(() => new Promise((r) => setTimeout(r, 5200)));
+      expect(pip()).toBeNull();
+
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b2");
+      expect(within(pip()!).queryByText("Done")).toBeNull();
+      await t.feedEvent("session.changed", {
+        session: { session_id: "s1", workspace_id: "w2", title: "Open the PR", agent: "claude_code", status: "completed", live: true, created_at: "", updated_at: "" } as never,
+      });
+      expect(within(pip()!).getByText("Done")).toBeTruthy();
+      c.dispose();
+    }, 10000);
 
     it("switches an idle panel to the Browser when the agent opens a tab, not when it navigates", async () => {
       const { t, c, opens } = await working();

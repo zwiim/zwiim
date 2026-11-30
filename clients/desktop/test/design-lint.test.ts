@@ -86,6 +86,7 @@ describe("design lint", () => {
       ["dialog", "16px"],
       ["composer", "18px"],
       ["bubble", "16px"],
+      ["pip", "18px"],
     ])
       expect(css).toMatch(new RegExp(`--radius-${k}:\\s*${v}`));
   });
@@ -104,6 +105,7 @@ describe("design lint", () => {
       ["drawer-out", 200],
       ["drawer-left-in", 300],
       ["drawer-left-out", 200],
+      ["pip-out", 150],
     ] as const;
     // The body of the last CSS block that starts at `open` (the custom variants reuse the media
     // query earlier in the file), braces balanced.

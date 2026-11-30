@@ -410,6 +410,8 @@
   --animate-drawer-left-out: drawer-left-out 200ms var(--ease-drawer) both;
   --animate-sheet-in: sheet-in 300ms var(--ease-drawer) both;
   --animate-sheet-out: sheet-out 200ms var(--ease-drawer) both;
+  /* The browser's picture-in-picture opens at once and fades toward its corner (spec 7.4.5). */
+  --animate-pip-out: pip-out 150ms var(--ease-out) both;
   --animate-breathe: breathe 1.6s ease-in-out infinite;
   --animate-blink: blink 1s step-end infinite;
   --animate-attention: attention 240ms cubic-bezier(0.23, 1, 0.32, 1);
@@ -424,6 +426,12 @@
     }
     to {
       background-color: transparent;
+    }
+  }
+  @keyframes pip-out {
+    to {
+      opacity: 0;
+      transform: scale(0.97);
     }
   }
   @keyframes tooltip-in {
@@ -704,6 +712,8 @@
   --radius-dialog: 16px;
   --radius-composer: 18px;
   --radius-bubble: 16px;
+  /* The browser's phone-shaped picture-in-picture (spec 7.4.5). */
+  --radius-pip: 18px;
 }
 
 @layer base {
@@ -847,6 +857,7 @@
     --animate-drawer-left-out: fade-out 200ms var(--ease-drawer) both;
     --animate-sheet-in: fade-in 300ms var(--ease-drawer) both;
     --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
+    --animate-pip-out: fade-out 150ms var(--ease-out) both;
   }
 }
 :root.reduce-motion *,
@@ -878,6 +889,7 @@
   --animate-drawer-left-out: fade-out 200ms var(--ease-drawer) both;
   --animate-sheet-in: fade-in 300ms var(--ease-drawer) both;
   --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
+  --animate-pip-out: fade-out 150ms var(--ease-out) both;
 }
 /* A theme or palette switch lands at once: transitions are off for the one frame it takes. */
 :root.switching-theme *,

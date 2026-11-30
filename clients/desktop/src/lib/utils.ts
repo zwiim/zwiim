@@ -9,7 +9,7 @@ import { extendTailwindMerge } from "tailwind-merge";
  */
 export const mergeTheme = {
   text: ["2xs", "ui", "body"],
-  radius: ["chip", "control", "popover", "card", "dialog", "composer", "bubble"],
+  radius: ["chip", "control", "popover", "card", "dialog", "composer", "bubble", "pip"],
 };
 
 const twMerge = extendTailwindMerge({ extend: { theme: mergeTheme } });
