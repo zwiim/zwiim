@@ -6,7 +6,9 @@
 
 import { createContext } from "react";
 import type { ByteChannel, LanDial, LanDiscover } from "@zwiim/sdk";
+import type { MenuBarSpec } from "@/lib/shortcuts";
 import type { VoicePrefs } from "@/lib/prefs";
+import { platform } from "@/lib/platform";
 
 export interface DiscoveredHost {
   host_id: string;
@@ -139,6 +141,15 @@ export interface NativeBridge {
   fonts?: InstalledFonts;
   /** Only in the desktop app: showing a folder of this computer. */
   folders?: FolderReveal;
+  /** Only in the desktop app on macOS: the menu bar. */
+  menu?: MenuBar;
+}
+
+/** The native menu bar, built from the shortcut registry; a click names the command it runs. */
+export interface MenuBar {
+  set(spec: MenuBarSpec, onClick: (id: string) => void): Promise<void>;
+  /** Turns items on or off by command id. */
+  enable(enabled: Record<string, boolean>): Promise<void>;
 }
 
 export interface VoiceModel {
@@ -423,6 +434,24 @@ export function tauriBridge(): NativeBridge {
         await invoke("reveal_folder", { path });
       },
     },
+    // Mac only (spec §2 goal 6): elsewhere no in-window menu.
+    ...(platform() === "macos"
+      ? {
+          menu: {
+            async set(spec: MenuBarSpec, onClick: (id: string) => void) {
+              // Clicks come back on a channel: core event commands stay disabled, as for voice.
+              const { Channel, invoke } = await import("@tauri-apps/api/core");
+              const clicks = new Channel<string>();
+              clicks.onmessage = onClick;
+              await invoke("app_menu_set", { spec, onClick: clicks });
+            },
+            async enable(enabled: Record<string, boolean>) {
+              const { invoke } = await import("@tauri-apps/api/core");
+              await invoke("app_menu_enable", { enabled });
+            },
+          } satisfies MenuBar,
+        }
+      : {}),
     remote: {
       async cloudRequest(method, path) {
         const { invoke } = await import("@tauri-apps/api/core");

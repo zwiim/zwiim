@@ -23,6 +23,7 @@ pub mod fonts;
 pub mod lan;
 pub mod lid_helper;
 pub mod login;
+pub mod menu;
 pub mod notify;
 pub mod preview;
 pub mod reveal;
@@ -376,6 +377,8 @@ pub fn run() {
         notify::desktop_notify,
         fonts::installed_fonts,
         reveal::reveal_folder,
+        menu::app_menu_set,
+        menu::app_menu_enable,
         voice::models::voice_models,
         voice::models::voice_model_download,
         voice::models::voice_model_delete,
@@ -427,6 +430,8 @@ pub fn run() {
         .manage(lan::Links::default())
         .manage(download::Downloads::default())
         .manage(preview::Previews::default())
+        .manage(menu::AppMenu::default())
+        .on_menu_event(menu::on_menu_event)
         .invoke_handler(move |invoke| {
             let origin = invoke.message.headers().get("origin");
             if !is_app_origin(origin.and_then(|o| o.to_str().ok())) {

@@ -590,6 +590,9 @@ export function runCommand(id: ShortcutId): boolean {
   return true;
 }
 
+/** The app menu's own commands, between About and Services. */
+export const APP_MENU: readonly ShortcutId[] = ["settings"];
+
 /** The menus of the macOS menu bar, in order, after the app menu and Edit. "-" is a separator. */
 export const MENU_BAR: readonly { title: string; items: readonly (ShortcutId | "-")[] }[] = [
   { title: "File", items: ["new-session", "new-chat", "-", "close-tab", "reopen-tab"] },
@@ -628,14 +631,23 @@ export interface MenuItemSpec {
   accelerator: string;
 }
 
-/** What the shell's menu bar is built from: `MENU_BAR`, with each command's label and combo. */
-export function menuSpec(): { title: string; items: (MenuItemSpec | null)[] }[] {
-  return MENU_BAR.map((m) => ({
-    title: m.title,
-    items: m.items.map((id) =>
-      id === "-" ? null : { id, label: shortcut(id).label, accelerator: accelerator(shortcut(id).combo) },
-    ),
-  }));
+export interface MenuBarSpec {
+  app: MenuItemSpec[];
+  menus: { title: string; items: (MenuItemSpec | null)[] }[];
+}
+
+/** What the shell's menu bar is built from: `APP_MENU` and `MENU_BAR`, with each command's label and combo. */
+export function menuSpec(): MenuBarSpec {
+  const item = (id: ShortcutId): MenuItemSpec => ({ id, label: shortcut(id).label, accelerator: accelerator(shortcut(id).combo) });
+  return {
+    app: APP_MENU.map(item),
+    menus: MENU_BAR.map((m) => ({ title: m.title, items: m.items.map((id) => (id === "-" ? null : item(id))) })),
+  };
+}
+
+/** Every command the menu bar carries. */
+export function menuCommands(): ShortcutId[] {
+  return [...APP_MENU, ...MENU_BAR.flatMap((m) => m.items.filter((i): i is ShortcutId => i !== "-"))];
 }
 
 /** A combo in Tauri's accelerator words: `Mod+Shift+E` is `CmdOrCtrl+Shift+E`. */

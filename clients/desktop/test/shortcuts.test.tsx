@@ -533,9 +533,10 @@ describe("runCommand", () => {
 describe("the menu bar", () => {
   it("carries each command's label and combo from the table", () => {
     const spec = menuSpec();
-    expect(spec.map((m) => m.title)).toEqual(["File", "View", "Go", "Agent", "Window", "Help"]);
-    const items = spec.flatMap((m) => m.items).filter((i) => i !== null);
-    expect(items.length).toBe(MENU_BAR.flatMap((m) => m.items).filter((i) => i !== "-").length);
+    expect(spec.menus.map((m) => m.title)).toEqual(["File", "View", "Go", "Agent", "Window", "Help"]);
+    const items = [...spec.app, ...spec.menus.flatMap((m) => m.items).filter((i) => i !== null)];
+    expect(items.length).toBe(MENU_BAR.flatMap((m) => m.items).filter((i) => i !== "-").length + 1);
+    expect(spec.app.map((i) => i.id)).toEqual(["settings"]);
     for (const item of items) {
       const s = shortcut(item.id);
       expect(item.label).toBe(s.label);

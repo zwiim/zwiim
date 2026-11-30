@@ -1046,6 +1046,14 @@ worktrees; Composer and Diff; Panels and Terminal). Each row is the label, its f
 muted type ("In the terminal", "In the page: closes its tab") and its keys as `Kbd`. A footer says
 that shortcuts follow focus. ⌘/ toggles it and it takes the palette's place.
 
+**Menu bar (macOS).** The app menu (About, Open settings ⌘,, Services, Hide, Quit), the system's
+Edit menu (undo, redo, cut, copy, paste, select all: text fields need it), then File, View, Go,
+Agent, Window (the system's minimize and zoom; no Close Window, ⌘W closes a tab) and Help. The
+items, labels and accelerators come from the registry (`MENU_BAR`), each is on only while
+something on screen runs its command, and a click runs it through `runCommand`. Keys stay the
+keyboard's: the web view sees a key first, and a menu event echoing a key just pressed is dropped,
+so an accelerator never runs twice or past its key's focus rules. No in-window menu elsewhere.
+
 ### Focus
 
 One ring everywhere: `:focus-visible` draws a 2px outline in `--ring` (`brand`

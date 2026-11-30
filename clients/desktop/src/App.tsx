@@ -31,6 +31,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog } from "@/components/ui/dialog";
 import { useDrawer } from "@/components/ui/drawer";
 import { useAccount } from "@/lib/account";
+import { useAppMenu } from "@/lib/app-menu";
 import { stepZoom } from "@/lib/appearance";
 import { useTurnAlerts } from "@/lib/attention";
 import { bootHost, type BootOptions, type BootPhase } from "@/lib/boot";
@@ -138,6 +139,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   const [path, setPath] = useState<ConnectionPath | null>(null);
   /** The pairing dialog, when open. */
   const [pairing, setPairing] = useState<PairTarget | null>(null);
+  // The macOS menu bar, from the shortcut registry; its items follow what the workbench runs.
+  useAppMenu(bridge.menu);
 
   /**
    * Show another host. The current connection is closed and its state
@@ -1158,8 +1161,8 @@ function CenterTabs({
   useShortcut("prev-tab", () => cycle(-1), shortcuts);
   useShortcut("new-session", () => onSelectSession(null), shortcuts && !removed);
   useShortcut("new-chat", () => onSelectSession(null), shortcuts && !removed);
-  // A session's × deletes it, so ⌘W closes only a file.
-  useShortcut("close-tab", () => active && onCloseDoc(active), shortcuts);
+  // A session's × deletes it, so ⌘W closes only a file (or puts the terminals back); off otherwise, as its menu item is.
+  useShortcut("close-tab", () => active && onCloseDoc(active), shortcuts && !!active);
 
   /** After a delete, the tab beside the deleted one shows (or a new session). */
   function deleted(id: string) {
