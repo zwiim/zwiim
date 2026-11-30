@@ -1142,6 +1142,24 @@ where one disagrees with the sections above, the sections above win.
   of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
   top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the
   count, so the badge is never the only sign.
+- The plug opens the Connectors dialog (spec §7.7, mockup v29), 900 wide on
+  the shared `Dialog`. On the left, on `sidebar`: "Connectors", a search box
+  with + beside it, then "In {root} · n" and "Other workspaces · n", each
+  connector a 32px tile with its initial and a status dot on the corner, its
+  name and a line (tools and what they take, or what is wrong in its tone),
+  and at the foot where keys are kept. On the right, a 64px header (a 40px
+  tile, the name, the address in mono and the status), Check again, ⋯ (a
+  `Menu`: Activity, Check again, Disconnect…) and close; then the tabs
+  Overview, Tools (with its count) and Activity, underlined like the panel's.
+  Overview groups Access (Enabled `Switch`, Allowed in `SegmentedControl`)
+  and Connection (the key, masked, with Replace; the addresses it reaches;
+  the server's address); a refused key gets an amber banner with the field.
+  Tools has the search, the heavy count, the limit meter and select, then the
+  Read / Write / Destructive groups (Allow all read on Read), each row a
+  chevron, the name, its tags, the description, `~estimate` and Off / Ask /
+  Allow. Activity lists the last 50 calls. Disconnect… asks in a strip under
+  the header, focus on Cancel. With none, the right side is the empty state
+  "Give your agents more reach" with **Add connector**.
 - An image a tool row read shows as its thumbnail; opened, the picture opens
   the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra

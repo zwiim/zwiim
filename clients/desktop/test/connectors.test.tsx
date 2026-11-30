@@ -25,7 +25,8 @@ import {
   toolChoice,
   toolGroup,
 } from "@/lib/connectors";
-import { ConnectorsButton, ConnectorsDialog } from "@/panels/ConnectorsDialog";
+import { ConnectorsButton } from "@/panels/connectors/ConnectorsButton";
+import { ConnectorsDialog } from "@/panels/connectors/ConnectorsDialog";
 import { FakeTransport, tick } from "./fakes";
 
 afterEach(cleanup);
@@ -279,8 +280,16 @@ async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog", group
     </HostProvider>,
   );
   await tick();
-  if (groups === "open") for (const header of groupHeaders()) fireEvent.click(header);
+  if (ui === "dialog" && groups === "open") await openTools();
 }
+
+/** The Tools tab, its groups opened. */
+async function openTools() {
+  fireEvent.click(screen.getByRole("tab", { name: /^Tools/ }));
+  await tick();
+  for (const header of groupHeaders()) if (header.getAttribute("aria-expanded") === "false") fireEvent.click(header);
+}
+const overview = () => fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
 
 const ops = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
 const row = (name: string) => within(screen.getByTestId(`tool-${name}`));
@@ -293,9 +302,10 @@ const checked = (name: string) => row(name).getByRole("radio", { checked: true }
 describe("ConnectorsDialog", () => {
   it("lists the connector under the worktree's root and shows its tools by group", async () => {
     const { t } = connectorHost();
-    await mount(t);
-    expect(screen.getByText("Allowed in zwiim · 1")).toBeTruthy();
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("In zwiim · 1")).toBeTruthy();
     expect(screen.getByRole("radio", { name: "zwiim", checked: true })).toBeTruthy();
+    await openTools();
     expect(checked("list_issues")).toBe("Ask");
     expect(checked("delete_comment")).toBe("Off");
     expect(screen.getByText("Read · 1")).toBeTruthy();
@@ -312,6 +322,7 @@ describe("ConnectorsDialog", () => {
   it("groups start closed, say what is on in each, and open on a click or a search", async () => {
     const { t } = connectorHost();
     await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("tab", { name: /^Tools/ }));
     expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
     expect(groupHeaders().map((h) => h.textContent)).toEqual([
       "Read · 11 on · ~200",
@@ -400,7 +411,7 @@ describe("ConnectorsDialog", () => {
 
   it("turns a whole connector off and on, keeping its settings", async () => {
     const { t } = connectorHost();
-    await mount(t);
+    await mount(t, "dialog", "closed");
     const enabled = () => screen.getByRole("switch", { name: "Enabled" });
     expect(enabled().getAttribute("aria-checked")).toBe("true");
 
@@ -410,8 +421,10 @@ describe("ConnectorsDialog", () => {
     expect(enabled().getAttribute("aria-checked")).toBe("false");
     expect(screen.getByText("Agents get none of its tools. Its key and settings are kept")).toBeTruthy();
     expect(screen.getAllByText("turned off").length).toBeGreaterThan(0);
+    await openTools();
     expect(checked("list_issues")).not.toBe("Off");
 
+    overview();
     fireEvent.click(enabled());
     await tick();
     expect(ops(t, "connector.set_enabled")).toEqual([
@@ -443,19 +456,22 @@ describe("ConnectorsDialog", () => {
     const { t, state } = connectorHost({
       grants: [grant({ tools: [{ name: "list_issues", policy: "allow", changed: false }] })],
     });
-    await mount(t);
+    await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("radio", { name: "All workspaces" }));
     await tick();
     expect(state.grants).toHaveLength(1);
     expect(state.grants[0]!.workspace_id).toBeNull();
     expect(state.grants[0]!.tools).toEqual([{ name: "list_issues", policy: "allow", changed: false }]);
     expect(screen.getByRole("radio", { name: "All workspaces", checked: true })).toBeTruthy();
+    await openTools();
     expect(checked("list_issues")).toBe("Allow");
 
+    overview();
     fireEvent.click(screen.getByRole("radio", { name: "Nowhere" }));
     await tick();
     expect(state.grants).toEqual([]);
-    expect(screen.getByText("Not allowed here · 1")).toBeTruthy();
+    expect(screen.getByText("Other workspaces · 1")).toBeTruthy();
+    await openTools();
     expect((row("list_issues").getByRole("radio", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -486,7 +502,7 @@ describe("ConnectorsDialog", () => {
       next_cursor: null,
     });
     await mount(t);
-    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     await tick();
     expect(ops(t, "connector.executions").at(-1)).toEqual({ connector_id: "c1", limit: 50 });
     const first = within(screen.getByTestId("call-e1"));
@@ -505,7 +521,8 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByText("The user denied this call; nothing was sent.")).toBeTruthy();
     expect(screen.getByText("team")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // Back on Tools, its groups are as they were.
+    fireEvent.click(screen.getByRole("tab", { name: /^Tools/ }));
     expect(screen.getByTestId("tool-list_issues")).toBeTruthy();
   });
 
@@ -530,8 +547,8 @@ describe("ConnectorsDialog", () => {
     const { t } = connectorHost({
       connectors: [connector({ status: "needs_reauth", error: "the service refused the key" })],
     });
-    await mount(t);
-    expect(screen.getByText("Linear refused the key. Paste a new one below.")).toBeTruthy();
+    await mount(t, "dialog", "closed");
+    expect(screen.getByRole("status").textContent).toContain("Linear refused the key. Paste a new one below.");
     expect(screen.getByLabelText("New key")).toBeTruthy();
     expect(screen.getByTestId("connector-c1").textContent).toContain("needs a key");
   });
@@ -543,13 +560,15 @@ describe("ConnectorsDialog", () => {
       state.connectors = [refused];
       return { connector: refused, validation_error: { code: "key_refused", message: "The server refused the key" } };
     };
-    await mount(t);
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
     const field = screen.getByLabelText("New key");
+    expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "wrong" } });
     fireEvent.keyDown(field, { key: "Enter" });
     await tick();
     expect(ops(t, "connector.set_secret")).toEqual([{ connector_id: "c1", secret: "wrong" }]);
-    expect(screen.getByText("Linear refused the key. Paste a new one below.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Linear refused the key. Paste a new one below.");
     expect(screen.queryByText("The server refused the key")).toBeNull();
   });
 
@@ -573,7 +592,7 @@ describe("ConnectorsDialog", () => {
         }),
       ],
     });
-    await mount(t);
+    await mount(t, "dialog", "closed");
     const items = within(screen.getByRole("list", { name: "Reaches" })).getAllByRole("listitem");
     expect(items.map((i) => i.textContent)).toEqual(["https://mcp.linear.appgets the key", "https://linear.app"]);
   });
@@ -594,7 +613,7 @@ describe("ConnectorsDialog", () => {
   it("counts one tool as a tool", async () => {
     const { t } = connectorHost({ connectors: [connector({ tool_count: 1 })] });
     await mount(t);
-    expect(screen.getByText(/· 1 tool ·/)).toBeTruthy();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("1 tool · ");
     expect(screen.getByPlaceholderText("Search 1 tool")).toBeTruthy();
   });
 
@@ -620,7 +639,9 @@ describe("ConnectorsDialog", () => {
       state.connectors = [made];
       return { connector: made, validation_error: null };
     };
-    await mount(t);
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Give your agents more reach")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     expect(screen.getByText("Add a connector")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.figma.com/mcp" } });
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "figd_secret" } });
@@ -649,7 +670,8 @@ describe("ConnectorsDialog", () => {
       state.connectors = [made];
       return { connector: made, validation_error: null };
     };
-    await mount(t);
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "Token k3y" } });
     fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "custom" } });
@@ -672,7 +694,8 @@ describe("ConnectorsDialog", () => {
       state.connectors = [made];
       return { connector: made, validation_error: null };
     };
-    await mount(t);
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
     fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "x-api-key" } });
     expect(screen.queryByLabelText("Header name")).toBeNull();
@@ -680,6 +703,78 @@ describe("ConnectorsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add Example" }));
     await tick();
     expect(ops(t, "connector.create")[0]).toMatchObject({ auth: { kind: "header", header: "X-API-Key" }, secret: "k3y" });
+  });
+
+  it("disconnects from the ⋯ menu only after a yes, with focus back on ⋯ after Cancel", async () => {
+    const { t, state } = connectorHost();
+    t.handlers["connector.revoke"] = () => {
+      const gone = { ...state.connectors[0]!, status: "revoked" as const };
+      state.connectors = [gone];
+      return { connector: gone };
+    };
+    await mount(t, "dialog", "closed");
+    const more = screen.getByRole("button", { name: "More" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Disconnect…" }));
+    const confirm = screen.getByRole("alertdialog", { name: "Disconnect Linear?" });
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(ops(t, "connector.revoke")).toEqual([]);
+
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Disconnect…" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
+    await tick();
+    expect(ops(t, "connector.revoke")).toEqual([{ connector_id: "c1" }]);
+    // Nothing left: the empty state, and focus on +.
+    expect(screen.getByText("Give your agents more reach")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add connector", pressed: false }));
+  });
+
+  it("checks a connector again from its header or the ⋯ menu, and opens Activity from the menu", async () => {
+    const { t, state } = connectorHost();
+    t.handlers["connector.validate"] = () => ({ connector: state.connectors[0], changes: { added: [], removed: [], changed: [] } });
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Check again" }));
+    await tick();
+    expect(ops(t, "connector.validate")).toEqual([{ connector_id: "c1" }, { connector_id: "c1" }]);
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Activity" }));
+    await tick();
+    expect(screen.getByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More" }));
+  });
+
+  it("moves between Overview, Tools and Activity with the arrow keys", async () => {
+    const { t } = connectorHost();
+    await mount(t, "dialog", "closed");
+    const first = screen.getByRole("tab", { name: "Overview", selected: true });
+    expect(screen.getByRole("tab", { name: /^Tools/ }).textContent).toBe("Tools3");
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: /^Tools/, selected: true }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Overview", selected: true }));
+    expect(screen.getByRole("tabpanel")).toBeTruthy();
+  });
+
+  it("closes on Esc, giving focus back to the composer's plug", async () => {
+    const { t } = connectorHost();
+    await mount(t, "button");
+    const plug = screen.getByRole("button", { name: /^Connectors/ });
+    plug.focus();
+    fireEvent.click(plug);
+    await tick();
+    expect(screen.getByRole("dialog", { name: "Connectors" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await tick();
+    expect(screen.queryByRole("dialog", { name: "Connectors" })).toBeNull();
+    expect(document.activeElement).toBe(plug);
   });
 
   it("the composer's plug counts the connectors agents here can use, on its corner and in its name", async () => {

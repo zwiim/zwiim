@@ -83,7 +83,7 @@ import { Dictation } from "./Dictation";
 import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
-import { ConnectorsButton } from "./ConnectorsDialog";
+import { ConnectorsButton } from "./connectors/ConnectorsButton";
 import {
   BackgroundWaiting,
   carriedBlocks,
