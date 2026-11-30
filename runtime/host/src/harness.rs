@@ -348,8 +348,9 @@ fn strip_instructions(text: &mut String) -> bool {
 
 /// Cut a title that an agent or a parser took from a turn's text, and capped,
 /// at the first Host frame left in it: the separator that opens a notice or
-/// the instructions block, the instructions' opening marker where the agent
-/// dropped the separators, or the start of that marker the cap cut in half.
+/// the instructions block, the instructions' opening marker with its digest
+/// where the agent dropped the separators, or the start of that marker the
+/// cap cut in half.
 /// Whole frames are stripped first, so text after one stays.
 pub fn cut_title_at_frames(title: &mut String) {
     strip_notices(title);
@@ -359,14 +360,40 @@ pub fn cut_title_at_frames(title: &mut String) {
         .rev()
         .find(|&length| capped.ends_with(&marker[..length]))
         .map(|length| capped.len() - length);
-    let cut = [title.find(NOTICE_SEPARATOR), title.find(marker), halved]
-        .into_iter()
-        .flatten()
-        .min();
+    let cut = [
+        title.find(NOTICE_SEPARATOR),
+        find_marker_with_digest(title),
+        halved,
+    ]
+    .into_iter()
+    .flatten()
+    .min();
     if let Some(cut) = cut {
         title.truncate(cut);
         title.truncate(title.trim_end().len());
     }
+}
+
+/// Where the instructions' opening marker starts in `title` followed by what
+/// it opens with: a digest and `]`, or the start of a digest a cap cut off.
+/// The bare marker in a user's own words is not one.
+fn find_marker_with_digest(title: &str) -> Option<usize> {
+    let marker = INSTRUCTIONS_OPEN.trim_end();
+    let digest_len = 12;
+    title.match_indices(marker).map(|(at, _)| at).find(|&at| {
+        let rest = &title[at + marker.len()..];
+        let Some(after_space) = rest.strip_prefix(' ') else {
+            // The cap fell right after the marker.
+            return rest.trim_end_matches('.').is_empty();
+        };
+        let hex = after_space
+            .bytes()
+            .take_while(u8::is_ascii_hexdigit)
+            .count();
+        let tail = &after_space[hex..];
+        (hex == digest_len && tail.starts_with(']'))
+            || (hex <= digest_len && tail.trim_end_matches('.').is_empty())
+    })
 }
 
 /// The shortest start of the instructions' opening marker taken for one a cap
@@ -793,6 +820,21 @@ mod tests {
                 "fix it",
             ),
             ("fix it  [zwiim-instru...".to_string(), "fix it"),
+            ("fix it  [zwiim-instructions 1a2b...".to_string(), "fix it"),
+            ("fix it  [zwiim-instructions".to_string(), "fix it"),
+            // The user's own words, the bare marker among them, stay.
+            (
+                "notes on [zwiim-instructions] syntax".to_string(),
+                "notes on [zwiim-instructions] syntax",
+            ),
+            (
+                "what does [zwiim-instructions abc] mean".to_string(),
+                "what does [zwiim-instructions abc] mean",
+            ),
+            (
+                "[zwiim-instructions xyz...".to_string(),
+                "[zwiim-instructions xyz...",
+            ),
             ("fix it  [zwiim-...".to_string(), "fix it"),
             ("fix it [zwi...".to_string(), "fix it [zwi..."),
             ("plain".to_string(), "plain"),
