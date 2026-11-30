@@ -476,9 +476,9 @@ pub async fn dispatch_line(
                 },
                 "capabilities": { "tools": {} },
             });
-            // Told to every agent that connects, not only those that take
-            // Zwiim's session instructions, so any of them prefers the
-            // browser the user can watch.
+            // Told to every agent that connects, beside its session
+            // instructions, so any of them prefers the browser the user
+            // can watch.
             if ctx.features.browser {
                 result["instructions"] = json!(crate::harness::BROWSER_LINES.join("\n"));
             }

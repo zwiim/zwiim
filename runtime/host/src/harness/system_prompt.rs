@@ -1,7 +1,9 @@
 //! The session instructions as ordered layers. A layer renders a titled
 //! section, or nothing when it has nothing to say; the instructions are the
-//! layers' sections in order. No conversation message carries them, so no
-//! client transcript shows them.
+//! layers' sections in order. An agent with a channel of its own takes them
+//! there; any other gets them on its first turn as a framed block
+//! (`harness::instructions_block`) that every history reader strips. Either
+//! way no client transcript shows them.
 
 use super::HarnessInput;
 

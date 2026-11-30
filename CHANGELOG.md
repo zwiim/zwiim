@@ -14,6 +14,7 @@ have their own versions and are listed under Compatibility.
 
 ### Changed
 - Zwiim sets up only Claude Code on first launch, so the first chat no longer waits on every agent; Codex and OpenCode download from Settings › Agents.
+- Every agent, built-in or custom, now follows Zwiim's session instructions, not only Claude Code and Codex. OpenCode and Qoder take them through their own configuration; every other agent gets them with the first message of each session, and again after it compacts its context, and they never show in the chat or its history. An agent without Zwiim's tools is told to use `git` and `gh` instead.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed

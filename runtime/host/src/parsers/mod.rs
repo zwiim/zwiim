@@ -415,6 +415,8 @@ fn sanitize_summary(summary: &mut ConversationSummary) {
         // straddle the cut and survive `sanitize_text`, which only removes whole
         // frames. Anything from a leftover marker on is truncated frame.
         crate::acp::agent_mentions::cut_at_route_frame_marker(title);
+        // And at a notice or the instructions block a cap cut into.
+        crate::harness::cut_title_at_frames(title);
         let kept = crate::attachments::cut_title(title).len();
         title.truncate(kept);
         if title.trim().is_empty() {
@@ -1684,6 +1686,48 @@ mod route_sanitizer_tests {
             "{:?}",
             detail.turns[0].blocks
         );
+    }
+
+    /// The instructions block rides on an agent's first turn, and on the first
+    /// after a resume, fork or compaction. Reopened history and the sidebar
+    /// show the user's words only, whatever the parser capped.
+    #[test]
+    fn history_hides_the_instructions_block() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let first = format!("hi\n\n{block}");
+        let fixture = || Fixture {
+            summary: summary(Some(&super::truncate_str(&first, 80)), 3),
+            turns: vec![
+                turn(TurnRole::User, &first),
+                turn(TurnRole::Assistant, "hello"),
+                turn(TurnRole::User, &format!("again\n\n{block}")),
+            ],
+        };
+        let detail = sanitized(fixture());
+        let users: Vec<_> = detail
+            .turns
+            .iter()
+            .filter(|t| matches!(t.role, TurnRole::User))
+            .map(|t| t.blocks.clone())
+            .collect();
+        assert!(
+            matches!(&users[..], [a, b]
+                if matches!(&a[..], [ContentBlock::Text { text }] if text == "hi")
+                && matches!(&b[..], [ContentBlock::Text { text }] if text == "again")),
+            "{users:?}"
+        );
+        assert_eq!(detail.summary.title.as_deref(), Some("hi"));
+        let listed = RouteSanitized(Box::new(fixture()))
+            .list_conversations()
+            .expect("fixture parses");
+        assert_eq!(listed[0].title.as_deref(), Some("hi"));
+
+        // A turn that is only the block (an image turn's) is not a turn.
+        let detail = sanitized(Fixture {
+            summary: summary(Some("x"), 2),
+            turns: vec![turn(TurnRole::User, &block), turn(TurnRole::Assistant, "ok")],
+        });
+        assert_eq!(detail.turns.len(), 1);
     }
 
     #[test]

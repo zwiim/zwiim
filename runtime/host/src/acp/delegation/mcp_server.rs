@@ -101,9 +101,9 @@ impl ServerHandler for McpServer {
         let mut config = ServerConfig::default();
         config.capabilities = ServerCapabilities::builder().enable_tools().build();
         config.server_info = Implementation::new("zwiim-mcp", env!("CARGO_PKG_VERSION"));
-        // Told to every agent that connects, not only those that take
-        // Zwiim's session instructions, so any of them prefers the browser
-        // the user can watch.
+        // Told to every agent that connects, beside its session
+        // instructions, so any of them prefers the browser the user can
+        // watch.
         if self.ctx.features.browser {
             config.instructions = Some(crate::harness::BROWSER_LINES.join("\n"));
         }

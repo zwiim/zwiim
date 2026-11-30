@@ -4606,9 +4606,12 @@ enum InstructionsDelivery {
 }
 
 /// How this launch delivers Zwiim's session instructions. Every agent gets
-/// them: natively where it has a channel, and OpenCode only once its
-/// instructions file is written (`opencode_file`); otherwise as the first-turn
-/// block.
+/// them, shipped or custom: through its own channel where it has one
+/// ([`has_native_instructions_channel`]; OpenCode's only once its instructions
+/// file is written, `opencode_file`), otherwise as a framed block on the first
+/// turn of each agent session and again after a compaction. The block never
+/// reaches a client: the user's message is broadcast as sent, and every
+/// history reader strips it (`harness::strip_notices`).
 fn delivers_session_instructions(agent_type: AgentType, opencode_file: bool) -> InstructionsDelivery {
     let native = match agent_type {
         AgentType::OpenCode => opencode_file,
@@ -20762,13 +20765,45 @@ mod tests {
             .filter(|a| !has_native_instructions_channel(*a) && *a != AgentType::Cursor)
     }
 
+    /// No event a client can see carries the block: the user's message is
+    /// broadcast as typed, and nothing else repeats the prompt.
+    async fn assert_no_block_reached_a_client(
+        state: &Arc<RwLock<SessionState>>,
+        agent: AgentType,
+        typed: &[&str],
+    ) {
+        let s = state.read().await;
+        let events = s.recent_events_after(0).expect("events recorded");
+        let users: Vec<String> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                AcpEvent::UserMessage { blocks, .. } => Some(
+                    blocks
+                        .iter()
+                        .map(|b| match b {
+                            UserMessageBlock::Text { text } => text.clone(),
+                            other => format!("{other:?}"),
+                        })
+                        .collect::<String>(),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, typed, "{agent:?}");
+        for event in events.iter() {
+            let json = serde_json::to_string(&event.payload).unwrap();
+            assert!(!json.contains("zwiim-instructions"), "{agent:?}: {json}");
+            assert!(!json.contains("Be kind."), "{agent:?}: {json}");
+        }
+    }
+
     /// Every agent with no channel of its own gets the block with its first
     /// turn only; one that has a channel never gets it.
     #[tokio::test]
     async fn the_first_turn_carries_the_instructions_block_once() {
         let block = crate::harness::instructions_block("Be kind.");
         for agent in fallback_agents() {
-            let (prompts, _) = run_fake_sessions(
+            let (prompts, state) = run_fake_sessions(
                 agent,
                 Some(&block),
                 &[&["fix it", "and this"]],
@@ -20776,6 +20811,7 @@ mod tests {
                 always,
             )
             .await;
+            assert_no_block_reached_a_client(&state, agent, &["fix it", "and this"]).await;
             assert_eq!(prompts.len(), 2, "{agent:?}: {prompts:?}");
             assert_eq!(prompts[0], format!("fix it\n\n{block}"), "{agent:?}");
             assert_eq!(prompts[1], "and this", "{agent:?}");
@@ -20799,7 +20835,7 @@ mod tests {
     async fn the_block_goes_again_in_each_session_the_connection_opens() {
         let block = crate::harness::instructions_block("Be kind.");
         for agent in fallback_agents() {
-            let (prompts, _) = run_fake_sessions(
+            let (prompts, state) = run_fake_sessions(
                 agent,
                 Some(&block),
                 &[&["a", "b"], &["c", "d"]],
@@ -20807,6 +20843,7 @@ mod tests {
                 always,
             )
             .await;
+            assert_no_block_reached_a_client(&state, agent, &["a", "b", "c", "d"]).await;
             assert_eq!(
                 prompts,
                 [
@@ -20865,7 +20902,7 @@ mod tests {
             );
         };
         for agent in fallback_agents() {
-            let (prompts, _) = run_fake_sessions(
+            let (prompts, state) = run_fake_sessions(
                 agent,
                 Some(&block),
                 &[&["a", "b", "c"]],
@@ -20873,6 +20910,7 @@ mod tests {
                 compaction_seen,
             )
             .await;
+            assert_no_block_reached_a_client(&state, agent, &["a", "b", "c"]).await;
             expect(&prompts, agent);
         }
         let pi: fn(usize) -> Vec<SessionUpdate> = |n| match n {
