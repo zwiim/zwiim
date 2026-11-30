@@ -64,7 +64,7 @@ function PromptField({
     const next = value.trim();
     if (over(value) || next === saved) return undefined;
     return update({ [p.key]: next === "" ? null : next });
-  }, sameTrimmed);
+  }, sameTrimmed, { disabled: !online });
   const tooLong = over(draft.value);
   return (
     <section className="flex flex-col gap-1.5 border-b py-3 last:border-b-0" data-setting-id={p.id} tabIndex={-1}>

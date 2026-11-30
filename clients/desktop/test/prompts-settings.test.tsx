@@ -102,6 +102,41 @@ describe("prompt settings", () => {
     c.dispose();
   });
 
+  it("stays open once when a refused draft would be dropped, then closes on a second Escape", async () => {
+    const t = host();
+    const c = await mount(t);
+    const dialog = openSettings("Instructions");
+    await tick();
+    const field = dialog.getByLabelText("When opening a pull request");
+    fireEvent.change(field, { target: { value: "é".repeat(MAX_PROMPT_BYTES / 2 + 1) } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await tick();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
+    expect(screen.getByTestId("settings-unsaved").textContent).toContain("isn't saved");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await tick();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    expect(updates(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("holds a page switch once for a refused draft", async () => {
+    const t = host();
+    const c = await mount(t);
+    const dialog = openSettings("Instructions");
+    await tick();
+    fireEvent.change(dialog.getByLabelText("When naming a branch"), {
+      target: { value: "é".repeat(MAX_PROMPT_BYTES / 2 + 1) },
+    });
+    const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+    fireEvent.click(nav.getByText("General"));
+    expect(screen.getByRole("dialog", { name: "Settings" }).querySelector("h2")!.textContent).toBe("Instructions");
+    expect(screen.getByTestId("settings-unsaved")).toBeTruthy();
+    fireEvent.click(nav.getByText("General"));
+    expect(screen.getByRole("dialog", { name: "Settings" }).querySelector("h2")!.textContent).toBe("General");
+    c.dispose();
+  });
+
   it("is not offered by a host without prompt settings", async () => {
     const t = host();
     t.handlers["host.hello"] = () =>

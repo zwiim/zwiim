@@ -13,7 +13,7 @@ import type { RemoteLink } from "@/panels/ConnectionStatus";
 import { useGithubSignInOffered } from "@/panels/Github";
 import { useInstructionsOffered } from "@/panels/Instructions";
 import type { SettingsTarget } from "@/settings/open";
-import { SavedContext, SettingGroup } from "@/settings/rows";
+import { DraftGuardContext, SavedContext, SettingGroup } from "@/settings/rows";
 import {
   GROUP_HINTS,
   GROUPS,
@@ -131,17 +131,44 @@ export function SettingsDialog({
   }, []);
   useEffect(() => () => clearTimeout(savedTimer.current), []);
 
+  // Drafts on the page, asked before it or the dialog closes whether one is still refused.
+  const drafts = useRef(new Set<() => boolean>());
+  const registerDraft = useCallback((flush: () => boolean) => {
+    drafts.current.add(flush);
+    return () => void drafts.current.delete(flush);
+  }, []);
+  const [held, setHeld] = useState(false);
+  /** Leaves the page (or closes), except the first time a draft on it is still refused. */
+  const leave = (go: () => void) => {
+    if (!held) {
+      // Every draft saves what it can; none is skipped.
+      const refused = [...drafts.current].map((flush) => flush()).filter(Boolean).length > 0;
+      if (refused) {
+        setHeld(true);
+        return;
+      }
+    }
+    setHeld(false);
+    go();
+  };
+  const close = () => leave(onClose);
+
   const pick = (to: SettingsTarget) => {
-    setQuery("");
-    // Settings opened for one repository stay on it from tab to tab.
-    onTarget({ workspaceId: target.workspaceId, ...to });
+    const goes = landingTab(to.tab, to.settingId) !== current.id;
+    const go = () => {
+      setQuery("");
+      // Settings opened for one repository stay on it from tab to tab.
+      onTarget({ workspaceId: target.workspaceId, ...to });
+    };
+    if (goes) leave(go);
+    else go();
   };
 
   return (
     <Dialog
       className="h-[min(640px,100%)] max-w-3xl flex-row overflow-hidden"
       aria-label="Settings"
-      onClose={onClose}
+      onClose={close}
       onKeyDown={(e) => {
         if (isModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
           e.preventDefault();
@@ -256,18 +283,21 @@ export function SettingsDialog({
               </>
             )}
           </span>
-          <Button className="ml-auto" size="icon-sm" variant="ghost" title="Close" aria-label="Close" onClick={onClose}>
+          <Button className="ml-auto" size="icon-sm" variant="ghost" title="Close" aria-label="Close" onClick={close}>
             <X />
           </Button>
         </header>
         <SavedContext.Provider value={markSaved}>
-          {searching ? (
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-7 py-5 text-xs" data-testid="settings-search">
-              <SearchResults hits={hits} active={active} onActive={setActive} onPick={pick} />
-            </div>
-          ) : (
+          <DraftGuardContext.Provider value={registerDraft}>
+            {searching && (
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-7 py-5 text-xs" data-testid="settings-search">
+                <SearchResults hits={hits} active={active} onActive={setActive} onPick={pick} />
+              </div>
+            )}
+            {/* Stays mounted under a search, so what is typed on the page waits for it. */}
             <div
               ref={body}
+              hidden={searching}
               className={cn(
                 "flex min-h-0 flex-1 flex-col overflow-y-auto px-7 py-4 text-xs",
                 // A setting opened by a link or a search is ringed for a moment.
@@ -275,6 +305,16 @@ export function SettingsDialog({
               )}
               data-testid={`settings-${current.id}`}
             >
+              {held && (
+                <div
+                  className="bg-muted text-foreground mb-3 flex items-center gap-2 rounded-control px-3 py-2 text-xs"
+                  role="alert"
+                  data-testid="settings-unsaved"
+                >
+                  <TriangleAlert className="text-warn size-3.5 shrink-0" aria-hidden />
+                  A change on this page isn&apos;t saved: it says why under it. Fix it, or do that again to drop it.
+                </div>
+              )}
               {offline && (
                 <div
                   className="bg-muted text-foreground mb-3 flex items-center gap-2 rounded-control px-3 py-2 text-xs"
@@ -296,7 +336,7 @@ export function SettingsDialog({
                 <GroupedRows settings={visibleSettings(current.id, ctx)} ctx={ctx} />
               </div>
             </div>
-          )}
+          </DraftGuardContext.Provider>
         </SavedContext.Provider>
       </div>
     </Dialog>

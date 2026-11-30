@@ -170,6 +170,38 @@ describe("instructions settings", () => {
     c.dispose();
   });
 
+  it("lets go of focus when the field is disabled, showing what the host kept", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const t = instructionsHost(empty);
+      // The Host keeps the text trimmed.
+      t.handlers["host.instructions.set"] = (p: { general: string }) => ({
+        ...empty,
+        host: { general: p.general.trim(), resolve_conflicts: null },
+      });
+      const c = await mount(t);
+      openInstructions();
+      await tick();
+      const general = field("instructions-general");
+      fireEvent.focus(general);
+      fireEvent.change(general, { target: { value: "Be brief.  " } });
+      await act(async () => {
+        vi.advanceTimersByTime(DRAFT_SAVE_MS);
+      });
+      await tick();
+      // Still focused: what was typed stays.
+      expect(field("instructions-general").value).toBe("Be brief.  ");
+      // The Host drops away: the field is disabled and gets no blur.
+      await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+      await tick();
+      expect(field("instructions-general").disabled).toBe(true);
+      expect(field("instructions-general").value).toBe("Be brief.");
+      c.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a draft when Escape closes settings before it saved", async () => {
     const t = instructionsHost(empty);
     const c = await mount(t);

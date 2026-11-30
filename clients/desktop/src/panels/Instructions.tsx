@@ -181,7 +181,7 @@ function InstructionField({
   commit(draft: string): Promise<void> | undefined;
 }) {
   const online = useOnline();
-  const draft = useDraft(saved, commit);
+  const draft = useDraft(saved, commit, undefined, { disabled: !online });
   const tooLong = instructionTooLong(draft.value);
   return (
     <section className="flex flex-col gap-1.5 border-b py-3 last:border-b-0" data-setting-id={id} tabIndex={-1}>

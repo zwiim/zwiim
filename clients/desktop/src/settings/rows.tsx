@@ -365,20 +365,34 @@ export function StepperRow({
 }
 
 /**
+ * Drafts on the page say whether one is still refused as the page or the
+ * dialog is about to close: each saves what it can, and answers true for a
+ * draft it kept unsent (it would be refused, or it could not be sent). The
+ * dialog then stays open once, so a refused draft is not dropped unseen.
+ */
+export const DraftGuardContext = createContext<((flush: () => boolean) => () => void) | null>(null);
+
+/**
  * Text that saves itself. `commit` sends a draft and returns a promise, or
  * returns nothing when there is nothing to send (it is unchanged, or it would
- * be refused: `problems` says why below). A draft saves a moment after typing
- * stops, when the field loses focus, when it unmounts (the page or the dialog
- * closed, Esc included) and when the window goes away. A failed save keeps the
- * draft and says why; the next change or leaving the field tries again.
+ * be refused: the field says why). A draft saves a moment after typing stops
+ * (unless `debounce` is false, as for secrets), when the field loses focus,
+ * when it unmounts (the page or the dialog closed, Esc included) and when the
+ * window goes away. A failed save keeps the draft and says why; the next
+ * change or leaving the field tries again. A save that fails while unmounting
+ * has nowhere left to say so: the dialog's close guard catches what it can
+ * see first (a refused draft), and a network failure in that last moment is
+ * lost.
  */
 export function useDraft(
   saved: string,
   commit: (draft: string) => Change,
   /** Whether a draft says what is saved, so it stays as typed (its spacing, its # notes). */
   same: (draft: string, saved: string) => boolean = (a, b) => a === b,
+  { debounce = true, disabled = false }: { debounce?: boolean; disabled?: boolean } = {},
 ) {
   const markSaved = useSaved();
+  const guard = useContext(DraftGuardContext);
   const [draft, setDraft] = useState(saved);
   const [error, setError] = useState<string | null>(null);
   const state = useRef({ draft: saved, saved, commit, same, dirty: false, focused: false, live: true, timer: 0, pending: 0 });
@@ -394,10 +408,11 @@ export function useDraft(
     setDraft(saved);
   }, [saved]);
 
-  const flush = useCallback(() => {
+  /** Saves what it can; true when the draft stays unsent because it would be refused. */
+  const flush = useCallback((): boolean => {
     const s = state.current;
     window.clearTimeout(s.timer);
-    if (!s.dirty) return;
+    if (!s.dirty) return false;
     s.dirty = false;
     let result: Change;
     try {
@@ -405,12 +420,13 @@ export function useDraft(
     } catch (e) {
       s.dirty = true;
       if (s.live) setError(errorMessage(e));
-      return;
+      return true;
     }
     if (!result) {
       // Not sent because it would be refused: still a draft, kept as typed.
-      if (!s.same(s.draft, s.saved)) s.dirty = true;
-      return;
+      if (s.same(s.draft, s.saved)) return false;
+      s.dirty = true;
+      return true;
     }
     s.pending++;
     result.then(
@@ -426,37 +442,44 @@ export function useDraft(
         if (s.live) setError(errorMessage(e));
       },
     );
+    return false;
   }, [markSaved]);
 
   useEffect(() => {
     const s = state.current;
     s.live = true;
-    window.addEventListener("pagehide", flush);
+    const onHide = () => void flush();
+    window.addEventListener("pagehide", onHide);
+    const unregister = guard?.(flush);
     return () => {
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("pagehide", onHide);
+      unregister?.();
       s.live = false;
       flush();
     };
-  }, [flush]);
+  }, [flush, guard]);
+
+  // A field disabled while it had focus gets no blur: it no longer holds what the host keeps back.
+  useEffect(() => {
+    const s = state.current;
+    if (!disabled || !s.focused) return;
+    s.focused = false;
+    if (!s.dirty && s.pending === 0 && !s.same(s.draft, s.saved)) {
+      s.draft = s.saved;
+      setDraft(s.saved);
+    }
+  }, [disabled]);
 
   return {
     value: draft,
     error,
-    /** Shows the host's value again, dropping what was typed (another repository picked). */
-    reset(value: string) {
-      const s = state.current;
-      window.clearTimeout(s.timer);
-      s.dirty = false;
-      s.draft = value;
-      setDraft(value);
-    },
     onChange(value: string) {
       const s = state.current;
       s.draft = value;
       s.dirty = true;
       setDraft(value);
       window.clearTimeout(s.timer);
-      s.timer = window.setTimeout(flush, DRAFT_SAVE_MS);
+      if (debounce) s.timer = window.setTimeout(flush, DRAFT_SAVE_MS);
     },
     onFocus() {
       state.current.focused = true;

@@ -208,6 +208,7 @@ function ScriptField({
       return update({ [p.key]: next === "" ? null : next });
     },
     sameTrimmed,
+    { disabled: !online },
   );
   return (
     <Field
@@ -252,6 +253,7 @@ function FilesField({
       return update({ "files.copy": same(patterns.value, DEFAULT_FILES_TO_COPY) ? null : patterns.value });
     },
     (a, b) => same(parsePatterns(a).value, parsePatterns(b).value),
+    { disabled: !online },
   );
   const patterns = parsePatterns(draft.value);
   return (
@@ -379,6 +381,8 @@ function EnvEditor({
       return update({ env: Object.keys(env.value).length === 0 ? null : env.value });
     },
     (a, b) => sameEnv(parseEnv(a).value, parseEnv(b).value),
+    // Values are often keys: half of one is never sent, so no save while typing pauses.
+    { debounce: false, disabled: !online },
   );
   const parsed = parseEnv(draft.value);
   return (
