@@ -1,6 +1,8 @@
 // A tool call read the way a person reads it: what it does (Run, Read,
-// Edit…) and what it works on (a command, a path, a query). The same reading
-// as the mobile transcript (`clients/mobile/src/sessions/transcript.ts`).
+// Edit…) and what it works on (a command, a path, a query), and in plain
+// words for its row (`toolWords`), the same live and in the history. It began
+// as the mobile transcript's reading (`clients/mobile/src/sessions/transcript.ts`);
+// the plain words are desktop's alone for now, and mobile has yet to follow.
 
 import { firstQuestion, zwiimTool, type ZwiimToolGroup } from "@zwiim/sdk";
 import { basename, editChanges, parseCodexPatch, type FileDiff } from "@/lib/diff";
@@ -283,7 +285,14 @@ export function toolWords(source: ToolSource): ToolWords {
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp|svg|heic|avif)$/i;
 const EDIT_VERBS = new Set(["Edit", "Write", "Delete", "Move"]);
 
-/** What a command runs: its first word past any `cd … &&` and `NAME=value`, without a path. */
+/** Words that run the command after them, not the program a command is about. */
+const WRAPPERS = new Set(["sudo", "env", "command", "exec", "nohup", "time"]);
+
+/**
+ * What a command runs: its first word past any `cd … &&`, wrappers (`sudo`,
+ * `env` and their flags) and `NAME=value`, without its path. A quoted first
+ * word ("/My Tools/rg") is one word.
+ */
 export function programOf(command: string): string {
   let line = firstLine(command);
   for (;;) {
@@ -291,8 +300,19 @@ export function programOf(command: string): string {
     if (!cd) break;
     line = line.slice(cd[0].length);
   }
-  const words = line.split(/\s+/).filter((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
-  const first = (words[0] ?? "").replace(/^["']|["']$/g, "");
+  const words = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+  let i = 0;
+  for (; i < words.length; i++) {
+    const w = words[i]!;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) continue;
+    if (WRAPPERS.has(w)) {
+      // A wrapper's flags, and `env -u NAME`'s name.
+      while (words[i + 1]?.startsWith("-")) i += words[i + 1] === "-u" ? 2 : 1;
+      continue;
+    }
+    break;
+  }
+  const first = words[i] ?? "";
   return basename(first) || first;
 }
 

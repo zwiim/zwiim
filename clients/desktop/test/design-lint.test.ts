@@ -137,6 +137,11 @@ describe("design lint", () => {
         }
       }
     });
+    it("lets a disclosure fade under reduced motion, its height snapping", () => {
+      const fades = /transition-property:\s*opacity\s*!important[^}]*transition-duration:\s*160ms\s*!important/;
+      expect(block("@media (prefers-reduced-motion: reduce)")).toMatch(new RegExp(`\\.collapsible\\s*\\{[^}]*${fades.source}`));
+      expect(block(":root.reduce-motion .collapsible {")).toMatch(fades);
+    });
     it("presses buttons to .96", () => {
       const { getByRole } = render(createElement(Button, null, "Go"));
       expect(getByRole("button").className).toContain("enabled:active:scale-[.96]");

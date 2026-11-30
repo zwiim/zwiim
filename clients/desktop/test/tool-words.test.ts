@@ -99,5 +99,9 @@ describe("toolWords", () => {
     expect(programOf("cd a && cd 'b c' && npm run build")).toBe("npm");
     expect(programOf("RUST_LOG=debug /usr/bin/git status\nmore")).toBe("git");
     expect(programOf("")).toBe("");
+    // A quoted program with spaces in its path, and the wrappers before it.
+    expect(programOf('"/Applications/My Tools/bin/rg" -n foo')).toBe("rg");
+    expect(programOf("sudo -E env FOO=1 npm test")).toBe("npm");
+    expect(programOf("env -u HOME cargo build")).toBe("cargo");
   });
 });

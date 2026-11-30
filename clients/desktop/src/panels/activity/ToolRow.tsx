@@ -391,7 +391,15 @@ export const ToolCallView = memo(function ToolCallView(props: ToolCallProps) {
     diffs ? null : (images[0] ?? (inWorkspace ? { path: inWorkspace, name: words.target, mime_type: "" } : null));
   const rest = image === images[0] ? images.slice(1) : images;
   const Icon = rowIcon(props.tool.verb, words.kind);
-  const text = words.target ? `${words.verb} ${words.target}` : words.verb;
+  // A long target is cut to fit; the verb stays whole.
+  const text = words.target ? (
+    <>
+      <span className="shrink-0 whitespace-pre">{`${words.verb} `}</span>
+      <span className="min-w-0 truncate">{words.target}</span>
+    </>
+  ) : (
+    words.verb
+  );
   return (
     <div className={cn("text-ui relative", props.className)} data-testid="tool-call" data-status={props.status ?? ""}>
       <ActivityRow

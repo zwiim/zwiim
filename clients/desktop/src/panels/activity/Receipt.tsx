@@ -68,6 +68,7 @@ export function ReceiptLine({ receipt, className }: { receipt: Receipt; classNam
   return (
     <p
       className={cn("text-muted-foreground flex h-7 max-w-full min-w-0 items-center gap-2 text-xs", className)}
+      role="status"
       data-testid="approval-receipt"
     >
       <Icon className={cn("size-3.5 shrink-0", receipt.ok ? "text-done" : "text-destructive")} aria-hidden />

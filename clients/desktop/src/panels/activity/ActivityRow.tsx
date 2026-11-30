@@ -146,7 +146,7 @@ export function ActivityRow({
         <span
           className={cn(
             "grid place-items-center transition-opacity duration-120",
-            details && (open ? "opacity-0" : "group-hover/row:opacity-0"),
+            details && (open ? "opacity-0" : "group-hover/row:opacity-0 group-focus-visible/row:opacity-0"),
           )}
         >
           {icon}
@@ -154,7 +154,10 @@ export function ActivityRow({
         {details && (
           <>
             <Plus
-              className={cn("size-3.5 opacity-0 transition-opacity duration-120", !open && "group-hover/row:opacity-100")}
+              className={cn(
+                "size-3.5 opacity-0 transition-opacity duration-120",
+                !open && "group-hover/row:opacity-100 group-focus-visible/row:opacity-100",
+              )}
               aria-hidden
             />
             <Minus className={cn("size-3.5 transition-opacity duration-120", open ? "opacity-100" : "opacity-0")} aria-hidden />
@@ -163,7 +166,7 @@ export function ActivityRow({
       </span>
       {/* Running: the words shimmer, only where motion is allowed. */}
       <span
-        className={cn("text-foreground/90 shrink-0 whitespace-nowrap", running && "motion-safe:animate-shimmer")}
+        className={cn("text-foreground/90 flex min-w-0 whitespace-nowrap", running && "motion-safe:animate-shimmer")}
         data-testid="row-words"
       >
         {words}

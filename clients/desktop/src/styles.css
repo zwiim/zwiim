@@ -789,6 +789,11 @@
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
+  /* A disclosure fades; its height snaps. */
+  .collapsible {
+    transition-property: opacity !important;
+    transition-duration: 160ms !important;
+  }
   /* Reduced motion: the surfaces above only fade (opacity, no scale or slide). */
   :root {
     --animate-tooltip-in: fade-in 150ms var(--ease-out) both;
@@ -812,6 +817,11 @@
   animation-iteration-count: 1 !important;
   transition-duration: 1ms !important;
   scroll-behavior: auto !important;
+}
+/* A disclosure fades; its height snaps. */
+:root.reduce-motion .collapsible {
+  transition-property: opacity !important;
+  transition-duration: 160ms !important;
 }
 /* Reduced motion: the surfaces above only fade (opacity, no scale or slide). */
 :root.reduce-motion {

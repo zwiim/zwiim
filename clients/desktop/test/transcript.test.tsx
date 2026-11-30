@@ -449,9 +449,15 @@ describe("transcript", () => {
     } finally {
       vi.useRealTimers();
     }
-    // Closed, the + shows on hover; open, the − stays.
+    // A long target is cut to fit; the verb stays whole.
+    const words = within(row).getByTestId("row-words");
+    expect(words.className).toContain("min-w-0");
+    expect(words.lastElementChild!.className).toContain("truncate");
+    expect(words.lastElementChild!.textContent).toBe("a.ts");
+    // Closed, the + shows on hover and on keyboard focus; open, the − stays.
     const [plus, minus] = [row.querySelector(".lucide-plus")!, row.querySelector(".lucide-minus")!];
     expect(plus.getAttribute("class")).toContain("group-hover/row:opacity-100");
+    expect(plus.getAttribute("class")).toContain("group-focus-visible/row:opacity-100");
     expect(minus.getAttribute("class")).toContain("opacity-0");
     fireEvent.click(row);
     expect(row.querySelector(".lucide-minus")!.getAttribute("class")).toContain("opacity-100");
@@ -2357,6 +2363,39 @@ describe("sub-agent cards", () => {
     controller.dispose();
   });
 
+  it("keeps a thought opened live open once the history has the turn", async () => {
+    const t = new FakeTransport();
+    const before = [turn("u1", "user", [{ type: "text", text: "go" }]), turn("a1", "assistant", [{ type: "text", text: "Done." }])];
+    t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: before });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "connected" }) });
+    await frame(event(2, "agent.user_message", { message_id: "m2", blocks: [{ type: "text", text: "think" }] }));
+    await frame(event(3, "agent.thought_delta", { text: "first thought" }));
+    await frame(event(4, "agent.tool_call", { tool_call_id: "c1", title: "Read a.ts", kind: "read", status: "completed", content: null }));
+    await frame(event(5, "agent.thought_delta", { text: "second thought" }));
+    const thoughts = () => screen.getAllByTestId("thought").map((th) => within(th).getByRole("button").getAttribute("aria-expanded"));
+    fireEvent.click(within(screen.getAllByTestId("thought")[1]!).getByRole("button"));
+    expect(thoughts()).toEqual(["false", "true"]);
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        ...before,
+        turn("u2", "user", [{ type: "text", text: "think" }]),
+        turn("a2", "assistant", [
+          { type: "thought", text: "first thought" },
+          { type: "tool_call", tool_call_id: "c1", title: "Read", input_preview: '{"file_path":"a.ts"}', status: "completed" },
+          { type: "thought", text: "second thought" },
+          { type: "text", text: "ok" },
+        ]),
+      ],
+    });
+    await frame(event(6, "agent.turn_complete", { stop_reason: "end_turn" }));
+    await act(() => tick());
+    expect(screen.queryAllByTestId("live-turn").flatMap((l) => within(l).queryAllByTestId("thought"))).toHaveLength(0);
+    expect(thoughts()).toEqual(["false", "true"]);
+    controller.dispose();
+  });
+
   it("keeps what a new turn opened open when the turn ended while away", async () => {
     const { t, controller, frame, call, after } = await openNewTurn();
     // Back after the turn ended: the snapshot has no live turn, and the
@@ -2452,6 +2491,20 @@ describe("sub-agent cards", () => {
     await frame(event(9, "agent.tool_call_update", { tool_call_id: "a1", title: null, status: "completed", content: null }));
     expect(within(cards()[0]!).queryByTestId("subagent-now")).toBeNull();
     expect(within(cards()[0]!).getByTestId("subagent-name").parentElement!.className).not.toContain("animate-shimmer");
+    controller.dispose();
+  });
+
+  it("says what a sub-agent does now: a call still running first, else its last line without the markdown", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame(event(2, "agent.tool_call", launch("a1", { description: "Survey" })));
+    await frame(event(3, "agent.tool_call", { tool_call_id: "r1", title: "Read src/a.ts", kind: "read", status: "in_progress", content: null, parent_id: "a1" }));
+    await frame(event(4, "agent.subagent_message_delta", { parent_id: "a1", text: "Notes:\n```ts\nconst a = 1;\n```\n- [x] **Checked** the `lib`" }));
+    const now = () => within(cards()[0]!).getByTestId("subagent-now").textContent;
+    expect(now()).toBe("Now: Read a.ts");
+    await frame(event(5, "agent.tool_call_update", { tool_call_id: "r1", title: null, status: "completed", content: null }));
+    expect(now()).toBe("Now: Checked the lib");
     controller.dispose();
   });
 

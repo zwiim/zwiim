@@ -244,17 +244,38 @@ function turnRows(
   );
 }
 
+/** A line of markdown as words: no fence, heading, list marker, checkbox, emphasis or code ticks. */
+function plainLine(line: string): string {
+  return line
+    .replace(/^\s*(?:#+\s+|>\s*|[-*+]\s+|\d+[.)]\s+)?(?:\[[ xX]\]\s+)?/, "")
+    .replace(/\*\*|__|`/g, "")
+    .trim();
+}
+
 /** What a running sub-agent is doing now: its latest step in words, or the last line it wrote. */
 function nowText(last: { tool: ToolSummary } | { text: string } | { thought: true } | null): string | null {
   if (!last) return null;
   if ("thought" in last) return "Thinking";
-  if ("text" in last) return last.text.trim().split("\n").at(-1)?.trim() || null;
+  if ("text" in last) {
+    // The last line that is words, outside any code block.
+    let code = false;
+    let said: string | null = null;
+    for (const line of last.text.split("\n")) {
+      if (/^\s*(```|~~~)/.test(line)) code = !code;
+      else if (!code && plainLine(line)) said = plainLine(line);
+    }
+    return said;
+  }
   const w = wordsFor(last.tool);
   return [w.verb, w.target || w.chip].filter(Boolean).join(" ");
 }
 
-/** The last block of a sub-agent's (history) blocks that says what it is doing. */
+const runningStatus = (s: ToolCallStatus | null | undefined) => s === "in_progress" || s === "pending";
+
+/** What a sub-agent (its history blocks) is doing now: a call still running, else its last block that says. */
 function historyNow(blocks: readonly HistoryBlock[]) {
+  const running = [...blocks].reverse().find((b) => b.type === "tool_call" && runningStatus(b.status));
+  if (running?.type === "tool_call") return { tool: historyTool(running.title, running.input_preview) };
   for (const b of [...blocks].reverse()) {
     if (b.type === "tool_call") return { tool: historyTool(b.title, b.input_preview) };
     if (b.type === "thought") return { thought: true as const };
@@ -263,13 +284,18 @@ function historyNow(blocks: readonly HistoryBlock[]) {
   return null;
 }
 
-/** The last block of a sub-agent's live blocks that says what it is doing. */
+/** What a sub-agent (its live blocks) is doing now: a call still running, else its last block that says. */
 function liveNow(turn: LiveTurn, blocks: readonly LiveBlock[]) {
+  const tool = (id: string) => {
+    const tc = turn.toolCalls[id];
+    return { tool: liveTool(tc?.title ?? null, tc?.kind, tc?.input) };
+  };
+  const running = [...blocks]
+    .reverse()
+    .find((b) => b.type === "tool_call" && runningStatus(turn.toolCalls[b.tool_call_id]?.status));
+  if (running?.type === "tool_call") return tool(running.tool_call_id);
   for (const b of [...blocks].reverse()) {
-    if (b.type === "tool_call") {
-      const tc = turn.toolCalls[b.tool_call_id];
-      return { tool: liveTool(tc?.title ?? null, tc?.kind, tc?.input) };
-    }
+    if (b.type === "tool_call") return tool(b.tool_call_id);
     if (b.type === "thought") return { thought: true as const };
     if (b.type === "text" && b.text.trim()) return { text: b.text };
   }
@@ -488,6 +514,7 @@ function HistoryBlocks({
   // id, so one opened live stays open once the history has it.
   let tools = 0;
   let launches = 0;
+  let thoughts = 0;
   const rows = blocks.map((b, i): ReplyRow | null => {
     switch (b.type) {
       case "text":
@@ -495,7 +522,7 @@ function HistoryBlocks({
         return b.text.trim() ? { node: <Markdown key={i} text={b.text} />, message: true } : null;
       case "thought":
         return {
-          node: <Thought key={i} text={b.text} stateKey={`${scope}/${i}`} />,
+          node: <Thought key={i} text={b.text} stateKey={`${scope}/thought:${thoughts++}`} />,
           thought: true,
         };
       case "tool_call": {
@@ -599,7 +626,7 @@ function HistoryBlocks({
   });
   if (carry && carried > 0) {
     const more = carry.message?.content.slice(0, carried) ?? [];
-    const keys = { scope, tools, launches };
+    const keys = { scope, tools, launches, thoughts };
     const cardView = liveCardView(carry, background, ENTER, keys);
     const moreRows = liveRows(carry, more, liveSubagentCards(carry, more, background), cardView, ENTER, keys);
     // Keyed apart from the history's own rows.
@@ -712,7 +739,7 @@ function LiveBlocks({
  * Where a live reply keeps what is open, as the history keys its turn: the
  * turn's id, and how many calls and sub-agents come before the reply's in it.
  */
-export type LiveKeys = { scope: string; tools: number; launches: number };
+export type LiveKeys = { scope: string; tools: number; launches: number; thoughts: number };
 
 /** Draws a live turn's sub-agent cards; they keep their open state by launch order within the turn, never by id. */
 function liveCardView(turn: LiveTurn, background: SessionBackground | null, enter?: string, keys?: LiveKeys) {
@@ -737,7 +764,7 @@ function liveCardView(turn: LiveTurn, background: SessionBackground | null, ente
             turn={turn}
             blocks={card.blocks}
             background={background}
-            keys={stateKey ? { scope: stateKey, tools: 0, launches: 0 } : undefined}
+            keys={stateKey ? { scope: stateKey, tools: 0, launches: 0, thoughts: 0 } : undefined}
             running={running}
           />
         )}
@@ -757,6 +784,7 @@ function liveRows(
 ): (ReplyRow | null)[] {
   const cards = new Map(all.map((c) => [c.parent_id, c]));
   let tools = keys?.tools ?? 0;
+  let thoughts = keys?.thoughts ?? 0;
   const reports = delegationReports(
     scope.flatMap((b) => {
       const tc = b.type === "tool_call" ? turn.toolCalls[b.tool_call_id] : undefined;
@@ -766,7 +794,11 @@ function liveRows(
   return scope.map((b, i): ReplyRow | null => {
     if (b.type === "text")
       return b.text.trim() ? { node: <Markdown key={i} className={enter} text={b.text} />, message: true } : null;
-    if (b.type === "thought") return { node: <Thought key={i} className={enter} text={b.text} />, thought: true };
+    if (b.type === "thought")
+      return {
+        node: <Thought key={i} className={enter} text={b.text} stateKey={keys && `${keys.scope}/thought:${thoughts++}`} />,
+        thought: true,
+      };
     if (b.type === "agent_image") return { node: <AgentImageChip key={i} path={b.path} name={b.name} /> };
     const card = cards.get(b.tool_call_id);
     if (card) return cardRow(cardView(card), card);
@@ -829,12 +861,15 @@ export function continuedKeys(turn: HistoryTurn): LiveKeys | undefined {
   if (turn.role === "user") return undefined;
   const launches = turn.blocks.filter(isLaunch).length;
   const calls = turn.blocks.filter((b) => b.type === "tool_call").length;
-  return { scope: turn.turn_id, tools: calls - launches, launches };
+  const thoughts = turn.blocks.filter((b) => b.type === "thought").length;
+  return { scope: turn.turn_id, tools: calls - launches, launches, thoughts };
 }
 
 /** Where a new turn's live reply keeps what is open until the history has the turn: under the message it answers. */
 export function sentKeys(turn: LiveTurn): LiveKeys | undefined {
-  return turn.userMessage ? { scope: `live:${turn.userMessage.message_id}`, tools: 0, launches: 0 } : undefined;
+  return turn.userMessage
+    ? { scope: `live:${turn.userMessage.message_id}`, tools: 0, launches: 0, thoughts: 0 }
+    : undefined;
 }
 
 /** When each live turn was first seen, so its timer survives a remount (switching sessions). */

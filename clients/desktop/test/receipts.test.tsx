@@ -113,6 +113,7 @@ describe("approval receipts", () => {
     expect(receipt.textContent).toContain("Allowed:");
     expect(receipt.textContent).toContain("cargo test -p host");
     expect(receipt.querySelector(".lucide-check")).toBeTruthy();
+    expect(receipt.getAttribute("role")).toBe("status");
     // Nothing of it goes to the Host but the answer.
     expect(t.calls.filter((c) => c.op === "session.respond")).toHaveLength(1);
     first.controller.dispose();
