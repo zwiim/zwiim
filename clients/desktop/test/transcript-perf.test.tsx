@@ -64,6 +64,9 @@ function contentHeight(el: HTMLElement) {
 // What the resize observers watch, so a test can report a row's new size.
 let observed: (() => void)[] = [];
 const reportSizes = () => act(async () => observed.forEach((report) => report()));
+// Only the elements whose size moved since they were last reported, as a browser's observer does.
+let changed: (() => boolean)[] = [];
+const reportChanged = () => act(async () => void changed.forEach((report) => report()));
 const offsets = new WeakMap<Element, number>();
 const saved: [object, string, PropertyDescriptor | undefined][] = [];
 function override(proto: object, name: string, desc: PropertyDescriptor) {
@@ -73,6 +76,7 @@ function override(proto: object, name: string, desc: PropertyDescriptor) {
 beforeEach(() => {
   below = 0;
   observed = [];
+  changed = [];
   drawn.replies = 0;
   drawn.messages = 0;
   const height = (el: HTMLElement) => (isTranscript(el) ? VIEW : isRow(el) ? rowHeight(el) : 0);
@@ -128,7 +132,17 @@ beforeEach(() => {
           this.report([entry as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
         };
         observed.push(report);
-        queueMicrotask(report);
+        let last = -1;
+        changed.push(() => {
+          if (!el.isConnected || height(el) === last) return false;
+          last = height(el);
+          report();
+          return true;
+        });
+        queueMicrotask(() => {
+          last = height(el);
+          report();
+        });
       }
       unobserve() {}
       disconnect() {}
@@ -200,7 +214,13 @@ async function openSession(turns: HistoryTurn[], status: SessionSnapshot["status
 
 /** Lets scrolls, measurements and the redraws they cause run out. */
 async function settle() {
-  for (let i = 0; i < 5; i++) await tick();
+  for (let i = 0; i < 5; i++) {
+    await tick();
+    // After each layout a browser's resize observers report every watched
+    // element whose size changed (a fold that opened as its turn started
+    // running), not only the ones a test grew by hand.
+    if (i === 2) await reportChanged();
+  }
 }
 
 const mounted = () => screen.getByTestId("history").querySelectorAll(":scope > [data-index]").length;
@@ -292,6 +312,47 @@ describe("long transcript", () => {
     expect(screen.getByText("history reply 199")).toBeTruthy();
     expect(screen.getByText("live reply")).toBeTruthy();
     expect(screen.queryByText("Jump to latest")).toBeNull();
+    controller.dispose();
+  });
+
+  it("leaves the view where it is when the reader opens a card in the turn the agent is still running, and follows it after", async () => {
+    const card = (i: number): HistoryTurn["blocks"] =>
+      i === 199
+        ? [
+            {
+              type: "tool_call",
+              tool_call_id: "a1",
+              title: "Task",
+              input_preview: null,
+              status: "completed",
+              subagent: { description: "Survey the repo", blocks: [{ type: "text", text: "surveying" }] },
+            },
+          ]
+        : [];
+    const { controller, event, el } = await openSession(conversation(200, card));
+    // Opened at the end, with the rows measured on the way.
+    expect(el.scrollTop).toBe(end(el));
+    const at = el.scrollTop;
+    const header = screen.getByTestId("subagent-card").querySelector<HTMLButtonElement>(":scope > button")!;
+    fireEvent.pointerDown(header);
+    fireEvent.click(header);
+    await reportSizes();
+    await settle();
+    expect(screen.getByText("surveying")).toBeTruthy();
+    // The row grew by more than the view; the card's header stays where it was.
+    expect(end(el)).toBeGreaterThan(at + VIEW);
+    expect(el.scrollTop).toBe(at);
+    // Closing it moves nothing either.
+    fireEvent.pointerDown(header);
+    fireEvent.click(header);
+    await reportSizes();
+    await settle();
+    expect(el.scrollTop).toBe(at);
+
+    // The live turn growing still keeps a reader at the end there.
+    below = 150;
+    await event("agent.message_delta", { text: "new words" });
+    await vi.waitFor(() => expect(el.scrollTop).toBe(end(el)), { timeout: 3000 });
     controller.dispose();
   });
 

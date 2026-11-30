@@ -664,11 +664,21 @@ function OpenSession({
     const top = list.current?.offsetTop ?? 0;
     if (top !== listTop) setListTop(top);
   });
-  const { atBottom, jump, scrollProps } = useStickToBottom(
+  const { atBottom, jump, scrollProps, following } = useStickToBottom(
     scroller,
     [view?.history, view?.live, view?.settled, view?.pendingRequest, view?.lastError, view?.background],
     rows.getTotalSize(),
   );
+  // While the view follows the end, the end keeps it in place: a row measured
+  // then (a running turn's fold opening as it starts) must not also shift the
+  // view by its growth, or that shift, cut short at the end, is replayed later
+  // when the reader opens something. Otherwise the virtualizer's own rule.
+  useLayoutEffect(() => {
+    Object.defineProperty(rows, "shouldAdjustScrollPositionOnItemSizeChange", {
+      configurable: true,
+      get: () => (following() ? neverAdjust : undefined),
+    });
+  }, [rows, following]);
 
   useEffect(() => {
     controller.openSession(sessionId);
@@ -1480,12 +1490,18 @@ function useStickToBottom(ref: React.RefObject<HTMLDivElement | null>, deps: unk
     el.scrollTop = el.scrollHeight;
   }, [ref, size]);
 
+  /** The view follows the end, nobody having moved it since content arrived. */
+  const following = useCallback(() => pinned.current && settling.current, []);
+
   return {
     atBottom,
     jump,
+    following,
     scrollProps: { onScroll, onWheel: onIntent, onTouchMove: onIntent, onPointerDown: onIntent, onKeyDown: onIntent },
   };
 }
+
+const neverAdjust = () => false;
 
 const COMPOSER_MAX_PX = 240;
 
