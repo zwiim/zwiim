@@ -9,8 +9,9 @@
 //! - a root workspace (or a worktree with no recorded base) is compared
 //!   against its own `HEAD`: its uncommitted changes.
 //!
-//! [`DiffScope::Uncommitted`] compares the working tree against `HEAD`, and
-//! [`DiffScope::LastCommit`] the newest commit against its parent.
+//! [`DiffScope::Uncommitted`] compares the working tree against `HEAD`,
+//! [`DiffScope::LastCommit`] the newest commit against its parent, and
+//! [`DiffScope::Commit`] one commit `git.log` listed against its first parent.
 //!
 //! Untracked files show as added; ignored files never show. Binary and
 //! oversized files are listed without content. Symlinks are never followed.
@@ -81,12 +82,17 @@ pub enum DiffScope {
     Uncommitted,
     /// What the newest commit changed, against its first parent.
     LastCommit,
+    /// What [`DiffOptions::commit`] changed, against its first parent.
+    Commit,
 }
 
 /// How `git.diff` compares; the default is the diff as it always was.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DiffOptions {
     pub scope: DiffScope,
+    /// With [`DiffScope::Commit`]: the commit, a full or abbreviated hash
+    /// `git.log` reported. Never a ref or a range.
+    pub commit: Option<String>,
     /// Report a moved file once, as renamed from its old path.
     pub renames: bool,
     /// Leave out changes that only add, remove or change whitespace.
@@ -105,7 +111,7 @@ pub struct DiffImages {
     pub after: Option<String>,
 }
 
-/// The commit a [`DiffScope::LastCommit`] diff shows.
+/// The commit a [`DiffScope::LastCommit`] or [`DiffScope::Commit`] diff shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiffCommit {
     pub sha: String,
@@ -118,7 +124,7 @@ pub struct WorkspaceDiff {
     /// repository's first commit (or, for the last commit, when it has no
     /// parent).
     pub base_commit: Option<String>,
-    /// With [`DiffScope::LastCommit`]: the commit shown, once there is one.
+    /// With [`DiffScope::LastCommit`] or [`DiffScope::Commit`]: the commit shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<DiffCommit>,
     pub files: Vec<DiffFile>,
@@ -528,6 +534,22 @@ async fn images_of(dir: &str, range: &Range, file: &DiffFile) -> DiffImages {
     DiffImages { before, after }
 }
 
+/// The commit a [`DiffScope::Commit`] diff shows, as its full hash: only a
+/// hash (4 to 64 hex digits) naming a commit in the repository, never a ref,
+/// a range or an option.
+async fn commit_hash(dir: &str, asked: Option<&str>) -> Result<String, AppCommandError> {
+    let Some(hash) =
+        asked.filter(|h| (4..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    else {
+        return Err(AppCommandError::invalid_input(
+            "A commit diff needs the commit's hash",
+        ));
+    };
+    commit_of(dir, hash)
+        .await
+        .ok_or_else(|| AppCommandError::not_found("No such commit"))
+}
+
 /// The last commit: its id and subject.
 async fn commit_info(dir: &str, sha: &str) -> Result<DiffCommit, AppCommandError> {
     let out = stdout_ok(dir, "log", &["log", "-1", "--format=%s", sha]).await?;
@@ -571,6 +593,11 @@ pub async fn diff_with(
             // No commit yet: nothing to show.
             None => (None, Some(EMPTY_TREE.to_string())),
         },
+        DiffScope::Commit => {
+            let sha = commit_hash(dir, opts.commit.as_deref()).await?;
+            commit = Some(commit_info(dir, &sha).await?);
+            (commit_of(dir, &format!("{sha}^")).await, Some(sha))
+        }
     };
     let range = Range {
         from: base_commit

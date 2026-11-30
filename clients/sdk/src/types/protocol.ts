@@ -1025,7 +1025,7 @@ export interface WorkspaceDiff {
   truncated: boolean;
   /** Only with `file`: its patch, or null when binary/oversized. */
   patch?: string | null;
-  /** With `scope: "last_commit"`: the commit shown. */
+  /** With `scope: "last_commit"` or `"commit"`: the commit shown. */
   commit?: { sha: string; subject: string };
   /** With `file` and `whole_file`: the patch holds every line of the file. */
   whole_file?: boolean;
@@ -1036,9 +1036,10 @@ export interface WorkspaceDiff {
 /**
  * What `git.diff` compares: `base`, everything since the workspace's base
  * (the default); `uncommitted`, the working tree against HEAD;
- * `last_commit`, HEAD against its parent.
+ * `last_commit`, HEAD against its parent; `commit`, the commit named by
+ * `commit` against its first parent (Hosts with `git.log_graph`).
  */
-export type DiffScope = "base" | "uncommitted" | "last_commit";
+export type DiffScope = "base" | "uncommitted" | "last_commit" | "commit";
 
 /** `git.diff`'s options (Hosts with `git.diff_scopes`). */
 export interface DiffRequest {
@@ -1050,6 +1051,8 @@ export interface DiffRequest {
   whole_file?: boolean;
   /** With an image file: its bytes before and after. */
   images?: boolean;
+  /** With `scope: "commit"`: a hash `git.log` listed. */
+  commit?: string;
 }
 
 // ─── terminal ────────────────────────────────────────────────────────────

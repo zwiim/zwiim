@@ -333,6 +333,7 @@ async fn images_come_with_their_bytes_before_and_after() {
     };
     let images = |path: &'static str| {
         let row = row.clone();
+        let o = o.clone();
         async move { diff_with(&row, Some(path), &o).await.unwrap().images }
     };
 

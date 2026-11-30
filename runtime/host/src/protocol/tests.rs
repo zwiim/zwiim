@@ -10198,3 +10198,64 @@ async fn git_log_carries_parents_and_refs_for_the_branch_or_all_branches() {
     assert_eq!(only["refs"], json!([{"name": "elsewhere", "kind": "local"}]));
     assert_eq!(only["files"], json!([]));
 }
+
+#[tokio::test]
+async fn git_diff_shows_one_commit_by_hash_never_by_ref() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::write(wt.join("one.txt"), "one\n").unwrap();
+    git(wt, &["add", "-A"]);
+    git(wt, &["commit", "-q", "-m", "Add one"]);
+    std::fs::write(wt.join("two.txt"), "two\n").unwrap();
+    git(wt, &["add", "-A"]);
+    git(wt, &["commit", "-q", "-m", "Add two"]);
+    let log = h
+        .ok("git.log", json!({"workspace_id": wid, "limit": 2}))
+        .await;
+    let older = log["entries"][1]["full_hash"].as_str().unwrap().to_string();
+
+    let shown = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "commit", "commit": older}),
+        )
+        .await;
+    assert_eq!(shown["commit"]["subject"], "Add one", "{shown}");
+    assert_eq!(shown["commit"]["sha"], older.as_str());
+    let paths: Vec<_> = shown["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].clone())
+        .collect();
+    assert_eq!(paths, [json!("one.txt")]);
+    let one = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "commit", "commit": &older[..7], "file": "one.txt"}),
+        )
+        .await;
+    assert!(one["patch"].as_str().unwrap().contains("+one"), "{one}");
+
+    for commit in [json!("HEAD"), json!("--output=x"), json!("abc..def"), json!(null)] {
+        assert_eq!(
+            h.err(
+                "git.diff",
+                json!({"workspace_id": wid, "scope": "commit", "commit": commit})
+            )
+            .await,
+            (StatusCode::BAD_REQUEST, "invalid_input".into()),
+            "{commit}"
+        );
+    }
+    assert_eq!(
+        h.err(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "commit", "commit": "deadbeef"})
+        )
+        .await
+        .1,
+        "not_found"
+    );
+}

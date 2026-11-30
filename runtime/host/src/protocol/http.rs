@@ -1997,6 +1997,9 @@ pub struct GitDiffParams {
     /// What to compare (`git.diff_scopes`); the workspace's base by default.
     #[serde(default)]
     pub scope: DiffScope,
+    /// With `scope: "commit"` (`git.log_graph`): a hash `git.log` listed.
+    #[serde(default)]
+    pub commit: Option<String>,
     #[serde(default)]
     pub renames: bool,
     #[serde(default)]
@@ -2016,6 +2019,7 @@ pub async fn git_diff(
     let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
     let opts = DiffOptions {
         scope: p.scope,
+        commit: p.commit,
         renames: p.renames,
         ignore_whitespace: p.ignore_whitespace,
         whole_file: p.whole_file,
