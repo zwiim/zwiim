@@ -10,7 +10,7 @@ import {
 import { HostProvider } from "@/lib/host-context";
 import { TerminalPanel } from "@/panels/TerminalPanel";
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
-import { EXCERPT_MAX_BYTES, EXCERPT_MAX_LINES, excerpt } from "@/panels/terminal/excerpt";
+import { EXCERPT_MAX_BYTES, EXCERPT_MAX_LINES, excerpt, plainText } from "@/panels/terminal/excerpt";
 import { fileMentions } from "@/panels/terminal/links";
 import { keptOutput, TAIL_LIMIT } from "@/panels/terminal/output-cache";
 import { platform } from "@/lib/platform";
@@ -627,6 +627,32 @@ describe("inside a terminal", () => {
     expect((screen.getByRole("button", { name: "Ask agent to fix" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("asks to fix from what the terminal printed, without its colours, even after Clear", async () => {
+    const t = chatHost();
+    const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    await mount(t, ui);
+    await opened(t, "s1", "Setup");
+    await act(async () =>
+      t.frame({
+        type: "terminal",
+        event: {
+          terminal_id: "s1",
+          seq: 1,
+          type: "terminal.output",
+          payload: { data: "\x1b[32madded 812 packages\x1b[0m\r\nfetching 10%\rfetching 100%\r\n\x1b[31merror:\x1b[0m network failure\r\n" },
+        },
+      }),
+    );
+    await exited(t, "s1", { exit_code: 1 });
+    await openMenu();
+    fireEvent.click(menu().getByRole("menuitem", { name: /^Clear/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask agent to fix" }));
+    const block = actions.addToChat.mock.calls[0]![1];
+    expect(block.text).toBe(
+      "`Setup` failed with exit code 1. Its output:\n```\nadded 812 packages\nfetching 100%\nerror: network failure\n```\nCan you fix it?",
+    );
+  });
+
   it("shows the Run terminal's dev server, from the Host, opening in the Zwiim browser", async () => {
     const t = host();
     t.handlers["workspace.previews"] = () => ({ previews: [{ name: null, url: "http://localhost:5173/" }] });
@@ -672,6 +698,20 @@ describe("inside a terminal", () => {
 });
 
 describe("terminal excerpts", () => {
+  it("keeps a newest line over 8 KB, cut to fit, rather than nothing", () => {
+    const long = "a".repeat(5000) + "€".repeat(3000);
+    const end = excerpt(`old\n${long}`, "end");
+    expect(end.text.length).toBeGreaterThan(0);
+    expect(new TextEncoder().encode(end.text).length).toBeLessThanOrEqual(EXCERPT_MAX_BYTES);
+    expect(end.text.endsWith("€")).toBe(true);
+    expect(end.cut).toBe(true);
+    expect(excerpt(`${long}\nnext`, "start").text.startsWith("aaa")).toBe(true);
+  });
+
+  it("reads raw output as plain text", () => {
+    expect(plainText("\x1b]8;;http://x\x07link\x1b]8;;\x07 \x1b[1;31mred\x1b[0m\r\n50%\r100%\r\n")).toBe("link red\n100%\n");
+  });
+
   it("keeps the last 80 lines within 8 KB, or a selection's first", () => {
     const many = Array.from({ length: 200 }, (_, i) => `l${i}`).join("\n");
     const end = excerpt(many, "end");

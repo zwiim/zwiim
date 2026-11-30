@@ -26,8 +26,8 @@ import { cn } from "@/lib/utils";
 import { useOpenSettings } from "@/settings/open";
 import { TerminalActionsContext } from "./terminal/actions";
 import { DevServerStrip, hostOf, useDevServer } from "./terminal/DevServer";
-import { fixBlock } from "./terminal/excerpt";
-import { keepTerminalOutput } from "./terminal/output-cache";
+import { fixBlock, plainText } from "./terminal/excerpt";
+import { keepTerminalOutput, keptOutput } from "./terminal/output-cache";
 import { TerminalSummary, TerminalTabs, terminalStatus, type BarTerminal } from "./terminal/TerminalBar";
 import { TerminalMenu, type TerminalMenuActions } from "./terminal/TerminalMenu";
 import { TerminalView, type TerminalApi } from "./terminal/TerminalView";
@@ -222,7 +222,10 @@ export function TerminalPanel({
 
   /** A failed terminal's last lines go to the chat, asking for a fix; the person sees them there before sending. */
   function askToFix(t: TerminalMeta) {
-    const output = api.current?.text() ?? "";
+    // From what the window kept, not the screen: Clear (⌘K) empties the screen, not the output.
+    const kept = plainText(keptOutput(controller, t.terminal_id));
+    const printed = kept.replace(/\[process exited\]\s*$/, "").trim();
+    const output = printed ? kept : (api.current?.text() ?? "");
     actions?.addToChat?.(workspaceId, fixBlock(nameOf(t.terminal_id), t.exitCode ?? 1, output));
   }
 
