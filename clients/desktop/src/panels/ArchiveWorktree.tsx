@@ -20,6 +20,9 @@ import { busyMessage, worktreeLabel } from "./Sidebar";
 /** How many uncommitted files the dialog names before "and N more". */
 const SHOWN_FILES = 8;
 
+/** How many commits the unpushed count reads; past it the dialog says "100+". */
+const LOG_LIMIT = 100;
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The red button: plain Archive, or the uncommitted changes it throws away (v29). */
@@ -63,8 +66,14 @@ export function ArchiveWorktree({
   const [reads, setReads] = useState(0);
   // Changes the Host found that the list didn't show (made since it was read).
   const [refused, setRefused] = useState<number | null>(null);
-  // Off unless the branch is merged: then nothing on it is lost.
+  // Off unless the branch is merged: then nothing on it is lost. A pull request that arrives merged
+  // turns it on once, unless the person already chose.
   const [deleteBranch, setDeleteBranch] = useState(() => pr?.state === "merged");
+  const [chose, setChose] = useState(false);
+  const merged = pr?.state === "merged";
+  useEffect(() => {
+    if (merged && !chose) setDeleteBranch(true);
+  }, [merged, chose]);
   const [settingDeletes, setSettingDeletes] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -74,11 +83,14 @@ export function ArchiveWorktree({
 
   useEffect(() => {
     let live = true;
+    // Every read starts from nothing known, so nothing is discarded on a stale list.
+    setFiles(null);
+    setStatusFailed(false);
     controller.client.request("git.status", { workspace_id: id }).then(
       (list) => live && setFiles(list),
       () => live && setStatusFailed(true),
     );
-    controller.client.request("git.log", { workspace_id: id, limit: 100, with_files: false }).then(
+    controller.client.request("git.log", { workspace_id: id, limit: LOG_LIMIT, with_files: false }).then(
       (log) => live && setUnpushed(log.entries.filter((e) => e.pushed === false).length),
       () => {},
     );
@@ -100,7 +112,8 @@ export function ArchiveWorktree({
     };
   }, [controller, options, gitSettings]);
 
-  const changes = Math.max(files?.length ?? 0, refused ?? 0);
+  // The list read is what can be discarded; the Host's own count shows only while no list could be read.
+  const changes = files !== null ? files.length : (refused ?? 0);
 
   async function push() {
     setPushing(true);
@@ -120,9 +133,11 @@ export function ArchiveWorktree({
     setError(null);
     setBusy(null);
     try {
+      // Only the changes listed above are discarded, and the Host refuses any others; never forced unlisted.
+      const discard = files !== null && files.length > 0;
       const removed = await controller.removeWorktree(id, {
-        // Only the changes listed above are discarded; anything new is refused and listed.
-        force: changes > 0,
+        force: discard,
+        ...(discard && options ? { discard: files.map((f) => f.file) } : {}),
         ...(options ? { delete_branch: deleteBranch } : {}),
       });
       onRemoved(removed);
@@ -141,6 +156,8 @@ export function ArchiveWorktree({
   }
 
   const loading = files === null && !statusFailed;
+  // The Host found changes no list could show: they can't be discarded unseen.
+  const unlisted = files === null && refused !== null;
 
   return (
     <Dialog className="max-w-md" role="alertdialog" dismissible={!pending} onClose={onClose}>
@@ -153,6 +170,11 @@ export function ArchiveWorktree({
         )}
         {statusFailed && refused === null && (
           <p className="text-muted-foreground text-xs">Couldn’t check for uncommitted changes; the Host still will.</p>
+        )}
+        {statusFailed && refused !== null && (
+          <p className="text-destructive text-xs" role="alert">
+            Couldn’t list the uncommitted changes, so they can’t be discarded here. Commit or discard them first.
+          </p>
         )}
         {changes > 0 && (
           <Item tone="bad" icon={<AlertTriangle />}>
@@ -192,8 +214,13 @@ export function ArchiveWorktree({
               )
             }
           >
-            <b className="font-medium">{plural(unpushed, "commit is", "commits are")} not pushed.</b> Push first to keep{" "}
-            {unpushed === 1 ? "it" : "them"} on origin.
+            <b className="font-medium">
+              {unpushed >= LOG_LIMIT
+                ? `${LOG_LIMIT}+ commits are`
+                : plural(unpushed, "commit is", "commits are")}{" "}
+              not pushed.
+            </b>{" "}
+            Push first to keep {unpushed === 1 ? "it" : "them"} on origin.
             {pushError && (
               <span className="text-destructive mt-1 block" role="alert">
                 {pushError}
@@ -214,7 +241,15 @@ export function ArchiveWorktree({
                 Only on this Mac; origin and GitHub keep it. It stays while it has commits not pushed or merged.
               </div>
             </div>
-            <Switch checked={deleteBranch} onChange={setDeleteBranch} label="Also delete the branch" disabled={pending} />
+            <Switch
+              checked={deleteBranch}
+              onChange={(on) => {
+                setChose(true);
+                setDeleteBranch(on);
+              }}
+              label="Also delete the branch"
+              disabled={pending}
+            />
           </div>
         ) : (
           <p className="text-muted-foreground text-xs">
@@ -246,7 +281,12 @@ export function ArchiveWorktree({
         <Button size="sm" variant="ghost" autoFocus onClick={onClose}>
           Cancel
         </Button>
-        <Button size="sm" variant="destructive" disabled={pending || loading || !online} onClick={() => void archive()}>
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={pending || loading || unlisted || !online}
+          onClick={() => void archive()}
+        >
           {pending && <Loader2 className="animate-spin" />}
           {busy ? "Try again" : archiveLabel(changes)}
         </Button>

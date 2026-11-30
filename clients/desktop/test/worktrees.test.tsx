@@ -488,7 +488,15 @@ describe("worktree removal", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Discard 3 changes and archive" }));
     await tick();
-    expect(removes).toEqual([{ workspace_id: "a1b2c3d4", force: true, delete_branch: false }]);
+    // Only the files shown are discarded: the Host refuses any others.
+    expect(removes).toEqual([
+      {
+        workspace_id: "a1b2c3d4",
+        force: true,
+        discard: ["src/a.rs", "notes.txt", "b.rs"],
+        delete_branch: false,
+      },
+    ]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
@@ -515,9 +523,67 @@ describe("worktree removal", () => {
     await tick();
     expect(removes).toEqual([
       { workspace_id: "a1b2c3d4", delete_branch: true },
-      { workspace_id: "a1b2c3d4", force: true, delete_branch: true },
+      { workspace_id: "a1b2c3d4", force: true, discard: ["late.rs"], delete_branch: true },
     ]);
     expect(screen.getByRole("status").textContent).toBe("Deleted branch zwiim/a1b2c3d4.");
+  });
+
+  it("never forces while the list is being read, nor changes it could not list", async () => {
+    const { t, removes } = archiveHost([], 0);
+    let read = 0;
+    let answer: () => void = () => {};
+    t.handlers["git.status"] = () => {
+      read++;
+      if (read === 1) return [];
+      // The second read hangs, then fails.
+      return new Promise((_, reject) => (answer = () => reject(new ZwiimClientError("internal", "boom", 500))));
+    };
+    t.handlers["workspace.remove_worktree"] = (p) => {
+      removes.push(p);
+      throw new ZwiimClientError("workspace_dirty", "dirty", 409, { changes: 2 });
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive" }));
+    await tick();
+    // Re-reading: nothing is known, so nothing can be confirmed.
+    const button = () => within(dialog).getByRole("button", { name: /archive/i }) as HTMLButtonElement;
+    expect(button().disabled).toBe(true);
+    answer();
+    await tick();
+    expect(within(dialog).getByRole("alert").textContent).toContain("Couldn’t list the uncommitted changes");
+    expect(button().disabled).toBe(true);
+    expect(removes).toEqual([{ workspace_id: "a1b2c3d4", delete_branch: false }]);
+  });
+
+  it("says 100+ when the unpushed commits fill the log it read", async () => {
+    const { t } = archiveHost([], 100);
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    expect(screen.getByRole("alertdialog").textContent).toContain("100+ commits are not pushed.");
+  });
+
+  it("turns delete-branch on once when a merged pull request arrives, unless already chosen", async () => {
+    const merged = {
+      workspace_id: "a1b2c3d4",
+      pr: { number: 7, url: "", title: "t", state: "merged" as const, base: "main", head: "zwiim/a1b2c3d4", head_sha: "x", merged_at: "2026-11-30T10:00:00Z", checks: { passed: 0, failed: 0, pending: 0, skipped: 0, items: [] }, merge: { allowed: false, status: "unknown" as const, reason: null, method: "squash" as const, methods: ["squash" as const] } },
+      error: null,
+    };
+    const { t } = archiveHost([], 0);
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const toggle = () => within(screen.getByRole("alertdialog")).getByRole("switch", { name: "Also delete the branch" });
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    await t.feedEvent("workspace.pr_changed", merged);
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    // Turned off by hand, it stays off.
+    fireEvent.click(toggle());
+    await t.feedEvent("workspace.pr_changed", { ...merged, pr: { ...merged.pr, title: "renamed" } });
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
   });
 
   it("turns delete-branch on for a merged pull request", async () => {
