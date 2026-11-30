@@ -1,7 +1,8 @@
 //! The Agent Harness: what Zwiim tells an agent. Provider-neutral. How each
 //! agent receives it is provider delivery's job, in the agent connection
 //! (`acp::connection`): Claude through its session requests' system prompt,
-//! Codex through its developer instructions.
+//! Codex through its developer instructions, OpenCode through an instructions
+//! file in its config, Qoder through its appended system prompt.
 //!
 //! Every agent connection, whoever opens it (a Zwiim session, Desktop, a
 //! delegated child) and however its session opens (new, load, resume, fork),

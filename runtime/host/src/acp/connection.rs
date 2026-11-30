@@ -1138,6 +1138,93 @@ fn apply_codex_instructions_policy(
     ));
 }
 
+/// Where an OpenCode launch keeps Zwiim's session instructions: a file in the
+/// launch's scratch directory, which lives as long as the agent process.
+const OPENCODE_INSTRUCTIONS_FILE: &str = "zwiim-instructions.md";
+
+/// Write Zwiim's session instructions for an OpenCode launch into its scratch
+/// directory. True once written; see [`apply_opencode_instructions_policy`].
+fn write_opencode_instructions(scratch: &Path, instructions: &str) -> bool {
+    match std::fs::write(scratch.join(OPENCODE_INSTRUCTIONS_FILE), instructions) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("[Harness] cannot write OpenCode's instructions file: {e}");
+            false
+        }
+    }
+}
+
+/// Zwiim's session instructions for OpenCode. Its ACP server takes no system
+/// prompt, but its config's `instructions` lists files it reads into the
+/// system prompt of every turn (an absolute path is used as it is), and
+/// `OPENCODE_CONFIG_CONTENT` is inline config merged over the user's and the
+/// project's (opencode 1.19.5, `Instruction.systemPaths`). So the launch points
+/// `instructions` at the file [`write_opencode_instructions`] wrote, after any
+/// the user listed in their own `OPENCODE_CONFIG_CONTENT`. Without the file, or
+/// when that config is not a JSON object with an `instructions` list, nothing
+/// changes.
+fn apply_opencode_instructions_policy(
+    agent_type: AgentType,
+    merged: &mut Vec<(String, String)>,
+    scratch: Option<&Path>,
+) {
+    const KEY: &str = "OPENCODE_CONFIG_CONTENT";
+    if agent_type != AgentType::OpenCode {
+        return;
+    }
+    let Some(file) = scratch
+        .map(|s| s.join(OPENCODE_INSTRUCTIONS_FILE))
+        .filter(|f| f.is_file())
+    else {
+        return;
+    };
+    let mut config = match merged.iter().rev().find(|(k, _)| k == KEY) {
+        Some((_, raw)) => match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => return,
+        },
+        None => serde_json::Map::new(),
+    };
+    let mut files = match config.remove("instructions") {
+        Some(serde_json::Value::Array(files)) => files,
+        None => Vec::new(),
+        Some(_) => return,
+    };
+    files.push(serde_json::json!(file.to_string_lossy()));
+    config.insert("instructions".to_string(), serde_json::Value::Array(files));
+    merged.retain(|(k, _)| k != KEY);
+    merged.push((
+        KEY.to_string(),
+        serde_json::Value::Object(config).to_string(),
+    ));
+}
+
+/// Zwiim's session instructions for Qoder. qodercli reads
+/// `QODER_APPEND_SYSTEM_PROMPT` as its `--append-system-prompt`, which it
+/// appends to its own system prompt for the whole process, `--acp` included
+/// (qodercli 1.1.57, `environmentOptionNames`). A value the user set follows
+/// Zwiim's text under `User instructions:`.
+fn apply_qoder_instructions_policy(
+    agent_type: AgentType,
+    merged: &mut Vec<(String, String)>,
+    instructions: Option<&str>,
+) {
+    const KEY: &str = "QODER_APPEND_SYSTEM_PROMPT";
+    let Some(instructions) = instructions.filter(|_| agent_type == AgentType::Qoder) else {
+        return;
+    };
+    let value = match merged
+        .iter()
+        .rev()
+        .find(|(k, v)| k == KEY && !v.trim().is_empty())
+    {
+        Some((_, own)) => format!("{instructions}\n\nUser instructions:\n{own}"),
+        None => instructions.to_string(),
+    };
+    merged.retain(|(k, _)| k != KEY);
+    merged.push((KEY.to_string(), value));
+}
+
 /// Prepend `dir` to the PATH entry of `env`, seeding from `fallback_path` when
 /// `env` has no PATH key of its own. Removes any pre-existing PATH key first
 /// (case-insensitively when `windows`, since Windows env keys are
@@ -1973,6 +2060,7 @@ async fn build_agent(
                     .and(crate::commands::acp::codex_config_string("developer_instructions"))
                     .as_deref(),
             );
+            apply_qoder_instructions_policy(agent_type, &mut merged_env, instructions);
             // codex-acp 1.0.0 honors APP_SERVER_LOGS as a directory for its
             // adapter-side logs. Surface it only under ZWIIM_ACP_DEBUG so
             // default runs are unchanged; a directory-creation failure silently
@@ -2198,6 +2286,7 @@ async fn build_agent(
             // installer appended.
             prepend_agent_install_dirs_path(&mut merged_env, agent_type);
             apply_opencode_env_policy(agent_type, &mut merged_env);
+            apply_opencode_instructions_policy(agent_type, &mut merged_env, scratch);
             if agent_type == AgentType::Cursor {
                 apply_cursor_env_policy(&mut merged_env, runtime_env);
             } else if agent_type == AgentType::Grok {
@@ -2490,6 +2579,12 @@ pub async fn spawn_agent_connection(
     let mut launch_env = beneath(&repository_env, &runtime_env);
     if engine.is_some() {
         scrub_engine_env(&mut launch_env, agent_type);
+    }
+    // OpenCode reads its instructions from a file (`apply_opencode_instructions_policy`).
+    if agent_type == AgentType::OpenCode {
+        if let (Some(text), Some(scratch)) = (instructions.as_deref(), scratch.as_ref()) {
+            write_opencode_instructions(scratch.path(), text);
+        }
     }
     let agent = match build_agent(
         agent_type,
@@ -4471,12 +4566,23 @@ fn scrub_engine_env(env: &mut BTreeMap<String, String>, agent_type: AgentType) {
     }
 }
 
-/// Whether this launch delivers Zwiim's session instructions. Claude takes
-/// them in its session requests (`_meta.systemPrompt`), Codex at launch
-/// (`apply_codex_instructions_policy`), alongside any `developer_instructions`
-/// the user set. Other agents have no channel for them.
+/// Whether the agent takes Zwiim's session instructions through a channel of
+/// its own, which keeps them out of every transcript. Claude takes them in its
+/// session requests (`_meta.systemPrompt`); Codex (`CODEX_CONFIG`), OpenCode
+/// (`OPENCODE_CONFIG_CONTENT`) and Qoder (`QODER_APPEND_SYSTEM_PROMPT`) at
+/// launch, alongside any instructions the user set for them there.
+fn has_native_instructions_channel(agent_type: AgentType) -> bool {
+    matches!(
+        agent_type,
+        AgentType::ClaudeCode | AgentType::Codex | AgentType::OpenCode | AgentType::Qoder
+    )
+}
+
+/// Whether this launch delivers Zwiim's session instructions: only through a
+/// native channel ([`has_native_instructions_channel`]). Other agents have no
+/// channel for them.
 fn delivers_session_instructions(agent_type: AgentType) -> bool {
-    matches!(agent_type, AgentType::ClaudeCode | AgentType::Codex)
+    has_native_instructions_channel(agent_type)
 }
 
 /// The harness's session instructions for connection `connection_id`,
@@ -20138,6 +20244,107 @@ mod tests {
             let mut odd = vec![("CODEX_CONFIG".to_string(), raw.to_string())];
             apply_codex_instructions_policy(AgentType::Codex, &mut odd, Some("Z"), Some("T"));
             assert_eq!(codex_config_values(&odd), [raw]);
+        }
+    }
+
+    #[test]
+    fn agents_with_a_native_channel() {
+        for agent in [
+            AgentType::ClaudeCode,
+            AgentType::Codex,
+            AgentType::OpenCode,
+            AgentType::Qoder,
+        ] {
+            assert!(has_native_instructions_channel(agent), "{agent:?}");
+        }
+        for agent in crate::models::agent::BUILTIN_AGENT_TYPES
+            .iter()
+            .copied()
+            .filter(|a| {
+                !matches!(
+                    a,
+                    AgentType::ClaudeCode | AgentType::Codex | AgentType::OpenCode | AgentType::Qoder
+                )
+            })
+            .chain(AgentType::custom("goose"))
+        {
+            assert!(!has_native_instructions_channel(agent), "{agent:?}");
+        }
+    }
+
+    fn env_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
+        env.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn opencode_reads_the_instructions_file_through_its_config() {
+        let scratch = tempfile::tempdir().unwrap();
+        assert!(write_opencode_instructions(scratch.path(), "Z"));
+        let file = scratch.path().join(OPENCODE_INSTRUCTIONS_FILE);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Z");
+
+        let mut env = Vec::new();
+        apply_opencode_instructions_policy(AgentType::OpenCode, &mut env, Some(scratch.path()));
+        let config: serde_json::Value =
+            serde_json::from_str(env_value(&env, "OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
+        assert_eq!(
+            config,
+            serde_json::json!({ "instructions": [file.to_string_lossy()] })
+        );
+
+        // The user's own inline config keeps its keys and its files, ours last.
+        let mut own = vec![(
+            "OPENCODE_CONFIG_CONTENT".to_string(),
+            r#"{"model":"m","instructions":["a.md"]}"#.to_string(),
+        )];
+        apply_opencode_instructions_policy(AgentType::OpenCode, &mut own, Some(scratch.path()));
+        let config: serde_json::Value =
+            serde_json::from_str(env_value(&own, "OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
+        assert_eq!(
+            config,
+            serde_json::json!({ "model": "m", "instructions": ["a.md", file.to_string_lossy()] })
+        );
+        assert_eq!(own.len(), 1);
+    }
+
+    #[test]
+    fn opencode_without_the_file_or_another_agent_is_untouched() {
+        let empty = tempfile::tempdir().unwrap();
+        for (agent, scratch) in [
+            (AgentType::OpenCode, None),
+            (AgentType::OpenCode, Some(empty.path())),
+            (AgentType::Codex, Some(empty.path())),
+        ] {
+            let mut env = vec![("PATH".to_string(), "/usr/bin".to_string())];
+            apply_opencode_instructions_policy(agent, &mut env, scratch);
+            assert_eq!(env, [("PATH".to_string(), "/usr/bin".to_string())]);
+        }
+        let full = tempfile::tempdir().unwrap();
+        assert!(write_opencode_instructions(full.path(), "Z"));
+        // An inline config that is not an object is the user's; left as it is.
+        let mut odd = vec![("OPENCODE_CONFIG_CONTENT".to_string(), "[1]".to_string())];
+        apply_opencode_instructions_policy(AgentType::OpenCode, &mut odd, Some(full.path()));
+        assert_eq!(env_value(&odd, "OPENCODE_CONFIG_CONTENT"), Some("[1]"));
+    }
+
+    #[test]
+    fn qoder_appends_the_instructions_to_its_system_prompt() {
+        let mut env = Vec::new();
+        apply_qoder_instructions_policy(AgentType::Qoder, &mut env, Some("Z"));
+        assert_eq!(env_value(&env, "QODER_APPEND_SYSTEM_PROMPT"), Some("Z"));
+
+        let mut own = vec![("QODER_APPEND_SYSTEM_PROMPT".to_string(), "U".to_string())];
+        apply_qoder_instructions_policy(AgentType::Qoder, &mut own, Some("Z"));
+        assert_eq!(
+            env_value(&own, "QODER_APPEND_SYSTEM_PROMPT"),
+            Some("Z\n\nUser instructions:\nU")
+        );
+        assert_eq!(own.len(), 1);
+
+        for (agent, text) in [(AgentType::Qoder, None), (AgentType::Grok, Some("Z"))] {
+            let mut other = Vec::new();
+            apply_qoder_instructions_policy(agent, &mut other, text);
+            assert!(other.is_empty(), "{agent:?}");
         }
     }
 
