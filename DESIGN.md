@@ -1318,8 +1318,20 @@ where one disagrees with the sections above, the sections above win.
 - Desktop's connection line follows the host-dot rule: connected is a `done`
   dot and a muted label, no pill; connecting / reconnecting a breathing neutral
   dot and the content dims; only a failure (not authorized, error) is a red badge.
-- Desktop's empty terminal dock sits on the panel surface (the `code` black is
-  for a running terminal) with a **New terminal** button. A workspace whose
+- Desktop's terminal dock (spec §7.5, mockup v12) sits at the foot of the right
+  panel. With no terminal it is a 36px bar on the panel surface: "Terminal"
+  and a **New terminal** button. Folded, the bar lists each terminal: a 6px
+  dot (`done` running, `destructive` exited with a code other than 0, `faint`
+  ended), its name and, for a failure, `exit N` in `destructive`. Open, the
+  bar holds the tabs (an 8px dot, the name, `exit N`, × that stops a running
+  one after an inline "Stop zsh?" or closes an ended one; double-click
+  renames), +, Run / Stop as icons and ⋯ (Clear, Copy all output, Rename…,
+  Run setup again, Preview URLs…, Open as a tab, Stop this terminal). The
+  body is a `card`-radius box inset 8px; offline it starts with "Offline ·
+  terminals keep running on the Host", and an ended terminal ends with a bar:
+  `Exit N` (on `destructive` at 5%) or Done, with Run again for a script.
+  Open as a tab moves the terminals to a center tab ("Terminal", after the
+  files); the dock then says so with **Bring it back here**. A workspace whose
   folder is gone says so in Files ("This folder is no longer on the host") with
   the way back, instead of the host's red "Directory not found".
 - Desktop's slash menu (composer, `/name` opening the message) is named in the

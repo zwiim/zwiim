@@ -269,7 +269,7 @@ describe("slash commands in the embedded terminal", () => {
     expect(card.textContent).toContain("Complete /mcp below, then click Done");
     expect(within(card).getByTestId("terminal")).toBeTruthy();
     // It runs there, not in the dock, and leaves the message; nothing was sent.
-    expect(screen.getByText("No terminal")).toBeTruthy();
+    expect(screen.getByText("No terminals")).toBeTruthy();
     expect(box.value).toBe("");
     expect(t.calls.some((c) => c.op === "session.start")).toBe(false);
 
@@ -277,7 +277,7 @@ describe("slash commands in the embedded terminal", () => {
     await tick();
     expect(kills(t)).toEqual([{ terminal_id: "t1" }]);
     expect(screen.queryByRole("region", { name: "Running /mcp" })).toBeNull();
-    expect(screen.getByText("No terminal")).toBeTruthy();
+    expect(screen.getByText("No terminals")).toBeTruthy();
     controller.dispose();
   });
 

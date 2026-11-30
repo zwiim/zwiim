@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronUp,
   FileDiff,
   FileText,
   GitBranch,
@@ -14,6 +12,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
+  SquareTerminal,
   WifiOff,
   X,
 } from "lucide-react";
@@ -35,7 +34,7 @@ import { useAccount } from "@/lib/account";
 import { stepZoom } from "@/lib/appearance";
 import { useTurnAlerts } from "@/lib/attention";
 import { bootHost, type BootOptions, type BootPhase } from "@/lib/boot";
-import { VoiceContext, type NativeBridge } from "@/lib/bridge";
+import { openLink, VoiceContext, type NativeBridge } from "@/lib/bridge";
 import { draggedFile } from "@/lib/file-drag";
 import { sessionState, STATE_DOT } from "@/lib/session-state";
 import { errorMessage, HostProvider, useController, useHost, useOnline } from "@/lib/host-context";
@@ -89,7 +88,8 @@ import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
 import { Sidebar, type ContinueRequest } from "@/panels/Sidebar";
-import { TerminalPanel } from "@/panels/TerminalPanel";
+import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/TerminalPanel";
+import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
 
@@ -374,6 +374,10 @@ export function Workbench({
   }, []);
   /** Slash commands running in an agent's CLI, over each workspace's composer. */
   const agentTerminals = useAgentTerminalsState();
+  /** Worktrees whose terminals show as a center tab instead of the dock. */
+  const [terminalTabs, setTerminalTabs] = useState<ReadonlySet<string>>(() => new Set());
+  /** A browser tab to bring forward in the panel (a terminal's link); a new `n` shows it again. */
+  const [browserAsk, setBrowserAsk] = useState<{ workspaceId: string; tabId: string; n: number } | null>(null);
   /** Each workspace's file tabs closed here, newest last (at most 10), for ⌘⇧T. */
   const closedDocs = useRef<Record<string, OpenDoc[]>>({});
   /** Each workspace's session last shown here (null: a new one), to return to it. */
@@ -425,6 +429,41 @@ export function Workbench({
   const continues = useRef(0);
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
   const current = shownDocs.find((d) => docKey(d) === activeDoc) ?? null;
+  const terminalTab = !!workspaceId && !readOnly && terminalTabs.has(workspaceId);
+  /** The center shows the worktree's terminals. */
+  const showingTerminal = terminalTab && activeDoc === TERMINAL_TAB;
+  const terminalActions = useMemo<TerminalActions>(
+    () => ({
+      openUrl: (text) => {
+        const url = webAddress(text);
+        if (!url || !workspaceId) return;
+        const shownIn = workspaceId;
+        if (!hasCapability(controller.store.getState().connection.compat, "browser")) {
+          // No browser on that Host: this computer's own, only where its `localhost` is the Host's.
+          if (!remote) void openLink(url).catch(() => {});
+          return;
+        }
+        controller.openBrowserTab({ kind: "personal" }, url).then(
+          (tab) => setBrowserAsk((a) => ({ workspaceId: shownIn, tabId: tab.tab_id, n: (a?.n ?? 0) + 1 })),
+          () => {},
+        );
+      },
+    }),
+    [controller, workspaceId, remote],
+  );
+
+  /** Show the worktree's terminals in the center, or put them back in the dock. */
+  function placeTerminal(id: string, place: TerminalPlace) {
+    setTerminalTabs((all) => {
+      if (all.has(id) === (place === "tab")) return all;
+      const next = new Set(all);
+      if (place === "tab") next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (place === "tab") setActiveDoc(TERMINAL_TAB);
+    else if (activeDoc === TERMINAL_TAB) setActiveDoc(null);
+  }
 
   function selectSession(id: string | null) {
     setPane("workspace");
@@ -487,6 +526,7 @@ export function Workbench({
   }
 
   function closeDoc(key: string) {
+    if (key === TERMINAL_TAB) return workspaceId && placeTerminal(workspaceId, "dock");
     if (unsaved.has(key)) setClosing(key);
     else dropDoc(key);
   }
@@ -758,7 +798,8 @@ export function Workbench({
               sessionId={sessionId}
               removed={readOnly}
               docs={shownDocs}
-              active={current && docKey(current)}
+              active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
+              terminal={terminalTab}
               onSelectSession={selectSession}
               onSelectDoc={setActiveDoc}
               onCloseDoc={closeDoc}
@@ -782,7 +823,7 @@ export function Workbench({
             <div
               className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
             >
-              <TabPane active={current === null}>
+              <TabPane active={current === null && !showingTerminal}>
                 {/* A removed worktree has no files to open, nor does a read-only root. */}
                 <FileLinksContext.Provider
                   value={
@@ -850,6 +891,18 @@ export function Workbench({
                   </TabPane>
                 );
               })}
+              {terminalTab && workspaceId && (
+                <TabPane active={showingTerminal}>
+                  <TerminalPanel
+                    key={workspaceId}
+                    workspaceId={workspaceId}
+                    hidden={agentTerminals.ids}
+                    remote={remote}
+                    place="tab"
+                    onPlace={(place) => placeTerminal(workspaceId, place)}
+                  />
+                </TabPane>
+              )}
             </div>
           </>
         ) : (
@@ -889,6 +942,9 @@ export function Workbench({
             workspace={workspace}
             sessionId={sessionId}
             hiddenTerminals={agentTerminals.ids}
+            terminalInTab={terminalTabs.has(workspace.workspace_id)}
+            onPlaceTerminal={(place) => placeTerminal(workspace.workspace_id, place)}
+            browserTab={browserAsk?.workspaceId === workspace.workspace_id ? browserAsk : null}
             showing={current}
             remote={remote}
             onOpen={(path) => openDoc({ workspaceId: workspace.workspace_id, path })}
@@ -923,7 +979,7 @@ export function Workbench({
           onShowBrowser={() => setPane("workspace")}
           onReview={() => setPane("automations")}
         >
-          {view}
+          <TerminalActionsContext.Provider value={terminalActions}>{view}</TerminalActionsContext.Provider>
         </RecordingProvider>
       </OpenSettingsContext.Provider>
     </VoiceContext.Provider>
@@ -931,6 +987,9 @@ export function Workbench({
 }
 
 const NO_SESSIONS: SessionSummary[] = [];
+
+/** The center tab of a worktree's terminals, beside its files' (whose keys are uuids). */
+const TERMINAL_TAB = "terminal";
 
 /** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
 const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
@@ -954,6 +1013,7 @@ function CenterTabs({
   onSelectSession,
   onSelectDoc,
   onCloseDoc,
+  terminal = false,
   leading,
   trailing,
   shortcuts,
@@ -962,6 +1022,8 @@ function CenterTabs({
   sessionId: string | null;
   removed: boolean;
   docs: OpenDoc[];
+  /** The worktree's terminals show as a tab (key `TERMINAL_TAB`), after the files. */
+  terminal?: boolean;
   /** The open file showing; null when a session shows. */
   active: string | null;
   onSelectSession(id: string | null): void;
@@ -996,6 +1058,7 @@ function CenterTabs({
     })),
     ...(drafting ? [{ show: () => onSelectSession(null), active: active === null }] : []),
     ...docs.map((d) => ({ show: () => onSelectDoc(docKey(d)), active: active === docKey(d) })),
+    ...(terminal ? [{ show: () => onSelectDoc(TERMINAL_TAB), active: active === TERMINAL_TAB }] : []),
   ];
   const at = order.findIndex((t) => t.active);
   const cycle = (by: 1 | -1) => {
@@ -1056,7 +1119,7 @@ function CenterTabs({
             <Plus />
           </Button>
         )}
-        {docs.length > 0 && <span className="bg-border mx-1.5 my-3 w-px shrink-0" aria-hidden />}
+        {(docs.length > 0 || terminal) && <span className="bg-border mx-1.5 my-3 w-px shrink-0" aria-hidden />}
         {docs.map((d) => {
           const key = docKey(d);
           const name = d.path.split("/").pop() || d.path;
@@ -1089,6 +1152,29 @@ function CenterTabs({
             </div>
           );
         })}
+        {terminal && (
+          <div className={tabClass(active === TERMINAL_TAB)}>
+            <button
+              className="flex min-w-0 items-center gap-1.5"
+              aria-current={active === TERMINAL_TAB ? "page" : undefined}
+              onClick={() => onSelectDoc(TERMINAL_TAB)}
+            >
+              <SquareTerminal className="size-3.5 shrink-0" />
+              <span className="truncate">Terminal</span>
+            </button>
+            <button
+              className={cn(
+                "hover:bg-muted rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
+                active === TERMINAL_TAB && "opacity-100",
+              )}
+              aria-label="Back to the panel"
+              title="Back to the panel"
+              onClick={() => onCloseDoc(TERMINAL_TAB)}
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        )}
         {trailing && (
           <>
             <span className="flex-1" />
@@ -1256,6 +1342,9 @@ function WorkspacePanel({
   workspace,
   sessionId,
   hiddenTerminals,
+  terminalInTab = false,
+  onPlaceTerminal,
+  browserTab = null,
   showing,
   remote,
   onOpen,
@@ -1280,6 +1369,11 @@ function WorkspacePanel({
   sessionId: string | null;
   /** Terminals shown over the composer, left out of the dock. */
   hiddenTerminals: ReadonlySet<string>;
+  /** The worktree's terminals show as a center tab; the dock says so. */
+  terminalInTab?: boolean;
+  onPlaceTerminal?(place: TerminalPlace): void;
+  /** A browser tab to bring forward; a new `n` shows it again. */
+  browserTab?: { tabId: string; n: number } | null;
   /** The file showing in the middle, to mark it in its list. */
   showing: OpenDoc | null;
   /** The host is on another computer, so its `localhost` is not this one's. */
@@ -1327,7 +1421,7 @@ function WorkspacePanel({
   const hasTerminal = useHost((s) =>
     Object.values(s.terminals).some((t) => t.workspace_id === workspaceId && !hiddenTerminals.has(t.terminal_id)),
   );
-  const terminalBar = layout.terminalCollapsed || !hasTerminal;
+  const terminalBar = layout.terminalCollapsed || !hasTerminal || terminalInTab;
 
   const docked = mode === "docked";
   // Collapsed, the docked panel snaps to a rail and its contents fade out but stay
@@ -1367,6 +1461,13 @@ function WorkspacePanel({
     docked,
     onShow: showBrowserTab,
   });
+
+  // A terminal's link brings the browser forward on its tab.
+  const browserTabN = browserTab?.n ?? 0;
+  useEffect(() => {
+    if (browserTab) showBrowserTab(browserTab.tabId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [browserTabN]);
 
   // A recording brings the browser forward, open.
   const showBrowser = useRecording()?.showBrowser ?? 0;
@@ -1424,6 +1525,8 @@ function WorkspacePanel({
     if (newTerminal) dock.current?.querySelector<HTMLElement>("[data-new-terminal]")?.focus();
   }, [newTerminal]);
   useShortcut("toggle-terminal", () => {
+    // Shown as a center tab: the key brings it forward there.
+    if (terminalInTab) return onPlaceTerminal?.("tab");
     if (!hasTerminal) {
       setShown(true);
       return setNewTerminal((n) => n + 1);
@@ -1614,40 +1717,28 @@ function WorkspacePanel({
         )}
         <section
           ref={dock}
-          className={cn(
-            "min-h-0 shrink-0 overflow-hidden",
-            !splitDrag && "ease-std transition-[height] duration-200",
-          )}
+          // Not clipped: a folded dock's menu opens upward over the views. The panel clips the body itself.
+          className={cn("min-h-0 shrink-0", !splitDrag && "ease-std transition-[height] duration-200")}
           // Both heights inline (the tab strip's 2.25rem, or a share of the split) so the change animates.
           style={{
             height: terminalBar ? "2.25rem" : `${layout.terminal * 100}%`,
           }}
           aria-label="Terminal"
         >
-          <TerminalPanel
-            workspaceId={workspaceId}
-            hidden={hiddenTerminals}
-            remote={remote}
-            bar={terminalBar}
-            onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
-            leading={
-              hasTerminal && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                title={layout.terminalCollapsed ? "Show terminal" : "Hide terminal"}
-                onClick={() =>
-                  setLayout((l) => ({
-                    ...l,
-                    terminalCollapsed: !l.terminalCollapsed,
-                  }))
-                }
-              >
-                {layout.terminalCollapsed ? <ChevronUp /> : <ChevronDown />}
-              </Button>
-              )
-            }
-          />
+          {terminalInTab ? (
+            <TerminalElsewhere onBack={() => onPlaceTerminal?.("dock")} />
+          ) : (
+            <TerminalPanel
+              workspaceId={workspaceId}
+              hidden={hiddenTerminals}
+              remote={remote}
+              bar={terminalBar}
+              onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
+              onFold={(folded) => setLayout((l) => ({ ...l, terminalCollapsed: folded }))}
+              place="dock"
+              onPlace={onPlaceTerminal}
+            />
+          )}
         </section>
       </div>
     </div>

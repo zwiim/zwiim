@@ -492,12 +492,37 @@ describe("workbench", () => {
     expect(dock.style.height).toBe("2.25rem");
     expect(screen.queryByRole("separator", { name: "Resize terminal" })).toBeNull();
     // Nothing to fold: no chevron, and the bar offers the way forward.
-    expect(screen.queryByTitle("Hide terminal")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hide terminal" })).toBeNull();
     expect(within(dock).getByRole("button", { name: "New terminal" })).toBeTruthy();
     await open();
     expect(dock.style.height).toBe("40%");
     expect(screen.getByRole("separator", { name: "Resize terminal" })).toBeTruthy();
-    expect(screen.getByTitle("Hide terminal")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide terminal" })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("opens the terminals as a center tab and brings them back, keeping one view of each", async () => {
+    const t = workbenchHost();
+    const open = await openTerminal(t);
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await open();
+    const dock = screen.getByRole("region", { name: "Terminal" });
+    expect(within(dock).getAllByTestId("terminal")).toHaveLength(1);
+    fireEvent.click(within(dock).getByRole("button", { name: "Terminal actions" }));
+    await tick();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open as a tab" }));
+    await tick();
+    const tabs = screen.getByRole("navigation", { name: "Open tabs" });
+    expect(within(tabs).getByRole("button", { name: "Terminal" }).getAttribute("aria-current")).toBe("page");
+    // The dock gives its place up: one xterm for the terminal, in the center.
+    expect(within(dock).queryByTestId("terminal")).toBeNull();
+    expect(dock.style.height).toBe("2.25rem");
+    expect(screen.getAllByTestId("terminal")).toHaveLength(1);
+    // ⌘W brings it back, as the tab's ×, or the dock's own button, would.
+    fireEvent.keyDown(window, { key: "w", ...(platform() === "macos" ? { metaKey: true } : { ctrlKey: true }) });
+    await tick();
+    expect(within(tabs).queryByRole("button", { name: "Terminal" })).toBeNull();
+    expect(within(dock).getAllByTestId("terminal")).toHaveLength(1);
     c.dispose();
   });
 
@@ -598,7 +623,7 @@ describe("workbench", () => {
     await tick();
     expect(within(panel).getByRole("toolbar", { name: "Git" }).className).toContain("h-9");
     // The terminal's bar is its tab strip, and the browser's its tabs and address bar.
-    expect(within(panel).getByRole("tablist", { name: "Terminals" }).className).toContain("h-9");
+    expect(within(panel).getByRole("toolbar", { name: "Terminals" }).className).toContain("h-9");
     c.dispose();
   });
 
@@ -1032,10 +1057,10 @@ describe("workbench", () => {
     expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
     expect(screen.getByText("hello from a")).toBeTruthy();
-    fireEvent.click(screen.getByTitle("Hide terminal"));
+    fireEvent.click(screen.getByRole("button", { name: "Hide terminal" }));
     expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).terminalCollapsed).toBe(true);
-    expect(screen.getByTitle("Show terminal")).toBeTruthy();
-    fireEvent.click(screen.getByTitle("Show terminal"));
+    expect(screen.getByRole("button", { name: "Show terminal" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show terminal" }));
     expect(t.calls.filter((x) => x.op === "workspace.tree").length).toBe(1);
     c.dispose();
   });
@@ -1541,12 +1566,12 @@ describe("workbench", () => {
       await open();
       press("`", { ctrlKey: true, code: "Backquote" });
       expect(stored("panel").terminalCollapsed).toBe(true);
-      expect(screen.getByTitle("Show terminal")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Show terminal" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
       press("`", { ctrlKey: true, code: "Backquote" });
       expect(panelHidden()).toBe(false);
       expect(stored("panel").terminalCollapsed).toBe(false);
-      expect(screen.getByTitle("Hide terminal")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Hide terminal" })).toBeTruthy();
       c.dispose();
     });
 
@@ -1824,9 +1849,9 @@ describe("workbench", () => {
       expect(drawer("Workspace panel")).toBeNull();
       // ⌃` opens it with the terminal showing, then folds the terminal inside the open drawer.
       fireEvent.keyDown(window, { key: "`", ctrlKey: true, code: "Backquote" });
-      expect(within(drawer("Workspace panel")!).getByTitle("Hide terminal")).toBeTruthy();
+      expect(within(drawer("Workspace panel")!).getByRole("button", { name: "Hide terminal" })).toBeTruthy();
       fireEvent.keyDown(window, { key: "`", ctrlKey: true, code: "Backquote" });
-      expect(within(drawer("Workspace panel")!).getByTitle("Show terminal")).toBeTruthy();
+      expect(within(drawer("Workspace panel")!).getByRole("button", { name: "Show terminal" })).toBeTruthy();
       expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(true);
       c.dispose();
     });
