@@ -120,10 +120,18 @@ function BranchPrefix({
 }) {
   const source = text(values["git.branch_prefix"]) || NONE;
   const saved = text(values["git.branch_prefix_custom"]);
-  const custom = useDraft(saved, (draft) => {
-    const next = draft.trim();
-    return next === saved ? undefined : update({ "git.branch_prefix_custom": next === "" ? null : next });
-  }, (a, b) => a.trim() === b.trim());
+  const custom = useDraft(
+    saved,
+    (draft) => {
+      const next = draft.trim();
+      // A prefix git would not take is kept as typed and said why here, never sent mid-typing.
+      if (next === saved || prefixProblem(next)) return undefined;
+      return update({ "git.branch_prefix_custom": next === "" ? null : next });
+    },
+    (a, b) => a.trim() === b.trim(),
+    { disabled: !online },
+  );
+  const problem = prefixProblem(custom.value.trim());
   const example =
     source === "custom" && saved
       ? `${saved.replace(/\/+$/, "")}/${EXAMPLE_CITY}`
@@ -157,7 +165,7 @@ function BranchPrefix({
             title: "Custom prefix",
             description: "Letters, digits, . _ - and / between parts.",
           }}
-          error={custom.error}
+          error={problem ?? custom.error}
         >
           <Input
             aria-label="Custom prefix"
@@ -165,7 +173,7 @@ function BranchPrefix({
             placeholder="team/name"
             value={custom.value}
             disabled={!online}
-            invalid={!!custom.error}
+            invalid={!!problem || !!custom.error}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
@@ -185,6 +193,28 @@ function BranchPrefix({
 export function AutoMergeToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(autoMergeButton);
   return <SwitchRow setting={setting} testId="auto-merge" checked={on} onChange={rememberAutoMergeButton} />;
+}
+
+/** Longest prefix the host takes (`MAX_PREFIX` in runtime/host/src/settings.rs). */
+const MAX_PREFIX = 40;
+
+/**
+ * Why git would not take `prefix`, as the host checks it (`valid_prefix`):
+ * slash-separated parts of letters, digits, . _ and -, none empty, none
+ * starting with "." or ending in ".lock", no "..", a trailing "/" aside.
+ * Empty clears it, so it is fine.
+ */
+export function prefixProblem(prefix: string): string | null {
+  const p = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;
+  if (prefix === "") return null;
+  if (/\s/.test(p)) return `Git won't take spaces in a branch name. Try ${p.replace(/\s+/g, "-")}.`;
+  if (p.length > MAX_PREFIX) return `At most ${MAX_PREFIX} characters.`;
+  const parts = p.split("/");
+  const ok =
+    p !== "" &&
+    !p.includes("..") &&
+    parts.every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock") && /^[A-Za-z0-9._-]+$/.test(part));
+  return ok ? null : "Use letters, digits, . _ and -, with / between parts.";
 }
 
 function text(v: HostValues[string]): string {
