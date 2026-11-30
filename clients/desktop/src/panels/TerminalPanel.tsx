@@ -27,7 +27,7 @@ import { useOpenSettings } from "@/settings/open";
 import { TerminalActionsContext } from "./terminal/actions";
 import { DevServerStrip, hostOf, useDevServer } from "./terminal/DevServer";
 import { fixBlock } from "./terminal/excerpt";
-import { forgetOutput, keepTerminalOutput } from "./terminal/output-cache";
+import { keepTerminalOutput } from "./terminal/output-cache";
 import { TerminalSummary, TerminalTabs, terminalStatus, type BarTerminal } from "./terminal/TerminalBar";
 import { TerminalMenu, type TerminalMenuActions } from "./terminal/TerminalMenu";
 import { TerminalView, type TerminalApi } from "./terminal/TerminalView";
@@ -122,11 +122,26 @@ export function TerminalPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, confirmStop, list]);
 
-  // Every terminal here streams, so each one's end (and its code, and its output) is known while another shows.
+  // Every terminal here streams while it is shown, so each one's end (and its code, and its output) is
+  // known while another tab shows.
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
   useEffect(() => {
     keepTerminalOutput(controller);
     for (const t of list) if (t.alive && !t.attached) controller.attachTerminal(t.terminal_id);
   }, [list, controller]);
+  // Leaving the worktree (or this place) stops their streams; coming back attaches them again.
+  // An ended one stays listed, with its code and the tail of its output.
+  useEffect(
+    () => () => {
+      for (const t of Object.values(controller.store.getState().terminals)) {
+        if (t.workspace_id === workspaceId && t.alive && t.attached && !hiddenRef.current?.has(t.terminal_id)) {
+          controller.detachTerminal(t.terminal_id);
+        }
+      }
+    },
+    [controller, workspaceId],
+  );
 
   useEffect(() => setUnset(null), [workspaceId]);
 
@@ -287,10 +302,7 @@ export function TerminalPanel({
             renaming={renaming}
             onPick={pick}
             onStop={setConfirmStop}
-            onClose={(id) => {
-              controller.detachTerminal(id);
-              forgetOutput(controller, id);
-            }}
+            onClose={(id) => controller.detachTerminal(id)}
             onConfirm={(id) => void kill(id)}
             onCancelStop={() => {
               const id = confirmStop;

@@ -12,6 +12,7 @@ import { TerminalPanel } from "@/panels/TerminalPanel";
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { EXCERPT_MAX_BYTES, EXCERPT_MAX_LINES, excerpt } from "@/panels/terminal/excerpt";
 import { fileMentions } from "@/panels/terminal/links";
+import { keptOutput, TAIL_LIMIT } from "@/panels/terminal/output-cache";
 import { platform } from "@/lib/platform";
 import { terminalCombo } from "@/lib/shortcuts";
 import { OpenSettingsContext } from "@/settings/open";
@@ -71,7 +72,10 @@ async function mount(t: FakeTransport, ui: React.ReactNode) {
   const view = render(<HostProvider value={controller}>{ui}</HostProvider>);
   await tick();
   act(() => controller.store.dispatch({ type: "workspaces", workspaces: [root, worktree] }));
-  return { controller, rerender: (ui: React.ReactNode) => view.rerender(<HostProvider value={controller}>{ui}</HostProvider>) };
+  return {
+    controller,
+    rerender: (next: React.ReactNode) => view.rerender(<HostProvider value={controller}>{next}</HostProvider>),
+  };
 }
 
 const opened = (t: FakeTransport, terminal_id: string, title: string, workspace_id = "w1") =>
@@ -135,6 +139,45 @@ describe("terminal dock", () => {
     fireEvent.click(screen.getByRole("tab", { name: "build, exit 0" }));
     await tick();
     expect(xterms.at(-1)!.lines.join("\n")).toContain("built ok");
+  });
+
+  it("stops streaming a worktree's terminals when it is left, and streams them again on return", async () => {
+    const t = host();
+    const view = await mount(t, <TerminalPanel workspaceId="w1" />);
+    await opened(t, "t1", "zsh");
+    await opened(t, "t2", "build");
+    await opened(t, "t9", "fish", "w2");
+    await tick();
+    const ops = (op: string) => t.sent.filter((m) => m.op === op).map((m) => "terminal_id" in m && m.terminal_id);
+    expect(ops("terminal.subscribe")).toEqual(["t1", "t2"]);
+    view.rerender(<TerminalPanel workspaceId="w2" />);
+    await tick();
+    expect(ops("terminal.unsubscribe").sort()).toEqual(["t1", "t2"]);
+    expect(view.controller.store.getState().terminals.t1?.attached).toBe(false);
+    view.rerender(<TerminalPanel workspaceId="w1" />);
+    await tick();
+    expect(ops("terminal.subscribe").filter((id) => id !== "t9")).toEqual(["t1", "t2", "t1", "t2"]);
+  });
+
+  it("frees a terminal's kept output once the store forgets it, and keeps only a tail off screen", async () => {
+    const t = host();
+    const { controller } = await mount(t, <TerminalPanel workspaceId="w1" />);
+    await opened(t, "t1", "zsh");
+    await opened(t, "t2", "build");
+    await tick();
+    const big = "x".repeat(10_000) + "\r\n";
+    for (let seq = 1; seq <= 10; seq++) {
+      await act(async () =>
+        t.frame({ type: "terminal", event: { terminal_id: "t2", seq, type: "terminal.output", payload: { data: big } } }),
+      );
+    }
+    // t2 is not on screen: only its tail is kept.
+    expect(keptOutput(controller, "t2").length).toBeLessThanOrEqual(TAIL_LIMIT);
+    expect(keptOutput(controller, "t2").length).toBeGreaterThan(0);
+    await exited(t, "t2", { exit_code: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Close build" }));
+    await tick();
+    expect(keptOutput(controller, "t2")).toBe("");
   });
 
   it("shows the ended terminal's code under it, and Run again for a script", async () => {
