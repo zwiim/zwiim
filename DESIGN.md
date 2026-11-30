@@ -1179,8 +1179,9 @@ where one disagrees with the sections above, the sections above win.
 - Desktop's Browser opens itself when the chat's agent opens a **new** tab
   while it works (spec §7.4; never on a navigation): a closed docked panel
   opens on the Browser at that tab, an open one switches to it. A person busy
-  in the panel (focus in a file editor, or a press or key in the panel in the
-  last 4s, `BUSY_MS`) keeps their tab; the Browser tab gets a 6px `brand` dot
+  in the panel (focus in a file editor, focus in a field or terminal of the
+  panel, or a press or key in the panel in the last 4s, `BUSY_MS`) keeps
+  their tab; the Browser tab gets a 6px `brand` dot
   (ringed in `sidebar`) until it is shown. A drawer never opens by itself.
   Settings › Browser › "When an agent opens a page": Show it / Show it small /
   Don't, on this computer.

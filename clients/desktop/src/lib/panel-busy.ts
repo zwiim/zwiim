@@ -1,7 +1,8 @@
 // Whether the person is busy in the right panel (spec 7.4.4): a page an agent
 // opens must not pull the panel away from them then. Busy means a file being
-// edited, or a press or a key in the panel (the terminal's typing included)
-// within the last BUSY_MS.
+// edited, focus in a field of the panel (the terminal, a commit message, a
+// question about a line), or a press or a key in the panel within the last
+// BUSY_MS.
 
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 
@@ -10,6 +11,10 @@ export const BUSY_MS = 4000;
 
 /** Marks a file editor's text, wherever it is: focus there is editing. */
 export const FILE_EDITOR = "data-file-editor";
+
+/** Where focus is typing: a text field, an editable region, or a terminal. */
+const TYPING =
+  'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, [contenteditable=""], [contenteditable="true"], .xterm';
 
 /** Asked at the moment it matters; reads the clock and the focus then. */
 export function usePanelBusy(panel: RefObject<HTMLElement | null>): () => boolean {
@@ -26,7 +31,9 @@ export function usePanelBusy(panel: RefObject<HTMLElement | null>): () => boolea
     };
   }, [panel]);
   return useCallback(() => {
-    if (document.activeElement?.closest(`[${FILE_EDITOR}]`)) return true;
+    const at = document.activeElement;
+    if (at?.closest(`[${FILE_EDITOR}]`)) return true;
+    if (at && panel.current?.contains(at) && at.closest(TYPING)) return true;
     return Date.now() - last.current < BUSY_MS;
-  }, []);
+  }, [panel]);
 }

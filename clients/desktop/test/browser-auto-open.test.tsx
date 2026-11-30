@@ -49,8 +49,15 @@ describe("busy in the panel", () => {
       <>
         <div ref={(n) => void (hook.result.current.ref.current = n)} data-testid="panel">
           <div ref={(n) => void (panel = n!)} />
+          <textarea aria-label="Commit message" />
+          <input aria-label="Ask about this line" />
+          <input type="checkbox" aria-label="Viewed" />
+          <div className="xterm">
+            <textarea aria-label="Terminal input" />
+          </div>
         </div>
         <div ref={(n) => void (outside = n!)} />
+        <textarea aria-label="Composer" />
         <textarea data-file-editor="" aria-label="File text" />
       </>,
     );
@@ -76,6 +83,18 @@ describe("busy in the panel", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("is busy while typing in a field of the panel, a terminal included, and not in one elsewhere", () => {
+    const s = setup();
+    for (const name of ["Commit message", "Ask about this line", "Terminal input"]) {
+      (s.view.getByLabelText(name) as HTMLElement).focus();
+      expect(s.busy(), name).toBe(true);
+    }
+    (s.view.getByLabelText("Viewed") as HTMLElement).focus();
+    expect(s.busy()).toBe(false);
+    (s.view.getByLabelText("Composer") as HTMLElement).focus();
+    expect(s.busy()).toBe(false);
   });
 
   it("is busy while a file is being edited", () => {
