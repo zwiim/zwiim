@@ -10233,12 +10233,22 @@ async fn git_diff_shows_one_commit_by_hash_never_by_ref() {
     let one = h
         .ok(
             "git.diff",
-            json!({"workspace_id": wid, "scope": "commit", "commit": &older[..7], "file": "one.txt"}),
+            json!({"workspace_id": wid, "scope": "commit", "commit": older, "file": "one.txt"}),
         )
         .await;
     assert!(one["patch"].as_str().unwrap().contains("+one"), "{one}");
 
-    for commit in [json!("HEAD"), json!("--output=x"), json!("abc..def"), json!(null)] {
+    // A branch named like a short hash.
+    git(wt, &["branch", "cafe", &older]);
+    for commit in [
+        json!("HEAD"),
+        json!("--output=x"),
+        json!("abc..def"),
+        json!(null),
+        json!("cafe"),
+        json!(&older[..7]),
+        json!(&older[..39]),
+    ] {
         assert_eq!(
             h.err(
                 "git.diff",
@@ -10252,7 +10262,7 @@ async fn git_diff_shows_one_commit_by_hash_never_by_ref() {
     assert_eq!(
         h.err(
             "git.diff",
-            json!({"workspace_id": wid, "scope": "commit", "commit": "deadbeef"})
+            json!({"workspace_id": wid, "scope": "commit", "commit": "d".repeat(40)})
         )
         .await
         .1,

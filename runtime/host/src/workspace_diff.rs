@@ -90,8 +90,8 @@ pub enum DiffScope {
 #[derive(Debug, Clone, Default)]
 pub struct DiffOptions {
     pub scope: DiffScope,
-    /// With [`DiffScope::Commit`]: the commit, a full or abbreviated hash
-    /// `git.log` reported. Never a ref or a range.
+    /// With [`DiffScope::Commit`]: the commit's full hash, as `git.log`
+    /// reported it. Never a short hash, a ref or a range.
     pub commit: Option<String>,
     /// Report a moved file once, as renamed from its old path.
     pub renames: bool,
@@ -534,19 +534,22 @@ async fn images_of(dir: &str, range: &Range, file: &DiffFile) -> DiffImages {
     DiffImages { before, after }
 }
 
-/// The commit a [`DiffScope::Commit`] diff shows, as its full hash: only a
-/// hash (4 to 64 hex digits) naming a commit in the repository, never a ref,
-/// a range or an option.
+/// The commit a [`DiffScope::Commit`] diff shows: only a full object id (40
+/// or 64 hex digits, as `git.log` reports it) naming a commit, never a short
+/// hash (which can read as a branch, or probe for objects), a ref, a range or
+/// an option.
 async fn commit_hash(dir: &str, asked: Option<&str>) -> Result<String, AppCommandError> {
     let Some(hash) =
-        asked.filter(|h| (4..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        asked.filter(|h| matches!(h.len(), 40 | 64) && h.bytes().all(|b| b.is_ascii_hexdigit()))
     else {
         return Err(AppCommandError::invalid_input(
-            "A commit diff needs the commit's hash",
+            "A commit diff needs the commit's full hash",
         ));
     };
     commit_of(dir, hash)
         .await
+        // The id itself, not a ref that happens to be named like one.
+        .filter(|sha| sha.eq_ignore_ascii_case(hash))
         .ok_or_else(|| AppCommandError::not_found("No such commit"))
 }
 

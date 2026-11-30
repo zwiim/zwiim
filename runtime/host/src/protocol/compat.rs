@@ -739,9 +739,10 @@ use serde::{Deserialize, Serialize};
 /// ruleset bypassable); false when unknown. `git.pr_merge` takes `admin`,
 /// which merges such a pull request with `gh pr merge --admin`; a client
 /// sends it only where `can_bypass` is true, so older Hosts never see it.
-/// And `git.diff` takes `scope: "commit"` with `commit`, a hash `git.log`
-/// listed (4 to 64 hex digits, never a ref): what that commit changed against
-/// its first parent, with `commit {sha, subject}` in the answer.
+/// And `git.diff` takes `scope: "commit"` with `commit`, a full hash
+/// `git.log` listed (40 or 64 hex digits, never a short hash or a ref): what
+/// that commit changed against its first parent, with `commit {sha, subject}`
+/// in the answer.
 pub const PROTOCOL_REVISION: u32 = 55;
 
 /// Oldest client revision this Host serves. Raise only after a release that
