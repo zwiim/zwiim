@@ -16,6 +16,7 @@ import { TerminalActionsContext, webAddress } from "./actions";
 import { selectionBlock } from "./excerpt";
 import { FindBar, type FindResults } from "./FindBar";
 import { fileMentions } from "./links";
+import { EXITED, keptOutput } from "./output-cache";
 import { onThemeChange, terminalTheme } from "./theme";
 
 /**
@@ -237,6 +238,8 @@ export function TerminalView({
       // no WebGL2
     }
 
+    // An ended terminal is gone from the Host: what this window kept of it is all there is.
+    if (!aliveRef.current) term.write(keptOutput(controller, terminalId));
     // Listen before attaching so the initial snapshot is not missed.
     const off = controller.onTerminalOutput((id, out) => {
       if (id !== terminalId) return;
@@ -246,7 +249,7 @@ export function TerminalView({
       } else if (out.kind === "append") {
         term.write(out.data);
       } else if (out.kind === "exit") {
-        term.write("\r\n\x1b[2m[process exited]\x1b[0m\r\n");
+        term.write(EXITED);
       }
     });
     controller.attachTerminal(terminalId);

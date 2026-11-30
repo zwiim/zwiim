@@ -119,6 +119,23 @@ describe("terminal dock", () => {
     expect(screen.queryByRole("tab", { name: /build/ })).toBeNull();
   });
 
+  it("shows what an ended terminal printed while another was on screen", async () => {
+    const t = host();
+    await mount(t, <TerminalPanel workspaceId="w1" />);
+    await opened(t, "t1", "zsh");
+    await opened(t, "t2", "build");
+    await tick();
+    await act(async () =>
+      t.frame({ type: "terminal", event: { terminal_id: "t2", seq: 1, type: "terminal.output", payload: { data: "built ok\r\n" } } }),
+    );
+    await exited(t, "t2", { exit_code: 0 });
+    // The Host forgets an ended terminal: its view draws what this window kept.
+    t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: false, data: "", seq: 0 });
+    fireEvent.click(screen.getByRole("tab", { name: "build, exit 0" }));
+    await tick();
+    expect(xterms.at(-1)!.lines.join("\n")).toContain("built ok");
+  });
+
   it("shows the ended terminal's code under it, and Run again for a script", async () => {
     const t = host();
     t.handlers["workspace.run_script"] = () => ({ terminal_id: "s2" });
