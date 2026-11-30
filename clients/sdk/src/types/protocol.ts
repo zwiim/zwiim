@@ -988,10 +988,13 @@ export interface GitLogResult {
   has_upstream: boolean;
 }
 
-export type DiffChange = "added" | "modified" | "deleted";
+/** `renamed` only comes back when the request asked for `renames`. */
+export type DiffChange = "added" | "modified" | "deleted" | "renamed";
 
 export interface DiffFile {
   path: string;
+  /** A renamed file's path before the move. */
+  old_path?: string;
   change: DiffChange;
   /** Null for binary and oversized files. */
   additions: number | null;
@@ -1009,6 +1012,31 @@ export interface WorkspaceDiff {
   truncated: boolean;
   /** Only with `file`: its patch, or null when binary/oversized. */
   patch?: string | null;
+  /** With `scope: "last_commit"`: the commit shown. */
+  commit?: { sha: string; subject: string };
+  /** With `file` and `whole_file`: the patch holds every line of the file. */
+  whole_file?: boolean;
+  /** With `file` and `images`, for an image: each side base64, null where missing or too large. */
+  images?: { before: string | null; after: string | null };
+}
+
+/**
+ * What `git.diff` compares: `base`, everything since the workspace's base
+ * (the default); `uncommitted`, the working tree against HEAD;
+ * `last_commit`, HEAD against its parent.
+ */
+export type DiffScope = "base" | "uncommitted" | "last_commit";
+
+/** `git.diff`'s options (Hosts with `git.diff_scopes`). */
+export interface DiffRequest {
+  scope?: DiffScope;
+  /** A moved file is one `renamed` file with its `old_path`. */
+  renames?: boolean;
+  ignore_whitespace?: boolean;
+  /** With a file: its patch holds every line. */
+  whole_file?: boolean;
+  /** With an image file: its bytes before and after. */
+  images?: boolean;
 }
 
 // ─── terminal ────────────────────────────────────────────────────────────
@@ -2805,7 +2833,7 @@ export interface Operations {
     { workspace_id: string; message: string; files: string[] },
     { committed_files: number },
   ];
-  "git.diff": [{ workspace_id: string; file?: string }, WorkspaceDiff];
+  "git.diff": [{ workspace_id: string; file?: string } & DiffRequest, WorkspaceDiff];
   /**
    * Throw away one file's uncommitted changes, staged and unstaged (Hosts with
    * `git.discard`): it goes back to HEAD, and a file added since is removed.

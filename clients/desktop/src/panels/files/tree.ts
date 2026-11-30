@@ -10,7 +10,8 @@ export type Listing = { nodes: FileTreeNode[] } | { error: string; missing?: boo
 /** A change's letter, as the Git tab writes it. */
 export type ChangeLetter = "A" | "M" | "D";
 
-const LETTER: Record<DiffFile["change"], ChangeLetter> = { added: "A", modified: "M", deleted: "D" };
+// Files never asks for renames; a renamed file would read as modified.
+const LETTER: Record<DiffFile["change"], ChangeLetter> = { added: "A", modified: "M", deleted: "D", renamed: "M" };
 
 /** What each letter says, and its color (only additions and deletions carry one, as in the Git tab). */
 export const CHANGE: Record<ChangeLetter, { label: string; className: string }> = {

@@ -186,3 +186,5 @@ runtime/host/src/connectors/runtime/breaker.rs
 runtime/host/src/connectors/runtime/breaker/tests.rs
 runtime/host/src/file_search.rs
 runtime/host/src/file_search/tests.rs
+runtime/host/src/workspace_diff.rs
+runtime/host/src/workspace_diff/scope_tests.rs

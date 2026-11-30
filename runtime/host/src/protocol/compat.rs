@@ -712,7 +712,18 @@ use serde::{Deserialize, Serialize};
 /// `.git`. A `path` outside the workspace is refused by all four. Older Hosts
 /// refuse the tree's new fields, so a client sends them only to a Host that
 /// offers `workspace.tree_filter`.
-pub const PROTOCOL_REVISION: u32 = 53;
+///
+/// 54 (Diff review): `git.diff` takes `scope` (`base`, the default and the
+/// diff as it was; `uncommitted`, the working tree against `HEAD`;
+/// `last_commit`, `HEAD` against its parent, with `commit {sha, subject}` in
+/// the answer), `renames` (a move is one file, `change: "renamed"` with
+/// `old_path`), `ignore_whitespace`, and with `file`, `whole_file` (the patch
+/// holds every line; `whole_file: true` in the answer when it fit) and
+/// `images` (an image's `images {before, after}`, base64, null where a side
+/// is missing or over 8 MB). The client still never names a commit or a ref.
+/// Older Hosts refuse the new fields, so a client sends them only to a Host
+/// that offers `git.diff_scopes`; without `renames` nothing is `renamed`.
+pub const PROTOCOL_REVISION: u32 = 54;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -787,6 +798,7 @@ pub const CAPABILITIES: &[&str] = &[
     "files.search",
     "files.rename",
     "files.delete",
+    "git.diff_scopes",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1015,6 +1027,12 @@ mod tests {
     #[test]
     fn connectors_are_revision_46() {
         assert!(PROTOCOL_REVISION >= 46);
+    }
+
+    #[test]
+    fn diff_scopes_are_revision_54() {
+        assert!(PROTOCOL_REVISION >= 54);
+        assert!(CAPABILITIES.contains(&"git.diff_scopes"));
     }
 
     #[test]

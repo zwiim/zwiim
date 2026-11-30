@@ -44,6 +44,7 @@ import type {
   SessionOptions,
   SessionRevertResult,
   WorkspaceDiff,
+  DiffRequest,
   WorkspaceGroup,
   WorkspaceInfo,
   WorkspaceInspection,
@@ -53,6 +54,7 @@ import type {
 } from "../types/protocol";
 import { SCRIPT_TERMINAL_TITLES } from "../types/protocol";
 import type { HostClient } from "./host-client";
+import { hasCapability } from "./compat";
 
 /** Waits before re-reading a transcript that does not yet hold a finished turn. */
 const HISTORY_SETTLE_DELAYS_MS = [250, 500, 1000, 2000];
@@ -565,8 +567,16 @@ export class HostController {
   }
 
   /** The workspace's read-only diff; with `file`, that file's patch too. */
-  async loadDiff(workspace_id: string, file?: string): Promise<WorkspaceDiff> {
-    return this.client.request("git.diff", file === undefined ? { workspace_id } : { workspace_id, file });
+  /**
+   * The workspace's diff; with `file`, its patch too. `options` go only to a
+   * Host with `git.diff_scopes`: an older one refuses them, and shows its
+   * one diff.
+   */
+  async loadDiff(workspace_id: string, file?: string, options: DiffRequest = {}): Promise<WorkspaceDiff> {
+    const asked = hasCapability(this.client.state.compat, "git.diff_scopes")
+      ? Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined && v !== false))
+      : {};
+    return this.client.request("git.diff", { workspace_id, ...(file === undefined ? {} : { file }), ...asked });
   }
 
   /**

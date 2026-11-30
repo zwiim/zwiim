@@ -33,7 +33,7 @@ use crate::web::auth::{ConnectionPath, Principal};
 use crate::workspace::resolve::{self, ResolveStarted};
 use crate::workspace::{self, WorkspaceInfo, WorktreeRemoved};
 use crate::workspace_browse::{self, BrowseEntry, BrowseListing};
-use crate::workspace_diff::{self, WorkspaceDiff};
+use crate::workspace_diff::{self, DiffOptions, DiffScope, WorkspaceDiff};
 
 type ZResult<T> = Result<Json<T>, ZwiimError>;
 
@@ -1990,6 +1990,19 @@ pub struct GitDiffParams {
     /// Workspace-relative path of one changed file: return its patch too.
     #[serde(default)]
     pub file: Option<String>,
+    /// What to compare (`git.diff_scopes`); the workspace's base by default.
+    #[serde(default)]
+    pub scope: DiffScope,
+    #[serde(default)]
+    pub renames: bool,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+    /// With `file`: every line of it in the patch.
+    #[serde(default)]
+    pub whole_file: bool,
+    /// With `file`: an image's bytes before and after.
+    #[serde(default)]
+    pub images: bool,
 }
 
 pub async fn git_diff(
@@ -1997,8 +2010,15 @@ pub async fn git_diff(
     ZJson(p): ZJson<GitDiffParams>,
 ) -> ZResult<WorkspaceDiff> {
     let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let opts = DiffOptions {
+        scope: p.scope,
+        renames: p.renames,
+        ignore_whitespace: p.ignore_whitespace,
+        whole_file: p.whole_file,
+        images: p.images,
+    };
     Ok(Json(
-        workspace_diff::diff(&folder, p.file.as_deref()).await?,
+        workspace_diff::diff_with(&folder, p.file.as_deref(), &opts).await?,
     ))
 }
 

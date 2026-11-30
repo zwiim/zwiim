@@ -10022,3 +10022,63 @@ async fn a_playbooks_facts_are_listed_and_set() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
+
+#[tokio::test]
+async fn git_diff_takes_scopes_renames_whitespace_whole_files_and_images() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::write(wt.join("old.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(wt.join("pic.png"), b"\x89PNG\r\n\x1a\n\0a").unwrap();
+    git(wt, &["add", "-A"]);
+    git(wt, &["commit", "-q", "-m", "Add old"]);
+    git(wt, &["mv", "old.txt", "new.txt"]);
+    std::fs::write(wt.join("pic.png"), b"\x89PNG\r\n\x1a\n\0b").unwrap();
+
+    let all = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "uncommitted", "renames": true}),
+        )
+        .await;
+    let files = all["files"].as_array().unwrap();
+    let moved = files.iter().find(|f| f["path"] == "new.txt").unwrap();
+    assert_eq!(moved["change"], "renamed", "{all}");
+    assert_eq!(moved["old_path"], "old.txt");
+    assert!(all.get("commit").is_none());
+    // Without `renames`, as before: no file says renamed or has an old path.
+    let plain = h
+        .ok("git.diff", json!({"workspace_id": wid, "scope": "uncommitted"}))
+        .await;
+    assert!(plain["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f.get("old_path").is_none() && f["change"] != "renamed"));
+
+    let one = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "uncommitted", "file": "pic.png", "images": true,
+                   "whole_file": true, "ignore_whitespace": true}),
+        )
+        .await;
+    assert_eq!(one["images"]["before"], "iVBORw0KGgoAYQ==", "{one}");
+    assert_eq!(one["images"]["after"], "iVBORw0KGgoAYg==");
+
+    let last = h
+        .ok("git.diff", json!({"workspace_id": wid, "scope": "last_commit"}))
+        .await;
+    assert_eq!(last["commit"]["subject"], "Add old", "{last}");
+    let paths: Vec<_> = last["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect();
+    assert_eq!(paths, [json!("old.txt"), json!("pic.png")]);
+
+    // Scopes are names, never commits or refs.
+    for scope in [json!("HEAD~1"), json!("branch"), json!(1)] {
+        assert_eq!(
+            h.err("git.diff", json!({"workspace_id": wid, "scope": scope})).await,
+            (StatusCode::BAD_REQUEST, "invalid_request".into()),
+            "{scope}"
+        );
+    }
+}

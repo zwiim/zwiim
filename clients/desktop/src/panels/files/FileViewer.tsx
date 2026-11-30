@@ -69,7 +69,7 @@ export const LARGE_TEXT_CHARS = 2 * 1024 * 1024;
 /** How long "Updated · lines …" stays after the file changes under you. */
 const UPDATED_MS = 3200;
 
-const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D" };
+const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
 /** `files.read` refuses a file too big for the editor; that is a state here, not an error. */
 function isTooLarge(e: unknown): boolean {

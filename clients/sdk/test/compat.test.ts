@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 54 and asks for diff scopes, renames, whitespace, whole files and images", () => {
+    expect(CLIENT_REVISION).toBe(54);
+    expect(CLIENT_CAPABILITIES).toContain("git.diff_scopes");
+  });
+
   it("speaks revision 53 and filters, finds, searches, renames and deletes files", () => {
-    expect(CLIENT_REVISION).toBe(53);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(53);
     for (const cap of ["workspace.tree_filter", "files.find", "files.search", "files.rename", "files.delete"]) {
       expect(CLIENT_CAPABILITIES).toContain(cap);
     }

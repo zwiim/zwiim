@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { FileChanges } from "./FileChanges";
 import { FileView, typesInPlace, type LineChanges } from "./FilesPanel";
 
-const CHANGE_LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D" };
+const CHANGE_LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
 /**
  * Each path with uncommitted changes, and whether discarding them deletes it

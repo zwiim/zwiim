@@ -13,7 +13,7 @@ import { reduceHost, initialHostState, type HostState } from "../src/state/store
 import { buildWorkspaceTree, openTarget, selectWorkspaceTree } from "../src/state/workspaces";
 import { LocalTransport } from "../src/transport/local";
 import type { SessionSummary, WorkspaceInfo } from "../src/types/protocol";
-import { FakeTransport, flush } from "./fakes";
+import { FakeTransport, flush, hello } from "./fakes";
 
 const root: WorkspaceInfo = {
   workspace_id: "root",
@@ -347,6 +347,25 @@ describe("worktree operations", () => {
       [{ workspace_id: "a" }, false],
       [{ workspace_id: "a", file: "a.txt" }, false],
     ]);
+  });
+
+  it("sends diff options only to a Host with diff scopes", async () => {
+    const t = setup();
+    t.transport.handlers["git.diff"] = () => ({ base_commit: null, files: [], truncated: false });
+    await goLive(t);
+    await t.controller.loadDiff("a", "p.png", { scope: "last_commit", renames: true, images: true, whole_file: false });
+    await t.controller.loadDiff("a", undefined, { ignore_whitespace: true, scope: undefined });
+    expect(t.transport.requests.filter((r) => r.op === "git.diff").map((r) => r.params)).toEqual([
+      { workspace_id: "a", file: "p.png", scope: "last_commit", renames: true, images: true },
+      { workspace_id: "a", ignore_whitespace: true },
+    ]);
+
+    const old = setup();
+    old.transport.handlers["host.hello"] = () => hello({ capabilities: [] });
+    old.transport.handlers["git.diff"] = () => ({ base_commit: null, files: [], truncated: false });
+    await goLive(old);
+    await old.controller.loadDiff("a", undefined, { scope: "uncommitted", renames: true });
+    expect(old.transport.requests.filter((r) => r.op === "git.diff").map((r) => r.params)).toEqual([{ workspace_id: "a" }]);
   });
 
   it("rejects a send in a removed worktree without resending or re-listing", async () => {
