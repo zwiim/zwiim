@@ -197,7 +197,7 @@ export function readyTarget(host: HostUpdateStatus, desktop: DesktopUpdates, ver
 }
 
 /** What Restart now stops, said by the agents known to be working. */
-function stopsText(b: Blockers | null): string {
+export function stopsText(b: Blockers | null): string {
   // A turn and a request on one session are one agent; an older Host names no sessions.
   const n = !b ? 0 : b.session_ids.length ? b.session_ids.length + (b.starting ?? 0) : b.live_turns + b.pending_requests + (b.starting ?? 0);
   return n ? `Stops ${n} running agent${n === 1 ? "" : "s"} and closes open terminals.` : "Stops running agents and closes open terminals.";

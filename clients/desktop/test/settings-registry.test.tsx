@@ -16,6 +16,7 @@ import { searchSettings } from "@/settings/search";
 import { FoldFinishedTurnsToggle } from "@/settings/general";
 import { foldFinishedTurns } from "@/lib/prefs";
 import { on } from "./ui";
+import { spokenLeft } from "@/panels/Devices";
 
 function bridge(extra: Partial<NativeBridge> = {}): NativeBridge {
   return {
@@ -275,6 +276,16 @@ describe("searching settings", () => {
 
   it("finds nothing for an empty query", () => {
     expect(searchSettings("  ", ctx())).toEqual([]);
+  });
+});
+
+describe("pairing countdown", () => {
+  it("is said in minutes, then the last half minute", () => {
+    expect(spokenLeft(292)).toBe("5 minutes");
+    expect(spokenLeft(61)).toBe("2 minutes");
+    expect(spokenLeft(60)).toBe("1 minute");
+    expect(spokenLeft(31)).toBe("1 minute");
+    expect(spokenLeft(30)).toBe("less than 30 seconds");
   });
 });
 

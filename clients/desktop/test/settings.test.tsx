@@ -89,6 +89,26 @@ describe("control center", () => {
     c.dispose();
   });
 
+  it("puts a hint dot on About in settings while an update is ready", async () => {
+    const t = new FakeTransport();
+    t.handlers["host.update.status"] = () => ({ restart_required: true });
+    const c = await mount(t);
+    const dialog = openSettings("General");
+    const about = within(dialog.getByRole("navigation", { name: "Settings sections" })).getByRole("button", { name: /^About/ });
+    expect(within(about).getByTestId("settings-hint-about")).toBeTruthy();
+    expect(about.textContent).toContain("Update available");
+    c.dispose();
+  });
+
+  it("says Local mode on Account while signed out", async () => {
+    const c = await mount();
+    const dialog = openSettings("Account");
+    await tick();
+    expect(dialog.getByText("Local mode")).toBeTruthy();
+    expect(dialog.getByText(/Not signed in\. Everything works on this computer/)).toBeTruthy();
+    c.dispose();
+  });
+
   it("marks an update staged on the host", async () => {
     const t = new FakeTransport();
     t.handlers["host.update.status"] = () => ({ restart_required: true });

@@ -72,7 +72,7 @@ describe("account", () => {
     await tick();
     expect(b.signIn).toHaveBeenCalledTimes(1);
     expect(claims(t)).toEqual([{ user_id: "u-me", email: "me@example.com" }]);
-    expect(openSettings("Account").getByText("This host is yours")).toBeTruthy();
+    expect(openSettings("Account").getByText("This Mac is yours")).toBeTruthy();
     expect(screen.queryByTestId("welcome")).toBeNull();
     c.dispose();
   });

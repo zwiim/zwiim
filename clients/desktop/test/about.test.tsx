@@ -862,8 +862,9 @@ describe("Settings: one Zwiim box", () => {
     const c = await mount(t, bridge(updates));
     expect(screen.getByText("Restart when idle")).toBeTruthy();
     expect(screen.queryByText("Restart host")).toBeNull();
+    // Restarting says what it stops.
     expect(screen.getByTestId("about-zwiim").textContent).toContain(
-      "Zwiim 0.3.0 is downloaded for this app and its host. Sessions and workspaces are kept.",
+      "Zwiim 0.3.0 is ready. This app and its host update together. Stops running agents and closes open terminals. Sessions and workspaces are kept.",
     );
     fireEvent.click(screen.getByText("Restart now"));
     await tick();
@@ -881,7 +882,7 @@ describe("Settings: one Zwiim box", () => {
       "Zwiim 0.3.0 is downloaded for this app, but its host couldn't be prepared (it stays on 0.2.0). Restart to update this app.",
     );
     expect(screen.queryByText("Restart when idle")).toBeNull();
-    fireEvent.click(screen.getByText("Restart Zwiim"));
+    fireEvent.click(screen.getByText("Restart to update"));
     await tick();
     expect(calls(t, "host.update.apply")).toEqual([]);
     expect(updates.restart).toHaveBeenCalledTimes(1);
@@ -895,7 +896,7 @@ describe("Settings: one Zwiim box", () => {
     const updates = installed("0.2.0", { state: "up_to_date" });
     let aloneOffered = false;
     const watch = new MutationObserver(() => {
-      if (screen.queryByText("Restart Zwiim")) aloneOffered = true;
+      if (screen.queryByText("Restart to update")) aloneOffered = true;
     });
     watch.observe(document.body, { childList: true, subtree: true, characterData: true });
     const c = await mount(t, bridge(updates));
@@ -905,7 +906,7 @@ describe("Settings: one Zwiim box", () => {
     await wait(1100);
     watch.disconnect();
     expect(aloneOffered).toBe(false);
-    expect(screen.queryByText("Restart Zwiim")).toBeNull();
+    expect(screen.queryByText("Restart to update")).toBeNull();
     expect(screen.getByText("Restart when idle")).toBeTruthy();
     expect(screen.getByText("Restart now")).toBeTruthy();
     c.dispose();

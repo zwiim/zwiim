@@ -25,7 +25,6 @@ import type { NativeBridge } from "@/lib/bridge";
 import { deviceNoun, formatShortcut } from "@/lib/platform";
 import { AboutUpdates, DiagnosticsSection } from "@/panels/About";
 import { AccountPanel } from "@/panels/Account";
-import { AgentsSettings } from "@/panels/Agents";
 import { ConnectionModeChooser, type RemoteLink } from "@/panels/ConnectionStatus";
 import { CONTEXT_NEARLY_FULL } from "@/panels/ContextRing";
 import { DevicesSettings } from "@/panels/Devices";
@@ -45,6 +44,7 @@ import {
   ZoomSetting,
 } from "@/settings/appearance";
 import { AdvancedSettings } from "@/settings/advanced";
+import { AgentsPage } from "@/settings/agents";
 import {
   AlwaysShowContextToggle,
   FollowUpModeSetting,
@@ -56,7 +56,6 @@ import {
 import { FoldFinishedTurnsToggle, HostLoginToggle, KeepReachable } from "@/settings/general";
 import { GitPage } from "@/settings/git";
 import { BrowserSettings } from "@/settings/browser";
-import { ModelsSettings } from "@/settings/models";
 import { PromptsSettings } from "@/settings/prompts";
 import { RepositorySettings } from "@/settings/repository";
 import { SettingGroup } from "@/settings/rows";
@@ -227,12 +226,7 @@ export const TABS: readonly TabDef[] = [
       "plan",
       "mode",
     ],
-    panel: (ctx) => (
-      <>
-        <AgentsSettings remote={ctx.remote} />
-        {ctx.hostSettings && <ModelsSettings />}
-      </>
-    ),
+    panel: (ctx) => <AgentsPage remote={ctx.remote} hostSettings={ctx.hostSettings} />,
   },
   {
     id: "instructions",
@@ -278,10 +272,10 @@ export const TABS: readonly TabDef[] = [
     panel: (ctx) =>
       ctx.remote ? (
         ctx.link && (
-          <section className="flex flex-col gap-2" data-setting-id="connection-mode">
-            <p className="text-muted-foreground">How this computer reaches the host.</p>
+          <>
+            <SettingGroup title="Connection" />
             <ConnectionModeChooser link={ctx.link} />
-          </section>
+          </>
         )
       ) : (
         <DevicesSettings bridge={ctx.bridge} />

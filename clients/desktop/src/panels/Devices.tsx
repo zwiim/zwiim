@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2, Plus } from "lucide-react";
 import { renderSVG } from "uqr";
 import type { BrowserAccess, CloudStatus, DeviceInfo, KeyPairingInvitation, LanStatus } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,8 @@ import { Select } from "@/components/ui/select";
 import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { enableRemoteAccess } from "@/lib/remote";
+import { cn } from "@/lib/utils";
+import { FieldError, SettingGroup, SwitchRow } from "@/settings/rows";
 
 /** While a pairing code shows, how often to look for the device it paired. */
 const POLL_MS = 2000;
@@ -23,8 +25,9 @@ const BROWSER_ACCESS: { value: BrowserAccess; label: string }[] = [
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "never");
 
 /**
- * This computer's host: the devices it trusts, pairing another one, its link
- * to Zwiim Cloud and its local network access. Local authority only — a remote window never shows it.
+ * This computer's host: its link to Zwiim Cloud and its local network
+ * access, the devices it trusts, and pairing another one with an inline QR and
+ * its countdown. Local authority only — a remote window never shows it.
  */
 export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
   const controller = useController();
@@ -97,66 +100,75 @@ export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
 
   return (
     <>
+      <SettingGroup title="How your devices reach this Mac" />
       <RemoteAccess bridge={bridge} />
       <LanAccess />
-      <div className="flex items-center">
-        <p className="font-medium">Paired devices</p>
-        <Button className="ml-auto" size="xs" variant="outline" disabled={!online || busy !== null} onClick={() => void pairDevice()}>
-          {busy === "invite" && <Loader2 className="animate-spin" />}
-          Pair a device
-        </Button>
-      </div>
-      {invite && <PairingCode invite={invite} onExpired={() => setInvite(null)} />}
-      {paired && <p className="text-done">Paired {paired}.</p>}
-      {devices === null ? (
-        // A list that failed to load says so below, with Try again, instead of spinning.
-        !error && <Loader2 className="text-muted-foreground size-4 animate-spin" />
-      ) : devices.length === 0 ? (
-        <p className="text-muted-foreground">No devices yet. Pair one to reach this host from your phone or another computer.</p>
-      ) : (
-        <ul className="flex flex-col divide-y rounded-md border" data-testid="devices">
-          {devices.map((d) => (
-            <li key={d.device_id} className="flex items-center gap-2 px-3 py-2">
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate font-medium">{d.device_name}</span>
-                <span className="text-muted-foreground truncate">
-                  {d.status === "revoked"
-                    ? `Revoked ${when(d.revoked_at)}`
-                    : `Paired ${when(d.paired_at)} · last seen ${when(d.last_seen_at)}`}
-                </span>
-              </div>
-              {d.status === "trusted" && (
-                <div className="w-48 shrink-0" title="Its sessions' tabs only; your own tabs stay on this Mac">
-                  <Select
-                    label={`What ${d.device_name} may do with this Mac's browser`}
-                    value={d.browser_access}
-                    disabled={!online || busy !== null}
-                    options={BROWSER_ACCESS}
-                    onChange={(v) => void setBrowserAccess(d, v)}
-                  />
+      <SettingGroup title="Paired devices" />
+      {invite && <PairingCode invite={invite} onExpired={() => setInvite(null)} onCancel={() => setInvite(null)} />}
+      {paired && (
+        <p className="text-done py-2 text-xs" role="status">
+          Paired {paired}.
+        </p>
+      )}
+      <section className="flex flex-col" data-setting-id="paired-devices" tabIndex={-1}>
+        {devices === null ? (
+          // A list that failed to load says so below, with Try again, instead of spinning.
+          !error && <Loader2 className="text-muted-foreground my-3 size-4 animate-spin" />
+        ) : devices.length === 0 ? (
+          <p className="text-muted-foreground py-3 text-xs">
+            No devices yet. Pair one to reach this Mac from your phone or another computer.
+          </p>
+        ) : (
+          <ul className="flex flex-col" data-testid="devices">
+            {devices.map((d) => (
+              <li key={d.device_id} className="flex items-center gap-3 border-b py-3 last:border-b-0">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-ui truncate">{d.device_name}</span>
+                  <span className="text-muted-foreground truncate text-xs">
+                    {d.status === "revoked"
+                      ? `Revoked ${when(d.revoked_at)}`
+                      : `Paired ${when(d.paired_at)} · last seen ${when(d.last_seen_at)}`}
+                  </span>
                 </div>
-              )}
-              {d.status === "trusted" && (
-                <Button
-                  size="xs"
-                  variant="destructive"
-                  disabled={!online || busy !== null}
-                  title="The device is disconnected now and cannot reconnect until paired again"
-                  onClick={() => void revoke(d)}
-                >
-                  {busy === `revoke:${d.device_id}` && <Loader2 className="animate-spin" />}
-                  {busy === `revoke:${d.device_id}` ? "Revoking…" : "Revoke"}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
+                {d.status === "trusted" && (
+                  <div className="w-48 shrink-0" title="Its sessions' tabs only; your own tabs stay on this Mac">
+                    <Select
+                      label={`What ${d.device_name} may do with this Mac's browser`}
+                      value={d.browser_access}
+                      disabled={!online || busy !== null}
+                      options={BROWSER_ACCESS}
+                      onChange={(v) => void setBrowserAccess(d, v)}
+                    />
+                  </div>
+                )}
+                {d.status === "trusted" && (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={!online || busy !== null}
+                    title="The device is disconnected now and cannot reconnect until paired again"
+                    onClick={() => void revoke(d)}
+                  >
+                    {busy === `revoke:${d.device_id}` && <Loader2 className="animate-spin" />}
+                    {busy === `revoke:${d.device_id}` ? "Revoking…" : "Revoke"}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {!invite && (
+        <div className="py-2" data-setting-id="pair-device" tabIndex={-1}>
+          <Button size="sm" variant="ghost" disabled={!online || busy !== null} onClick={() => void pairDevice()}>
+            {busy === "invite" ? <Loader2 className="animate-spin" /> : <Plus />}
+            Pair a device
+          </Button>
+        </div>
       )}
       {error && (
         <div className="flex items-center gap-2">
-          <p className="text-destructive min-w-0 flex-1" role="alert">
-            {error}
-          </p>
+          <FieldError error={error} className="min-w-0 flex-1" />
           {devices === null && (
             <Button
               size="xs"
@@ -180,7 +192,15 @@ export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
  * The host's pairing QR: its id, its static key and a one-time code — no
  * address, nothing reusable. Another device scans it, or pastes its text.
  */
-function PairingCode({ invite, onExpired }: { invite: KeyPairingInvitation; onExpired(): void }) {
+function PairingCode({
+  invite,
+  onExpired,
+  onCancel,
+}: {
+  invite: KeyPairingInvitation;
+  onExpired(): void;
+  onCancel(): void;
+}) {
   const text = JSON.stringify(invite);
   const expires = Date.parse(invite.expires_at);
   const [now, setNow] = useState(Date.now());
@@ -199,34 +219,57 @@ function PairingCode({ invite, onExpired }: { invite: KeyPairingInvitation; onEx
     if (left === 0) onExpired();
   }, [left, onExpired]);
   return (
-    <div className="flex flex-col items-center gap-2 rounded-md border p-3" data-testid="pairing-code">
+    <div
+      className="flex items-start gap-4 border-b py-3"
+      data-testid="pairing-code"
+      data-setting-id="pair-device"
+      tabIndex={-1}
+    >
       <div
-        className="size-44 bg-white p-1 [&_svg]:size-full"
+        className="size-36 shrink-0 rounded-control bg-white p-1 [&_svg]:size-full"
         role="img"
         aria-label="Pairing QR code"
         dangerouslySetInnerHTML={{ __html: renderSVG(text, { border: 1 }) }}
       />
-      <p className="text-muted-foreground text-center">
-        On your phone, open Zwiim and tap Scan pairing code. On another computer, choose Pair with a host and paste the
-        text below. Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}.
-      </p>
-      <div className="flex w-full items-start gap-2">
-        <code
-          className="bg-muted min-w-0 flex-1 rounded-md px-2 py-1.5 font-mono text-xs break-all select-all"
-          data-testid="pairing-text"
-        >
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <span className="text-ui font-medium">Scan with the Zwiim app on your phone</span>
+        <span className="text-muted-foreground text-xs">
+          In Zwiim, tap Scan pairing code. Expires in{" "}
+          <span className="font-mono tabular-nums" aria-hidden>
+            {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+          </span>
+          <span className="sr-only">{spokenLeft(left)}</span>.
+        </span>
+        {/* Said once a minute, not every second. */}
+        <span className="sr-only" aria-live="polite" data-testid="pairing-announce">
+          {`Pairing code expires in ${spokenLeft(left)}.`}
+        </span>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            title="On another computer, choose Pair with a host and paste it."
+            onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
+          >
+            {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy code for a computer"}
+          </Button>
+        </div>
+        <code hidden data-testid="pairing-text">
           {text}
         </code>
-        <Button
-          size="xs"
-          variant="outline"
-          onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
-        >
-          {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
-        </Button>
       </div>
     </div>
   );
+}
+
+/** What is left before a code expires, as said aloud: in minutes, then the last half minute. */
+export function spokenLeft(seconds: number): string {
+  if (seconds > 60) return `${Math.ceil(seconds / 60)} minutes`;
+  if (seconds > 30) return "1 minute";
+  return "less than 30 seconds";
 }
 
 /** Whether other devices can reach this host through Zwiim Cloud, and turning it on. */
@@ -271,39 +314,44 @@ function RemoteAccess({ bridge }: { bridge: NativeBridge }) {
     offline: "Offline — reconnecting",
   }[status.connection];
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="remote-access">
-      <div className="flex items-center gap-2">
-        <span className="font-medium">Remote access</span>
-        <span className="text-muted-foreground">{connection}</span>
+    <div className="flex flex-col gap-1.5 border-b py-3" data-testid="remote-access" data-setting-id="remote-access" tabIndex={-1}>
+      <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-ui">Remote access</span>
+          <span className="text-muted-foreground text-xs">Through Zwiim Cloud&apos;s encrypted relay, from anywhere.</span>
+        </div>
+        <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+          <span
+            className={cn("size-2 rounded-full", status.connection === "online" ? "bg-done" : "bg-faint")}
+            aria-hidden
+          />
+          {connection}
+        </span>
         {!status.enrolled && account.signedIn && (
-          <Button className="ml-auto" size="xs" variant="outline" disabled={pending || !online} onClick={() => void enable()}>
+          <Button size="sm" variant="outline" disabled={pending || !online} onClick={() => void enable()}>
             {pending && <Loader2 className="animate-spin" />}
             {pending ? "Enabling…" : "Enable"}
           </Button>
         )}
         {elsewhere && (
-          <Button className="ml-auto" size="xs" variant="outline" disabled={pending || !online} onClick={() => void enable()}>
+          <Button size="sm" variant="outline" disabled={pending || !online} onClick={() => void enable()}>
             {pending && <Loader2 className="animate-spin" />}
             {pending ? "Moving…" : "Move to this Cloud"}
           </Button>
         )}
       </div>
       {elsewhere && (
-        <p className="text-muted-foreground break-words">
+        <p className="text-muted-foreground text-xs break-words">
           Enabled on {status.cloud_url}; this app uses {account.cloudUrl}.
         </p>
       )}
       {!status.enrolled && !account.signedIn && (
-        <p className="text-muted-foreground">Sign in to let your other devices reach this host.</p>
+        <p className="text-muted-foreground text-xs">Sign in to let your other devices reach this Mac.</p>
       )}
       {status.enrolled && status.last_error && status.connection !== "online" && (
-        <p className="text-muted-foreground break-words">{status.last_error}</p>
+        <p className="text-muted-foreground text-xs break-words">{status.last_error}</p>
       )}
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <FieldError error={error} />
     </div>
   );
 }
@@ -332,6 +380,7 @@ function LanAccess() {
       setStatus(await controller.client.request("lan.set", { enabled }));
     } catch (e) {
       setError(errorMessage(e));
+      throw e;
     } finally {
       setPending(false);
     }
@@ -340,32 +389,23 @@ function LanAccess() {
   if (!status) return null;
   const state = !status.enabled ? "Off" : status.listening ? `On · port ${status.port}` : "Not listening";
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="lan-access">
-      <div className="flex items-center gap-2">
-        <span className="font-medium">Local network access</span>
-        <span className="text-muted-foreground">{state}</span>
-        <Button
-          className="ml-auto"
-          size="xs"
-          variant="outline"
-          disabled={pending || !online}
-          onClick={() => void set(!status.enabled)}
-        >
-          {pending && <Loader2 className="animate-spin" />}
-          {pending ? (status.enabled ? "Turning off…" : "Turning on…") : status.enabled ? "Turn off" : "Turn on"}
-        </Button>
-      </div>
-      <p className="text-muted-foreground">
-        Paired devices on this network connect directly, without Zwiim Cloud.
-      </p>
-      {status.enabled && status.last_error && (
-        <p className="text-muted-foreground break-words">{status.last_error}</p>
-      )}
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+    <div data-testid="lan-access">
+      <SwitchRow
+        setting={{
+          id: "lan-access",
+          title: "Local network",
+          description: `Paired devices on this network connect directly, without Zwiim Cloud. ${state}.`,
+        }}
+        checked={status.enabled}
+        disabled={pending || !online}
+        error={error}
+        below={
+          status.enabled && status.last_error ? (
+            <p className="text-muted-foreground text-xs break-words">{status.last_error}</p>
+          ) : undefined
+        }
+        onChange={(enabled) => set(enabled)}
+      />
     </div>
   );
 }

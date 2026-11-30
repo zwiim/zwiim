@@ -6,6 +6,7 @@ import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberWelcomed } from "@/lib/prefs";
 import { AgentsSettings } from "@/panels/Agents";
+import { AgentsPage } from "@/settings/agents";
 import { FakeTransport, tick } from "./fakes";
 import { openSettings } from "./ui";
 
@@ -85,11 +86,18 @@ async function mountWorkbench(t: FakeTransport) {
   return controller;
 }
 
+/** Settings › Agents & models, with "Manage agents…" open: today's sign-in and keys. */
+function openManage() {
+  const dialog = openSettings("Agents & models");
+  fireEvent.click(dialog.getByRole("button", { name: /^Manage agents/ }));
+  return dialog;
+}
+
 describe("agent sign-in", () => {
   it("shows each agent's sign-in and saves a key that never comes back", async () => {
     const { t } = hostWithAgents();
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents & models");
+    const dialog = openManage();
     await tick();
 
     const status = dialog.getByTestId("agent-status");
@@ -103,7 +111,7 @@ describe("agent sign-in", () => {
 
     fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
     expect(dialog.getByTestId("agent-status").textContent).toContain("Not signed in");
-    expect(dialog.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: /^Sign out/ })).toBeNull();
 
     const input = dialog.getByLabelText("OpenAI API key") as HTMLInputElement;
     expect(input.type).toBe("password");
@@ -126,13 +134,15 @@ describe("agent sign-in", () => {
   it("asks before signing out, then signs the agent out", async () => {
     const { t } = hostWithAgents();
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents & models");
+    const dialog = openManage();
     await tick();
 
-    fireEvent.click(dialog.getByRole("button", { name: "Sign out" }));
+    // Sign-out names the agent.
+    fireEvent.click(dialog.getByRole("button", { name: "Sign out of Claude Code" }));
     expect(t.calls.some((x) => x.op === "agent.sign_out")).toBe(false);
+    expect(dialog.getByTestId("settings-agents").textContent).toContain("Sign out of Claude Code on this Mac?");
     expect(dialog.getByTestId("settings-agents").textContent).toContain("running sessions stop");
-    fireEvent.click(dialog.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Sign out of Claude Code" }));
     await tick();
     expect(t.calls.find((x) => x.op === "agent.sign_out")?.params).toEqual({ agent: "claude_code" });
     expect(dialog.getByTestId("agent-status").textContent).toContain("Not signed in");
@@ -144,7 +154,7 @@ describe("agent sign-in", () => {
     try {
       const { t, state } = hostWithAgents();
       const c = await mountWorkbench(t);
-      const dialog = openSettings("Agents & models");
+      const dialog = openManage();
       await tick();
       fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
       fireEvent.click(dialog.getByRole("button", { name: "Sign in" }));
@@ -178,7 +188,7 @@ describe("agent sign-in", () => {
     expect(screen.getByTestId("agent-status").textContent).toContain("Connected");
     expect(screen.getByTestId("agent-remote").textContent).toBe("Sign in on the Mac running Zwiim.");
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Sign out/ })).toBeNull();
     expect(screen.queryByLabelText("Anthropic API key")).toBeNull();
     expect(within(screen.getByRole("tablist")).getAllByRole("tab")).toHaveLength(3);
     controller.dispose();
@@ -187,7 +197,7 @@ describe("agent sign-in", () => {
   it("runs OpenCode free with no key, and keeps a key per provider", async () => {
     const { t } = hostWithAgents();
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents & models");
+    const dialog = openManage();
     await tick();
 
     fireEvent.click(dialog.getByRole("tab", { name: "OpenCode" }));
@@ -197,9 +207,9 @@ describe("agent sign-in", () => {
     // No browser sign-in for OpenCode, and nothing to sign out of yet.
     expect(dialog.queryByTestId("agent-account")).toBeNull();
     expect(dialog.queryByRole("button", { name: "Sign in" })).toBeNull();
-    expect(dialog.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: /^Sign out/ })).toBeNull();
 
-    fireEvent.change(dialog.getByLabelText("Provider"), { target: { value: "openrouter" } });
+    fireEvent.change(dialog.getByRole("combobox", { name: "Provider" }), { target: { value: "openrouter" } });
     const input = dialog.getByLabelText("OpenRouter API key") as HTMLInputElement;
     expect(input.type).toBe("password");
     fireEvent.change(input, { target: { value: "sk-or-test-0123" } });
@@ -257,11 +267,11 @@ describe("agent setup", () => {
     const c = await mountWorkbench(t);
     const dialog = openSettings("Agents & models");
     await tick();
-    // An agent that is installed has no setup to offer.
-    expect(dialog.queryByTestId("agent-setup")).toBeNull();
-
-    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
+    // Only the agent that is not downloaded offers setup, listed under the summary.
+    expect(dialog.getAllByTestId("agent-setup")).toHaveLength(1);
+    expect(dialog.getByTestId("agents-ready").textContent).toBe("Claude Code is ready");
     const setup = dialog.getByTestId("agent-setup");
+    expect(setup.textContent).toContain("Codex CLI");
     expect(setup.textContent).toContain("Not downloaded");
     fireEvent.click(within(setup).getByRole("button", { name: "Set up" }));
     await tick();
@@ -276,6 +286,14 @@ describe("agent setup", () => {
     expect(dialog.getByTestId("agent-setup").textContent).toContain("Setting up…");
     expect(dialog.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
     expect(dialog.queryByRole("button", { name: "Set up" })).toBeNull();
+
+    // Leaving the page and coming back shows the same progress: it is the Host's.
+    const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+    fireEvent.click(nav.getByText("General"));
+    fireEvent.click(nav.getByText("Agents & models"));
+    await tick();
+    expect(dialog.getByTestId("agent-setup").textContent).toContain("Setting up… 25%");
+    expect(dialog.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
     c.dispose();
   });
 
@@ -286,7 +304,6 @@ describe("agent setup", () => {
     const c = await mountWorkbench(t);
     const dialog = openSettings("Agents & models");
     await tick();
-    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
     expect(dialog.getByTestId("agent-setup").textContent).toContain("Couldn't set up: disk full");
     fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
     await tick();
@@ -303,7 +320,6 @@ describe("agent setup", () => {
     const c = await mountWorkbench(t);
     const dialog = openSettings("Agents & models");
     await tick();
-    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
     const button = within(dialog.getByTestId("agent-setup")).getByRole("button", { name: "Set up" });
     fireEvent.click(button);
     fireEvent.click(button);
@@ -324,7 +340,7 @@ describe("agent setup", () => {
     });
     await t.feedEvent("agent.list_changed", {});
     await tick();
-    expect(state()).toBe("Setting up…");
+    expect(state()).toBe("Setting up… 100%");
     expect(dialog.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
     c.dispose();
   });
@@ -337,7 +353,6 @@ describe("agent setup", () => {
     const c = await mountWorkbench(t);
     const dialog = openSettings("Agents & models");
     await tick();
-    fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
     fireEvent.click(dialog.getByRole("button", { name: "Set up" }));
     await tick();
     expect(within(dialog.getByTestId("agent-setup")).getByRole("status").textContent).toBe("Setting up…");
@@ -360,11 +375,10 @@ describe("agent setup", () => {
     await tick();
     render(
       <HostProvider value={controller}>
-        <AgentsSettings remote />
+        <AgentsPage remote hostSettings={false} />
       </HostProvider>,
     );
     await tick();
-    fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
     expect(screen.getByTestId("agent-setup").textContent).toContain("Not downloaded");
     expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
     controller.dispose();

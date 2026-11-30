@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DESKTOP_CLIENT } from "@/lib/app-info";
 import type { DesktopUpdateStatus, NativeBridge } from "@/lib/bridge";
 import { errorMessage, updateRequiredMessage, useController, useHost } from "@/lib/host-context";
-import { readyTarget, restartIntoUpdate, UpdateChoices } from "@/panels/UpdateCard";
+import { readyTarget, restartIntoUpdate, stopsText, UpdateChoices } from "@/panels/UpdateCard";
 import { hostPreparedFor, isUnified, restartNow, useRestartPhase } from "@/panels/update-flow";
 import { SwitchRow } from "@/settings/rows";
 
@@ -68,14 +68,21 @@ export function AboutUpdates({ bridge, remote }: { bridge: NativeBridge; remote:
 
   return (
     <>
-      {status && isUnified(status, remote) ? (
-        <ZwiimSection bridge={bridge} host={status} refresh={read} />
-      ) : (
-        <>
-          <DesktopSection bridge={bridge} remote={remote} />
-          <HostSection remote={remote} status={status} setStatus={setStatus} />
-        </>
-      )}
+      {/* One card: this app and its host update together, or each says where it stands. */}
+      <section
+        className="bg-card flex flex-col gap-3 rounded-card border p-4 text-xs"
+        data-setting-id="updates"
+        tabIndex={-1}
+      >
+        {status && isUnified(status, remote) ? (
+          <ZwiimSection bridge={bridge} host={status} refresh={read} />
+        ) : (
+          <>
+            <DesktopSection bridge={bridge} remote={remote} />
+            <HostSection remote={remote} status={status} setStatus={setStatus} />
+          </>
+        )}
+      </section>
       <BetaUpdatesToggle bridge={bridge} remote={remote} />
     </>
   );
@@ -114,9 +121,9 @@ function DesktopSection({ bridge, remote }: { bridge: NativeBridge; remote: bool
 
   const a = status?.activity;
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-desktop">
+    <section className="flex flex-col gap-1.5" data-testid="about-desktop">
       <div className="flex items-center gap-2">
-        <span className="font-medium">Zwiim Desktop</span>
+        <span className="text-ui font-medium">Zwiim Desktop</span>
         <span className="text-muted-foreground font-mono">{status?.version ?? DESKTOP_CLIENT.version}</span>
       </div>
       {!updates ? null : !status ? null : !status.supported ? (
@@ -148,7 +155,7 @@ function DesktopSection({ bridge, remote }: { bridge: NativeBridge; remote: bool
             {a?.state === "ready" && (
               <Button size="xs" variant="brand" disabled={pending !== null} onClick={() => run("restart", () => restartIntoUpdate(controller, updates, remote))}>
                 {pending === "restart" && <Loader2 className="animate-spin" />}
-                Restart Zwiim
+                Restart to update
               </Button>
             )}
           </div>
@@ -240,9 +247,9 @@ function ZwiimSection({
         : null;
   const hostNotes = host.available?.notes;
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-zwiim">
+    <section className="flex flex-col gap-1.5" data-testid="about-zwiim">
       <div className="flex items-center gap-2">
-        <span className="font-medium">Zwiim</span>
+        <span className="text-ui font-medium">Zwiim</span>
         <span className="text-muted-foreground font-mono" data-testid="about-versions">
           {desktopVersion === host.version ? desktopVersion : `Desktop ${desktopVersion} · Host ${host.version}`}
         </span>
@@ -310,7 +317,11 @@ function ZwiimSection({
         </>
       )}
       {target ? (
-        <UpdateChoices target={target} blockers={host.blockers ?? null} />
+        <UpdateChoices
+          target={target}
+          blockers={host.blockers ?? null}
+          detail={`Zwiim ${target.version} is ready. This app and its host update together. ${stopsText(host.blockers ?? null)} Sessions and workspaces are kept.`}
+        />
       ) : (
         ready && (
           <div className="flex flex-col gap-1.5">
@@ -325,7 +336,7 @@ function ZwiimSection({
                 onClick={() => run("restart", () => restartNow(controller, readyTarget(host, updates!, ready.version)))}
               >
                 {pending === "restart" && <Loader2 className="animate-spin" />}
-                Restart Zwiim
+                Restart to update
               </Button>
             </div>
           </div>
@@ -386,9 +397,9 @@ function HostSection({
   const last = s?.last_result;
   const failed = s?.activity.state === "failed" ? s.activity : null;
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-host">
+    <section className="flex flex-col gap-1.5 border-t pt-3" data-testid="about-host">
       <div className="flex items-center gap-2">
-        <span className="font-medium">{remote ? "Host" : "Host on this computer"}</span>
+        <span className="text-ui font-medium">{remote ? "Host" : "Host on this computer"}</span>
         <span className="text-muted-foreground font-mono">{hello?.version ?? "—"}</span>
       </div>
       <dl className="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">

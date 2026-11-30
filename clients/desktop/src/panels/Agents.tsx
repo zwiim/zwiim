@@ -6,24 +6,27 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { AgentIcon } from "@/components/AgentIcon";
 import { ProgressBar } from "@/panels/GithubCloneDialog";
+import { FieldError } from "@/settings/rows";
 
 /** While a sign-in page is open, how often to look for the result. */
 const POLL_MS = 2000;
 
 type Agent = "claude_code" | "codex" | "open_code";
 
-const AGENTS: { id: Agent; label: string; account: string; keyName: string; keyHint: string }[] = [
+const AGENTS: { id: Agent; label: string; name: string; account: string; keyName: string; keyHint: string }[] = [
   {
     id: "claude_code",
     label: "Claude",
+    name: "Claude Code",
     account: "Claude subscription",
     keyName: "Anthropic API key",
     keyHint: "sk-ant-…",
   },
-  { id: "codex", label: "Codex", account: "ChatGPT account", keyName: "OpenAI API key", keyHint: "sk-…" },
+  { id: "codex", label: "Codex", name: "Codex", account: "ChatGPT account", keyName: "OpenAI API key", keyHint: "sk-…" },
   // No account sign-in: free models, or a key per provider.
-  { id: "open_code", label: "OpenCode", account: "opencode auth login", keyName: "API key", keyHint: "" },
+  { id: "open_code", label: "OpenCode", name: "OpenCode", account: "opencode auth login", keyName: "API key", keyHint: "" },
 ];
 
 /** The providers Desktop offers an OpenCode key for; the host checks the id. */
@@ -63,7 +66,6 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
   }, [refresh]);
 
   const status = statuses?.find((s) => s.agent === agent) ?? null;
-  const summary = useHost((s) => s.agents?.find((a) => a.agent === agent) ?? null);
   const info = AGENTS.find((a) => a.id === agent)!;
   const signingIn = statuses?.some((s) => s.sign_in === "running") ?? false;
 
@@ -150,7 +152,6 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
         error ? null : <Loader2 className="text-muted-foreground size-4 animate-spin" />
       ) : status ? (
         <>
-          {summary?.adapter && !summary.adapter.installed && <SetupRow summary={summary} remote={remote} />}
           <StatusRow status={status} account={info.account} />
 
           {remote ? (
@@ -294,13 +295,13 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
                   {confirmSignOut ? (
                     <>
                       <span className="text-muted-foreground flex-1">
-                        Sign {info.label} out on this Mac? Its saved key is deleted and its running sessions stop.
+                        Sign out of {info.name} on this Mac? Its saved key is deleted and its running sessions stop.
                       </span>
                       <Button size="xs" variant="ghost" disabled={disabled} onClick={() => setConfirmSignOut(false)}>
                         Cancel
                       </Button>
                       <Button size="xs" variant="destructive" disabled={disabled} onClick={() => void signOut()}>
-                        Sign out
+                        Sign out of {info.name}
                       </Button>
                     </>
                   ) : (
@@ -311,7 +312,7 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
                       onClick={() => setConfirmSignOut(true)}
                     >
                       {busy === "sign-out" && <Loader2 className="animate-spin" />}
-                      {busy === "sign-out" ? "Signing out…" : "Sign out"}
+                      {busy === "sign-out" ? "Signing out…" : `Sign out of ${info.name}`}
                     </Button>
                   )}
                 </div>
@@ -336,8 +337,12 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
  */
 const DOWNLOAD_LABELS: Record<Agent, string> = { claude_code: "Claude Code", codex: "Codex", open_code: "OpenCode" };
 
-/** An agent the Host has not downloaded yet: its setup, and how to start or retry it. */
-function SetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean }) {
+/**
+ * An agent the Host has not downloaded yet: its setup (`agent.setup`), and how
+ * to start or retry it. Its progress is the Host's, so it is the same after
+ * leaving the page and coming back.
+ */
+export function AgentSetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean }) {
   const controller = useController();
   const online = useOnline();
   const [error, setError] = useState<string | null>(null);
@@ -369,18 +374,21 @@ function SetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean 
   }
 
   return (
-    <div className="flex flex-col gap-1.5 border-b pb-3" data-testid="agent-setup">
-      <div className="flex items-center gap-2">
-        <span className="text-ui font-medium" role="status">
-          {settingUp || setup.state === "installing"
-            ? "Setting up…"
-            : setup.state === "idle"
-              ? "Not downloaded"
-              : `Couldn't set up: ${setup.message}`}
-        </span>
+    <div className="flex flex-col gap-1.5 border-b py-3 last:border-b-0" data-testid="agent-setup">
+      <div className="flex items-center gap-3">
+        <AgentIcon agent={summary.agent} name={summary.name} size={18} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-ui">{summary.name}</span>
+          <span className="text-muted-foreground text-xs" role="status">
+            {settingUp || setup.state === "installing"
+              ? `Setting up…${percent !== null ? ` ${percent}%` : ""}`
+              : setup.state === "idle"
+                ? "Not downloaded"
+                : `Couldn't set up: ${setup.message}`}
+          </span>
+        </div>
         {!remote && setup.state !== "installing" && (
           <Button
-            className="ml-auto"
             size="xs"
             variant="outline"
             disabled={!online || asked !== null}
@@ -394,11 +402,7 @@ function SetupRow({ summary, remote }: { summary: AgentSummary; remote: boolean 
       {setup.state === "installing" && (
         <ProgressBar percent={percent} fill="bg-brand" label={`Setting up ${summary.name}`} />
       )}
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <FieldError error={error} />
     </div>
   );
 }

@@ -151,8 +151,7 @@ async function pairStudio(env: World, path = RELAY) {
 
 const MODE_LABELS: Record<string, string> = { auto: "Automatic", local: "Local only", cloud: "Cloud only" };
 
-const modeOption = (mode: string) =>
-  openSettings("Devices").getByLabelText(new RegExp(`^${MODE_LABELS[mode]}`)) as HTMLInputElement;
+const modeOption = (mode: string) => openSettings("Devices").getByRole("radio", { name: MODE_LABELS[mode] });
 
 const chooseMode = (mode: string) => fireEvent.click(modeOption(mode));
 
@@ -408,7 +407,7 @@ describe("local network", () => {
     fireEvent.click(screen.getByText("Git"));
     await waitFor(() => expect(env.studio.backend.requests.map((r) => r.op)).toContain("git.status"), WAIT);
     expect(env.cloud.relayed.length).toBe(relayed);
-    expect(modeOption("auto").checked).toBe(true);
+    expect(modeOption("auto").getAttribute("aria-checked")).toBe("true");
   });
 
   it("uses the Cloud when the host is not on this network, without showing it offline", async () => {
@@ -453,7 +452,7 @@ describe("local network", () => {
     mount(env);
     await screen.findByText("repo-w-remote", {}, WAIT);
     await waitFor(() => expect(badge()).toBe(RELAY), WAIT);
-    expect(modeOption("cloud").checked).toBe(true);
+    expect(modeOption("cloud").getAttribute("aria-checked")).toBe("true");
     expect(env.lan.discoveries).toBe(discoveries);
     expect(env.lan.openLinks).toHaveLength(0);
   });
@@ -626,6 +625,13 @@ describe("devices", () => {
     const payload = JSON.parse(dialog.getByTestId("pairing-text").textContent!);
     expect(Object.keys(payload).sort()).toEqual(["code", "expires_at", "host_id", "host_static_pubkey", "v"]);
     expect(dialog.getByTestId("pairing-text").textContent).not.toMatch(/https?:|\d+\.\d+\.\d+\.\d+|token/);
+    // Inline with its countdown, said politely once a minute rather than every second.
+    const announce = dialog.getByTestId("pairing-announce");
+    expect(announce.getAttribute("aria-live")).toBe("polite");
+    expect(announce.textContent).toMatch(/^Pairing code expires in (\d+ minutes|1 minute|less than 30 seconds)\.$/);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(dialog.queryByTestId("pairing-code")).toBeNull();
+    expect(dialog.getByText("Pair a device")).toBeTruthy();
   });
 
   it("sets what a device may do with this Mac's browser", async () => {
@@ -739,11 +745,14 @@ describe("devices", () => {
     fireEvent.click(openMenu().getByText("Devices"));
     const dialog = within(await screen.findByRole("dialog", { name: "Settings" }));
     const section = within(await dialog.findByTestId("lan-access"));
-    expect(section.getByText("Off")).toBeTruthy();
-    fireEvent.click(section.getByText("Turn on"));
-    expect(await section.findByText("On · port 4100")).toBeTruthy();
-    fireEvent.click(section.getByText("Turn off"));
-    expect(await section.findByText("Off")).toBeTruthy();
+    const lanSwitch = () => section.getByRole("switch", { name: "Local network" });
+    expect(section.getByText(/Off\./)).toBeTruthy();
+    expect(lanSwitch().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(lanSwitch());
+    expect(await section.findByText(/On · port 4100\./)).toBeTruthy();
+    await waitFor(() => expect((lanSwitch() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(lanSwitch());
+    expect(await section.findByText(/Off\./)).toBeTruthy();
     expect(env.local.calls.filter((c) => c.op === "lan.set").map((c) => c.params)).toEqual([
       { enabled: true },
       { enabled: false },

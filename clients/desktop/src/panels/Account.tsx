@@ -10,19 +10,19 @@ export function AccountPanel({ state }: { state: AccountState }) {
   const { account, ownership, pending, error, status } = state;
   if (!status) return null;
   return (
-    <div className="flex flex-col gap-3" data-testid="account">
-      <div className="flex items-center gap-3">
+    <div className="flex flex-col gap-3 py-3" data-testid="account" data-setting-id="account" tabIndex={-1}>
+      <div className="bg-card flex items-center gap-3 rounded-card border p-3">
         <Avatar email={account?.email ?? null} size="lg" />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-ui truncate font-medium" title={account ? (account.email ?? account.user_id) : undefined}>
-            {account ? (account.email ?? "Signed in") : "Not signed in"}
+            {account ? (account.email ?? "Signed in") : "Local mode"}
           </span>
           <span className="text-muted-foreground text-xs">
             {account
               ? "Signed in with Google"
               : status.available
-                ? "Everything runs on this computer. Sign in to reach it from your other devices."
-                : "Everything runs on this computer."}
+                ? "Not signed in. Everything works on this computer; sign in to reach it from your phone."
+                : "Not signed in. Everything works on this computer."}
           </span>
         </div>
         {account ? (
@@ -50,7 +50,12 @@ export function AccountPanel({ state }: { state: AccountState }) {
           ))
         )}
       </div>
-      {ownership.kind === "owner" && <p className="text-muted-foreground text-xs">This host is yours</p>}
+      {ownership.kind === "owner" && <p className="text-muted-foreground text-xs">This Mac is yours</p>}
+      {account && (
+        <p className="text-muted-foreground text-xs">
+          Signing out forgets the account on this computer only. This Mac, its agents and chats keep running.
+        </p>
+      )}
       {ownership.kind === "local" && owner && (
         <p className="text-muted-foreground truncate text-xs" data-testid="host-owner">
           Host owner: {owner.email ?? "another account"}

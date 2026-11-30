@@ -223,7 +223,12 @@ export function SettingsDialog({
                   >
                     <t.icon className="size-4 shrink-0" />
                     <span className="flex-1">{t.label}</span>
-                    {hint && <span className="bg-brand size-2 rounded-full" aria-label={hint} />}
+                    {hint && (
+                      <>
+                        <span className="bg-brand size-2 rounded-full" aria-hidden data-testid={`settings-hint-${t.id}`} />
+                        <span className="sr-only">{hint}</span>
+                      </>
+                    )}
                   </button>
                 );
               })}
