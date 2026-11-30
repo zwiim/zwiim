@@ -96,6 +96,11 @@ describe("palette contrast", () => {
     for (const bg of ["--background", "--card"]) expect(ratio(t["--control-off"], t[bg])).toBeGreaterThanOrEqual(3);
   });
 
+  it.each(MODES)("%s: an on switch's thumb is at least 3:1 on its track", (mode) => {
+    const t = tokens(mode);
+    expect(ratio(t["--brand-foreground"], t["--brand"])).toBeGreaterThanOrEqual(3);
+  });
+
   it.each(MODES)("%s: defines the new tokens", (mode) => {
     const t = tokens(mode);
     for (const k of ["--warn", "--warn-text", "--control-off", "--popover-foreground"]) expect(t[k]).toBeTruthy();
