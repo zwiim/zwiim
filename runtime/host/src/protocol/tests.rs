@@ -3677,6 +3677,11 @@ async fn worktree_create_diff_and_guarded_removal() {
         .1,
         "invalid_input"
     );
+    // Only a worktree's branch is pushed, never the repository folder's.
+    assert_eq!(
+        h.err("git.push", json!({"workspace_id": wid})).await.1,
+        "invalid_input"
+    );
     // The number is a number, never a string a flag could hide in.
     assert_eq!(
         h.err(

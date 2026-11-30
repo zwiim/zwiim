@@ -805,7 +805,7 @@ pub enum BaseFetch {
 /// one not fetched yet (a pull request's branch) is fetched. Offline, a
 /// refused sign-in or a slow remote leaves the local copy as it was, and the
 /// answer says so. A local branch, or a name whose first part is no remote,
-/// is left alone.
+/// is left alone, as is a name Git wouldn't take for a branch.
 async fn refresh_remote_base(repo: &str, base: &str) -> BaseFetch {
     let Some((remote, branch)) = base.split_once('/') else {
         return BaseFetch::Skipped;
@@ -813,6 +813,7 @@ async fn refresh_remote_base(repo: &str, base: &str) -> BaseFetch {
     if remote.is_empty()
         || remote.starts_with('-')
         || branch.starts_with('-')
+        || !is_branch_name(repo, branch).await
         || branch_exists(repo, &format!("refs/heads/{base}")).await
         || !is_remote(repo, remote).await
     {
@@ -860,8 +861,19 @@ async fn refresh_remote_base(repo: &str, base: &str) -> BaseFetch {
     }
 }
 
+/// Whether Git takes `name` as a branch name (`refs/heads/<name>`).
+async fn is_branch_name(repo: &str, name: &str) -> bool {
+    crate::process::tokio_command("git")
+        .arg("check-ref-format")
+        .arg(format!("refs/heads/{name}"))
+        .current_dir(repo)
+        .output()
+        .await
+        .is_ok_and(|o| o.status.success())
+}
+
 /// Whether `name` is one of `repo`'s remotes.
-async fn is_remote(repo: &str, name: &str) -> bool {
+pub(crate) async fn is_remote(repo: &str, name: &str) -> bool {
     crate::process::tokio_command("git")
         .arg("config")
         .arg("--get")
@@ -2453,6 +2465,25 @@ mod tests {
         for bad in ["nope", "HEAD~1", "--output=/tmp/x", "main^{tree}", ""] {
             let err = create(bad).await.expect_err(bad);
             assert!(matches!(err.code, AppErrorCode::InvalidInput), "{bad}");
+        }
+        // A remote branch Git wouldn't take as a name is never fetched.
+        for bad in ["origin/a..b", "origin/x.lock", "origin/a b"] {
+            let err = create_worktree_fetched(
+                &db,
+                &EventEmitter::Noop,
+                &worktrees,
+                &root_wid,
+                Some(bad),
+                None,
+            )
+            .await
+            .expect_err(bad);
+            assert!(matches!(err.code, AppErrorCode::InvalidInput), "{bad}");
+            assert!(
+                !err.message.starts_with("Couldn't fetch"),
+                "{bad}: {}",
+                err.message
+            );
         }
     }
 

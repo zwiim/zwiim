@@ -1192,6 +1192,12 @@ pub async fn workspace_create_worktree(
             let mut host = GitHost::new(&state.db.conn, &state.data_dir);
             host.gh = state.gh.as_deref();
             let head = git_harness::pr_head(&host, &caller, number).await?;
+            // The pull request's branch is fetched from `origin`.
+            if !workspace::is_remote(&root.path, "origin").await {
+                return Err(ZwiimError::invalid_input(format!(
+                    "Pull request #{number}'s branch is fetched from the origin remote, and this repository has none"
+                )));
+            }
             Some(format!("origin/{head}"))
         }
         (None, base) => base,
@@ -2122,7 +2128,12 @@ pub async fn git_push(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<WorkspaceParams>,
 ) -> ZResult<Value> {
-    workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let row = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    if row.parent_id.is_none() {
+        return Err(ZwiimError::invalid_input(
+            "Only a worktree's branch is pushed here, not the repository folder's",
+        ));
+    }
     let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
     let mut host = GitHost::new(&state.db.conn, &state.data_dir);
     host.gh = state.gh.as_deref();
