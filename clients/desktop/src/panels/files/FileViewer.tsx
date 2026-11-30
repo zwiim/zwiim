@@ -5,7 +5,6 @@ import {
   delimiterFor,
   findInTable,
   findMatches,
-  imageMime,
   replaceInTable,
   replaceMatches,
   parseDelimited,
@@ -15,20 +14,7 @@ import {
   type DelimitedTable,
 } from "@zwiim/preview";
 import type { PdfHandle } from "@zwiim/preview/pdf";
-import { readSheet, type Sheet } from "@zwiim/preview/sheet";
-import { renderWord } from "@zwiim/preview/word";
-import {
-  fullFile,
-  hasCapability,
-  isMarkdown,
-  readChunks,
-  readFile,
-  readRange,
-  ZwiimClientError,
-  type DiffFile,
-  type FileContent,
-} from "@zwiim/sdk";
-import { Markdown } from "@/components/Markdown";
+import { fullFile, hasCapability, isMarkdown, readChunks, ZwiimClientError, type DiffFile } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
@@ -40,48 +26,28 @@ import { isModKey } from "@/lib/platform";
 import { diffLayout, markdownStyle } from "@/lib/prefs";
 import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
-import { cn } from "@/lib/utils";
 import { lineChanges } from "../DiffPanel";
-import { FileChanges } from "../FileChanges";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
-import { HtmlView } from "../preview/HtmlView";
-import { PdfView } from "../preview/PdfView";
-import { PreviewFailure, PreviewLoading } from "../preview/PreviewState";
-import { SheetEditor } from "../preview/SheetEditor";
-import { SheetView } from "../preview/SheetView";
-import { WordView } from "../preview/WordView";
-import { carryChanges, FileText, lineEnding, type LineChanges } from "./FileText";
-import { changedLines, lineDiff } from "./line-diff";
+import { PreviewLoading } from "../preview/PreviewState";
+import { ConflictBanner, useConflict } from "./conflict";
+import { carryChanges, lineEnding, type LineChanges } from "./FileText";
+import { lineDiff } from "./line-diff";
+import {
+  countLines,
+  head,
+  LARGE_TEXT_CHARS,
+  LARGE_TEXT_LINES,
+  LOAD_ALL_LINES,
+  useFileLoad,
+  type Typed,
+} from "./use-file-load";
+import { PreviewBody, TextBody } from "./ViewerBody";
 import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, ViewerMenu } from "./ViewerParts";
 
-type Shown =
-  | { text: FileContent }
-  | { image: string; bytes: number }
-  | { sheets: Sheet[] }
-  | { word: string }
-  | { pdf: true }
-  | { html: true }
-  | { none: true };
-
-/** Text past this many characters shows its start only, read-only, until Load all. */
-export const LARGE_TEXT_CHARS = 2 * 1024 * 1024;
-/** How long "Updated · lines …" stays after the file changes under you. */
-const UPDATED_MS = 3200;
+export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 
 const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
-
-/** `files.read` refuses a file too big for the editor; that is a state here, not an error. */
-function isTooLarge(e: unknown): boolean {
-  return e instanceof ZwiimClientError && e.code === "invalid_input" && /too large/i.test(e.message);
-}
-
-/** `text` up to its last line that ends within `chars`. */
-function head(text: string, chars: number): string {
-  const cut = text.slice(0, chars);
-  const nl = cut.lastIndexOf("\n");
-  return nl > 0 ? cut.slice(0, nl + 1) : cut;
-}
 
 /** `lines a–b` for the lines that changed, by index. */
 function linesLabel(lines: ReadonlySet<number>): string {
@@ -132,18 +98,8 @@ export function FileView({
   const controller = useController();
   const root = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState<Shown | null>(null);
-  const [failure, setFailure] = useState<unknown>(null);
-  const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [reloads, setReloads] = useState(0);
-  const loads = useRef(0);
-  const imageUrl = useRef<string | null>(null);
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  const kind = previewKind(name);
-  // A page renders only in the app, where it gets its own origin.
-  const page = kind === "html" && isTauri();
   const [mode, setMode] = useState<"rendered" | "source">("rendered");
   const markdownFile = isMarkdown(path);
   const [md, setMd] = useState<"preview" | "source" | "split">("preview");
@@ -151,22 +107,22 @@ export function FileView({
   const [sheetEdit, setSheetEdit] = useState<{ table: DelimitedTable; source: string; etag: string } | null>(null);
   // Typing is on; `textEdit` holds what was typed, once it differs from the file.
   const [editing, setEditing] = useState(startEditing);
-  const [textEdit, setTextEdit] = useState<{ source: string; etag: string; text: string } | null>(null);
+  const [textEdit, setTextEdit] = useState<Typed | null>(null);
+  const typedRef = useRef<Typed | null>(textEdit);
+  typedRef.current = textEdit;
   const [saving, setSaving] = useState(false);
   const [savedOnce, setSavedOnce] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-  // The file changed on disk under unsaved edits: what it is now, and whether the two are compared.
-  const [conflict, setConflict] = useState<{ theirs: FileContent } | null>(null);
-  const [comparing, setComparing] = useState(false);
-  // Lines that changed under you while you read, and when.
-  const [flash, setFlash] = useState<{ lines: Set<number> } | null>(null);
   const [wholeLarge, setWholeLarge] = useState(false);
-  // A file too large for `files.read`: its start, read as a range.
-  const [partial, setPartial] = useState<{ text: string; size: number } | null>(null);
   const [view, setView] = useState<"file" | "changes">("file");
   const [actual, setActual] = useState(false);
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
   const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+  // A page renders only in the app, where it gets its own origin.
+  const isPage = previewKind(path.slice(path.lastIndexOf("/") + 1)) === "html" && isTauri();
+  const load = useFileLoad({ workspaceId, path, page: isPage, mode, typed: typedRef });
+  const { kind, name, shown, setShown, failure, setFailure, loading, reloads, partial, flash, conflict, lastRead, refresh, revision } = load;
+  const page = isPage;
   const delimiter = delimiterFor(name);
   const compat = useHost((s) => s.connection.compat);
   const canWrite = hasCapability(compat, "files.write");
@@ -178,90 +134,14 @@ export function FileView({
   useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
   const book = usePref(markdownStyle) === "book";
   const layout = usePref(diffLayout);
-  const lastRead = useRef<FileContent | null>(null);
-  const editsRef = useRef({ textEdit, editing });
-  editsRef.current = { textEdit, editing };
-
-  const refresh = useCallback(async () => {
-    const load = ++loads.current;
-    setFailure(null);
-    if (kind === "external") return setShown({ none: true });
-    if (kind === "pdf" || (page && mode === "rendered")) {
-      setShown(kind === "pdf" ? { pdf: true } : { html: true });
-      setReloads((n) => n + 1);
-      return;
-    }
-    setLoading(true);
-    try {
-      let next: Shown;
-      if (kind === "image" || kind === "sheet" || kind === "word") {
-        const bytes = await readFile(controller.client, workspaceId, path);
-        if (kind === "sheet") next = { sheets: readSheet(bytes, name).sheets };
-        else if (kind === "word") next = { word: await renderWord(bytes) };
-        else {
-          // A read overtaken by a newer one must not revoke the URL that one shows.
-          if (load !== loads.current) return;
-          if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
-          imageUrl.current = URL.createObjectURL(new Blob([bytes as BlobPart], { type: imageMime(path) }));
-          next = { image: imageUrl.current, bytes: bytes.length };
-        }
-      } else {
-        let read: FileContent;
-        try {
-          read = await controller.client.request("files.read", { workspace_id: workspaceId, path });
-        } catch (e) {
-          // Too large to open whole: its start, read only, from a Host that reads ranges.
-          if (!isTooLarge(e) || !hasCapability(controller.client.state.compat, "file_ranges")) throw e;
-          const range = await readRange(controller.client, workspaceId, path, 0, LARGE_TEXT_CHARS);
-          if (load !== loads.current) return;
-          setPartial({ text: head(new TextDecoder().decode(range.bytes), LARGE_TEXT_CHARS), size: range.size });
-          setShown({ none: true });
-          return;
-        }
-        if (load !== loads.current) return;
-        setPartial(null);
-        const before = lastRead.current;
-        lastRead.current = read;
-        const { textEdit: typed } = editsRef.current;
-        if (before && before.etag !== read.etag && typed && typed.text !== typed.source && typed.etag !== read.etag) {
-          // Unsaved edits on a file that changed: nothing is replaced until the person says.
-          setConflict({ theirs: read });
-          return;
-        }
-        if (before && before.etag !== read.etag && before.content !== read.content) {
-          const lines = changedLines(before.content, read.content);
-          if (lines.size) setFlash({ lines });
-        }
-        next = { text: read };
-      }
-      if (load === loads.current) setShown(next);
-    } catch (e) {
-      if (load === loads.current) {
-        setShown(null);
-        setFailure(e);
-      }
-    } finally {
-      if (load === loads.current) setLoading(false);
-    }
-  }, [controller, workspaceId, path, kind, name, page, mode]);
-
-  // Once per file; ⋯ › Reload reads it again. Text alone also reloads when the workspace's files change.
-  const revision = useHost((s) => (kind === "text" ? (s.diffRevision[workspaceId] ?? 0) : 0));
-  useEffect(() => {
-    void refresh();
-  }, [refresh, revision]);
-  useEffect(
-    () => () => {
-      if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);
-    },
-    [],
-  );
-  useEffect(() => {
-    if (!flash) return;
-    const timer = setTimeout(() => setFlash(null), UPDATED_MS);
-    return () => clearTimeout(timer);
-  }, [flash]);
-  const onViewError = useCallback((e: unknown) => setFailure(e), []);
+  const onViewError = useCallback((e: unknown) => setFailure(e), [setFailure]);
+  const conflictActions = useConflict({
+    conflict,
+    setConflict: load.setConflict,
+    typed: textEdit,
+    setTyped: setTextEdit,
+    show: (file) => setShown({ text: file }),
+  });
 
   // What this branch changed in the file, for its change bars and the Changes view.
   const [diff, setDiff] = useState<{ file: DiffFile | null; patch: string | null } | null>(null);
@@ -319,13 +199,17 @@ export function FileView({
   const sheetEditable = !!delimiter && !!sheet && !sheet.truncated && canWrite;
   const read = shown && "text" in shown ? shown.text : null;
   const markdown = markdownFile && !!read;
-  const large = !!read && read.content.length > LARGE_TEXT_CHARS && !wholeLarge;
-  const readText = read ? (large ? head(read.content, LARGE_TEXT_CHARS) : read.content) : null;
+  // Each line is a row on the page: past the caps only the start shows, read only.
+  const totalLines = useMemo(() => (read ? countLines(read.content) : 0), [read]);
+  const tooBig = !!read && (read.content.length > LARGE_TEXT_CHARS || totalLines > LARGE_TEXT_LINES);
+  const large = tooBig && !wholeLarge;
+  const canLoadAll = totalLines <= LOAD_ALL_LINES;
+  const readText = read ? (large ? head(read.content, LARGE_TEXT_CHARS, LARGE_TEXT_LINES) : read.content) : null;
   const text = read ? (textEdit?.text ?? readText) : partial ? partial.text : null;
   // Typing and replace save the whole text back, so only text the Host read
-  // exactly (no U+FFFD standing in for bytes it could not decode), whole, into a file it can write.
-  const replaceable =
-    !!read && canWrite && !read.readonly && !read.content.includes("�") && read.content.length <= LARGE_TEXT_CHARS;
+  // exactly (no U+FFFD standing in for bytes it could not decode), whole and
+  // not too big to draw, into a file it can write.
+  const replaceable = !!read && canWrite && !read.readonly && !read.content.includes("\uFFFD") && !tooBig;
   // Typing goes through a textarea, which has only "\n": text with one kind of
   // line ending is edited and saved back with that ending, mixed ones only by replace.
   const eol = replaceable ? lineEnding(read.content) : null;
@@ -335,6 +219,7 @@ export function FileView({
   const readOnly = (!!read && !canType) || !!partial;
   const preview = markdown && md === "preview";
   const largeBytes = useMemo(() => (large && read ? new Blob([read.content]).size : 0), [large, read]);
+  const shownLines = large && readText !== null ? countLines(readText) : 0;
 
   function startEdit() {
     if (sheetEditable && !sheetEdit) return void startSheetEdit();
@@ -352,8 +237,8 @@ export function FileView({
     setSheetEdit(null);
     setTextEdit(null);
     setEditError(null);
-    setConflict(null);
-    setComparing(false);
+    // During a conflict the file is what the agent left, not what was read.
+    conflictActions.revert();
     setEditing(false);
     if (onStopEditing) onStopEditing();
   }
@@ -378,36 +263,13 @@ export function FileView({
     } catch (e) {
       if (e instanceof ZwiimClientError && e.code === "file_changed" && !sheetEdit) {
         // Someone wrote it since: say so and ask, with what it is now.
-        const theirs = await controller.client.request("files.read", { workspace_id: workspaceId, path }).catch(() => null);
-        if (theirs) {
-          lastRead.current = theirs;
-          setConflict({ theirs });
-        } else setEditError(errorMessage(e));
+        if (!(await load.conflictFromDisk())) setEditError(errorMessage(e));
       } else if (e instanceof ZwiimClientError && e.code === "file_changed") {
         setEditError("This file changed on disk since you started editing. Revert to see the latest version.");
       } else setEditError(errorMessage(e));
     } finally {
       setSaving(false);
     }
-  }
-
-  /** Keep the typed text over what the file is now: Save will write it. */
-  function keepMine() {
-    if (!conflict || !textEdit) return;
-    const { theirs } = conflict;
-    setShown({ text: theirs });
-    setTextEdit(textEdit.text === theirs.content ? null : { source: theirs.content, etag: theirs.etag, text: textEdit.text });
-    setConflict(null);
-    setComparing(false);
-  }
-
-  /** Drop the typing for what the file is now. */
-  function useTheirs() {
-    if (!conflict) return;
-    setShown({ text: conflict.theirs });
-    setTextEdit(null);
-    setConflict(null);
-    setComparing(false);
   }
 
   // What find searches: the text as shown in lines, or the rendered page. A
@@ -558,115 +420,62 @@ export function FileView({
             ? "Editing · no changes yet"
             : null;
   const changed = !given && diff?.file && read ? diff.file : null;
+  const { comparing } = conflictActions;
   const compareLines = useMemo(
     () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
     [comparing, conflict, textEdit],
   );
-  const [opened, setOpened] = useState<Record<number, number>>({});
+  const changesLines = useMemo(
+    () =>
+      view === "changes" && diff?.file && read ? fullFile(diff.patch, diff.file.change === "deleted" ? null : read.content) : null,
+    [view, diff, read],
+  );
 
   const body = () => {
-    if (failure) return <PreviewFailure error={failure} name={name} opening={opening} onOpen={() => void openElsewhere()} />;
-    if (partial)
-      return <FileText text={partial.text} path={path} matches={matches} current={at(find, matches.length)} />;
-    if (shown && "none" in shown)
-      return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="file-no-preview">
-          <p className="text-muted-foreground text-xs">
-            No preview for <span className="text-foreground font-mono">{name}</span> here yet.
-          </p>
-          <Button size="sm" variant="outline" disabled={opening} onClick={() => void openElsewhere()}>
-            {opening && <Loader2 className="animate-spin" />} Open in default app
-          </Button>
-        </div>
-      );
-    if (shown && "pdf" in shown)
-      return <PdfView key={reloads} workspaceId={workspaceId} path={path} onError={onViewError} onHandle={setPdf} />;
-    if (shown && "html" in shown) return <HtmlView workspaceId={workspaceId} path={path} reloadKey={reloads} onError={onViewError} />;
-    if (sheetEdit)
-      return (
-        <SheetEditor
-          table={sheetEdit.table}
-          onChange={(table) => setSheetEdit((e) => e && { ...e, table })}
-          matches={cellMatches}
-          current={at(find, cellMatches.length)}
-        />
-      );
-    if (shown && "sheets" in shown) return <SheetView sheets={shown.sheets} />;
-    if (shown && "word" in shown) return <WordView html={shown.word} />;
-    if (shown && "image" in shown)
-      return (
-        <div
-          className={cn("bg-muted/40 min-h-0 flex-1 overflow-auto p-4", !actual && "grid place-items-center")}
-          data-testid="file-image-box"
-        >
-          <img
-            className={cn("rounded-chip shadow-sm", !actual && "max-h-full max-w-full object-contain")}
-            src={shown.image}
-            alt={name}
-            data-testid="file-image"
-            onLoad={(e) => setImageSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-          />
-        </div>
-      );
-    if (!shown || text === null) return <PreviewLoading />;
-    if (compareLines)
-      return (
-        <div className="min-h-0 flex-1 overflow-auto" data-testid="file-compare">
-          <p className="text-muted-foreground border-b px-4 py-1.5 text-xs">Your edits, against the file as the agent left it</p>
-          <FileChanges
-            path={path}
-            lines={compareLines}
-            layout={layout}
-            opened={opened}
-            onReveal={(at, more) => setOpened((o) => ({ ...o, [at]: (o[at] ?? 0) + more }))}
-          />
-        </div>
-      );
-    if (view === "changes" && diff?.file && read)
-      return (
-        <div className="min-h-0 flex-1 overflow-auto" data-testid="file-changes-view">
-          <FileChanges
-            path={path}
-            lines={fullFile(diff.patch, diff.file.change === "deleted" ? null : read.content)}
-            layout={layout}
-            opened={opened}
-            onReveal={(at, more) => setOpened((o) => ({ ...o, [at]: (o[at] ?? 0) + more }))}
-          />
-        </div>
-      );
-    const rendered = (
-      <div
-        className="min-h-0 flex-1 overflow-auto"
-        data-testid="file-markdown"
-        title={editable && !inEdit ? "Double-click to edit" : undefined}
-        onDoubleClick={() => editable && !inEdit && startEdit()}
-      >
-        <Markdown text={text} className={book ? "markdown-book px-8 py-10" : "max-w-3xl px-6 py-4"} />
-      </div>
-    );
-    if (preview) return rendered;
-    const source = (
-      <FileText
-        text={text}
+    const preview_ = PreviewBody({
+      workspaceId,
+      path,
+      shown,
+      failure,
+      reloads,
+      opening,
+      onOpenElsewhere: () => void openElsewhere(),
+      onError: onViewError,
+      onPdf: setPdf,
+      sheet: sheetEdit && {
+        table: sheetEdit.table,
+        onChange: (table) => setSheetEdit((e) => e && { ...e, table }),
+        matches: cellMatches,
+        current: at(find, cellMatches.length),
+      },
+      actual,
+      onImageSize: setImageSize,
+    });
+    if (failure || !partial) {
+      if (preview_ !== null) return preview_;
+    }
+    if (text === null || (!read && !partial)) return <PreviewLoading />;
+    return (
+      <TextBody
         path={path}
-        changes={shownChanges}
-        bars={!given}
-        flash={flash?.lines}
-        matches={matches}
-        current={at(find, matches.length)}
-        onChange={typing ? (v) => edit(eol === "\r\n" ? v.replace(/\n/g, "\r\n") : v) : undefined}
-        onCaret={(line, col) => setCaret({ line, col })}
-        onDoubleClick={editable && !inEdit ? startEdit : undefined}
+        text={text}
+        layout={layout}
+        compare={compareLines}
+        changes={changesLines}
+        markdown={markdown ? md : null}
+        book={book}
+        lines={{
+          changes: shownChanges,
+          bars: !given,
+          flash: flash?.lines,
+          matches,
+          current: at(find, matches.length),
+          onChange: typing ? (v) => edit(eol === "\r\n" ? v.replace(/\n/g, "\r\n") : v) : undefined,
+          onCaret: (line, col) => setCaret({ line, col }),
+        }}
+        editable={editable && !inEdit ? startEdit : null}
       />
     );
-    if (markdown && md === "split")
-      return (
-        <div className="grid min-h-0 flex-1 grid-cols-2">
-          <div className="flex min-h-0 min-w-0 flex-col border-r">{source}</div>
-          {rendered}
-        </div>
-      );
-    return source;
   };
 
   return (
@@ -762,31 +571,19 @@ export function FileView({
         />
       </div>
       {conflict && (
-        <Banner
-          tone="warn"
-          actions={
-            <>
-              <Button size="xs" variant="ghost" aria-pressed={comparing} onClick={() => setComparing((c) => !c)}>
-                Compare
-              </Button>
-              <Button size="xs" variant="outline" onClick={keepMine}>
-                Keep mine
-              </Button>
-              <Button size="xs" variant="outline" onClick={useTheirs}>
-                Use agent's version
-              </Button>
-            </>
-          }
-        >
-          <span className="font-medium">The agent changed this file while you were editing.</span> Your edits are not saved yet.
-        </Banner>
+        <ConflictBanner
+          comparing={comparing}
+          onCompare={() => conflictActions.setComparing((c) => !c)}
+          onKeepMine={conflictActions.keepMine}
+          onUseTheirs={conflictActions.useTheirs}
+        />
       )}
       {(large || partial) && (
         <Banner
           tone="info"
           actions={
             <>
-              {large && (
+              {large && canLoadAll && (
                 <Button size="xs" variant="outline" onClick={() => setWholeLarge(true)}>
                   Load all
                 </Button>
@@ -798,9 +595,11 @@ export function FileView({
           }
         >
           <span className="font-medium">
-            Large file, {sizeLabel(partial ? partial.size : largeBytes)}.
+            Large file, {sizeLabel(partial ? partial.size : largeBytes)}
+            {read && `, ${totalLines.toLocaleString("en-US")} lines`}.
           </span>{" "}
-          Showing the first {sizeLabel(LARGE_TEXT_CHARS)}, read only.
+          Showing the first {(partial ? countLines(partial.text) : shownLines).toLocaleString("en-US")} lines, read only.
+          {large && !canLoadAll && " Too long to show whole here: open it in its own app."}
         </Banner>
       )}
       {find.open && findIn && (

@@ -184,7 +184,7 @@ describe("files panel", () => {
     // Too large to open whole: its start, read only, from a range.
     t.handlers["files.download"] = (p) => ({ name: "big.bin", mime_type: "text/plain", size: 60 * 1024 * 1024, offset: p.offset, data: btoa("head\nmore\n") });
     await mount(t, <FileView workspaceId="w1" path="big.bin" />);
-    expect(screen.getByTestId("file-banner").textContent).toContain("Large file, 60.0 MB. Showing the first 2.0 MB, read only.");
+    expect(screen.getByTestId("file-banner").textContent).toContain("Large file, 60.0 MB. Showing the first 2 lines, read only.");
     expect(screen.queryByRole("button", { name: "Load all" })).toBeNull();
     expect([...screen.getByTestId("file-content").querySelectorAll("[data-line]")].map((r) => r.textContent)).toEqual(["head", "more"]);
     expect(screen.getByTestId("file-status").textContent).toContain("Read only");

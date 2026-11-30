@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { FileView } from "@/panels/FilesPanel";
-import { LARGE_TEXT_CHARS } from "@/panels/files/FileViewer";
+import { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES } from "@/panels/files/FileViewer";
+import { countLines, head } from "@/panels/files/use-file-load";
 import { changedLines, lineDiff } from "@/panels/files/line-diff";
 import { FakeTransport, tick } from "./fakes";
 
@@ -199,12 +200,51 @@ describe("file viewer", () => {
     const big = line.repeat(LARGE_TEXT_CHARS / line.length + 10);
     const { t } = textHost("big.log", big);
     await mount(t, <FileView workspaceId="w1" path="big.log" />);
-    expect(screen.getByTestId("file-banner").textContent).toContain("Showing the first 2.0 MB, read only.");
+    expect(screen.getByTestId("file-banner").textContent).toContain(
+      `Showing the first ${(LARGE_TEXT_CHARS / line.length).toLocaleString("en-US")} lines, read only.`,
+    );
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(lines().length).toBe(LARGE_TEXT_CHARS / line.length);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Load all" })));
     expect(screen.queryByTestId("file-banner")).toBeNull();
     expect(lines().length).toBe(LARGE_TEXT_CHARS / line.length + 10);
+  });
+
+  it("draws at most 10,000 lines of a long file, and offers Load all only while it stays drawable", async () => {
+    const { t } = textHost("long.log", "x\n".repeat(LARGE_TEXT_LINES + 5));
+    await mount(t, <FileView workspaceId="w1" path="long.log" />);
+    expect(lines().length).toBe(LARGE_TEXT_LINES);
+    expect(screen.getByTestId("file-banner").textContent).toContain("10,005 lines. Showing the first 10,000 lines, read only.");
+    expect(screen.getByRole("button", { name: "Load all" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    cleanup();
+
+    const huge = textHost("huge.log", "x\n".repeat(LOAD_ALL_LINES + 1));
+    await mount(huge.t, <FileView workspaceId="w1" path="huge.log" />);
+    expect(lines().length).toBe(LARGE_TEXT_LINES);
+    expect(screen.queryByRole("button", { name: "Load all" })).toBeNull();
+    const banner = screen.getByTestId("file-banner");
+    expect(banner.textContent).toContain("open it in its own app");
+    expect(within(banner).getByRole("button", { name: "Open in default app" })).toBeTruthy();
+  });
+
+  it("cuts a file at whole lines, by characters or by lines", () => {
+    expect(head("ab\ncd\nef", 5, 10)).toBe("ab\n");
+    expect(head("a\nb\nc\n", 100, 2)).toBe("a\nb\n");
+    expect(head("a\nb", 100, 10)).toBe("a\nb");
+    expect(head("abcdef", 3, 10)).toBe("abc");
+    expect([countLines(""), countLines("a"), countLines("a\n"), countLines("a\nb")]).toEqual([0, 1, 1, 2]);
+  });
+
+  it("shows the file as the agent left it when editing stops during a conflict", async () => {
+    const { t, agent } = textHost("a.txt", "one\n");
+    await mount(t, <FileView workspaceId="w1" path="a.txt" />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(box(), { target: { value: "mine\n" } });
+    await agent("agent\n");
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+    expect(screen.queryByTestId("agent-edit-banner")).toBeNull();
+    expect(lines().map((l) => l.textContent)).toEqual(["agent"]);
   });
 
   it("shows an image to fit or at its size, with what it is", async () => {
