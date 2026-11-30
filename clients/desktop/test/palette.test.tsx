@@ -292,4 +292,22 @@ describe("the ⌘K palette", () => {
     expect(sheet()).toBeTruthy();
     c.dispose();
   });
+
+  it("gives focus back to where it was after ⌘/ swaps the palette for the sheet", async () => {
+    const c = await mount(paletteHost());
+    const before = screen.getAllByRole("button", { name: "New session" })[0]!;
+    before.focus();
+    mod("k");
+    await tick();
+    fireEvent.keyDown(box(), { key: "/", ...(platform() === "macos" ? { metaKey: true } : { ctrlKey: true }) });
+    await tick();
+    expect(palette()).toBeNull();
+    const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await tick();
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
+    expect(document.activeElement).toBe(before);
+    c.dispose();
+  });
 });

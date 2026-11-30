@@ -31,7 +31,7 @@ import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { filesHidden, filesIgnored, rememberAgentChoices } from "@/lib/prefs";
 import { needingYou } from "@/lib/jump";
 import { sessionState, STATE_DOT } from "@/lib/session-state";
-import { commandEnabled, runCommand, shortcut, type ShortcutId } from "@/lib/shortcuts";
+import { commandEnabled, matchesCommand, runCommand, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { useChangedFiles, useFindFiles } from "@/panels/files/queries";
@@ -389,6 +389,11 @@ export function CommandPalette({
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
+    // ⌘/ hands over to the sheet from here, so focus goes back to the opener first and the sheet returns it there.
+    if (matchesCommand(e, "shortcut-sheet")) {
+      e.preventDefault();
+      return finish(() => runCommand("shortcut-sheet"));
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (shown.length) setActive((at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length);
