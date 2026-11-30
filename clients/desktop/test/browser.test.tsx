@@ -1004,6 +1004,42 @@ describe("browser panel", () => {
     }
   });
 
+  it("reads the steps and their pictures only while the Browser shows", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    // A step no other test has, so its picture is not in the shared cache.
+    t.handlers["browser.timeline.list"] = () => ({ steps: [step(77, "Opened the repository")] });
+    t.handlers["browser.timeline.image"] = () => ({ jpeg: "ZmFrZQ==" });
+    const client = new HostClient({ transport: t });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    const panel = (active: boolean) => (
+      <HostProvider value={controller}>
+        <BrowserPanel workspaceId="w1" sessionId="s1" active={active} />
+      </HostProvider>
+    );
+    const { rerender } = render(panel(false));
+    controller.watchBrowser();
+    await tick();
+    await act(async () => t.frame({ type: "browser.snapshot", tabs: [tab("a")], engine: { state: "running", version: "1" } } as never));
+    vi.useFakeTimers();
+    try {
+      await act(async () => t.frame({ type: "browser.agent.action", action: { tab_id: "a", kind: "click", x: 1, y: 1 } } as never));
+      await act(async () => vi.advanceTimersByTime(5000));
+      const reads = () => t.calls.filter((c) => c.op === "browser.timeline.list" || c.op === "browser.timeline.image").map((c) => c.op);
+      expect(reads()).toEqual([]);
+      expect(screen.queryByRole("region", { name: "Agent steps" })).toBeNull();
+      rerender(panel(true));
+      await tick();
+      expect(reads()).toEqual(["browser.timeline.list", "browser.timeline.image"]);
+      expect(screen.getByRole("region", { name: "Agent steps" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows no strip under the person's own tab", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });

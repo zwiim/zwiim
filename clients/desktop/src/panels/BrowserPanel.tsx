@@ -124,7 +124,7 @@ export function BrowserPanel({
   const root = useRef<HTMLDivElement>(null);
   const recording = useRecording();
   // What the session's agent did, along the bottom; a replay draws over the page.
-  const { steps, more, older } = useBrowserSteps(sessionId);
+  const { steps, more, older } = useBrowserSteps(sessionId, active);
   const replay = useReplay(steps, sessionId);
   const working = useHost((s) => {
     const summary = sessionId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId) : undefined;
@@ -467,7 +467,8 @@ export function BrowserPanel({
           </>
         )}
       </div>
-      {stepsShown && sessionId && (
+      {/* Hidden, the strip fetches no pictures. */}
+      {stepsShown && active && sessionId && (
         <BrowserStepsStrip sessionId={sessionId} steps={steps} more={more} onOlder={older} working={working} replay={replay} />
       )}
     </div>

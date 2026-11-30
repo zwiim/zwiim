@@ -57,10 +57,11 @@ function useStepImage(sessionId: string, seq: number | null): string | null {
 }
 
 /**
- * The session's steps, oldest first. Read on mount, again as its agent works
- * in one of its tabs, and older ones on request. None without a session.
+ * The session's steps, oldest first. Read only while `active` (the Browser
+ * tab on screen): once as it becomes so, again as its agent works in one of
+ * its tabs, and older ones on request. None without a session.
  */
-export function useBrowserSteps(sessionId: string | null) {
+export function useBrowserSteps(sessionId: string | null, active = true) {
   const controller = useController();
   const [steps, setSteps] = useState<BrowserStep[]>([]);
   const [more, setMore] = useState(false);
@@ -86,15 +87,25 @@ export function useBrowserSteps(sessionId: string | null) {
     );
   }, [controller, sessionId, merge]);
 
+  // A new session starts empty; whether there are older steps is known from its first read.
+  const firstRead = useRef(true);
   useEffect(() => {
     setSteps([]);
     setMore(false);
+    firstRead.current = true;
+  }, [sessionId]);
+  useEffect(() => {
+    if (!active) return;
     let live = true;
-    void read().then((s) => live && s && setMore(s.length >= PAGE));
+    void read().then((s) => {
+      if (!live || !s || !firstRead.current) return;
+      firstRead.current = false;
+      setMore(s.length >= PAGE);
+    });
     return () => {
       live = false;
     };
-  }, [read]);
+  }, [read, active]);
 
   // The agent acting in one of this session's tabs: its step lands once the action is done.
   const acted = useHost((s) => {
@@ -109,8 +120,9 @@ export function useBrowserSteps(sessionId: string | null) {
   latestRead.current = read;
   const throttle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Hidden, nothing is read; showing again reads once (above).
   useEffect(() => {
-    if (!acted) return;
+    if (!acted || !active) return;
     if (!throttle.current)
       throttle.current = setTimeout(() => {
         throttle.current = null;
@@ -118,7 +130,14 @@ export function useBrowserSteps(sessionId: string | null) {
       }, REFRESH_MS);
     if (settle.current) clearTimeout(settle.current);
     settle.current = setTimeout(() => void latestRead.current(), SETTLE_MS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [acted]);
+  useEffect(() => {
+    if (active) return;
+    if (throttle.current) clearTimeout(throttle.current);
+    if (settle.current) clearTimeout(settle.current);
+    throttle.current = settle.current = null;
+  }, [active]);
   useEffect(
     () => () => {
       if (throttle.current) clearTimeout(throttle.current);
