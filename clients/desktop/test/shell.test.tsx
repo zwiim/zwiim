@@ -1096,6 +1096,34 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("keeps a renamed file's tab and unsaved typing, and saves to its new name", async () => {
+      const t = gitHost();
+      let names = [{ name: "a.txt", path: "a.txt", kind: "file" }];
+      t.handlers["workspace.tree"] = () => names;
+      t.handlers["files.rename"] = (p) => {
+        names = [{ name: p.new_name, path: p.new_name, kind: "file" }];
+        return { path: p.new_name };
+      };
+      t.handlers["files.write"] = (p) => ({ path: p.path, etag: "e2", mtime_ms: null, readonly: false, line_ending: "lf" });
+      const c = await withFileTab(t);
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "File text" }), { target: { value: "typed, not saved" } });
+      fireEvent.contextMenu(within(screen.getByTestId("file-tree")).getByText("a.txt"));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "New name" }), { target: { value: "b.txt" } });
+      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      await tick();
+      await tick();
+      expect(activeTab()).toEqual(["b.txt"]);
+      expect((screen.getByRole("textbox", { name: "File text" }) as HTMLTextAreaElement).value).toBe("typed, not saved");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await tick();
+      expect(t.calls.filter((x) => x.op === "files.write").map((x) => x.params)).toEqual([
+        { workspace_id: "w2", path: "b.txt", content: "typed, not saved", etag: "e" },
+      ]);
+      c.dispose();
+    });
+
     it("shows a viewer's path in Files from its breadcrumb", async () => {
       const c = await withFileTab();
       fireEvent.click(within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: /Git/ }));

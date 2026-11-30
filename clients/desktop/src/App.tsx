@@ -253,13 +253,18 @@ const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
   { id: "browser", label: "Browser", icon: Globe },
 ];
 
-/** A file opened beside the conversation. Its changes show in the panel's Diff tab, never here. */
+/**
+ * A file opened beside the conversation. Its changes show in the panel's Diff
+ * tab, never here. `id` stays when the file is renamed, so its tab (and any
+ * typing not yet saved) moves with it.
+ */
 interface OpenDoc {
+  id: string;
   workspaceId: string;
   path: string;
 }
 
-const docKey = (d: OpenDoc) => `file:${d.workspaceId}:${d.path}`;
+const docKey = (d: OpenDoc) => d.id;
 
 export function Workbench({
   bridge,
@@ -443,9 +448,13 @@ export function Workbench({
     setActiveDoc(null);
   }
 
-  function openDoc(doc: OpenDoc) {
-    setDocs((all) => (all.some((d) => docKey(d) === docKey(doc)) ? all : [...all, doc]));
-    setActiveDoc(docKey(doc));
+  /** Show the file's tab, opening one if it has none here (with `id`, the tab closed last). */
+  function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
+    const open = docs.find((d) => d.workspaceId === doc.workspaceId && d.path === doc.path);
+    if (open) return setActiveDoc(docKey(open));
+    const next: OpenDoc = { ...doc, id: doc.id ?? crypto.randomUUID() };
+    setDocs((all) => [...all, next]);
+    setActiveDoc(docKey(next));
   }
 
   /** The chat a file goes to: the one on screen, else the newest in the worktree. */
@@ -465,15 +474,13 @@ export function Workbench({
   /** A file or folder was renamed: its open tabs, and those of what it holds, follow it. */
   function moveDocs(id: string, from: string, to: string) {
     const moved = (d: OpenDoc) => (d.workspaceId === id ? movedPath(d.path, from, to) : null);
-    setDocs((all) => all.map((d) => {
-      const path = moved(d);
-      return path === null ? d : { ...d, path };
-    }));
-    setActiveDoc((key) => {
-      const doc = key ? docs.find((d) => docKey(d) === key) : undefined;
-      const path = doc && moved(doc);
-      return doc && path !== null && path !== undefined ? docKey({ ...doc, path }) : key;
-    });
+    // The id stays: the tab, and its unsaved typing, follow the new path.
+    setDocs((all) =>
+      all.map((d) => {
+        const path = moved(d);
+        return path === null ? d : { ...d, path };
+      }),
+    );
   }
 
   function closeDoc(key: string) {
