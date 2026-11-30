@@ -29,7 +29,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { filesHidden, filesIgnored, rememberAgentChoices } from "@/lib/prefs";
-import { needingYou } from "@/lib/jump";
+import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { sessionState, STATE_DOT } from "@/lib/session-state";
 import { commandEnabled, matchesCommand, runCommand, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
@@ -87,6 +87,7 @@ export function CommandPalette({
   request,
   workspace,
   sessionId,
+  shownChat,
   askChat,
   settings,
   onClose,
@@ -101,8 +102,10 @@ export function CommandPalette({
   request: PaletteRequest;
   /** The worktree shown, where files are found and new sessions start; null when none can be. */
   workspace: WorkspaceInfo | null;
-  /** The chat on screen. */
+  /** The chat the worktree shows (behind a file tab too). */
   sessionId: string | null;
+  /** The chat on screen, where ⌘J goes on from; null while a file or the terminals show. */
+  shownChat: string | null;
   /** The chat "Ask" sends to (the one on screen, else the worktree's newest); null when there is none. */
   askChat: string | null;
   settings: Pick<SettingsContext, "bridge" | "remote" | "account" | "link" | "updateHint" | "workspaceId">;
@@ -227,7 +230,8 @@ export function CommandPalette({
     if (drill === "model") return modelStep ? modelGroups(query, modelStep) : [];
     if (drill === "worktree") return [{ caption: "Worktrees", rows: worktreeRows(query, worktrees) }];
     const suggested: Row[] = [];
-    const first = waiting[0];
+    // The chat ⌘J would open from here, named and opened as itself.
+    const first = nextNeedingYou(waiting, shownChat);
     const firstChat = first && chats.find((c) => c.sessionId === first.sessionId);
     if (first && firstChat) {
       const asker = byWorkspace[first.workspaceId]?.find((s) => s.session_id === first.sessionId)?.agent;
@@ -238,7 +242,7 @@ export function CommandPalette({
         icon: "need",
         need: true,
         combo: shortcut("jump").combo,
-        run: { kind: "command", id: "jump" },
+        run: { kind: "chat", workspaceId: first.workspaceId, sessionId: first.sessionId },
       });
     }
     if (changedFiles && changedFiles.length > 0 && commandEnabled("show-review")) {

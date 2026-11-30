@@ -587,7 +587,8 @@ export function Workbench({
     selectSession(chat);
   }
 
-  /** ⌘J: the next chat that waits on the person, this worktree's first. */
+  /** ⌘J: the next chat that waits on the person, this worktree's first, after the one on screen. */
+  const shownChat = pane === "workspace" && activeDoc === null ? sessionId : null;
   const anyWaiting = useHost((s) =>
     Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")),
   );
@@ -595,8 +596,7 @@ export function Workbench({
     "jump",
     () => {
       const state = controller.store.getState();
-      const shown = pane === "workspace" && activeDoc === null ? sessionId : null;
-      const next = nextNeedingYou(needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId), shown);
+      const next = nextNeedingYou(needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId), shownChat);
       if (!next) return;
       setWorkspaceId(next.workspaceId);
       selectSession(next.sessionId);
@@ -790,6 +790,7 @@ export function Workbench({
           request={palette}
           workspace={workspace && !readOnly ? workspace : null}
           sessionId={pane === "workspace" ? sessionId : null}
+          shownChat={shownChat}
           askChat={workspace && !readOnly ? chatFor(workspace.workspace_id) : null}
           settings={{ bridge, remote, account, link: remote ? link : undefined, updateHint: updates.hint, workspaceId }}
           onClose={() => setPalette(null)}

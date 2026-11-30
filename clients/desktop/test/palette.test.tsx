@@ -310,4 +310,29 @@ describe("the ⌘K palette", () => {
     expect(document.activeElement).toBe(before);
     c.dispose();
   });
+
+  it("names the chat ⌘J would open and opens that one", async () => {
+    const t = paletteHost();
+    t.handlers["session.list"] = (p) =>
+      p.workspace_id === "w1"
+        ? [session("s1", "Fix flaky test", "2026-02-01T00:00:00Z", { attention: "needs_you", live: true })]
+        : [session("s9", "Approve the plan", "2026-01-01T00:00:00Z", { attention: "needs_you", live: true })];
+    const c = await mount(t);
+    const suggestion = () => within(screen.getByRole("group", { name: "Suggested in repo-w1" })).getAllByRole("option")[0]!;
+    mod("k");
+    await tick();
+    expect(suggestion().textContent).toContain("Fix flaky test");
+    expect(suggestion().querySelector("kbd")?.textContent).toBe(platform() === "macos" ? "⌘J" : "Ctrl+J");
+    press("Enter");
+    await tick();
+    expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByRole("button", { name: /^Fix flaky test/ }).getAttribute("aria-current")).toBe("page");
+    // From that chat, the next one that waits, in the other worktree.
+    mod("k");
+    await tick();
+    expect(suggestion().textContent).toContain("Approve the plan");
+    press("Enter");
+    await tick();
+    expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByRole("button", { name: /^Approve the plan/ }).getAttribute("aria-current")).toBe("page");
+    c.dispose();
+  });
 });
