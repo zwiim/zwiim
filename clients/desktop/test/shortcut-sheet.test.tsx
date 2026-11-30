@@ -35,6 +35,9 @@ describe("the shortcut sheet", () => {
     const terminal = within(dialog).getByRole("region", { name: "Terminal" });
     expect(terminal.textContent).toContain("ClearIn the terminal⌘K");
     expect(within(dialog).getByRole("region", { name: "Sessions and worktrees" }).textContent).toContain("Close tabIn the page: closes its tab⌘W");
+    expect(dialog.textContent).toContain(
+      "Shortcuts follow focus: in the terminal ⌘K clears it; in a browser page ⌘T, ⌘W and ⌘P act on the page.",
+    );
     fireEvent.change(screen.getByRole("textbox", { name: "Search shortcuts" }), { target: { value: "nothing like this" } });
     expect(within(dialog).getByText("No shortcut matches “nothing like this”.")).toBeTruthy();
   });

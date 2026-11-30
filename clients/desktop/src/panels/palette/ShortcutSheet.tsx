@@ -99,7 +99,7 @@ export function ShortcutSheet({ onClose }: { onClose(): void }) {
         )}
       </div>
       <p className="bg-sidebar text-muted-foreground flex h-10 shrink-0 items-center border-t px-5 text-xs">
-        {`Shortcuts follow focus: in the terminal ${hint("palette")} clears it, in a browser page ${hint("new-chat")} and ${hint("close-tab")} act on its tabs.`}
+        {`Shortcuts follow focus: in the terminal ${hint("terminal-clear")} clears it; in a browser page ${hint("new-chat")}, ${hint("close-tab")} and ${hint("open-file")} act on the page.`}
       </p>
     </Dialog>
   );
