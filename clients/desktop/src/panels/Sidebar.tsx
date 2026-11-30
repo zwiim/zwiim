@@ -170,6 +170,13 @@ export function Sidebar(props: SidebarProps) {
   );
   // The root whose click is reading it or preparing its worktree.
   const [opening, setOpening] = useState<string | null>(null);
+  // A worktree the New worktree dialog just made: its row flashes in once.
+  const [fresh, setFresh] = useState<string | null>(null);
+  useEffect(() => {
+    if (fresh === null) return;
+    const t = window.setTimeout(() => setFresh(null), FRESH_MS);
+    return () => window.clearTimeout(t);
+  }, [fresh]);
   // One inspect or dialog at a time, from + or a root's click.
   const busy = adding || opening !== null || publishing !== null;
   const [folds, setFolds] = useState(sidebarFolds);
@@ -466,6 +473,8 @@ export function Sidebar(props: SidebarProps) {
     opening,
     onOpenRoot: openRoot,
     onNewWorktree: (id: string) => void newWorktree(id),
+    fresh,
+    onFresh: setFresh,
   };
 
   return (
@@ -1117,7 +1126,13 @@ type RowProps = SidebarProps & {
   onNewWorktree(rootId: string): void;
   /** A current Host: a root is selected only read-only, through its earlier-sessions row. */
   publishable: boolean;
+  /** The worktree just made from the New worktree dialog, whose row flashes in. */
+  fresh: string | null;
+  onFresh(id: string): void;
 };
+
+/** How long a new worktree's row keeps its flash (the animation's own length, and a little more). */
+const FRESH_MS = 2000;
 
 function WorkspaceRow(props: RowProps) {
   const online = useOnline();
@@ -1158,6 +1173,8 @@ function WorkspaceRow(props: RowProps) {
         className={cn(
           "group hover:bg-sidebar-accent relative flex items-center rounded-md pr-1 transition-colors",
           (selected || holdsSelected) && "bg-sidebar-accent",
+          // A new worktree flashes in: a glow that settles, or only a fade with reduced motion.
+          props.fresh === w.workspace_id && "motion-safe:animate-line-flash motion-reduce:animate-fade-in",
           movable && moves.canDrag && "cursor-grab",
         )}
         {...(!w.removed && moves.dragProps(source, label))}
@@ -1277,6 +1294,7 @@ function WorkspaceRow(props: RowProps) {
           onClose={() => setCreating(false)}
           onCreated={(id) => {
             props.onFold(w.workspace_id, false);
+            props.onFresh(id);
             props.onSelectWorkspace(id);
           }}
           onStarted={props.onSessionStarted}

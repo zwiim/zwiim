@@ -13,6 +13,8 @@ import { HostProvider } from "@/lib/host-context";
 import { DiffPanel, uncommittedPaths } from "@/panels/DiffPanel";
 import { SessionPanel } from "@/panels/SessionPanel";
 import { busyMessage, removalNote, Sidebar, type SidebarProps } from "@/panels/Sidebar";
+import { orderedBranches } from "@/panels/BasePicker";
+import { fetchLine } from "@/panels/NewWorktree";
 import { OpenSettingsContext } from "@/settings/open";
 import { FakeTransport, hostHello, tick } from "./fakes";
 import { openProject } from "./ui";
@@ -198,12 +200,16 @@ describe("workspace tree", () => {
     expect((within(dialog).getByLabelText("Repository") as HTMLSelectElement).value).toBe("root");
     // Nothing is created until asked.
     expect(t.calls.some((c) => c.op === "workspace.create_worktree")).toBe(false);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
     await tick();
     expect(t.calls.find((c) => c.op === "workspace.create_worktree")?.params).toEqual({ workspace_id: "root" });
     expect(t.calls.some((c) => c.op === "session.start")).toBe(false);
     expect(props.onSelectWorkspace).toHaveBeenCalledWith("9f8e7d6c");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    // The steps name what the Host made before the dialog goes.
+    expect(within(dialog).getByTestId("worktree-steps").textContent).toContain(
+      "Created repo-9f8e7d6c · branch zwiim/9f8e7d6c",
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByTestId("workspace-9f8e7d6c").textContent).toContain("zwiim/9f8e7d6c");
     expect(t.calls.some((c) => c.op === "session.start")).toBe(false);
   });
@@ -857,9 +863,9 @@ describe("sessions and removed worktrees", () => {
     fireEvent.click(screen.getByTitle("New worktree"));
     await tick();
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
-    fireEvent.change(within(dialog).getByLabelText("What do you want to work on?"), { target: { value: "go" } });
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do here?"), { target: { value: "go" } });
     expect(within(dialog).getByRole("button", { name: /^Claude Code/ })).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create and start" }));
     await tick();
     expect(
       t.calls.map((c) => c.op).filter((op) => op.startsWith("workspace.create") || op === "session.start"),
@@ -871,7 +877,8 @@ describe("sessions and removed worktrees", () => {
     });
     expect(props.onSelectWorkspace).toHaveBeenCalledWith("9f8e7d6c");
     expect(props.onSessionStarted).toHaveBeenCalledWith("9f8e7d6c", "s9");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(dialog).getByTestId("worktree-steps").textContent).toContain("Started the session");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("starts from a chosen base branch, in plan mode, with files uploaded into the new worktree", async () => {
@@ -910,20 +917,22 @@ describe("sessions and removed worktrees", () => {
     await tick();
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
     // The remote's default branch is preselected; the mode menu is not offered here.
-    expect(within(dialog).getByLabelText("Base branch: origin/main")).toBeTruthy();
+    expect(within(dialog).getByLabelText("Start from: origin/main")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: /^Claude Code, / }).getAttribute("aria-label")).not.toMatch(/ mode,/);
-    fireEvent.click(within(dialog).getByLabelText("Base branch: origin/main"));
+    fireEvent.click(within(dialog).getByLabelText("Start from: origin/main"));
+    // Remote first, then local, each newest first: undated ones by name.
     expect(
       within(within(dialog).getByRole("listbox"))
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["origin/maindefault", "main", "feature"]);
+    ).toEqual(["origin/maindefault", "feature", "main"]);
     fireEvent.change(within(dialog).getByLabelText("Search branches"), { target: { value: "feat" } });
     fireEvent.keyDown(within(dialog).getByLabelText("Search branches"), { key: "Enter" });
-    expect(within(dialog).getByLabelText("Base branch: feature")).toBeTruthy();
+    expect(within(dialog).getByLabelText("Start from: feature")).toBeTruthy();
+    // Focus goes back to the chip.
+    expect(document.activeElement).toBe(within(dialog).getByLabelText("Start from: feature"));
 
-    fireEvent.click(within(dialog).getByTitle("More options"));
-    fireEvent.click(within(dialog).getByRole("menuitemcheckbox", { name: /Plan mode/ }));
+    fireEvent.keyDown(within(dialog).getByLabelText("What should the agent do here?"), { key: "Tab", shiftKey: true });
     expect(within(dialog).getByTestId("plan-mode").textContent).toContain("Plan mode");
     const png = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
     const pdf = new File([new Uint8Array([37, 80, 68, 70])], "spec.pdf", { type: "application/pdf" });
@@ -932,8 +941,8 @@ describe("sessions and removed worktrees", () => {
     // Nothing uploads before there is a worktree to hold it.
     expect(t.calls.some((c) => c.op === "attachments.upload")).toBe(false);
 
-    fireEvent.change(within(dialog).getByLabelText("What do you want to work on?"), { target: { value: "plan it" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do here?"), { target: { value: "plan it" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create and start" }));
     await waitFor(() => expect(t.calls.some((c) => c.op === "session.start")).toBe(true));
     expect(t.calls.find((c) => c.op === "workspace.create_worktree")?.params).toEqual({
       workspace_id: "root",
@@ -974,7 +983,7 @@ describe("sessions and removed worktrees", () => {
     fireEvent.click(screen.getByTitle("New worktree"));
     await tick();
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
-    const box = within(dialog).getByLabelText("What do you want to work on?") as HTMLTextAreaElement;
+    const box = within(dialog).getByLabelText("What should the agent do here?") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "/re" } });
     expect(within(dialog).getByRole("listbox", { name: "Commands" }).textContent).toContain("/review");
     fireEvent.keyDown(box, { key: "Escape" });
@@ -1001,20 +1010,21 @@ describe("sessions and removed worktrees", () => {
     fireEvent.click(screen.getByTitle("New worktree"));
     await tick();
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
-    fireEvent.change(within(dialog).getByLabelText("What do you want to work on?"), { target: { value: "go" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do here?"), { target: { value: "go" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create and start" }));
     await tick();
-    expect(within(dialog).getByRole("alert").textContent).toContain(
-      "The worktree was created, but the session did not start",
-    );
+    const steps = within(dialog).getByTestId("worktree-steps");
+    expect(steps.textContent).toContain("Created repo-9f8e7d6c");
+    expect(within(steps).getByRole("alert").textContent).toContain("The session didn’t start: That agent");
     expect((within(dialog).getByLabelText("Repository") as HTMLSelectElement).disabled).toBe(true);
+    expect(within(dialog).getByRole("button", { name: "Close; I’ll start it later" })).toBeTruthy();
     fail = false;
-    fireEvent.click(within(dialog).getByRole("button", { name: "Start session" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
     await tick();
     expect(t.calls.filter((c) => c.op === "workspace.create_worktree")).toHaveLength(1);
     expect(t.calls.filter((c) => c.op === "session.start")).toHaveLength(2);
     expect(props.onSessionStarted).toHaveBeenCalledWith("9f8e7d6c", "s9");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("keeps a removed worktree's session readable but never sendable", async () => {
@@ -1061,5 +1071,138 @@ describe("sessions and removed worktrees", () => {
     fireEvent.click(screen.getByLabelText("Send"));
     await tick();
     expect(screen.getByRole("alert").textContent).toBe("The workspace was removed");
+  });
+});
+
+describe("new worktree dialog", () => {
+  async function open(t: FakeTransport) {
+    const props = sidebarProps();
+    await mount(t, () => <Sidebar {...props} />);
+    fireEvent.click(screen.getByTitle("New worktree"));
+    await tick();
+    return { props, dialog: screen.getByRole("dialog", { name: "New worktree" }) };
+  }
+
+  function setupHost() {
+    const t = new FakeTransport();
+    t.handlers["workspace.list"] = () => [root];
+    t.handlers["git.branches"] = () => ({ local: ["main"], remote: ["origin/main"], default: "origin/main" });
+    t.handlers["repository.settings.get"] = () => ({ values: { "scripts.setup": "npm ci" } });
+    return t;
+  }
+
+  it("says plainly when the base couldn't be fetched, and can skip setup", async () => {
+    const t = setupHost();
+    t.handlers["workspace.create_worktree"] = () => ({
+      ...worktree("9f8e7d6c", { base_branch: "origin/main" }),
+      fetch: { status: "failed", branch: "origin/main", message: "Couldn't fetch origin/main from origin" },
+    });
+    const { dialog } = await open(t);
+    const setup = within(dialog).getByRole("switch", { name: "Run setup" });
+    expect(setup.getAttribute("aria-checked")).toBe("true");
+    expect(dialog.textContent).toContain("npm ci");
+    fireEvent.click(setup);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "workspace.create_worktree")?.params).toEqual({
+      workspace_id: "root",
+      base: "origin/main",
+      run_setup: false,
+    });
+    const steps = within(dialog).getByTestId("worktree-steps");
+    expect(within(steps).getByRole("alert").textContent).toBe(
+      "Couldn't fetch origin/main from origin. Using the copy of origin/main on this Mac.",
+    );
+    expect(steps.textContent).toContain("Created repo-9f8e7d6c");
+  });
+
+  it("shows the create failure in its step and leaves nothing to retry but create", async () => {
+    const t = setupHost();
+    t.handlers["workspace.create_worktree"] = () => {
+      throw new ZwiimClientError("invalid_input", "Couldn't fetch origin/gone from origin", 400);
+    };
+    const { props, dialog } = await open(t);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+    await tick();
+    expect(within(within(dialog).getByTestId("worktree-steps")).getByRole("alert").textContent).toContain(
+      "The worktree wasn’t created: Couldn't fetch origin/gone from origin",
+    );
+    expect(props.onSelectWorkspace).not.toHaveBeenCalled();
+    expect((within(dialog).getByRole("button", { name: "Create worktree" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("starts from an open pull request, never from a fork's", async () => {
+    const t = setupHost();
+    t.handlers["git.prs"] = () => ({
+      pull_requests: [
+        { number: 12, title: "Fix the PTY test", head: "fix-pty", author: "octo", draft: false, fork: false, updated_at: "" },
+        { number: 9, title: "From a fork", head: "patch-1", author: "x", draft: false, fork: true, updated_at: "" },
+      ],
+    });
+    t.handlers["workspace.create_worktree"] = () => worktree("9f8e7d6c");
+    const { dialog } = await open(t);
+    fireEvent.click(within(dialog).getByLabelText("Start from: origin/main"));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Pull requests" }));
+    await tick();
+    const list = within(dialog).getByRole("listbox", { name: "Pull requests" });
+    const [open12, fork] = within(list).getAllByRole("option");
+    expect(fork!.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(fork!);
+    expect(within(dialog).getByRole("listbox", { name: "Pull requests" })).toBeTruthy();
+    fireEvent.click(open12!);
+    expect(within(dialog).getByLabelText("Start from: #12 fix-pty")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "workspace.create_worktree")?.params).toEqual({
+      workspace_id: "root",
+      from_pr: 12,
+    });
+  });
+
+  it("notes when no agent is ready, and still creates the worktree", async () => {
+    const t = setupHost();
+    t.handlers["agent.list"] = () => [];
+    t.handlers["workspace.create_worktree"] = () => worktree("9f8e7d6c");
+    const { dialog } = await open(t);
+    await tick();
+    expect(within(dialog).getByRole("note").textContent).toContain("No agent is set up yet.");
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do here?"), { target: { value: "go" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+    await tick();
+    expect(t.calls.some((c) => c.op === "workspace.create_worktree")).toBe(true);
+    expect(t.calls.some((c) => c.op === "session.start")).toBe(false);
+  });
+
+  it("offers neither setup nor pull requests on a Host from before them", async () => {
+    const t = setupHost();
+    t.handlers["host.hello"] = () =>
+      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.worktree_options") });
+    const { dialog } = await open(t);
+    expect(within(dialog).queryByRole("switch", { name: "Run setup" })).toBeNull();
+    fireEvent.click(within(dialog).getByLabelText("Start from: origin/main"));
+    expect(within(dialog).queryByRole("radio", { name: "Pull requests" })).toBeNull();
+    expect(t.calls.some((c) => c.op === "repository.settings.get")).toBe(false);
+  });
+
+  it("orders branches newest first and words the fetch step", () => {
+    const now = Date.parse("2026-11-30T12:00:00Z");
+    const { remote, local } = orderedBranches(
+      {
+        local: ["a", "b", "c"],
+        remote: ["origin/main"],
+        default: "origin/main",
+        committed_at: { a: "2026-11-28T12:00:00Z", b: "2026-11-30T11:48:00Z", "origin/main": "2026-11-30T10:00:00Z" },
+      },
+      now,
+    );
+    expect(local.map((r) => [r.name, r.when])).toEqual([
+      ["b", "12 min ago"],
+      ["a", "2 days ago"],
+      ["c", null],
+    ]);
+    expect(remote).toEqual([{ name: "origin/main", when: "2 h ago", isDefault: true }]);
+    expect(fetchLine({ status: "fetched", branch: "origin/main" }, "x")).toBe("Fetched origin/main");
+    expect(fetchLine({ status: "skipped" }, "main")).toBe("Starting from main");
+    expect(fetchLine(undefined, "main")).toBe("Starting from main");
   });
 });

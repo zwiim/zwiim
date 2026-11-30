@@ -1956,7 +1956,7 @@ describe("workbench", () => {
       await tick();
       const prompt = () =>
         within(screen.getByRole("dialog", { name: "New worktree" })).getByLabelText(
-          "What do you want to work on?",
+          "What should the agent do here?",
         ) as HTMLTextAreaElement;
       fireEvent.change(prompt(), { target: { value: "a task" } });
       await resize(1000);
