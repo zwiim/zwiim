@@ -1436,6 +1436,20 @@ fn note_bus(env: &EventEnvelope, stale: &mut Stale) {
             stale.departed.push(env.connection_id.clone());
         }
         AcpEvent::ConversationLinked { .. } => stale.sessions = true,
+        // A session's `attention`: what it waits on the person for, and a
+        // failure until the next prompt. Never on streamed output.
+        AcpEvent::PermissionRequest { .. }
+        | AcpEvent::PermissionResolved { .. }
+        | AcpEvent::QuestionRequest { .. }
+        | AcpEvent::QuestionResolved { .. }
+        | AcpEvent::PlanApprovalRequest { .. }
+        | AcpEvent::PlanApprovalResolved { .. }
+        | AcpEvent::ConnectorApprovalRequest { .. }
+        | AcpEvent::ConnectorApprovalQueued { .. }
+        | AcpEvent::ConnectorApprovalResolved { .. }
+        | AcpEvent::Error { .. }
+        | AcpEvent::SessionFailure { .. }
+        | AcpEvent::TurnUnreachable { .. } => stale.sessions = true,
         AcpEvent::TurnComplete { .. } => stale.turns.push(env.connection_id.clone()),
         _ => {}
     }

@@ -49,6 +49,45 @@ pub struct SessionInfo {
     /// Prompts queued behind the running turn, first to go out first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub follow_ups: Vec<crate::follow_ups::Queued>,
+    /// What the session's live agent waits on the person for, if anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attention: Option<Attention>,
+}
+
+/// Why a session wants the person: `needs_you` while a question, an approval
+/// or a plan waits on them; `failed` once a turn ended in an error, until the
+/// next prompt. Only a session with a live agent says either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Attention {
+    NeedsYou,
+    Failed,
+}
+
+impl Attention {
+    /// What live session state `s` asks of the person.
+    pub(crate) fn of(s: &crate::acp::SessionState) -> Option<Self> {
+        if s.pending_permission.is_some()
+            || s.pending_question.is_some()
+            || s.pending_plan_approval.is_some()
+            || !s.pending_connector_approvals.is_empty()
+        {
+            Some(Self::NeedsYou)
+        } else if s.last_error.is_some()
+            && !matches!(s.status, crate::acp::types::ConnectionStatus::Prompting)
+        {
+            Some(Self::Failed)
+        } else {
+            None
+        }
+    }
+}
+
+/// What session `row`'s live connection `conn_id` asks of the person.
+async fn attention_of(connections: &ConnectionManager, conn_id: &str) -> Option<Attention> {
+    let state = connections.get_state(conn_id).await?;
+    let state = state.read().await;
+    Attention::of(&state)
 }
 
 fn db_err(e: sea_orm::DbErr) -> AppCommandError {
@@ -119,6 +158,7 @@ fn to_info(
     row: conversation::Model,
     workspace_id: Option<String>,
     attached: bool,
+    attention: Option<Attention>,
 ) -> Option<SessionInfo> {
     let follow_ups = row
         .follow_ups
@@ -130,6 +170,7 @@ fn to_info(
         .collect();
     Some(SessionInfo {
         follow_ups,
+        attention,
         session_id: row.session_id?,
         workspace_id,
         title: row.title,
@@ -159,8 +200,17 @@ pub async fn list_for_workspace(
         .map_err(db_err)?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let attached = connection_for(connections, &row).await.is_some();
-        out.extend(to_info(row, Some(workspace_id.to_string()), attached));
+        let live = connection_for(connections, &row).await;
+        let attention = match &live {
+            Some(conn_id) => attention_of(connections, conn_id).await,
+            None => None,
+        };
+        out.extend(to_info(
+            row,
+            Some(workspace_id.to_string()),
+            live.is_some(),
+            attention,
+        ));
     }
     Ok(out)
 }
@@ -1344,6 +1394,38 @@ mod tests {
     use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
     use crate::web::event_bridge::EventEmitter;
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel};
+
+    #[test]
+    fn attention_is_needs_you_over_failed_and_failed_clears_on_prompting() {
+        use crate::acp::session_state::{PendingPermissionState, SessionLastError};
+        use crate::acp::types::ConnectionStatus;
+        let mut s =
+            crate::acp::SessionState::new("c".into(), AgentType::Codex, None, "w".into(), None);
+        s.status = ConnectionStatus::Connected;
+        assert_eq!(Attention::of(&s), None);
+
+        s.last_error = Some(SessionLastError {
+            message: "boom".into(),
+            code: None,
+            details: None,
+        });
+        assert_eq!(Attention::of(&s), Some(Attention::Failed));
+        // The next prompt is under way: no longer failed.
+        s.status = ConnectionStatus::Prompting;
+        assert_eq!(Attention::of(&s), None);
+
+        s.pending_permission = Some(PendingPermissionState {
+            request_id: "r".into(),
+            tool_call_id: "t".into(),
+            tool_call: serde_json::Value::Null,
+            options: Vec::new(),
+            created_at: chrono::Utc::now(),
+            queued: 0,
+        });
+        assert_eq!(Attention::of(&s), Some(Attention::NeedsYou));
+        s.status = ConnectionStatus::Connected;
+        assert_eq!(Attention::of(&s), Some(Attention::NeedsYou));
+    }
 
     async fn row(db: &crate::db::AppDatabase, id: i32) -> conversation::Model {
         conversation::Entity::find_by_id(id)

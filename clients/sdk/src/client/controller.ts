@@ -50,6 +50,7 @@ import type {
   WorkspaceInspection,
   WorkspaceLayout,
   WorkspaceRemoved,
+  WorktreeCreated,
   WorktreeRemoved,
 } from "../types/protocol";
 import { SCRIPT_TERMINAL_TITLES } from "../types/protocol";
@@ -389,18 +390,26 @@ export class HostController {
 
   /**
    * Create a worktree of a root workspace, starting from branch `base` (one
-   * of `git.branches`) or else the root's HEAD; the host picks branch and path.
+   * of `git.branches`), open pull request `from_pr`, or else the root's HEAD;
+   * the host picks branch and path. `run_setup: false` skips the setup
+   * script. The reply's `fetch` says how bringing the base up to date went.
    */
-  async createWorktree(root_workspace_id: string, opts: { base?: string } = {}): Promise<WorkspaceInfo> {
-    const workspace = await this.client.request("workspace.create_worktree", {
+  async createWorktree(
+    root_workspace_id: string,
+    opts: { base?: string; from_pr?: number; run_setup?: boolean } = {},
+  ): Promise<WorktreeCreated> {
+    const created = await this.client.request("workspace.create_worktree", {
       workspace_id: root_workspace_id,
       ...(opts.base ? { base: opts.base } : {}),
+      ...(opts.from_pr !== undefined ? { from_pr: opts.from_pr } : {}),
+      ...(opts.run_setup === false ? { run_setup: false } : {}),
     });
+    const { fetch: _fetch, ...workspace } = created;
     this.store.dispatch({ type: "workspace_added", workspace });
     if (!(workspace.workspace_id in this.store.getState().sessionsByWorkspace)) {
       this.store.dispatch({ type: "sessions", workspace_id: workspace.workspace_id, sessions: [] });
     }
-    return workspace;
+    return created;
   }
 
   /**
@@ -409,10 +418,14 @@ export class HostController {
    * it kills the worktree's terminals itself. The host feed then updates the tree: a removed worktree
    * that keeps sessions stays listed as `removed`.
    */
-  async removeWorktree(workspace_id: string, opts: { force?: boolean } = {}): Promise<WorktreeRemoved> {
+  async removeWorktree(
+    workspace_id: string,
+    opts: { force?: boolean; delete_branch?: boolean } = {},
+  ): Promise<WorktreeRemoved> {
     const removed = await this.client.request("workspace.remove_worktree", {
       workspace_id,
       ...(opts.force ? { force: true } : {}),
+      ...(opts.delete_branch !== undefined ? { delete_branch: opts.delete_branch } : {}),
     });
     return removed;
   }

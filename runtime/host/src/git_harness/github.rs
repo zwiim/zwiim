@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::error::{classify_gh, GitError, GitErrorCode};
 use super::local::{not_an_option, require_branch};
@@ -443,6 +443,152 @@ fn check_head(pr: &RawPr, expected: Option<&str>) -> Result<(), GitError> {
         )),
         _ => Ok(()),
     }
+}
+
+/// An open pull request a new worktree can start from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenPr {
+    pub number: u64,
+    pub title: String,
+    /// The branch it merges from.
+    pub head: String,
+    pub author: Option<String>,
+    pub draft: bool,
+    /// Its branch lives in a fork, not on this repository's remote.
+    pub fork: bool,
+    pub updated_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawListedPr {
+    number: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    head_ref_name: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    is_draft: bool,
+    #[serde(default)]
+    is_cross_repository: bool,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default, deserialize_with = "actor_login")]
+    author: Option<String>,
+}
+
+fn actor_login<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Actor {
+        login: Option<String>,
+    }
+    Ok(Option::<Actor>::deserialize(d)?.and_then(|a| a.login))
+}
+
+const LISTED_PR_FIELDS: &str =
+    "number,title,headRefName,state,isDraft,isCrossRepository,updatedAt,author";
+
+impl From<RawListedPr> for OpenPr {
+    fn from(p: RawListedPr) -> Self {
+        Self {
+            number: p.number,
+            title: p.title,
+            head: p.head_ref_name,
+            author: p.author,
+            draft: p.is_draft,
+            fork: p.is_cross_repository,
+            updated_at: p.updated_at,
+        }
+    }
+}
+
+/// The repository's open pull requests, most recently updated first, at most
+/// `limit`.
+pub(super) async fn open_prs(
+    host: &GitHost<'_>,
+    root: &str,
+    limit: u32,
+) -> Result<Vec<OpenPr>, GitError> {
+    let args = [
+        "pr".to_string(),
+        "list".to_string(),
+        "--state".to_string(),
+        "open".to_string(),
+        "--limit".to_string(),
+        limit.to_string(),
+        "--json".to_string(),
+        LISTED_PR_FIELDS.to_string(),
+    ];
+    let out = gh(host, root, "pr list", &args).await?;
+    let mut prs: Vec<OpenPr> = parse::<Vec<RawListedPr>>("pr list", &out.stdout)?
+        .into_iter()
+        .map(OpenPr::from)
+        .collect();
+    // RFC 3339 in UTC sorts as text.
+    prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(prs)
+}
+
+/// The branch a new worktree from pull request `number` starts at: its head
+/// branch, which must be open and on this repository's own remote. The
+/// number goes to `gh` as a number, never as a flag.
+pub(super) async fn pr_head(
+    host: &GitHost<'_>,
+    root: &str,
+    number: u64,
+) -> Result<String, GitError> {
+    let args = [
+        "pr".to_string(),
+        "view".to_string(),
+        number.to_string(),
+        "--json".to_string(),
+        LISTED_PR_FIELDS.to_string(),
+    ];
+    let pr: RawListedPr = match gh(host, root, "pr view", &args).await {
+        Ok(out) => parse("pr view", &out.stdout)?,
+        Err(e) if e.code == GitErrorCode::NotFound => {
+            return Err(GitError::new(
+                GitErrorCode::NotFound,
+                format!("Pull request #{number} wasn't found on GitHub"),
+            ))
+        }
+        Err(e) => return Err(e),
+    };
+    let refused = |why: String| Err(GitError::new(GitErrorCode::InvalidInput, why));
+    match pr.state.as_str() {
+        "MERGED" => {
+            return refused(format!(
+                "Pull request #{number} is already merged; start from its base branch instead"
+            ))
+        }
+        "CLOSED" => return refused(format!("Pull request #{number} is closed")),
+        _ => {}
+    }
+    if pr.is_cross_repository {
+        return refused(format!(
+            "Pull request #{number} comes from a fork, so its branch isn't on this repository's remote"
+        ));
+    }
+    let head = pr.head_ref_name;
+    if head.is_empty() || head.starts_with('-') || !valid_branch_name(root, &head).await {
+        return refused(format!(
+            "Pull request #{number} has no branch to start from"
+        ));
+    }
+    Ok(head)
+}
+
+/// Whether `name` is a branch name git accepts.
+async fn valid_branch_name(root: &str, name: &str) -> bool {
+    crate::process::tokio_command("git")
+        .arg("check-ref-format")
+        .arg(format!("refs/heads/{name}"))
+        .current_dir(root)
+        .output()
+        .await
+        .is_ok_and(|o| o.status.success())
 }
 
 /// [`view_raw`], waiting out GitHub's lazy mergeability: the first read after

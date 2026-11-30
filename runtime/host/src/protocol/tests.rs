@@ -73,6 +73,8 @@ const OPS: &[&str] = &[
     "git.status",
     "git.log",
     "git.branches",
+    "git.prs",
+    "git.push",
     "git.commit",
     "git.diff",
     "git.discard",
@@ -3593,8 +3595,9 @@ async fn worktree_create_diff_and_guarded_removal() {
     let wid = h.workspace_id.clone();
     let text = |s: &str| json!([{"type": "text", "text": s}]);
 
-    // Create: the host picks branch and path; only public fields come back.
-    let wt = h
+    // Create: the host picks branch and path; only public fields come back,
+    // and how fetching the base went (nothing to fetch: no remote).
+    let mut wt = h
         .ok("workspace.create_worktree", json!({"workspace_id": wid}))
         .await;
     assert_eq!(
@@ -3605,6 +3608,7 @@ async fn worktree_create_diff_and_guarded_removal() {
             "base_commit",
             "branch",
             "display_path",
+            "fetch",
             "is_git_repo",
             "kind",
             "name",
@@ -3613,6 +3617,8 @@ async fn worktree_create_diff_and_guarded_removal() {
             "workspace_id"
         ]
     );
+    assert_eq!(wt["fetch"], json!({"status": "skipped"}));
+    wt.as_object_mut().unwrap().remove("fetch");
     assert_eq!(wt["display_path"], Value::Null);
     assert_eq!(wt["is_git_repo"], true);
     let wt_id = wt["workspace_id"].as_str().unwrap().to_string();
@@ -3634,8 +3640,9 @@ async fn worktree_create_diff_and_guarded_removal() {
 
     // The base is a branch the host lists; anything else is refused.
     let bases = h.ok("git.branches", json!({"workspace_id": wid})).await;
-    assert_eq!(keys(&bases), ["default", "local", "remote"]);
+    assert_eq!(keys(&bases), ["committed_at", "default", "local", "remote"]);
     assert_eq!(bases["default"], "main");
+    assert!(bases["committed_at"]["main"].is_string());
     assert!(bases["local"].as_array().unwrap().contains(&json!("main")));
     let from_main = h
         .ok(
@@ -3653,6 +3660,31 @@ async fn worktree_create_diff_and_guarded_removal() {
         .await
         .1,
         "invalid_input"
+    );
+
+    // Setup can be skipped; a branch and a pull request don't mix.
+    h.ok(
+        "workspace.create_worktree",
+        json!({"workspace_id": wid, "run_setup": false}),
+    )
+    .await;
+    assert_eq!(
+        h.err(
+            "workspace.create_worktree",
+            json!({"workspace_id": wid, "base": "main", "from_pr": 7})
+        )
+        .await
+        .1,
+        "invalid_input"
+    );
+    // The number is a number, never a string a flag could hide in.
+    assert_eq!(
+        h.err(
+            "workspace.create_worktree",
+            json!({"workspace_id": wid, "from_pr": "--repo=evil/x"})
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid_request".into())
     );
 
     // The client never names a path or branch, and only roots have worktrees.
@@ -4069,9 +4101,11 @@ async fn workspace_resolve_conflicts_refuses_before_sending() {
 async fn workspace_continue_refuses_before_asking_github() {
     let h = host(false).await;
     let wid = h.workspace_id.clone();
-    let wt = h
+    let mut wt = h
         .ok("workspace.create_worktree", json!({"workspace_id": wid}))
         .await;
+    // Listed, a worktree is itself: the reply's `fetch` is about its making.
+    wt.as_object_mut().unwrap().remove("fetch");
     let wt_id = wt["workspace_id"].as_str().unwrap().to_string();
 
     // Clients offer Continue only to a Host that serves it.
@@ -4738,6 +4772,8 @@ async fn host_feed_reaches_every_subscribed_socket_only() {
             json!({"workspace_id": h.workspace_id}),
         )
         .await;
+    let mut wt = wt;
+    wt.as_object_mut().unwrap().remove("fetch");
     let wid = wt["workspace_id"].clone();
     let created = event_is("workspace.changed", |p| {
         p["workspace"]["workspace_id"] == wid
@@ -5201,6 +5237,23 @@ async fn repository_scripts_run_around_a_worktrees_life() {
     assert_eq!(
         set["values"]["env"],
         json!({"API_URL": "http://localhost:4000"})
+    );
+
+    // Asked not to, a new worktree skips the setup script.
+    let skipped = h
+        .ok(
+            "workspace.create_worktree",
+            json!({"workspace_id": wid, "run_setup": false}),
+        )
+        .await;
+    let list = h.ok("terminal.list", json!({})).await;
+    assert!(
+        !list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["workspace_id"] == skipped["workspace_id"]),
+        "{list}"
     );
 
     // The setup script starts in a terminal of the new worktree, without

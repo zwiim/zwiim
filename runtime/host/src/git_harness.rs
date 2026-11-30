@@ -60,6 +60,7 @@ pub use conflicts::{
 };
 pub use error::{GitError, GitErrorCode};
 pub use gh_auth::{GithubAuth, GithubAuthState, GithubSignIn};
+pub use github::OpenPr;
 pub use op::{
     AutoMergeOutcome, BranchOutcome, CommitOutcome, FetchOutcome, GitOp, GitOpKind, GitOutcome,
     MergeMethod, PrAutoMerged, PrCheck, PrComment, PrComments, PrCreated, PrMerged, PrReview,
@@ -210,6 +211,42 @@ pub async fn pr_state(
     if let Err(e) = &result {
         log_result("pr_state", caller, started, Some(e));
     }
+    result
+}
+
+/// The open pull requests of the caller's repository a new worktree can
+/// start from, most recently updated first.
+pub async fn open_prs(host: &GitHost<'_>, caller: &GitCaller) -> Result<Vec<OpenPr>, GitError> {
+    let started = Instant::now();
+    let result = async {
+        let row = resolve_workspace(host.db, &caller.workspace_id).await?;
+        crate::git_repo::ensure_git_repo(&row.path).map_err(GitError::from_app)?;
+        github::open_prs(host, &row.path, OPEN_PRS_LIMIT).await
+    }
+    .await;
+    log_result("pr_list", caller, started, result.as_ref().err());
+    result
+}
+
+/// How many open pull requests [`open_prs`] lists.
+const OPEN_PRS_LIMIT: u32 = 50;
+
+/// The head branch of open pull request `number` in the caller's repository,
+/// for a new worktree to start from. A merged, closed or fork pull request is
+/// refused with a sentence that says so.
+pub async fn pr_head(
+    host: &GitHost<'_>,
+    caller: &GitCaller,
+    number: u64,
+) -> Result<String, GitError> {
+    let started = Instant::now();
+    let result = async {
+        let row = resolve_workspace(host.db, &caller.workspace_id).await?;
+        crate::git_repo::ensure_git_repo(&row.path).map_err(GitError::from_app)?;
+        github::pr_head(host, &row.path, number).await
+    }
+    .await;
+    log_result("pr_head", caller, started, result.as_ref().err());
     result
 }
 

@@ -751,7 +751,24 @@ use serde::{Deserialize, Serialize};
 /// characters on one line; a script's terminal (`Setup`, `Run`) keeps its
 /// title and no other takes one of those (`invalid_input`). The new title
 /// reaches clients as `terminal.changed`. `terminal.rename`.
-pub const PROTOCOL_REVISION: u32 = 56;
+///
+/// 57 (Worktrees): `workspace.create_worktree` takes `run_setup` (false skips
+/// the repository's setup script; on when absent) and `from_pr`, an open pull
+/// request's number to start from its branch (`origin/<head>`, fetched first;
+/// never with `base`). A merged, closed or fork pull request is refused with
+/// `invalid_input` and a sentence that says which. The reply carries `fetch`
+/// beside the workspace: `{status: "fetched", branch}`, `{status: "failed",
+/// branch, message}` (the worktree started from the local copy) or
+/// `{status: "skipped"}`. `git.branches` carries `committed_at`, each listed
+/// branch's last commit time. `git.prs {workspace_id}` returns
+/// `{pull_requests: [{number, title, head, author, draft, fork, updated_at}]}`,
+/// the open ones, most recently updated first. `git.push {workspace_id}`
+/// pushes the branch (never forced) and returns `{remote, branch}`.
+/// `workspace.remove_worktree` takes `delete_branch`, over the setting. A
+/// session summary carries `attention`, `needs_you` or `failed`, while its
+/// live agent waits on the person or its last turn failed; absent otherwise.
+/// `workspace.worktree_options`.
+pub const PROTOCOL_REVISION: u32 = 57;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -829,6 +846,7 @@ pub const CAPABILITIES: &[&str] = &[
     "git.diff_scopes",
     "git.log_graph",
     "terminal.rename",
+    "workspace.worktree_options",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1057,6 +1075,12 @@ mod tests {
     #[test]
     fn connectors_are_revision_46() {
         assert!(PROTOCOL_REVISION >= 46);
+    }
+
+    #[test]
+    fn worktree_options_are_revision_57() {
+        assert!(PROTOCOL_REVISION >= 57);
+        assert!(CAPABILITIES.contains(&"workspace.worktree_options"));
     }
 
     #[test]

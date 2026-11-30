@@ -480,7 +480,9 @@ async fn the_host_feed_through_the_tunnel_converges_with_local_clients() {
     assert!(snapshot["epoch"].is_string() && snapshot["seq"].is_u64());
 
     // A change made through the tunnel…
-    let wt = ok(&h, &c, "workspace.create_worktree", json!({"workspace_id": h.workspace_id})).await;
+    let mut wt = ok(&h, &c, "workspace.create_worktree", json!({"workspace_id": h.workspace_id})).await;
+    // The reply's `fetch` is about its making, not the worktree.
+    wt.as_object_mut().unwrap().remove("fetch");
     let wid = wt["workspace_id"].clone();
     let changed = frame_where(&h, &mut stream, "workspace.changed", |f| {
         f["type"] == "host.event"

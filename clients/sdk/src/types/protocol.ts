@@ -994,6 +994,37 @@ export interface WorktreeBases {
   local: string[];
   remote: string[];
   default: string | null;
+  /**
+   * When each listed branch's last commit was made (RFC 3339), for listing
+   * by recency; a branch git can't date is missing. Revision 57+.
+   */
+  committed_at?: Record<string, string>;
+}
+
+/**
+ * How bringing a new worktree's base up to date went: `fetched` from the
+ * remote, `failed` (the worktree started from the local copy; `message` says
+ * why in plain words) or `skipped` (a local base, or no remote). Revision 57+.
+ */
+export type BaseFetch =
+  | { status: "fetched"; branch: string }
+  | { status: "failed"; branch: string; message: string }
+  | { status: "skipped" };
+
+/** `workspace.create_worktree`'s reply: the new worktree, and its base's fetch (revision 57+). */
+export type WorktreeCreated = WorkspaceInfo & { fetch?: BaseFetch };
+
+/** An open pull request a new worktree can start from (`git.prs`, revision 57+). */
+export interface OpenPullRequest {
+  number: number;
+  title: string;
+  /** The branch it merges from. */
+  head: string;
+  author: string | null;
+  draft: boolean;
+  /** Its branch lives in a fork; a worktree can't start from it. */
+  fork: boolean;
+  updated_at: string;
 }
 
 export interface GitLogResult {
@@ -1410,7 +1441,15 @@ export interface SessionSummary {
    * when none are. Capability `session.follow_ups`.
    */
   follow_ups?: QueuedFollowUp[];
+  /**
+   * What its live agent wants from the person: `needs_you` while a question,
+   * approval or plan waits on them; `failed` once its last turn failed, until
+   * the next prompt. Absent otherwise. Revision 57+.
+   */
+  attention?: SessionAttention;
 }
+
+export type SessionAttention = "needs_you" | "failed";
 
 /** A prompt waiting for the session's running turn to end. */
 export interface QueuedFollowUp {
@@ -2883,6 +2922,10 @@ export interface Operations {
    */
   "git.discard": [{ workspace_id: string; file: string }, { discarded: boolean }];
   "git.branches": [{ workspace_id: string }, WorktreeBases];
+  /** Open pull requests, most recently updated first (`workspace.worktree_options`). */
+  "git.prs": [{ workspace_id: string }, { pull_requests: OpenPullRequest[] }];
+  /** Push the branch to its remote, never forced (`workspace.worktree_options`). */
+  "git.push": [{ workspace_id: string }, { remote: string; branch: string }];
   /** The Host's view of the branch's pull request; `refresh` asks GitHub now. */
   "git.pr": [{ workspace_id: string; refresh?: boolean }, PrEntry];
   /**
@@ -2910,9 +2953,21 @@ export interface Operations {
     { workspace_id: string; number: number; enabled: boolean; head_sha?: string; method?: MergeMethod },
     PrAutoMerged,
   ];
-  /** `base`: a branch from `git.branches`; the root's HEAD when absent. */
-  "workspace.create_worktree": [{ workspace_id: string; base?: string }, WorkspaceInfo];
-  "workspace.remove_worktree": [{ workspace_id: string; force?: boolean }, WorktreeRemoved];
+  /**
+   * `base`: a branch from `git.branches`; the root's HEAD when absent.
+   * `from_pr` (never with `base`): an open pull request's number, to start
+   * from its branch. `run_setup: false` skips the setup script. Both
+   * `workspace.worktree_options`.
+   */
+  "workspace.create_worktree": [
+    { workspace_id: string; base?: string; from_pr?: number; run_setup?: boolean },
+    WorktreeCreated,
+  ];
+  /** `delete_branch` overrides `git.delete_branch_on_remove` for this call (`workspace.worktree_options`). */
+  "workspace.remove_worktree": [
+    { workspace_id: string; force?: boolean; delete_branch?: boolean },
+    WorktreeRemoved,
+  ];
   "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];
   "workspace.group_create": [{ name: string }, WorkspaceGroup];
   "workspace.group_rename": [{ group_id: string; name: string }, WorkspaceGroup];
@@ -3416,6 +3471,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "git.discard",
   "git.pr_merge",
   "git.pr_auto_merge",
+  "git.push",
   "session.set_options",
   "workspace.add",
   "workspace.create_folder",

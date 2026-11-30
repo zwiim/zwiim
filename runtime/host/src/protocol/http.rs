@@ -1154,34 +1154,72 @@ pub struct WorktreeCreateParams {
     /// A branch from `git.branches` to start from; the root's HEAD when absent.
     #[serde(default)]
     pub base: Option<String>,
+    /// Start from open pull request `from_pr`'s branch instead (never with
+    /// `base`).
+    #[serde(default)]
+    pub from_pr: Option<u64>,
+    /// Run the repository's setup script in the new worktree; on when absent.
+    #[serde(default)]
+    pub run_setup: Option<bool>,
+}
+
+/// A new worktree, and how fetching its base went.
+#[derive(Serialize)]
+pub struct WorktreeCreated {
+    #[serde(flatten)]
+    pub info: WorkspaceInfo,
+    pub fetch: workspace::BaseFetch,
 }
 
 pub async fn workspace_create_worktree(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<WorktreeCreateParams>,
-) -> ZResult<WorkspaceInfo> {
+) -> ZResult<WorktreeCreated> {
+    let base = match (p.from_pr, p.base) {
+        (Some(_), Some(_)) => {
+            return Err(ZwiimError::invalid_input(
+                "Start from a branch or a pull request, not both",
+            ))
+        }
+        (Some(number), None) => {
+            let root = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+            if root.parent_id.is_some() {
+                return Err(ZwiimError::invalid_input(
+                    "Worktrees can only be created from a root workspace",
+                ));
+            }
+            let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
+            let mut host = GitHost::new(&state.db.conn, &state.data_dir);
+            host.gh = state.gh.as_deref();
+            let head = git_harness::pr_head(&host, &caller, number).await?;
+            Some(format!("origin/{head}"))
+        }
+        (None, base) => base,
+    };
     let prefix =
         crate::settings::branch_prefix(&state.db.conn, state.gh.as_deref(), &gh_cwd()).await;
-    let info = workspace::create_worktree(
+    let (info, fetch) = workspace::create_worktree_fetched(
         &state.db,
         &state.emitter,
         &state.worktrees_dir,
         &p.workspace_id,
-        p.base.as_deref(),
+        base.as_deref(),
         prefix.as_deref(),
     )
     .await?;
     // The repository's setup script starts in its own terminal; neither the
     // reply nor an agent started there waits for it.
-    workspace::scripts::setup_new_worktree(
-        &state.db.conn,
-        &state.terminal_manager,
-        &state.emitter,
-        &info.workspace_id,
-        prepare_credential_env(&state.data_dir),
-    )
-    .await;
-    Ok(Json(info))
+    if p.run_setup.unwrap_or(true) {
+        workspace::scripts::setup_new_worktree(
+            &state.db.conn,
+            &state.terminal_manager,
+            &state.emitter,
+            &info.workspace_id,
+            prepare_credential_env(&state.data_dir),
+        )
+        .await;
+    }
+    Ok(Json(WorktreeCreated { info, fetch }))
 }
 
 #[derive(Deserialize)]
@@ -1229,6 +1267,10 @@ pub struct WorktreeRemoveParams {
     /// Discard uncommitted changes. Never overrides the running-work guard.
     #[serde(default)]
     pub force: bool,
+    /// Also delete the branch, where no work would be lost; the
+    /// `git.delete_branch_on_remove` setting decides when absent.
+    #[serde(default)]
+    pub delete_branch: Option<bool>,
 }
 
 pub async fn workspace_remove_worktree(
@@ -1237,9 +1279,11 @@ pub async fn workspace_remove_worktree(
 ) -> ZResult<WorktreeRemoved> {
     let mut host = GitHost::new(&state.db.conn, &state.data_dir);
     host.gh = state.gh.as_deref();
-    let delete_branch = crate::settings::delete_branch_on_remove(&state.db.conn)
-        .await
-        .then_some(&host);
+    let delete = match p.delete_branch {
+        Some(delete) => delete,
+        None => crate::settings::delete_branch_on_remove(&state.db.conn).await,
+    };
+    let delete_branch = delete.then_some(&host);
     Ok(Json(
         workspace::remove_worktree(
             &state.db,
@@ -2051,6 +2095,42 @@ pub async fn git_pr(
             .host_feed
             .pr(&state, &p.workspace_id, p.refresh)
             .await?,
+    ))
+}
+
+/// The repository's open pull requests a new worktree can start from.
+pub async fn git_prs(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<WorkspaceParams>,
+) -> ZResult<Value> {
+    workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
+    let mut host = GitHost::new(&state.db.conn, &state.data_dir);
+    host.gh = state.gh.as_deref();
+    let prs = git_harness::open_prs(&host, &caller).await?;
+    Ok(Json(json!({ "pull_requests": prs })))
+}
+
+/// Push the worktree's branch to its remote, setting the upstream where it
+/// isn't that branch yet. Never forces.
+pub async fn git_push(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<WorkspaceParams>,
+) -> ZResult<Value> {
+    workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
+    let mut host = GitHost::new(&state.db.conn, &state.data_dir);
+    host.gh = state.gh.as_deref();
+    let pushed =
+        match git_harness::execute(&host, &caller, git_harness::GitOp::Push { remote: None })
+            .await?
+        {
+            git_harness::GitOutcome::Push(pushed) => pushed,
+            _ => return Err(ZwiimError::internal()),
+        };
+    state.host_feed.nudge_pr(&p.workspace_id);
+    Ok(Json(
+        json!({ "remote": pushed.remote, "branch": pushed.branch }),
     ))
 }
 
@@ -2967,6 +3047,9 @@ pub struct SessionSummary {
     /// Prompts queued behind the running turn; absent when none are.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub follow_ups: Vec<crate::follow_ups::Queued>,
+    /// What its live agent waits on the person for; absent when nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attention: Option<session::Attention>,
 }
 
 impl From<session::SessionInfo> for SessionSummary {
@@ -2981,6 +3064,7 @@ impl From<session::SessionInfo> for SessionSummary {
             created_at: s.created_at,
             updated_at: s.updated_at,
             follow_ups: s.follow_ups,
+            attention: s.attention,
         }
     }
 }

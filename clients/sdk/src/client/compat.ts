@@ -21,7 +21,7 @@ import { isClientError } from "./errors";
 export const PROTOCOL_MAJOR = 1;
 
 /** Protocol revision this client speaks. Bump with the Host's revision. */
-export const CLIENT_REVISION = 56;
+export const CLIENT_REVISION = 57;
 
 /** Oldest Host revision this client can work with. */
 export const MIN_HOST_REVISION = 1;
@@ -94,6 +94,7 @@ export const CLIENT_CAPABILITIES: readonly string[] = [
   "git.diff_scopes",
   "git.log_graph",
   "terminal.rename",
+  "workspace.worktree_options",
 ];
 
 /** What an app says about itself in `host.hello`. */

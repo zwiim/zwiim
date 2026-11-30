@@ -2837,3 +2837,100 @@ fn the_harness_knows_nothing_about_agent_integrations() {
         }
     }
 }
+
+fn listed_pr(number: u64, state: &str, head: &str, fork: bool, updated_at: &str) -> String {
+    json!({
+        "number": number,
+        "title": format!("PR {number}"),
+        "headRefName": head,
+        "state": state,
+        "isDraft": false,
+        "isCrossRepository": fork,
+        "updatedAt": updated_at,
+        "author": { "login": "octo" },
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_worktree_starts_only_from_an_open_pull_request_on_this_remote() {
+    let fx = workspace(true).await;
+    let (gh, calls) = fake_gh(
+        fx.tmp.path(),
+        &format!(
+            r#"
+"pr view 7 "*) echo '{open}' ;;
+"pr view 8 "*) echo '{merged}' ;;
+"pr view 9 "*) echo '{closed}' ;;
+"pr view 10 "*) echo '{fork}' ;;
+"pr view 11 "*) echo '{bad}' ;;
+"pr view 12 "*) echo 'no pull requests found for branch "12"' >&2; exit 1 ;;
+*) echo "unexpected: $*" >&2; exit 1 ;;"#,
+            open = listed_pr(7, "OPEN", "feature/login", false, "2026-11-30T10:00:00Z"),
+            merged = listed_pr(8, "MERGED", "old", false, "2026-11-30T10:00:00Z"),
+            closed = listed_pr(9, "CLOSED", "gone", false, "2026-11-30T10:00:00Z"),
+            fork = listed_pr(10, "OPEN", "patch-1", true, "2026-11-30T10:00:00Z"),
+            bad = listed_pr(11, "OPEN", "--upload-pack=x", false, "2026-11-30T10:00:00Z"),
+        ),
+    );
+    let host = GitHost {
+        gh: Some(&gh),
+        ..fx.host()
+    };
+
+    assert_eq!(
+        pr_head(&host, &fx.caller, 7).await.unwrap(),
+        "feature/login"
+    );
+    // The number reaches gh as its own argument, never inside a flag.
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert!(log.contains("pr view 7 --json "), "{log}");
+
+    for (number, why) in [
+        (8, "already merged"),
+        (9, "is closed"),
+        (10, "comes from a fork"),
+        (11, "has no branch to start from"),
+    ] {
+        let err = pr_head(&host, &fx.caller, number).await.unwrap_err();
+        assert_eq!(err.code, GitErrorCode::InvalidInput, "#{number}");
+        assert!(err.message.contains(why), "#{number}: {}", err.message);
+        assert!(
+            err.message.contains(&format!("#{number}")),
+            "{}",
+            err.message
+        );
+    }
+    let err = pr_head(&host, &fx.caller, 12).await.unwrap_err();
+    assert_eq!(err.code, GitErrorCode::NotFound);
+    assert!(err.message.contains("#12"), "{}", err.message);
+}
+
+#[tokio::test]
+async fn open_pull_requests_list_newest_first() {
+    let fx = workspace(true).await;
+    let list = format!(
+        "[{},{}]",
+        listed_pr(3, "OPEN", "older", false, "2026-11-01T10:00:00Z"),
+        listed_pr(4, "OPEN", "newer", true, "2026-11-30T10:00:00Z"),
+    );
+    let (gh, calls) = fake_gh(
+        fx.tmp.path(),
+        &format!(
+            r#"
+"pr list"*) echo '{list}' ;;
+*) echo "unexpected: $*" >&2; exit 1 ;;"#
+        ),
+    );
+    let host = GitHost {
+        gh: Some(&gh),
+        ..fx.host()
+    };
+    let prs = open_prs(&host, &fx.caller).await.unwrap();
+    assert_eq!(prs.iter().map(|p| p.number).collect::<Vec<_>>(), vec![4, 3]);
+    assert!(prs[0].fork);
+    assert_eq!(prs[0].head, "newer");
+    assert_eq!(prs[0].author.as_deref(), Some("octo"));
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert!(log.contains("pr list --state open --limit 50"), "{log}");
+}

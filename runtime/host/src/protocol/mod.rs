@@ -223,6 +223,8 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/git.status", post(http::git_status))
         .route("/git.log", post(http::git_log))
         .route("/git.branches", post(http::git_branches))
+        .route("/git.prs", post(http::git_prs))
+        .route("/git.push", post(http::git_push))
         .route("/git.commit", post(http::git_commit))
         .route("/git.diff", post(http::git_diff))
         .route("/git.discard", post(http::git_discard))
