@@ -624,11 +624,11 @@ export const MENU_BAR: readonly { title: string; items: readonly (ShortcutId | "
   { title: "Help", items: ["shortcut-sheet"] },
 ];
 
-/** A menu item as the shell builds it: the command, its label, and its accelerator in Tauri's words. */
+/** A menu item as the shell builds it: the command, its label, and its accelerator in Tauri's words (none for a bare key). */
 export interface MenuItemSpec {
   id: ShortcutId;
   label: string;
-  accelerator: string;
+  accelerator: string | null;
 }
 
 export interface MenuBarSpec {
@@ -650,7 +650,13 @@ export function menuCommands(): ShortcutId[] {
   return [...APP_MENU, ...MENU_BAR.flatMap((m) => m.items.filter((i): i is ShortcutId => i !== "-"))];
 }
 
-/** A combo in Tauri's accelerator words: `Mod+Shift+E` is `CmdOrCtrl+Shift+E`. */
-export function accelerator(combo: string): string {
+/**
+ * A combo in Tauri's accelerator words: `Mod+Shift+E` is `CmdOrCtrl+Shift+E`. A key with no
+ * Mod, Ctrl or Alt (Esc, ⇧Tab) gets none: AppKit gives a menu's key equivalents their key before
+ * the page, so a bare Esc there would be taken from every field, dialog and terminal.
+ */
+export function accelerator(combo: string): string | null {
+  const mods = parse(combo).mods;
+  if (!mods.has("Mod") && !mods.has("Ctrl") && !mods.has("Alt") && !mods.has("Meta")) return null;
   return combo.replace(/^Mod\+/, "CmdOrCtrl+");
 }

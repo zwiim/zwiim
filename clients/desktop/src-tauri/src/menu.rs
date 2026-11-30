@@ -19,8 +19,9 @@ const COMMAND: &str = "zwiim:";
 pub struct ItemSpec {
     pub id: String,
     pub label: String,
-    /// Tauri's words: `CmdOrCtrl+Shift+E`.
-    pub accelerator: String,
+    /// Tauri's words: `CmdOrCtrl+Shift+E`. None for a bare key (Esc): AppKit would take it
+    /// from the page before the web view saw it.
+    pub accelerator: Option<String>,
 }
 
 /// One menu: its title and its items, `None` for a separator.
@@ -115,7 +116,7 @@ fn build(
             format!("{COMMAND}{}", spec.id),
             &spec.label,
             false,
-            Some(&spec.accelerator),
+            spec.accelerator.as_deref(),
         )?;
         items.insert(spec.id.clone(), built.clone());
         Ok(built)
@@ -187,11 +188,12 @@ mod tests {
     fn reads_the_uis_menu_spec() {
         let spec: MenuSpec = serde_json::from_str(
             r#"{"app":[{"id":"settings","label":"Open settings","accelerator":"CmdOrCtrl+,"}],
-                "menus":[{"title":"File","items":[{"id":"new-session","label":"New session","accelerator":"CmdOrCtrl+N"},null]}]}"#,
+                "menus":[{"title":"Agent","items":[{"id":"stop-agent","label":"Stop the agent","accelerator":null},null]}]}"#,
         )
         .unwrap();
-        assert_eq!(spec.app[0].accelerator, "CmdOrCtrl+,");
-        assert_eq!(spec.menus[0].title, "File");
+        assert_eq!(spec.app[0].accelerator.as_deref(), Some("CmdOrCtrl+,"));
+        assert_eq!(spec.menus[0].title, "Agent");
+        assert_eq!(spec.menus[0].items[0].as_ref().unwrap().accelerator, None);
         assert_eq!(spec.menus[0].items[1], None);
     }
 }

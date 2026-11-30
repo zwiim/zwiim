@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
 import { browserShortcut } from "@/lib/browser-input";
 import {
+  accelerator,
   commandEnabled,
   hint,
   matches,
@@ -540,9 +541,18 @@ describe("the menu bar", () => {
     for (const item of items) {
       const s = shortcut(item.id);
       expect(item.label).toBe(s.label);
-      expect(item.accelerator).toBe(s.combo.replace(/^Mod\+/, "CmdOrCtrl+"));
+      expect(item.accelerator).toBe(item.id === "stop-agent" ? null : s.combo.replace(/^Mod\+/, "CmdOrCtrl+"));
     }
     expect(items.find((i) => i.id === "show-files")?.accelerator).toBe("CmdOrCtrl+Shift+E");
     expect(items.find((i) => i.id === "next-tab")?.accelerator).toBe("Ctrl+Tab");
+  });
+
+  it("gives a bare key no native accelerator, so the menu never takes it from the page", () => {
+    expect(menuSpec().menus.flatMap((m) => m.items).find((i) => i?.id === "stop-agent")?.accelerator).toBeNull();
+    expect(accelerator("Escape")).toBeNull();
+    expect(accelerator("Shift+Tab")).toBeNull();
+    expect(accelerator("J")).toBeNull();
+    expect(accelerator("Ctrl+`")).toBe("Ctrl+`");
+    expect(accelerator("Mod+Alt+ArrowDown")).toBe("CmdOrCtrl+Alt+ArrowDown");
   });
 });
