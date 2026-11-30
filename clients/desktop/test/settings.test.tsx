@@ -294,6 +294,43 @@ describe("saving", () => {
   });
 });
 
+describe("device browser access", () => {
+  it("says under the device why a change was refused", async () => {
+    const t = new FakeTransport();
+    t.handlers["device.list"] = () => ({
+      devices: [
+        {
+          device_id: "p1",
+          device_name: "Phone",
+          status: "trusted",
+          browser_access: "view",
+          paired_at: null,
+          last_seen_at: null,
+          revoked_at: null,
+        },
+      ],
+    });
+    t.handlers["device.update"] = () => {
+      throw new Error("Not allowed");
+    };
+    t.handlers["lan.status"] = () => {
+      throw new Error("no lan");
+    };
+    t.handlers["cloud.status"] = () => {
+      throw new Error("no cloud");
+    };
+    const c = await mount(t);
+    const dialog = openSettings("Devices");
+    await tick();
+    fireEvent.change(dialog.getByRole("combobox", { name: "What Phone may do with this Mac's browser" }), {
+      target: { value: "control" },
+    });
+    await tick();
+    expect(within(screen.getByTestId("device-p1")).getByRole("alert").textContent).toBe("Not allowed");
+    c.dispose();
+  });
+});
+
 describe("every row is searchable", () => {
   it("declares in the registry each row every page draws", async () => {
     const t = new FakeTransport();

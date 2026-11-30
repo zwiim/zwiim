@@ -195,7 +195,6 @@ export function ConnectionStatus({
   );
 }
 
-/** How a remote host is reached, one option per row with what it means. */
 /**
  * Devices › Connection, for a window on a remote Mac: how this computer
  * reaches it. Kept by this app, so it saves at once.

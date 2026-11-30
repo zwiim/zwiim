@@ -8,7 +8,7 @@ import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { enableRemoteAccess } from "@/lib/remote";
 import { cn } from "@/lib/utils";
-import { FieldError, SettingGroup, SwitchRow } from "@/settings/rows";
+import { FieldError, SettingGroup, SwitchRow, useChange } from "@/settings/rows";
 
 /** While a pairing code shows, how often to look for the device it paired. */
 const POLL_MS = 2000;
@@ -86,11 +86,16 @@ export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
       setInvite(await controller.client.request("device.pair_invite", {}));
     });
 
-  const setBrowserAccess = (d: DeviceInfo, browser_access: BrowserAccess) =>
-    run(`browser:${d.device_id}`, async () => {
+  /** Resolves once the Host took it, or rejects with why, which the device's own row shows. */
+  const setBrowserAccess = async (d: DeviceInfo, browser_access: BrowserAccess) => {
+    setBusy(`browser:${d.device_id}`);
+    try {
       await controller.client.request("device.update", { device_id: d.device_id, browser_access });
       await refresh();
-    });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const revoke = (d: DeviceInfo) =>
     run(`revoke:${d.device_id}`, async () => {
@@ -121,39 +126,14 @@ export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
         ) : (
           <ul className="flex flex-col" data-testid="devices">
             {devices.map((d) => (
-              <li key={d.device_id} className="flex items-center gap-3 border-b py-3 last:border-b-0">
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-ui truncate">{d.device_name}</span>
-                  <span className="text-muted-foreground truncate text-xs">
-                    {d.status === "revoked"
-                      ? `Revoked ${when(d.revoked_at)}`
-                      : `Paired ${when(d.paired_at)} · last seen ${when(d.last_seen_at)}`}
-                  </span>
-                </div>
-                {d.status === "trusted" && (
-                  <div className="w-48 shrink-0" title="Its sessions' tabs only; your own tabs stay on this Mac">
-                    <Select
-                      label={`What ${d.device_name} may do with this Mac's browser`}
-                      value={d.browser_access}
-                      disabled={!online || busy !== null}
-                      options={BROWSER_ACCESS}
-                      onChange={(v) => void setBrowserAccess(d, v)}
-                    />
-                  </div>
-                )}
-                {d.status === "trusted" && (
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={!online || busy !== null}
-                    title="The device is disconnected now and cannot reconnect until paired again"
-                    onClick={() => void revoke(d)}
-                  >
-                    {busy === `revoke:${d.device_id}` && <Loader2 className="animate-spin" />}
-                    {busy === `revoke:${d.device_id}` ? "Revoking…" : "Revoke"}
-                  </Button>
-                )}
-              </li>
+              <DeviceRow
+                key={d.device_id}
+                device={d}
+                disabled={!online || busy !== null}
+                revoking={busy === `revoke:${d.device_id}`}
+                onAccess={(v) => setBrowserAccess(d, v)}
+                onRevoke={() => void revoke(d)}
+              />
             ))}
           </ul>
         )}
@@ -185,6 +165,61 @@ export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
         </div>
       )}
     </>
+  );
+}
+
+/** One paired device: its browser access (saved as chosen, a refusal said under it) and Revoke. */
+function DeviceRow({
+  device: d,
+  disabled,
+  revoking,
+  onAccess,
+  onRevoke,
+}: {
+  device: DeviceInfo;
+  disabled: boolean;
+  revoking: boolean;
+  onAccess(access: BrowserAccess): Promise<void>;
+  onRevoke(): void;
+}) {
+  const [error, run] = useChange();
+  return (
+    <li className="flex flex-col gap-1 border-b py-3 last:border-b-0" data-testid={`device-${d.device_id}`}>
+      <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-ui truncate">{d.device_name}</span>
+          <span className="text-muted-foreground truncate text-xs">
+            {d.status === "revoked"
+              ? `Revoked ${when(d.revoked_at)}`
+              : `Paired ${when(d.paired_at)} · last seen ${when(d.last_seen_at)}`}
+          </span>
+        </div>
+        {d.status === "trusted" && (
+          <div className="w-48 shrink-0" title="Its sessions' tabs only; your own tabs stay on this Mac">
+            <Select
+              label={`What ${d.device_name} may do with this Mac's browser`}
+              value={d.browser_access}
+              disabled={disabled}
+              options={BROWSER_ACCESS}
+              onChange={(v) => run(() => onAccess(v))}
+            />
+          </div>
+        )}
+        {d.status === "trusted" && (
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={disabled}
+            title="The device is disconnected now and cannot reconnect until paired again"
+            onClick={onRevoke}
+          >
+            {revoking && <Loader2 className="animate-spin" />}
+            {revoking ? "Revoking…" : "Revoke"}
+          </Button>
+        )}
+      </div>
+      <FieldError error={error} className="text-right" />
+    </li>
   );
 }
 

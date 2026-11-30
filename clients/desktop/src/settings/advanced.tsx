@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { LoadError, useHostSettings } from "@/settings/host-settings";
-import { THIS_MAC_ONLY } from "@/settings/registry";
 import { FieldError, SelectRow, SettingGroup } from "@/settings/rows";
 
 /** The select's value for the host's default; the host keeps it as unset. */
@@ -60,7 +59,7 @@ export function AdvancedSettings({ bridge, remote }: { bridge: NativeBridge; rem
           ...amounts.map((n) => ({ value: String(n), label: size(n) })),
         ]}
       />
-      {(folders || folderError) && <SettingGroup title="Folders" scope={THIS_MAC_ONLY} />}
+      {(folders || folderError) && <SettingGroup title="Folders" />}
       {folders && (
         <section className="flex flex-col" data-setting-id="host-folders" tabIndex={-1}>
           <span className="sr-only">Folders</span>
