@@ -220,7 +220,8 @@ function BrowserPip({
       aria-label={label}
     >
       <div className="bg-background relative h-93.5 overflow-hidden">
-        <PipScreen tabId={pip.tabId} live={!pip.done && !leaving} viewport={viewport} at={at} />
+        {/* Another tab starts blank: no ring or map over the last tab's frame. */}
+        <PipScreen key={pip.tabId} tabId={pip.tabId} live={!pip.done && !leaving} viewport={viewport} at={at} />
         <span className="bg-foreground/70 text-background text-2xs absolute top-2 left-2 flex h-5.5 items-center gap-1 rounded-full pr-2 pl-0.5">
           {agent && <AgentIcon agent={agent.id} name={agent.name} size={18} />}
           {name}
@@ -363,7 +364,8 @@ function PipScreen({
   }, [controller, tabId, live, attempt]);
 
   const view = pipView(page, at);
-  const ring = at && { x: at.x * view.scale + view.x, y: at.y * view.scale + view.y };
+  // Only over a frame of this tab: before its first, there is nothing to point at.
+  const ring = at && page.width > 0 && { x: at.x * view.scale + view.x, y: at.y * view.scale + view.y };
   const glide = "motion-safe:duration-300 motion-safe:ease-drawer";
   return (
     <>

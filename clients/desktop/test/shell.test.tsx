@@ -1148,13 +1148,24 @@ describe("workbench", () => {
           ? [{ session_id: "s1", workspace_id: "w2", title: "Open the PR", agent: "claude_code", status: "in_progress", live: true, created_at: "", updated_at: "" }]
           : [];
       // The browser's streams, as the desktop's transport opens them.
-      const streams: { id: string; closed: boolean; sent: unknown[] }[] = [];
+      const streams: { id: string; closed: boolean; sent: unknown[]; frame(css: { width: number; height: number }): Promise<void> }[] = [];
+      // jsdom decodes no JPEG: a frame stands in as its size.
+      vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close() {} }));
       let views = 0;
       t.handlers["browser.view.open"] = () => ({ stream_id: `st${++views}` });
       t.handlers["browser.view.close"] = () => ({});
       Object.assign(t, {
-        openBrowserStream(id: string) {
-          const s = { id, closed: false, sent: [] as unknown[] };
+        openBrowserStream(id: string, handlers: { onFrame(f: unknown): void }) {
+          const s = {
+            id,
+            closed: false,
+            sent: [] as unknown[],
+            frame: (css: { width: number; height: number }) =>
+              act(async () => {
+                handlers.onFrame({ jpeg: new Uint8Array(), css_width: css.width, css_height: css.height });
+                await new Promise((r) => setTimeout(r, 0));
+              }),
+          };
           streams.push(s);
           return { send: (i: unknown) => void s.sent.push(i), close: () => void (s.closed = true) };
         },
@@ -1190,9 +1201,25 @@ describe("workbench", () => {
       // The ring marks where the agent acts; a new page shows its top until it acts again.
       expect(screen.queryByTestId("pip-ring")).toBeNull();
       await act(async () => t.frame({ type: "browser.agent.action", action: { tab_id: "b1", kind: "click", x: 40, y: 50 } } as never));
-      expect(screen.getByTestId("pip-ring").style.left).toBe("40px");
+      // No frame yet: nothing to point at.
+      expect(screen.queryByTestId("pip-ring")).toBeNull();
+      await streams[0]!.frame({ width: 400, height: 800 });
+      // A 400px page fills the card's 216px: the ring sits at 40 × .54.
+      expect(screen.getByTestId("pip-ring").style.left).toBe("21.6px");
+      expect(screen.getByTestId("pip-map")).toBeTruthy();
       await act(async () => t.frame({ type: "browser.tab.state", tab: { ...browserTab("b1"), url: "https://github.com/new" } } as never));
       expect(screen.queryByTestId("pip-ring")).toBeNull();
+
+      // The agent moves to another of its tabs: the card follows, blank until that tab's first frame.
+      await act(async () => t.frame({ type: "browser.tab.state", tab: { ...browserTab("b3"), position: 1 } } as never));
+      await act(async () => t.frame({ type: "browser.agent.action", action: { tab_id: "b3", kind: "click", x: 40, y: 50 } } as never));
+      await tick();
+      expect(t.calls.filter((x) => x.op === "browser.view.open").map((x) => x.params.tab_id)).toEqual(["b1", "b3"]);
+      expect(streams[0]!.closed).toBe(true);
+      expect(screen.queryByTestId("pip-ring")).toBeNull();
+      expect(screen.queryByTestId("pip-map")).toBeNull();
+      await streams[1]!.frame({ width: 400, height: 800 });
+      expect(screen.getByTestId("pip-map")).toBeTruthy();
 
       // The Browser tab on screen: the small one goes, and so does its stream.
       fireEvent.click(views().getByText("Browser"));
