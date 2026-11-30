@@ -20,10 +20,32 @@ const MARK: Partial<Record<CardState, { icon: typeof Check; className: string }>
  * §7.6 item 1). A click opens the panel, where the Merge card is.
  */
 export function PrPill({ workspaceId, sessionId, onOpen }: { workspaceId: string; sessionId?: string | null; onOpen(): void }) {
+  // Only what the pill reads, so a streaming chat never re-renders it.
   const entry = useHost((s) => s.prs[workspaceId]);
-  const state = useHost((s) => s);
-  const autoOffered = useHost((s) => hasCapability(s.connection.compat, "git.pr_auto_merge"));
-  const conflicts = useMemo(() => conflictView(state, workspaceId, sessionId), [state, workspaceId, sessionId]);
+  const connection = useHost((s) => s.connection);
+  const check = useHost((s) => s.conflicts[workspaceId]);
+  const resolving = useHost((s) => s.resolving[workspaceId]);
+  const workspaces = useHost((s) => s.workspaces);
+  const listed = useHost((s) => s.sessionsByWorkspace[workspaceId]);
+  const autoOffered = hasCapability(connection.compat, "git.pr_auto_merge");
+  const conflicts = useMemo(
+    () =>
+      conflictView(
+        {
+          connection,
+          conflicts: check ? { [workspaceId]: check } : {},
+          resolving: resolving ? { [workspaceId]: resolving } : {},
+          prs: entry ? { [workspaceId]: entry } : {},
+          workspaces,
+          sessionsByWorkspace: listed ? { [workspaceId]: listed } : {},
+          // Whether a session works only says if Resolve can run now, which the pill never shows.
+          sessions: {},
+        },
+        workspaceId,
+        sessionId,
+      ),
+    [connection, check, resolving, entry, workspaces, listed, workspaceId, sessionId],
+  );
   const pr = entry?.pr ?? null;
   if (!pr) return null;
   const settled = pr.state === "merged" || pr.state === "closed";

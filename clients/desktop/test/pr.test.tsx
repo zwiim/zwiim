@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_CAPABILITIES,
@@ -820,20 +821,40 @@ describe("merge conflicts", () => {
 });
 
 describe("the pull request's pill", () => {
+  const renders = vi.fn();
   async function pill(t: FakeTransport) {
     const client = new HostClient({ transport: t });
     const controller = new HostController(client);
     client.start();
     await tick();
     const onOpen = vi.fn();
+    renders.mockClear();
     render(
       <HostProvider value={controller}>
-        <PrPill workspaceId="a" onOpen={onOpen} />
+        <Profiler id="pill" onRender={renders}>
+          <PrPill workspaceId="a" onOpen={onOpen} />
+        </Profiler>
       </HostProvider>,
     );
     await tick();
     return onOpen;
   }
+
+  it("reads only its own slices of the Host's state", async () => {
+    const t = new FakeTransport();
+    await pill(t);
+    await t.feedEvent("workspace.pr_changed", { workspace_id: "a", pr: pr(), error: null });
+    const before = renders.mock.calls.length;
+    // Another workspace's diff and another's PR leave it alone.
+    await t.feedEvent("workspace.diff_changed", { workspace_id: "a" });
+    await t.feedEvent("workspace.pr_changed", { workspace_id: "b", pr: pr({ number: 7 }), error: null });
+    expect(renders.mock.calls.length).toBe(before);
+  });
+
+  it("says Conflicts while the branch conflicts", async () => {
+    await pill(conflictHost());
+    expect(screen.getByRole("button").textContent).toBe("#12 · Conflicts");
+  });
 
   it("says where the PR stands, and opens the panel", async () => {
     const t = new FakeTransport();
