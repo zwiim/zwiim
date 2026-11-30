@@ -1047,7 +1047,8 @@ muted type ("In the terminal", "In the page: closes its tab") and its keys as `K
 that shortcuts follow focus. ⌘/ toggles it and it takes the palette's place.
 
 **Menu bar (macOS).** The app menu (About, Open settings ⌘,, Services, Hide, Quit), the system's
-Edit menu (undo, redo, cut, copy, paste, select all: text fields need it), then File, View, Go,
+Edit menu (undo, redo, cut, copy, paste, select all: text fields need it), then File, View (ending
+with the system's Enter Full Screen), Go,
 Agent, Window (the system's minimize and zoom; no Close Window, ⌘W closes a tab) and Help. The
 items, labels and accelerators come from the registry (`MENU_BAR`), each is on only while
 something on screen runs its command, and a click runs it through `runCommand`. Keys stay the

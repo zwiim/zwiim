@@ -157,9 +157,11 @@ fn build(
                 None => sub.separator(),
             };
         }
-        // No Close Window: ⌘W closes a tab here.
-        if menu.title == "Window" {
-            sub = sub.minimize().maximize().separator().bring_all_to_front();
+        match menu.title.as_str() {
+            "View" => sub = sub.separator().fullscreen(),
+            // No Close Window: ⌘W closes a tab here.
+            "Window" => sub = sub.minimize().maximize().separator().bring_all_to_front(),
+            _ => {}
         }
         let sub = sub.build()?;
         match menu.title.as_str() {
