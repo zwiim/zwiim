@@ -1051,8 +1051,9 @@ Edit menu (undo, redo, cut, copy, paste, select all: text fields need it), then 
 Agent, Window (the system's minimize and zoom; no Close Window, ⌘W closes a tab) and Help. The
 items, labels and accelerators come from the registry (`MENU_BAR`), each is on only while
 something on screen runs its command, and a click runs it through `runCommand`. Keys stay the
-keyboard's: the web view sees a key first, and a menu event echoing a key just pressed is dropped,
-so an accelerator never runs twice or past its key's focus rules. A key with no ⌘, ⌃ or ⌥ (Esc for
+keyboard's: the web view sees a key first, and the dispatcher marks every registry key it takes as
+handled, also one its focus rules hold back, so the menu never runs it in the key's place. A menu
+event for a command that just ran from its key is dropped as a last guard. A key with no ⌘, ⌃ or ⌥ (Esc for
 Stop the agent) carries no native accelerator: AppKit would hand it to the menu before the page. No in-window menu elsewhere.
 
 ### Focus

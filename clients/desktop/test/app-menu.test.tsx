@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KEY_ECHO_MS, menuClickRuns, useAppMenu } from "@/lib/app-menu";
 import type { MenuBar } from "@/lib/bridge";
-import { menuSpec, useShortcut, type ShortcutId } from "@/lib/shortcuts";
+import { menuSpec, ranFromKeyAt, useShortcut, type ShortcutId } from "@/lib/shortcuts";
 
 vi.mock("@/lib/platform", async (original) => {
   const real = await original<typeof import("@/lib/platform")>();
@@ -39,7 +39,6 @@ function Menu({ menu }: { menu?: MenuBar }) {
   return null;
 }
 
-const key = (e: Partial<KeyboardEvent>, at = 0) => ({ key: "", code: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, at, ...e });
 
 describe("the menu bar", () => {
   it("is built from the registry, with items on while something runs them", async () => {
@@ -98,17 +97,35 @@ describe("the menu bar", () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it("follows the key's rules: a dialog holds the shell, except what runs behind one", () => {
-    expect(menuClickRuns("show-files", key({ key: "e", metaKey: true, shiftKey: true }, 0), KEY_ECHO_MS - 1)).toBe(false);
-    expect(menuClickRuns("show-files", key({ key: "e", metaKey: true, shiftKey: true }, 0), KEY_ECHO_MS + 1)).toBe(true);
-    expect(menuClickRuns("show-files", key({ key: "b", metaKey: true }, 0), 1)).toBe(true);
+  it("drops a click only as the echo of its own key, and follows the key's dialog rule", () => {
+    const run = vi.fn();
+    render(<Bind id="toggle-panel" run={run} />);
+    fireEvent.keyDown(window, { key: "∫", code: "KeyB", metaKey: true, altKey: true });
+    const ran = ranFromKeyAt("toggle-panel")!;
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(menuClickRuns("toggle-panel", ran + KEY_ECHO_MS - 1)).toBe(false);
+    expect(menuClickRuns("toggle-panel", ran + KEY_ECHO_MS + 1)).toBe(true);
+    // Another command's key does not hold this one back.
+    expect(menuClickRuns("toggle-terminal", ran + 1)).toBe(true);
     const modal = document.createElement("div");
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
     document.body.append(modal);
-    expect(menuClickRuns("show-files", null, 0)).toBe(false);
-    expect(menuClickRuns("settings", null, 0)).toBe(true);
-    expect(menuClickRuns("palette", null, 0)).toBe(true);
+    expect(menuClickRuns("toggle-terminal", ran + 1)).toBe(false);
+    expect(menuClickRuns("settings", ran + 1)).toBe(true);
+    expect(menuClickRuns("palette", ran + 1)).toBe(true);
+  });
+
+  it("never hears a key the dispatcher held back: it is marked handled", () => {
+    const run = vi.fn();
+    render(<Bind id="toggle-terminal" run={run} />);
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    // Not run, yet handled: the web view does not pass it on to the menu bar.
+    expect(fireEvent.keyDown(window, { key: "`", code: "Backquote", ctrlKey: true })).toBe(false);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("does nothing where there is no menu bar", async () => {

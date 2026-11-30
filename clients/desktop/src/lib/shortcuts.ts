@@ -504,6 +504,14 @@ export function modalOpen(target?: EventTarget | null): boolean {
   );
 }
 
+/** When each command last ran from its key, so the menu bar can tell its accelerator's echo. */
+const keyRuns = new Map<ShortcutId, number>();
+
+/** When `id` last ran from its key (`performance.now()`); undefined if never. */
+export function ranFromKeyAt(id: ShortcutId): number | undefined {
+  return keyRuns.get(id);
+}
+
 function dispatch(e: KeyboardEvent): void {
   if (e.defaultPrevented) return;
   for (const s of SHORTCUTS) {
@@ -511,10 +519,12 @@ function dispatch(e: KeyboardEvent): void {
     const handler = handlerFor(s.id);
     if (!handler) return;
     const target = e.target instanceof Element ? e.target : null;
-    // An open dialog holds focus, so the key comes from inside it: the shell behind waits either way.
-    if (!BEHIND_MODALS.has(s.id) && modalOpen()) return;
-    if (target?.closest(".xterm") && terminalKeeps(s)) return;
+    // An open dialog holds focus, so the key comes from inside it: the shell behind waits either
+    // way. A key held back is still marked handled, so the menu bar never runs it in its place.
+    const held = (!BEHIND_MODALS.has(s.id) && modalOpen()) || (target?.closest(".xterm") && terminalKeeps(s));
     e.preventDefault();
+    if (held) return;
+    keyRuns.set(s.id, performance.now());
     handler.run(e);
     return;
   }

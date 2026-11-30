@@ -227,7 +227,8 @@ describe("the dispatcher", () => {
     const area = document.createElement("textarea");
     term.append(area);
     document.body.append(term);
-    expect(fireEvent(area, key({ key: "Tab", ctrlKey: true }))).toBe(true);
+    // The terminal had it first; marked handled, so the menu bar does not run it instead.
+    expect(fireEvent(area, key({ key: "Tab", ctrlKey: true }))).toBe(false);
     expect(next).not.toHaveBeenCalled();
     fireEvent(area, key({ key: "b", metaKey: true }));
     expect(sidebar).toHaveBeenCalledTimes(1);
@@ -244,8 +245,9 @@ describe("the dispatcher", () => {
     const inner = document.createElement("button");
     modal.append(inner);
     document.body.append(modal);
+    // Held back, and marked handled so the menu bar does not run it instead.
     expect(fireEvent(document.body, key({ key: "b", metaKey: true }))).toBe(
-      true,
+      false,
     );
     expect(run).not.toHaveBeenCalled();
     fireEvent(inner, key({ key: "b", metaKey: true }));
@@ -448,7 +450,7 @@ describe("focus wins on clashes", () => {
     const area = document.createElement("textarea");
     term.append(area);
     document.body.append(term);
-    expect(fireEvent(area, key({ key: "k", metaKey: true }))).toBe(true);
+    fireEvent(area, key({ key: "k", metaKey: true }));
     expect(palette).not.toHaveBeenCalled();
     fireEvent(document.body, key({ key: "k", metaKey: true }));
     expect(palette).toHaveBeenCalledTimes(1);
