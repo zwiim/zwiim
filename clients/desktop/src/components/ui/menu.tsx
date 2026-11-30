@@ -146,3 +146,23 @@ export function MenuItem({
     </button>
   );
 }
+
+/** A switch drawn inside a menu item, which is the control: the item toggles it. */
+export function MenuSwitch({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors duration-120",
+        on ? "bg-brand" : "bg-control-off",
+      )}
+    >
+      <span
+        className={cn(
+          "size-3 rounded-full bg-white shadow-sm transition-[translate] duration-150",
+          on ? "translate-x-3" : "translate-x-0",
+        )}
+      />
+    </span>
+  );
+}

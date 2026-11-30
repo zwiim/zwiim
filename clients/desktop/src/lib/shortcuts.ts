@@ -7,7 +7,7 @@
 import { useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
-export type ShortcutScope = "app" | "composer";
+export type ShortcutScope = "app" | "composer" | "review";
 export type ShortcutGroup = "General" | "Go" | "View" | "Chat";
 
 type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -39,7 +39,10 @@ export type ShortcutId =
   | "stop-agent"
   | "attach"
   | "dictate"
-  | "task-list";
+  | "task-list"
+  | "review-next"
+  | "review-prev"
+  | "review-viewed";
 
 export interface Shortcut {
   id: ShortcutId;
@@ -250,6 +253,28 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: "Show tasks",
     group: "Chat",
     scope: "app",
+  },
+  // The Diff review reads these from its own key handler, while it has focus.
+  {
+    id: "review-next",
+    combo: "J",
+    label: "Next file in the review",
+    group: "View",
+    scope: "review",
+  },
+  {
+    id: "review-prev",
+    combo: "K",
+    label: "Previous file in the review",
+    group: "View",
+    scope: "review",
+  },
+  {
+    id: "review-viewed",
+    combo: "V",
+    label: "Mark the file viewed and go on",
+    group: "View",
+    scope: "review",
   },
 ];
 

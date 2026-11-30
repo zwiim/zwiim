@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import type { DiffFile } from "@zwiim/sdk";
+import { Kbd } from "@/components/ui/kbd";
 import { Popover } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { Counts } from "./DiffList";
@@ -122,6 +123,14 @@ export function JumpMenu({
               </div>
             );
           })}
+        </div>
+        <div className="text-muted-foreground border-border flex gap-3 border-t px-3 py-2 text-xs">
+          <span className="flex items-center gap-1">
+            <Kbd keys="J" /> <Kbd keys="K" /> next / previous file
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd keys="V" /> mark viewed
+          </span>
         </div>
       </Popover>
     </div>

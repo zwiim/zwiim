@@ -57,7 +57,7 @@ function Bind({
 describe("the shortcut table", () => {
   it("lists each shortcut once, with unique combos per scope", () => {
     expect(new Set(SHORTCUTS.map((s) => s.id)).size).toBe(SHORTCUTS.length);
-    for (const scope of ["app", "composer"] as const) {
+    for (const scope of ["app", "composer", "review"] as const) {
       const combos = SHORTCUTS.filter((s) => s.scope === scope).map(
         (s) => s.combo,
       );

@@ -78,7 +78,7 @@ import { BrowserPanel } from "@/panels/BrowserPanel";
 import { DiffPanel, type DiffCount } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
 import { movedPath } from "@/panels/files/tree";
-import { fileBlock, handToChat, type PageBlock } from "@/lib/page-handoff";
+import { fileBlock, handToChat, type FileLineRef, type PageBlock } from "@/lib/page-handoff";
 import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
 import { PrBanner } from "@/panels/PrBanner";
@@ -870,6 +870,9 @@ export function Workbench({
             remote={remote}
             onOpen={(path) => openDoc({ workspaceId: workspace.workspace_id, path })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
+            onAskLine={
+              chatFor(workspace.workspace_id) ? (path, at) => addToChat(workspace.workspace_id, fileBlock(path, at)) : undefined
+            }
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
             reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
@@ -1225,6 +1228,7 @@ function WorkspacePanel({
   remote,
   onOpen,
   onAddToChat,
+  onAskLine,
   onMoved,
   reveal: revealAt,
   showChange = null,
@@ -1251,6 +1255,8 @@ function WorkspacePanel({
   onOpen(path: string): void;
   /** Hand a file to the worktree's chat; absent while it has none. */
   onAddToChat?(path: string): void;
+  /** Hand one line of a file, and a question about it, to the worktree's chat; absent while it has none. */
+  onAskLine?(path: string, at: FileLineRef): void;
   onMoved(from: string, to: string): void;
   /** A path to show in Files; a new `n` shows it again. */
   reveal: { path: string; n: number } | null;
@@ -1472,6 +1478,7 @@ function WorkspacePanel({
                 }}
                 wide={expanded}
                 onWide={docked ? onWide : undefined}
+                onAsk={onAskLine}
               />
             </TabPane>
           )}

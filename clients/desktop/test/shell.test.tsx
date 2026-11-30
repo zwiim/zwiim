@@ -661,6 +661,39 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("asks the worktree's chat about a line of the review, with the line attached", async () => {
+    const t = workbenchHost();
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: null,
+      truncated: false,
+      files: [{ path: "src/a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
+      ...(p.file ? { patch: "@@ -1 +1 @@\n-old\n+new" } : {}),
+    });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    fireEvent.click(screen.getByText("repo-w2"));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Review all" }));
+    await tick();
+    const card = within(screen.getByTestId("diff-review")).getByTestId("diff-card");
+    fireEvent.click(within(card).getAllByRole("button", { name: "Ask about this line" })[1]!);
+    const question = screen.getByRole("textbox", { name: "Question" });
+    fireEvent.change(question, { target: { value: "Why new?" } });
+    fireEvent.keyDown(question, { key: "Enter" });
+    await tick();
+    const chat = within(screen.getByRole("navigation", { name: "Open tabs" }))
+      .getAllByRole("button")
+      .filter((b) => b.getAttribute("aria-current") === "page")
+      .map((b) => b.textContent);
+    expect(chat).toEqual(["old task"]);
+    const chip = screen.getByTestId("pending-page-block");
+    expect(chip.textContent).toBe("@src/a.txt:1");
+    // Handed blocks outlive a test: this one goes.
+    fireEvent.click(screen.getByRole("button", { name: "Remove @src/a.txt:1" }));
+    c.dispose();
+  });
+
   it("reviews a file the agent edited, from its row in the conversation, in the panel at that file", async () => {
     const t = workbenchHost();
     t.handlers["session.history"] = (p) => ({

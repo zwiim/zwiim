@@ -179,3 +179,224 @@ describe("viewed marks", () => {
     expect(summary()).toContain("0 of 2 viewed");
   });
 });
+
+const thirty = (change?: [number, string]) =>
+  Array.from({ length: 30 }, (_, i) => (change && i + 1 === change[0] ? change[1] : ` line ${i + 1}`)).join("\n");
+
+/** A Host for the cards: each file's patch as given, or `-old\n+new`. */
+function cardHost(files: DiffFile[], patches: Record<string, string | null> = {}, images?: Record<string, unknown>) {
+  const t = host(files);
+  const list = t.handlers["git.diff"]!;
+  t.handlers["git.diff"] = (p) => {
+    const base = list(p) as Record<string, unknown>;
+    if (!p.file) return base;
+    if (p.images) return { ...base, patch: null, images: images?.[p.file] };
+    return p.file in patches ? { ...base, patch: patches[p.file] } : base;
+  };
+  return t;
+}
+
+const cardOf = (path: string) => screen.getAllByTestId("diff-card").find((c) => c.dataset.path === path)!;
+const press = (key: string) => fireEvent.keyDown(screen.getByRole("region", { name: "Changes" }), { key });
+
+describe("word highlights", () => {
+  it("marks the words that changed, and nothing in a rewrite", async () => {
+    const { wordRanges, wordHighlights } = await import("@/panels/diff/word-diff");
+    expect(wordRanges("let total = 1;", "let total = 2;")).toEqual({ old: [[12, 13]], new: [[12, 13]] });
+    expect(wordRanges("abc", "xyz")).toBeNull();
+    const lines = [
+      { kind: "del" as const, text: "a = vec![1]", old: 1, new: null },
+      { kind: "add" as const, text: "a = [1]", old: null, new: 1 },
+      { kind: "ctx" as const, text: "same", old: 2, new: 2 },
+    ];
+    const marks = wordHighlights(lines);
+    expect(marks.get(lines[0]!)).toEqual([[4, 8]]);
+    expect(marks.has(lines[1]!)).toBe(false);
+    expect(marks.has(lines[2]!)).toBe(false);
+  });
+});
+
+describe("file cards", () => {
+  it("fold and unfold; deleted and too-large files start folded", async () => {
+    const t = cardHost([
+      file("a.rs"),
+      file("gone.rs", { change: "deleted", additions: 0, deletions: 2 }),
+      file("big.json", { too_large: true, additions: null, deletions: null }),
+    ], { "gone.rs": "@@ -1,2 +0,0 @@\n-x\n-y\n" });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const fold = (path: string) => within(cardOf(path)).getAllByRole("button")[0]!;
+    expect(fold("a.rs").getAttribute("aria-expanded")).toBe("true");
+    expect(fold("gone.rs").getAttribute("aria-expanded")).toBe("false");
+    expect(fold("big.json").getAttribute("aria-expanded")).toBe("false");
+    // Folded cards ask the Host nothing.
+    expect(diffCalls(t).filter((p) => p.file).map((p) => p.file)).toEqual(["a.rs"]);
+
+    fireEvent.click(fold("a.rs"));
+    expect(cardOf("a.rs").querySelector("table")).toBeNull();
+    fireEvent.click(fold("gone.rs"));
+    await tick();
+    expect([...cardOf("gone.rs").querySelectorAll("tr[data-kind]")].map((r) => r.getAttribute("data-kind"))).toEqual(["del", "del"]);
+    fireEvent.click(fold("big.json"));
+    expect(cardOf("big.json").textContent).toContain("Too large to show here.");
+    expect(within(cardOf("big.json")).getByRole("button", { name: "Open file" })).toBeTruthy();
+  });
+
+  it("moves with J and K, and V marks the file viewed, folds it and goes on", async () => {
+    const t = cardHost([file("a.rs"), file("b.rs"), file("c.rs")]);
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const current = () => screen.getAllByTestId("diff-card").find((c) => c.getAttribute("aria-current"))?.dataset.path;
+    press("j");
+    expect(current()).toBe("a.rs");
+    press("j");
+    press("j");
+    press("j");
+    expect(current()).toBe("c.rs");
+    press("k");
+    expect(current()).toBe("b.rs");
+    press("v");
+    expect(current()).toBe("c.rs");
+    const b = within(cardOf("b.rs"));
+    expect(b.getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("true");
+    expect(b.getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("diff-review").textContent).toContain("1 of 3 viewed");
+    // Unmarked from its header, it opens again.
+    fireEvent.click(b.getByRole("button", { name: "Viewed b.rs" }));
+    expect(b.getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("true");
+    // Keys typed into a field are the field's.
+    fireEvent.click(screen.getByRole("button", { name: /^3 files/ }));
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "j" });
+    expect(current()).toBe("c.rs");
+  });
+
+  it("shows Split side by side and remembers it, with the changed words marked", async () => {
+    const t = cardHost([file("a.rs")], { "a.rs": "@@ -1 +1 @@\n-let total = 1;\n+let total = 2;\n" });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const marked = () => [...cardOf("a.rs").querySelectorAll("span.tok")].filter((s) => /bg-(done|destructive)\/25/.test(s.className)).map((s) => s.textContent);
+    expect(marked()).toEqual(["1", "2"]);
+    fireEvent.click(screen.getByRole("radio", { name: "Split" }));
+    const row = [...cardOf("a.rs").querySelectorAll("tr")].find((r) => r.textContent?.includes("total = 1"));
+    expect(row?.textContent).toContain("total = 2");
+    expect(window.localStorage.getItem("zwiim.desktop.diff_layout")).toBe('"split"');
+  });
+
+  it("folds unchanged stretches that open on a click, or shows whole files", async () => {
+    const t = cardHost([file("a.txt")], { "a.txt": `@@ -1,30 +1,30 @@\n${thirty([15, "-old 15\n+new 15"])}\n` });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const folds = () => within(cardOf("a.txt")).queryAllByTestId("fold");
+    expect(folds().map((f) => f.textContent)).toEqual(["11 unmodified lines", "12 unmodified lines"]);
+    fireEvent.click(folds()[0]!);
+    expect(folds()).toHaveLength(1);
+    expect(cardOf("a.txt").textContent).toContain("line 11");
+
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show whole files: off" }));
+    expect(folds()).toHaveLength(0);
+    expect(cardOf("a.txt").textContent).toContain("line 30");
+  });
+
+  it("names a renamed file old → new", async () => {
+    const t = cardHost([file("src/new.rs", { change: "renamed", old_path: "src/old.rs" })], { "src/new.rs": "" });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    expect(within(cardOf("src/new.rs")).getByTitle("src/old.rs → src/new.rs").textContent).toBe("old.rs → new.rs");
+    expect(cardOf("src/new.rs").textContent).toContain("Moved, with no changes inside.");
+  });
+
+  it("shows an image before and after, a new one only after", async () => {
+    const png = (f: string, change: DiffFile["change"] = "modified") => file(f, { change, binary: true, additions: null, deletions: null });
+    const t = cardHost([png("changed.png"), png("added.png", "added"), png("gone.png", "deleted")], {}, {
+      "changed.png": { before: "AAAA", after: "AAAAAAAA" },
+      "added.png": { before: null, after: "AAAA" },
+      "gone.png": { before: "AAAA", after: null },
+    });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const imgs = (path: string) => [...cardOf(path).querySelectorAll("img")].map((i) => [i.alt, i.getAttribute("src")]);
+    expect(imgs("changed.png")).toEqual([
+      ["Before", "data:image/png;base64,AAAA"],
+      ["After", "data:image/png;base64,AAAAAAAA"],
+    ]);
+    expect(cardOf("changed.png").textContent).toContain("Before · 3 B");
+    expect(imgs("added.png")).toEqual([["After", "data:image/png;base64,AAAA"]]);
+    expect(cardOf("added.png").textContent).toContain("New image");
+    // A deleted image starts folded, like any deleted file.
+    fireEvent.click(within(cardOf("gone.png")).getAllByRole("button")[0]!);
+    await tick();
+    expect(imgs("gone.png")).toEqual([["Before", "data:image/png;base64,AAAA"]]);
+    expect(diffCalls(t).filter((p) => p.file).every((p) => p.images === true && !p.whole_file)).toBe(true);
+  });
+
+  it("hides whitespace changes and wraps lines as the options say", async () => {
+    const t = cardHost([file("a.rs")]);
+    const ws = worktree();
+    await mount(t, <DiffPanel workspace={ws} review />);
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide whitespace changes: off" }));
+    await tick();
+    expect(diffCalls(t)).toContainEqual({ workspace_id: ws.workspace_id, scope: "base", renames: true, ignore_whitespace: true });
+    expect(diffCalls(t)).toContainEqual(expect.objectContaining({ file: "a.rs", ignore_whitespace: true }));
+    const text = () => cardOf("a.rs").querySelector("td:last-child")!.className;
+    expect(text()).toContain("whitespace-pre-wrap");
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Wrap long lines: on" }));
+    expect(text()).not.toContain("whitespace-pre-wrap");
+    expect(text()).toContain("whitespace-pre");
+  });
+
+  it("marks every file viewed, or folds and opens them all, from the options", async () => {
+    const t = cardHost([file("a.rs"), file("b.rs")]);
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const open = () => screen.getAllByTestId("diff-card").map((c) => within(c).getAllByRole("button")[0]!.getAttribute("aria-expanded"));
+    const choose = (name: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "View options" }));
+      fireEvent.click(screen.getByRole("menuitem", { name }));
+    };
+    choose("Collapse all files");
+    expect(open()).toEqual(["false", "false"]);
+    choose("Expand all files");
+    expect(open()).toEqual(["true", "true"]);
+    choose("Mark all as viewed");
+    expect(open()).toEqual(["false", "false"]);
+    expect(screen.getByTestId("diff-review").textContent).toContain("2 of 2 viewed");
+  });
+
+  it("draws a big file's first lines, and the rest when asked", async () => {
+    const patch = `@@ -0,0 +1,1500 @@\n${Array.from({ length: 1500 }, (_, i) => `+l${i}`).join("\n")}\n`;
+    const t = cardHost([file("big.txt", { change: "added", additions: 1500, deletions: 0 })], { "big.txt": patch });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    expect(cardOf("big.txt").querySelectorAll("tr[data-kind]")).toHaveLength(1000);
+    fireEvent.click(within(cardOf("big.txt")).getByRole("button", { name: "Show 500 more lines" }));
+    expect(cardOf("big.txt").querySelectorAll("tr[data-kind]")).toHaveLength(1500);
+  });
+});
+
+describe("asking about a line", () => {
+  it("hands the line, its place and the question to the chat", async () => {
+    const t = cardHost([file("src/a.rs")], { "src/a.rs": "@@ -1,2 +1,2 @@\n keep\n-let x = 1;\n+let x = 2;\n" });
+    const onAsk = vi.fn();
+    await mount(t, <DiffPanel workspace={worktree()} review onAsk={onAsk} />);
+    const asks = within(cardOf("src/a.rs")).getAllByRole("button", { name: "Ask about this line" });
+    expect(asks).toHaveLength(3);
+    fireEvent.click(asks[2]!);
+    const box = screen.getByRole("group", { name: "Ask about a.rs:2" });
+    const question = within(box).getByRole("textbox", { name: "Question" });
+    expect(document.activeElement).toBe(question);
+    fireEvent.click(within(box).getByRole("button", { name: "Explain" }));
+    fireEvent.keyDown(question, { key: "Enter" });
+    expect(onAsk).toHaveBeenCalledWith("src/a.rs", { line: 2, snippet: "let x = 2;", removed: false, question: "Explain this change." });
+    expect(screen.queryByRole("group", { name: /Ask about/ })).toBeNull();
+    expect(cardOf("src/a.rs").textContent).toContain("Added to the chat with a.rs:2");
+
+    // A removed line is named by its old number; Esc puts the box away.
+    fireEvent.click(asks[1]!);
+    const again = within(screen.getByRole("group", { name: "Ask about a.rs:2" })).getByRole("textbox");
+    fireEvent.change(again, { target: { value: "Why?" } });
+    fireEvent.keyDown(again, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: /Ask about/ })).toBeNull();
+    expect(onAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no + without a chat to ask", async () => {
+    const t = cardHost([file("a.rs")]);
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    expect(within(cardOf("a.rs")).queryAllByRole("button", { name: "Ask about this line" })).toHaveLength(0);
+  });
+});

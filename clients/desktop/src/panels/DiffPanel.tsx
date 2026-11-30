@@ -16,6 +16,9 @@ import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { Dialog } from "@/components/ui/dialog";
 import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
+import type { FileLineRef } from "@/lib/page-handoff";
+import { diffHideWhitespace } from "@/lib/prefs";
+import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { DiffList, DiffSummary } from "./diff/DiffList";
 import { DiffReview } from "./diff/DiffReview";
@@ -74,6 +77,7 @@ export function DiffPanel({
   onMissing,
   wide = false,
   onWide,
+  onAsk,
 }: {
   workspace: WorkspaceInfo;
   /** How many files changed, once known; null while loading or with no Git. */
@@ -91,6 +95,8 @@ export function DiffPanel({
   /** The panel fills the window beside a narrow chat. */
   wide?: boolean;
   onWide?(wide: boolean): void;
+  /** Ask the chat about one line; absent while the worktree has no chat. */
+  onAsk?(path: string, at: FileLineRef): void;
 }) {
   const controller = useController();
   const workspaceId = workspace.workspace_id;
@@ -98,7 +104,11 @@ export function DiffPanel({
   const canScope = useHost((s) => hasCapability(s.connection.compat, "git.diff_scopes"));
   const [scopeState, setScopeState] = useState<{ id: string; scope: DiffScope } | null>(null);
   const scope = scopeState?.id === workspaceId ? scopeState.scope : (chosenScopes.get(workspaceId) ?? defaultScope(workspace));
-  const request = useMemo<DiffRequest>(() => (canScope ? { scope, renames: true } : {}), [canScope, scope]);
+  const hideWhitespace = usePref(diffHideWhitespace);
+  const request = useMemo<DiffRequest>(
+    () => (canScope ? { scope, renames: true, ...(hideWhitespace ? { ignore_whitespace: true } : {}) } : {}),
+    [canScope, scope, hideWhitespace],
+  );
   const viewed = useViewed(workspaceId, scope);
   const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
   const files: readonly DiffFile[] = diff?.files ?? [];
@@ -173,17 +183,17 @@ export function DiffPanel({
 
   // A file asked for from outside: reviewed here, or handed back once the list shows it has no changes.
   const focusN = focus?.n ?? 0;
-  const missed = useRef(0);
+  const checked = useRef(0);
   useEffect(() => {
     if (!focus) return;
     setJump((j) => ({ path: focus.path, n: (j?.n ?? 0) + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusN]);
   useEffect(() => {
-    if (!focus || !diff || missed.current === focusN) return;
-    if (diff.files.some((f) => f.path === focus.path)) return;
-    missed.current = focusN;
-    onMissing?.(focus.path);
+    // Checked once, against the first list that arrives: a file committed away later is not handed back.
+    if (!focus || !diff || checked.current === focusN) return;
+    checked.current = focusN;
+    if (!diff.files.some((f) => f.path === focus.path)) onMissing?.(focus.path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusN, diff]);
 
@@ -272,11 +282,13 @@ export function DiffPanel({
             active={active && review}
             focus={jump}
             viewed={viewed.has}
+            onViewed={viewed.set}
             scope={picker}
             wide={wide}
             onWide={onWide}
             onClose={() => onReview?.(false)}
             onOpenFile={openFile}
+            onAsk={onAsk}
           />
         </div>
       )}

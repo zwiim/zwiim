@@ -3,30 +3,9 @@ import { Loader2, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Menu, MenuItem } from "@/components/ui/menu";
+import { Menu, MenuItem, MenuSwitch } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/host-context";
-import { cn } from "@/lib/utils";
-
-/** A switch drawn inside a menu item, which is the control: the item toggles it. */
-function SwitchMark({ on }: { on: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors duration-120",
-        on ? "bg-brand" : "bg-control-off",
-      )}
-    >
-      <span
-        className={cn(
-          "size-3 rounded-full bg-white shadow-sm transition-[translate] duration-150",
-          on ? "translate-x-3" : "translate-x-0",
-        )}
-      />
-    </span>
-  );
-}
 
 /** The list's ⋯: which files show, fold everything, list again. */
 export function ListOptions({
@@ -69,11 +48,11 @@ export function ListOptions({
           <>
             <MenuItem aria-label={`Show ignored files: ${ignored ? "on" : "off"}`} onSelect={() => onIgnored(!ignored)}>
               Show ignored files
-              <SwitchMark on={ignored} />
+              <MenuSwitch on={ignored} />
             </MenuItem>
             <MenuItem aria-label={`Show hidden files: ${hidden ? "on" : "off"}`} onSelect={() => onHidden(!hidden)}>
               Show hidden files
-              <SwitchMark on={hidden} />
+              <MenuSwitch on={hidden} />
             </MenuItem>
             <div className="bg-border my-1 h-px" role="separator" />
           </>

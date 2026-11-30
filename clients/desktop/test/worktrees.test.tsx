@@ -721,6 +721,7 @@ describe("diff", () => {
       { workspace_id: "a1b2c3d4", ...asked },
       { workspace_id: "a1b2c3d4", file: "src/a.rs", ...asked, whole_file: true },
       { workspace_id: "a1b2c3d4", file: "new.txt", ...asked, whole_file: true },
+      { workspace_id: "a1b2c3d4", file: "logo.png", ...asked, images: true },
     ]);
   });
 

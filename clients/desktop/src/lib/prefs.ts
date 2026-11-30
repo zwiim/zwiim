@@ -372,6 +372,24 @@ export function rememberDiffLayout(value: DiffLayout): void {
   write("diff_layout", value);
 }
 
+/** The review wraps long lines. */
+export function diffWrap(): boolean {
+  return read<unknown>("diff_wrap", true) !== false;
+}
+
+export function rememberDiffWrap(on: boolean): void {
+  write("diff_wrap", on);
+}
+
+/** The Diff tab leaves out changes that only touch whitespace. */
+export function diffHideWhitespace(): boolean {
+  return read<unknown>("diff_hide_whitespace", false) === true;
+}
+
+export function rememberDiffHideWhitespace(on: boolean): void {
+  write("diff_hide_whitespace", on);
+}
+
 /** The Files list shows what `.gitignore` names. */
 export function filesIgnored(): boolean {
   return read<unknown>("files_ignored", false) === true;
