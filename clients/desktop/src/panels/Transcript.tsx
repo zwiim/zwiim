@@ -37,10 +37,14 @@ import { FileLinksContext, Markdown } from "@/components/Markdown";
 import { basename } from "@/lib/diff";
 import {
   delegationOf,
+  delegationReports,
+  delegationStarted,
   historyTool,
+  isDelegationStatus,
   liveTool,
   wordsFor,
   type ActivityKind,
+  type DelegationReport,
   type ToolSummary,
 } from "@/lib/tools";
 import { usePresence } from "@/lib/presence";
@@ -272,31 +276,67 @@ function liveNow(turn: LiveTurn, blocks: readonly LiveBlock[]) {
   return null;
 }
 
-/** A delegation's card: what Zwiim handed another agent, read from its call. */
-function delegationCard(
+/** What a delegation's row shows: its card, its answer, and a note while all it has is its start. */
+interface Delegated {
+  card: SubagentCard<never>;
+  answer: string | null;
+  note: string | null;
+}
+
+const REPORTED: Record<DelegationReport["status"], SubagentCard<never>["status"]> = {
+  running: "in_progress",
+  completed: "completed",
+  failed: "failed",
+  canceled: "interrupted",
+  unknown: null,
+};
+
+/**
+ * A delegation's row, from its call and reply and any status check in the
+ * same reply that reported on its task. A reply that only says it started
+ * (the delegated agent runs in the background) is no answer, and the row
+ * says so rather than "done": the Host does not list delegations as
+ * background work, so whether it still runs is not known.
+ */
+function delegated(
   parent_id: string,
   task: string,
   status: ToolCallStatus | null,
+  output: string | null | undefined,
+  reports: ReadonlyMap<string, DelegationReport>,
   ended: boolean,
-): SubagentCard<never> {
+): Delegated {
+  const started = delegationStarted(output);
+  const report = started ? reports.get(started) : undefined;
+  let shown: SubagentCard<never>["status"] = status;
+  if (report) shown = REPORTED[report.status];
+  else if (started) shown = null;
+  // Left running when its turn ended: it stopped unfinished.
+  else if (ended && (status === "in_progress" || status === "pending" || status === null)) shown = "interrupted";
+  const answer = report
+    ? report.status === "completed"
+      ? report.text
+      : null
+    : !started && status === "completed" && output?.trim()
+      ? output
+      : null;
   return {
-    parent_id,
-    description: task.trim().split("\n")[0] || null,
-    model: null,
-    prompt: task || null,
-    // Left running when its turn ended: it stopped unfinished.
-    status: ended && (status === "in_progress" || status === "pending" || status === null) ? "interrupted" : status,
-    duration_ms: null,
-    started_at: null,
-    tokens: null,
-    tool_count: 0,
-    blocks: [],
+    card: {
+      parent_id,
+      description: task.trim().split("\n")[0] || null,
+      model: null,
+      prompt: task || null,
+      status: shown,
+      duration_ms: null,
+      started_at: null,
+      tokens: null,
+      tool_count: 0,
+      blocks: [],
+    },
+    answer,
+    note: started && !report ? "running in background" : null,
   };
 }
-
-/** A delegation's answer: its result, unless that only says it started. */
-const delegationAnswer = (status: ToolCallStatus | null, output: string | null | undefined) =>
-  status === "completed" && output?.trim() && !output.trimStart().startsWith("Delegation successful.") ? output : null;
 
 const userText = (blocks: { type: string; text?: string }[]) =>
   blocks
@@ -436,6 +476,14 @@ function HistoryBlocks({
   for (const b of blocks) if (b.type === "tool_result" && b.tool_call_id) results.set(b.tool_call_id, b);
   const called = new Set(blocks.flatMap((b) => (b.type === "tool_call" && b.tool_call_id ? [b.tool_call_id] : [])));
   const cards = new Map(historySubagentCards(blocks, background, ended).map((c) => [c.parent_id, c]));
+  // What status checks in this reply said of the tasks it delegated.
+  const reports = delegationReports(
+    blocks.flatMap((b) =>
+      b.type === "tool_call" && b.tool_call_id && isDelegationStatus(b.title)
+        ? [results.get(b.tool_call_id)?.output_preview]
+        : [],
+    ),
+  );
   // Calls and cards keep their open state by order within the turn, never by
   // id, so one opened live stays open once the history has it.
   let tools = 0;
@@ -495,16 +543,18 @@ function HistoryBlocks({
         const status = r?.is_error ? "failed" : (b.status ?? (r ? "completed" : null));
         const delegation = delegationOf(b.title, b.input_preview);
         if (delegation) {
-          const handed = delegationCard(b.tool_call_id ?? `delegation:${i}`, delegation.task, status, ended);
+          const id = b.tool_call_id ?? `delegation:${i}`;
+          const d = delegated(id, delegation.task, status, r?.output_preview, reports, ended);
           return cardRow(
             <SubagentRow
               key={i}
-              card={handed}
+              card={d.card}
               delegate={delegation.agent}
-              answer={delegationAnswer(status, r?.output_preview)}
+              answer={d.answer}
+              note={d.note}
               stateKey={`${scope}/tool:${tools++}`}
             />,
-            handed,
+            d.card,
           );
         }
         const tool = historyTool(b.title, b.input_preview);
@@ -707,6 +757,12 @@ function liveRows(
 ): (ReplyRow | null)[] {
   const cards = new Map(all.map((c) => [c.parent_id, c]));
   let tools = keys?.tools ?? 0;
+  const reports = delegationReports(
+    scope.flatMap((b) => {
+      const tc = b.type === "tool_call" ? turn.toolCalls[b.tool_call_id] : undefined;
+      return tc && isDelegationStatus(tc.title) && typeof tc.content === "string" ? [tc.content] : [];
+    }),
+  );
   return scope.map((b, i): ReplyRow | null => {
     if (b.type === "text")
       return b.text.trim() ? { node: <Markdown key={i} className={enter} text={b.text} />, message: true } : null;
@@ -719,17 +775,19 @@ function liveRows(
     const n = tools++;
     const delegation = delegationOf(tc?.title, tc?.input);
     if (delegation) {
-      const handed = delegationCard(b.tool_call_id, delegation.task, status, false);
+      const output = typeof tc?.content === "string" ? tc.content : null;
+      const d = delegated(b.tool_call_id, delegation.task, status, output, reports, false);
       return cardRow(
         <SubagentRow
           key={i}
           className={enter}
-          card={handed}
+          card={d.card}
           delegate={delegation.agent}
-          answer={delegationAnswer(status, typeof tc?.content === "string" ? tc.content : null)}
+          answer={d.answer}
+          note={d.note}
           stateKey={keys && `${keys.scope}/tool:${n}`}
         />,
-        handed,
+        d.card,
       );
     }
     const tool = liveTool(tc?.title ?? null, tc?.kind, tc?.input);

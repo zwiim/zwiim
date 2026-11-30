@@ -2538,6 +2538,43 @@ describe("sub-agent cards", () => {
     controller.dispose();
   });
 
+  it("reads a delegation that only started as running in the background, until a status check reports on it", async () => {
+    const t = new FakeTransport();
+    const delegate = (id: string, task: string) => ({
+      type: "tool_call" as const,
+      tool_call_id: id,
+      title: "mcp__zwiim-mcp__delegate_to_agent",
+      input_preview: JSON.stringify({ agent_type: "codex", task }),
+      status: "completed" as const,
+    });
+    const report = JSON.stringify({ tasks: [{ task_id: "t9", status: "completed", text: "All 40 tests pass." }] });
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          delegate("d1", "Run the tests"),
+          { type: "tool_result", tool_call_id: "d1", output_preview: "Delegation successful. task_id=t9 (running in background)", is_error: false },
+          delegate("d2", "Lint it"),
+          { type: "tool_result", tool_call_id: "d2", output_preview: "Delegation successful. task_id=t10", is_error: false },
+          { type: "tool_call", tool_call_id: "s1", title: "mcp__zwiim-mcp__get_delegation_status", input_preview: JSON.stringify({ task_ids: ["t9"] }), status: "completed" },
+          { type: "tool_result", tool_call_id: "s1", output_preview: report, is_error: false },
+          { type: "text", text: "Tests done." },
+        ]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const [tests, lint] = cards();
+    // The status check that reported on it gives its answer and how it ended.
+    expect(tests!.getAttribute("data-status")).toBe("completed");
+    fireEvent.click(row(tests!));
+    expect(within(tests!).getByTestId("subagent-answer").textContent).toBe("Its answerAll 40 tests pass.");
+    // No report: it was only started, so it reads as running in the background, never done.
+    expect(lint!.getAttribute("data-status")).toBe("");
+    expect(within(lint!).getByTestId("subagent-note").textContent).toBe("running in background");
+    expect(lint!.textContent).not.toContain("done");
+    controller.dispose();
+  });
+
   it("shows a running delegation live as a running sub-agent", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);

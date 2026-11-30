@@ -90,6 +90,8 @@ interface SubagentRowProps {
   delegate?: string | null;
   /** Its answer, when what it did does not hold it (a delegation's). */
   answer?: string | null;
+  /** Its state in words when no status says it ("running in background"). */
+  note?: string | null;
   /** What it did, its answer last; rendered only while open. */
   children?: () => React.ReactNode;
   /** What `children` draws from besides `card` (the live turn's calls, the background work): it redraws when they change. */
@@ -128,6 +130,7 @@ export const SubagentRow = memo(function SubagentRow({
   now,
   delegate,
   answer,
+  note,
   children,
 }: SubagentRowProps) {
   const [open, setOpen] = useKeptState(stateKey, false);
@@ -213,6 +216,11 @@ export const SubagentRow = memo(function SubagentRow({
         {interrupted && (
           <span className="text-muted-foreground shrink-0 text-xs" data-testid="subagent-interrupted">
             interrupted
+          </span>
+        )}
+        {note && (
+          <span className="text-muted-foreground shrink-0 text-xs" data-testid="subagent-note">
+            {note}
           </span>
         )}
         {card.status && !failed && !interrupted && <span className="sr-only">{statusLabel(card.status)}</span>}

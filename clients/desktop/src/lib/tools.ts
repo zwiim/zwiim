@@ -368,3 +368,45 @@ export function delegationOf(name: string | null | undefined, input: string | nu
     return { agent: "", task: "" };
   }
 }
+
+/** The task a delegation's start reply ("Delegation successful. task_id=…") names; null for any other reply. */
+export function delegationStarted(output: string | null | undefined): string | null {
+  const m = /^\s*Delegation successful\.\s*task_id=([\w-]+)/.exec(output ?? "");
+  return m ? m[1]! : null;
+}
+
+/** How a delegated task stood when a status check (`get_delegation_status`) last reported on it. */
+export interface DelegationReport {
+  status: "running" | "completed" | "failed" | "canceled" | "unknown";
+  /** Its answer once completed; else what the report says of it. */
+  text: string | null;
+}
+
+/** Whether a call is Zwiim's `get_delegation_status`. */
+export const isDelegationStatus = (name: string | null | undefined) =>
+  /(?:__|\.)get_delegation_status$/.test(name?.trim() ?? "") && !!zwiimTool(name);
+
+/** The tasks a status check's reply (`{"tasks":[…]}`) reports on, by id; later reports win. */
+export function delegationReports(outputs: readonly (string | null | undefined)[]): Map<string, DelegationReport> {
+  const out = new Map<string, DelegationReport>();
+  for (const output of outputs) {
+    let tasks: unknown;
+    try {
+      tasks = (JSON.parse(output ?? "") as { tasks?: unknown }).tasks;
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(tasks)) continue;
+    for (const t of tasks as Record<string, unknown>[]) {
+      const id = str(t?.task_id);
+      const status = str(t?.status);
+      if (!id || !status) continue;
+      const known = ["running", "completed", "failed", "canceled"].includes(status);
+      out.set(id, {
+        status: (known ? status : "unknown") as DelegationReport["status"],
+        text: str(t.text)?.trim() || str(t.message)?.trim() || null,
+      });
+    }
+  }
+  return out;
+}
