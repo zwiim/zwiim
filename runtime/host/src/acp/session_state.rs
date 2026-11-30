@@ -403,6 +403,15 @@ pub struct PendingUserMessage {
     pub blocks: Vec<crate::acp::types::UserMessageBlock>,
 }
 
+/// Whether a tool call's `_meta` marks it as the agent compacting its
+/// context: `contextCompaction`, `true` or a versioned object, which
+/// claude-agent-acp and codex-acp send and Zwiim stamps on Grok's compaction
+/// notifications. A custom agent that follows the same convention is seen too.
+fn is_context_compaction(meta: Option<&serde_json::Value>) -> bool {
+    meta.and_then(|m| m.get("contextCompaction"))
+        .is_some_and(|v| v.as_bool() == Some(true) || v.is_object())
+}
+
 /// 后端权威的会话状态。每个 AgentConnection 持有一个 Arc<RwLock<SessionState>>。
 ///
 /// 字段范围：仅当前 turn 的 in-flight 数据 + 元信息 + 协商出的能力。
@@ -1401,6 +1410,9 @@ impl SessionState {
                 meta,
                 images,
             } => {
+                if is_context_compaction(meta.as_ref()) {
+                    self.instructions_lost();
+                }
                 self.settle_retry_incidents_on_progress();
                 self.upsert_tool_call(
                     tool_call_id,
@@ -1434,6 +1446,9 @@ impl SessionState {
                 images,
                 ..
             } => {
+                if is_context_compaction(meta.as_ref()) {
+                    self.instructions_lost();
+                }
                 self.upsert_tool_call(
                     tool_call_id,
                     None,
@@ -6137,5 +6152,52 @@ mod tests {
         assert_eq!(s.take_instructions(&says("/model")), None);
         turn_end(&mut s, "end_turn");
         assert!(s.owes_instructions());
+    }
+
+    fn compaction(meta: serde_json::Value) -> AcpEvent {
+        AcpEvent::ToolCall {
+            tool_call_id: "compact-1".into(),
+            title: "Compact conversation".into(),
+            kind: "think".into(),
+            status: "in_progress".into(),
+            content: None,
+            raw_input: None,
+            raw_output: None,
+            locations: None,
+            meta: Some(meta),
+            images: None,
+        }
+    }
+
+    /// A compaction loses the block, even one in the very turn that carried it.
+    #[test]
+    fn a_compaction_owes_the_block_again() {
+        for meta in [
+            serde_json::json!({ "contextCompaction": true }),
+            serde_json::json!({ "contextCompaction": { "version": 1 } }),
+        ] {
+            let mut s = fresh_state();
+            s.instructions_block = Some(Arc::from("BLOCK"));
+            assert!(s.take_instructions(&says("hi")).is_some());
+            turn_end(&mut s, "end_turn");
+            s.apply_event(&compaction(meta.clone()));
+            assert!(s.owes_instructions(), "{meta}");
+
+            assert!(s.take_instructions(&says("hi")).is_some());
+            s.apply_event(&compaction(meta.clone()));
+            turn_end(&mut s, "end_turn");
+            assert!(s.owes_instructions(), "compacted mid-turn: {meta}");
+        }
+        let mut s = fresh_state();
+        s.instructions_block = Some(Arc::from("BLOCK"));
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "end_turn");
+        for meta in [
+            serde_json::json!({ "contextCompaction": false }),
+            serde_json::json!({ "other": true }),
+        ] {
+            s.apply_event(&compaction(meta));
+        }
+        assert!(!s.owes_instructions());
     }
 }

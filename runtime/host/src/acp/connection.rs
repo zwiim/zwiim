@@ -10664,6 +10664,9 @@ async fn run_conversation_loop<'a>(
     // drained immediately after the select, still inside the idle loop (the
     // OUTER loop only advances on a command, which may never come).
     let mut config_drift_to_reassert: Vec<(String, String)> = Vec::new();
+    // A session opened here (new, load, resume, or a fork carrying on in its
+    // child) may not hold Zwiim's instructions block: its first turn carries it.
+    state.write().await.instructions_lost();
     // Set on Cancel until the agent answers the cancelled prompt; see
     // `is_cancelled_turn_prose`.
     let mut cancelled_prompt: Option<CancelledPrompt> = None;
@@ -12561,6 +12564,25 @@ fn pi_message_chunk_route(
                 PiChunkRoute::Prose
             }
         }
+    }
+}
+
+/// Whether an `agent_message_chunk` is the agent reporting that it compacted
+/// its context, for the agents that report it only in prose: pi-acp after an
+/// automatic compaction or a `/compact` (pi-acp 0.0.33, `auto_compaction_end`
+/// and the `compact` command's reply), Kimi Code after either
+/// (`formatCompactionCompleted`, kimi-code 2.0.2). Each is the whole chunk
+/// the adapter emits on its own. Agents that report compaction as a tool call
+/// are seen in `SessionState` (`_meta.contextCompaction`).
+fn compaction_chunk(agent_type: AgentType, text: &str) -> bool {
+    match agent_type {
+        AgentType::Pi => {
+            let text = text.trim();
+            text == "Automatic compaction finished; context was summarized to continue the session."
+                || text.starts_with("Compaction completed.")
+        }
+        AgentType::KimiCode => text.starts_with("Compaction completed.\n- Messages compacted: "),
+        _ => false,
     }
 }
 
@@ -15315,6 +15337,9 @@ pub(crate) async fn emit_conversation_update(
             meta,
             ..
         }) => {
+            if compaction_chunk(agent_type, &text.text) {
+                state.write().await.instructions_lost();
+            }
             // Gemini reports an approval-mode switch as a prose chunk reading
             // `[MODE_UPDATE] <mode>`. Turn it back into the mode event it should
             // have been — see `gemini_mode_update_chunk` for the two guards that
@@ -20767,6 +20792,141 @@ mod tests {
         }
     }
 
+    /// A second session on the connection (what a fork carries on in, after
+    /// `handle_fork_or_exit`) owes the block again, as a resumed connection's
+    /// first session does.
+    #[tokio::test]
+    async fn the_block_goes_again_in_each_session_the_connection_opens() {
+        let block = crate::harness::instructions_block("Be kind.");
+        for agent in fallback_agents() {
+            let (prompts, _) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["a", "b"], &["c", "d"]],
+                no_updates,
+                always,
+            )
+            .await;
+            assert_eq!(
+                prompts,
+                [
+                    format!("a\n\n{block}"),
+                    "b".to_string(),
+                    format!("c\n\n{block}"),
+                    "d".to_string()
+                ],
+                "{agent:?}"
+            );
+        }
+    }
+
+    fn compaction_tool_call(n: usize) -> Vec<SessionUpdate> {
+        if n != 0 {
+            return Vec::new();
+        }
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "contextCompaction".into(),
+            serde_json::json!({ "version": 1 }),
+        );
+        vec![SessionUpdate::ToolCall(
+            sacp::schema::ToolCall::new("compact-1", "Compact conversation")
+                .kind(ToolKind::Think)
+                .meta(meta),
+        )]
+    }
+
+    fn compaction_prose(text: &'static str) -> Vec<SessionUpdate> {
+        vec![SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            ContentBlock::Text(TextContent::new(text)),
+        ))]
+    }
+
+    /// The first turn waits until the compaction it reported is seen.
+    fn compaction_seen(s: &SessionState) -> bool {
+        s.turns_completed != 1 || s.owes_instructions()
+    }
+
+    /// An agent that compacts its context loses the block, so its next turn
+    /// carries it again: any agent that reports it as a `contextCompaction`
+    /// tool call, and pi and Kimi Code, which report it in prose.
+    #[tokio::test]
+    async fn the_block_goes_again_after_a_compaction() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let expect = |prompts: &[String], agent: AgentType| {
+            assert_eq!(
+                prompts,
+                [
+                    format!("a\n\n{block}"),
+                    format!("b\n\n{block}"),
+                    "c".to_string()
+                ],
+                "{agent:?}"
+            );
+        };
+        for agent in fallback_agents() {
+            let (prompts, _) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["a", "b", "c"]],
+                compaction_tool_call,
+                compaction_seen,
+            )
+            .await;
+            expect(&prompts, agent);
+        }
+        let pi: fn(usize) -> Vec<SessionUpdate> = |n| match n {
+            0 => compaction_prose(
+                "Automatic compaction finished; context was summarized to continue the session.",
+            ),
+            _ => Vec::new(),
+        };
+        let kimi: fn(usize) -> Vec<SessionUpdate> = |n| match n {
+            0 => compaction_prose(
+                "Compaction completed.\n- Messages compacted: 12\n- Tokens before: 90,000\n- Tokens after: 8,000",
+            ),
+            _ => Vec::new(),
+        };
+        for (agent, updates) in [(AgentType::Pi, pi), (AgentType::KimiCode, kimi)] {
+            let (prompts, _) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["a", "b", "c"]],
+                updates,
+                compaction_seen,
+            )
+            .await;
+            expect(&prompts, agent);
+        }
+    }
+
+    #[test]
+    fn compaction_prose_is_read_only_where_it_is_the_adapters() {
+        assert!(compaction_chunk(
+            AgentType::Pi,
+            "Automatic compaction finished; context was summarized to continue the session."
+        ));
+        assert!(compaction_chunk(
+            AgentType::Pi,
+            "Compaction completed. (custom instructions applied)\nTokens before: 9"
+        ));
+        assert!(!compaction_chunk(
+            AgentType::Pi,
+            "Context nearing limit, running automatic compaction..."
+        ));
+        assert!(compaction_chunk(
+            AgentType::KimiCode,
+            "Compaction completed.\n- Messages compacted: 3\n- Tokens before: 9\n- Tokens after: 2"
+        ));
+        assert!(!compaction_chunk(AgentType::KimiCode, "Compaction completed."));
+        for agent in [AgentType::Gemini, AgentType::Grok, AgentType::DeepSeek] {
+            assert!(!compaction_chunk(
+                agent,
+                "Compaction completed.\n- Messages compacted: 3"
+            ));
+        }
+    }
+
     /// Every agent connection is made by `spawn_agent_connection`, which asks
     /// the harness once; each new, load, resume and fork request on it then
     /// carries that text.
@@ -20939,6 +21099,34 @@ mod tests {
             }
             other => panic!("expected ToolCall, got {other:?}"),
         }
+    }
+
+    /// Grok's compaction card is what tells the Host it compacted, so its next
+    /// turn carries the instructions block again.
+    #[test]
+    fn grok_compaction_owes_the_instructions_block_again() {
+        let raw = UntypedMessage::new(
+            "_x.ai/session_notification",
+            serde_json::json!({
+                "sessionId": "s",
+                "update": { "sessionUpdate": "auto_compact_completed", "tokens_before": 9, "tokens_after": 2 },
+                "_meta": { "eventId": "s-1" }
+            }),
+        )
+        .unwrap();
+        let mut state = SessionState::new("c".into(), AgentType::Grok, None, "w".into(), None);
+        state.instructions_block = Some(Arc::from("BLOCK"));
+        assert!(state
+            .take_instructions(&[PromptInputBlock::Text { text: "hi".into() }])
+            .is_some());
+        state.apply_event(&AcpEvent::TurnComplete {
+            session_id: "s".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "grok".into(),
+        });
+        assert!(!state.owes_instructions());
+        state.apply_event(&map_grok_ext_notification(&raw, AgentType::Grok).unwrap());
+        assert!(state.owes_instructions());
     }
 
     /// The same variant may arrive on the sibling `_x.ai/session/update` method.
