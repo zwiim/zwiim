@@ -6,6 +6,7 @@ import { DiffPanel, numberPatch } from "@/panels/DiffPanel";
 import { fileIconId, folderIconId } from "@/lib/file-icons";
 import { fileIcon, FilesPanel, FileView } from "@/panels/FilesPanel";
 import { GitPanel, relativeTime, statusLabel } from "@/panels/GitPanel";
+import { LaneBand, laneColor, MAX_LANES } from "@/panels/git/lanes";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 afterEach(cleanup);
@@ -269,6 +270,18 @@ describe("git panel", () => {
     await tick();
     expect(screen.queryByRole("dialog", { name: "Commit details" })).toBeNull();
     expect(t.calls.some((c) => c.op === "git.diff")).toBe(false);
+  });
+});
+
+describe("the graph's lanes", () => {
+  it("marks the cut edge when a row has more lanes than fit", () => {
+    const band = (lane: number, width: number) =>
+      render(<LaneBand row={{ lane, incoming: [], outgoing: [], through: [], cut: 0, width }} width={width} merge={false} wip={false} />)
+        .container;
+    expect(band(2, 3).querySelector("[data-more-lanes]")).toBeNull();
+    const clipped = band(MAX_LANES + 2, MAX_LANES + 3).querySelector("[data-more-lanes]")!;
+    expect(clipped.getAttribute("stroke")).toBe(laneColor(MAX_LANES + 2));
+    expect(band(0, MAX_LANES + 1).querySelector("[data-more-lanes]")!.getAttribute("stroke")).toBe("var(--faint)");
   });
 });
 

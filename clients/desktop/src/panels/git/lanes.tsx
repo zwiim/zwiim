@@ -28,6 +28,7 @@ export function LaneBand({ row, width, merge, wip }: { row: GraphRow; width: num
       : `M${x1} ${y1}C${x1} ${y1 + (y2 - y1) * 0.7} ${x2} ${y1 + (y2 - y1) * 0.3} ${x2} ${y2}`;
   const cx = x(row.lane);
   const color = laneColor(row.lane);
+  const edge = columnWidth(width);
   return (
     <svg aria-hidden width={columnWidth(width)} height={ROW} className="shrink-0 overflow-hidden" fill="none" strokeWidth={1.6}>
       {row.through.map((k) => (
@@ -44,6 +45,17 @@ export function LaneBand({ row, width, merge, wip }: { row: GraphRow; width: num
           strokeDasharray={wip ? "3 3" : undefined}
         />
       ))}
+      {row.width > MAX_LANES && (
+        // More lanes than fit: a chevron at the cut edge, in the row's color when its own dot is past it.
+        <path
+          data-more-lanes=""
+          d={`M${edge - 6} ${mid - 3.5}l3 3.5l-3 3.5`}
+          stroke={row.lane >= MAX_LANES ? color : "var(--faint)"}
+          strokeWidth={1.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
       {row.cut > 0 && <path d={`M${cx} ${mid}v${mid - 3}`} stroke={color} strokeDasharray="2 2" opacity={0.6} />}
       {wip ? (
         <circle cx={cx} cy={mid} r={4.5} fill="var(--background)" stroke={color} strokeDasharray="2.4 2" />
