@@ -2094,6 +2094,39 @@ async fn bypass_of(extra: &str) -> bool {
 }
 
 #[tokio::test]
+async fn the_bypass_check_asks_again_for_another_gh_account() {
+    let fx = workspace(true).await;
+    let login = fx.tmp.path().join("login");
+    std::fs::write(&login, "admin-user").unwrap();
+    let extra = format!(
+        r#""config get -h github.com user"*) cat '{login}' ;;
+"repo view"*viewerPermission*) if [ "$(cat '{login}')" = admin-user ]; then echo '{{"viewerPermission":"ADMIN","nameWithOwner":"o/r"}}'; else echo '{{"viewerPermission":"WRITE","nameWithOwner":"o/r"}}'; fi ;;
+"api repos/o/r/branches/main/protection"*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
+"api repos/o/r/rules/branches/main"*) echo '[]' ;;"#,
+        login = login.display(),
+    );
+    let gh = bypass_gh(&fx, &extra);
+    let host = GitHost {
+        gh: Some(&gh),
+        ..fx.host()
+    };
+    let ask = || async {
+        pr_state(&host, &fx.caller, "feat")
+            .await
+            .unwrap()
+            .unwrap()
+            .merge
+            .can_bypass
+    };
+    assert!(ask().await);
+    std::fs::write(&login, "writer").unwrap();
+    assert!(
+        !ask().await,
+        "a cached yes belongs to the account that earned it"
+    );
+}
+
+#[tokio::test]
 async fn the_bypass_check_says_yes_only_when_github_does() {
     let admin = r#""repo view"*viewerPermission*) echo '{"viewerPermission":"ADMIN","nameWithOwner":"o/r"}' ;;"#;
 
