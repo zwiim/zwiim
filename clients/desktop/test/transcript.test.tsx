@@ -1670,6 +1670,29 @@ describe("changed files", () => {
       controller.dispose();
     });
 
+    it("shows a terminal excerpt whole, scrollable, before it is sent", async () => {
+      const t = new FakeTransport();
+      t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: [] });
+      const { controller } = await openSession(t);
+      const { handToChat } = await import("@/lib/page-handoff");
+      const text = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join("\n");
+      await act(async () => handToChat("s1", { kind: "terminal", label: "Setup · exit 1", text }));
+      expect(screen.queryByTestId("terminal-block-text")).toBeNull();
+      const name = screen.getByRole("button", { name: "Setup · exit 1" });
+      expect(name.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(name);
+      const preview = screen.getByTestId("terminal-block-text");
+      // Every line, not a clipped few: it scrolls, and takes focus to be read with the keyboard.
+      expect(preview.textContent).toBe(text);
+      expect(preview.className).toContain("overflow-auto");
+      expect(preview.tabIndex).toBe(0);
+      expect(name.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(preview, { key: "Escape" });
+      expect(screen.queryByTestId("terminal-block-text")).toBeNull();
+      expect(document.activeElement).toBe(name);
+      controller.dispose();
+    });
+
     it("names a source that isn't listed in plain text", async () => {
       const t = new FakeTransport();
       t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: [], forked_from: { session_id: "s0", title: null } });
