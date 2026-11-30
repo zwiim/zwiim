@@ -6013,6 +6013,8 @@ pub async fn git_log(
     const COMMIT_META_PREFIX: &str = "__COMMIT__\0";
     const MESSAGE_END_MARKER: &str = "__COMMIT_MESSAGE_END__";
 
+    // A caller that names the current branch (`Some(false)`) asks for a graph's order too.
+    let explicit_current = all_branches == Some(false);
     let all_branches = all_branches.unwrap_or(false);
     // Per-commit file changes (`--raw --numstat`) diff every commit against its
     // parent, which dominates the cost of a page. Callers that only need the
@@ -6054,18 +6056,24 @@ pub async fn git_log(
             args.push(format!("--author={}", git_author_match_pattern(a)));
         }
     }
-    // `--all` (all refs) is the default "all branches" view; an explicit branch
-    // narrows to that ref. `--all` wins if both are somehow set.
-    if all_branches {
-        // Several tips interleave: no parent before its children, so a graph
-        // can be drawn from the rows in order.
+    // ALL_BRANCH_REVS is the "all branches" view; an explicit branch narrows
+    // to that ref. All branches wins if both are somehow set. A trailing `--`
+    // keeps a file named like a revision (`HEAD`) from making it ambiguous.
+    if all_branches || explicit_current {
+        // Several tips interleave, or a merge's sides: no parent before its
+        // children, so a graph can be drawn from the rows in order. Only for
+        // callers that ask for a scope; the others keep today's order.
         args.push("--date-order".to_string());
+    }
+    if all_branches {
         args.extend(ALL_BRANCH_REVS.map(String::from));
+        args.push("--".to_string());
     } else if let Some(ref b) = branch {
         // A client names the branch: never let it read as an option
         // (`--output=<path>` would write a file anywhere).
         args.push("--end-of-options".to_string());
         args.push(b.clone());
+        args.push("--".to_string());
     }
     let output = crate::process::tokio_command("git")
         .args(["-c", "core.quotePath=false"])
@@ -6568,6 +6576,7 @@ async fn get_unpushed_hashes(
         rev_args.extend(ALL_BRANCH_REVS.map(String::from));
         rev_args.push("--not".to_string());
         rev_args.push("--remotes".to_string());
+        rev_args.push("--".to_string());
         let output = crate::process::tokio_command("git")
             .args(&rev_args)
             .current_dir(path)
@@ -6771,7 +6780,7 @@ async fn detached_unpushed(path: &str, limit_arg: &str) -> Option<HashSet<String
         return None;
     }
     let out = crate::process::tokio_command("git")
-        .args(["rev-list", limit_arg, "HEAD", "--not", "--remotes"])
+        .args(["rev-list", limit_arg, "HEAD", "--not", "--remotes", "--"])
         .current_dir(path)
         .output()
         .await
@@ -7281,6 +7290,98 @@ mod tests {
         assert!(hashes.contains(&spike), "all branches lists every branch");
         assert!(!hashes.contains(&checkpoint), "Zwiim's own refs are not history");
         assert_eq!(entry(&all, &spike).0, [root.clone()]);
+    }
+
+    /// `git commit --allow-empty` in `dir` at committer date `date`.
+    fn commit_at(dir: &std::path::Path, message: &str, date: &str) -> String {
+        let out = std::process::Command::new("git")
+            .args(["commit", "-q", "--allow-empty", "-m", message])
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .expect("spawn git");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        git_capture(dir, &["rev-parse", "HEAD"])
+    }
+
+    // A file named `HEAD` in the worktree never makes the revisions ambiguous.
+    #[tokio::test]
+    async fn git_log_reads_revisions_past_a_file_named_head() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path();
+        git_run(p, &["init", "-q", "-b", "main"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let c1 = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "c2"]);
+        std::fs::write(p.join("HEAD"), "not a ref\n").unwrap();
+        git_run(p, &["update-ref", "refs/remotes/origin/main", &c1]);
+
+        let all = log_of(p, true).await;
+        assert_eq!(all.entries.len(), 2, "{:?}", all.entries.len());
+        assert_eq!(all.entries[0].pushed, Some(false));
+        assert_eq!(all.entries[1].pushed, Some(true));
+
+        git_run(p, &["switch", "-q", "--detach", "HEAD"]);
+        let detached = log_of(p, false).await;
+        assert_eq!(detached.entries[0].pushed, Some(false));
+        assert_eq!(detached.entries[1].pushed, Some(true));
+    }
+
+    // Asking for the current branch (`Some(false)`) lists no parent before its
+    // children even when clocks disagree; omitting it keeps git's order.
+    #[tokio::test]
+    async fn git_log_current_branch_scope_keeps_children_before_parents() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path();
+        git_run(p, &["init", "-q", "-b", "main"]);
+        let root = commit_at(p, "root", "2019-01-01T00:00:00Z");
+        // `late` is newer than the child `early` that comes after it.
+        let late = commit_at(p, "late", "2020-01-01T00:00:00Z");
+        git_run(p, &["switch", "-q", "-c", "side"]);
+        let early = commit_at(p, "early", "2010-01-01T00:00:00Z");
+        git_run(p, &["switch", "-q", "main"]);
+        commit_at(p, "mid", "2015-01-01T00:00:00Z");
+        let out = std::process::Command::new("git")
+            .args(["merge", "-q", "--no-ff", "-m", "merge", "side"])
+            .current_dir(p)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_DATE", "2021-01-01T00:00:00Z")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let _ = root;
+
+        let order = |log: &GitLogResult| {
+            let at = |h: &str| log.entries.iter().position(|e| e.full_hash == h).unwrap();
+            at(&early) < at(&late)
+        };
+        let scoped = log_of(p, false).await;
+        assert!(order(&scoped), "a child after its parent in the graph's order");
+        let plain = git_log(
+            p.to_string_lossy().to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(false),
+        )
+        .await
+        .unwrap();
+        assert!(!order(&plain), "callers that omit the scope keep git's own order");
     }
 
     // A detached head's commits are pushed once any remote branch has them.
