@@ -1,6 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, GitBranchPlus, Loader2, Paperclip, SquareDashedMousePointer, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, FileText, GitBranchPlus, Loader2, Paperclip, SquareDashedMousePointer, Square, X } from "lucide-react";
 import {
   effortFor,
   fastFor,
@@ -1273,11 +1273,19 @@ function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabl
   return (
     <span
       className="bg-background border-border flex h-7 max-w-full min-w-0 items-center rounded-md border text-xs"
-      title="Picked on a page: goes with this message as page content"
+      title={
+        block.kind === "file"
+          ? "From the workspace: goes with this message"
+          : "Picked on a page: goes with this message as page content"
+      }
       data-testid="pending-page-block"
     >
       <span className="border-border flex h-full shrink-0 items-center border-r px-1.5">
-        <SquareDashedMousePointer className="text-muted-foreground size-3.5" />
+        {block.kind === "file" ? (
+          <FileText className="text-muted-foreground size-3.5" />
+        ) : (
+          <SquareDashedMousePointer className="text-muted-foreground size-3.5" />
+        )}
       </span>
       <span className="text-foreground min-w-0 truncate px-2 font-mono">{block.label}</span>
       <button

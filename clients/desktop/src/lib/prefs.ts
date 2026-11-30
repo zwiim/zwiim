@@ -372,6 +372,24 @@ export function rememberDiffLayout(value: DiffLayout): void {
   write("diff_layout", value);
 }
 
+/** The Files list shows what `.gitignore` names. */
+export function filesIgnored(): boolean {
+  return read<unknown>("files_ignored", false) === true;
+}
+
+export function rememberFilesIgnored(on: boolean): void {
+  write("files_ignored", on);
+}
+
+/** The Files list shows dotfiles. */
+export function filesHidden(): boolean {
+  return read<unknown>("files_hidden", false) === true;
+}
+
+export function rememberFilesHidden(on: boolean): void {
+  write("files_hidden", on);
+}
+
 /** Which key sends a message: Enter (Shift+Enter for a new line), or Mod+Enter (Enter for a new line). */
 export type SendKey = "enter" | "mod_enter";
 

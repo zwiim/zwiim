@@ -77,6 +77,8 @@ import { ControlCenter } from "@/panels/ControlCenter";
 import { BrowserPanel } from "@/panels/BrowserPanel";
 import { DiffPanel, DiffView, type DiffCount } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
+import { movedPath } from "@/panels/files/tree";
+import { fileBlock, handToChat, type PageBlock } from "@/lib/page-handoff";
 import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
 import { PrBanner } from "@/panels/PrBanner";
@@ -441,6 +443,34 @@ export function Workbench({
   function openDoc(doc: OpenDoc) {
     setDocs((all) => (all.some((d) => docKey(d) === docKey(doc)) ? all : [...all, doc]));
     setActiveDoc(docKey(doc));
+  }
+
+  /** The chat a file goes to: the one on screen, else the newest in the worktree. */
+  function chatFor(id: string): string | null {
+    if (id === workspaceId && sessionId) return sessionId;
+    return controller.store.getState().sessionsByWorkspace[id]?.[0]?.session_id ?? null;
+  }
+
+  /** Hand `block` to the worktree's chat, and show that chat. */
+  function addToChat(id: string, block: Omit<PageBlock, "id">) {
+    const chat = chatFor(id);
+    if (!chat) return;
+    handToChat(chat, block);
+    selectSession(chat);
+  }
+
+  /** A file or folder was renamed: its open tabs, and those of what it holds, follow it. */
+  function moveDocs(id: string, from: string, to: string) {
+    const moved = (d: OpenDoc) => (d.workspaceId === id ? movedPath(d.path, from, to) : null);
+    setDocs((all) => all.map((d) => {
+      const path = moved(d);
+      return path === null ? d : { ...d, path };
+    }));
+    setActiveDoc((key) => {
+      const doc = key ? docs.find((d) => docKey(d) === key) : undefined;
+      const path = doc && moved(doc);
+      return doc && path !== null && path !== undefined ? docKey({ ...doc, path }) : key;
+    });
   }
 
   function closeDoc(key: string) {
@@ -838,6 +868,8 @@ export function Workbench({
             showing={current}
             remote={remote}
             onOpen={(kind, path) => openDoc({ kind, workspaceId: workspace.workspace_id, path })}
+            onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
+            onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
             wide={browserWide}
             onWide={setBrowserWide}
             layout={panelSize}
@@ -1190,6 +1222,8 @@ function WorkspacePanel({
   showing,
   remote,
   onOpen,
+  onAddToChat,
+  onMoved,
   wide,
   onWide,
   layout,
@@ -1211,6 +1245,9 @@ function WorkspacePanel({
   /** The host is on another computer, so its `localhost` is not this one's. */
   remote: boolean;
   onOpen(kind: OpenDoc["kind"], path: string): void;
+  /** Hand a file to the worktree's chat; absent while it has none. */
+  onAddToChat?(path: string): void;
+  onMoved(from: string, to: string): void;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
@@ -1376,8 +1413,12 @@ function WorkspacePanel({
           <TabPane active={tab === "files"}>
             <FilesPanel
               workspaceId={workspaceId}
+              isGitRepo={workspace.is_git_repo}
               selected={showing?.kind === "file" ? showing.path : null}
               onOpen={(path) => onOpen("file", path)}
+              onAddToChat={onAddToChat}
+              onMoved={onMoved}
+              active={tab === "files" && shown}
             />
           </TabPane>
           {visited.has("diff") && (

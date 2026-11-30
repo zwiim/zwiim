@@ -13,6 +13,7 @@ have their own versions and are listed under Compatibility.
 - Playbooks (Labs, off by default): the automation engine's foundation — playbooks that outlive sessions, runs that survive restarts without redoing sent items, approval rules, Host-checked done, caps and site pauses — with `playbook.*`, `run.*` and `site.*` protocol operations (including validated `format: 1` playbooks and "Try on one item"). Building; no UI yet.
 
 ### Changed
+- The desktop's Files list has a filter box (file names, and a search inside files), a Changed switch for the files this branch changed, and Git's letters on changed files. Ignored and hidden files stay out unless the ⋯ menu shows them. A row's menu (right-click, its ⋯, or Shift+F10) opens it, adds it to the chat, copies its path, renames it or deletes it after asking; hovering a file shows @ to add it to the chat. The arrow keys move through the list.
 - Zwiim sets up only Claude Code on first launch, so the first chat no longer waits on every agent; Codex and OpenCode download from Settings › Agents.
 - Every agent, built-in or custom, now follows Zwiim's session instructions, not only Claude Code and Codex. OpenCode takes them through its own configuration; every other agent gets them with the first message of each session, and again after it compacts its context, and they never show in the chat or its history. An agent without Zwiim's tools is told to use `git` and `gh` instead.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.

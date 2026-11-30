@@ -1004,6 +1004,17 @@ describe("workbench", () => {
       return c;
     }
 
+    it("adds a file to the worktree's chat and shows that chat", async () => {
+      const c = await withFileTab();
+      fireEvent.click(screen.getByRole("button", { name: "Add a.txt to chat" }));
+      await tick();
+      expect(activeTab()).toEqual(["old task"]);
+      const chip = screen.getByTestId("pending-page-block");
+      expect(chip.textContent).toBe("@a.txt");
+      expect(chip.getAttribute("title")).toBe("From the workspace: goes with this message");
+      c.dispose();
+    });
+
     it("toggles the sidebar with ⌘B, from a text field too, and remembers it", async () => {
       const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
       press("b", MOD);

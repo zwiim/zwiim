@@ -1,6 +1,5 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ExternalLink, ChevronRight, Eye, Loader2, Pencil, RefreshCw, Search } from "lucide-react";
-import { FolderIcon, fileIcon } from "@/components/FileIcon";
+import { ExternalLink, Eye, Loader2, Pencil, RefreshCw, Search } from "lucide-react";
 import {
   delimitedEditable,
   delimiterFor,
@@ -26,20 +25,16 @@ import {
   readFile,
   ZwiimClientError,
   type FileContent,
-  type FileTreeNode,
 } from "@zwiim/sdk";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
-import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { isTauri, openFileBytes } from "@/lib/bridge";
-import { fileDragProps } from "@/lib/file-drag";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { isModKey } from "@/lib/platform";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
 import { markdownStyle } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
-import { ListSkeleton } from "./DiffPanel";
 import { at, FindBar, useFind } from "./preview/FindBar";
 import { useDomFind } from "./preview/dom-find";
 import { HtmlView } from "./preview/HtmlView";
@@ -49,191 +44,7 @@ import { SheetEditor } from "./preview/SheetEditor";
 import { SheetView } from "./preview/SheetView";
 import { WordView } from "./preview/WordView";
 
-/** A directory listing: loaded, or why it could not be. */
-type Listing = { nodes: FileTreeNode[] } | { error: string; missing?: boolean };
-
-/**
- * Read-only workspace browser; the tree comes from the host. Opening a file
- * shows it beside the conversation.
- */
-export function FilesPanel({
-  workspaceId,
-  selected,
-  onOpen,
-}: {
-  workspaceId: string;
-  /** The file showing, if any. */
-  selected: string | null;
-  onOpen(path: string): void;
-}) {
-  const controller = useController();
-  const [listings, setListings] = useState<Record<string, Listing>>({});
-  const [open, setOpen] = useState<Set<string>>(new Set());
-
-  const load = useCallback(
-    async (path: string) => {
-      try {
-        const nodes = await controller.client.request("workspace.tree", {
-          workspace_id: workspaceId,
-          ...(path ? { path } : {}),
-          max_depth: 1,
-        });
-        setListings((c) => ({ ...c, [path]: { nodes } }));
-        return nodes;
-      } catch (e) {
-        // The workspace's own folder is gone: not an error to read, a state to explain.
-        const missing = !path && e instanceof ZwiimClientError && e.code === "not_found";
-        setListings((c) => ({ ...c, [path]: { error: errorMessage(e), missing } }));
-        return null;
-      }
-    },
-    [controller, workspaceId],
-  );
-
-  const reset = useCallback(() => {
-    setListings({});
-    setOpen(new Set());
-    void load("");
-  }, [load]);
-
-  useEffect(() => reset(), [reset]);
-
-  // The workspace's files changed: re-list what is showing, in place.
-  const revision = useHost((s) => s.diffRevision[workspaceId] ?? 0);
-  const shown = useRef({ open, listings });
-  shown.current = { open, listings };
-  const seen = useRef(revision);
-  useEffect(() => {
-    if (seen.current === revision) return;
-    seen.current = revision;
-    const { open, listings } = shown.current;
-    for (const path of ["", ...open]) if (listings[path]) void load(path);
-  }, [revision, load]);
-
-  function expand(path: string) {
-    setOpen((o) => new Set(o).add(path));
-    const listing = shown.current.listings[path];
-    if (listing && !("error" in listing)) return;
-    setListings(({ [path]: _, ...rest }) => rest);
-    // A folder holding only a folder opens straight through to it, but not
-    // through a link: one to a folder above would open forever.
-    void load(path).then((nodes) => {
-      const only = nodes?.length === 1 ? nodes[0]! : null;
-      if (only?.kind === "dir" && !only.symlink) expand(only.path);
-    });
-  }
-
-  function close(path: string) {
-    setOpen((o) => {
-      const next = new Set(o);
-      next.delete(path);
-      return next;
-    });
-  }
-
-  /** An open folder whose only entry is a folder (not a link) shares its row: `a / b`. */
-  function chainOf(node: FileTreeNode): FileTreeNode[] {
-    const chain = [node];
-    for (let at = node; open.has(at.path);) {
-      const listing = listings[at.path];
-      const only = listing && !("error" in listing) && listing.nodes.length === 1 ? listing.nodes[0]! : null;
-      if (only?.kind !== "dir" || only.symlink) break;
-      at = only;
-      chain.push(at);
-    }
-    return chain;
-  }
-
-  const renderListing = (path: string, depth: number): React.ReactNode => {
-    const listing = listings[path];
-    // Level with the file icons beside it.
-    const pad = { paddingLeft: depth * 14 + 24 };
-    if (!listing) {
-      return <ListSkeleton rows={path ? 2 : 6} className="pr-2" style={{ paddingLeft: depth * 14 + 4 }} />;
-    }
-    if ("error" in listing && listing.missing) {
-      return (
-        <div className="text-muted-foreground flex flex-col gap-1 px-3 py-2 text-xs" role="status">
-          <p className="text-foreground font-medium">This folder is no longer on the host</p>
-          <p>
-            It was moved, renamed or deleted. Put it back, or add it again from its new place with + in the sidebar.
-          </p>
-        </div>
-      );
-    }
-    if ("error" in listing) {
-      return (
-        <div className="flex items-center gap-2 py-0.5 pr-2 text-xs" style={pad}>
-          <p className="text-destructive min-w-0 flex-1" role="alert">
-            {listing.error}
-          </p>
-          <Button size="xs" variant="outline" onClick={() => (path ? expand(path) : reset())}>
-            Retry
-          </Button>
-        </div>
-      );
-    }
-    if (listing.nodes.length === 0) {
-      return (
-        <p className="text-muted-foreground py-0.5 text-xs" style={pad}>
-          {path ? "Empty folder" : "This workspace is empty"}
-        </p>
-      );
-    }
-    return listing.nodes.map((n) => {
-      const row =
-        "hover:bg-muted flex h-7 w-full items-center gap-1.5 rounded-md px-1 text-left text-ui transition-colors";
-      const indent = { paddingLeft: depth * 14 + 4 };
-      if (n.kind !== "dir") {
-        const { icon: Icon, color } = fileIcon(n.name);
-        return (
-          <button
-            key={n.path}
-            className={cn(row, selected === n.path && "bg-accent font-medium")}
-            style={indent}
-            onClick={() => onOpen(n.path)}
-            {...fileDragProps(workspaceId, n.path)}
-          >
-            <Icon className={cn("ml-5 size-4 shrink-0", color)} />
-            <span className="truncate">{n.name}</span>
-          </button>
-        );
-      }
-      const chain = chainOf(n);
-      const last = chain[chain.length - 1]!;
-      const expanded = open.has(last.path);
-      return (
-        <div key={n.path}>
-          <button className={row} style={indent} onClick={() => (expanded ? close(n.path) : expand(last.path))}>
-            {expanded ? (
-              <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
-            ) : (
-              <ChevronRight className="text-muted-foreground size-3.5 shrink-0" />
-            )}
-            <FolderIcon name={last.name} open={expanded} />
-            <span className="truncate">{chain.map((c) => c.name).join(" / ")}</span>
-          </button>
-          {expanded && renderListing(last.path, depth + 1)}
-        </div>
-      );
-    });
-  };
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <PanelToolbar label="Files">
-        <span className="text-muted-foreground flex-1 text-xs">Workspace files</span>
-        <Button size="icon-sm" variant="ghost" title="Refresh" onClick={reset}>
-          <RefreshCw />
-        </Button>
-      </PanelToolbar>
-      <div className="min-h-0 flex-1 overflow-auto px-1 pb-1" data-testid="file-tree">
-        {renderListing("", 0)}
-      </div>
-    </div>
-  );
-}
-
+export { FilesPanel } from "./files/FileList";
 export { fileIcon } from "@/components/FileIcon";
 
 type Shown =
