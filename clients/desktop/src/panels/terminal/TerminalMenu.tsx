@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, MenuSwitch } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage, useController } from "@/lib/host-context";
+import { terminalCombo } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 /** What the ⋯ menu offers; an absent action is left out. */
@@ -73,12 +74,12 @@ export function TerminalMenu({
         onClose={() => setOpen(false)}
       >
         {find && (
-          <MenuItem shortcut="Mod+F" onSelect={find}>
+          <MenuItem shortcut={terminalCombo("terminal-find")} onSelect={find}>
             Find
           </MenuItem>
         )}
         {clear && (
-          <MenuItem shortcut="Mod+K" onSelect={clear}>
+          <MenuItem shortcut={terminalCombo("terminal-clear")} onSelect={clear}>
             Clear
           </MenuItem>
         )}

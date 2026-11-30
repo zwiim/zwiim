@@ -10,12 +10,12 @@ import { terminalFonts } from "@/lib/appearance";
 import { errorMessage, useHost } from "@/lib/host-context";
 import { isModKey, platform } from "@/lib/platform";
 import { fonts, terminalDark } from "@/lib/prefs";
-import { matches, shortcut } from "@/lib/shortcuts";
+import { matches, terminalCombo } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
 import { TerminalActionsContext, webAddress } from "./actions";
 import { selectionBlock } from "./excerpt";
 import { FindBar, type FindResults } from "./FindBar";
-import { fileMentions } from "./links";
+import { fileMentions, linkRange } from "./links";
 import { EXITED, keptOutput } from "./output-cache";
 import { onThemeChange, terminalTheme } from "./theme";
 
@@ -141,6 +141,19 @@ export function TerminalView({
 
   useEffect(() => {
     const el = host.current!;
+    const where = (e: MouseEvent): Float => {
+      const box = el.getBoundingClientRect();
+      return { x: e.clientX - box.left, y: e.clientY - box.top };
+    };
+    const hover = (e: MouseEvent, text: string) => setTip({ ...where(e), text: `${text} · ${MOD_CLICK}` });
+    const leave = () => setTip(null);
+    /** An http(s) address, on ⌘-click (Ctrl off a Mac) so a plain click can still select; nothing else opens. */
+    const openWeb = (e: MouseEvent, uri: string) => {
+      const url = webAddress(uri);
+      if (!url || !isModKey(e)) return;
+      e.preventDefault();
+      latest.current.actions?.openUrl(url);
+    };
     const term = new Terminal({
       cursorBlink: true,
       fontSize: fonts().terminalSize,
@@ -152,29 +165,20 @@ export function TerminalView({
       minimumContrastRatio: 4.5,
       // Find marks its matches with decorations.
       allowProposedApi: true,
+      // OSC 8 hyperlinks a program prints: the same rule as an address in the text, never xterm's own
+      // confirm-and-window.open.
+      linkHandler: {
+        activate: openWeb,
+        hover: (e) => hover(e, "Open in the Zwiim browser"),
+        leave,
+      },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     const search = new SearchAddon();
     term.loadAddon(search);
-    const where = (e: MouseEvent): Float => {
-      const box = el.getBoundingClientRect();
-      return { x: e.clientX - box.left, y: e.clientY - box.top };
-    };
-    const hover = (e: MouseEvent, text: string) => setTip({ ...where(e), text: `${text} · ${MOD_CLICK}` });
-    const leave = () => setTip(null);
-    // An http(s) address opens in the Zwiim browser, on ⌘-click so a plain click can still select.
-    term.loadAddon(
-      new WebLinksAddon(
-        (e, uri) => {
-          const url = webAddress(uri);
-          if (!url || !isModKey(e)) return;
-          e.preventDefault();
-          latest.current.actions?.openUrl(url);
-        },
-        { hover: (e) => hover(e, "Open in the Zwiim browser"), leave },
-      ),
-    );
+    // An http(s) address in the text opens in the Zwiim browser.
+    term.loadAddon(new WebLinksAddon(openWeb, { hover: (e) => hover(e, "Open in the Zwiim browser"), leave }));
     // `path:line` inside the worktree opens the file; a path outside it is no link.
     const files = term.registerLinkProvider({
       provideLinks(y, callback) {
@@ -182,7 +186,8 @@ export function TerminalView({
         const line = term.buffer.active.getLine(y - 1);
         if (!ws || !id || !act?.openFile || !line) return callback(undefined);
         const links = fileMentions(line.translateToString(true), ws).map((m) => ({
-          range: { start: { x: m.start + 1, y }, end: { x: m.end, y } },
+          // Offsets in the text are not columns once a wide character comes before.
+          range: linkRange(line, m, y),
           text: `${m.path}:${m.line}`,
           activate: (e: MouseEvent) => {
             if (!isModKey(e)) return;
@@ -208,12 +213,12 @@ export function TerminalView({
     // ⌘F finds and ⌘K clears, from the registry; every other key is the shell's.
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
-      if (matches(e, shortcut("terminal-find").combo)) {
+      if (matches(e, terminalCombo("terminal-find"))) {
         e.preventDefault();
         setFinding(true);
         return false;
       }
-      if (matches(e, shortcut("terminal-clear").combo)) {
+      if (matches(e, terminalCombo("terminal-clear"))) {
         e.preventDefault();
         term.clear();
         return false;

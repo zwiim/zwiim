@@ -13,6 +13,7 @@ import { TerminalActionsContext, webAddress, type TerminalActions } from "@/pane
 import { EXCERPT_MAX_BYTES, EXCERPT_MAX_LINES, excerpt } from "@/panels/terminal/excerpt";
 import { fileMentions } from "@/panels/terminal/links";
 import { platform } from "@/lib/platform";
+import { terminalCombo } from "@/lib/shortcuts";
 import { OpenSettingsContext } from "@/settings/open";
 import { FakeTransport, hostHello, tick } from "./fakes";
 import { searches, webLinks, xterms } from "./xterm-fake";
@@ -396,6 +397,8 @@ describe("terminal links", () => {
 
 describe("inside a terminal", () => {
   const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+  /** ⌘F / ⌘K on a Mac, Ctrl+Shift+F / K elsewhere (Ctrl+F and Ctrl+K are the shell's there). */
+  const KEYS = platform() === "macos" ? { metaKey: true } : { ctrlKey: true, shiftKey: true };
   const click = (mod: boolean) => new MouseEvent("click", mod ? MOD : {});
 
   /** A worktree with a chat, so hand-offs have somewhere to go. */
@@ -443,6 +446,37 @@ describe("inside a terminal", () => {
     expect(actions.openUrl).toHaveBeenCalledTimes(1);
   });
 
+  it("opens an OSC 8 hyperlink by the same rule: http(s) on ⌘-click only, never another scheme", async () => {
+    const t = host();
+    const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    await mount(t, ui);
+    await opened(t, "t1", "zsh");
+    const handler = xterms.at(-1)!.options.linkHandler as { activate(e: MouseEvent, uri: string): void };
+    handler.activate(click(false), "https://example.com/docs");
+    expect(actions.openUrl).not.toHaveBeenCalled();
+    handler.activate(click(true), "https://example.com/docs");
+    expect(actions.openUrl).toHaveBeenCalledWith("https://example.com/docs");
+    for (const bad of ["file:///etc/passwd", "vscode://file/x", "javascript:alert(1)"]) handler.activate(click(true), bad);
+    expect(actions.openUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts a path:line link on the right cells after a wide character", async () => {
+    const t = host();
+    const { ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    await mount(t, ui);
+    await opened(t, "t1", "zsh");
+    const term = xterms.at(-1)!;
+    term.lines = ["错误 src/a.rs:3"];
+    // 错 and 误 take two cells each: src starts in cell 5 (column 6), :3 ends in cell 14 (column 15).
+    expect(term.linksAt(1)[0].range).toEqual({ start: { x: 6, y: 1 }, end: { x: 15, y: 1 } });
+  });
+
+  it("leaves Ctrl+F and Ctrl+K to the shell off a Mac", () => {
+    expect(terminalCombo("terminal-find", "macos")).toBe("Mod+F");
+    expect(terminalCombo("terminal-find", "windows")).toBe("Ctrl+Shift+F");
+    expect(terminalCombo("terminal-clear", "linux")).toBe("Ctrl+Shift+K");
+  });
+
   it("links path:line inside the worktree to the file viewer, and nothing outside it", async () => {
     const t = host();
     const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
@@ -470,7 +504,7 @@ describe("inside a terminal", () => {
     await mount(t, <TerminalPanel workspaceId="w1" />);
     await opened(t, "t1", "zsh");
     const term = xterms.at(-1)!;
-    act(() => void term.keyHandler!(new KeyboardEvent("keydown", { key: "f", ...MOD })));
+    act(() => void term.keyHandler!(new KeyboardEvent("keydown", { key: "f", ...KEYS })));
     const field = screen.getByRole("textbox", { name: "Find in terminal" });
     expect(document.activeElement).toBe(field);
     const search = searches.at(-1)!;
@@ -484,7 +518,7 @@ describe("inside a terminal", () => {
     expect(term.focused).toBeGreaterThan(0);
 
     // ⌘K clears; any other key is the shell's.
-    expect(term.keyHandler!(new KeyboardEvent("keydown", { key: "k", ...MOD }))).toBe(false);
+    expect(term.keyHandler!(new KeyboardEvent("keydown", { key: "k", ...KEYS }))).toBe(false);
     expect(term.cleared).toBe(1);
     expect(term.keyHandler!(new KeyboardEvent("keydown", { key: "c", ctrlKey: true }))).toBe(true);
 

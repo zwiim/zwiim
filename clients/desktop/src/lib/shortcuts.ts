@@ -303,6 +303,15 @@ export function shortcut(id: ShortcutId): Shortcut {
   return found;
 }
 
+/**
+ * A terminal shortcut's combo on this platform. Off a Mac, Mod is Ctrl, and
+ * Ctrl+F or Ctrl+K belong to the shell: there it is Ctrl+Shift instead.
+ */
+export function terminalCombo(id: "terminal-find" | "terminal-clear", p = platform()): string {
+  const combo = shortcut(id).combo;
+  return p === "macos" ? combo : combo.replace(/^Mod\+/, "Ctrl+Shift+");
+}
+
 /** The shortcut as this platform shows it: `⌘⇧E`. */
 export function hint(id: ShortcutId): string {
   return formatShortcut(shortcut(id).combo);

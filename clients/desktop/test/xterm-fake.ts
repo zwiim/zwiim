@@ -13,6 +13,25 @@ function emitter<T>() {
   return { on, fire: (e: T) => listeners.forEach((l) => l(e)) };
 }
 
+/** A buffer line as xterm keeps it: a CJK or emoji character takes two cells, the second empty. */
+function fakeLine(text: string) {
+  const cells: { chars: string; width: number }[] = [];
+  for (const ch of text) {
+    const wide = ch.codePointAt(0)! >= 0x1100;
+    cells.push({ chars: ch, width: wide ? 2 : 1 });
+    if (wide) cells.push({ chars: "", width: 0 });
+  }
+  return {
+    isWrapped: false,
+    length: cells.length,
+    translateToString: () => text,
+    getCell: (x: number) => {
+      const c = cells[x];
+      return c && { getChars: () => c.chars, getWidth: () => c.width };
+    },
+  };
+}
+
 export const xterms: FakeTerminal[] = [];
 
 export class FakeTerminal {
@@ -33,8 +52,7 @@ export class FakeTerminal {
     return {
       active: {
         length: lines.length,
-        getLine: (i: number) =>
-          i < lines.length ? { isWrapped: false, translateToString: () => lines[i] ?? "" } : undefined,
+        getLine: (i: number) => (i < lines.length ? fakeLine(lines[i] ?? "") : undefined),
       },
     };
   }
