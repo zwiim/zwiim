@@ -366,6 +366,8 @@ export function Workbench({
   const [reveal, setReveal] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
   /** A file whose changes the panel's review shows (a link in the chat); a new `n` shows it again. */
   const [showChange, setShowChange] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
+  /** The panel's Diff tab asked for, open (the palette's review suggestion); a new `n` shows it again. */
+  const [showReview, setShowReview] = useState<{ workspaceId: string; n: number } | null>(null);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   /** Open files with typing not yet saved; closing one asks first. */
@@ -804,6 +806,11 @@ export function Workbench({
             workspace && chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined
           }
           onOpenSetting={setSettings}
+          onOpenReview={
+            workspace && !readOnly && workspace.is_git_repo
+              ? () => setShowReview((r) => ({ workspaceId: workspace.workspace_id, n: (r?.n ?? 0) + 1 }))
+              : undefined
+          }
           onAsk={ask}
           onNewSession={
             workspace && !readOnly
@@ -1044,6 +1051,7 @@ export function Workbench({
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
             reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
+            showReview={showReview?.workspaceId === workspace.workspace_id ? showReview : null}
             wide={browserWide}
             onWide={setBrowserWide}
             layout={panelSize}
@@ -1442,6 +1450,7 @@ function WorkspacePanel({
   onMoved,
   reveal: revealAt,
   showChange = null,
+  showReview = null,
   wide,
   onWide,
   layout,
@@ -1477,6 +1486,8 @@ function WorkspacePanel({
   reveal: { path: string; n: number } | null;
   /** A file to review in Diff; a new `n` shows it again. */
   showChange?: { path: string; n: number } | null;
+  /** The Diff tab to show, open; a new `n` shows it again. */
+  showReview?: { n: number } | null;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
@@ -1581,6 +1592,12 @@ function WorkspacePanel({
     setReviewing(true);
     if (docked) onWide(true);
   };
+  const showReviewN = showReview?.n ?? 0;
+  useEffect(() => {
+    if (!showReviewN) return;
+    setTab("diff");
+    latestSetShown.current(true);
+  }, [showReviewN]);
   const showChangeN = showChange?.n ?? 0;
   useEffect(() => {
     if (!showChangeN || !showChange) return;

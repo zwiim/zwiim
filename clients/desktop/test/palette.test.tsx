@@ -335,4 +335,25 @@ describe("the ⌘K palette", () => {
     expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByRole("button", { name: /^Approve the plan/ }).getAttribute("aria-current")).toBe("page");
     c.dispose();
   });
+
+  it("opens the Diff tab from the review suggestion, and keeps it open when picked again", async () => {
+    const t = paletteHost();
+    const file = (path: string) => ({ path, change: "modified", additions: 1, deletions: 0, binary: false, too_large: false, untracked: false });
+    t.handlers["git.diff"] = () => ({ base_commit: "b", truncated: false, files: [file("a.ts"), file("b.ts")] });
+    const c = await mount(t);
+    const diffTab = () => within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: /^Diff/ });
+    for (let i = 0; i < 2; i++) {
+      mod("k");
+      await settle();
+      const review = within(screen.getByRole("group", { name: "Suggested in repo-w1" }))
+        .getAllByRole("option")
+        .find((o) => o.textContent?.includes("Review 2 changed files"))!;
+      fireEvent.click(review);
+      await tick();
+      expect(palette()).toBeNull();
+      expect(diffTab().getAttribute("aria-current")).toBe("page");
+      expect(screen.getByTestId("workspace-panel").getAttribute("aria-hidden")).not.toBe("true");
+    }
+    c.dispose();
+  });
 });

@@ -33,6 +33,7 @@ export type RowRun =
   | { kind: "worktree"; workspaceId: string }
   | { kind: "file"; path: string }
   | { kind: "setting"; target: SettingsTarget }
+  | { kind: "review" }
   | { kind: "options"; request: OptionsRequest }
   | { kind: "drill"; drill: Drill }
   | { kind: "ask" }

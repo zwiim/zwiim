@@ -96,6 +96,7 @@ export function CommandPalette({
   onOpenFile,
   onAddFile,
   onOpenSetting,
+  onOpenReview,
   onAsk,
   onNewSession,
 }: {
@@ -116,6 +117,8 @@ export function CommandPalette({
   /** Hands a file to the worktree's chat; absent while there is none. */
   onAddFile?(path: string): void;
   onOpenSetting(target: SettingsTarget): void;
+  /** Shows the worktree's changes in the panel, open (never toggling it shut as ⌘⇧R would). */
+  onOpenReview?(): void;
   onAsk(text: string): Promise<void>;
   onNewSession?(text: string): void;
 }) {
@@ -245,7 +248,7 @@ export function CommandPalette({
         run: { kind: "chat", workspaceId: first.workspaceId, sessionId: first.sessionId },
       });
     }
-    if (changedFiles && changedFiles.length > 0 && commandEnabled("show-review")) {
+    if (changedFiles && changedFiles.length > 0 && onOpenReview) {
       const n = changedFiles.length;
       suggested.push({
         key: "suggest:review",
@@ -253,7 +256,7 @@ export function CommandPalette({
         subtitle: where,
         icon: "diff",
         combo: shortcut("show-review").combo,
-        run: { kind: "command", id: "show-review" },
+        run: { kind: "review" },
       });
     }
     return groupsFor(
@@ -365,6 +368,8 @@ export function CommandPalette({
         return finish(() => onOpenFile(r.path));
       case "setting":
         return finish(() => onOpenSetting(r.target));
+      case "review":
+        return finish(() => onOpenReview?.());
       case "options":
         return row.current ? finish() : changeOptions(r.request);
       case "drill":
