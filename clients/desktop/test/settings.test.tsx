@@ -66,7 +66,7 @@ describe("control center", () => {
     const c = await mount();
     fireEvent.click(openMenu().getByText("About & updates"));
     expect(screen.queryByRole("menu")).toBeNull();
-    expect(section()).toBe("About & updates");
+    expect(section()).toBe("About");
     expect(screen.getByTestId("about-desktop")).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
@@ -168,8 +168,8 @@ describe("searching settings", () => {
     const c = await mount();
     openSettings("General");
     fireEvent.change(search(), { target: { value: "codex" } });
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Agents" }));
-    expect(section()).toBe("Agents");
+    fireEvent.mouseDown(screen.getByRole("option", { name: "Agents & models" }));
+    expect(section()).toBe("Agents & models");
     c.dispose();
   });
 

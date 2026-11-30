@@ -64,7 +64,7 @@ describe("git settings", () => {
   it("picks where branch names' prefix comes from and saves custom text on Enter", async () => {
     const t = host();
     const c = await mount(t);
-    const dialog = openSettings("Git");
+    const dialog = openSettings("Git & GitHub");
     await tick();
     const prefix = dialog.getByLabelText("Branch name prefix") as HTMLSelectElement;
     expect(prefix.value).toBe("");
@@ -92,20 +92,20 @@ describe("git settings", () => {
   it("shows why the host refused a prefix", async () => {
     const t = host({ "git.branch_prefix": "custom" });
     const c = await mount(t);
-    const dialog = openSettings("Git");
+    const dialog = openSettings("Git & GitHub");
     await tick();
     const custom = dialog.getByLabelText("Custom prefix");
     fireEvent.change(custom, { target: { value: "my team" } });
     fireEvent.blur(custom);
     await tick();
-    expect(dialog.getByRole("alert").textContent).toContain("git.branch_prefix_custom");
+    expect(dialog.getAllByRole("alert").map((a) => a.textContent).join()).toContain("git.branch_prefix_custom");
     c.dispose();
   });
 
   it("turns deleting the branch on remove on and off", async () => {
     const t = host({ "git.branch_prefix": "github" });
     const c = await mount(t);
-    const dialog = openSettings("Git");
+    const dialog = openSettings("Git & GitHub");
     await tick();
     expect(dialog.getByText(/your-username\/pune/)).toBeTruthy();
     const toggle = dialog.getByTestId("delete-branch-on-remove") as HTMLInputElement;
@@ -124,8 +124,10 @@ describe("git settings", () => {
     const c = await mount(t);
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
-    expect(nav.queryByText("Git")).toBeNull();
-    expect(nav.getByText("Models")).toBeTruthy();
+    // The page stays for GitHub and pushing; the branch rows are not offered.
+    fireEvent.click(nav.getByText("Git & GitHub"));
+    await tick();
+    expect(screen.queryByLabelText("Branch name prefix")).toBeNull();
     c.dispose();
   });
 });

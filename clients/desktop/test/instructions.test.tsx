@@ -107,7 +107,10 @@ describe("instructions settings", () => {
     const c = await mount(older);
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
-    expect(nav.queryByText("Instructions")).toBeNull();
+    // The page stays for the pull request and branch prompts.
+    fireEvent.click(nav.getByText("Instructions"));
+    await tick();
+    expect(document.querySelector('[data-setting-id="instructions-general"]')).toBeNull();
     expect(older.calls.some((x) => x.op === "host.instructions")).toBe(false);
     c.dispose();
   });

@@ -1,6 +1,6 @@
-// The Advanced tab: how much terminal output the host keeps, whether a plain
-// `git push` from a worktree sets its upstream, and where the host keeps
-// worktrees and repositories. Agents run through the host, so there is no binary to point at here.
+// The Advanced page: how much terminal output the host keeps, and where the
+// host keeps worktrees and repositories. Agents run through the host, so there
+// is no binary to point at here.
 
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_SCROLLBACK_BYTES, type HostFolders, type HostSettings } from "@zwiim/sdk";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { ControlSelect } from "@/panels/OptionsBar";
-import { SettingRow, ToggleRow } from "@/settings/rows";
+import { SettingRow } from "@/settings/rows";
 
 type Values = HostSettings["values"];
 
@@ -68,7 +68,7 @@ export function AdvancedSettings({ bridge, remote }: { bridge: NativeBridge; rem
   return (
     <>
       <p className="text-muted-foreground">
-        How the host runs terminals and Git for every device. Agents run through the host, so they need no setup here.
+        How the host runs terminals for every device. Agents run through the host, so they need no setup here.
       </p>
       <SettingRow
         setting={{
@@ -88,18 +88,6 @@ export function AdvancedSettings({ bridge, remote }: { bridge: NativeBridge; rem
           ]}
         />
       </SettingRow>
-      <ToggleRow
-        setting={{
-          id: "push-sets-upstream",
-          title: "Set upstream on plain git push",
-          description:
-            "A worktree's first git push, from a terminal, script or agent, creates its branch on the remote and tracks it.",
-        }}
-        testId="push-sets-upstream"
-        checked={values["git.push_sets_upstream"] !== false}
-        disabled={!online}
-        onChange={(on) => update({ "git.push_sets_upstream": on ? null : false })}
-      />
       {folders && (
         <section className="flex flex-col gap-2" data-setting-id="host-folders">
           <span className="text-ui">Folders</span>

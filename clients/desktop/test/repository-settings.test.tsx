@@ -360,7 +360,7 @@ describe("repository settings", () => {
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
     expect(nav.queryByText("Repository")).toBeNull();
-    expect(nav.getByText("Prompts")).toBeTruthy();
+    expect(nav.getByText("Instructions")).toBeTruthy();
     c.dispose();
   });
 });

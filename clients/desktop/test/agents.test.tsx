@@ -89,7 +89,7 @@ describe("agent sign-in", () => {
   it("shows each agent's sign-in and saves a key that never comes back", async () => {
     const { t } = hostWithAgents();
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents");
+    const dialog = openSettings("Agents & models");
     await tick();
 
     const status = dialog.getByTestId("agent-status");
@@ -126,7 +126,7 @@ describe("agent sign-in", () => {
   it("asks before signing out, then signs the agent out", async () => {
     const { t } = hostWithAgents();
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents");
+    const dialog = openSettings("Agents & models");
     await tick();
 
     fireEvent.click(dialog.getByRole("button", { name: "Sign out" }));
@@ -144,7 +144,7 @@ describe("agent sign-in", () => {
     try {
       const { t, state } = hostWithAgents();
       const c = await mountWorkbench(t);
-      const dialog = openSettings("Agents");
+      const dialog = openSettings("Agents & models");
       await tick();
       fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
       fireEvent.click(dialog.getByRole("button", { name: "Sign in" }));
@@ -187,7 +187,7 @@ describe("agent sign-in", () => {
   it("runs OpenCode free with no key, and keeps a key per provider", async () => {
     const { t } = hostWithAgents();
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents");
+    const dialog = openSettings("Agents & models");
     await tick();
 
     fireEvent.click(dialog.getByRole("tab", { name: "OpenCode" }));
@@ -255,7 +255,7 @@ describe("agent setup", () => {
     t.handlers["agent.list"] = () => [row("claude_code", "Claude Code", { state: "idle" }, true), codex];
     t.handlers["agent.setup"] = () => codex.adapter;
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents");
+    const dialog = openSettings("Agents & models");
     await tick();
     // An agent that is installed has no setup to offer.
     expect(dialog.queryByTestId("agent-setup")).toBeNull();
@@ -284,7 +284,7 @@ describe("agent setup", () => {
     t.handlers["agent.list"] = () => [row("codex", "Codex CLI", { state: "failed", message: "disk full" })];
     t.handlers["agent.setup"] = () => row("codex", "Codex CLI", { state: "installing" }).adapter;
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents");
+    const dialog = openSettings("Agents & models");
     await tick();
     fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
     expect(dialog.getByTestId("agent-setup").textContent).toContain("Couldn't set up: disk full");
@@ -301,7 +301,7 @@ describe("agent setup", () => {
     let answer!: () => void;
     t.handlers["agent.setup"] = () => new Promise((resolve) => (answer = () => resolve(codex.adapter)));
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents");
+    const dialog = openSettings("Agents & models");
     await tick();
     fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
     const button = within(dialog.getByTestId("agent-setup")).getByRole("button", { name: "Set up" });
@@ -335,7 +335,7 @@ describe("agent setup", () => {
     t.handlers["agent.list"] = () => [codex];
     t.handlers["agent.setup"] = () => codex.adapter;
     const c = await mountWorkbench(t);
-    const dialog = openSettings("Agents");
+    const dialog = openSettings("Agents & models");
     await tick();
     fireEvent.click(dialog.getByRole("tab", { name: "Codex" }));
     fireEvent.click(dialog.getByRole("button", { name: "Set up" }));

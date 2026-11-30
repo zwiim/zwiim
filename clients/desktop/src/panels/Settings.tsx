@@ -13,7 +13,16 @@ import type { RemoteLink } from "@/panels/ConnectionStatus";
 import { useGithubSignInOffered } from "@/panels/Github";
 import { useInstructionsOffered } from "@/panels/Instructions";
 import type { SettingsTarget } from "@/settings/open";
-import { GROUPS, visibleSettings, visibleTabs, type SettingsContext } from "@/settings/registry";
+import { SettingGroup } from "@/settings/rows";
+import {
+  GROUP_HINTS,
+  GROUPS,
+  landingTab,
+  visibleSettings,
+  visibleTabs,
+  type SettingDef,
+  type SettingsContext,
+} from "@/settings/registry";
 import { SearchResults, searchSettings } from "@/settings/search";
 
 export type { SettingsTab } from "@/settings/registry";
@@ -84,7 +93,8 @@ export function SettingsDialog({
     workspaceId: target.workspaceId ?? workspaceId,
   };
   const tabs = visibleTabs(ctx);
-  const current = tabs.find((t) => t.id === target.tab) ?? tabs[0]!;
+  const landing = landingTab(target.tab, target.settingId);
+  const current = tabs.find((t) => t.id === landing) ?? tabs[0]!;
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const searchField = useRef<HTMLInputElement>(null);
@@ -151,7 +161,10 @@ export function SettingsDialog({
           if (inGroup.length === 0) return null;
           return (
             <div key={group} className="flex flex-col gap-0.5">
-              <span className="text-muted-foreground px-2 pt-3 pb-1 text-2xs font-semibold tracking-wide uppercase">
+              <span
+                className="text-muted-foreground px-2 pt-3 pb-1 text-2xs font-semibold tracking-wide uppercase"
+                title={GROUP_HINTS[group]}
+              >
                 {group}
               </span>
               {inGroup.map((t) => {
@@ -199,14 +212,33 @@ export function SettingsDialog({
           >
             <h2 className="mb-1 text-lg font-semibold tracking-tight">{current.label}</h2>
             {current.panel?.(ctx)}
-            {visibleSettings(current.id, ctx).map((s) => (
-              <Fragment key={s.id}>{s.render(ctx, s)}</Fragment>
-            ))}
+            <GroupedRows settings={visibleSettings(current.id, ctx)} ctx={ctx} />
           </div>
         )}
       </div>
     </Dialog>
   );
+}
+
+/**
+ * A page's registry rows under their group headings. A tag every row of a
+ * group shares sits on the heading instead of on each row.
+ */
+function GroupedRows({ settings, ctx }: { settings: SettingDef[]; ctx: SettingsContext }) {
+  const drawn = settings.filter((s) => s.render);
+  return drawn.map((s, i) => {
+    const group = s.group;
+    const first = group !== undefined && drawn[i - 1]?.group !== group;
+    const members = drawn.filter((o) => o.group === group);
+    const shared = group !== undefined && members.every((o) => o.scope && o.scope === s.scope) ? s.scope : undefined;
+    const meta = { id: s.id, title: s.title, description: s.description, scope: shared ? undefined : s.scope };
+    return (
+      <Fragment key={s.id}>
+        {first && <SettingGroup title={group} scope={shared} />}
+        {s.render!(ctx, meta)}
+      </Fragment>
+    );
+  });
 }
 
 /**

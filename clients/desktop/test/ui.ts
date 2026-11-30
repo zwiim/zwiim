@@ -41,3 +41,10 @@ export function ShellDrawer({ open, side = "left" }: { open: boolean; side?: "le
     createElement("aside", { ref: d.ref, ...d.props }, createElement("button", null, "Inside")),
   );
 }
+
+/** A settings row by its setting id, as deep links and search find it. */
+export function settingRow(id: string) {
+  const el = document.querySelector<HTMLElement>(`[data-setting-id="${id}"]`);
+  if (!el) throw new Error(`no settings row "${id}"`);
+  return within(el);
+}

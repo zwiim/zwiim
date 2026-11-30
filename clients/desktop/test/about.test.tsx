@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, type HostUpdateStatus } from "@zwiim/sdk";
 import type { DesktopUpdateStatus, DesktopUpdates, NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
-import { AboutUpdates, blockersText } from "@/panels/About";
+import { AboutUpdates, blockersText, DiagnosticsSection } from "@/panels/About";
 import { HostLoginToggle } from "@/settings/general";
 import { SETTINGS } from "@/settings/registry";
 import { UpdateCard, UpdateChoices, useUpdates } from "@/panels/UpdateCard";
@@ -650,6 +650,21 @@ describe("update card", () => {
   });
 });
 
+/** Diagnostics, which moved from About to Advanced. */
+async function mountDiagnostics(t: FakeTransport, b: NativeBridge) {
+  const client = new HostClient({ transport: t, random: () => 0.5 });
+  const controller = new HostController(client);
+  client.start();
+  await tick();
+  render(
+    <HostProvider value={controller}>
+      <DiagnosticsSection bridge={b} />
+    </HostProvider>,
+  );
+  await tick();
+  return controller;
+}
+
 describe("diagnostics", () => {
   it("shows the host's report on request and copies it with this app's version", async () => {
     const t = new FakeTransport();
@@ -674,7 +689,7 @@ describe("diagnostics", () => {
     const writeText = vi.fn(async () => {});
     Object.assign(navigator, { clipboard: { writeText } });
     const updates = desktopUpdates({ version: "0.2.0", supported: true, unsupported_reason: null, channel: "stable", activity: { state: "up_to_date" } });
-    const c = await mount(t, bridge(updates));
+    const c = await mountDiagnostics(t, bridge(updates));
     expect(t.calls.some((x) => x.op === "host.diagnostics")).toBe(false);
     fireEvent.click(screen.getByText("Show"));
     await tick();

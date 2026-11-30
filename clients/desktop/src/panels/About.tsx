@@ -76,7 +76,6 @@ export function AboutUpdates({ bridge, remote }: { bridge: NativeBridge; remote:
         </>
       )}
       <BetaUpdatesToggle bridge={bridge} remote={remote} />
-      <DiagnosticsSection bridge={bridge} />
     </>
   );
 }
@@ -581,7 +580,7 @@ function adapterText(a: HostDiagnostics["adapters"][string]): string {
  * adapters, update and migration state; it never includes secrets) and this
  * app's version. Copied as JSON.
  */
-function DiagnosticsSection({ bridge }: { bridge: NativeBridge }) {
+export function DiagnosticsSection({ bridge }: { bridge: NativeBridge }) {
   const controller = useController();
   const [d, setD] = useState<HostDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);

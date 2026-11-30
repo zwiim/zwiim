@@ -143,6 +143,48 @@ export function GitSettings() {
   );
 }
 
+/** Whether a worktree's first plain `git push` creates its branch on the remote and tracks it (moved from Advanced). */
+export function PushUpstreamSetting() {
+  const controller = useController();
+  const online = useOnline();
+  const [values, setValues] = useState<Values | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    controller.client.request("settings.get", {}).then(
+      (s) => setValues(s.values),
+      (e) => setError(errorMessage(e)),
+    );
+  }, [controller]);
+  if (!values) {
+    return error ? (
+      <p className="text-destructive" role="alert">
+        {error}
+      </p>
+    ) : null;
+  }
+  return (
+    <ToggleRow
+      setting={{
+        id: "push-sets-upstream",
+        title: "Set upstream on plain git push",
+        description:
+          "A worktree's first git push, from a terminal, script or agent, creates its branch on the remote and tracks it.",
+      }}
+      testId="push-sets-upstream"
+      checked={values["git.push_sets_upstream"] !== false}
+      disabled={!online}
+      error={error}
+      onChange={(on) => {
+        setError(null);
+        controller.client
+          .request("settings.update", { values: { "git.push_sets_upstream": on ? null : false } })
+          .then((s) => setValues(s.values))
+          .catch((e) => setError(errorMessage(e)));
+      }}
+    />
+  );
+}
+
 export function AutoMergeToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(autoMergeButton);
   return <ToggleRow setting={setting} testId="auto-merge" checked={on} onChange={rememberAutoMergeButton} />;

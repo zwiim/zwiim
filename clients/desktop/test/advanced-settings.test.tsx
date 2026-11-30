@@ -93,10 +93,10 @@ describe("advanced settings", () => {
     c.dispose();
   });
 
-  it("sets upstream on push unless turned off", async () => {
+  it("sets upstream on push unless turned off, from Git & GitHub", async () => {
     const t = host();
     const c = await mount(t);
-    const dialog = openSettings("Advanced");
+    const dialog = openSettings("Git & GitHub");
     await tick();
     const toggle = dialog.getByTestId("push-sets-upstream") as HTMLInputElement;
     expect(toggle.checked).toBe(true);
@@ -127,7 +127,7 @@ describe("advanced settings", () => {
     const dialog = openSettings("Advanced");
     await tick();
     expect(dialog.getByText(FOLDERS.repositories)).toBeTruthy();
-    expect(dialog.queryByRole("button", { name: "Show" })).toBeNull();
+    expect(within(dialog.getByText("Folders").closest("section")!).queryByRole("button", { name: "Show" })).toBeNull();
     c.dispose();
   });
 
@@ -139,14 +139,17 @@ describe("advanced settings", () => {
     c.dispose();
   });
 
-  it("is not offered by a host without advanced settings", async () => {
+  it("offers only diagnostics on a host without advanced settings", async () => {
     const t = host();
     t.handlers["host.hello"] = () =>
       hostHello({ capabilities: CLIENT_CAPABILITIES.filter((x) => x !== "settings.advanced") });
     const c = await mount(t);
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
-    expect(nav.queryByText("Advanced")).toBeNull();
+    fireEvent.click(nav.getByText("Advanced"));
+    await tick();
+    expect(screen.queryByLabelText("Terminal output to keep")).toBeNull();
+    expect(screen.getByTestId("about-diagnostics")).toBeTruthy();
     c.dispose();
   });
 });

@@ -84,7 +84,7 @@ function panel(b: VoiceBridge) {
   return render(
     <>
       {visibleSettings("voice", ctx).map((s) => (
-        <div key={s.id}>{s.render(ctx, s)}</div>
+        <div key={s.id}>{s.render?.(ctx, s)}</div>
       ))}
     </>,
   );
@@ -98,7 +98,7 @@ describe("Voice settings", () => {
     expect(searchSettings("dictation", context())).toEqual([]);
     expect(visibleTabs(context(bridge())).map((t) => t.id)).toContain("voice");
     expect(registryProblems()).toEqual([]);
-    expect(TABS.find((t) => t.id === "voice")?.group).toBe("Settings");
+    expect(TABS.find((t) => t.id === "voice")?.group).toBe("This app");
   });
   it("renders the catalog recommendation and calls Download", async () => {
     const b = bridge();

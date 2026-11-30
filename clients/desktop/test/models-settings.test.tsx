@@ -77,7 +77,7 @@ describe("models settings", () => {
   it("shows the host's defaults and saves a change there", async () => {
     const t = host({ "defaults.claude_code.model": "opus", "defaults.claude_code.effort": "low" });
     const c = await mount(t);
-    const dialog = openSettings("Models");
+    const dialog = openSettings("Agents & models");
     await tick();
     expect((dialog.getByLabelText("Claude Code model") as HTMLSelectElement).value).toBe("opus");
     expect((dialog.getByLabelText("Claude Code effort") as HTMLSelectElement).value).toBe("low");
@@ -96,7 +96,7 @@ describe("models settings", () => {
   it("clears the effort when the chosen model does not offer it", async () => {
     const t = host({ "defaults.claude_code.effort": "low" });
     const c = await mount(t);
-    const dialog = openSettings("Models");
+    const dialog = openSettings("Agents & models");
     await tick();
     fireEvent.change(dialog.getByLabelText("Claude Code model"), { target: { value: "haiku" } });
     await tick();
@@ -113,7 +113,7 @@ describe("models settings", () => {
       const codexNew = { ...codex, available: true };
       t.handlers["agent.list"] = () => [claude, learned ? { ...codexNew, options: claude.options } : codexNew];
       const c = await mount(t);
-      const dialog = openSettings("Models");
+      const dialog = openSettings("Agents & models");
       await tick();
       expect(dialog.getByText("Reading Codex's models…")).toBeTruthy();
       learned = true;

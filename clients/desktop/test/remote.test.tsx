@@ -152,7 +152,7 @@ async function pairStudio(env: World, path = RELAY) {
 const MODE_LABELS: Record<string, string> = { auto: "Automatic", local: "Local only", cloud: "Cloud only" };
 
 const modeOption = (mode: string) =>
-  openSettings("Connection").getByLabelText(new RegExp(`^${MODE_LABELS[mode]}`)) as HTMLInputElement;
+  openSettings("Devices").getByLabelText(new RegExp(`^${MODE_LABELS[mode]}`)) as HTMLInputElement;
 
 const chooseMode = (mode: string) => fireEvent.click(modeOption(mode));
 

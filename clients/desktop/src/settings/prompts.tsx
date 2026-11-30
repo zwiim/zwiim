@@ -1,12 +1,11 @@
-// The Prompts tab: how the user wants agents to open pull requests and name
-// branches, in their own words. The host keeps them and adds them for agents
-// however a chat was started, so a chat begun from a phone follows them too.
-// Everything else they ask of agents is in the Instructions tab.
+// How the user wants agents to open pull requests and name branches, in their
+// own words, on the Instructions page. The host keeps them and adds them for
+// agents however a chat was started, so a chat begun from a phone follows them
+// too. Claude Code and Codex read these when a chat starts.
 
 import { useCallback, useEffect, useState } from "react";
 import { MAX_PROMPT_BYTES, type HostSettingKey, type HostSettings } from "@zwiim/sdk";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
-import { useOpenSettings } from "@/settings/open";
 
 type Values = HostSettings["values"];
 
@@ -40,7 +39,6 @@ const encoder = new TextEncoder();
 export function PromptsSettings() {
   const controller = useController();
   const online = useOnline();
-  const openSettings = useOpenSettings();
   const [values, setValues] = useState<Values | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<HostSettingKey, string>>>({});
   const [error, setError] = useState<string | null>(null);
@@ -78,19 +76,6 @@ export function PromptsSettings() {
 
   return (
     <>
-      <p className="text-muted-foreground">
-        How agents on the host open pull requests and name branches, from this computer or any other device. Claude
-        Code and Codex read these when a chat starts, so a change reaches the next chat, not one already open. What
-        every agent should know about all work, or about resolving merge conflicts, is in{" "}
-        {openSettings ? (
-          <button type="button" className="text-foreground underline underline-offset-2" onClick={() => openSettings({ tab: "instructions" })}>
-            Instructions
-          </button>
-        ) : (
-          "Instructions"
-        )}
-        .
-      </p>
       {PROMPTS.map((p) => {
         const draft = drafts[p.key] ?? "";
         const over = encoder.encode(draft.trim()).length > MAX_PROMPT_BYTES;

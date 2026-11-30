@@ -6,7 +6,7 @@ import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberWelcomed } from "@/lib/prefs";
 import { FakeTransport, hostHello, tick } from "./fakes";
-import { openMenu, openSettings } from "./ui";
+import { openMenu, openSettings, settingRow } from "./ui";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -60,7 +60,7 @@ describe("prompt settings", () => {
   it("shows what the host keeps and saves the user's words when leaving a field", async () => {
     const t = host({ "prompts.branch_name": "Start with the ticket number." });
     const c = await mount(t);
-    const dialog = openSettings("Prompts");
+    const dialog = openSettings("Instructions");
     await tick();
     expect((dialog.getByLabelText("Branch names") as HTMLTextAreaElement).value).toBe("Start with the ticket number.");
 
@@ -81,7 +81,7 @@ describe("prompt settings", () => {
   it("clears a prompt the user empties", async () => {
     const t = host({ "prompts.branch_name": "Start with the ticket number." });
     const c = await mount(t);
-    const dialog = openSettings("Prompts");
+    const dialog = openSettings("Instructions");
     await tick();
     const field = dialog.getByLabelText("Branch names");
     fireEvent.change(field, { target: { value: "   " } });
@@ -91,31 +91,16 @@ describe("prompt settings", () => {
     c.dispose();
   });
 
-  it("points to Instructions for everything else", async () => {
-    const t = host();
-    t.handlers["host.instructions"] = () => ({ host: { general: null, resolve_conflicts: null }, workspaces: {} });
-    const c = await mount(t);
-    const dialog = openSettings("Prompts");
-    await tick();
-    const pane = dialog.getByLabelText("Pull requests").closest("section")!.parentElement!;
-    fireEvent.click(within(pane).getByRole("button", { name: "Instructions" }));
-    await tick();
-    expect(screen.getByRole("navigation", { name: "Settings sections" }).querySelector("[aria-current]")?.textContent).toContain(
-      "Instructions",
-    );
-    c.dispose();
-  });
-
   it("keeps a prompt too long for the host from being sent", async () => {
     const t = host();
     const c = await mount(t);
-    const dialog = openSettings("Prompts");
+    const dialog = openSettings("Instructions");
     await tick();
     const field = dialog.getByLabelText("Pull requests");
     fireEvent.change(field, { target: { value: "é".repeat(MAX_PROMPT_BYTES / 2 + 1) } });
     fireEvent.blur(field);
     await tick();
-    expect(dialog.getByRole("alert").textContent).toContain("Too long");
+    expect(settingRow("prompt-pull-request").getByRole("alert").textContent).toContain("Too long");
     expect(updates(t)).toEqual([]);
     c.dispose();
   });
@@ -127,8 +112,9 @@ describe("prompt settings", () => {
     const c = await mount(t);
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
-    expect(nav.queryByText("Prompts")).toBeNull();
-    expect(nav.getByText("Git")).toBeTruthy();
+    fireEvent.click(nav.getByText("Instructions"));
+    await tick();
+    expect(screen.queryByLabelText("Pull requests")).toBeNull();
     c.dispose();
   });
 });
