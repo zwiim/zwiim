@@ -873,13 +873,15 @@ fn wait_for_exit(child: &mut (dyn portable_pty::Child + Send)) -> Option<i32> {
     }
 }
 
-/// The code a process exited with; `None` when a signal ended it, which
-/// portable-pty only tells in its text.
+/// The code a process exited with; `None` when a signal ended it. portable-pty
+/// 0.8 has no accessor for the signal and only tells it in its text, which
+/// `exit_code_of_reads_portable_ptys_text` pins. A Windows NTSTATUS above
+/// `i32::MAX` keeps its bits, as a negative code.
 fn exit_code_of(status: &portable_pty::ExitStatus) -> Option<i32> {
     if !status.success() && status.to_string().starts_with("Terminated by") {
         return None;
     }
-    i32::try_from(status.exit_code()).ok()
+    Some(status.exit_code() as i32)
 }
 
 fn emit_terminal_exit_event(emitter: &EventEmitter, terminal_id: &str, exit_code: Option<i32>) {
@@ -999,6 +1001,22 @@ mod tests {
         buffer.append_within("€€", 8);
         buffer.append_within("€€", 8);
         assert_eq!(buffer.read().0, "€€");
+    }
+
+    #[test]
+    fn exit_code_of_reads_portable_ptys_text() {
+        use portable_pty::ExitStatus;
+        assert_eq!(super::exit_code_of(&ExitStatus::with_exit_code(0)), Some(0));
+        assert_eq!(super::exit_code_of(&ExitStatus::with_exit_code(3)), Some(3));
+        // The text a signal leaves: if portable-pty changes it, this fails rather than codes going wrong.
+        let killed = ExitStatus::with_signal("Killed: 9");
+        assert!(killed.to_string().starts_with("Terminated by"), "{killed}");
+        assert_eq!(super::exit_code_of(&killed), None);
+        // A Windows NTSTATUS (STATUS_CONTROL_C_EXIT) keeps its bits.
+        assert_eq!(
+            super::exit_code_of(&ExitStatus::with_exit_code(0xC000_013A)),
+            Some(0xC000_013A_u32 as i32)
+        );
     }
 
     #[test]
