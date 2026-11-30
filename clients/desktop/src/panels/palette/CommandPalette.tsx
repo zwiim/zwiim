@@ -24,7 +24,7 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
-import { hasCapability, type OptionsRequest, type WorkspaceInfo } from "@zwiim/sdk";
+import { hasCapability, type FoundFiles, type OptionsRequest, type WorkspaceInfo } from "@zwiim/sdk";
 import { Dialog } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
@@ -205,6 +205,11 @@ export function CommandPalette({
   const hidden = usePref(filesHidden);
   const findsFiles = !!workspace && canFind && !drill && (scope === "all" || scope === "file");
   const found = useFindFiles(workspace?.workspace_id ?? "", findsFiles ? query : "", { ignored, hidden }, SCOPE_LIMIT);
+  // While the next answer settles, the last one stays: the rows do not blink on each key.
+  const lastFiles = useRef<FoundFiles | null>(null);
+  if (found.state === "done") lastFiles.current = found.value;
+  else if (found.state !== "loading") lastFiles.current = null;
+  const files = found.state === "done" ? found.value : found.state === "loading" ? lastFiles.current : null;
   const changedFiles = useChangedFiles(workspace?.workspace_id ?? "", !!workspace?.is_git_repo, false);
   const changed = useMemo(() => changeLetters(changedFiles ?? []), [changedFiles]);
 
@@ -266,7 +271,7 @@ export function CommandPalette({
         actions: actionRows(query, commandEnabled, { model: modelLine, worktrees: worktrees.length > 1 }),
         chats: chatRows(query, chats),
         worktrees: worktreeRows(query, worktrees),
-        files: found.state === "done" ? fileRows(found.value, changed) : [],
+        files: fileRows(files, changed),
         settings: settingRows(searchSettings(query, settingsCtx)),
       },
       {

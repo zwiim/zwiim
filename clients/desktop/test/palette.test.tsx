@@ -356,4 +356,19 @@ describe("the ⌘K palette", () => {
     }
     c.dispose();
   });
+
+  it("keeps the last file results while the next query settles", async () => {
+    const c = await mount(paletteHost());
+    mod("p");
+    await tick();
+    await type("readme");
+    await settle();
+    expect(options().map((o) => o.textContent)).toEqual(["README.md"]);
+    // Typing on: until the Host answers again, the rows stay.
+    await type("readm");
+    expect(options().map((o) => o.textContent)).toEqual(["README.md"]);
+    await settle();
+    expect(options().map((o) => o.textContent)).toEqual(["README.md"]);
+    c.dispose();
+  });
 });
