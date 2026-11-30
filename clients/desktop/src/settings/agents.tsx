@@ -13,10 +13,25 @@ import { AgentSetupRow, AgentsSettings } from "@/panels/Agents";
 import { ModelsSettings } from "@/settings/models";
 import { SettingGroup } from "@/settings/rows";
 
-export function AgentsPage({ remote, hostSettings }: { remote: boolean; hostSettings: boolean }) {
+/** The setting id of sign-in and keys, under Manage agents…: a link to it opens them. */
+export const AGENT_SIGN_IN = "agent-sign-in";
+
+export function AgentsPage({
+  remote,
+  hostSettings,
+  manage: opened = false,
+}: {
+  remote: boolean;
+  hostSettings: boolean;
+  /** Opened at sign-in and keys (a link or a search for them), so they show at once. */
+  manage?: boolean;
+}) {
   const controller = useController();
   const agents = useHost((s) => s.agents);
-  const [manage, setManage] = useState(false);
+  const [manage, setManage] = useState(opened);
+  useEffect(() => {
+    if (opened) setManage(true);
+  }, [opened]);
 
   useEffect(() => {
     controller.refreshAgents().catch(() => {});
@@ -68,7 +83,12 @@ export function AgentsPage({ remote, hostSettings }: { remote: boolean; hostSett
           </div>
         )}
         {manage && (
-          <div id="settings-manage-agents" className="flex flex-col gap-3 rounded-card border p-3">
+          <div
+            id="settings-manage-agents"
+            className="flex flex-col gap-3 rounded-card border p-3"
+            data-setting-id={AGENT_SIGN_IN}
+            tabIndex={-1}
+          >
             <AgentsSettings remote={remote} />
           </div>
         )}

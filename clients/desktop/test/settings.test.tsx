@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
+import type { AccountState } from "@/lib/account";
+import { SettingsDialog } from "@/panels/Settings";
 import { Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
@@ -346,7 +348,67 @@ describe("every row is searchable", () => {
   });
 });
 
+describe("agent sign-in links", () => {
+  it("opens Manage agents… at sign-in from a search for an API key", async () => {
+    const t = new FakeTransport();
+    t.handlers["agent.auth_status"] = () => [];
+    const c = await mount(t);
+    const dialog = openSettings("General");
+    fireEvent.change(dialog.getByRole("textbox", { name: "Search settings" }), { target: { value: "api key" } });
+    expect(screen.getAllByRole("option")[0]!.textContent).toContain("Sign in to an agent");
+    fireEvent.keyDown(dialog.getByRole("textbox", { name: "Search settings" }), { key: "Enter" });
+    await tick();
+    expect(dialog.getByRole("button", { name: /^Manage agents/ }).getAttribute("aria-expanded")).toBe("true");
+    const area = document.querySelector('[data-setting-id="agent-sign-in"]')!;
+    expect(area.hasAttribute("data-flash")).toBe(true);
+    c.dispose();
+  });
+});
+
 describe("Mac offline", () => {
+  it("keeps a remote Mac's connection choice usable while it is out of reach", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    try {
+      const t = new FakeTransport();
+      const client = new HostClient({ transport: t, random: () => 0.5 });
+      const controller = new HostController(client);
+      client.start();
+      await tick();
+      const onMode = vi.fn();
+      const account = {
+        status: { available: false },
+        account: null,
+        ownership: { kind: "local" },
+        pending: false,
+        error: null,
+      } as unknown as AccountState;
+      render(
+        <HostProvider value={controller}>
+          <SettingsDialog
+            bridge={bridge()}
+            remote
+            account={account}
+            link={{ mode: "auto", path: "relay", onMode }}
+            updateHint={false}
+            target={{ tab: "devices" }}
+            onTarget={() => {}}
+            onClose={() => {}}
+          />
+        </HostProvider>,
+      );
+      await tick();
+      await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+      await tick();
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      expect(screen.getByTestId("settings-devices").querySelector("[inert]")).toBeNull();
+      fireEvent.click(screen.getByRole("radio", { name: "Local only" }));
+      expect(onMode).toHaveBeenCalledWith("local");
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("greys out the pages that need the Mac with a strip, and brings them back on reconnect", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
     try {

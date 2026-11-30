@@ -114,7 +114,7 @@ describe("settings registry", () => {
       tab: "agents",
       settingId: "codex-effort",
     });
-    expect(ids(visibleSettings("agents", ctx()))).toEqual(["agents-summary"]);
+    expect(ids(visibleSettings("agents", ctx()))).toEqual(["agents-summary", "agent-sign-in"]);
   });
 
   it("offers Git & GitHub for any of GitHub, branches, pushing or auto-merge", () => {

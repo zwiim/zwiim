@@ -698,7 +698,7 @@ describe("model picker", () => {
     expect(agentChip({ name: "Claude Code, in use" }).getAttribute("aria-pressed")).toBe("false");
     expect(document.activeElement).toBe(search());
     fireEvent.click(within(dialog()).getByRole("button", { name: "Add or manage agents" }));
-    expect(openSettings).toHaveBeenCalledWith({ tab: "agents" });
+    expect(openSettings).toHaveBeenCalledWith({ tab: "agents", settingId: "agent-sign-in" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

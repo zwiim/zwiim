@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { AGENT_SIGN_IN } from "@/settings/agents";
 import { useOpenSettings } from "@/settings/open";
 
 /**
@@ -22,7 +23,7 @@ export function SignInNeededCard({ message }: { message: string }) {
             size="sm"
             variant="ghost"
             className="text-muted-foreground"
-            onClick={() => openSettings({ tab: "agents" })}
+            onClick={() => openSettings({ tab: "agents", settingId: AGENT_SIGN_IN })}
           >
             Open settings →
           </Button>

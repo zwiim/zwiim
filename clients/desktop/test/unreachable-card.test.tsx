@@ -303,7 +303,7 @@ describe("SessionPanel sign-in-needed error", () => {
       </OpenSettingsContext.Provider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Open settings →" }));
-    expect(open).toHaveBeenCalledWith({ tab: "agents" });
+    expect(open).toHaveBeenCalledWith({ tab: "agents", settingId: "agent-sign-in" });
   });
 });
 

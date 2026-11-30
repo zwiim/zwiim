@@ -96,6 +96,7 @@ export function SettingsDialog({
     attachments,
     autoMerge,
     workspaceId: target.workspaceId ?? workspaceId,
+    settingId: target.settingId,
   };
   const tabs = visibleTabs(ctx);
   const landing = landingTab(target.tab, target.settingId);
@@ -107,7 +108,8 @@ export function SettingsDialog({
   const navButtons = useRef(new Map<string, HTMLButtonElement>());
   const online = useOnline();
   // A page that needs the Mac waits while it is out of reach, and starts over once it is back.
-  const offline = !online && current.needsMac !== false && current.group === "This Mac";
+  const needsMac = typeof current.needsMac === "function" ? current.needsMac(ctx) : current.needsMac !== false;
+  const offline = !online && needsMac && current.group === "This Mac";
   const [epoch, setEpoch] = useState(0);
   const wasOnline = useRef(online);
   useEffect(() => {

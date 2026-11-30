@@ -7,6 +7,7 @@ import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/l
 import { usePresence } from "@/lib/presence";
 import { hint as shortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { AGENT_SIGN_IN } from "@/settings/agents";
 import { useOpenSettings } from "@/settings/open";
 import { AgentChips } from "./ModelPickerAgents";
 import { buildSections, ModelList, type Entry } from "./ModelPickerList";
@@ -431,7 +432,7 @@ export function ModelPicker({
                     openSettings
                       ? () => {
                           close();
-                          openSettings({ tab: "agents" });
+                          openSettings({ tab: "agents", settingId: AGENT_SIGN_IN });
                         }
                       : undefined
                   }

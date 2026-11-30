@@ -44,7 +44,7 @@ import {
   ZoomSetting,
 } from "@/settings/appearance";
 import { AdvancedSettings } from "@/settings/advanced";
-import { AgentsPage } from "@/settings/agents";
+import { AGENT_SIGN_IN, AgentsPage } from "@/settings/agents";
 import {
   AlwaysShowContextToggle,
   FollowUpModeSetting,
@@ -133,6 +133,8 @@ export interface SettingsContext {
   autoMerge: boolean;
   /** What the window shows, whose repository the Repository page opens on. */
   workspaceId?: string | null;
+  /** The setting a link or a search opened, so a page can open what holds it. */
+  settingId?: string;
 }
 
 export interface TabDef {
@@ -145,8 +147,8 @@ export interface TabDef {
   available?(ctx: SettingsContext): boolean;
   /** A dot beside the label, named by this text; absent when there is nothing to point at. */
   hint?(ctx: SettingsContext): string | null;
-  /** False for a "This Mac" page that still works while the Mac is out of reach. */
-  needsMac?: boolean;
+  /** False (or false for this window) for a "This Mac" page that still works while the Mac is out of reach. */
+  needsMac?: boolean | ((ctx: SettingsContext) => boolean);
   /** A page that draws its own rows; drawn before the page's registry rows. */
   panel?(ctx: SettingsContext): ReactNode;
 }
@@ -226,7 +228,9 @@ export const TABS: readonly TabDef[] = [
       "plan",
       "mode",
     ],
-    panel: (ctx) => <AgentsPage remote={ctx.remote} hostSettings={ctx.hostSettings} />,
+    panel: (ctx) => (
+      <AgentsPage remote={ctx.remote} hostSettings={ctx.hostSettings} manage={ctx.settingId === AGENT_SIGN_IN} />
+    ),
   },
   {
     id: "instructions",
@@ -269,6 +273,8 @@ export const TABS: readonly TabDef[] = [
     keywords: ["pair", "qr", "phone", "ipad", "mobile", "revoke", "remote access", "relay", "network", "lan", "connection"],
     // This Mac's devices are its own; a window on a remote Mac shows how it reaches it.
     available: (ctx) => !ctx.remote || !!ctx.link,
+    // How a remote Mac is reached is this app's to choose, and most needed while it is out of reach.
+    needsMac: (ctx) => !ctx.remote,
     panel: (ctx) =>
       ctx.remote ? (
         ctx.link && (
@@ -548,7 +554,14 @@ export const SETTINGS: readonly SettingDef[] = [
       group: "Your agents",
       title: "Your agents",
       description: "Which agents are ready, and setting up the others.",
-      keywords: ["set up", "setup", "download", "install", "claude", "codex", "opencode"],
+      keywords: ["set up", "setup", "download", "install"],
+    },
+    {
+      id: "agent-sign-in",
+      group: "Your agents",
+      title: "Sign in to an agent",
+      description: "Each agent's account sign-in, API keys and sign-out, under Manage agents.",
+      keywords: ["sign in", "sign out", "login", "api key", "key", "provider", "account", "claude", "codex", "opencode"],
     },
     {
       id: "default-agent",
