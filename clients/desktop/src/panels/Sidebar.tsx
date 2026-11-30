@@ -1133,11 +1133,11 @@ type RowProps = SidebarProps & {
   onFresh(id: string): void;
 };
 
-/** A worktree's dot by its most urgent session: brand is "needs you" (DESIGN.md). */
+/** A worktree's dot by its most urgent session (DESIGN.md): brand is "needs you"; working breathes, neutral. */
 const STATUS_DOT: Record<WorktreeState, string> = {
   needs_you: "bg-brand",
   failed: "bg-destructive",
-  working: "bg-done",
+  working: "bg-muted-foreground motion-safe:animate-breathe",
   idle: "bg-faint",
 };
 
