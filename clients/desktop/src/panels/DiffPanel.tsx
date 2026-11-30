@@ -121,7 +121,7 @@ export function DiffPanel({
   const [loading, setLoading] = useState(false);
   const canDiscard = useHost((s) => hasCapability(s.connection.compat, "git.discard")) && scope !== "last_commit";
   const [uncommitted, setUncommitted] = useState<Map<string, "new" | "changed">>(new Map());
-  const [discarding, setDiscarding] = useState<{ path: string; kind: "new" | "changed" } | null>(null);
+  const [discarding, setDiscarding] = useState<{ paths: string[]; kind: "new" | "changed" } | null>(null);
   /** Where the review goes: a row chosen here, or `focus` from outside. */
   const [jump, setJump] = useState<{ path: string; n: number } | null>(null);
   /** The review mounts once first opened, then stays, keeping its scroll. */
@@ -267,7 +267,7 @@ export function DiffPanel({
             }}
             onToggleViewed={(f) => viewed.set([f], !viewed.has(f))}
             onOpenFile={openFile}
-            onDiscard={canDiscard ? (path, kind) => setDiscarding({ path, kind }) : undefined}
+            onDiscard={canDiscard ? (paths, kind) => setDiscarding({ paths, kind }) : undefined}
           />
           {diff?.truncated && <p className="text-muted-foreground p-2 text-xs">More files changed than can be listed.</p>}
         </section>
@@ -294,10 +294,11 @@ export function DiffPanel({
       )}
       {discarding && (
         <DiscardDialog
-          path={discarding.path}
+          paths={discarding.paths}
           kind={discarding.kind}
           onDiscard={async () => {
-            await controller.client.request("git.discard", { workspace_id: workspaceId, file: discarding.path });
+            // A rename's new path first (it goes), then its old one (it comes back).
+            for (const file of discarding.paths) await controller.client.request("git.discard", { workspace_id: workspaceId, file });
             void refresh();
           }}
           onClose={() => setDiscarding(null)}
@@ -309,19 +310,22 @@ export function DiffPanel({
 
 /** Asks before one file's uncommitted changes go; a refusal reads under the buttons. */
 function DiscardDialog({
-  path,
+  paths,
   kind,
   onDiscard,
   onClose,
 }: {
-  path: string;
+  /** The file, and for a rename the path it had. */
+  paths: string[];
   kind: "new" | "changed";
   onDiscard(): Promise<void>;
   onClose(): void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const name = base(paths[0]!);
+  const before = paths[1];
 
   async function discard() {
     setBusy(true);
@@ -340,7 +344,13 @@ function DiscardDialog({
       <div className="flex flex-col gap-2 px-5 pt-5">
         <h2 className="text-xl font-semibold tracking-tight">Discard changes?</h2>
         <p className="text-muted-foreground text-sm leading-relaxed">
-          {kind === "new" ? (
+          {before ? (
+            <>
+              <span className="text-foreground font-mono">{name}</span> goes back to{" "}
+              <span className="text-foreground font-mono">{base(before)}</span> as in its last commit. Its uncommitted
+              changes are lost.
+            </>
+          ) : kind === "new" ? (
             <>
               <span className="text-foreground font-mono">{name}</span> is not in any commit, so it will be deleted.
             </>

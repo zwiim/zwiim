@@ -791,6 +791,27 @@ describe("discarding a file's changes", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("undoes a rename at both ends", async () => {
+    const t = new FakeTransport();
+    t.handlers["git.diff"] = () => ({
+      base_commit: BASE,
+      truncated: false,
+      files: [{ ...file("src/new.rs", "modified"), change: "renamed", old_path: "src/old.rs" }],
+    });
+    t.handlers["git.status"] = () => [{ status: "R ", file: "src/old.rs -> src/new.rs" }];
+    t.handlers["git.discard"] = () => ({ discarded: true });
+    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes to src/new.rs" }));
+    const dialog = screen.getByRole("dialog", { name: "Discard changes?" });
+    expect(dialog.textContent).toContain("new.rs goes back to old.rs");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+    await tick();
+    expect(discards(t)).toEqual([
+      { workspace_id: "a1b2c3d4", file: "src/new.rs" },
+      { workspace_id: "a1b2c3d4", file: "src/old.rs" },
+    ]);
+  });
+
   it("keeps the dialog open with the Host's refusal", async () => {
     const t = new FakeTransport();
     diffWith(t);

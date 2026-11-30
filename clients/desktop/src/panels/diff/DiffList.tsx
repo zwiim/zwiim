@@ -63,7 +63,8 @@ export function DiffList({
   onReview(path: string): void;
   onToggleViewed(file: DiffFile): void;
   onOpenFile(path: string): void;
-  onDiscard?(path: string, kind: "new" | "changed"): void;
+  /** The row's paths with uncommitted changes: a rename's new path, and its old one too. */
+  onDiscard?(paths: string[], kind: "new" | "changed"): void;
 }) {
   return (
     <div role="list" aria-label="Changed files" onKeyDown={moveRows}>
@@ -71,6 +72,8 @@ export function DiffList({
         const [dir, name] = splitPath(f.path);
         const done = viewed(f);
         const kind = onDiscard ? uncommitted.get(f.path) : undefined;
+        // A rename is undone at both ends: the new path goes, the old one comes back.
+        const paths = [f.path, ...(f.old_path && uncommitted.has(f.old_path) ? [f.old_path] : [])];
         const { letter, label, className } = LETTER[f.change];
         return (
           <div
@@ -120,7 +123,7 @@ export function DiffList({
                     className="text-muted-foreground hover:bg-accent hover:text-destructive grid size-6 place-items-center rounded-control transition-colors"
                     aria-label={`Discard changes to ${f.path}`}
                     tabIndex={-1}
-                    onClick={() => onDiscard?.(f.path, kind)}
+                    onClick={() => onDiscard?.(paths, kind)}
                   >
                     <Undo2 className="size-3.5" />
                   </button>
