@@ -59,7 +59,7 @@ import {
 } from "@/settings/chat";
 import { FoldFinishedTurnsToggle, HostLoginToggle, KeepReachable } from "@/settings/general";
 import { AutoMergeToggle, GitSettings } from "@/settings/git";
-import { BrowserSettings } from "@/settings/browser";
+import { BrowserAutoOpenSetting, BrowserSettings } from "@/settings/browser";
 import { ModelsSettings } from "@/settings/models";
 import { PromptsSettings } from "@/settings/prompts";
 import { RepositorySettings } from "@/settings/repository";
@@ -474,6 +474,15 @@ export const SETTINGS: readonly SettingDef[] = [
     keywords: ["sleep", "awake", "lid", "battery", "power"],
     available: (ctx) => !ctx.remote,
     render: (ctx, s) => <KeepReachable bridge={ctx.bridge} setting={s} />,
+  },
+  {
+    id: "browser-auto-open",
+    tab: "browser",
+    title: "When an agent opens a page",
+    description:
+      "Show it brings the Browser forward on the page, or shows it small in the corner while you're working in the panel. Show it small always uses the corner. This computer only.",
+    keywords: ["auto", "open", "picture in picture", "pip", "small", "agent", "page", "tab", "follow"],
+    render: (_, s) => <BrowserAutoOpenSetting setting={s} />,
   },
   {
     id: "auto-merge",

@@ -1122,6 +1122,89 @@ describe("workbench", () => {
     }
   });
 
+  describe("browser auto-open", () => {
+    const view = () =>
+      within(screen.getByRole("navigation", { name: "Views" }))
+        .getAllByRole("button", { hidden: true })
+        .find((b) => b.getAttribute("aria-current") === "page")?.textContent;
+    const panelHidden = () => screen.getByTestId("workspace-panel").getAttribute("aria-hidden") === "true";
+    const browserTab = (tab_id: string) => ({
+      tab_id,
+      owner: { kind: "session", session_id: "s1" },
+      url: "https://github.com/",
+      title: "GitHub",
+      position: 0,
+      loading: false,
+      discarded: false,
+      crashed: false,
+    });
+
+    /** w2 showing its working session s1, the browser's feed live and empty. */
+    async function working() {
+      vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+      const t = workbenchHost();
+      t.handlers["session.list"] = (p) =>
+        p.workspace_id === "w2"
+          ? [{ session_id: "s1", workspace_id: "w2", title: "Open the PR", agent: "claude_code", status: "in_progress", live: true, created_at: "", updated_at: "" }]
+          : [];
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      fireEvent.click(screen.getByText("repo-w2"));
+      await tick();
+      expect(t.sent).toContainEqual({ op: "browser.subscribe" });
+      await act(async () => t.frame({ type: "browser.snapshot", tabs: [], engine: { state: "running", version: "1" } } as never));
+      await tick();
+      expect(view()).toBe("Files");
+      const opens = (tab_id: string) => act(async () => t.frame({ type: "browser.tab.state", tab: browserTab(tab_id) } as never));
+      return { t, c, opens };
+    }
+
+    it("switches an idle panel to the Browser when the agent opens a tab, not when it navigates", async () => {
+      const { t, c, opens } = await working();
+      await opens("b1");
+      expect(view()).toBe("Browser");
+      fireEvent.click(within(screen.getByRole("navigation", { name: "Views" })).getByText("Files"));
+      // The same tab loading another page is no new tab.
+      await act(async () => t.frame({ type: "browser.tab.state", tab: { ...browserTab("b1"), url: "https://github.com/x" } } as never));
+      expect(view()).toBe("Files");
+      c.dispose();
+    });
+
+    it("opens a hidden panel on the Browser", async () => {
+      const { c, opens } = await working();
+      fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+      expect(panelHidden()).toBe(true);
+      await opens("b1");
+      expect(panelHidden()).toBe(false);
+      expect(view()).toBe("Browser");
+      expect(screen.getByRole("tab", { selected: true }).textContent).toBe("GitHub");
+      c.dispose();
+    });
+
+    it("leaves a busy person where they are and puts a dot on Browser", async () => {
+      const { c, opens } = await working();
+      fireEvent.pointerDown(screen.getByTestId("file-tree"));
+      await opens("b1");
+      expect(view()).toBe("Files");
+      expect(screen.getByTestId("browser-dot")).toBeTruthy();
+      fireEvent.click(within(screen.getByRole("navigation", { name: "Views" })).getByText("Browser"));
+      expect(screen.queryByTestId("browser-dot")).toBeNull();
+      c.dispose();
+    });
+
+    it("does nothing when the setting says Don't", async () => {
+      window.localStorage.setItem("zwiim.desktop.browser_auto_open", JSON.stringify("off"));
+      try {
+        const { c, opens } = await working();
+        await opens("b1");
+        expect(view()).toBe("Files");
+        expect(screen.queryByTestId("browser-dot")).toBeNull();
+        c.dispose();
+      } finally {
+        window.localStorage.removeItem("zwiim.desktop.browser_auto_open");
+      }
+    });
+  });
+
   describe("shortcuts", () => {
     // Mod is ⌘ on a Mac and Ctrl elsewhere; jsdom is not a Mac.
     const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };

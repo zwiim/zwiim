@@ -526,3 +526,15 @@ export function voice(): VoicePrefs {
 export function rememberVoice(patch: Partial<VoicePrefs>): void {
   write("voice", { ...voice(), ...patch });
 }
+
+/** What happens when an agent opens a page (spec 7.4): show it in the Browser tab, show it small, or neither. */
+export type BrowserAutoOpen = "show" | "small" | "off";
+
+export function browserAutoOpen(): BrowserAutoOpen {
+  const v = read<unknown>("browser_auto_open", "show");
+  return v === "small" || v === "off" ? v : "show";
+}
+
+export function rememberBrowserAutoOpen(value: BrowserAutoOpen): void {
+  write("browser_auto_open", value);
+}

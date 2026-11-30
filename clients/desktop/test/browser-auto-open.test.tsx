@@ -1,0 +1,87 @@
+import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
+import { useRef } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BUSY_MS, usePanelBusy } from "@/lib/panel-busy";
+import { autoOpenAction } from "@/panels/browser-auto-open";
+
+afterEach(cleanup);
+
+describe("auto-open rule", () => {
+  const base = { setting: "show" as const, shown: true, onBrowser: false, busy: false, docked: true };
+
+  it("opens a closed panel on Browser, switches an idle one, and shows it small to a busy person", () => {
+    expect(autoOpenAction({ ...base, shown: false })).toBe("open");
+    expect(autoOpenAction({ ...base, shown: false, busy: true })).toBe("open");
+    expect(autoOpenAction(base)).toBe("switch");
+    expect(autoOpenAction({ ...base, busy: true })).toBe("small");
+  });
+
+  it("leaves a Browser already on screen alone", () => {
+    expect(autoOpenAction({ ...base, onBrowser: true })).toBe("none");
+    expect(autoOpenAction({ ...base, onBrowser: true, setting: "small" })).toBe("none");
+    // Selected but hidden is not on screen.
+    expect(autoOpenAction({ ...base, onBrowser: true, shown: false })).toBe("open");
+  });
+
+  it("never opens a drawer over the chat: it shows small", () => {
+    expect(autoOpenAction({ ...base, shown: false, docked: false })).toBe("small");
+  });
+
+  it("follows the setting: Show it small never switches, Don't does nothing", () => {
+    expect(autoOpenAction({ ...base, setting: "small" })).toBe("small");
+    expect(autoOpenAction({ ...base, setting: "small", shown: false })).toBe("small");
+    expect(autoOpenAction({ ...base, setting: "off" })).toBe("none");
+    expect(autoOpenAction({ ...base, setting: "off", shown: false })).toBe("none");
+    expect(autoOpenAction({ ...base, setting: "off", busy: true })).toBe("none");
+  });
+});
+
+describe("busy in the panel", () => {
+  function setup() {
+    let panel!: HTMLDivElement;
+    let outside!: HTMLDivElement;
+    const hook = renderHook(() => {
+      const ref = useRef<HTMLDivElement>(null);
+      return { ref, busy: usePanelBusy(ref) };
+    });
+    const view = render(
+      <>
+        <div ref={(n) => void (hook.result.current.ref.current = n)} data-testid="panel">
+          <div ref={(n) => void (panel = n!)} />
+        </div>
+        <div ref={(n) => void (outside = n!)} />
+        <textarea data-file-editor="" aria-label="File text" />
+      </>,
+    );
+    return { busy: () => hook.result.current.busy(), panel: () => panel, outside: () => outside, view };
+  }
+
+  it("is busy for a few seconds after a press or a key in the panel", () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup();
+      expect(s.busy()).toBe(false);
+      fireEvent.pointerDown(s.outside());
+      expect(s.busy()).toBe(false);
+      fireEvent.pointerDown(s.panel());
+      expect(s.busy()).toBe(true);
+      act(() => vi.advanceTimersByTime(BUSY_MS + 1));
+      expect(s.busy()).toBe(false);
+      // Typing in the panel (its terminal, say).
+      fireEvent.keyDown(s.panel(), { key: "l" });
+      expect(s.busy()).toBe(true);
+      act(() => vi.advanceTimersByTime(BUSY_MS - 100));
+      expect(s.busy()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is busy while a file is being edited", () => {
+    const s = setup();
+    (s.view.getByLabelText("File text") as HTMLTextAreaElement).focus();
+    expect(s.busy()).toBe(true);
+    (s.view.getByLabelText("File text") as HTMLTextAreaElement).blur();
+    expect(s.busy()).toBe(false);
+  });
+});

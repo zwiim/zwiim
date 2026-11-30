@@ -6,10 +6,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { DEFAULT_SESSION_TABS, DEFAULT_TIMELINE_DAYS, DEFAULT_TIMELINE_MB, type HostSettings } from "@zwiim/sdk";
+import { SegmentedControl } from "@/components/ui/segmented";
 import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { browserAutoOpen, rememberBrowserAutoOpen, type BrowserAutoOpen } from "@/lib/prefs";
+import { usePref } from "@/lib/use-pref";
 import { ControlSelect } from "@/panels/OptionsBar";
 import { BrowserDownloadsSetting } from "@/settings/browser-downloads";
+import type { SettingMeta } from "@/settings/registry";
 import { SettingRow, ToggleRow } from "@/settings/rows";
 
 type Values = HostSettings["values"];
@@ -194,5 +198,21 @@ export function BrowserSettings({ bridge, remote }: { bridge: NativeBridge; remo
         </p>
       )}
     </>
+  );
+}
+
+const AUTO_OPEN: { value: BrowserAutoOpen; label: string }[] = [
+  { value: "show", label: "Show it" },
+  { value: "small", label: "Show it small" },
+  { value: "off", label: "Don’t" },
+];
+
+/** What a page an agent opens does on this computer (spec 7.4.4). */
+export function BrowserAutoOpenSetting({ setting }: { setting: SettingMeta }) {
+  const current = usePref(browserAutoOpen);
+  return (
+    <SettingRow setting={setting}>
+      <SegmentedControl label={setting.title} value={current} options={AUTO_OPEN} onChange={rememberBrowserAutoOpen} />
+    </SettingRow>
   );
 }

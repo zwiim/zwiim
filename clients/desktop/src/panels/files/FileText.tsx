@@ -214,6 +214,8 @@ export function FileText({
             <textarea
               className="caret-foreground col-start-1 row-start-1 resize-none overflow-hidden bg-transparent px-3 font-mono text-xs leading-5 whitespace-pre text-transparent outline-none"
               ref={area}
+              // Focus here is editing: an agent's page does not pull the panel away (spec 7.4.4).
+              data-file-editor=""
               aria-label="File text"
               wrap="off"
               spellCheck={false}

@@ -75,6 +75,7 @@ import { planCount } from "@/panels/tasks/plan";
 import { ProgressRing } from "@/panels/tasks/ProgressRing";
 import { ControlCenter } from "@/panels/ControlCenter";
 import { BrowserPanel } from "@/panels/BrowserPanel";
+import { useBrowserAutoOpen } from "@/panels/browser-auto-open";
 import { DiffPanel, type DiffCount, type DiffFocus } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
 import { movedPath } from "@/panels/files/tree";
@@ -1348,6 +1349,24 @@ function WorkspacePanel({
     latestSetShown.current(true);
   }, [revealN]);
 
+  // An agent's new page brings the browser forward on its tab, unless the person is busy here (spec 7.4.4).
+  const panelBox = useRef<HTMLDivElement>(null);
+  const [browserReveal, setBrowserReveal] = useState<{ tabId: string; n: number } | null>(null);
+  const showBrowserTab = (tabId: string) => {
+    setBrowserReveal((r) => ({ tabId, n: (r?.n ?? 0) + 1 }));
+    setTab("browser");
+    latestSetShown.current(true);
+  };
+  const { dot: browserDot } = useBrowserAutoOpen({
+    workspaceId,
+    sessionId,
+    panel: panelBox,
+    shown,
+    onBrowser: tab === "browser",
+    docked,
+    onShow: showBrowserTab,
+  });
+
   // A recording brings the browser forward, open.
   const showBrowser = useRecording()?.showBrowser ?? 0;
   useEffect(() => {
@@ -1436,6 +1455,7 @@ function WorkspacePanel({
   });
   const contents = (
     <div
+      ref={panelBox}
       className={cn("flex h-full flex-col transition-opacity duration-150 ease-out", tucked && "opacity-0")}
       style={docked ? { width: expanded ? "100%" : panelWidth - 1 } : undefined}
       aria-hidden={tucked}
@@ -1451,7 +1471,7 @@ function WorkspacePanel({
           <button
             key={t.id}
             className={cn(
-              "focus-visible:ring-ring/50 text-ui flex h-7 items-center gap-1.5 rounded-md px-2.5 transition-colors outline-none focus-visible:ring-2",
+              "focus-visible:ring-ring/50 text-ui relative flex h-7 items-center gap-1.5 rounded-md px-2.5 transition-colors outline-none focus-visible:ring-2",
               tab === t.id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             aria-current={tab === t.id ? "page" : undefined}
@@ -1466,6 +1486,11 @@ function WorkspacePanel({
               <span className="text-muted-foreground text-xs tabular-nums" aria-hidden data-testid="diff-count">
                 {changes.count}
                 {changes.truncated && "+"}
+              </span>
+            )}
+            {t.id === "browser" && browserDot && (
+              <span className="bg-brand ring-sidebar absolute top-1 right-0.5 size-1.5 rounded-full ring-2" data-testid="browser-dot">
+                <span className="sr-only">, an agent opened a page</span>
               </span>
             )}
           </button>
@@ -1536,6 +1561,7 @@ function WorkspacePanel({
                 workspaceId={workspaceId}
                 sessionId={sessionId}
                 active={tab === "browser" && shown}
+                reveal={browserReveal}
                 wide={expanded}
                 // A drawer has no room to widen into.
                 onWide={docked ? () => onWide(!expanded) : undefined}

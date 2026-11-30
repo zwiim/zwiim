@@ -1174,6 +1174,14 @@ where one disagrees with the sections above, the sections above win.
   `brand` progress line along the strip's top; a card shows its moment with
   a "Replay · 0:09" badge (time since the first step). A replay covers the
   page and the page takes no input under it.
+- Desktop's Browser opens itself when the chat's agent opens a **new** tab
+  while it works (spec §7.4; never on a navigation): a closed docked panel
+  opens on the Browser at that tab, an open one switches to it. A person busy
+  in the panel (focus in a file editor, or a press or key in the panel in the
+  last 4s, `BUSY_MS`) keeps their tab; the Browser tab gets a 6px `brand` dot
+  (ringed in `sidebar`) until it is shown. A drawer never opens by itself.
+  Settings › Browser › "When an agent opens a page": Show it / Show it small /
+  Don't, on this computer.
 - Desktop's **Git** tab (spec §7.3) is a commit graph, 28px rows drawn a
   window at a time: each row's band of lanes (`--lane-1` brand, `--lane-2`
   violet, `--lane-3` teal, `--lane-4` muted, in turn; merges a ringed dot),

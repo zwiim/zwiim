@@ -93,6 +93,7 @@ export function BrowserPanel({
   workspaceId,
   sessionId,
   active,
+  reveal = null,
   wide = false,
   onWide,
 }: {
@@ -102,6 +103,8 @@ export function BrowserPanel({
   sessionId: string | null;
   /** On screen; a hidden panel streams nothing. */
   active: boolean;
+  /** A tab to select; a new `n` selects it again. */
+  reveal?: { tabId: string; n: number } | null;
   /** Filling the window beside a narrow chat. */
   wide?: boolean;
   /** Expand over the chat, or shrink back. */
@@ -130,6 +133,12 @@ export function BrowserPanel({
   useEffect(() => {
     if (active) controller.watchBrowser();
   }, [active, controller]);
+
+  const revealN = reveal?.n ?? 0;
+  useEffect(() => {
+    if (reveal) setSelected(reveal.tabId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealN]);
 
   // A recording just begun shows its tab.
   const recordingTab = recording?.tabId ?? null;
