@@ -12,13 +12,14 @@ const EXIT_MS = 200;
  * (vim, less). Many of them close on a window listener, which runs after this
  * one, so they cannot claim the key first. A popup that portals out still has
  * its trigger inside, marked expanded; a disclosure (a folded row) is expanded
- * too but has no popup, and does not count. The scrim and the shortcut still
- * close the drawer.
+ * too but has no popup, and does not count. A list that is always there (the
+ * Git tab's commits, `data-standing`) is not a popup either. The scrim and the
+ * shortcut still close the drawer.
  */
 function keepsEscape(target: Element, drawer: Element): boolean {
   if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm')) return true;
   return !!drawer.querySelector(
-    '[role="menu"], [role="listbox"], [role="alertdialog"], [aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]',
+    '[role="menu"], [role="listbox"]:not([data-standing]), [role="alertdialog"], [aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]',
   );
 }
 

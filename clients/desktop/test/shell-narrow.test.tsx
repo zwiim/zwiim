@@ -114,16 +114,19 @@ describe.each([1000, 800])("a %ipx window", (width) => {
     controller.dispose();
   });
 
-  it("⌘⇧G opens the panel's drawer on Git; Esc in its field stays there, then Esc closes it", async () => {
+  it("⌘⇧G opens the panel's drawer on Git; Esc in the commit sheet closes only the sheet, then Esc closes it", async () => {
     const { controller } = await mount(width);
     press({ key: "G", shiftKey: true, ...MOD });
     await tick();
     const open = drawer("Workspace panel")!;
     expect(within(open).getByRole("button", { name: "Git", current: "page" })).toBeTruthy();
+    fireEvent.click(within(open).getByRole("option", { name: "Uncommitted changes, 1 file" }));
     const message = within(open).getByLabelText("Commit message");
     message.focus();
-    press({ key: "Escape" });
+    fireEvent.keyDown(message, { key: "Escape" });
     expect(drawer("Workspace panel")).toBeTruthy();
+    expect(within(open).queryByRole("dialog", { name: "Commit changes" })?.getAttribute("data-state") ?? "closed").toBe("closed");
+    expect(document.activeElement).toBe(within(open).getByRole("listbox", { name: "Commits" }));
     open.focus();
     press({ key: "Escape" });
     expect(drawer("Workspace panel")).toBeNull();

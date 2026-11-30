@@ -1161,6 +1161,19 @@ where one disagrees with the sections above, the sections above win.
   **Try again**), crashed and asleep (**Reload**, **Load it again**). The
   page takes the one focus ring when focused. Hidden or collapsed, the view
   streams nothing.
+- Desktop's **Git** tab (spec §7.3) is a commit graph, 28px rows drawn a
+  window at a time: each row's band of lanes (`--lane-1` brand, `--lane-2`
+  violet, `--lane-3` teal, `--lane-4` muted, in turn; merges a ringed dot),
+  ref pills (the checked-out and local branches tinted with their lane,
+  remote branches and tags outlined, each with its icon and a spoken kind, so
+  color is never the only cue), the subject, a `brand` ↑ when not pushed, the
+  author when widened, the short hash in mono and the age (`5h`). The toolbar
+  has the branch, `↑n`, Refresh and widen; under it "History" and All
+  branches / the branch. Uncommitted changes are a dashed row on top that
+  opens the commit sheet; sheets slide up from the bottom over the list
+  (300ms in, 200ms out) and Esc returns focus to the list. The list is one tab
+  stop: arrows, Page Up/Down, Home, End and Enter. A Host without
+  `git.log_graph` gets the rows without lanes, pills or the scope control.
 - Desktop's PR banner (V2.3) sits above the Files / Diff / Git views: PR icon,
   mono `#12` and the title (opens the PR), a `done` **Merge** button (tooltip
   names the method, or GitHub's reason when disabled), then the status and check

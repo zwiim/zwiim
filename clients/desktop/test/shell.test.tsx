@@ -1585,6 +1585,7 @@ describe("workbench", () => {
       fireEvent.keyDown(window, { key: "G", shiftKey: true, ...MOD });
       await tick();
       const open = drawer("Workspace panel")!;
+      fireEvent.click(within(open).getByRole("option", { name: "Uncommitted changes, 1 file" }));
       fireEvent.change(within(open).getByLabelText("Commit message"), { target: { value: "keep me" } });
       fireEvent.keyDown(document.activeElement!, { key: "b", ...MOD });
       await tick();

@@ -1350,8 +1350,8 @@ function WorkspacePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showChangeN]);
 
-  // Wide holds only for the browser and the review, open and docked.
-  const expanded = docked && wide && (tab === "browser" || (tab === "diff" && reviewing)) && !collapsed;
+  // Wide holds only for the browser, the review and the Git graph, open and docked.
+  const expanded = docked && wide && (tab === "browser" || tab === "git" || (tab === "diff" && reviewing)) && !collapsed;
   useEffect(() => {
     if (wide && !expanded) onWide(false);
   }, [wide, expanded, onWide]);
@@ -1491,7 +1491,7 @@ function WorkspacePanel({
           )}
           {visited.has("git") && (
             <TabPane active={tab === "git"}>
-              <GitPanel workspace={workspace} />
+              <GitPanel workspace={workspace} wide={expanded} onWide={docked ? onWide : undefined} />
             </TabPane>
           )}
           {visited.has("browser") && (
