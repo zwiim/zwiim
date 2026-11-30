@@ -70,6 +70,7 @@ import { useOpenSettings } from "@/settings/open";
 import { focusMenu, moveMenuFocus } from "./ControlCenter";
 import { GithubCloneDialog, GithubMark, ProgressBar, cloneErrorLine } from "./GithubCloneDialog";
 import { GithubSignIn, useGithubSignInOffered } from "./Github";
+import { ArchiveWorktree } from "./ArchiveWorktree";
 import { NewWorktree } from "./NewWorktree";
 import { PublishDialog, type PublishSubject } from "./PublishDialog";
 
@@ -1308,7 +1309,7 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {removing && !isRoot && (
-        <RemoveWorktree
+        <ArchiveWorktree
           workspace={w}
           onClose={() => setRemoving(false)}
           onRemoved={(r) => props.onNote(removalNote(r))}
@@ -1385,106 +1386,6 @@ function branchOutcome(r: WorktreeRemoved): string | null {
   if (r.branch_deleted && r.branch) return `Deleted branch ${r.branch}.`;
   if (r.branch_kept_reason) return `Kept the branch: ${r.branch_kept_reason}.`;
   return null;
-}
-
-/**
- * Removal as the host decides it: a plain request first; the host answers
- * `workspace_busy` (nothing to confirm — stop the work) or `workspace_dirty`
- * (confirm the loss, then force). Force never bypasses the busy guard. The
- * host's Git settings decide whether the branch goes too; the host deletes it
- * only when no work is lost, and says why it kept it otherwise.
- */
-function RemoveWorktree({
-  workspace,
-  onClose,
-  onRemoved,
-}: {
-  workspace: WorkspaceInfo;
-  onClose(): void;
-  onRemoved(removed: WorktreeRemoved): void;
-}) {
-  const controller = useController();
-  const online = useOnline();
-  const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
-  const [phase, setPhase] = useState<RemovePhase>({ kind: "confirm" });
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Whether the host deletes the branch too; unknown reads as kept.
-  const [deletes, setDeletes] = useState(false);
-  const branch = worktreeLabel(workspace);
-
-  useEffect(() => {
-    if (!gitSettings) return;
-    let live = true;
-    controller.client.request("settings.get", {}).then(
-      (s) => live && setDeletes(s.values["git.delete_branch_on_remove"] === true),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [controller, gitSettings]);
-
-  const fate = deletes ? (
-    <>
-      Branch <span className="font-mono">{branch}</span> is deleted if its pull request merged or every commit is
-      pushed, and kept otherwise.
-    </>
-  ) : (
-    <>
-      Branch <span className="font-mono">{branch}</span> will be kept.
-    </>
-  );
-
-  async function remove(force: boolean) {
-    setPending(true);
-    setError(null);
-    try {
-      const removed = await controller.removeWorktree(workspace.workspace_id, { force });
-      onRemoved(removed);
-      onClose();
-    } catch (e) {
-      const busy = busyDetails(e);
-      const dirty = dirtyDetails(e);
-      if (busy) setPhase({ kind: "busy", message: busyMessage(busy) });
-      else if (dirty) setPhase({ kind: "dirty", changes: dirty.changes });
-      else setError(errorMessage(e));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <div className="bg-card animate-pop-in my-1 ml-2 flex flex-col gap-2 rounded-lg p-2.5 text-xs shadow-sm" role="alertdialog">
-      {phase.kind === "confirm" && (
-        <p>
-          Archive worktree <span className="font-mono">{branch}</span>? {fate}
-        </p>
-      )}
-      {phase.kind === "dirty" && (
-        <p>
-          {plural(phase.changes, "uncommitted change", "uncommitted changes")} will be lost. {fate}
-        </p>
-      )}
-      {phase.kind === "busy" && <p className="text-destructive">{phase.message}</p>}
-      {error && <p className="text-destructive">{error}</p>}
-      <div className="flex justify-end gap-1.5">
-        {/* Focus lands on the safe choice (DESIGN.md: never on the destructive one). */}
-        <Button size="xs" variant="ghost" autoFocus onClick={onClose}>
-          Cancel
-        </Button>
-        {phase.kind === "dirty" ? (
-          <Button size="xs" variant="destructive" disabled={pending || !online} onClick={() => remove(true)}>
-            Discard and archive
-          </Button>
-        ) : (
-          <Button size="xs" variant="destructive" disabled={pending || !online} onClick={() => remove(false)}>
-            {phase.kind === "busy" ? "Try again" : "Archive"}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 /** A row's `⋯`, drawn over the page so the scrolling list never clips it. */

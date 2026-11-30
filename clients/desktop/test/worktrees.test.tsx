@@ -421,33 +421,122 @@ describe("earlier sessions in the repository folder", () => {
 });
 
 describe("worktree removal", () => {
-  it("confirms, then confirms the loss of dirty changes before forcing", async () => {
+  /** A worktree with `files` uncommitted and `unpushed` commits not on origin. */
+  function archiveHost(files: { status: string; file: string }[], unpushed: number) {
     const { t } = treeHost();
-    const params: unknown[] = [];
+    t.handlers["git.status"] = () => files;
+    t.handlers["git.log"] = () => ({
+      entries: Array.from({ length: unpushed + 1 }, (_, i) => ({
+        hash: `h${i}`,
+        full_hash: `h${i}`.padEnd(40, "0"),
+        author: "a",
+        date: "",
+        message: "m",
+        files: [],
+        pushed: i >= unpushed,
+      })),
+      has_upstream: true,
+    });
+    const removes: unknown[] = [];
     t.handlers["workspace.remove_worktree"] = (p) => {
-      params.push(p);
-      if (!p.force) throw new ZwiimClientError("workspace_dirty", "dirty", 409, { changes: 3 });
+      removes.push(p);
       return { workspace_id: p.workspace_id, parent_workspace_id: "root", kept_sessions: 2 };
     };
-    await mount(t, () => <Sidebar {...sidebarProps()} />);
-    fireEvent.click(screen.getByTitle("Archive worktree"));
-    const dialog = screen.getByRole("alertdialog");
-    expect(dialog.textContent).toContain("Branch zwiim/a1b2c3d4 will be kept.");
-    expect(params).toEqual([]);
+    return { t, removes };
+  }
 
-    fireEvent.click(screen.getByText("Archive"));
-    await tick();
-    expect(screen.getByRole("alertdialog").textContent).toContain(
-      "3 uncommitted changes will be lost. Branch zwiim/a1b2c3d4 will be kept.",
+  it("names every uncommitted file, unpushed commit and the pull request before discarding", async () => {
+    const { t, removes } = archiveHost(
+      [
+        { status: " M", file: "src/a.rs" },
+        { status: "??", file: "notes.txt" },
+        { status: "A ", file: "b.rs" },
+      ],
+      2,
     );
-    fireEvent.click(screen.getByText("Discard and archive"));
+    let pushed = false;
+    t.handlers["git.push"] = () => {
+      pushed = true;
+      return { remote: "origin", branch: "zwiim/a1b2c3d4" };
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    await t.feedEvent("workspace.pr_changed", {
+      workspace_id: "a1b2c3d4",
+      pr: { number: 7, url: "", title: "t", state: "open", base: "main", head: "zwiim/a1b2c3d4", head_sha: "x", merged_at: null, checks: { passed: 0, failed: 0, pending: 0, skipped: 0, items: [] }, merge: { allowed: true, status: "clean", reason: null, method: "squash", methods: ["squash"] } },
+      error: null,
+    });
+    fireEvent.click(screen.getByTitle("Archive worktree"));
     await tick();
-    expect(params).toEqual([{ workspace_id: "a1b2c3d4" }, { workspace_id: "a1b2c3d4", force: true }]);
+    const dialog = screen.getByRole("alertdialog", { name: "Archive zwiim/a1b2c3d4?" });
+    // Focus starts on the safe choice.
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    expect(dialog.textContent).toContain("3 changes are not committed and will be lost.");
+    expect(within(dialog).getByRole("list", { name: "Uncommitted files" }).textContent).toBe("Msrc/a.rsUnotes.txtAb.rs");
+    expect(dialog.textContent).toContain("2 commits are not pushed. Push first to keep them on origin.");
+    expect(dialog.textContent).toContain("Pull request #7 stays open on GitHub.");
+    // The branch stays unless asked; only this Mac's copy goes.
+    const del = within(dialog).getByRole("switch", { name: "Also delete the branch" });
+    expect(del.getAttribute("aria-checked")).toBe("false");
+    expect(dialog.textContent).toContain("Only on this Mac; origin and GitHub keep it.");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Push" }));
+    await tick();
+    expect(pushed).toBe(true);
+    expect(removes).toEqual([]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Discard 3 changes and archive" }));
+    await tick();
+    expect(removes).toEqual([{ workspace_id: "a1b2c3d4", force: true, delete_branch: false }]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("says the branch goes when the host deletes it, and what became of it", async () => {
-    const { t } = treeHost();
+  it("archives a clean worktree without forcing, deleting the branch when asked, and lists late changes", async () => {
+    const { t, removes } = archiveHost([], 0);
+    t.handlers["workspace.remove_worktree"] = (p) => {
+      removes.push(p);
+      if (!p.force) throw new ZwiimClientError("workspace_dirty", "dirty", 409, { changes: 1 });
+      return { workspace_id: p.workspace_id, parent_workspace_id: "root", kept_sessions: 0, branch: "zwiim/a1b2c3d4", branch_deleted: true };
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).not.toContain("not committed");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Also delete the branch" }));
+    // A change made since the list was read: refused, then listed before it can go.
+    t.handlers["git.status"] = () => [{ status: " M", file: "late.rs" }];
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive" }));
+    await tick();
+    expect(dialog.textContent).toContain("1 change is not committed and will be lost.");
+    expect(dialog.textContent).toContain("late.rs");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Discard 1 change and archive" }));
+    await tick();
+    expect(removes).toEqual([
+      { workspace_id: "a1b2c3d4", delete_branch: true },
+      { workspace_id: "a1b2c3d4", force: true, delete_branch: true },
+    ]);
+    expect(screen.getByRole("status").textContent).toBe("Deleted branch zwiim/a1b2c3d4.");
+  });
+
+  it("turns delete-branch on for a merged pull request", async () => {
+    const { t } = archiveHost([], 0);
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    await t.feedEvent("workspace.pr_changed", {
+      workspace_id: "a1b2c3d4",
+      pr: { number: 7, url: "", title: "t", state: "merged", base: "main", head: "zwiim/a1b2c3d4", head_sha: "x", merged_at: "2026-11-30T10:00:00Z", checks: { passed: 0, failed: 0, pending: 0, skipped: 0, items: [] }, merge: { allowed: false, status: "unknown", reason: null, method: "squash", methods: ["squash"] } },
+      error: null,
+    });
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("Pull request #7 is merged.");
+    expect(within(dialog).getByRole("switch", { name: "Also delete the branch" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("says the branch goes when an older host's setting deletes it, and what became of it", async () => {
+    const { t } = archiveHost([], 0);
+    t.handlers["host.hello"] = () =>
+      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.worktree_options") });
     t.handlers["settings.get"] = () => ({ values: { "git.delete_branch_on_remove": true } });
     t.handlers["workspace.remove_worktree"] = (p) => ({
       workspace_id: p.workspace_id,
@@ -460,11 +549,14 @@ describe("worktree removal", () => {
     await mount(t, () => <Sidebar {...sidebarProps()} />);
     fireEvent.click(screen.getByTitle("Archive worktree"));
     await tick();
-    expect(screen.getByRole("alertdialog").textContent).toContain(
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).queryByRole("switch")).toBeNull();
+    expect(dialog.textContent).toContain(
       "Branch zwiim/a1b2c3d4 is deleted if its pull request merged or every commit is pushed, and kept otherwise.",
     );
-    fireEvent.click(screen.getByText("Archive"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive" }));
     await tick();
+    expect(t.calls.find((c) => c.op === "workspace.remove_worktree")?.params).toEqual({ workspace_id: "a1b2c3d4" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe(
       "Kept the branch: zwiim/a1b2c3d4 has commits that aren't pushed.",
@@ -501,7 +593,7 @@ describe("worktree removal", () => {
   });
 
   it("reports a busy worktree and never forces past it", async () => {
-    const { t } = treeHost();
+    const { t } = archiveHost([], 0);
     const params: unknown[] = [];
     t.handlers["workspace.remove_worktree"] = (p) => {
       params.push(p);
@@ -509,14 +601,18 @@ describe("worktree removal", () => {
     };
     await mount(t, () => <Sidebar {...sidebarProps()} />);
     fireEvent.click(screen.getByTitle("Archive worktree"));
-    fireEvent.click(screen.getByText("Archive"));
+    await tick();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Archive" }));
     await tick();
     expect(screen.getByRole("alertdialog").textContent).toContain(
       "2 agents running, 1 terminal open — stop them to archive.",
     );
     fireEvent.click(screen.getByText("Try again"));
     await tick();
-    expect(params).toEqual([{ workspace_id: "a1b2c3d4" }, { workspace_id: "a1b2c3d4" }]);
+    expect(params).toEqual([
+      { workspace_id: "a1b2c3d4", delete_branch: false },
+      { workspace_id: "a1b2c3d4", delete_branch: false },
+    ]);
   });
 
   it("phrases busy counts", () => {
