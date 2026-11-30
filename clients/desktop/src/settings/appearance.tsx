@@ -206,6 +206,7 @@ export function ZoomSetting({ setting }: { setting: SettingMeta }) {
       max={Math.round(max * 100)}
       canDown={current > min}
       canUp={current < max}
+      isDefault={current === 1}
       onDown={() => rememberZoom(stepZoom(current, -1))}
       onUp={() => rememberZoom(stepZoom(current, 1))}
       onReset={() => rememberZoom(1)}
@@ -486,6 +487,7 @@ export function TerminalSizeSetting({ setting }: { setting: SettingMeta }) {
       max={TERMINAL_SIZE_MAX}
       canDown={size > TERMINAL_SIZE_MIN}
       canUp={size < TERMINAL_SIZE_MAX}
+      isDefault={size === TERMINAL_SIZE_DEFAULT}
       onDown={() => rememberFonts({ terminalSize: size - 1 })}
       onUp={() => rememberFonts({ terminalSize: size + 1 })}
       onReset={() => rememberFonts({ terminalSize: TERMINAL_SIZE_DEFAULT })}

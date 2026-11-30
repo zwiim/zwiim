@@ -20,7 +20,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { Minus, Plus } from "lucide-react";
+import { Minus, Plus, RotateCcw } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -255,7 +255,8 @@ export function SegmentedRow<T extends string>({
 
 /**
  * A value stepped down and up between − and +. The value itself is a spin
- * button: the arrows step it, Home and End go to the ends, and a click resets it.
+ * button: the arrows step it and Home and End go to the ends. Reset is its own
+ * button, offered while the value is not the default.
  */
 export function Stepper({
   label,
@@ -265,6 +266,7 @@ export function Stepper({
   max,
   canDown,
   canUp,
+  isDefault,
   onDown,
   onUp,
   onReset,
@@ -278,6 +280,8 @@ export function Stepper({
   max: number;
   canDown: boolean;
   canUp: boolean;
+  /** At the default, there is nothing to reset. */
+  isDefault: boolean;
   onDown(): void;
   onUp(): void;
   onReset(): void;
@@ -300,42 +304,52 @@ export function Stepper({
     keys[e.key]?.();
   };
   return (
-    <div className="bg-secondary flex h-8 items-center gap-0.5 rounded-control p-0.5" role="group" aria-label={label}>
+    <div className="flex items-center gap-1">
       <button
         type="button"
-        className={step}
-        aria-label={`Smaller ${label.toLowerCase()}`}
-        tabIndex={-1}
-        disabled={!canDown}
-        onClick={onDown}
-      >
-        <Minus className="size-3.5" />
-      </button>
-      <button
-        type="button"
-        role="spinbutton"
-        aria-label={label}
-        aria-valuenow={value}
-        aria-valuetext={text}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        className="text-ui hover:bg-background h-7 min-w-14 rounded-control px-1.5 font-mono tabular-nums transition-colors duration-120 ease-std"
+        className={cn(step, isDefault && "invisible")}
+        aria-label={`Reset ${label.toLowerCase()}`}
         title={`Reset ${label.toLowerCase()}`}
+        disabled={isDefault}
         onClick={onReset}
-        onKeyDown={onKeyDown}
       >
-        {text}
+        <RotateCcw className="size-3.5" />
       </button>
-      <button
-        type="button"
-        className={step}
-        aria-label={`Larger ${label.toLowerCase()}`}
-        tabIndex={-1}
-        disabled={!canUp}
-        onClick={onUp}
-      >
-        <Plus className="size-3.5" />
-      </button>
+      <div className="bg-secondary flex h-8 items-center gap-0.5 rounded-control p-0.5" role="group" aria-label={label}>
+        <button
+          type="button"
+          className={step}
+          aria-label={`Smaller ${label.toLowerCase()}`}
+          tabIndex={-1}
+          disabled={!canDown}
+          onClick={onDown}
+        >
+          <Minus className="size-3.5" />
+        </button>
+        <div
+          role="spinbutton"
+          tabIndex={0}
+          aria-label={label}
+          aria-valuenow={value}
+          aria-valuetext={text}
+          aria-valuemin={min}
+          aria-valuemax={max}
+          className="text-ui grid h-7 min-w-14 place-items-center rounded-control px-1.5 font-mono tabular-nums"
+          onKeyDown={onKeyDown}
+        >
+          {text}
+        </div>
+        <button
+          type="button"
+          className={step}
+          aria-label={`Larger ${label.toLowerCase()}`}
+          tabIndex={-1}
+          disabled={!canUp}
+          onClick={onUp}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      </div>
     </div>
   );
 }

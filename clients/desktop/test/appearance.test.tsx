@@ -267,9 +267,13 @@ describe("Appearance settings", () => {
     const dialog = openSettings("Appearance");
     fireEvent.click(dialog.getByRole("button", { name: "Larger zoom" }));
     expect(zoom()).toBe(1.1);
-    expect(dialog.getByTitle("Reset zoom").textContent).toBe("110%");
-    fireEvent.click(dialog.getByTitle("Reset zoom"));
+    expect(dialog.getByRole("spinbutton", { name: "Zoom" }).textContent).toBe("110%");
+    // Reset is its own button; Space on the value resets nothing.
+    fireEvent.keyDown(dialog.getByRole("spinbutton", { name: "Zoom" }), { key: " " });
+    expect(zoom()).toBe(1.1);
+    fireEvent.click(dialog.getByRole("button", { name: "Reset zoom" }));
     expect(zoom()).toBe(1);
+    expect((dialog.getByRole("button", { name: "Reset zoom" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.keyDown(window, { key: "-", ...mod });
     fireEvent.keyDown(window, { key: "-", ...mod });
@@ -337,7 +341,7 @@ describe("Appearance settings", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Larger terminal text size" }));
     expect(fonts().terminalSize).toBe(13);
     expect(dialog.getByText("13px")).toBeTruthy();
-    fireEvent.click(dialog.getByText("13px"));
+    fireEvent.click(dialog.getByRole("button", { name: "Reset terminal text size" }));
     expect(fonts().terminalSize).toBe(12);
     c.dispose();
   });
