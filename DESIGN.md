@@ -1176,34 +1176,29 @@ where one disagrees with the sections above, the sections above win.
   (300ms in, 200ms out) and Esc returns focus to the list. The list is one tab
   stop: arrows, Page Up/Down, Home, End and Enter. A Host without
   `git.log_graph` gets the rows without lanes, pills or the scope control.
-- Desktop's PR banner (V2.3) sits above the Files / Diff / Git views: PR icon,
-  mono `#12` and the title (opens the PR), a `done` **Merge** button (tooltip
-  names the method, or GitHub's reason when disabled), then the status and check
-  counts, which expand inline into the checks (each opens its run). Merged or
-  closed, the button gives way to `Merged` / `Closed`
-  after the `#12` and title. Desktop merges on
-  one click without a confirm: the button sits where the pointer already is
-  and the Host still refuses a head that moved. While GitHub waits on checks or
-  review (protocol 22), **Auto-merge** (`done`) takes Merge's place, one click
-  too: GitHub merges it by itself once its requirements are met, Mac asleep or
-  not; its tooltip names the method and that pushes before then are merged too.
-  On, the reason line reads "Merges when checks pass" (or "when GitHub's
-  requirements are met" once no check runs) and a `secondary` **Cancel
-  auto-merge** (X) replaces the button. A PR that became mergeable meanwhile is
-  merged at once. Settings → Git → **Auto-merge** (this computer only, on by
-  default) turning it off leaves plain Merge; a Cancel auto-merge still shows
-  for one turned on elsewhere. Once merged, in a worktree
-  whose Host serves it (V2.4), a small `brand` **Continue** (GitBranchPlus)
-  follows `Merged`; its tooltip reads "New branch from origin/main, where #12
-  landed. Sessions and terminals stay here." One click, no confirm, a spinner
-  while the Host works; the banner then goes. The Host's refusal reads in
-  `destructive` under it, in the phone's words. Beside it, in any worktree, a
-  `secondary` **Archive** (Archive icon) puts the worktree away instead: one
-  click, a spinner, then what became of the branch in `mut`. Uncommitted
-  changes turn the line under it into "2 uncommitted changes will be lost."
-  · **Cancel** (focused) · **Discard and archive** (`destructive`); running
-  agents or terminals read in `destructive` ("1 agent running — stop it to
-  archive."). Nothing archives on merge by itself; the user picks.
+- Desktop's **Merge card** (spec §7.6) replaces the PR banner: a `card` with
+  a 12px radius above the panel tabs, 8px in from the panel's edges. Header:
+  the PR icon, `#101` in `faint` and the title (opens the PR), and a chevron
+  that folds the checks open (each opens its run). Under it, the state's
+  line, a segmented checks bar (`done` passed, `brand` running, `destructive`
+  failed) with `3/5`, and one main button: **Auto-merge** while checks run
+  (GitHub merges it later, Mac asleep or not), the method's own words
+  (`done`, "Squash and merge", the other methods in the menu beside it) once
+  GitHub would merge, **Merge anyway** (`destructive` outline) once a check
+  failed or GitHub holds it for review: a failed check never disables it. It
+  asks first in a dialog with focus on Cancel; it uses `gh pr merge --admin`
+  only where the Host's `can_bypass` says GitHub lets this user, and otherwise
+  says GitHub may refuse and shows GitHub's words if it does. **Cancel** while
+  auto-merge is on. Conflicts turn the card amber (`warn` 7% fill, 35% ring):
+  the files fold open from the line, **Resolve with agent** (merge the base
+  in; the menu beside it rebases instead), then "Resolving conflicts…" with
+  **Stop**. Merged turns it `merged` violet: "Merged into main · 5 min ago",
+  **Archive** and **Continue on new branch** (`merged` fill), with the inline
+  "2 uncommitted changes will be lost." confirm (Cancel focused). GitHub CLI
+  signed out reads as the sign-in state with **Sign in to GitHub**. While the
+  panel is closed, a pill at the end of the center tab bar keeps the state in
+  view, "#101 · Ready" (or `3/5`, Failed, Auto, Conflicts, Fixing, Merged),
+  and opens the panel. `--merged` is the lanes' violet.
 - Desktop's sidebar (UI refresh, design-shotgun A) stays uncolored. A
   **Workspaces** header folds the whole list and carries `+` to add a folder; a
   chevron on a repository folds its worktrees, and a folded repository still

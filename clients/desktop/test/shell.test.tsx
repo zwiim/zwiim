@@ -619,6 +619,49 @@ describe("workbench", () => {
     c.dispose();
   });
 
+  it("puts the Merge card above the panel tabs, and its pill in the tab bar while the panel is closed", async () => {
+    const t = workbenchHost();
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () => ({ entries: [] });
+    const snapshot = t.snapshot.bind(t);
+    t.snapshot = () => ({
+      ...snapshot(),
+      prs: {
+        w1: {
+          pr: {
+            number: 101,
+            url: "https://github.com/o/r/pull/101",
+            title: "Connector recovery tests",
+            state: "open",
+            base: "main",
+            head: "w1",
+            head_sha: "abc",
+            merged_at: null,
+            checks: { passed: 1, failed: 0, pending: 0, skipped: 0, items: [] },
+            merge: { allowed: true, status: "clean", reason: null, method: "squash", methods: ["squash"] },
+          },
+          error: null,
+        },
+      },
+    });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    const panel = screen.getByTestId("workspace-panel");
+    const card = within(panel).getByTestId("pr-banner");
+    // Above the tabs.
+    expect(card.compareDocumentPosition(within(panel).getByRole("navigation", { name: "Views" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const tabs = screen.getByRole("navigation", { name: "Open tabs" });
+    expect(within(tabs).queryByRole("button", { name: /^Pull request #101/ })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Hide panel" }));
+    await tick();
+    const pill = within(tabs).getByRole("button", { name: "Pull request #101, Ready: open the panel" });
+    expect(pill.textContent).toBe("#101 · Ready");
+    fireEvent.click(pill);
+    await tick();
+    expect(within(tabs).queryByRole("button", { name: /^Pull request #101/ })).toBeNull();
+    expect(within(screen.getByTestId("workspace-panel")).getByRole("button", { name: "Hide panel" })).toBeTruthy();
+    c.dispose();
+  });
+
   it("opens a commit's file from the Git tab in the Diff tab's review", async () => {
     const t = workbenchHost();
     const sha = "c".repeat(40);

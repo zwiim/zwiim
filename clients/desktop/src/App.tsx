@@ -81,7 +81,8 @@ import { movedPath } from "@/panels/files/tree";
 import { fileBlock, handToChat, type FileLineRef, type PageBlock } from "@/lib/page-handoff";
 import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
-import { PrBanner } from "@/panels/PrBanner";
+import { MergeCard } from "@/panels/merge/MergeCard";
+import { PrPill } from "@/panels/merge/PrPill";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
@@ -760,6 +761,19 @@ export function Workbench({
               onSelectDoc={setActiveDoc}
               onCloseDoc={closeDoc}
               leading={menu}
+              trailing={
+                workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
+                  <PrPill
+                    workspaceId={workspace.workspace_id}
+                    sessionId={sessionId}
+                    onOpen={() =>
+                      mode.panel === "docked"
+                        ? setPanelSize((l) => ({ ...l, collapsed: false }))
+                        : openPanelDrawer(true)
+                    }
+                  />
+                ) : null
+              }
               // Behind the Automations canvas the tabs are out of view: their keys are left alone.
               shortcuts={pane === "workspace"}
             />
@@ -939,6 +953,7 @@ function CenterTabs({
   onSelectDoc,
   onCloseDoc,
   leading,
+  trailing,
   shortcuts,
 }: {
   workspaceId: string;
@@ -952,6 +967,8 @@ function CenterTabs({
   onCloseDoc(key: string): void;
   /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
   leading?: React.ReactNode;
+  /** After the tabs, at the end of the bar: the pull request's pill while the panel is closed. */
+  trailing?: React.ReactNode;
   /** The tabs' shortcuts run (they are on screen). */
   shortcuts: boolean;
 }) {
@@ -1070,6 +1087,12 @@ function CenterTabs({
             </div>
           );
         })}
+        {trailing && (
+          <>
+            <span className="flex-1" />
+            {trailing}
+          </>
+        )}
       </nav>
       {confirm.mounted && confirming && (
         <DeleteSession
@@ -1419,7 +1442,10 @@ function WorkspacePanel({
       inert={tucked}
       data-testid="workspace-panel"
     >
-      <PrBanner workspaceId={workspaceId} sessionId={sessionId} />
+      {/* The branch's pull request, above the tabs; when the panel is closed, its pill in the tab bar stands in. */}
+      <div className="shrink-0 px-2 pt-2 empty:hidden">
+        <MergeCard workspaceId={workspaceId} sessionId={sessionId} />
+      </div>
       <nav className="flex h-11 shrink-0 items-center gap-1 border-b px-2" aria-label="Views">
         {TABS.map((t) => (
           <button
