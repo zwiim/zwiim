@@ -50,6 +50,27 @@ describe("HostController", () => {
     }
   });
 
+  it("keeps an ended terminal's exit code, and none from an older Host", async () => {
+    const t = setup();
+    t.transport.handlers["terminal.snapshot"] = (p: { terminal_id: string }) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const exit = (terminal_id: string, payload: { exit_code?: number | null }) =>
+      t.transport.channel.frame({ type: "terminal", event: { terminal_id, seq: 0, type: "terminal.exit", payload } });
+    for (const id of ["ok", "bad", "old"]) t.controller.attachTerminal(id);
+    await flush();
+    exit("ok", { exit_code: 0 });
+    exit("bad", { exit_code: 2 });
+    exit("old", {});
+    // Replayed: the first code stands.
+    exit("bad", { exit_code: null });
+    const meta = t.store.getState().terminals;
+    expect([meta.ok?.exitCode, meta.bad?.exitCode, meta.old?.exitCode]).toEqual([0, 2, null]);
+    expect(meta.bad?.alive).toBe(false);
+  });
+
   it.each(["inprogress", "in_progress"])("keeps one tool status in a loaded transcript (%s)", async (wire) => {
     const t = setup();
     t.transport.handlers["session.history"] = () => ({

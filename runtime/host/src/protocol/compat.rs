@@ -743,7 +743,15 @@ use serde::{Deserialize, Serialize};
 /// `git.log` listed (40 or 64 hex digits, never a short hash or a ref): what
 /// that commit changed against its first parent, with `commit {sha, subject}`
 /// in the answer.
-pub const PROTOCOL_REVISION: u32 = 55;
+///
+/// 56 (Terminal dock): `terminal.exit` carries `exit_code`, the code the
+/// terminal's process exited with, or null when a signal ended it (a kill) or
+/// the code is unknown; older Hosts send `{}`. `terminal.rename
+/// {terminal_id, title}` returns `{title}`, the title trimmed, 1 to 64
+/// characters on one line; a script's terminal (`Setup`, `Run`) keeps its
+/// title and no other takes one of those (`invalid_input`). The new title
+/// reaches clients as `terminal.changed`. `terminal.rename`.
+pub const PROTOCOL_REVISION: u32 = 56;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -820,6 +828,7 @@ pub const CAPABILITIES: &[&str] = &[
     "files.delete",
     "git.diff_scopes",
     "git.log_graph",
+    "terminal.rename",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1048,6 +1057,12 @@ mod tests {
     #[test]
     fn connectors_are_revision_46() {
         assert!(PROTOCOL_REVISION >= 46);
+    }
+
+    #[test]
+    fn terminal_exit_codes_and_rename_are_revision_56() {
+        assert!(PROTOCOL_REVISION >= 56);
+        assert!(CAPABILITIES.contains(&"terminal.rename"));
     }
 
     #[test]

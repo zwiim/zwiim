@@ -90,6 +90,7 @@ const OPS: &[&str] = &[
     "terminal.write",
     "terminal.resize",
     "terminal.kill",
+    "terminal.rename",
     "terminal.list",
     "terminal.snapshot",
     "session.start",
@@ -4394,6 +4395,111 @@ async fn ws_terminal_output_and_exit() {
     }
     assert!(output.contains("zw-42"), "{output}");
     assert!(exited, "terminal.exit not delivered");
+}
+
+/// The `terminal.exit` payload of a `/bin/sh` terminal, after `input` (or a
+/// kill when `None`).
+async fn terminal_exit_payload(input: Option<&str>) -> Value {
+    let h = host(true).await;
+    let spawned = h
+        .ok(
+            "terminal.spawn",
+            json!({"workspace_id": h.wt_workspace_id, "shell": "/bin/sh"}),
+        )
+        .await;
+    let tid = spawned["terminal_id"].as_str().unwrap().to_string();
+    let mut ws = h.ws().await;
+    ws.send_json(&json!({"op": "terminal.subscribe", "terminal_id": tid}))
+        .await;
+    ws.send_json(&json!({"op": "ping"})).await;
+    // Subscribed once the ping is answered.
+    loop {
+        if recv(&mut ws).await["type"] == "pong" {
+            break;
+        }
+    }
+    match input {
+        Some(data) => {
+            h.ok("terminal.write", json!({"terminal_id": tid, "data": data}))
+                .await;
+        }
+        None => {
+            h.ok("terminal.kill", json!({"terminal_id": tid})).await;
+        }
+    }
+    for _ in 0..400 {
+        let f = recv(&mut ws).await;
+        if f["type"] == "terminal" && f["event"]["type"] == "terminal.exit" {
+            return f["event"]["payload"].clone();
+        }
+    }
+    panic!("terminal.exit not delivered");
+}
+
+#[tokio::test]
+async fn terminal_exit_carries_the_exit_code() {
+    assert_eq!(
+        terminal_exit_payload(Some("exit 0\n")).await,
+        json!({"exit_code": 0})
+    );
+    assert_eq!(
+        terminal_exit_payload(Some("exit 3\n")).await,
+        json!({"exit_code": 3})
+    );
+    // Killed: a signal ended it, so there is no code.
+    assert_eq!(
+        terminal_exit_payload(None).await,
+        json!({"exit_code": null})
+    );
+}
+
+#[tokio::test]
+async fn terminals_can_be_renamed() {
+    let h = host(false).await;
+    let spawned = h
+        .ok(
+            "terminal.spawn",
+            json!({"workspace_id": h.wt_workspace_id, "shell": "/bin/sh"}),
+        )
+        .await;
+    let tid = spawned["terminal_id"].as_str().unwrap().to_string();
+
+    let renamed = h
+        .ok(
+            "terminal.rename",
+            json!({"terminal_id": tid, "title": "  dev server  "}),
+        )
+        .await;
+    assert_eq!(renamed, json!({"title": "dev server"}));
+    let list = h.ok("terminal.list", json!({})).await;
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["terminal_id"] == tid.as_str() && t["title"] == "dev server"));
+
+    for title in ["", "   ", "two\nlines", &"x".repeat(65), "Run", "Setup"] {
+        assert_eq!(
+            h.err(
+                "terminal.rename",
+                json!({"terminal_id": tid, "title": title})
+            )
+            .await
+            .1,
+            "invalid_input",
+            "{title:?}"
+        );
+    }
+    assert_eq!(
+        h.err(
+            "terminal.rename",
+            json!({"terminal_id": "nope", "title": "x"})
+        )
+        .await
+        .1,
+        "not_found"
+    );
+    h.ok("terminal.kill", json!({"terminal_id": tid})).await;
 }
 
 #[tokio::test]

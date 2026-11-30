@@ -33,6 +33,11 @@ export interface TerminalMeta {
   /** The workspace it runs in; null outside every workspace or not yet known. */
   workspace_id: string | null;
   alive: boolean;
+  /**
+   * What an ended terminal's process exited with; null while it runs, when a
+   * signal ended it, or when the Host did not say.
+   */
+  exitCode?: number | null;
   /** The event socket is streaming this terminal. */
   attached: boolean;
 }

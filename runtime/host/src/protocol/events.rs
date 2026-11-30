@@ -865,7 +865,8 @@ pub fn project_terminal(channel: &str, payload: &Value) -> Option<TerminalEvent>
     let body = if kind == "terminal.output" {
         json!({ "data": payload.get("data").and_then(Value::as_str).unwrap_or_default() })
     } else {
-        json!({})
+        // Null when a signal ended it or the code is unknown.
+        json!({ "exit_code": payload.get("exit_code").and_then(Value::as_i64) })
     };
     Some(TerminalEvent {
         terminal_id: terminal_id.to_string(),
@@ -2434,6 +2435,19 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(exit.kind, "terminal.exit");
+        assert_eq!(exit.payload, json!({"exit_code": null}));
+        let failed = project_terminal(
+            "terminal://exit/t1",
+            &json!({"terminal_id": "t1", "data": "", "seq": 0, "exit_code": 3}),
+        )
+        .unwrap();
+        assert_eq!(failed.payload, json!({"exit_code": 3}));
+        let killed = project_terminal(
+            "terminal://exit/t1",
+            &json!({"terminal_id": "t1", "data": "", "seq": 0, "exit_code": null}),
+        )
+        .unwrap();
+        assert_eq!(killed.payload, json!({"exit_code": null}));
         assert!(project_terminal("conversation://changed", &json!({})).is_none());
     }
 

@@ -508,8 +508,21 @@ describe("terminal cursor", () => {
     expect(applyTerminalEvent(c, out(0, "?")).outputs).toEqual([{ kind: "append", data: "?" }]);
     c = applyTerminalEvent(c, out(1, "a")).cursor;
     const gone = applyTerminalSnapshot(c, { terminal_id: "t1", alive: false, data: "", seq: 0 });
-    expect(gone.outputs).toEqual([{ kind: "exit" }]);
+    expect(gone.outputs).toEqual([{ kind: "exit", exitCode: null }]);
     expect(gone.cursor.alive).toBe(false);
+  });
+
+  it("carries the exit code once: 0, non-zero, a signal's null, and an older Host's none", () => {
+    const live = () => applyTerminalSnapshot(initialTerminalCursor(), { terminal_id: "t1", alive: true, data: "", seq: 0 }).cursor;
+    const exit = (payload: { exit_code?: number | null }): TerminalEvent => ({ terminal_id: "t1", seq: 0, type: "terminal.exit", payload });
+    expect(applyTerminalEvent(live(), exit({ exit_code: 0 })).outputs).toEqual([{ kind: "exit", exitCode: 0 }]);
+    expect(applyTerminalEvent(live(), exit({ exit_code: 3 })).outputs).toEqual([{ kind: "exit", exitCode: 3 }]);
+    expect(applyTerminalEvent(live(), exit({ exit_code: null })).outputs).toEqual([{ kind: "exit", exitCode: null }]);
+    expect(applyTerminalEvent(live(), exit({})).outputs).toEqual([{ kind: "exit", exitCode: null }]);
+    // A replayed exit, or one after a restart's dead snapshot, changes nothing.
+    const ended = applyTerminalEvent(live(), exit({ exit_code: 3 })).cursor;
+    expect(applyTerminalEvent(ended, exit({ exit_code: null })).outputs).toEqual([]);
+    expect(applyTerminalSnapshot(ended, { terminal_id: "t1", alive: false, data: "", seq: 0 }).outputs).toEqual([]);
   });
 });
 

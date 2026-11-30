@@ -1074,7 +1074,16 @@ export interface TerminalSnapshot {
 
 export type TerminalEvent =
   | { terminal_id: string; seq: number; type: "terminal.output"; payload: { data: string } }
-  | { terminal_id: string; seq: number; type: "terminal.exit"; payload: Record<string, never> };
+  | {
+      terminal_id: string;
+      seq: number;
+      type: "terminal.exit";
+      /**
+       * `exit_code`: what the process exited with; null when a signal ended
+       * it (a kill) or it is unknown. Absent from Hosts before revision 56.
+       */
+      payload: { exit_code?: number | null };
+    };
 
 // ─── session ─────────────────────────────────────────────────────────────
 
@@ -2936,6 +2945,12 @@ export interface Operations {
   "terminal.write": [{ terminal_id: string; data: string }, Record<string, never>];
   "terminal.resize": [{ terminal_id: string; cols: number; rows: number }, Record<string, never>];
   "terminal.kill": [{ terminal_id: string }, Record<string, never>];
+  /**
+   * A new title, trimmed, 1 to 64 characters on one line (capability
+   * `terminal.rename`). A script's terminal (`Setup`, `Run`) keeps its title,
+   * and no other takes one of those.
+   */
+  "terminal.rename": [{ terminal_id: string; title: string }, { title: string }];
   "terminal.list": [Record<string, never>, TerminalInfo[]];
   "terminal.snapshot": [{ terminal_id: string }, TerminalSnapshot];
   "session.start": [
@@ -3422,6 +3437,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "terminal.write",
   "terminal.resize",
   "terminal.kill",
+  "terminal.rename",
   "browser.tab.open",
   "browser.tab.close",
   "browser.tab.navigate",

@@ -11,6 +11,8 @@ pub enum TerminalError {
     WriteFailed(String),
     #[error("terminal resize error: {0}")]
     ResizeFailed(String),
+    #[error("{0}")]
+    InvalidTitle(String),
 }
 
 impl Serialize for TerminalError {

@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 56 and renames terminals, whose exit carries its code", () => {
+    expect(CLIENT_REVISION).toBe(56);
+    expect(CLIENT_CAPABILITIES).toContain("terminal.rename");
+  });
+
   it("speaks revision 55 and draws the Git graph from parents and refs", () => {
-    expect(CLIENT_REVISION).toBe(55);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(55);
     expect(CLIENT_CAPABILITIES).toContain("git.log_graph");
   });
 

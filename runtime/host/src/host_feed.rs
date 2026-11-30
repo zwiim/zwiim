@@ -785,7 +785,8 @@ impl FeedTask {
             }
             channel
                 if channel.starts_with(TERMINAL_EXIT_PREFIX)
-                    || channel.starts_with(crate::terminal::manager::TERMINAL_SPAWNED_PREFIX) =>
+                    || channel.starts_with(crate::terminal::manager::TERMINAL_SPAWNED_PREFIX)
+                    || channel.starts_with(crate::terminal::manager::TERMINAL_RENAMED_PREFIX) =>
             {
                 stale.terminals = true
             }

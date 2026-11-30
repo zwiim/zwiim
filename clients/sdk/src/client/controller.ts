@@ -192,9 +192,9 @@ export class HostController {
       },
       terminal: (terminal_id, out) => {
         if (out.kind === "exit") {
-          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: false } });
+          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: false, exitCode: out.exitCode } });
         } else if (out.kind === "reset") {
-          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: true } });
+          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: true, exitCode: null } });
         }
         for (const l of [...this.terminalListeners]) l(terminal_id, out);
       },

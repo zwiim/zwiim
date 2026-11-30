@@ -245,6 +245,7 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/terminal.write", post(http::terminal_write))
         .route("/terminal.resize", post(http::terminal_resize))
         .route("/terminal.kill", post(http::terminal_kill))
+        .route("/terminal.rename", post(http::terminal_rename))
         .route("/terminal.list", post(http::terminal_list))
         .route("/terminal.snapshot", post(http::terminal_snapshot))
         .route("/session.start", post(http::session_start))

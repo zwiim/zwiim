@@ -47,6 +47,7 @@ fn ok() -> ZResult<Value> {
 fn terminal_err(e: TerminalError) -> ZwiimError {
     match e {
         TerminalError::NotFound(_) => ZwiimError::not_found("Terminal not found"),
+        TerminalError::InvalidTitle(why) => ZwiimError::invalid_input(why),
         other => {
             tracing::warn!(error = %other, "[zwiim] terminal error translated to `internal`");
             ZwiimError::internal()
@@ -2536,6 +2537,24 @@ pub async fn terminal_kill(
         .kill(&p.terminal_id)
         .map_err(terminal_err)?;
     ok()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalRenameParams {
+    pub terminal_id: String,
+    pub title: String,
+}
+
+pub async fn terminal_rename(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<TerminalRenameParams>,
+) -> ZResult<Value> {
+    let title = state
+        .terminal_manager
+        .rename(&p.terminal_id, &p.title, &state.emitter)
+        .map_err(terminal_err)?;
+    Ok(Json(json!({ "title": title })))
 }
 
 pub async fn terminal_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<Value> {
