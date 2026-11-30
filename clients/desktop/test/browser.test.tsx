@@ -990,14 +990,18 @@ describe("browser panel", () => {
       expect(strip.getByText("Step 1 of 3")).toBeTruthy();
       await act(async () => vi.advanceTimersByTime(1100));
       expect(strip.getByText("Step 2 of 3")).toBeTruthy();
+      // Each step is not read out as it plays; a pause is.
+      expect(strip.getByRole("status").textContent).toBe("");
       fireEvent.click(screen.getByLabelText("Pause"));
       await act(async () => vi.advanceTimersByTime(3000));
       expect(strip.getByText("Step 2 of 3")).toBeTruthy();
+      expect(strip.getByRole("status").textContent).toBe("Paused, Step 2 of 3");
       fireEvent.click(screen.getByLabelText("Play the steps"));
       await act(async () => vi.advanceTimersByTime(1100));
       expect(strip.getByText("Step 3 of 3")).toBeTruthy();
       await act(async () => vi.advanceTimersByTime(1100));
       expect(strip.getByText("3 steps")).toBeTruthy();
+      expect(strip.getByRole("status").textContent).toBe("Replay over, 3 steps");
       expect(screen.queryByTestId("step-replay")).toBeNull();
     } finally {
       vi.useRealTimers();

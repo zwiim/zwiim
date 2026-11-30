@@ -266,6 +266,16 @@ export function BrowserStepsStrip({
   const newest = steps.at(-1)?.seq ?? null;
   const selected = replay.view ?? newest;
   const at = steps.findIndex((s) => s.seq === selected);
+  const where =
+    replay.view === null ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}` : `Step ${at + 1} of ${steps.length}`;
+
+  // Said once a replay pauses or ends, not at each of its steps.
+  const [said, setSaid] = useState("");
+  const wasPlaying = useRef(replay.playing);
+  useEffect(() => {
+    if (wasPlaying.current && !replay.playing) setSaid(replay.view === null ? `Replay over, ${where}` : `Paused, ${where}`);
+    wasPlaying.current = replay.playing;
+  }, [replay.playing, replay.view, where]);
 
   // The selected card stays in view; live, that is the newest as each arrives.
   useEffect(() => {
@@ -308,8 +318,9 @@ export function BrowserStepsStrip({
             {replay.playing ? <Pause /> : <Play className="fill-current" />}
           </Button>
         </Tooltip>
-        <span className="text-foreground font-medium" aria-live="polite">
-          {replay.view === null ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}` : `Step ${at + 1} of ${steps.length}`}
+        <span className="text-foreground font-medium">{where}</span>
+        <span className="sr-only" role="status">
+          {said}
         </span>
         {replay.view === null ? (
           <span className="text-brand text-2xs ml-auto flex items-center gap-1">
