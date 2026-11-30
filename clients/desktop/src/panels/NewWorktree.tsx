@@ -28,11 +28,14 @@ import { useSlashMenu } from "./SlashCommands";
 /** How long the finished steps stay before the dialog closes, so "Created …" is seen. */
 const DONE_MS = 700;
 
+/** The start step when there is a task but no agent to give it to; Try again starts it once one is ready. */
+const NO_AGENT = "No agent is ready yet. Set one up, then try again.";
+
 type StepState = "pending" | "wait" | "ok" | "warn" | "bad";
 type Steps = {
   fetch: StepState;
   create: StepState;
-  /** Null when no session starts (no task, or no agent). */
+  /** Null when no session starts (no task). */
   start: StepState | null;
   fetched?: BaseFetch;
   created?: WorkspaceInfo;
@@ -90,8 +93,12 @@ export function NewWorktree({
   const slash = useSlashMenu({ text, setText, area, commands: picker.commands, below: true });
   const prompt = text.trim();
   const task = prompt !== "" || attachments.files.length > 0;
-  // Without an agent the worktree is still made; the task waits for a session started later.
-  const starts = task && !noAgent;
+  // A session starts only with a task and an agent to take it.
+  const starts = task && agent !== null;
+  // With no agent, nothing new can be given as a task (a task typed before that was known is kept).
+  const taskBlocked = noAgent && !steps?.created;
+  // A task waits for the agents to be read before it can be sent.
+  const agentsLoading = task && agents === null;
   const canPlan = advertised?.mode?.available.includes("plan") ?? false;
   const planning = start?.shown.mode?.current === "plan";
   const created = steps?.created ?? null;
@@ -152,13 +159,13 @@ export function NewWorktree({
   }
 
   async function create() {
-    if (pending || !online || bases === null) return;
+    if (pending || !online || bases === null || agentsLoading) return;
     setPending(true);
     setError(null);
     let worktree = created;
     try {
       if (!worktree) {
-        setSteps({ fetch: "wait", create: "pending", start: starts ? "pending" : null });
+        setSteps({ fetch: "wait", create: "pending", start: task ? "pending" : null });
         let reply;
         try {
           reply = await controller.createWorktree(repo, {
@@ -175,14 +182,19 @@ export function NewWorktree({
         setSteps({
           fetch: fetch?.status === "failed" ? "warn" : "ok",
           create: "ok",
-          start: starts ? "wait" : null,
+          start: task ? "wait" : null,
           fetched: fetch,
           created: info,
         });
         onCreated(info.workspace_id);
       }
-      if (!starts) {
+      if (!task) {
         finish();
+        return;
+      }
+      if (!starts) {
+        // The worktree stays and the task with it, for when an agent is ready.
+        setSteps((s) => s && { ...s, start: "bad", startError: NO_AGENT });
         return;
       }
       const target = worktree.workspace_id;
@@ -195,7 +207,10 @@ export function NewWorktree({
       }
       const blocks: PromptBlock[] = [...(prompt ? [{ type: "text" as const, text: prompt }] : []), ...files];
       const params = startParams(picker, target, blocks, crypto.randomUUID());
-      if (!params) return;
+      if (!params) {
+        setSteps((s) => s && { ...s, start: "bad", startError: NO_AGENT });
+        return;
+      }
       onStarted(target, await controller.startSession(params));
       setSteps((s) => s && { ...s, start: "ok" });
       finish();
@@ -209,7 +224,7 @@ export function NewWorktree({
 
   const locked = pending || created !== null;
   const failedStart = steps?.start === "bad";
-  const label = created ? "Try again" : starts ? "Create and start" : "Create worktree";
+  const label = created ? "Try again" : task && !noAgent ? "Create and start" : "Create worktree";
 
   return (
     <Dialog
@@ -218,10 +233,10 @@ export function NewWorktree({
       dismissible={!pending}
       onClose={onClose}
       onDragOver={(e) => {
-        if (attachments.enabled && !locked && e.dataTransfer.types.includes("Files")) e.preventDefault();
+        if (attachments.enabled && !locked && !taskBlocked && e.dataTransfer.types.includes("Files")) e.preventDefault();
       }}
       onDrop={(e) => {
-        if (!attachments.enabled || locked || e.dataTransfer.files.length === 0) return;
+        if (!attachments.enabled || locked || taskBlocked || e.dataTransfer.files.length === 0) return;
         e.preventDefault();
         attach(e.dataTransfer.files);
       }}
@@ -246,18 +261,22 @@ export function NewWorktree({
         <textarea
           ref={area}
           className="placeholder:text-muted-foreground block min-h-36 w-full resize-none bg-transparent px-4 pt-3 pb-1 leading-relaxed outline-none disabled:opacity-60"
-          placeholder="What should the agent do here? Leave it empty to just create the worktree."
+          placeholder={
+            taskBlocked
+              ? "Set up an agent to give it a task"
+              : "What should the agent do here? Leave it empty to just create the worktree."
+          }
           aria-label="What should the agent do here?"
           autoFocus
           value={text}
-          disabled={locked}
+          disabled={locked || taskBlocked}
           onChange={(e) => {
             setText(e.target.value);
             slash.track(e);
           }}
           onSelect={slash.track}
           onPaste={(e) => {
-            if (!attachments.enabled) return;
+            if (!attachments.enabled || taskBlocked) return;
             const files = pastedFiles(e.clipboardData, autoConvertLongText());
             if (!files) return;
             e.preventDefault();
@@ -320,11 +339,13 @@ export function NewWorktree({
         )}
       </div>
       {steps && <StepList steps={steps} base={baseText(base)} agent={agentName} setup={options && setupScript !== null && runSetup} />}
-      {noAgent && !created && (
+      {noAgent && (!created || task) && (
         <div className="bg-muted/60 text-muted-foreground mx-4 mb-2 flex items-center gap-2 rounded-md px-3 py-2 text-xs" role="note">
           <AlertTriangle className="text-warn size-3.5 shrink-0" />
           <span className="min-w-0 flex-1">
-            No agent is set up yet. You can still create the worktree and start a session later.
+            {created
+              ? "No agent is set up yet. Set one up, check again, then Try again to start the task."
+              : "No agent is set up yet. You can still create the worktree and start a session later."}
           </span>
           <button
             className="hover:text-foreground shrink-0 underline underline-offset-2 transition-colors"
@@ -377,7 +398,7 @@ export function NewWorktree({
             className="shrink-0"
             size="sm"
             variant="brand"
-            disabled={pending || !online || bases === null || created !== null}
+            disabled={pending || !online || bases === null || created !== null || agentsLoading}
             onClick={() => void create()}
           >
             {pending && <Loader2 className="animate-spin" />}

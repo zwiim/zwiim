@@ -1323,18 +1323,60 @@ describe("new worktree dialog", () => {
     });
   });
 
-  it("notes when no agent is ready, and still creates the worktree", async () => {
+  it("notes when no agent is ready, takes no task, and still creates the worktree", async () => {
     const t = setupHost();
     t.handlers["agent.list"] = () => [];
     t.handlers["workspace.create_worktree"] = () => worktree("9f8e7d6c");
     const { dialog } = await open(t);
     await tick();
     expect(within(dialog).getByRole("note").textContent).toContain("No agent is set up yet.");
-    fireEvent.change(within(dialog).getByLabelText("What should the agent do here?"), { target: { value: "go" } });
+    const box = within(dialog).getByLabelText("What should the agent do here?") as HTMLTextAreaElement;
+    expect(box.disabled).toBe(true);
+    expect(box.placeholder).toBe("Set up an agent to give it a task");
+    expect((within(dialog).queryByRole("button", { name: "Attach files" }) as HTMLButtonElement | null)).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
     await tick();
     expect(t.calls.some((c) => c.op === "workspace.create_worktree")).toBe(true);
     expect(t.calls.some((c) => c.op === "session.start")).toBe(false);
+  });
+
+  it("keeps a task typed before the agents turned out to be none, with the worktree", async () => {
+    const t = setupHost();
+    let list: (agents: unknown[]) => void = () => {};
+    t.handlers["agent.list"] = () => new Promise((resolve) => (list = resolve));
+    t.handlers["workspace.create_worktree"] = () => worktree("9f8e7d6c");
+    const { dialog } = await open(t);
+    const box = within(dialog).getByLabelText("What should the agent do here?") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "fix the test" } });
+    list([]);
+    await tick();
+    expect(box.value).toBe("fix the test");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create worktree" }));
+    await tick();
+    const steps = within(dialog).getByTestId("worktree-steps");
+    expect(steps.textContent).toContain("Created repo-9f8e7d6c");
+    expect(within(steps).getByRole("alert").textContent).toContain("No agent is ready yet.");
+    // Not closed: the task is still there, to start once an agent is.
+    await new Promise((r) => setTimeout(r, 800));
+    expect(screen.getByRole("dialog", { name: "New worktree" })).toBe(dialog);
+    expect(box.value).toBe("fix the test");
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(t.calls.some((c) => c.op === "session.start")).toBe(false);
+  });
+
+  it("waits for the agents before a task can start", async () => {
+    const t = setupHost();
+    t.handlers["agent.list"] = () => new Promise(() => {});
+    t.handlers["workspace.create_worktree"] = () => worktree("9f8e7d6c");
+    const { dialog } = await open(t);
+    // No task: the worktree alone needs no agent.
+    expect((within(dialog).getByRole("button", { name: "Create worktree" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(within(dialog).getByLabelText("What should the agent do here?"), { target: { value: "go" } });
+    const start = within(dialog).getByRole("button", { name: "Create and start" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    fireEvent.click(start);
+    await tick();
+    expect(t.calls.some((c) => c.op === "workspace.create_worktree")).toBe(false);
   });
 
   it("offers neither setup nor pull requests on a Host from before them", async () => {
