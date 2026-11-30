@@ -11,7 +11,7 @@ export function Select<T extends string>({
   disabled,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; title?: string; disabled?: boolean }[];
   onChange(value: T): void;
   label: string;
   disabled?: boolean;
@@ -26,7 +26,7 @@ export function Select<T extends string>({
         className={cn(fieldClass, "h-8 appearance-none pr-8")}
       >
         {options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} title={o.title} disabled={o.disabled}>
             {o.label}
           </option>
         ))}

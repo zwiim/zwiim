@@ -1,49 +1,46 @@
-// The General tab's own settings: how finished turns read, and what this
+// The General page's own settings: how finished turns read, and what this
 // computer's host does while nobody has the app open.
 
 import { useEffect, useState } from "react";
 import { reachability, type KeepAwakeMode, type KeepAwakeStatus, type Reachability } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
 import type { HostLoginStatus, NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { foldFinishedTurns, rememberFoldFinishedTurns } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import type { SettingMeta } from "@/settings/registry";
-import { SettingRow, ToggleRow } from "@/settings/rows";
+import { SettingRow, SwitchRow, useChange } from "@/settings/rows";
 
 /** Whether a finished turn's work starts folded under its one line. */
 export function FoldFinishedTurnsToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(foldFinishedTurns);
-  return <ToggleRow setting={setting} testId="fold-finished-turns" checked={on} onChange={rememberFoldFinishedTurns} />;
+  return <SwitchRow setting={setting} testId="fold-finished-turns" checked={on} onChange={rememberFoldFinishedTurns} />;
 }
 
 /** Whether the host on this computer starts at login. Hidden where it cannot. */
 export function HostLoginToggle({ bridge, setting }: { bridge: NativeBridge; setting: SettingMeta }) {
   const login = bridge.hostLogin;
   const [status, setStatus] = useState<HostLoginStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     login?.status().then(setStatus, () => {});
   }, [login]);
   if (!login || !status?.supported) return null;
   return (
-    <ToggleRow
+    <SwitchRow
       setting={setting}
       testId="host-login"
       checked={status.enabled}
-      error={error}
-      onChange={(enabled) => {
-        setError(null);
-        login.set(enabled).then(setStatus, (err) => setError(errorMessage(err)));
-      }}
+      onChange={(enabled) => login.set(enabled).then(setStatus)}
     />
   );
 }
 
 const MODES: { value: KeepAwakeMode; label: string }[] = [
-  { value: "always", label: "Always (recommended)" },
-  { value: "while_working", label: "Only while agents work" },
+  { value: "always", label: "Always" },
+  { value: "while_working", label: "While agents work" },
   { value: "off", label: "Never" },
 ];
 
@@ -71,7 +68,7 @@ export function KeepReachable({ bridge, setting }: { bridge: NativeBridge; setti
   const controller = useController();
   const fed = useHost((s) => s.keepAwake);
   const [status, setStatus] = useState<KeepAwakeStatus | null>(fed);
-  const [error, setError] = useState<string | null>(null);
+  const [error, run] = useChange();
   useEffect(() => {
     if (fed) setStatus(fed);
   }, [fed]);
@@ -81,69 +78,50 @@ export function KeepReachable({ bridge, setting }: { bridge: NativeBridge; setti
     controller.client.request("host.keep_awake.status", {}).then(setStatus, () => {});
   }, [controller]);
   if (!status?.supported) return null;
-  const send = (patch: Partial<{ mode: KeepAwakeMode; on_battery: boolean; lid_closed: boolean }>) => {
-    setError(null);
-    controller.client.request("host.keep_awake.set", patch).then(setStatus, (err) => setError(errorMessage(err)));
-  };
+  const send = (patch: Partial<{ mode: KeepAwakeMode; on_battery: boolean; lid_closed: boolean }>) =>
+    run(() => controller.client.request("host.keep_awake.set", patch).then(setStatus));
   const now = REACHABILITY[reachability(status) as Exclude<Reachability, "unsupported">];
   return (
-    <section className="flex flex-col gap-1 rounded-md border p-3" data-setting-id={setting.id}>
-      <span className="font-medium">{setting.title}</span>
-      <div className="flex flex-col gap-1" role="radiogroup" aria-label={setting.title}>
-        {MODES.map((m) => (
-          <button
-            key={m.value}
-            className="flex items-center gap-2 text-left"
-            role="radio"
-            aria-checked={status.mode === m.value}
-            onClick={() => send({ mode: m.value })}
-          >
-            <span
-              className={cn(
-                "grid size-3.5 shrink-0 place-items-center rounded-full border",
-                status.mode === m.value && "border-foreground",
-              )}
-            >
-              {status.mode === m.value && <span className="bg-foreground size-1.5 rounded-full" />}
+    <SettingRow
+      setting={setting}
+      error={error}
+      below={
+        <div className="flex flex-col gap-2 pl-3">
+          <label className="flex items-center gap-3">
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-ui">Also on battery</span>
+              <span className="text-muted-foreground text-xs">Stops below 10%</span>
             </span>
-            {m.label}
-          </button>
-        ))}
-      </div>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          data-testid="keep-awake-battery"
-          checked={status.on_battery}
-          disabled={status.mode === "off"}
-          onChange={(e) => send({ on_battery: e.target.checked })}
-        />
-        <span>Also on battery</span>
-        <span className="text-muted-foreground">Stops below 10%</span>
-      </label>
-      <LidClosed
-        status={status}
-        bridge={bridge}
-        onChange={(lid_closed) => send({ lid_closed })}
-        onSetUp={() => controller.client.request("host.keep_awake.status", {}).then(setStatus, () => {})}
-        onError={setError}
-      />
-      <p className="flex items-center gap-2" data-testid="keep-awake-status">
-        <span className={cn("size-2 shrink-0 rounded-full", now.dot)} />
-        {now.text}
-      </p>
-      {status.warnings.map((w) => (
-        <p key={w} className="text-muted-foreground">
-          {WARNINGS[w]}
-        </p>
-      ))}
-      <p className="text-muted-foreground">The screen still turns off. Lock your Mac, don&apos;t log out.</p>
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
+            <Switch
+              label="Also on battery"
+              testId="keep-awake-battery"
+              checked={status.on_battery}
+              disabled={status.mode === "off"}
+              onChange={(on_battery) => send({ on_battery })}
+            />
+          </label>
+          <LidClosed
+            status={status}
+            bridge={bridge}
+            onChange={(lid_closed) => send({ lid_closed })}
+            onSetUp={() => controller.client.request("host.keep_awake.status", {}).then(setStatus, () => {})}
+            onError={(e) => run(() => Promise.reject(new Error(e)))}
+          />
+          <p className="flex items-center gap-2 text-xs" data-testid="keep-awake-status">
+            <span className={cn("size-2 shrink-0 rounded-full", now.dot)} />
+            {now.text}
+          </p>
+          {status.warnings.map((w) => (
+            <p key={w} className="text-muted-foreground text-xs">
+              {WARNINGS[w]}
+            </p>
+          ))}
+          <p className="text-muted-foreground text-xs">The screen still turns off. Lock your Mac, don&apos;t log out.</p>
+        </div>
+      }
+    >
+      <SegmentedControl label={setting.title} value={status.mode} options={MODES} onChange={(mode) => send({ mode })} />
+    </SettingRow>
   );
 }
 
@@ -169,17 +147,17 @@ function LidClosed({
   const { support, enabled } = status.lid_closed;
   if (support === "available") {
     return (
-      <div className="flex flex-col gap-1" data-testid="keep-awake-lid">
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={enabled}
-            disabled={status.mode === "off"}
-            onChange={(e) => onChange(e.target.checked)}
-          />
-          <span>Stay awake with the lid closed</span>
-        </label>
-        <p className="text-muted-foreground">Don&apos;t put the Mac in a bag while this is on.</p>
+      <div className="flex items-center gap-3" data-testid="keep-awake-lid">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-ui">Stay awake with the lid closed</span>
+          <span className="text-muted-foreground text-xs">Don&apos;t put the Mac in a bag while this is on.</span>
+        </span>
+        <Switch
+          label="Stay awake with the lid closed"
+          checked={enabled}
+          disabled={status.mode === "off"}
+          onChange={onChange}
+        />
       </div>
     );
   }
@@ -200,13 +178,13 @@ function LidClosed({
   };
   return (
     <div className="flex flex-col gap-1" data-testid="keep-awake-lid">
-      <div className="flex items-center gap-2">
-        <span className="flex-1">Stay awake with the lid closed</span>
+      <div className="flex items-center gap-3">
+        <span className="text-ui flex-1">Stay awake with the lid closed</span>
         <Button size="xs" variant="outline" disabled={busy} onClick={setUp}>
           Set up
         </Button>
       </div>
-      {approval && <p className="text-muted-foreground">Allow Zwiim in System Settings → Login Items</p>}
+      {approval && <p className="text-muted-foreground text-xs">Allow Zwiim in System Settings → Login Items</p>}
     </div>
   );
 }

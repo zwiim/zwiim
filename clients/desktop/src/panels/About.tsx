@@ -7,6 +7,7 @@ import type { DesktopUpdateStatus, NativeBridge } from "@/lib/bridge";
 import { errorMessage, updateRequiredMessage, useController, useHost } from "@/lib/host-context";
 import { readyTarget, restartIntoUpdate, UpdateChoices } from "@/panels/UpdateCard";
 import { hostPreparedFor, isUnified, restartNow, useRestartPhase } from "@/panels/update-flow";
+import { SwitchRow } from "@/settings/rows";
 
 /** While the pane is open, how often the host's update state is read. */
 const POLL_MS = 3000;
@@ -502,7 +503,6 @@ function BetaUpdatesToggle({ bridge, remote }: { bridge: NativeBridge; remote: b
   const hostCan = useHost((s) => !remote && (s.host?.capabilities ?? []).includes("host.update.channel"));
   const [channel, setChannel] = useState<DesktopUpdateStatus["channel"] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!updates) return;
@@ -524,41 +524,30 @@ function BetaUpdatesToggle({ bridge, remote }: { bridge: NativeBridge; remote: b
   if (!updates || channel === null) return null;
   const set = async (next: DesktopUpdateStatus["channel"]) => {
     setBusy(true);
-    setError(null);
     try {
       if (hostCan) await controller.client.request("host.update.set_channel", { channel: next });
       setChannel((await updates.setChannel(next)).channel);
       void updates.check().catch(() => {});
       if (hostCan) void controller.client.request("host.update.check", {}).catch(() => {});
-    } catch (e) {
-      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <section className="flex flex-col gap-1 rounded-md border p-3">
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          data-testid="beta-updates"
-          checked={channel === "beta"}
-          disabled={busy}
-          onChange={(e) => void set(e.target.checked ? "beta" : "stable")}
-        />
-        <span className="font-medium">Get beta updates</span>
-      </label>
-      <p className="text-muted-foreground">
-        New features before everyone else, with rough edges.{" "}
-        {remote ? "Applies to this app; the host keeps its own setting." : "Applies to this app and its host."}{" "}
-        Turning it off keeps the version you have until a newer stable one ships.
-      </p>
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
+    <SwitchRow
+      setting={{
+        id: "beta-updates",
+        title: "Get beta updates",
+        description:
+          "New features a week or two early, with rough edges. " +
+          (remote ? "Applies to this app; the host keeps its own setting. " : "Applies to this app and its host. ") +
+          "Turning it off keeps the version you have until a newer stable one ships.",
+      }}
+      testId="beta-updates"
+      checked={channel === "beta"}
+      disabled={busy}
+      onChange={(on) => set(on ? "beta" : "stable")}
+    />
   );
 }
 
@@ -607,9 +596,19 @@ export function DiagnosticsSection({ bridge }: { bridge: NativeBridge }) {
   };
 
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-diagnostics">
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 font-medium">Diagnostics</span>
+    <section
+      className="flex flex-col gap-2 py-3"
+      data-testid="about-diagnostics"
+      data-setting-id="diagnostics"
+      tabIndex={-1}
+    >
+      <div className="flex items-center gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-ui">Diagnostics</span>
+          <span className="text-muted-foreground text-xs">
+            Versions and the host&apos;s state, for a bug report. No keys or chat text.
+          </span>
+        </div>
         {d ? (
           <Button size="xs" variant="outline" onClick={() => void copy()}>
             {copied ? "Copied" : "Copy"}

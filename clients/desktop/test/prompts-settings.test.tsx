@@ -62,9 +62,9 @@ describe("prompt settings", () => {
     const c = await mount(t);
     const dialog = openSettings("Instructions");
     await tick();
-    expect((dialog.getByLabelText("Branch names") as HTMLTextAreaElement).value).toBe("Start with the ticket number.");
+    expect((dialog.getByLabelText("When naming a branch") as HTMLTextAreaElement).value).toBe("Start with the ticket number.");
 
-    const pr = dialog.getByLabelText("Pull requests");
+    const pr = dialog.getByLabelText("When opening a pull request");
     fireEvent.change(pr, { target: { value: "  Open drafts.\nStart the title with the area.  " } });
     fireEvent.blur(pr);
     await tick();
@@ -72,9 +72,6 @@ describe("prompt settings", () => {
     fireEvent.blur(pr);
     await tick();
     expect(updates(t)).toEqual([{ "prompts.pull_request": "Open drafts.\nStart the title with the area." }]);
-    // General and conflict instructions are the Instructions tab's.
-    expect(dialog.queryByLabelText("For all work")).toBeNull();
-    expect(dialog.queryByLabelText("Resolving merge conflicts")).toBeNull();
     c.dispose();
   });
 
@@ -83,7 +80,7 @@ describe("prompt settings", () => {
     const c = await mount(t);
     const dialog = openSettings("Instructions");
     await tick();
-    const field = dialog.getByLabelText("Branch names");
+    const field = dialog.getByLabelText("When naming a branch");
     fireEvent.change(field, { target: { value: "   " } });
     fireEvent.blur(field);
     await tick();
@@ -96,7 +93,7 @@ describe("prompt settings", () => {
     const c = await mount(t);
     const dialog = openSettings("Instructions");
     await tick();
-    const field = dialog.getByLabelText("Pull requests");
+    const field = dialog.getByLabelText("When opening a pull request");
     fireEvent.change(field, { target: { value: "é".repeat(MAX_PROMPT_BYTES / 2 + 1) } });
     fireEvent.blur(field);
     await tick();
@@ -114,7 +111,7 @@ describe("prompt settings", () => {
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
     fireEvent.click(nav.getByText("Instructions"));
     await tick();
-    expect(screen.queryByLabelText("Pull requests")).toBeNull();
+    expect(screen.queryByLabelText("When opening a pull request")).toBeNull();
     c.dispose();
   });
 });

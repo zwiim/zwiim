@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_CAPABILITIES,
@@ -12,8 +12,9 @@ import { Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberSelection, rememberWelcomed } from "@/lib/prefs";
+import { DRAFT_SAVE_MS } from "@/settings/rows";
 import { FakeTransport, hostHello, tick } from "./fakes";
-import { openMenu } from "./ui";
+import { openMenu, settingRow } from "./ui";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -91,10 +92,7 @@ function openInstructions() {
   return dialog;
 }
 
-const scope = (name: string) => within(screen.getByRole("region", { name }));
-const field = (region: string, label: string) =>
-  scope(region).getByRole("textbox", { name: label }) as HTMLTextAreaElement;
-const save = (region: string) => scope(region).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+const field = (id: string) => settingRow(id).getByRole("textbox") as HTMLTextAreaElement;
 const sets = (t: FakeTransport) => t.calls.filter((c) => c.op === "host.instructions.set").map((c) => c.params);
 
 const empty: UserInstructions = { host: { general: null, resolve_conflicts: null }, workspaces: {} };
@@ -115,24 +113,24 @@ describe("instructions settings", () => {
     c.dispose();
   });
 
-  it("edits the Host-wide texts, sending both, with a byte counter and when they apply", async () => {
+  it("saves the Host-wide texts as they are typed, sending both, with a byte counter", async () => {
     const t = instructionsHost({ ...empty, host: { general: "Be brief.", resolve_conflicts: null } });
     const c = await mount(t);
-    openInstructions();
+    const dialog = openInstructions();
     await tick();
-    expect(field("Every workspace", "Instructions for every session").value).toBe("Be brief.");
-    expect(scope("Every workspace").getByText("9 / 8192 bytes")).toBeTruthy();
-    expect(scope("Every workspace").getByText("Applies to new sessions, and to open ones after a few idle minutes.")).toBeTruthy();
-    expect(save("Every workspace").disabled).toBe(true);
-    fireEvent.change(field("Every workspace", "When resolving conflicts"), { target: { value: "Keep our lockfile." } });
-    expect(save("Every workspace").disabled).toBe(false);
-    fireEvent.click(save("Every workspace"));
+    expect(field("instructions-general").value).toBe("Be brief.");
+    expect(settingRow("instructions-general").getByText("9 / 8192 bytes")).toBeTruthy();
+    expect(dialog.getByText(/New chats use changes right away; open ones after a few idle minutes/)).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.change(field("instructions-conflicts"), { target: { value: "Keep our lockfile." } });
+    fireEvent.blur(field("instructions-conflicts"));
     await tick();
     expect(sets(t)).toEqual([{ scope: "host", general: "Be brief.", resolve_conflicts: "Keep our lockfile." }]);
+    expect(screen.getByTestId("settings-saved").textContent).toBe("Saved");
     c.dispose();
   });
 
-  it("refuses to save over 8 KiB, and shows the Host's too_large inline", async () => {
+  it("refuses to send over 8 KiB, and shows the Host's too_large under the field, keeping the text", async () => {
     const t = instructionsHost(empty);
     t.handlers["host.instructions.set"] = () => {
       throw new ZwiimClientError("too_large", "An instruction text is larger than 8 KiB", 413);
@@ -140,31 +138,71 @@ describe("instructions settings", () => {
     const c = await mount(t);
     openInstructions();
     await tick();
-    fireEvent.change(field("Every workspace", "Instructions for every session"), { target: { value: "é".repeat(4097) } });
-    expect(scope("Every workspace").getByText("8194 / 8192 bytes").className).toContain("text-destructive");
-    expect(scope("Every workspace").getByText("Too long to save. Shorten it to 8 KiB.")).toBeTruthy();
-    expect(save("Every workspace").disabled).toBe(true);
-    fireEvent.change(field("Every workspace", "Instructions for every session"), { target: { value: "Fine." } });
-    fireEvent.click(save("Every workspace"));
+    fireEvent.change(field("instructions-general"), { target: { value: "é".repeat(4097) } });
+    expect(settingRow("instructions-general").getByText("8194 / 8192 bytes").className).toContain("text-destructive");
+    expect(settingRow("instructions-general").getByText("Too long to save. Shorten it to 8 KiB.")).toBeTruthy();
+    fireEvent.blur(field("instructions-general"));
     await tick();
-    expect(scope("Every workspace").getByRole("alert").textContent).toBe("Each text can be at most 8 KiB.");
+    expect(sets(t)).toEqual([]);
+    fireEvent.change(field("instructions-general"), { target: { value: "Fine." } });
+    fireEvent.blur(field("instructions-general"));
+    await tick();
+    expect(settingRow("instructions-general").getByRole("alert").textContent).toBe("Each text can be at most 8 KiB.");
+    expect(field("instructions-general").value).toBe("Fine.");
+    expect(screen.getByTestId("settings-saved").textContent).toBe("");
     c.dispose();
   });
 
   it("edits the selected worktree's repository, which its worktrees share", async () => {
     const t = instructionsHost({ ...empty, workspaces: { root: { general: null, resolve_conflicts: "Prefer main's schema." } } });
     const c = await mount(t);
-    openInstructions();
+    const dialog = openInstructions();
     await tick();
-    const repo = scope("repo");
-    expect(repo.getByText("Its worktrees use these too.")).toBeTruthy();
-    expect(field("repo", "When resolving conflicts").value).toBe("Prefer main's schema.");
-    fireEvent.change(field("repo", "Instructions for every session"), { target: { value: "Run cargo test." } });
-    fireEvent.click(save("repo"));
+    expect(dialog.getByText("repo only")).toBeTruthy();
+    expect(dialog.getByText(/Its worktrees use these too\./)).toBeTruthy();
+    expect(field("instructions-repo-conflicts").value).toBe("Prefer main's schema.");
+    fireEvent.change(field("instructions-repo-general"), { target: { value: "Run cargo test." } });
+    fireEvent.blur(field("instructions-repo-general"));
     await tick();
     expect(sets(t)).toEqual([
       { scope: "workspace", workspace_id: "root", general: "Run cargo test.", resolve_conflicts: "Prefer main's schema." },
     ]);
     c.dispose();
+  });
+
+  it("keeps a draft when Escape closes settings before it saved", async () => {
+    const t = instructionsHost(empty);
+    const c = await mount(t);
+    openInstructions();
+    await tick();
+    fireEvent.change(field("instructions-general"), { target: { value: "Write tests first." } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await tick();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    expect(sets(t)).toEqual([{ scope: "host", general: "Write tests first.", resolve_conflicts: "" }]);
+    c.dispose();
+  });
+
+  it("saves a draft a moment after typing stops, and when another page opens", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = instructionsHost(empty);
+      const c = await mount(t);
+      const dialog = openInstructions();
+      await tick();
+      fireEvent.change(field("instructions-general"), { target: { value: "Be brief." } });
+      expect(sets(t)).toEqual([]);
+      await act(async () => {
+        vi.advanceTimersByTime(DRAFT_SAVE_MS);
+      });
+      expect(sets(t)).toEqual([{ scope: "host", general: "Be brief.", resolve_conflicts: "" }]);
+      fireEvent.change(field("instructions-conflicts"), { target: { value: "Keep ours." } });
+      fireEvent.click(within(dialog.getByRole("navigation", { name: "Settings sections" })).getByText("General"));
+      await tick();
+      expect(sets(t).at(-1)).toEqual({ scope: "host", general: "Be brief.", resolve_conflicts: "Keep ours." });
+      c.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

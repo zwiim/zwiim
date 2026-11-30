@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState, type RefObject } from "react";
-import { Search, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Check, Search, X } from "lucide-react";
 import { hasCapability } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -13,7 +13,7 @@ import type { RemoteLink } from "@/panels/ConnectionStatus";
 import { useGithubSignInOffered } from "@/panels/Github";
 import { useInstructionsOffered } from "@/panels/Instructions";
 import type { SettingsTarget } from "@/settings/open";
-import { SettingGroup } from "@/settings/rows";
+import { SavedContext, SettingGroup } from "@/settings/rows";
 import {
   GROUP_HINTS,
   GROUPS,
@@ -27,6 +27,8 @@ import { SearchResults, searchSettings } from "@/settings/search";
 
 export type { SettingsTab } from "@/settings/registry";
 
+/** How long the header says "Saved" after a change. */
+const SAVED_MS = 1600;
 /** How long a setting opened by a link or a search stays marked. */
 const FLASH_MS = 1500;
 /** How long to wait for that setting to appear (some read their state first). */
@@ -103,6 +105,16 @@ export function SettingsDialog({
   const hits = searchSettings(query, ctx);
 
   useFlash(body, target);
+
+  // "Saved" shows for a moment after each change that saved; never for what loads.
+  const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const markSaved = useCallback(() => {
+    setSaved(true);
+    clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setSaved(false), SAVED_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(savedTimer.current), []);
 
   const pick = (to: SettingsTarget) => {
     setQuery("");
@@ -191,30 +203,48 @@ export function SettingsDialog({
           );
         })}
       </nav>
-      <div className="relative flex min-w-0 flex-1 flex-col">
-        <Button className="absolute top-3 right-3" size="icon-sm" variant="ghost" title="Close" onClick={onClose}>
-          <X />
-        </Button>
-        {searching ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-7 py-6 text-xs" data-testid="settings-search">
-            <h2 className="mb-1 text-lg font-semibold tracking-tight">Search</h2>
-            <SearchResults hits={hits} active={active} onActive={setActive} onPick={pick} />
-          </div>
-        ) : (
-          <div
-            ref={body}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b pr-3 pl-7">
+          <h2 className="text-lg font-semibold tracking-tight">{searching ? "Search" : current.label}</h2>
+          <span
+            role="status"
             className={cn(
-              "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-7 py-6 text-xs",
-              // A setting opened by a link or a search is ringed for a moment.
-              "[&_[data-flash]]:ring-brand [&_[data-flash]]:rounded-md [&_[data-flash]]:ring-2",
+              "text-muted-foreground flex items-center gap-1 text-xs transition-opacity duration-150 ease-std",
+              saved ? "opacity-100" : "opacity-0",
             )}
-            data-testid={`settings-${current.id}`}
+            data-testid="settings-saved"
           >
-            <h2 className="mb-1 text-lg font-semibold tracking-tight">{current.label}</h2>
-            {current.panel?.(ctx)}
-            <GroupedRows settings={visibleSettings(current.id, ctx)} ctx={ctx} />
-          </div>
-        )}
+            {saved && (
+              <>
+                <Check className="size-3.5" aria-hidden />
+                Saved
+              </>
+            )}
+          </span>
+          <Button className="ml-auto" size="icon-sm" variant="ghost" title="Close" aria-label="Close" onClick={onClose}>
+            <X />
+          </Button>
+        </header>
+        <SavedContext.Provider value={markSaved}>
+          {searching ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-7 py-5 text-xs" data-testid="settings-search">
+              <SearchResults hits={hits} active={active} onActive={setActive} onPick={pick} />
+            </div>
+          ) : (
+            <div
+              ref={body}
+              className={cn(
+                "flex min-h-0 flex-1 flex-col overflow-y-auto px-7 py-4 text-xs",
+                // A setting opened by a link or a search is ringed for a moment.
+                "[&_[data-flash]]:ring-brand [&_[data-flash]]:rounded-control [&_[data-flash]]:ring-2",
+              )}
+              data-testid={`settings-${current.id}`}
+            >
+              {current.panel?.(ctx)}
+              <GroupedRows settings={visibleSettings(current.id, ctx)} ctx={ctx} />
+            </div>
+          )}
+        </SavedContext.Provider>
       </div>
     </Dialog>
   );

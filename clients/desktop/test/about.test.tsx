@@ -10,6 +10,7 @@ import { SETTINGS } from "@/settings/registry";
 import { UpdateCard, UpdateChoices, useUpdates } from "@/panels/UpdateCard";
 import { flowTiming, resetRestartFlow, type Blockers } from "@/panels/update-flow";
 import { FakeTransport, hostHello, tick } from "./fakes";
+import { on } from "./ui";
 
 const watchMs = flowTiming.watchMs;
 
@@ -716,11 +717,11 @@ describe("starting the host at login", () => {
     const b = { ...bridge(), hostLogin: { status: vi.fn(async () => ({ supported: true, enabled: true })), set } };
     const c = await mount(t, b);
     const box = screen.getByTestId("host-login") as HTMLInputElement;
-    expect(box.checked).toBe(true);
+    expect(on(box)).toBe(true);
     fireEvent.click(box);
     await tick();
     expect(set).toHaveBeenCalledWith(false);
-    expect((screen.getByTestId("host-login") as HTMLInputElement).checked).toBe(false);
+    expect(on(screen.getByTestId("host-login"))).toBe(false);
     expect(t.calls.some((x) => x.op.startsWith("host.restart"))).toBe(false);
     c.dispose();
   });
@@ -767,18 +768,18 @@ describe("beta updates", () => {
     const u = desktopUpdates(upToDate());
     const c = await mount(t, bridge(u));
     const box = screen.getByTestId("beta-updates") as HTMLInputElement;
-    expect(box.checked).toBe(false);
+    expect(on(box)).toBe(false);
     fireEvent.click(box);
     await tick();
     expect(sets(t)).toEqual([{ channel: "beta" }]);
     expect(u.setChannel).toHaveBeenCalledWith("beta");
     expect(u.check).toHaveBeenCalled();
     expect(t.calls.some((x) => x.op === "host.update.check")).toBe(true);
-    expect((screen.getByTestId("beta-updates") as HTMLInputElement).checked).toBe(true);
+    expect(on(screen.getByTestId("beta-updates"))).toBe(true);
     fireEvent.click(screen.getByTestId("beta-updates"));
     await tick();
     expect(sets(t)).toEqual([{ channel: "beta" }, { channel: "stable" }]);
-    expect((screen.getByTestId("beta-updates") as HTMLInputElement).checked).toBe(false);
+    expect(on(screen.getByTestId("beta-updates"))).toBe(false);
     c.dispose();
   });
 
@@ -788,7 +789,7 @@ describe("beta updates", () => {
     const c = await mount(t, bridge(u));
     await tick();
     expect(u.setChannel).toHaveBeenCalledWith("beta");
-    expect((screen.getByTestId("beta-updates") as HTMLInputElement).checked).toBe(true);
+    expect(on(screen.getByTestId("beta-updates"))).toBe(true);
     expect(sets(t)).toEqual([]);
     c.dispose();
   });

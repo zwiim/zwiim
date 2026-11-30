@@ -1,11 +1,11 @@
-// The Repository tab: how the host prepares each of a repository's worktrees —
+// The Repository page: how the host prepares each of a repository's worktrees —
 // the scripts it runs around a worktree's life, the ignored files it copies in,
 // the variables its agents, terminals and scripts get and where its servers
 // open. The host keeps them
 // per repository, so a worktree made from a phone is set up the same way as
 // one made here.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEFAULT_FILES_TO_COPY,
   hasCapability,
@@ -24,9 +24,11 @@ import {
 } from "@zwiim/sdk";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
-import { cn } from "@/lib/utils";
-import { ControlSelect } from "@/panels/OptionsBar";
+import { LoadError } from "@/settings/host-settings";
+import { SelectRow, SettingGroup, SettingRow, useChange, useDraft, useSaved } from "@/settings/rows";
 
 type Values = KeptSettings["values"];
 
@@ -86,185 +88,197 @@ export function RepositorySettings({ workspaceId }: { workspaceId?: string | nul
     null;
 
   if (!repoId) {
-    return <p className="text-muted-foreground">Add a Git repository to set up the worktrees made from it.</p>;
+    return <p className="text-muted-foreground text-xs">Add a Git repository to set up the worktrees made from it.</p>;
   }
   return (
     <>
-      <p className="text-muted-foreground">
-        How the host prepares each of a repository's worktrees, however the worktree was made.
+      <p className="text-muted-foreground text-xs">
+        How the host prepares each of a repository&apos;s worktrees, however the worktree was made.
       </p>
-      <div className="flex items-center justify-between gap-3 border-b pb-3">
-        <span className="text-ui">Repository</span>
-        <ControlSelect
-          label="Repository"
-          value={repoId}
-          onChange={setPicked}
-          options={repos.map((r) => ({ value: r.workspace_id, label: r.alias ?? r.name, title: r.display_path ?? undefined }))}
-        />
-      </div>
-      {/* Keyed so a switch drops the other repository's drafts. */}
+      <SelectRow
+        setting={{ id: "repository-pick", title: "Repository" }}
+        value={repoId}
+        onChange={setPicked}
+        options={repos.map((r) => ({ value: r.workspace_id, label: r.alias ?? r.name, title: r.display_path ?? undefined }))}
+      />
+      {/* Keyed so a switch starts from the other repository's own settings. */}
       <Scripts key={repoId} repoId={repoId} />
     </>
   );
 }
 
-const textareaClass =
-  "bg-input/30 placeholder:text-muted-foreground min-h-24 w-full resize-y rounded-md border px-2 py-1.5 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+const textareaClass = "font-mono text-xs leading-relaxed";
 
 function Scripts({ repoId }: { repoId: string }) {
   const controller = useController();
   const online = useOnline();
   const [values, setValues] = useState<Values | null>(null);
-  const [drafts, setDrafts] = useState<Partial<Record<RepositorySettingKey, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const canImport = useHost((s) =>
-    hasCapability(s.connection.compat, "repository.settings_import"),
-  );
-
-  const load = useCallback((kept: Values) => {
-    setValues(kept);
-    setDrafts({
-      ...Object.fromEntries(SCRIPTS.map((p) => [p.key, text(kept[p.key])])),
-      "files.copy": filesToCopy(kept).join("\n"),
-      env: formatEnv(kept.env ?? {}),
-    });
-  }, []);
+  const [imported, setImported] = useState(0);
+  const canImport = useHost((s) => hasCapability(s.connection.compat, "repository.settings_import"));
 
   useEffect(() => {
     controller.client.request("repository.settings.get", { workspace_id: repoId }).then(
-      (s) => load(s.values),
+      (s) => setValues(s.values),
       (e) => setError(errorMessage(e)),
     );
-  }, [controller, repoId, load]);
+  }, [controller, repoId]);
 
-  const importScripts = () => {
-    setError(null);
-    setNotice(null);
-    controller.client
-      .request("repository.settings.import", { workspace_id: repoId })
-      .then((s) => {
-        load(s.values);
-        setNotice(
-          s.imported.length === 0
-            ? "Nothing imported: these scripts are already set."
-            : `Imported ${s.imported.length === 1 ? "1 script" : `${s.imported.length} scripts`}. Check them before creating a worktree.`,
-        );
-      })
-      .catch((e) => setError(errorMessage(e)));
-  };
+  const importScripts = () =>
+    controller.client.request("repository.settings.import", { workspace_id: repoId }).then((s) => {
+      setValues(s.values);
+      // The imported scripts replace what the fields show.
+      setImported((n) => n + 1);
+      setNotice(
+        s.imported.length === 0
+          ? "Nothing imported: these scripts are already set."
+          : `Imported ${s.imported.length === 1 ? "1 script" : `${s.imported.length} scripts`}. Check them before creating a worktree.`,
+      );
+    });
 
   const update = useCallback(
-    (patch: Values) => {
-      setError(null);
+    (patch: Values) =>
       controller.client
         .request("repository.settings.update", { workspace_id: repoId, values: patch })
-        .then((s) => setValues(s.values))
-        .catch((e) => setError(errorMessage(e)));
-    },
+        .then((s) => setValues(s.values)),
     [controller, repoId],
   );
 
-  const draftOf = (key: RepositorySettingKey) => drafts[key] ?? "";
-  const setDraft = (key: RepositorySettingKey, value: string) => setDrafts((d) => ({ ...d, [key]: value }));
-
-  if (!values) {
-    return error ? (
-      <p className="text-destructive" role="alert">
-        {error}
-      </p>
-    ) : null;
-  }
-
-  const patterns = parsePatterns(draftOf("files.copy"));
-  const env = parseEnv(draftOf("env"));
+  if (!values) return <LoadError error={error} />;
 
   return (
     <>
-      {canImport && (
-        <div className="flex items-center justify-between gap-3 border-b pb-3">
-          <span className="text-muted-foreground">
-            {notice ?? "Fill empty scripts from this repository's Conductor settings."}
-          </span>
-          <Button variant="outline" size="sm" disabled={!online} onClick={importScripts}>
-            Import from Conductor
-          </Button>
-        </div>
-      )}
-      {SCRIPTS.map((p) => {
-        const draft = draftOf(p.key);
-        const over = encoder.encode(draft.trim()).length > MAX_SCRIPT_BYTES;
-        return (
-          <Field key={p.key} id={p.id} title={p.title} description={p.description} problems={over ? [TOO_LONG] : []}>
-            <textarea
-              id={p.id}
-              className={textareaClass}
-              placeholder={p.placeholder}
-              value={draft}
-              disabled={!online}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              aria-invalid={over || undefined}
-              onChange={(e) => setDraft(p.key, e.target.value)}
-              onBlur={() => {
-                const next = draft.trim();
-                if (over || next === text(values[p.key])) return;
-                update({ [p.key]: next === "" ? null : next });
-              }}
-            />
-          </Field>
-        );
-      })}
-      <Field
-        id="files-copy"
-        title="Files to copy"
-        description="Git-ignored files of the repository folder copied into each new worktree, such as .env files Git leaves out. One .gitignore-style pattern per line; lines starting with # are skipped. Leave it empty to copy nothing."
-        problems={patterns.problems}
-      >
-        <textarea
-          id="files-copy"
-          className={textareaClass}
-          placeholder="Nothing is copied"
-          value={draftOf("files.copy")}
-          disabled={!online}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-invalid={patterns.problems.length > 0 || undefined}
-          onChange={(e) => setDraft("files.copy", e.target.value)}
-          onBlur={() => {
-            if (patterns.problems.length > 0 || same(patterns.value, filesToCopy(values))) return;
-            update({ "files.copy": same(patterns.value, DEFAULT_FILES_TO_COPY) ? null : patterns.value });
-          }}
-        />
-      </Field>
-      <EnvField
-        kept={values.env ?? {}}
-        draft={draftOf("env")}
-        parsed={env}
-        online={online}
-        onDraft={(v) => setDraft("env", v)}
-        onSave={() => {
-          if (env.problems.length > 0 || same(entries(env.value), entries(values.env ?? {}))) return;
-          update({ env: Object.keys(env.value).length === 0 ? null : env.value });
-        }}
-      />
+      {canImport && <ImportRow notice={notice} online={online} onImport={importScripts} />}
+      <SettingGroup title="Scripts" />
+      {SCRIPTS.map((p) => (
+        <ScriptField key={`${p.key}:${imported}`} script={p} saved={text(values[p.key])} online={online} update={update} />
+      ))}
+      <SettingGroup title="New worktrees get" />
+      <FilesField saved={filesToCopy(values)} online={online} update={update} />
+      <EnvField kept={values.env ?? {}} online={online} update={update} />
       <PreviewsField
         kept={values["preview.urls"] ?? []}
         online={online}
         onSave={(previews) => update({ "preview.urls": previews.length === 0 ? null : previews })}
       />
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
     </>
   );
 }
 
+function ImportRow({ notice, online, onImport }: { notice: string | null; online: boolean; onImport(): Promise<unknown> }) {
+  const [error, run] = useChange();
+  return (
+    <SettingRow
+      setting={{
+        id: "conductor-import",
+        title: "Import from Conductor",
+        description: notice ?? "Fill empty scripts from this repository's Conductor settings.",
+      }}
+      error={error}
+    >
+      <Button variant="outline" size="sm" disabled={!online} onClick={() => run(onImport)}>
+        Import from Conductor
+      </Button>
+    </SettingRow>
+  );
+}
+
 const TOO_LONG = "Too long for the host to keep. Shorten it to save.";
+
+const sameTrimmed = (a: string, b: string) => a.trim() === b.trim();
+
+function ScriptField({
+  script: p,
+  saved,
+  online,
+  update,
+}: {
+  script: ScriptDef;
+  saved: string;
+  online: boolean;
+  update(patch: Values): Promise<unknown>;
+}) {
+  const over = (d: string) => encoder.encode(d.trim()).length > MAX_SCRIPT_BYTES;
+  const draft = useDraft(
+    saved,
+    (value) => {
+      const next = value.trim();
+      if (over(value) || next === saved) return undefined;
+      return update({ [p.key]: next === "" ? null : next });
+    },
+    sameTrimmed,
+  );
+  return (
+    <Field
+      id={p.id}
+      title={p.title}
+      description={p.description}
+      problems={[...(over(draft.value) ? [TOO_LONG] : []), ...(draft.error ? [draft.error] : [])]}
+    >
+      <Textarea
+        id={p.id}
+        rows={2}
+        className={textareaClass}
+        placeholder={p.placeholder}
+        value={draft.value}
+        disabled={!online}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        invalid={over(draft.value)}
+        onChange={(e) => draft.onChange(e.target.value)}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
+      />
+    </Field>
+  );
+}
+
+function FilesField({
+  saved,
+  online,
+  update,
+}: {
+  saved: readonly string[];
+  online: boolean;
+  update(patch: Values): Promise<unknown>;
+}) {
+  const draft = useDraft(
+    saved.join("\n"),
+    (value) => {
+      const patterns = parsePatterns(value);
+      if (patterns.problems.length > 0 || same(patterns.value, saved)) return undefined;
+      return update({ "files.copy": same(patterns.value, DEFAULT_FILES_TO_COPY) ? null : patterns.value });
+    },
+    (a, b) => same(parsePatterns(a).value, parsePatterns(b).value),
+  );
+  const patterns = parsePatterns(draft.value);
+  return (
+    <Field
+      id="files-copy"
+      title="Files to copy"
+      description="Git-ignored files of the repository folder copied into each new worktree, such as .env files Git leaves out. One .gitignore-style pattern per line; lines starting with # are skipped. Leave it empty to copy nothing."
+      problems={[...patterns.problems, ...(draft.error ? [draft.error] : [])]}
+    >
+      <Textarea
+        id="files-copy"
+        rows={4}
+        className={textareaClass}
+        placeholder="Nothing is copied"
+        value={draft.value}
+        disabled={!online}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        invalid={patterns.problems.length > 0}
+        onChange={(e) => draft.onChange(e.target.value)}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
+      />
+    </Field>
+  );
+}
 
 function Field({
   id,
@@ -282,17 +296,17 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-1.5 border-b pb-3" data-setting-id={id}>
+    <section className="flex flex-col gap-1.5 border-b py-3 last:border-b-0" data-setting-id={id} tabIndex={-1}>
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={id} className="text-ui">
           {title}
         </label>
         {action}
       </div>
-      <span className="text-muted-foreground">{description}</span>
+      <span className="text-muted-foreground text-xs">{description}</span>
       {children}
       {problems.length > 0 && (
-        <div className="text-destructive" role="alert">
+        <div className="text-destructive text-xs" role="alert">
           {problems.map((p) => (
             <p key={p}>{p}</p>
           ))}
@@ -308,18 +322,12 @@ function Field({
  */
 function EnvField({
   kept,
-  draft,
-  parsed,
   online,
-  onDraft,
-  onSave,
+  update,
 }: {
   kept: Record<string, string>;
-  draft: string;
-  parsed: Parsed<Record<string, string>>;
   online: boolean;
-  onDraft: (value: string) => void;
-  onSave: () => void;
+  update(patch: Values): Promise<unknown>;
 }) {
   const names = Object.keys(kept);
   const [shown, setShown] = useState(names.length === 0);
@@ -328,7 +336,7 @@ function EnvField({
   if (!shown && names.length > 0) {
     return (
       <Field
-        id="env-list"
+        id="env"
         title="Environment variables"
         description={description}
         problems={[]}
@@ -338,7 +346,7 @@ function EnvField({
           </Button>
         }
       >
-        <ul id="env-list" aria-label="Environment variables" className="flex flex-col gap-0.5 font-mono text-xs">
+        <ul id="env" aria-label="Environment variables" className="flex flex-col gap-0.5 font-mono text-xs">
           {names.map((n) => (
             <li key={n}>
               {n}=<span className="text-muted-foreground">••••••</span>
@@ -348,22 +356,47 @@ function EnvField({
       </Field>
     );
   }
+  return <EnvEditor kept={kept} online={online} update={update} onHide={names.length > 0 ? () => setShown(false) : undefined} />;
+}
+
+function EnvEditor({
+  kept,
+  online,
+  update,
+  onHide,
+}: {
+  kept: Record<string, string>;
+  online: boolean;
+  update(patch: Values): Promise<unknown>;
+  onHide?(): void;
+}) {
+  const sameEnv = (a: Record<string, string>, b: Record<string, string>) => same(entries(a), entries(b));
+  const draft = useDraft(
+    formatEnv(kept),
+    (value) => {
+      const env = parseEnv(value);
+      if (env.problems.length > 0 || sameEnv(env.value, kept)) return undefined;
+      return update({ env: Object.keys(env.value).length === 0 ? null : env.value });
+    },
+    (a, b) => sameEnv(parseEnv(a).value, parseEnv(b).value),
+  );
+  const parsed = parseEnv(draft.value);
   return (
     <Field
       id="env"
       title="Environment variables"
-      description={description}
-      problems={parsed.problems}
+      description="Set for every agent, terminal and script in the repository's worktrees. The host keeps them in your keychain, not its database. One NAME=value per line, as in a .env file."
+      problems={[...parsed.problems, ...(draft.error ? [draft.error] : [])]}
       action={
-        names.length > 0 && (
+        onHide && (
           <Button
             size="xs"
             variant="outline"
             // Hiding leaves the field, so it saves first.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              onSave();
-              if (parsed.problems.length === 0) setShown(false);
+              draft.flush();
+              if (parsed.problems.length === 0) onHide();
             }}
           >
             Hide values
@@ -371,30 +404,30 @@ function EnvField({
         )
       }
     >
-      <textarea
+      <Textarea
         id="env"
+        rows={3}
         className={textareaClass}
         placeholder={"API_URL=http://localhost:4000\nDATABASE_URL=postgres://localhost/dev"}
-        value={draft}
+        value={draft.value}
         disabled={!online}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
         autoComplete="off"
-        aria-invalid={parsed.problems.length > 0 || undefined}
-        onChange={(e) => onDraft(e.target.value)}
-        onBlur={onSave}
+        invalid={parsed.problems.length > 0}
+        onChange={(e) => draft.onChange(e.target.value)}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
       />
     </Field>
   );
 }
 
-const inputClass =
-  "bg-input/30 placeholder:text-muted-foreground h-7 rounded-md border px-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
-
 /**
  * Where Open goes: a row per page, its name and its address. A row is saved
- * when focus leaves it, so moving from its name to its address saves nothing yet.
+ * when focus leaves it, so moving from its name to its address saves nothing
+ * yet; what is typed also saves when the page or the dialog closes.
  */
 function PreviewsField({
   kept,
@@ -403,24 +436,49 @@ function PreviewsField({
 }: {
   kept: readonly Preview[];
   online: boolean;
-  onSave: (previews: Preview[]) => void;
+  onSave: (previews: Preview[]) => Promise<unknown>;
 }) {
+  const markSaved = useSaved();
   const [rows, setRows] = useState<PreviewRow[]>(() =>
     kept.length > 0 ? kept.map((p) => ({ name: p.name ?? "", url: p.url })) : [BLANK_PREVIEW],
   );
   // What is wrong, as of the last time focus left a row: not while one is typed.
   const [checked, setChecked] = useState<{ problems: string[]; bad: number[] }>({ problems: [], bad: [] });
-  const save = (next: PreviewRow[]) => {
-    const c = checkPreviews(next);
-    setChecked(c);
-    if (c.problems.length > 0 || same(c.value, kept)) return;
-    onSave(c.value);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef({ rows, kept, dirty: false });
+  latest.current.kept = kept;
+  const save = useCallback(
+    (next: PreviewRow[], live = true) => {
+      latest.current.dirty = false;
+      const c = checkPreviews(next);
+      if (live) setChecked(c);
+      if (c.problems.length > 0 || same(c.value, latest.current.kept)) return;
+      if (live) setError(null);
+      onSave(c.value).then(markSaved, (e) => {
+        latest.current.dirty = true;
+        if (live) setError(errorMessage(e));
+      });
+    },
+    [onSave, markSaved],
+  );
+  // Rows typed and not saved yet save when the page or the dialog closes, or the window goes.
+  useEffect(() => {
+    const flush = () => latest.current.dirty && save(latest.current.rows, false);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [save]);
+  const change = (next: PreviewRow[]) => {
+    latest.current.rows = next;
+    latest.current.dirty = true;
+    setRows(next);
   };
-  const edit = (i: number, patch: Partial<PreviewRow>) =>
-    setRows((r) => r.map((row, j) => (j === i ? { ...row, ...patch } : row)));
+  const edit = (i: number, patch: Partial<PreviewRow>) => change(rows.map((row, j) => (j === i ? { ...row, ...patch } : row)));
   const remove = (i: number) => {
     const next = rows.filter((_, j) => j !== i);
-    setRows(next.length > 0 ? next : [BLANK_PREVIEW]);
+    change(next.length > 0 ? next : [BLANK_PREVIEW]);
     save(next);
   };
   return (
@@ -428,7 +486,7 @@ function PreviewsField({
       id="preview-urls"
       title="Preview URLs"
       description="The pages Open in a worktree's terminals goes to, the first by default. Use $ZWIIM_PORT for the worktree's own port. With none, Open goes to the servers its terminals print."
-      problems={checked.problems}
+      problems={[...checked.problems, ...(error ? [error] : [])]}
     >
       <ul className="flex flex-col gap-1.5" aria-label="Preview URLs">
         {rows.map((row, i) => (
@@ -439,26 +497,26 @@ function PreviewsField({
               if (!e.currentTarget.contains(e.relatedTarget)) save(rows);
             }}
           >
-            <input
+            <Input
               aria-label={`Name of preview ${i + 1}`}
-              className={cn(inputClass, "w-28 shrink-0")}
+              className="w-28 shrink-0"
               placeholder="Name"
               value={row.name}
               disabled={!online}
               spellCheck={false}
               onChange={(e) => edit(i, { name: e.target.value })}
             />
-            <input
+            <Input
               id={i === 0 ? "preview-urls" : undefined}
               aria-label={`URL of preview ${i + 1}`}
-              className={cn(inputClass, "min-w-0 flex-1")}
+              className="min-w-0 flex-1 font-mono text-xs"
               placeholder="http://localhost:$ZWIIM_PORT"
               value={row.url}
               disabled={!online}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
-              aria-invalid={checked.bad.includes(i) || undefined}
+              invalid={checked.bad.includes(i)}
               onChange={(e) => edit(i, { url: e.target.value })}
             />
             <Button
@@ -478,7 +536,7 @@ function PreviewsField({
         variant="outline"
         className="self-start"
         disabled={!online || rows.length >= MAX_PREVIEW_URLS}
-        onClick={() => setRows((r) => [...r, BLANK_PREVIEW])}
+        onClick={() => change([...rows, BLANK_PREVIEW])}
       >
         <Plus />
         Add URL

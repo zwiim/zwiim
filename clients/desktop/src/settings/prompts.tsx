@@ -1,13 +1,13 @@
 // How the user wants agents to open pull requests and name branches, in their
 // own words, on the Instructions page. The host keeps them and adds them for
 // agents however a chat was started, so a chat begun from a phone follows them
-// too. Claude Code and Codex read these when a chat starts.
+// too. Claude Code and Codex read these when a chat starts. Each saves itself.
 
-import { useCallback, useEffect, useState } from "react";
-import { MAX_PROMPT_BYTES, type HostSettingKey, type HostSettings } from "@zwiim/sdk";
-import { errorMessage, useController, useOnline } from "@/lib/host-context";
-
-type Values = HostSettings["values"];
+import { MAX_PROMPT_BYTES, type HostSettingKey } from "@zwiim/sdk";
+import { Textarea } from "@/components/ui/textarea";
+import { useOnline } from "@/lib/host-context";
+import { LoadError, useHostSettings, type HostValues } from "@/settings/host-settings";
+import { FieldError, useDraft } from "@/settings/rows";
 
 interface PromptDef {
   key: HostSettingKey;
@@ -21,99 +21,75 @@ const PROMPTS: readonly PromptDef[] = [
   {
     key: "prompts.pull_request",
     id: "prompt-pull-request",
-    title: "Pull requests",
-    description: "When an agent opens a pull request.",
+    title: "When opening a pull request",
+    description: "Read when an agent opens a pull request.",
     placeholder: "Open pull requests as drafts. Start the title with the area changed.",
   },
   {
     key: "prompts.branch_name",
     id: "prompt-branch-name",
-    title: "Branch names",
-    description: "When an agent names the branch of a new worktree.",
+    title: "When naming a branch",
+    description: "Agents rename the placeholder branch of a new worktree.",
     placeholder: "Start with the ticket number, like 123-fix-login.",
   },
 ];
 
 const encoder = new TextEncoder();
+const TOO_LONG = "Too long for the host to keep. Shorten it to save.";
 
 export function PromptsSettings() {
-  const controller = useController();
-  const online = useOnline();
-  const [values, setValues] = useState<Values | null>(null);
-  const [drafts, setDrafts] = useState<Partial<Record<HostSettingKey, string>>>({});
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    controller.client.request("settings.get", {}).then(
-      (s) => {
-        setValues(s.values);
-        setDrafts(Object.fromEntries(PROMPTS.map((p) => [p.key, text(s.values[p.key])])));
-      },
-      (e) => setError(errorMessage(e)),
-    );
-  }, [controller]);
-
-  const save = useCallback(
-    (key: HostSettingKey, draft: string) => {
-      const next = draft.trim();
-      if (next === text(values?.[key])) return;
-      setError(null);
-      controller.client
-        .request("settings.update", { values: { [key]: next === "" ? null : next } })
-        .then((s) => setValues(s.values))
-        .catch((e) => setError(errorMessage(e)));
-    },
-    [controller, values],
-  );
-
-  if (!values) {
-    return error ? (
-      <p className="text-destructive" role="alert">
-        {error}
-      </p>
-    ) : null;
-  }
-
+  const { values, error, update } = useHostSettings();
+  if (!values) return <LoadError error={error} />;
   return (
     <>
-      {PROMPTS.map((p) => {
-        const draft = drafts[p.key] ?? "";
-        const over = encoder.encode(draft.trim()).length > MAX_PROMPT_BYTES;
-        return (
-          <section key={p.key} className="flex flex-col gap-1.5 border-b pb-3" data-setting-id={p.id}>
-            <label htmlFor={p.id} className="text-ui">
-              {p.title}
-            </label>
-            <span className="text-muted-foreground">{p.description}</span>
-            <textarea
-              id={p.id}
-              className="bg-input/30 placeholder:text-muted-foreground min-h-20 w-full resize-y rounded-md border px-2 py-1.5 leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              placeholder={p.placeholder}
-              value={draft}
-              disabled={!online}
-              aria-invalid={over || undefined}
-              onChange={(e) => setDrafts((d) => ({ ...d, [p.key]: e.target.value }))}
-              onBlur={() => {
-                if (!over) save(p.key, draft);
-              }}
-            />
-            {over && (
-              <p className="text-destructive" role="alert">
-                Too long for the host to keep. Shorten it to save.
-              </p>
-            )}
-          </section>
-        );
-      })}
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      {PROMPTS.map((p) => (
+        <PromptField key={p.key} prompt={p} saved={text(values[p.key])} update={update} />
+      ))}
     </>
   );
 }
 
-function text(v: Values[string] | undefined): string {
+function PromptField({
+  prompt: p,
+  saved,
+  update,
+}: {
+  prompt: PromptDef;
+  saved: string;
+  update(patch: HostValues): Promise<unknown>;
+}) {
+  const online = useOnline();
+  const over = (draft: string) => encoder.encode(draft.trim()).length > MAX_PROMPT_BYTES;
+  const draft = useDraft(saved, (value) => {
+    const next = value.trim();
+    if (over(value) || next === saved) return undefined;
+    return update({ [p.key]: next === "" ? null : next });
+  }, sameTrimmed);
+  const tooLong = over(draft.value);
+  return (
+    <section className="flex flex-col gap-1.5 border-b py-3 last:border-b-0" data-setting-id={p.id} tabIndex={-1}>
+      <label htmlFor={p.id} className="text-ui">
+        {p.title}
+      </label>
+      <span className="text-muted-foreground text-xs">{p.description}</span>
+      <Textarea
+        id={p.id}
+        rows={3}
+        placeholder={p.placeholder}
+        value={draft.value}
+        disabled={!online}
+        invalid={tooLong || !!draft.error}
+        onChange={(e) => draft.onChange(e.target.value)}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
+      />
+      <FieldError error={tooLong ? TOO_LONG : draft.error} />
+    </section>
+  );
+}
+
+const sameTrimmed = (a: string, b: string) => a.trim() === b.trim();
+
+function text(v: HostValues[string] | undefined): string {
   return typeof v === "string" ? v : "";
 }

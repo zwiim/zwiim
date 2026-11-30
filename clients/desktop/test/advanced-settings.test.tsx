@@ -7,7 +7,7 @@ import { HostProvider } from "@/lib/host-context";
 import { rememberWelcomed } from "@/lib/prefs";
 import { scrollbackLines } from "@/panels/TerminalPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
-import { openMenu, openSettings } from "./ui";
+import { on, openMenu, openSettings, settingRow } from "./ui";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -99,7 +99,7 @@ describe("advanced settings", () => {
     const dialog = openSettings("Git & GitHub");
     await tick();
     const toggle = dialog.getByTestId("push-sets-upstream") as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
+    expect(on(toggle)).toBe(true);
     fireEvent.click(toggle);
     await tick();
     fireEvent.click(dialog.getByTestId("push-sets-upstream"));
@@ -113,7 +113,7 @@ describe("advanced settings", () => {
     const c = await mount(host(), bridge({ folders: { reveal } }));
     const dialog = openSettings("Advanced");
     await tick();
-    const folders = within(dialog.getByText("Folders").closest("section")!);
+    const folders = settingRow("host-folders");
     expect(folders.getByText(FOLDERS.worktrees)).toBeTruthy();
     expect(folders.queryByText(FOLDERS.data)).toBeNull();
     expect(folders.queryByText("Data")).toBeNull();
@@ -127,7 +127,7 @@ describe("advanced settings", () => {
     const dialog = openSettings("Advanced");
     await tick();
     expect(dialog.getByText(FOLDERS.repositories)).toBeTruthy();
-    expect(within(dialog.getByText("Folders").closest("section")!).queryByRole("button", { name: "Show" })).toBeNull();
+    expect(settingRow("host-folders").queryByRole("button", { name: "Show" })).toBeNull();
     c.dispose();
   });
 
@@ -191,11 +191,11 @@ describe("terminal scrollback", () => {
     const dialog = openSettings("Browser");
     await tick();
     const toggle = dialog.getByTestId("browser-agent-passwords") as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    expect(on(toggle)).toBe(false);
     expect(dialog.getByText(/only on this computer's dev servers/)).toBeTruthy();
     fireEvent.click(toggle);
     await tick();
-    expect((dialog.getByTestId("browser-agent-passwords") as HTMLInputElement).checked).toBe(true);
+    expect(on(dialog.getByTestId("browser-agent-passwords"))).toBe(true);
     fireEvent.click(dialog.getByTestId("browser-agent-passwords"));
     await tick();
     expect(updates(t)).toEqual([{ "browser.agent_passwords": true }, { "browser.agent_passwords": null }]);
@@ -208,7 +208,7 @@ describe("terminal scrollback", () => {
     const dialog = openSettings("Browser");
     await tick();
     const toggle = dialog.getByTestId("browser-agent-ask-sites") as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    expect(on(toggle)).toBe(false);
     expect(dialog.getByText(/the page waits until you allow it/)).toBeTruthy();
     fireEvent.click(toggle);
     await tick();
@@ -222,7 +222,7 @@ describe("terminal scrollback", () => {
     const dialog = openSettings("Browser");
     await tick();
     const toggle = dialog.getByTestId("browser-open-dev-servers") as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
+    expect(on(toggle)).toBe(true);
     fireEvent.click(toggle);
     await tick();
     expect(updates(t)).toEqual([{ "browser.open_dev_servers": false }]);

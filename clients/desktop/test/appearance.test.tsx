@@ -36,7 +36,7 @@ import {
 import { applyTheme } from "@/lib/theme";
 import boot from "../public/theme-boot.js?raw";
 import { FakeTransport, tick } from "./fakes";
-import { openSettings } from "./ui";
+import { on, openSettings } from "./ui";
 
 // Vitest hands CSS imports back empty, so read the file; the package has no Node types.
 declare const process: { cwd(): string };
@@ -388,7 +388,7 @@ describe("Appearance settings", () => {
 
     const preview = () => within(dialog.getByTestId("markdown-style-preview")).getByTestId("markdown");
     expect(preview().className).not.toContain("markdown-book");
-    fireEvent.change(dialog.getByRole("combobox", { name: "Markdown files" }), { target: { value: "book" } });
+    fireEvent.click(within(dialog.getByRole("radiogroup", { name: "Markdown files" })).getByRole("radio", { name: "Book" }));
     expect(markdownStyle()).toBe("book");
     await tick();
     expect(preview().className).toContain("markdown-book");
@@ -429,10 +429,10 @@ describe("Appearance settings", () => {
     const stop = watchAppearance(bridge());
     const c = await mount(bridge());
     const dialog = openSettings("Appearance");
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Reduce motion" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Reduce motion" }));
     expect(reduceMotion()).toBe(true);
     expect(document.documentElement.classList.contains("reduce-motion")).toBe(true);
-    fireEvent.click(dialog.getByRole("checkbox", { name: "Reduce motion" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Reduce motion" }));
     expect(document.documentElement.classList.contains("reduce-motion")).toBe(false);
     c.dispose();
     stop();

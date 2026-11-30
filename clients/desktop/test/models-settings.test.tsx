@@ -84,12 +84,19 @@ describe("models settings", () => {
     // Codex cannot run on this host: nothing to choose from.
     expect(dialog.getByText("Set up Codex to choose")).toBeTruthy();
 
-    fireEvent.change(dialog.getByLabelText("Default mode"), { target: { value: "plan" } });
+    const mode = within(dialog.getByRole("radiogroup", { name: "Mode" }));
+    expect(mode.getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(mode.getByRole("radio", { name: "Plan" }));
     await tick();
     expect(updates(t)).toEqual([{ "defaults.mode": "plan" }]);
-    expect((dialog.getByLabelText("Default mode") as HTMLSelectElement).value).toBe("plan");
+    expect(mode.getByRole("radio", { name: "Plan" }).getAttribute("aria-checked")).toBe("true");
+    // Auto is the host's default, so choosing it keeps the mode unset.
+    fireEvent.click(mode.getByRole("radio", { name: "Auto" }));
+    await tick();
+    expect(updates(t).at(-1)).toEqual({ "defaults.mode": null });
     // New chats read the defaults from the agent list, so it is read again.
     expect(t.calls.filter((x) => x.op === "agent.list").length).toBeGreaterThan(1);
+    expect(screen.getByTestId("settings-saved").textContent).toBe("Saved");
     c.dispose();
   });
 

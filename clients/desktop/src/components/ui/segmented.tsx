@@ -20,16 +20,22 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   label,
+  disabled,
 }: {
   value: T;
   options: Option<T>[];
   onChange(value: T): void;
   label: string;
+  /** Every option off at once, as while the host is out of reach. */
+  disabled?: boolean;
 }) {
+  if (disabled) options = options.map((o) => ({ ...o, disabled: true }));
   const id = useId();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const enabled = options.flatMap((o, i) => (o.disabled ? [] : [i]));
-  const selected = enabled.find((i) => options[i].value === value) ?? enabled[0];
+  // With every option off, the chosen one still takes Tab, so it can be read.
+  const selected =
+    enabled.find((i) => options[i].value === value) ?? enabled[0] ?? Math.max(0, options.findIndex((o) => o.value === value));
 
   const go = (index: number | undefined) => {
     if (index === undefined) return;

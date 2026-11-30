@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
 import { Workbench } from "@/App";
@@ -7,7 +7,7 @@ import { HostProvider } from "@/lib/host-context";
 import { deviceNoun } from "@/lib/platform";
 import { rememberWelcomed, theme } from "@/lib/prefs";
 import { FakeTransport, tick } from "./fakes";
-import { closeMenu, openMenu, openSettings } from "./ui";
+import { closeMenu, on, openMenu, openSettings } from "./ui";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -194,6 +194,51 @@ describe("searching settings", () => {
   });
 });
 
+describe("saving", () => {
+  const saved = () => screen.getByTestId("settings-saved").textContent;
+
+  it("says Saved after a change, never for what a page loads", async () => {
+    const c = await mount();
+    const dialog = openSettings("General");
+    await tick();
+    expect(saved()).toBe("");
+    fireEvent.click(dialog.getByRole("switch", { name: "Always show context usage" }));
+    expect(saved()).toBe("Saved");
+    fireEvent.click(within(dialog.getByRole("navigation", { name: "Settings sections" })).getByText("Appearance"));
+    await tick();
+    c.dispose();
+  });
+
+  it("steps the terminal text size with the arrow keys on its value", async () => {
+    const c = await mount();
+    const dialog = openSettings("Appearance");
+    const size = dialog.getByRole("spinbutton", { name: "Terminal text size" });
+    expect(size.getAttribute("aria-valuetext")).toBe("12px");
+    fireEvent.keyDown(size, { key: "ArrowUp" });
+    expect(dialog.getByRole("spinbutton", { name: "Terminal text size" }).getAttribute("aria-valuetext")).toBe("13px");
+    fireEvent.keyDown(size, { key: "ArrowLeft" });
+    fireEvent.keyDown(size, { key: "ArrowDown" });
+    expect(dialog.getByRole("spinbutton", { name: "Terminal text size" }).getAttribute("aria-valuenow")).toBe("11");
+    fireEvent.keyDown(size, { key: "Home" });
+    expect(dialog.getByRole("spinbutton", { name: "Terminal text size" }).getAttribute("aria-valuenow")).toBe("9");
+    expect(saved()).toBe("Saved");
+    c.dispose();
+  });
+
+  it("has no checkboxes and no Save buttons", async () => {
+    const c = await mount();
+    const nav = within(openSettings("General").getByRole("navigation", { name: "Settings sections" }));
+    for (const page of ["General", "Appearance", "Account", "Agents & models", "Devices", "Advanced", "About"]) {
+      fireEvent.click(nav.getByText(page));
+      await tick();
+      const dialog = screen.getByRole("dialog", { name: "Settings" });
+      expect(dialog.querySelector('input[type="checkbox"]'), page).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "Save" }), page).toBeNull();
+    }
+    c.dispose();
+  });
+});
+
 describe("theme", () => {
   it("follows the choice made in Appearance and remembers it", async () => {
     const c = await mount();
@@ -247,12 +292,12 @@ describe("keeping the Mac reachable", () => {
     await tick();
     const group = dialog.getByRole("radiogroup", { name: KEEP_REACHABLE });
     expect(group).toBeTruthy();
-    expect(dialog.getByRole("radio", { name: "Always (recommended)" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(dialog.getByRole("radio", { name: "Only while agents work" }));
+    expect(dialog.getByRole("radio", { name: "Always" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(dialog.getByRole("radio", { name: "While agents work" }));
     await tick();
-    expect(dialog.getByRole("radio", { name: "Only while agents work" }).getAttribute("aria-checked")).toBe("true");
+    expect(dialog.getByRole("radio", { name: "While agents work" }).getAttribute("aria-checked")).toBe("true");
     const battery = screen.getByTestId("keep-awake-battery") as HTMLInputElement;
-    expect(battery.checked).toBe(false);
+    expect(on(battery)).toBe(false);
     fireEvent.click(battery);
     await tick();
     fireEvent.click(dialog.getByRole("radio", { name: "Never" }));
@@ -406,13 +451,13 @@ describe("staying awake with the lid closed", () => {
     const dialog = openSettings("General");
     await tick();
     const row = screen.getByTestId("keep-awake-lid");
-    const box = dialog.getByRole("checkbox", { name: "Stay awake with the lid closed" }) as HTMLInputElement;
-    expect(box.checked).toBe(false);
+    const box = dialog.getByRole("switch", { name: "Stay awake with the lid closed" }) as HTMLInputElement;
+    expect(on(box)).toBe(false);
     expect(row.textContent).toContain("Don't put the Mac in a bag while this is on.");
     fireEvent.click(box);
     await tick();
     expect(t.calls.filter((x) => x.op === "host.keep_awake.set").map((x) => x.params)).toEqual([{ lid_closed: true }]);
-    expect((dialog.getByRole("checkbox", { name: "Stay awake with the lid closed" }) as HTMLInputElement).checked).toBe(
+    expect(on(dialog.getByRole("switch", { name: "Stay awake with the lid closed" }))).toBe(
       true,
     );
     c.dispose();
@@ -426,7 +471,7 @@ describe("staying awake with the lid closed", () => {
     const dialog = openSettings("General");
     await tick();
     expect(screen.getByTestId("keep-awake-lid")).toBeTruthy();
-    expect(dialog.queryByRole("checkbox", { name: "Stay awake with the lid closed" })).toBeNull();
+    expect(dialog.queryByRole("switch", { name: "Stay awake with the lid closed" })).toBeNull();
     const reads = () => t.calls.filter((x) => x.op === "host.keep_awake.status").length;
     const before = reads();
     fireEvent.click(dialog.getByRole("button", { name: "Set up" }));

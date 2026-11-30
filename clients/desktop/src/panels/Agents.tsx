@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import type { AgentAuthStatus, AgentSummary } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { ProgressBar } from "@/panels/GithubCloneDialog";
@@ -182,20 +184,16 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
                     if (key.trim()) void saveKey();
                   }}
                 >
-                  <select
-                    className="bg-input/30 rounded-md border px-1.5 py-1 text-xs"
-                    aria-label="Provider"
-                    value={provider}
-                    onChange={(e) => setProvider(e.target.value)}
-                  >
-                    {OPENCODE_PROVIDERS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    className="bg-input/30 min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-xs"
+                  <div className="w-36 shrink-0">
+                    <Select
+                      label="Provider"
+                      value={provider}
+                      onChange={setProvider}
+                      options={OPENCODE_PROVIDERS.map((p) => ({ value: p.id, label: p.name }))}
+                    />
+                  </div>
+                  <Input
+                    className="flex-1 font-mono text-xs"
                     type="password"
                     aria-label={`${providerName(provider)} API key`}
                     autoComplete="off"
@@ -271,8 +269,8 @@ export function AgentsSettings({ remote }: { remote: boolean }) {
                     if (key.trim()) void saveKey();
                   }}
                 >
-                  <input
-                    className="bg-input/30 min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-xs"
+                  <Input
+                    className="flex-1 font-mono text-xs"
                     type="password"
                     aria-label={info.keyName}
                     placeholder={info.keyHint}

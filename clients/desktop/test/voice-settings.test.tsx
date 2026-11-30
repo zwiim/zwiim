@@ -122,7 +122,7 @@ describe("Voice settings", () => {
   it("gives every row a searchable deep link and saves microphone and vocabulary choices", async () => {
     panel(bridge());
     await screen.findByRole("option", { name: "Mac microphone" });
-    fireEvent.change(screen.getByRole("combobox", { name: "Input" }), {
+    fireEvent.change(screen.getByRole("combobox", { name: "Microphone" }), {
       target: { value: "Mac microphone" },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "Word" }), {

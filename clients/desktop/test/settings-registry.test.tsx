@@ -15,6 +15,7 @@ import {
 import { searchSettings } from "@/settings/search";
 import { FoldFinishedTurnsToggle } from "@/settings/general";
 import { foldFinishedTurns } from "@/lib/prefs";
+import { on } from "./ui";
 
 function bridge(extra: Partial<NativeBridge> = {}): NativeBridge {
   return {
@@ -141,7 +142,8 @@ describe("settings registry", () => {
       "instructions-conflicts",
       "prompt-pull-request",
       "prompt-branch-name",
-      "instructions-repository",
+      "instructions-repo-general",
+      "instructions-repo-conflicts",
     ]);
   });
 
@@ -283,7 +285,7 @@ describe("Finished turns start folded", () => {
     expect(foldFinishedTurns()).toBe(true);
     render(<FoldFinishedTurnsToggle setting={meta} />);
     const box = screen.getByTestId<HTMLInputElement>("fold-finished-turns");
-    expect(box.checked).toBe(true);
+    expect(on(box)).toBe(true);
     fireEvent.click(box);
     expect(foldFinishedTurns()).toBe(false);
     cleanup();

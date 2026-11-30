@@ -3,7 +3,7 @@
 // markdown file reads. Local to this computer.
 
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, FileText, Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
+import { Check, ChevronDown, FileText, Monitor, Moon, Sun } from "lucide-react";
 import { Markdown } from "@/components/Markdown";
 import {
   fontChoices,
@@ -50,43 +50,29 @@ import {
 import { applyTheme } from "@/lib/theme";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
-import { ControlSelect } from "@/panels/OptionsBar";
+import { Select } from "@/components/ui/select";
 import type { SettingMeta } from "@/settings/registry";
-import { SettingRow, ToggleRow } from "@/settings/rows";
+import { SegmentedRow, SelectRow, SettingRow, StepperRow, SwitchRow, useChange, useSaved } from "@/settings/rows";
 
 const THEMES: { value: Theme; label: string; icon: typeof Sun }[] = [
-  { value: "system", label: "System", icon: Monitor },
   { value: "light", label: "Light", icon: Sun },
   { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
 ];
 
 export function ThemeSetting({ setting }: { setting: SettingMeta }) {
   const [current, setCurrent] = useState(theme);
   return (
-    <SettingRow setting={setting}>
-      <div className="bg-muted flex gap-0.5 rounded-lg p-0.5" role="radiogroup" aria-label={setting.title}>
-        {THEMES.map((t) => (
-          <button
-            key={t.value}
-            className={cn(
-              "grid size-7 place-items-center rounded-md transition-colors",
-              current === t.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-            )}
-            role="radio"
-            aria-checked={current === t.value}
-            aria-label={t.label}
-            title={t.label}
-            onClick={() => {
-              rememberTheme(t.value);
-              applyTheme(t.value);
-              setCurrent(t.value);
-            }}
-          >
-            <t.icon className="size-3.5" />
-          </button>
-        ))}
-      </div>
-    </SettingRow>
+    <SegmentedRow
+      setting={setting}
+      value={current}
+      options={THEMES.map((t) => ({ value: t.value, label: t.label, icon: <t.icon /> }))}
+      onChange={(value) => {
+        rememberTheme(value);
+        applyTheme(value);
+        setCurrent(value);
+      }}
+    />
   );
 }
 
@@ -152,6 +138,11 @@ function PalettePreview({ colors }: { colors: PaletteSwatch }) {
 
 export function PaletteSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(palette);
+  const saved = useSaved();
+  const pick = (value: Palette) => {
+    rememberPalette(value);
+    saved();
+  };
   const dark = useWindowDark();
   const cards = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -160,7 +151,7 @@ export function PaletteSetting({ setting }: { setting: SettingMeta }) {
     if (!step) return;
     e.preventDefault();
     const to = (from + step + PALETTES.length) % PALETTES.length;
-    rememberPalette(PALETTES[to]!.value);
+    pick(PALETTES[to]!.value);
     cards.current[to]?.focus();
   }
 
@@ -184,7 +175,7 @@ export function PaletteSetting({ setting }: { setting: SettingMeta }) {
                 "hover:bg-muted flex flex-col gap-2 rounded-popover border p-2 text-left transition-[box-shadow,background-color]",
                 current === p.value && "ring-ring ring-2",
               )}
-              onClick={() => rememberPalette(p.value)}
+              onClick={() => pick(p.value)}
               onKeyDown={(e) => move(e, i)}
             >
               <PalettePreview colors={dark ? p.dark : p.light} />
@@ -193,70 +184,33 @@ export function PaletteSetting({ setting }: { setting: SettingMeta }) {
           ))}
         </div>
       }
-    >
-      {null}
-    </SettingRow>
+    />
   );
 }
 
 export function ReduceMotionToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(reduceMotion);
-  return <ToggleRow setting={setting} testId="reduce-motion" checked={on} onChange={rememberReduceMotion} />;
-}
-
-/** A value stepped down and up, shown between its two buttons; the value itself resets it. */
-function Stepper({
-  label,
-  value,
-  canDown,
-  canUp,
-  onDown,
-  onUp,
-  onReset,
-}: {
-  label: string;
-  value: string;
-  canDown: boolean;
-  canUp: boolean;
-  onDown(): void;
-  onUp(): void;
-  onReset(): void;
-}) {
-  const step =
-    "text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground grid size-7 place-items-center rounded-md transition-colors disabled:opacity-40";
-  return (
-    <div className="bg-muted flex items-center gap-0.5 rounded-lg p-0.5" role="group" aria-label={label}>
-      <button className={step} aria-label={`Smaller ${label.toLowerCase()}`} disabled={!canDown} onClick={onDown}>
-        <Minus className="size-3.5" />
-      </button>
-      <button
-        className="text-ui hover:bg-background min-w-12 rounded-md px-1.5 py-1 font-mono tabular-nums transition-colors"
-        title={`Reset ${label.toLowerCase()}`}
-        onClick={onReset}
-      >
-        {value}
-      </button>
-      <button className={step} aria-label={`Larger ${label.toLowerCase()}`} disabled={!canUp} onClick={onUp}>
-        <Plus className="size-3.5" />
-      </button>
-    </div>
-  );
+  return <SwitchRow setting={setting} testId="reduce-motion" checked={on} onChange={rememberReduceMotion} />;
 }
 
 export function ZoomSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(zoom);
+  const min = ZOOM_LEVELS[0];
+  const max = ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
   return (
-    <SettingRow setting={setting}>
-      <Stepper
-        label="Zoom"
-        value={`${Math.round(current * 100)}%`}
-        canDown={current > ZOOM_LEVELS[0]}
-        canUp={current < ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
-        onDown={() => rememberZoom(stepZoom(current, -1))}
-        onUp={() => rememberZoom(stepZoom(current, 1))}
-        onReset={() => rememberZoom(1)}
-      />
-    </SettingRow>
+    <StepperRow
+      setting={setting}
+      value={Math.round(current * 100)}
+      text={`${Math.round(current * 100)}%`}
+      min={Math.round(min * 100)}
+      max={Math.round(max * 100)}
+      canDown={current > min}
+      canUp={current < max}
+      onDown={() => rememberZoom(stepZoom(current, -1))}
+      onUp={() => rememberZoom(stepZoom(current, 1))}
+      onReset={() => rememberZoom(1)}
+      onEnd={(end) => rememberZoom(end === "min" ? min : max)}
+    />
   );
 }
 
@@ -287,6 +241,7 @@ function FontSetting({
   preview(fontFamily: string): ReactNode;
 }) {
   const saved = usePref(() => fonts()[font]);
+  const markSaved = useSaved();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
@@ -331,7 +286,10 @@ function FontSetting({
 
   function pick(row: FontRow | undefined) {
     if (!row) return;
-    if (row.name !== saved) rememberFonts({ [font]: row.name } as Partial<Fonts>);
+    if (row.name !== saved) {
+      rememberFonts({ [font]: row.name } as Partial<Fonts>);
+      markSaved();
+    }
     setOpen(false);
   }
 
@@ -520,23 +478,25 @@ export function TerminalFontSetting({ setting, bridge }: { setting: SettingMeta;
 export function TerminalSizeSetting({ setting }: { setting: SettingMeta }) {
   const size = usePref(() => fonts().terminalSize);
   return (
-    <SettingRow setting={setting}>
-      <Stepper
-        label="Terminal text size"
-        value={`${size}px`}
-        canDown={size > TERMINAL_SIZE_MIN}
-        canUp={size < TERMINAL_SIZE_MAX}
-        onDown={() => rememberFonts({ terminalSize: size - 1 })}
-        onUp={() => rememberFonts({ terminalSize: size + 1 })}
-        onReset={() => rememberFonts({ terminalSize: TERMINAL_SIZE_DEFAULT })}
-      />
-    </SettingRow>
+    <StepperRow
+      setting={setting}
+      value={size}
+      text={`${size}px`}
+      min={TERMINAL_SIZE_MIN}
+      max={TERMINAL_SIZE_MAX}
+      canDown={size > TERMINAL_SIZE_MIN}
+      canUp={size < TERMINAL_SIZE_MAX}
+      onDown={() => rememberFonts({ terminalSize: size - 1 })}
+      onUp={() => rememberFonts({ terminalSize: size + 1 })}
+      onReset={() => rememberFonts({ terminalSize: TERMINAL_SIZE_DEFAULT })}
+      onEnd={(end) => rememberFonts({ terminalSize: end === "min" ? TERMINAL_SIZE_MIN : TERMINAL_SIZE_MAX })}
+    />
   );
 }
 
 export function SoftDarkToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(softDark);
-  return <ToggleRow setting={setting} testId="soft-dark" checked={on} onChange={rememberSoftDark} />;
+  return <SwitchRow setting={setting} testId="soft-dark" checked={on} onChange={rememberSoftDark} />;
 }
 
 const COLOR_VISIONS: { value: ColorVision; label: string }[] = [
@@ -547,21 +507,12 @@ const COLOR_VISIONS: { value: ColorVision; label: string }[] = [
 
 export function ColorVisionSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(colorVision);
-  return (
-    <SettingRow setting={setting}>
-      <ControlSelect
-        label={setting.title}
-        value={current}
-        onChange={(v) => rememberColorVision(v as ColorVision)}
-        options={COLOR_VISIONS}
-      />
-    </SettingRow>
-  );
+  return <SelectRow setting={setting} value={current} options={COLOR_VISIONS} onChange={rememberColorVision} />;
 }
 
 export function CodeLigaturesToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(codeLigatures);
-  return <ToggleRow setting={setting} testId="code-ligatures" checked={on} onChange={rememberCodeLigatures} />;
+  return <SwitchRow setting={setting} testId="code-ligatures" checked={on} onChange={rememberCodeLigatures} />;
 }
 
 const CODE_THEME_OPTIONS = CODE_THEMES.map((t) => ({ value: t.id, label: t.label }));
@@ -574,8 +525,10 @@ export function branchFor(task: Task, prefix = "zwiim") {
 
 export function CodeThemeSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(codeTheme);
+  const [error, run] = useChange();
   return (
     <SettingRow
+      error={error}
       setting={setting}
       below={
         <pre
@@ -589,12 +542,14 @@ export function CodeThemeSetting({ setting }: { setting: SettingMeta }) {
         </pre>
       }
     >
-      <ControlSelect
-        label={setting.title}
-        value={current}
-        onChange={(v) => rememberCodeTheme(v as CodeTheme)}
-        options={CODE_THEME_OPTIONS}
-      />
+      <div className="w-48">
+        <Select
+          label={setting.title}
+          value={current}
+          onChange={(v) => run(() => rememberCodeTheme(v))}
+          options={CODE_THEME_OPTIONS}
+        />
+      </div>
     </SettingRow>
   );
 }
@@ -613,7 +568,10 @@ The host now **keeps** each terminal's output across restarts, so a long build i
 export function MarkdownStyleSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(markdownStyle);
   return (
-    <SettingRow
+    <SegmentedRow
+      value={current}
+      options={MARKDOWN_STYLES}
+      onChange={rememberMarkdownStyle}
       setting={setting}
       below={
         <div className="bg-card overflow-hidden rounded-lg border" aria-hidden data-testid="markdown-style-preview">
@@ -623,13 +581,6 @@ export function MarkdownStyleSetting({ setting }: { setting: SettingMeta }) {
           />
         </div>
       }
-    >
-      <ControlSelect
-        label={setting.title}
-        value={current}
-        onChange={(v) => rememberMarkdownStyle(v as MarkdownStyle)}
-        options={MARKDOWN_STYLES}
-      />
-    </SettingRow>
+    />
   );
 }

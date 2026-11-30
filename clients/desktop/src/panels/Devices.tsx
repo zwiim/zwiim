@@ -3,6 +3,7 @@ import { Check, Copy, Loader2 } from "lucide-react";
 import { renderSVG } from "uqr";
 import type { BrowserAccess, CloudStatus, DeviceInfo, KeyPairingInvitation, LanStatus } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { enableRemoteAccess } from "@/lib/remote";
@@ -125,20 +126,15 @@ export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
                 </span>
               </div>
               {d.status === "trusted" && (
-                <select
-                  className="border-input bg-background h-6 rounded-md border px-1 text-xs disabled:opacity-50"
-                  aria-label={`What ${d.device_name} may do with this Mac's browser`}
-                  title="Its sessions' tabs only; your own tabs stay on this Mac"
-                  value={d.browser_access}
-                  disabled={!online || busy !== null}
-                  onChange={(e) => void setBrowserAccess(d, e.target.value as BrowserAccess)}
-                >
-                  {BROWSER_ACCESS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="w-48 shrink-0" title="Its sessions' tabs only; your own tabs stay on this Mac">
+                  <Select
+                    label={`What ${d.device_name} may do with this Mac's browser`}
+                    value={d.browser_access}
+                    disabled={!online || busy !== null}
+                    options={BROWSER_ACCESS}
+                    onChange={(v) => void setBrowserAccess(d, v)}
+                  />
+                </div>
               )}
               {d.status === "trusted" && (
                 <Button

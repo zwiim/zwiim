@@ -48,3 +48,6 @@ export function settingRow(id: string) {
   if (!el) throw new Error(`no settings row "${id}"`);
   return within(el);
 }
+
+/** Whether a switch (role=switch) is on. */
+export const on = (el: Element) => el.getAttribute("aria-checked") === "true";

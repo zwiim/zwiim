@@ -6,11 +6,13 @@ export function Switch({
   onChange,
   label,
   disabled,
+  testId,
 }: {
   checked: boolean;
   onChange(on: boolean): void;
   label: string;
   disabled?: boolean;
+  testId?: string;
 }) {
   return (
     <button
@@ -19,6 +21,7 @@ export function Switch({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
+      data-testid={testId}
       onClick={() => onChange(!checked)}
       className={cn(
         "inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors duration-120 ease-std disabled:cursor-not-allowed disabled:opacity-50",
@@ -28,8 +31,10 @@ export function Switch({
       <span
         aria-hidden="true"
         className={cn(
-          "size-4 rounded-full bg-white shadow-sm transition-[translate] duration-150 ease-std",
-          checked ? "translate-x-4" : "translate-x-0",
+          "size-4 rounded-full shadow-sm transition-[translate,background-color] duration-150 ease-std",
+          // On, the thumb takes the brand's own text color: white on the light themes' blue, ink on the dark
+          // themes' pale blue, where white would be about 2.2:1.
+          checked ? "bg-brand-foreground translate-x-4" : "translate-x-0 bg-white",
         )}
       />
     </button>

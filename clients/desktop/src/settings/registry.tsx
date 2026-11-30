@@ -29,8 +29,7 @@ import { AgentsSettings } from "@/panels/Agents";
 import { ConnectionModeChooser, type RemoteLink } from "@/panels/ConnectionStatus";
 import { CONTEXT_NEARLY_FULL } from "@/panels/ContextRing";
 import { DevicesSettings } from "@/panels/Devices";
-import { GithubSettings } from "@/panels/Github";
-import { InstructionsSettings } from "@/panels/Instructions";
+import { InstructionsPage } from "@/panels/Instructions";
 import {
   CodeFontSetting,
   CodeLigaturesToggle,
@@ -55,11 +54,12 @@ import {
   TurnSoundToggle,
 } from "@/settings/chat";
 import { FoldFinishedTurnsToggle, HostLoginToggle, KeepReachable } from "@/settings/general";
-import { AutoMergeToggle, GitSettings, PushUpstreamSetting } from "@/settings/git";
-import { BrowserAutoOpenSetting, BrowserSettings } from "@/settings/browser";
+import { GitPage } from "@/settings/git";
+import { BrowserSettings } from "@/settings/browser";
 import { ModelsSettings } from "@/settings/models";
 import { PromptsSettings } from "@/settings/prompts";
 import { RepositorySettings } from "@/settings/repository";
+import { SettingGroup } from "@/settings/rows";
 import { VOICE_SETTINGS } from "@/settings/voice";
 
 /** The pages, in the order the navigation lists them. */
@@ -240,10 +240,11 @@ export const TABS: readonly TabDef[] = [
     keywords: ["custom", "agent", "rules", "repository", "merge", "conflicts", "system prompt", "prompts", "pull request", "branch"],
     available: (ctx) => ctx.instructions || ctx.promptSettings,
     panel: (ctx) => (
-      <>
-        {ctx.instructions && <InstructionsSettings workspaceId={ctx.workspaceId ?? null} />}
-        {ctx.promptSettings && <PromptsSettings />}
-      </>
+      <InstructionsPage
+        workspaceId={ctx.workspaceId ?? null}
+        instructions={ctx.instructions}
+        prompts={ctx.promptSettings && <PromptsSettings />}
+      />
     ),
   },
   {
@@ -253,13 +254,7 @@ export const TABS: readonly TabDef[] = [
     group: "This Mac",
     keywords: ["branch", "prefix", "username", "delete", "worktree", "pull request", "merge", "github", "push", "upstream"],
     available: (ctx) => ctx.githubOffered || ctx.gitSettings || ctx.advancedSettings || ctx.autoMerge,
-    panel: (ctx) => (
-      <>
-        {ctx.githubOffered && <GithubSettings remote={ctx.remote} />}
-        {ctx.gitSettings && <GitSettings />}
-        {ctx.advancedSettings && <PushUpstreamSetting />}
-      </>
-    ),
+    panel: (ctx) => <GitPage ctx={ctx} />,
   },
   {
     id: "repository",
@@ -308,6 +303,7 @@ export const TABS: readonly TabDef[] = [
     panel: (ctx) => (
       <>
         {ctx.advancedSettings && <AdvancedSettings bridge={ctx.bridge} remote={ctx.remote} />}
+        <SettingGroup title="Diagnostics" />
         <DiagnosticsSection bridge={ctx.bridge} />
       </>
     ),
@@ -634,11 +630,18 @@ export const SETTINGS: readonly SettingDef[] = [
       available: (ctx) => ctx.promptSettings,
     },
     {
-      id: "instructions-repository",
+      id: "instructions-repo-general",
       group: "This repository",
-      title: "This repository's instructions",
+      title: "For every chat in this repository",
       description: "Added after the ones for every repository. Its worktrees use these too.",
-      keywords: ["instructions", "repository", "workspace", "conflicts"],
+      keywords: ["instructions", "repository", "workspace"],
+      available: (ctx) => ctx.instructions,
+    },
+    {
+      id: "instructions-repo-conflicts",
+      group: "This repository",
+      title: "When resolving conflicts in this repository",
+      keywords: ["instructions", "repository", "workspace", "merge", "conflicts"],
       available: (ctx) => ctx.instructions,
     },
   ]),
@@ -686,7 +689,6 @@ export const SETTINGS: readonly SettingDef[] = [
       "The repository must allow auto-merge on GitHub. Off leaves only Merge.",
     keywords: ["merge", "automerge", "checks", "pull request", "pr", "github"],
     available: (ctx) => ctx.autoMerge,
-    render: (_, s) => <AutoMergeToggle setting={s} />,
   },
 
   // Repository
@@ -772,7 +774,6 @@ export const SETTINGS: readonly SettingDef[] = [
       "Show it brings the Browser forward on the page, or shows it small in the corner while you're working in the panel. Show it small always uses the corner.",
     keywords: ["auto", "open", "picture in picture", "pip", "small", "agent", "page", "tab", "follow"],
     available: (ctx) => ctx.browser,
-    render: (_, s) => <BrowserAutoOpenSetting setting={s} />,
   },
 
   // Advanced
