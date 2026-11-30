@@ -72,6 +72,7 @@ import { GithubCloneDialog, GithubMark, ProgressBar, cloneErrorLine } from "./Gi
 import { GithubSignIn, useGithubSignInOffered } from "./Github";
 import { ArchiveWorktree } from "./ArchiveWorktree";
 import { NewWorktree } from "./NewWorktree";
+import { worktreeStatus, type WorktreeState } from "./worktree-status";
 import { PublishDialog, type PublishSubject } from "./PublishDialog";
 
 export interface SidebarProps {
@@ -1132,6 +1133,14 @@ type RowProps = SidebarProps & {
   onFresh(id: string): void;
 };
 
+/** A worktree's dot by its most urgent session: brand is "needs you" (DESIGN.md). */
+const STATUS_DOT: Record<WorktreeState, string> = {
+  needs_you: "bg-brand",
+  failed: "bg-destructive",
+  working: "bg-done",
+  idle: "bg-faint",
+};
+
 /** How long a new worktree's row keeps its flash (the animation's own length, and a little more). */
 const FRESH_MS = 2000;
 
@@ -1156,6 +1165,11 @@ function WorkspaceRow(props: RowProps) {
   const base = baseLabel(w);
   const preparing = props.opening === w.workspace_id;
   const conflicts = useHost((s) => conflictView(s, w.workspace_id)?.line ?? null);
+  // A worktree's dot: its most urgent session, and how many it has (primitives, so a token re-renders nothing).
+  const sessions = props.node.sessions;
+  const dot = useHost((s) => worktreeStatus(sessions, s.sessions).state);
+  const dotLabel = useHost((s) => worktreeStatus(sessions, s.sessions).label);
+  const sessionCount = sessions?.length ?? 0;
   const { moves } = props;
   const standalone = isRoot && w.kind === "worktree";
   const source: LayoutRef = { kind: isRoot ? "workspace" : "worktree", id: w.workspace_id, standalone };
@@ -1233,11 +1247,20 @@ function WorkspaceRow(props: RowProps) {
                 <title>{conflicts}</title>
               </GitMerge>
             )}
-            {working > 0 && (
-              <span className="sr-only">{working} working</span>
-            )}
+            {isRoot && working > 0 && <span className="sr-only">{working} working</span>}
           </span>
         </button>
+        {!isRoot && !w.removed && sessionCount > 0 && (
+          <span
+            className="text-muted-foreground text-2xs flex shrink-0 items-center gap-1 pr-1 tabular-nums"
+            role="img"
+            aria-label={dotLabel}
+            title={dotLabel}
+          >
+            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[dot])} />
+            <span aria-hidden>{sessionCount}</span>
+          </span>
+        )}
         {isRoot && w.is_git_repo && (
           <Button
             className={HOVER_ACTION}

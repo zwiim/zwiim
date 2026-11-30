@@ -122,7 +122,9 @@ describe("workspace tree", () => {
     const wt = screen.getByTestId("workspace-a1b2c3d4").textContent!;
     expect(wt).toContain("zwiim/a1b2c3d4");
     expect(screen.getByTitle("base main@3f9e1a2").textContent).toContain("zwiim/a1b2c3d4");
-    expect(wt).toContain("1 working");
+    expect(within(screen.getByTestId("workspace-a1b2c3d4")).getByRole("img").getAttribute("aria-label")).toBe(
+      "2 sessions, 1 working",
+    );
     // Sessions are tabs beside the conversation, not sidebar rows.
     expect(wt).not.toContain("task s1");
     expect(screen.queryByText("New session")).toBeNull();

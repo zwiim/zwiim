@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   HostClient,
@@ -131,11 +131,22 @@ describe("workspace tree on the host feed", () => {
 
     await t.feedEvent("session.changed", { session: session("s1", "a1b2c3d4", { live: true, status: "in_progress" }) });
     await t.feedEvent("session.changed", { session: session("s2", "a1b2c3d4", { live: true, status: "in_progress" }) });
-    expect(row()).toContain("2 working");
+    const dot = () => within(screen.getByTestId("workspace-a1b2c3d4")).getByRole("img").getAttribute("aria-label");
+    expect(dot()).toBe("2 sessions, 2 working");
     await t.feedEvent("session.changed", {
       session: session("s1", "a1b2c3d4", { live: false, status: "pending_review" }),
     });
-    expect(row()).toContain("1 working");
+    expect(dot()).toBe("2 sessions, 1 working");
+    // The Host says when one waits on the person, or failed: the dot follows, most urgent first.
+    await t.feedEvent("session.changed", {
+      session: session("s1", "a1b2c3d4", { live: true, status: "pending_review", attention: "failed" }),
+    });
+    expect(dot()).toBe("2 sessions, 1 failed, 1 working");
+    await t.feedEvent("session.changed", {
+      session: session("s2", "a1b2c3d4", { live: true, status: "in_progress", attention: "needs_you" }),
+    });
+    expect(dot()).toBe("2 sessions, 1 needs you, 1 failed");
+    expect(screen.getByTestId("workspace-a1b2c3d4").textContent).toContain("2");
     expect(t.calls.filter((c) => LIST_OPS.includes(c.op))).toEqual([]);
   });
 
