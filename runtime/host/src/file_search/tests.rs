@@ -402,7 +402,20 @@ fn a_scope_must_stay_inside_the_workspace() {
     for bad in ["../", "/etc", "away", "src/../..", "missing", "README.md"] {
         assert!(scope_dir(root, Some(bad)).is_err(), "{bad}");
     }
-    assert_eq!(scope_dir(root, Some("src")).unwrap(), root.join("src"));
-    assert_eq!(scope_dir(root, Some("")).unwrap(), root);
-    assert_eq!(scope_dir(root, None).unwrap(), root);
+    let real = root.canonicalize().unwrap();
+    assert_eq!(
+        scope_dir(root, Some("src")).unwrap(),
+        (real.clone(), real.join("src"))
+    );
+    assert_eq!(
+        scope_dir(root, Some("")).unwrap(),
+        (real.clone(), real.clone())
+    );
+    assert_eq!(scope_dir(root, None).unwrap(), (real.clone(), real));
+    // A link inside that stays inside is walked as the folder it resolves to.
+    std::os::unix::fs::symlink(root.join("src"), root.join("alias")).unwrap();
+    assert_eq!(
+        scope_dir(root, Some("alias")).unwrap().1,
+        root.canonicalize().unwrap().join("src")
+    );
 }

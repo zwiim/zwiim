@@ -694,10 +694,12 @@ use serde::{Deserialize, Serialize};
 /// (payload `{}`) whenever a host-managed adapter's setup or health changes;
 /// clients re-read `agent.list`. Older clients ignore it.
 ///
-/// 53 (Files panel): `workspace.tree` leaves out what `.gitignore` (or
-/// `.ignore`, `.git/info/exclude`) names and dotfiles; `include_ignored` and
-/// `include_hidden` list them, ignored entries marked `ignored: true`
-/// (`workspace.tree_filter`). `files.find {workspace_id, query, path?,
+/// 53 (Files panel): `workspace.tree` takes `include_ignored` and
+/// `include_hidden` (`workspace.tree_filter`). `false` leaves out what
+/// `.gitignore` (or `.ignore`, `.git/info/exclude`) names, or dotfiles; `true`
+/// lists them, ignored entries marked `ignored: true`. A flag that is absent
+/// lists them as before, and with neither nothing is marked, so older callers
+/// see every entry. `files.find {workspace_id, query, path?,
 /// include_ignored?, include_hidden?, limit?, query_id?}` returns `{files
 /// [{name, path}], truncated}`, files whose name or path holds the query.
 /// `files.search {workspace_id, query, path?, regex?, case_sensitive?,
@@ -709,7 +711,7 @@ use serde::{Deserialize, Serialize};
 /// which returns what it had with `truncated`. `files.rename {workspace_id,
 /// path, new_name}` returns `{path}`; `files.delete {workspace_id, path}`
 /// returns `{}`. Neither follows a link out of the workspace nor touches
-/// `.git`. A `path` outside the workspace is refused by all four. Older Hosts
+/// `.git` (in any letter case), and a rename never replaces an entry. A `path` outside the workspace is refused by all four. Older Hosts
 /// refuse the tree's new fields, so a client sends them only to a Host that
 /// offers `workspace.tree_filter`.
 ///

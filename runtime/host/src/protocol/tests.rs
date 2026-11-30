@@ -6496,8 +6496,25 @@ async fn the_tree_hides_ignored_and_hidden_files_unless_asked() {
             .map(|n| (n["name"].as_str().unwrap().to_string(), n["ignored"] == true))
             .collect()
     };
-    let plain = names(&h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1})).await);
+    // A caller from before the rules, sending neither, lists everything as it did.
+    let old = names(&h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1})).await);
+    assert!(old.contains(&("build".into(), false)), "{old:?}");
+    assert!(old.contains(&(".env".into(), false)), "{old:?}");
+    let plain = names(
+        &h.ok(
+            "workspace.tree",
+            json!({"workspace_id": wid, "max_depth": 1, "include_ignored": false, "include_hidden": false}),
+        )
+        .await,
+    );
     assert!(!plain.iter().any(|(n, _)| n == "build" || n.starts_with('.')), "{plain:?}");
+    // One rule given: the other is as before, all listed.
+    let hidden_only = names(
+        &h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1, "include_hidden": false}))
+            .await,
+    );
+    assert!(hidden_only.contains(&("build".into(), true)), "{hidden_only:?}");
+    assert!(!hidden_only.iter().any(|(n, _)| n.starts_with('.')), "{hidden_only:?}");
     let all = names(
         &h.ok(
             "workspace.tree",
@@ -6595,7 +6612,16 @@ async fn rename_and_delete_stay_inside_the_workspace() {
     let outside_file = outside.join("precious.txt").to_string_lossy().into_owned();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
-    for path in ["../keep/precious.txt", outside_file.as_str(), "away/precious.txt", "", ".git", ".git/HEAD"] {
+    for path in [
+        "../keep/precious.txt",
+        outside_file.as_str(),
+        "away/precious.txt",
+        "",
+        ".git",
+        ".git/HEAD",
+        ".GIT",
+        ".Git/HEAD",
+    ] {
         for (op, body) in [
             ("files.delete", json!({"workspace_id": wid, "path": path})),
             ("files.rename", json!({"workspace_id": wid, "path": path, "new_name": "z"})),
@@ -6605,6 +6631,30 @@ async fn rename_and_delete_stay_inside_the_workspace() {
         }
     }
     assert!(outside.join("precious.txt").is_file());
+
+    // A dangling link at the new name blocks the rename, untouched.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(wt.join("nowhere"), wt.join("dangling")).unwrap();
+        assert_eq!(
+            h.err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "dangling"}))
+                .await
+                .1,
+            "already_exists"
+        );
+        assert!(std::fs::symlink_metadata(wt.join("dangling")).unwrap().file_type().is_symlink());
+        assert!(wt.join("b.txt").is_file());
+    }
+    // Changing only a name's case works, on a case-insensitive disk too.
+    let renamed = h
+        .ok("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "B.txt"}))
+        .await;
+    assert_eq!(renamed["path"], "B.txt");
+    let listed: Vec<String> = std::fs::read_dir(wt)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(listed.contains(&"B.txt".to_string()) && !listed.contains(&"b.txt".to_string()), "{listed:?}");
 
     // A link goes, never what it points at.
     #[cfg(unix)]

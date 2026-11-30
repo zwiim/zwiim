@@ -5620,14 +5620,23 @@ pub async fn rename_file_tree_entry(
     if next_path == target {
         return Ok(path);
     }
-    // Any entry of that name blocks it, a dangling link too, so nothing is clobbered.
-    if std::fs::symlink_metadata(&next_path).is_ok() {
-        return Err(AppCommandError::already_exists(
-            "A file with this name already exists",
-        ));
+    // On a case-insensitive disk `a.txt` -> `A.txt` names the entry itself: a
+    // case-only rename, never a collision.
+    if same_entry(&target, &next_path) {
+        std::fs::rename(&target, &next_path).map_err(AppCommandError::io)?;
+    } else {
+        // Any entry of that name blocks it, a dangling link too, so nothing is
+        // clobbered, even one made between this check and the rename.
+        match rename_no_replace(&target, &next_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(AppCommandError::already_exists(
+                    "A file with this name already exists",
+                ));
+            }
+            Err(e) => return Err(AppCommandError::io(e)),
+        }
     }
-
-    std::fs::rename(&target, &next_path).map_err(AppCommandError::io)?;
 
     let rel = next_path
         .strip_prefix(&root)
@@ -5638,6 +5647,66 @@ pub async fn rename_file_tree_entry(
         .to_string_lossy()
         .to_string();
     Ok(rel)
+}
+
+/// `a` and `b` are one entry on disk (not following a final link): the same
+/// device and inode. Unix only; elsewhere never.
+fn same_entry(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
+/// Rename `from` to `to` only if nothing is at `to`, atomically where the
+/// system can (`renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)`
+/// on Linux); elsewhere a check, then the rename. `AlreadyExists` when taken.
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| {
+            CString::new(p.as_os_str().as_bytes())
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+        };
+        let (from_c, to_c) = (c(from)?, c(to)?);
+        #[cfg(target_os = "macos")]
+        // SAFETY: both are valid NUL-terminated paths that outlive the call.
+        let rc = unsafe { libc::renamex_np(from_c.as_ptr(), to_c.as_ptr(), libc::RENAME_EXCL) };
+        #[cfg(target_os = "linux")]
+        // SAFETY: as above; AT_FDCWD resolves relative paths against the cwd.
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from_c.as_ptr(),
+                libc::AT_FDCWD,
+                to_c.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        // A filesystem without the flag (some network mounts): check, then rename.
+        if !matches!(err.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOTSUP)) {
+            return Err(err);
+        }
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    }
+    std::fs::rename(from, to)
 }
 
 /// Move a file/directory into a different directory of the same workspace,

@@ -1448,12 +1448,13 @@ pub struct TreeParams {
     pub path: Option<String>,
     #[serde(default)]
     pub max_depth: Option<usize>,
-    /// Also list what `.gitignore` (or `.ignore`, `.git/info/exclude`) names, marked `ignored`.
+    /// List what `.gitignore` (or `.ignore`, `.git/info/exclude`) names, marked
+    /// `ignored`. Absent, as from a caller older than revision 53: listed, unmarked.
     #[serde(default)]
-    pub include_ignored: bool,
-    /// Also list dotfiles.
+    pub include_ignored: Option<bool>,
+    /// List dotfiles. Absent: listed.
     #[serde(default)]
-    pub include_hidden: bool,
+    pub include_hidden: Option<bool>,
 }
 
 /// Re-root node paths returned for a subdirectory walk onto the workspace.
@@ -1493,9 +1494,13 @@ pub async fn workspace_tree(
     if let Some(rel) = sub {
         prefix_tree(&mut tree, rel);
     }
+    // A caller that asks for no rules gets every entry, as before revision 53.
+    if p.include_ignored.is_none() && p.include_hidden.is_none() {
+        return Ok(Json(file_search::unfiltered(tree)));
+    }
     let rules = file_search::Rules {
-        include_ignored: p.include_ignored,
-        include_hidden: p.include_hidden,
+        include_ignored: p.include_ignored.unwrap_or(true),
+        include_hidden: p.include_hidden.unwrap_or(true),
     };
     let root = std::path::PathBuf::from(root);
     let depth = p.max_depth;
@@ -1711,7 +1716,8 @@ pub async fn files_create(
 fn refuse_git_dir(path: &str) -> Result<(), ZwiimError> {
     if std::path::Path::new(path)
         .components()
-        .any(|c| c.as_os_str() == ".git")
+        // Any case: APFS and NTFS take `.GIT` for `.git`.
+        .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
     {
         return Err(ZwiimError::invalid_input("Git's own files can't be changed here"));
     }
@@ -1792,8 +1798,7 @@ pub async fn files_find(
     if p.query.trim().is_empty() {
         return Err(ZwiimError::invalid_input("Look for something"));
     }
-    let root = std::path::PathBuf::from(root);
-    let dir = file_search::scope_dir(&root, p.path.as_deref())?;
+    let (root, dir) = file_search::scope_dir(std::path::Path::new(&root), p.path.as_deref())?;
     let rules = file_search::Rules {
         include_ignored: p.include_ignored,
         include_hidden: p.include_hidden,
@@ -1848,8 +1853,7 @@ pub async fn files_search(
             whole_word: p.whole_word,
         },
     )?;
-    let root = std::path::PathBuf::from(root);
-    let dir = file_search::scope_dir(&root, p.path.as_deref())?;
+    let (root, dir) = file_search::scope_dir(std::path::Path::new(&root), p.path.as_deref())?;
     let rules = file_search::Rules {
         include_ignored: p.include_ignored,
         include_hidden: p.include_hidden,

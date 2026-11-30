@@ -57,17 +57,24 @@ fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
-/// `rel` under `root`, refused when it is absolute, climbs with `..`, is not a
-/// directory, or resolves through a link to somewhere outside the workspace.
-pub fn scope_dir(root: &Path, rel: Option<&str>) -> Result<PathBuf, AppCommandError> {
+/// Where a find or search walks: `(root, dir)`, `dir` being `rel` under `root`.
+/// Refused when `rel` is absolute, climbs with `..`, is not a directory, or
+/// resolves through a link to somewhere outside the workspace. Both come back
+/// resolved, so the walk is of the folder that was checked, not of a path a
+/// link swapped in since; a folder the person linked in (`folder_links`) keeps
+/// its path under the root, which is how its files are named.
+pub fn scope_dir(root: &Path, rel: Option<&str>) -> Result<(PathBuf, PathBuf), AppCommandError> {
+    let Ok(canonical_root) = root.canonicalize() else {
+        return Err(AppCommandError::not_found("Directory not found"));
+    };
     let rel = rel
         .map(|s| s.trim_matches('/'))
         .filter(|s| !s.is_empty() && *s != ".");
     let Some(rel) = rel else {
-        return Ok(root.to_path_buf());
+        return Ok((canonical_root.clone(), canonical_root));
     };
     let dir = folder_commands::resolve_tree_path(root, rel)?;
-    let (Ok(canonical_root), Ok(canonical_dir)) = (root.canonicalize(), dir.canonicalize()) else {
+    let Ok(canonical_dir) = dir.canonicalize() else {
         return Err(AppCommandError::not_found("Directory not found"));
     };
     if !folder_commands::is_within_workspace(&canonical_root, &canonical_dir) {
@@ -78,7 +85,11 @@ pub fn scope_dir(root: &Path, rel: Option<&str>) -> Result<PathBuf, AppCommandEr
     if !canonical_dir.is_dir() {
         return Err(AppCommandError::not_found("Directory not found"));
     }
-    Ok(dir)
+    if canonical_dir.starts_with(&canonical_root) {
+        Ok((canonical_root, canonical_dir))
+    } else {
+        Ok((root.to_path_buf(), dir))
+    }
 }
 
 /// Where a walk of `dir` starts: the workspace root, so every ignore file on
@@ -186,6 +197,15 @@ pub fn filter_tree(
     // An ignored `dir` lists nothing as kept; asked for by path, it is shown as is.
     let judge = kept.contains(dir);
     entries(root, nodes, &kept, rules, judge)
+}
+
+/// `nodes` as the protocol shows them, every one listed and none judged.
+pub fn unfiltered(nodes: Vec<FileTreeNode>) -> Vec<TreeEntry> {
+    let all = Rules {
+        include_ignored: true,
+        include_hidden: true,
+    };
+    entries(Path::new(""), nodes, &HashSet::new(), all, false)
 }
 
 fn entries(
