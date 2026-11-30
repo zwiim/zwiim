@@ -228,7 +228,8 @@ function turnRows(
       <TurnFold
         key="fold"
         counts={foldCounts(folded)}
-        running={running}
+        // A sub-agent still at work (in the background, after its turn) keeps its turn open.
+        running={running || folded.some((r) => r.tool?.subagent && r.tool.running)}
         stateKey={scope}
         className={cn(className, rowGap(after, "tool"))}
       >

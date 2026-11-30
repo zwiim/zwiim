@@ -1009,7 +1009,7 @@ describe("turn folds", () => {
     controller.dispose();
   });
 
-  it("keeps the running turn open as it grows, and folds it once it ends", async () => {
+  it("keeps the running turn open as it grows, and open once it ends in view, until the chat is reopened", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
@@ -1027,9 +1027,81 @@ describe("turn folds", () => {
     // A running row's words shimmer.
     expect(within(fold).getAllByTestId("row-words")[0]!.className).toContain("animate-shimmer");
     await frame({ type: "event", event: { session_id: "s1", seq: 5, type: "agent.message_delta", payload: { text: "Done reading." } } });
+    // The history catches up with the turn just watched: it stays as it was, open.
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("h1", "user", [{ type: "text", text: "go" }]),
+        turn("h2", "assistant", [
+          { type: "tool_call", tool_call_id: "a", title: "Read", input_preview: JSON.stringify({ file_path: "a.ts" }), status: "completed" },
+          { type: "tool_call", tool_call_id: "b", title: "Read", input_preview: JSON.stringify({ file_path: "b.ts" }), status: "completed" },
+          { type: "text", text: "Done reading." },
+        ]),
+      ],
+    });
     await frame({ type: "event", event: { session_id: "s1", seq: 6, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
-    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    await act(() => tick());
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Done reading.")).toBeTruthy();
+    controller.dispose();
+    cleanup();
+    // Reopened, it is a finished turn like any other: folded.
+    const again = await openSession(t);
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    again.controller.dispose();
+  });
+
+  it("folds only the turns already finished at ⌥-click; a turn that starts later, or still runs, stays open", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("u1", "user", [{ type: "text", text: "one" }]),
+        turn("t1", "assistant", [call("c1", "Read", "a.ts"), { type: "text", text: "answer one" }]),
+      ],
+    });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "connected" }) });
+    fireEvent.click(line(screen.getByTestId("turn-fold")));
+    fireEvent.click(line(screen.getByTestId("turn-fold")), { altKey: true });
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    // A new turn runs: open, and open once it ends.
+    await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.user_message", payload: { message_id: "m2", blocks: [{ type: "text", text: "two" }] } } });
+    await frame({ type: "snapshot", epoch: "e", event_seq: 3, snapshot: snapshot({ status: "prompting", pending_user_message: { message_id: "m2", blocks: [{ type: "text", text: "two" }] } }) });
+    await frame({ type: "event", event: { session_id: "s1", seq: 4, type: "agent.tool_call", payload: { tool_call_id: "c9", title: "Read b.ts", kind: "read", status: "completed", content: null } } });
+    const live = () => within(screen.getByTestId("live-turn")).getByTestId("turn-fold");
+    expect(line(live()).getAttribute("aria-expanded")).toBe("true");
+    // ⌥-click while it runs: the finished turn opens and folds again; the running one stays open.
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    expect(line(screen.getAllByTestId("turn-fold")[0]!).getAttribute("aria-expanded")).toBe("false");
+    expect(line(live()).getAttribute("aria-expanded")).toBe("true");
+    await frame({ type: "event", event: { session_id: "s1", seq: 5, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
+    expect(line(live()).getAttribute("aria-expanded")).toBe("true");
+    controller.dispose();
+  });
+
+  it("keeps a finished turn open while a sub-agent in it still runs in the background", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          { type: "tool_call", tool_call_id: "a1", title: "Task", input_preview: null, status: "completed", subagent: { description: "Review", blocks: [] } },
+          { type: "tool_result", tool_call_id: "a1", output_preview: "launched", is_error: false, background: null },
+          { type: "text", text: "Started a review." },
+        ]),
+      ],
+    });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "connected" }) });
+    await frame({
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "session.background", payload: { outstanding: 1, tasks: [{ task_id: "b1", label: "Review", state: "running", tool_call_id: "a1" }], waiting_since: null } },
+    });
+    const fold = screen.getByTestId("turn-fold");
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).getByTestId("subagent-card").getAttribute("data-status")).toBe("in_progress");
     controller.dispose();
   });
 
@@ -1202,9 +1274,9 @@ describe("turn folds", () => {
     ]);
     await finish(4);
     await act(() => tick());
-    // Finished, the turn folds; opened again, the call is as it was left.
+    // Finished in view, the turn stays open, the call as it was left.
     const fold = screen.getByTestId("turn-fold");
-    fireEvent.click(line(fold));
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
     expect(within(fold).getAllByTestId("tool-call").map(expanded)).toEqual(["false", "true", "false"]);
     controller.dispose();
   });
@@ -1223,7 +1295,8 @@ describe("turn folds", () => {
     await finish(3);
     await act(() => tick());
     expect(screen.getAllByTestId("turn-fold")).toEqual([fold]);
-    fireEvent.click(line(fold));
+    // Watched while it ran, it is still open.
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
     expect(within(fold).getAllByTestId("tool-call")).toHaveLength(3);
     for (const live of screen.queryAllByTestId("live-turn"))
       expect(within(live).queryAllByTestId("tool-call")).toHaveLength(0);

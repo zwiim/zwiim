@@ -1083,9 +1083,12 @@ where one disagrees with the sections above, the sections above win.
   `Thinking` when that is all there is), with a chevron. Folded, the line
   adds each kind's icon with its count past one, and the counts in words for
   a screen reader. What follows the turn's last step is its answer, shown
-  under the line. The running turn stays open; a finished one starts folded
-  unless Settings › General › **Finished turns start folded** is off. A click
-  toggles one turn, ⌥-click folds or opens every turn. A turn's fold, rows
+  under the line. The running turn stays open, as does a turn whose
+  sub-agent still works in the background; a finished one starts folded
+  unless Settings › General › **Finished turns start folded** is off. A turn
+  that ends in view stays as it was until the chat is reopened. A click
+  toggles one turn; ⌥-click folds or opens every turn already finished, and
+  never a running one. A turn's fold, rows
   and sub-agents keep their open state while the session is open, and a turn
   opened live stays as it was once the history has it. While a turn the
   history holds is still running, the live reply's work up to its last step

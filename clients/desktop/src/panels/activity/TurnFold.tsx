@@ -1,4 +1,4 @@
-import { createContext, useContext, useId } from "react";
+import { createContext, useContext, useEffect, useId } from "react";
 import { ChevronDown } from "lucide-react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { foldFinishedTurns } from "@/lib/prefs";
@@ -82,8 +82,18 @@ export function TurnFold({
   const all = useContext(FoldAllContext);
   const serial = all?.state?.serial ?? 0;
   const [kept, setKept] = useKeptState<Kept>(stateKey && `${stateKey}/fold`, null);
+  // Seen running, a turn keeps its own state from then on: open, unless the
+  // reader folded it. So a turn that ends in view stays as it was (until the
+  // chat is reopened), and a fold-all made while it ran does not reach it.
+  useEffect(() => {
+    if (running) setKept((k) => (k && k.serial === serial ? k : { open: k?.open ?? true, serial }));
+  }, [running, serial, setKept]);
+  // The reader's own choice since the last fold-all; else a running turn is
+  // open; else the last fold-all; else the setting.
   const open =
-    kept && kept.serial === serial ? kept.open : all?.state ? !all.state.folded : running || !startFolded;
+    kept && kept.serial === serial
+      ? kept.open
+      : running || (all?.state ? !all.state.folded : !startFolded);
   const id = useId();
   const text = foldText(counts);
   const kinds = KIND_WORDS.filter(([k]) => (counts.kinds[k] ?? 0) > 0);
