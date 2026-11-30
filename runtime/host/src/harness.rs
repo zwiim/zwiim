@@ -76,6 +76,9 @@ pub struct HarnessInput {
     pub preferences: UserPreferences,
     /// The agent has Zwiim's browser tools (design 10.2).
     pub browser: bool,
+    /// The agent has Zwiim's tools (`zwiim-mcp`): false for an agent that
+    /// takes no MCP servers, which is told to use `git` and `gh` instead.
+    pub tools: bool,
 }
 
 /// What an agent with Zwiim's browser tools is told about them, whichever
@@ -106,6 +109,7 @@ pub async fn gather(cwd: &Path, user: InstructionTexts) -> HarnessInput {
         user,
         preferences: UserPreferences::default(),
         browser: false,
+        tools: true,
     }
 }
 
@@ -203,19 +207,50 @@ fn digest(text: &str) -> String {
 const NOTICE_SEPARATOR: char = '\u{1e}';
 const NOTICE_TAG: &str = "[zwiim-notice]";
 
-/// Stage 3: the user's turn as the agent receives it. Host notices queued for
-/// the session ride on the turn's last text block, or on a new one when the
-/// turn has none. Without notices the turn passes through unchanged.
+/// Opens Zwiim's session instructions in a turn, with the digest of the
+/// block's body: `[zwiim-instructions <digest>]`. [`INSTRUCTIONS_CLOSE`]
+/// closes them.
+const INSTRUCTIONS_OPEN: &str = "[zwiim-instructions ";
+const INSTRUCTIONS_CLOSE: &str = "[/zwiim-instructions]";
+
+/// What the block tells the agent before the instructions themselves.
+const INSTRUCTIONS_LEAD: &str = "Zwiim's instructions for this session, sent with the user's \
+     message. The user does not see this block.";
+
+/// Zwiim's session instructions `text` as the block an agent with no channel
+/// of its own for them receives with its first turn: one frame, opened by
+/// `[zwiim-instructions <digest>]` and closed by `[/zwiim-instructions]`, each
+/// marker on the reserved separator. The digest is of the body between them.
+pub fn instructions_block(text: &str) -> String {
+    let text = text.replace(NOTICE_SEPARATOR, "");
+    let body = format!("{INSTRUCTIONS_LEAD}\n\n{}", text.trim_end());
+    format!(
+        "{NOTICE_SEPARATOR}{INSTRUCTIONS_OPEN}{}]\n{body}\n{INSTRUCTIONS_CLOSE}{NOTICE_SEPARATOR}",
+        digest(&body)
+    )
+}
+
+/// Stage 3: the user's turn as the agent receives it. The session's
+/// instructions block ([`instructions_block`]), when the session still owes
+/// it, then the Host notices queued for the session, ride on the turn's last
+/// text block, or on a new one when the turn has none. With neither, the turn
+/// passes through unchanged.
 pub fn compose_turn(
     mut blocks: Vec<PromptInputBlock>,
+    instructions: Option<&str>,
     notices: &[String],
 ) -> Vec<PromptInputBlock> {
-    if notices.is_empty() {
+    if notices.is_empty() && instructions.is_none() {
         return blocks;
     }
-    let framed = notices
-        .iter()
-        .map(|text| format!("{NOTICE_SEPARATOR}{NOTICE_TAG}\n{text}{NOTICE_SEPARATOR}"))
+    let framed = instructions
+        .map(str::to_string)
+        .into_iter()
+        .chain(
+            notices
+                .iter()
+                .map(|text| format!("{NOTICE_SEPARATOR}{NOTICE_TAG}\n{text}{NOTICE_SEPARATOR}")),
+        )
         .collect::<Vec<_>>()
         .join("\n\n");
     let last_text = blocks.iter_mut().rev().find_map(|block| match block {
@@ -529,6 +564,7 @@ mod tests {
             preferences: UserPreferences::default(),
             user: Default::default(),
             browser: false,
+            tools: true,
         }
     }
 
@@ -598,8 +634,62 @@ mod tests {
                 uri: None,
             },
         ];
-        assert_eq!(compose_turn(blocks.clone(), &[]), blocks);
-        assert!(compose_turn(Vec::new(), &[]).is_empty());
+        assert_eq!(compose_turn(blocks.clone(), None, &[]), blocks);
+        assert!(compose_turn(Vec::new(), None, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_instructions_block_is_one_frame_with_its_digest() {
+        let block = instructions_block("Be kind.\u{1e}\n\n");
+        let body = format!("{INSTRUCTIONS_LEAD}\n\nBe kind.");
+        assert_eq!(
+            block,
+            format!(
+                "\u{1e}[zwiim-instructions {}]\n{body}\n[/zwiim-instructions]\u{1e}",
+                digest(&body)
+            )
+        );
+        assert_eq!(
+            block.matches('\u{1e}').count(),
+            2,
+            "the user's separators go"
+        );
+    }
+
+    #[test]
+    fn the_instructions_ride_on_the_turn_ahead_of_the_notices() {
+        let block = instructions_block("Be kind.");
+        let sent = compose_turn(
+            vec![PromptInputBlock::Text {
+                text: "fix it".into(),
+            }],
+            Some(&block),
+            &["n".into()],
+        );
+        let [PromptInputBlock::Text { text }] = &sent[..] else {
+            panic!("one text block: {sent:?}");
+        };
+        assert_eq!(
+            text,
+            &format!("fix it\n\n{block}\n\n\u{1e}[zwiim-notice]\nn\u{1e}")
+        );
+
+        // No text block to ride on: the block becomes its own.
+        let image = PromptInputBlock::Image {
+            data: "AAAA".into(),
+            mime_type: "image/png".into(),
+            uri: None,
+        };
+        let sent = compose_turn(vec![image.clone()], Some(&block), &[]);
+        assert_eq!(
+            sent,
+            [
+                image,
+                PromptInputBlock::Text {
+                    text: block.clone()
+                }
+            ]
+        );
     }
 
     #[test]
@@ -614,7 +704,7 @@ mod tests {
             "zwiim/old",
             "0123456789ab",
         );
-        let sent = compose_turn(blocks.clone(), std::slice::from_ref(&notice));
+        let sent = compose_turn(blocks.clone(), None, std::slice::from_ref(&notice));
         assert_eq!(sent.len(), 1);
         let PromptInputBlock::Text { text } = &sent[0] else {
             panic!("a text block");
@@ -625,7 +715,7 @@ mod tests {
         assert_eq!(back.trim_end(), "fix it");
         let mut plain = "fix it".to_string();
         assert!(!strip_notices(&mut plain));
-        assert_eq!(compose_turn(blocks.clone(), &[]), blocks);
+        assert_eq!(compose_turn(blocks.clone(), None, &[]), blocks);
 
         // No text block to ride on: the notice becomes its own.
         let image = vec![PromptInputBlock::Image {
@@ -633,7 +723,7 @@ mod tests {
             mime_type: "image/png".into(),
             uri: None,
         }];
-        let sent = compose_turn(image.clone(), &["n".into(), "m".into()]);
+        let sent = compose_turn(image.clone(), None, &["n".into(), "m".into()]);
         assert_eq!(sent[..1], image[..]);
         let PromptInputBlock::Text { text } = &sent[1] else {
             panic!("a text block");

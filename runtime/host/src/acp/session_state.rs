@@ -871,6 +871,20 @@ pub struct SessionState {
     /// belongs to which launch. Shared by the connection's frame handler and
     /// its event loops.
     pub codex_children: crate::acp::codex_subagents::SharedChildRouter,
+
+    /// Zwiim's session instructions as the block a turn carries
+    /// (`harness::instructions_block`), for an agent with no channel of its
+    /// own for them; `None` for one that has one, and for an engine session.
+    /// Backend-internal, like the three fields below: never on a snapshot.
+    pub instructions_block: Option<Arc<str>>,
+    /// Counts the times the agent session may have lost the block: each agent
+    /// session the connection opens (new, load, resume, fork) and each
+    /// compaction seen. See [`Self::take_instructions`].
+    instructions_epoch: u64,
+    /// The epoch the running turn's block was sent in, until the turn ends.
+    instructions_sent: Option<u64>,
+    /// The epoch whose block a turn the agent completed carried.
+    instructions_delivered: Option<u64>,
 }
 
 impl SessionState {
@@ -952,6 +966,57 @@ impl SessionState {
             config_stale_kind: None,
             last_native_title: None,
             codex_children: crate::acp::codex_subagents::CodexChildRouter::shared(),
+            instructions_block: None,
+            instructions_epoch: 0,
+            instructions_sent: None,
+            instructions_delivered: None,
+        }
+    }
+
+    /// The agent session may no longer hold the instructions block: the
+    /// connection opened a session on it, or the agent compacted its context.
+    /// The next turn that can carry the block does.
+    pub fn instructions_lost(&mut self) {
+        self.instructions_epoch += 1;
+    }
+
+    /// The instructions block for the turn `blocks` is about to start, when
+    /// the agent session still owes it and the turn can carry it (a slash
+    /// command can't; see `harness::takes_notices`). It counts as delivered
+    /// only once the agent completes the turn ([`Self::settle_instructions`]).
+    pub fn take_instructions(
+        &mut self,
+        blocks: &[crate::acp::types::PromptInputBlock],
+    ) -> Option<Arc<str>> {
+        self.instructions_sent = None;
+        let block = self.instructions_block.clone()?;
+        if self.instructions_delivered == Some(self.instructions_epoch)
+            || !crate::harness::takes_notices(blocks)
+        {
+            return None;
+        }
+        self.instructions_sent = Some(self.instructions_epoch);
+        Some(block)
+    }
+
+    /// Whether the agent session still owes the instructions block.
+    pub fn owes_instructions(&self) -> bool {
+        self.instructions_block.is_some()
+            && self.instructions_delivered != Some(self.instructions_epoch)
+    }
+
+    /// A turn ended with `stop_reason`. The block it carried is delivered when
+    /// the agent ran the turn through; after a cancel, an error or an empty
+    /// turn the next turn carries it again.
+    fn settle_instructions(&mut self, stop_reason: &str) {
+        let Some(epoch) = self.instructions_sent.take() else {
+            return;
+        };
+        if matches!(
+            stop_reason,
+            "end_turn" | "max_tokens" | "max_turn_requests" | "refusal"
+        ) {
+            self.instructions_delivered = Some(epoch);
         }
     }
 
@@ -1498,6 +1563,7 @@ impl SessionState {
                 }
             }
             AcpEvent::TurnComplete { stop_reason, .. } => {
+                self.settle_instructions(stop_reason);
                 // Diagnostic only (no behavior change): pairs with the
                 // StatusChanged log above. This is the ACTUAL point the turn
                 // settles (`self.status` flips to `Connected` right below,
@@ -6009,5 +6075,67 @@ mod tests {
         assert!(!s.turn_unreachable);
         assert!(!s.reconnecting);
         assert!(s.connection_retry_since.is_none());
+    }
+
+    fn turn_end(s: &mut SessionState, stop_reason: &str) {
+        s.apply_event(&AcpEvent::TurnComplete {
+            session_id: "s".into(),
+            stop_reason: stop_reason.into(),
+            agent_type: "gemini".into(),
+        });
+    }
+
+    fn says(text: &str) -> Vec<crate::acp::types::PromptInputBlock> {
+        vec![crate::acp::types::PromptInputBlock::Text { text: text.into() }]
+    }
+
+    /// Owed once per agent session: the first turn carries the block, the
+    /// next doesn't, and a new session (new, load, resume, fork) owes it again.
+    #[test]
+    fn the_instructions_block_goes_once_per_agent_session() {
+        let mut s = fresh_state();
+        s.instructions_lost();
+        assert_eq!(s.take_instructions(&says("hi")), None, "no block, nothing owed");
+        assert!(!s.owes_instructions());
+
+        s.instructions_block = Some(Arc::from("BLOCK"));
+        assert!(s.owes_instructions());
+        assert_eq!(s.take_instructions(&says("hi")).as_deref(), Some("BLOCK"));
+        turn_end(&mut s, "end_turn");
+        assert!(!s.owes_instructions());
+        assert_eq!(s.take_instructions(&says("again")), None);
+        turn_end(&mut s, "end_turn");
+
+        s.instructions_lost();
+        assert_eq!(s.take_instructions(&says("resumed")).as_deref(), Some("BLOCK"));
+        turn_end(&mut s, "end_turn");
+        assert_eq!(s.take_instructions(&says("then")), None);
+    }
+
+    /// Delivered only once the agent ran the turn through: a failed, empty or
+    /// cancelled first turn leaves it owed, and a slash command defers it.
+    #[test]
+    fn a_turn_that_did_not_run_leaves_the_block_owed() {
+        for reason in ["cancelled", "empty", "auth_required", "unknown"] {
+            let mut s = fresh_state();
+            s.instructions_block = Some(Arc::from("BLOCK"));
+            assert!(s.take_instructions(&says("hi")).is_some());
+            turn_end(&mut s, reason);
+            assert!(s.owes_instructions(), "{reason}");
+            assert!(s.take_instructions(&says("hi")).is_some(), "{reason}");
+            turn_end(&mut s, "end_turn");
+            assert!(!s.owes_instructions(), "{reason}");
+        }
+
+        let mut s = fresh_state();
+        s.instructions_block = Some(Arc::from("BLOCK"));
+        assert_eq!(s.take_instructions(&says("/compact")), None);
+        turn_end(&mut s, "end_turn");
+        assert!(s.owes_instructions(), "a slash command carries no block");
+        // A turn sent before a reconnect that never ended can't mark a later one.
+        assert!(s.take_instructions(&says("hi")).is_some());
+        assert_eq!(s.take_instructions(&says("/model")), None);
+        turn_end(&mut s, "end_turn");
+        assert!(s.owes_instructions());
     }
 }

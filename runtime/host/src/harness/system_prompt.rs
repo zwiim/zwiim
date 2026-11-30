@@ -127,7 +127,17 @@ fn rules() -> String {
 
 fn browser(input: &HarnessInput) -> Option<String> {
     let lines: Vec<String> = super::BROWSER_LINES.iter().map(|l| l.to_string()).collect();
-    input.browser.then(|| section("Browser", &lines))
+    (input.browser && input.tools).then(|| section("Browser", &lines))
+}
+
+/// How the agent pushes and opens a PR: with Zwiim's Git tools when it has
+/// them, else with `git` and `gh`.
+fn push_and_open(input: &HarnessInput) -> &'static str {
+    if input.tools {
+        "push with the `git_push` tool, then open the PR with the `git_pr_create` tool"
+    } else {
+        "push the branch, then open the PR with `gh pr create`"
+    }
 }
 
 fn workspace(input: &HarnessInput) -> String {
@@ -165,7 +175,8 @@ fn workspace(input: &HarnessInput) -> String {
             None => "a short kebab-case name for the work",
         };
         lines.push(format!(
-            "This worktree started on placeholder branch `{branch}`. Once you know the task, and before you push, rename it with `git_branch_rename` to {name}{keep}."
+            "This worktree started on placeholder branch `{branch}`. Once you know the task, and before you push, rename it with {rename} to {name}{keep}.",
+            rename = if input.tools { "`git_branch_rename`" } else { "`git branch -m`" },
         ));
     }
     section("Workspace", &lines)
@@ -188,26 +199,29 @@ fn git(input: &HarnessInput) -> Option<String> {
             .split_once('/')
             .map_or(default, |(_, branch)| branch);
         lines.push(format!(
-            "Raising or opening a PR: commit pending changes if there are any, push with the `git_push` tool, then open the PR with the `git_pr_create` tool, base `{base}`. Give it a short title and a body that says what changed and how it was tested. Report the PR URL. Don't wait for CI; Zwiim shows the checks to the user."
+            "Raising or opening a PR: commit pending changes if there are any, {}, base `{base}`. Give it a short title and a body that says what changed and how it was tested. Report the PR URL. Don't wait for CI; Zwiim shows the checks to the user.",
+            push_and_open(input)
         ));
         lines.push(format!(
             "Updating a branch: merge {default} into it. Don't rebase a branch that is already pushed unless the user asks."
         ));
     }
     if git.default_branch.is_none() {
+        lines.push(format!(
+            "Raising or opening a PR: commit pending changes if there are any, {}. Report the PR URL. Don't wait for CI; Zwiim shows the checks to the user.",
+            push_and_open(input)
+        ));
+    }
+    if input.tools {
         lines.push(
-            "Raising or opening a PR: commit pending changes if there are any, push with the `git_push` tool, then open the PR with the `git_pr_create` tool. Report the PR URL. Don't wait for CI; Zwiim shows the checks to the user."
+            "Use the Zwiim Git tools (`git_status`, `git_commit`, `git_push`, `git_pr_create`, …) for Git and GitHub work; run `git` or `gh` directly only when those tools are unavailable."
                 .into(),
         );
     }
-    lines.push(
-        "Use the Zwiim Git tools (`git_status`, `git_commit`, `git_push`, `git_pr_create`, …) for Git and GitHub work; run `git` or `gh` directly only when those tools are unavailable."
-            .into(),
-    );
-    lines.push(
-        "Merging a PR: only when asked. Check that CI and reviews pass first, follow the repo's merge style, and merge with the `git_pr_merge` tool."
-            .into(),
-    );
+    lines.push(format!(
+        "Merging a PR: only when asked. Check that CI and reviews pass first, follow the repo's merge style, and merge with {}.",
+        if input.tools { "the `git_pr_merge` tool" } else { "`gh pr merge`" }
+    ));
     lines.push(
         "Conflicts: read both sides and the intent of each change before editing. Never resolve by taking \"ours\" or \"theirs\" wholesale. Remove every conflict marker, then build and test before committing. If the right result is unclear, stop and ask. If it gets messy, `git merge --abort` returns to where you started."
             .into(),
@@ -267,6 +281,7 @@ mod tests {
             user: Default::default(),
             preferences: UserPreferences::default(),
             browser: false,
+            tools: true,
         }
     }
 
@@ -285,6 +300,7 @@ mod tests {
             user: Default::default(),
             preferences: UserPreferences::default(),
             browser: false,
+            tools: true,
         };
         assert!(!render(&root).contains(".zwiim/images"));
     }
@@ -345,6 +361,40 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_without_zwiims_tools_is_told_git_and_gh() {
+        let text = render(&HarnessInput {
+            tools: false,
+            browser: true,
+            ..worktree()
+        });
+        assert_eq!(sections(&text), ["Runtime", "Rules", "Workspace", "Git"]);
+        for tool in [
+            "git_branch_rename",
+            "git_push",
+            "git_pr_create",
+            "git_pr_merge",
+            "Zwiim Git tools",
+            "browser_",
+            "zwiim-mcp",
+        ] {
+            assert!(!text.contains(tool), "{tool}: {text}");
+        }
+        assert!(text
+            .contains("rename it with `git branch -m` to a short kebab-case name for the work.\n"));
+        assert!(text.contains("- Raising or opening a PR: commit pending changes if there are any, push the branch, then open the PR with `gh pr create`, base `main`."));
+        assert!(text.contains("follow the repo's merge style, and merge with `gh pr merge`.\n"));
+        let no_remote = render(&HarnessInput {
+            tools: false,
+            git: Some(GitFacts {
+                default_branch: None,
+                ..worktree().git.unwrap()
+            }),
+            ..worktree()
+        });
+        assert!(no_remote.contains("- Raising or opening a PR: commit pending changes if there are any, push the branch, then open the PR with `gh pr create`. Report the PR URL."));
+    }
+
+    #[test]
     fn layers_render_in_order() {
         assert_eq!(
             sections(&render(&worktree())),
@@ -371,6 +421,7 @@ mod tests {
                 user: Default::default(),
                 preferences: UserPreferences::default(),
                 browser: false,
+                tools: true,
             },
             HarnessInput {
                 user: blank,
@@ -499,6 +550,7 @@ mod tests {
             user: Default::default(),
             preferences: UserPreferences::default(),
             browser: false,
+            tools: true,
         });
         assert!(text.contains("- Working directory: /tmp/notes."));
         assert!(text.contains("\nRules\n"));
@@ -569,6 +621,7 @@ mod tests {
             user: Default::default(),
             preferences: preferring("Draft PRs only.", "Start with the ticket number."),
             browser: false,
+            tools: true,
         };
         assert_eq!(Layer::UserPreferences.render(&outside), None);
         let text = render(&outside);

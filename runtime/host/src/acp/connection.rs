@@ -2552,11 +2552,17 @@ pub async fn spawn_agent_connection(
     let user = delegation_injection
         .as_ref()
         .map(|i| i.user_instructions.as_ref());
+    // Whether the agent gets Zwiim's tools: the companion injection's own
+    // gate (`supports_mcp`, `agent_delivers_wire_mcp`), with a companion to
+    // inject.
+    let tools = delegation_injection.is_some()
+        && registry::get_agent_meta(agent_type).supports_mcp
+        && agent_delivers_wire_mcp(agent_type);
     // The same switch that decides whether the companion carries the browser
     // tools (`companion_feature_flags`).
     let browser = match &delegation_injection {
-        Some(injection) => injection.browser.is_enabled().await,
-        None => false,
+        Some(injection) if tools => injection.browser.is_enabled().await,
+        _ => false,
     };
     // An engine session works from the engine's own prompt: none of the
     // person's instructions reach it (automation spec 10.6.1).
@@ -2570,6 +2576,7 @@ pub async fn spawn_agent_connection(
                 user,
                 preferences,
                 browser,
+                tools,
             )
             .await
         }
@@ -2581,9 +2588,19 @@ pub async fn spawn_agent_connection(
         scrub_engine_env(&mut launch_env, agent_type);
     }
     // OpenCode reads its instructions from a file (`apply_opencode_instructions_policy`).
-    if agent_type == AgentType::OpenCode {
-        if let (Some(text), Some(scratch)) = (instructions.as_deref(), scratch.as_ref()) {
-            write_opencode_instructions(scratch.path(), text);
+    let opencode_file = agent_type == AgentType::OpenCode
+        && match (instructions.as_deref(), scratch.as_ref()) {
+            (Some(text), Some(scratch)) => write_opencode_instructions(scratch.path(), text),
+            _ => false,
+        };
+    // An agent with no channel of its own gets them as a block on the first
+    // turn of each agent session.
+    if let Some(text) = instructions.as_deref() {
+        if delivers_session_instructions(agent_type, opencode_file)
+            == InstructionsDelivery::FirstTurnBlock
+        {
+            session_state.write().await.instructions_block =
+                Some(Arc::from(crate::harness::instructions_block(text)));
         }
     }
     let agent = match build_agent(
@@ -4578,16 +4595,35 @@ fn has_native_instructions_channel(agent_type: AgentType) -> bool {
     )
 }
 
-/// Whether this launch delivers Zwiim's session instructions: only through a
-/// native channel ([`has_native_instructions_channel`]). Other agents have no
-/// channel for them.
-fn delivers_session_instructions(agent_type: AgentType) -> bool {
-    has_native_instructions_channel(agent_type)
+/// How a launch delivers Zwiim's session instructions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstructionsDelivery {
+    /// Through the agent's own channel ([`has_native_instructions_channel`]).
+    Native,
+    /// As a framed block on the first turn of each agent session
+    /// (`SessionState::take_instructions`).
+    FirstTurnBlock,
+}
+
+/// How this launch delivers Zwiim's session instructions. Every agent gets
+/// them: natively where it has a channel, and OpenCode only once its
+/// instructions file is written (`opencode_file`); otherwise as the first-turn
+/// block.
+fn delivers_session_instructions(agent_type: AgentType, opencode_file: bool) -> InstructionsDelivery {
+    let native = match agent_type {
+        AgentType::OpenCode => opencode_file,
+        other => has_native_instructions_channel(other),
+    };
+    if native {
+        InstructionsDelivery::Native
+    } else {
+        InstructionsDelivery::FirstTurnBlock
+    }
 }
 
 /// The harness's session instructions for connection `connection_id`,
 /// working in `cwd` with the user's instructions from `user` and their Git
-/// `preferences`, when its agent takes them.
+/// `preferences`. `tools`: the agent gets Zwiim's tools (`zwiim-mcp`).
 /// Every new, loaded, resumed and forked session on the connection runs with
 /// this text.
 async fn connection_instructions(
@@ -4597,10 +4633,8 @@ async fn connection_instructions(
     user: Option<&dyn UserInstructionsLookup>,
     preferences: crate::harness::UserPreferences,
     browser: bool,
+    tools: bool,
 ) -> Option<String> {
-    if !delivers_session_instructions(agent_type) {
-        return None;
-    }
     let user = match user {
         Some(lookup) => lookup.for_cwd(cwd).await,
         None => Default::default(),
@@ -4608,6 +4642,7 @@ async fn connection_instructions(
     let input = crate::harness::HarnessInput {
         preferences,
         browser,
+        tools,
         ..crate::harness::gather(cwd, user).await
     };
     let instructions = crate::harness::instruct(&input);
@@ -9468,10 +9503,11 @@ fn with_plan_mode_notice(
 fn prepare_agent_bound_prompt(
     agent_type: AgentType,
     blocks: Vec<PromptInputBlock>,
+    instructions: Option<&str>,
     notices: &[String],
     delegation_enabled: bool,
 ) -> Vec<ContentBlock> {
-    let mut blocks = crate::harness::compose_turn(blocks, notices);
+    let mut blocks = crate::harness::compose_turn(blocks, instructions, notices);
     append_agent_routes(&mut blocks, delegation_enabled);
     if agent_type == AgentType::Grok {
         blocks = normalize_grok_image_blocks(blocks);
@@ -10750,13 +10786,18 @@ async fn run_conversation_loop<'a>(
                 // and cross-client broadcast. Only the final agent-bound prompt
                 // receives Host notices and the machine routing block derived
                 // from agent badges.
-                let (delegation_enabled, notices) = {
-                    let st = state.read().await;
+                let (delegation_enabled, instructions, notices) = {
+                    let mut st = state.write().await;
                     let notices = with_plan_mode_notice(notices, &blocks, st.config_options.as_deref());
-                    (st.delegation_enabled, notices)
+                    (st.delegation_enabled, st.take_instructions(&blocks), notices)
                 };
-                let prompt_blocks =
-                    prepare_agent_bound_prompt(agent_type, blocks, &notices, delegation_enabled);
+                let prompt_blocks = prepare_agent_bound_prompt(
+                    agent_type,
+                    blocks,
+                    instructions.as_deref(),
+                    &notices,
+                    delegation_enabled,
+                );
                 if prompt_blocks.is_empty() {
                     // Defensive: the manager rejects empty prompts before the
                     // concurrency gate is set / the command is enqueued (see
@@ -20359,10 +20400,30 @@ mod tests {
 
     #[test]
     fn claude_and_codex_get_the_harness_instructions() {
-        assert!(delivers_session_instructions(AgentType::ClaudeCode));
-        assert!(delivers_session_instructions(AgentType::Codex));
+        for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::Qoder] {
+            for opencode_file in [false, true] {
+                assert_eq!(
+                    delivers_session_instructions(agent, opencode_file),
+                    InstructionsDelivery::Native,
+                    "{agent:?}"
+                );
+            }
+        }
+        // OpenCode's channel is its instructions file.
+        assert_eq!(
+            delivers_session_instructions(AgentType::OpenCode, true),
+            InstructionsDelivery::Native
+        );
+        assert_eq!(
+            delivers_session_instructions(AgentType::OpenCode, false),
+            InstructionsDelivery::FirstTurnBlock
+        );
         for agent in [AgentType::Grok, AgentType::OpenClaw] {
-            assert!(!delivers_session_instructions(agent), "{agent:?}");
+            assert_eq!(
+                delivers_session_instructions(agent, true),
+                InstructionsDelivery::FirstTurnBlock,
+                "{agent:?}"
+            );
         }
 
         let cwd = PathBuf::from("/w/repo/abc");
@@ -20376,6 +20437,7 @@ mod tests {
             preferences: Default::default(),
             user: Default::default(),
             browser: false,
+            tools: true,
         })
         .text;
 
@@ -20412,7 +20474,8 @@ mod tests {
                 dir.path(),
                 None,
                 Default::default(),
-                false
+                false,
+                true
             )
             .await,
             Some(expected)
@@ -20435,6 +20498,7 @@ mod tests {
             None,
             preferences.clone(),
             false,
+            true,
         )
         .await
         .unwrap();
@@ -20442,11 +20506,21 @@ mod tests {
             text.ends_with("Pull requests:\nDraft PRs only.\n"),
             "{text}"
         );
+        // Every agent gets them, a custom one without Zwiim's tools too.
         assert_eq!(
-            connection_instructions("c", AgentType::Grok, dir.path(), None, preferences, false)
-                .await,
-            None
+            connection_instructions("c", AgentType::Grok, dir.path(), None, preferences.clone(), false, true)
+                .await
+                .as_deref(),
+            Some(text.as_str())
         );
+        let custom = AgentType::custom("goose").unwrap();
+        let toolless =
+            connection_instructions("c", custom, dir.path(), None, preferences, false, false)
+                .await
+                .unwrap();
+        assert!(toolless.ends_with("Pull requests:\nDraft PRs only.\n"), "{toolless}");
+        assert!(toolless.contains("`gh pr create`"), "{toolless}");
+        assert!(!toolless.contains("git_pr_create"), "{toolless}");
     }
 
     struct FixedUserInstructions(std::sync::Mutex<Vec<PathBuf>>);
@@ -20473,25 +20547,224 @@ mod tests {
             Some(&lookup),
             Default::default(),
             false,
+            true,
         )
         .await
         .unwrap();
         assert!(text.ends_with("\nAnswer in French.\n"), "{text}");
         assert_eq!(*lookup.0.lock().unwrap(), [dir.path().to_path_buf()]);
-        // Agents that get no instructions aren't looked up for.
-        assert_eq!(
-            connection_instructions(
-                "c",
-                AgentType::Grok,
-                dir.path(),
-                Some(&lookup),
-                Default::default(),
-                false
-            )
-            .await,
-            None
+        // Every agent's instructions carry them.
+        let grok = connection_instructions(
+            "c",
+            AgentType::Grok,
+            dir.path(),
+            Some(&lookup),
+            Default::default(),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(grok.ends_with("\nAnswer in French.\n"), "{grok}");
+        assert_eq!(lookup.0.lock().unwrap().len(), 2);
+    }
+
+    /// What a fake agent's prompt carried: its text blocks, joined.
+    fn prompt_text(prompt: &[ContentBlock]) -> String {
+        prompt
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Run the real conversation loop against a fake ACP agent on an
+    /// in-process channel, one loop per entry of `sessions` (each a session
+    /// the connection opens: new, then resumed or forked), sending that
+    /// session's prompts one turn at a time. Before it replies `done` and
+    /// answers `end_turn`, the agent sends the updates `updates` returns for
+    /// its n-th prompt (from 0).
+    /// Each next prompt waits for the turn to end and for `settled`. Returns
+    /// the text of every prompt the agent received, and the state.
+    async fn run_fake_sessions(
+        agent_type: AgentType,
+        block: Option<&str>,
+        sessions: &[&[&str]],
+        updates: fn(usize) -> Vec<SessionUpdate>,
+        settled: fn(&SessionState) -> bool,
+    ) -> (Vec<String>, Arc<RwLock<SessionState>>) {
+        let (host_end, agent_end) = sacp::Channel::duplex();
+        let received = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let recorded = Arc::clone(&received);
+        let agent = tokio::spawn(async move {
+            Agent
+                .builder()
+                .on_receive_request(
+                    async move |req: PromptRequest,
+                                responder: Responder<sacp::schema::PromptResponse>,
+                                cx: ConnectionTo<Client>| {
+                        let n = {
+                            let mut seen = recorded.lock().unwrap();
+                            seen.push(prompt_text(&req.prompt));
+                            seen.len() - 1
+                        };
+                        let reply = SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                            ContentBlock::Text(TextContent::new("done")),
+                        ));
+                        for update in updates(n).into_iter().chain([reply]) {
+                            cx.send_notification(SessionNotification::new(
+                                req.session_id.clone(),
+                                update,
+                            ))?;
+                        }
+                        // A real agent streams long before it answers; the
+                        // loop must see the reply before the turn ends.
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        responder.respond(sacp::schema::PromptResponse::new(StopReason::EndTurn))
+                    },
+                    sacp::on_receive_request!(),
+                )
+                .connect_to(agent_end)
+                .await
+        });
+
+        let mut initial = SessionState::new(
+            "conn-harness".into(),
+            agent_type,
+            None,
+            "win".into(),
+            None,
         );
-        assert_eq!(lookup.0.lock().unwrap().len(), 1);
+        initial.instructions_block = block.map(Arc::from);
+        let state = Arc::new(RwLock::new(initial));
+        let sessions: Vec<Vec<String>> = sessions
+            .iter()
+            .map(|prompts| prompts.iter().map(|p| p.to_string()).collect())
+            .collect();
+        let host_state = Arc::clone(&state);
+        Client
+            .builder()
+            .connect_with(host_end, async move |cx: ConnectionTo<Agent>| {
+                let emitter = EventEmitter::Noop;
+                let perms: PendingPermissions = Arc::default();
+                let terminal_runtime =
+                    Arc::new(TerminalRuntime::with_base_env(BTreeMap::new()));
+                let ledger = background_watch::PromptLedger::shared();
+                let stderr_tail = Arc::new(StderrTail::new());
+                let mut sent = 0u64;
+                for (i, prompts) in sessions.into_iter().enumerate() {
+                    let mut session = cx.attach_session(
+                        NewSessionResponse::new(SessionId::new(format!("s-{i}"))),
+                        Default::default(),
+                    )?;
+                    let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
+                    let driver_state = Arc::clone(&host_state);
+                    let driver = tokio::spawn(async move {
+                        for text in prompts {
+                            sent += 1;
+                            cmd_tx
+                                .send(ConnectionCommand::Prompt {
+                                    blocks: vec![PromptInputBlock::Text { text: text.clone() }],
+                                    user_message: Some((
+                                        format!("m-{sent}"),
+                                        vec![UserMessageBlock::Text { text }],
+                                    )),
+                                    notices: Vec::new(),
+                                })
+                                .await
+                                .unwrap();
+                            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                                loop {
+                                    {
+                                        let s = driver_state.read().await;
+                                        if s.turns_completed >= sent && settled(&s) {
+                                            break;
+                                        }
+                                    }
+                                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                                }
+                            })
+                            .await
+                            .expect("the turn ends");
+                        }
+                        cmd_tx.send(ConnectionCommand::Disconnect).await.unwrap();
+                        sent
+                    });
+                    run_conversation_loop(
+                        &mut session,
+                        "conn-harness",
+                        &emitter,
+                        &host_state,
+                        agent_type,
+                        &perms,
+                        &mut cmd_rx,
+                        Arc::clone(&terminal_runtime),
+                        "/tmp",
+                        false,
+                        &ledger,
+                        None,
+                        &stderr_tail,
+                    )
+                    .await?;
+                    sent = driver.await.unwrap();
+                }
+                Ok(())
+            })
+            .await
+            .expect("the host side runs");
+        agent.abort();
+        let received = received.lock().unwrap().clone();
+        (received, state)
+    }
+
+    fn no_updates(_: usize) -> Vec<SessionUpdate> {
+        Vec::new()
+    }
+
+    fn always(_: &SessionState) -> bool {
+        true
+    }
+
+    /// The agents the loop runs against here: every built-in but Cursor,
+    /// whose turns write a timing journal under the user's home.
+    fn fallback_agents() -> impl Iterator<Item = AgentType> {
+        crate::models::agent::BUILTIN_AGENT_TYPES
+            .iter()
+            .copied()
+            .filter(|a| !has_native_instructions_channel(*a) && *a != AgentType::Cursor)
+    }
+
+    /// Every agent with no channel of its own gets the block with its first
+    /// turn only; one that has a channel never gets it.
+    #[tokio::test]
+    async fn the_first_turn_carries_the_instructions_block_once() {
+        let block = crate::harness::instructions_block("Be kind.");
+        for agent in fallback_agents() {
+            let (prompts, _) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["fix it", "and this"]],
+                no_updates,
+                always,
+            )
+            .await;
+            assert_eq!(prompts.len(), 2, "{agent:?}: {prompts:?}");
+            assert_eq!(prompts[0], format!("fix it\n\n{block}"), "{agent:?}");
+            assert_eq!(prompts[1], "and this", "{agent:?}");
+        }
+        for agent in [
+            AgentType::ClaudeCode,
+            AgentType::Codex,
+            AgentType::OpenCode,
+            AgentType::Qoder,
+        ] {
+            let (prompts, _) =
+                run_fake_sessions(agent, None, &[&["fix it"]], no_updates, always).await;
+            assert_eq!(prompts, ["fix it"], "{agent:?}");
+        }
     }
 
     /// Every agent connection is made by `spawn_agent_connection`, which asks
@@ -20545,7 +20818,7 @@ mod tests {
         let blocks = vec![PromptInputBlock::Text {
             text: "hello".into(),
         }];
-        let sent = prepare_agent_bound_prompt(AgentType::ClaudeCode, blocks.clone(), &[], false);
+        let sent = prepare_agent_bound_prompt(AgentType::ClaudeCode, blocks.clone(), None, &[], false);
         assert_eq!(
             serde_json::to_value(sent).unwrap(),
             serde_json::to_value(map_prompt_blocks(blocks)).unwrap()
@@ -20773,7 +21046,7 @@ mod tests {
             AgentType::Gemini,
             AgentType::custom("delegating-custom").expect("valid custom id"),
         ] {
-            let prompt = prepare_agent_bound_prompt(parent, blocks.clone(), &[], true);
+            let prompt = prepare_agent_bound_prompt(parent, blocks.clone(), None, &[], true);
             assert_eq!(prompt.len(), 2, "{parent} must receive the routing block");
             assert!(matches!(
                 &prompt[0],
@@ -20790,7 +21063,7 @@ mod tests {
         // An agent that never received the companion (OpenClaw's
         // supports_mcp=false, pi's wire exclusion) reaches here with delegation
         // off and keeps a pristine prompt.
-        let unrouted = prepare_agent_bound_prompt(AgentType::OpenClaw, blocks, &[], false);
+        let unrouted = prepare_agent_bound_prompt(AgentType::OpenClaw, blocks, None, &[], false);
         assert_eq!(unrouted.len(), 1);
         assert!(matches!(
             &unrouted[0],

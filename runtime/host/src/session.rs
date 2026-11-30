@@ -1740,7 +1740,7 @@ pub(crate) mod orchestration_tests {
                                     .push((conn.clone(), zwiim_refs(Path::new(&working_dir))));
                             }
                             // The text as the agent gets it, notices included.
-                            let text = crate::harness::compose_turn(blocks.clone(), &notices)
+                            let text = crate::harness::compose_turn(blocks.clone(), None, &notices)
                                 .iter()
                                 .filter_map(|b| match b {
                                     PromptInputBlock::Text { text } => Some(text.as_str()),
