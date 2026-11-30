@@ -541,6 +541,8 @@ describe("ConnectorsDialog", () => {
     });
     await mount(big.t);
     expect(screen.getByRole("note").textContent).toContain("about 12,400 of an agent's context, over 12,000");
+    // A warning: amber text, like the others.
+    expect(screen.getByRole("note").className).toContain("text-warn-text");
   });
 
   it("asks for a new key when the server refused the one it has", async () => {

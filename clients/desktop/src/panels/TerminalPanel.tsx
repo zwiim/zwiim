@@ -475,7 +475,14 @@ function ExitBar({
       <span className="flex-1" />
       {failed && onAskToFix && (
         <Tooltip content={hasChat ? "Adds its last lines to the chat, for you to send" : "Start a chat in this worktree first"}>
-          <Button size="xs" variant="ghost" disabled={!hasChat} onClick={onAskToFix}>
+          {/* aria-disabled, not disabled: it stays focusable, so the reason reaches the keyboard too. */}
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-disabled={!hasChat || undefined}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            onClick={() => hasChat && onAskToFix()}
+          >
             <MessageSquare />
             Ask agent to fix
           </Button>

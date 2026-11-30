@@ -118,7 +118,7 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
             </ListSection>
           )}
           {cost > SESSION_WARNING && (
-            <p role="note" className="text-brand px-2 pt-1 pb-2 text-xs">
+            <p role="note" className="text-warn-text px-2 pt-1 pb-2 text-xs">
               Together their tools take about {count(cost)} of an agent's context, over {count(SESSION_WARNING)}.
               Agents here have less room for your work. Turn off tools you don't need.
             </p>

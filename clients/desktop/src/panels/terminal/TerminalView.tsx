@@ -6,6 +6,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { DEFAULT_SCROLLBACK_BYTES, hasCapability, type HostController } from "@zwiim/sdk";
+import { Button } from "@/components/ui/button";
 import { terminalFonts } from "@/lib/appearance";
 import { errorMessage, useHost } from "@/lib/host-context";
 import { isModKey, platform } from "@/lib/platform";
@@ -412,30 +413,30 @@ export function TerminalView({
           style={{ left: Math.max(4, selection.x - 60), top: Math.max(4, selection.y - 40) }}
           onKeyDown={(e) => e.key === "Escape" && setSelection(null)}
         >
-          <button
-            type="button"
-            className="hover:bg-muted rounded-control text-ui flex h-7 items-center gap-1.5 px-2 transition-colors duration-120"
+          <Button
+            size="sm"
+            variant="ghost"
             onClick={() => {
               void navigator.clipboard?.writeText(selected()).catch(() => {});
               setSelection(null);
             }}
           >
-            <Copy className="size-3.5" aria-hidden />
+            <Copy aria-hidden />
             Copy
-          </button>
+          </Button>
           {chat && (
-            <button
-              type="button"
-              className="bg-brand text-brand-foreground hover:bg-brand/88 rounded-control text-ui flex h-7 items-center gap-1.5 px-2 transition-colors duration-120"
+            <Button
+              size="sm"
+              variant="brand"
               onClick={() => {
                 actions.addToChat!(workspaceId, selectionBlock(name, selected()));
                 shown.current?.term.clearSelection();
                 setSelection(null);
               }}
             >
-              <MessageSquare className="size-3.5" aria-hidden />
+              <MessageSquare aria-hidden />
               Add to chat
-            </button>
+            </Button>
           )}
         </div>
       )}

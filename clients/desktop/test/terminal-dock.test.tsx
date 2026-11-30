@@ -624,7 +624,16 @@ describe("inside a terminal", () => {
     await mount(lone, withActions(<TerminalPanel workspaceId="w1" />).ui);
     await opened(lone, "s1", "Setup");
     await exited(lone, "s1", { exit_code: 1 });
-    expect((screen.getByRole("button", { name: "Ask agent to fix" }) as HTMLButtonElement).disabled).toBe(true);
+    // Not disabled outright: it keeps focus, and its tooltip says why on focus.
+    const ask = screen.getByRole("button", { name: "Ask agent to fix" });
+    expect(ask.getAttribute("aria-disabled")).toBe("true");
+    act(() => ask.focus());
+    expect(document.activeElement).toBe(ask);
+    // A disabled button gets no pointer events in WebKit; this one does, so hovering shows why.
+    fireEvent.pointerEnter(ask.parentElement!);
+    await act(async () => new Promise((r) => setTimeout(r, 600)));
+    expect(screen.getByRole("tooltip").textContent).toBe("Start a chat in this worktree first");
+    fireEvent.click(ask);
   });
 
   it("asks to fix from what the terminal printed, without its colours, even after Clear", async () => {
