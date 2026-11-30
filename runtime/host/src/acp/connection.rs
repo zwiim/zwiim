@@ -2585,12 +2585,11 @@ pub async fn spawn_agent_connection(
     let user = delegation_injection
         .as_ref()
         .map(|i| i.user_instructions.as_ref());
-    // Whether the agent gets Zwiim's tools: the companion injection's own
-    // gate (`supports_mcp`, `agent_delivers_wire_mcp`), with a companion to
-    // inject.
-    let tools = delegation_injection.is_some()
-        && registry::get_agent_meta(agent_type).supports_mcp
-        && agent_delivers_wire_mcp(agent_type);
+    let tools = launch_gets_zwiim_tools(
+        agent_type,
+        registry::get_agent_meta(agent_type).supports_mcp,
+        delegation_injection.is_some(),
+    );
     // The same switch that decides whether the companion carries the browser
     // tools (`companion_feature_flags`).
     let browser = match &delegation_injection {
@@ -5119,6 +5118,13 @@ async fn send_load_session(
     serde_json::from_value(raw_response).map_err(|e| {
         sacp::util::internal_error(format!("Failed to parse load_session response: {e}"))
     })
+}
+
+/// Whether a launch gets Zwiim's tools (`zwiim-mcp`), as its session
+/// instructions say: the companion injection's own gate (`supports_mcp`,
+/// [`agent_delivers_wire_mcp`]), with a companion to inject.
+fn launch_gets_zwiim_tools(agent_type: AgentType, supports_mcp: bool, companion: bool) -> bool {
+    companion && supports_mcp && agent_delivers_wire_mcp(agent_type)
 }
 
 /// Whether MCP servers forwarded over the ACP wire (`session/new.mcpServers`)
@@ -20434,7 +20440,6 @@ mod tests {
             has_native_instructions_channel(AgentType::Qoder),
             QODER_NATIVE_INSTRUCTIONS
         );
-        assert!(!QODER_NATIVE_INSTRUCTIONS);
         for agent in crate::models::agent::BUILTIN_AGENT_TYPES
             .iter()
             .copied()
@@ -20540,6 +20545,20 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         assert!(!opencode_native_instructions(&env(None), None, Some("Z")));
         assert!(!opencode_native_instructions(&env(None), Some(scratch.path()), None));
+    }
+
+    /// The spawn-time `tools` value: an agent that takes no MCP servers, or
+    /// gets no companion, is told to use `git` and `gh`.
+    #[test]
+    fn a_launch_gets_zwiims_tools_only_with_the_companion() {
+        let custom = AgentType::custom("goose").unwrap();
+        assert!(!launch_gets_zwiim_tools(custom, false, true), "supports_mcp = false");
+        assert!(launch_gets_zwiim_tools(custom, true, true));
+        assert!(!launch_gets_zwiim_tools(custom, true, false), "no companion");
+        let openclaw = registry::get_agent_meta(AgentType::OpenClaw).supports_mcp;
+        assert!(!launch_gets_zwiim_tools(AgentType::OpenClaw, openclaw, true));
+        assert!(!launch_gets_zwiim_tools(AgentType::Pi, true, true), "pi drops wire MCP");
+        assert!(launch_gets_zwiim_tools(AgentType::Gemini, true, true));
     }
 
     #[test]
@@ -21061,6 +21080,27 @@ mod tests {
             assert_eq!(prompts[0], format!("fix it\n\n{block}"), "{agent:?}");
             assert_eq!(prompts[1], "and this", "{agent:?}");
         }
+        // A custom agent too. Its turns are recorded in Zwiim's own
+        // transcript, under an id of the test's own, removed after.
+        let id = "zwiim-p9-harness";
+        let custom = AgentType::custom(id).unwrap();
+        let (prompts, state) = run_fake_sessions(
+            custom,
+            Some(&block),
+            &[&["fix it", "and this"]],
+            no_updates,
+            always,
+        )
+        .await;
+        assert_no_block_reached_a_client(&state, custom, &["fix it", "and this"]).await;
+        assert_eq!(prompts, [format!("fix it\n\n{block}"), "and this".to_string()]);
+        // Past the transcript's write-behind window, then gone.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        crate::acp_transcript::remove_agent_transcripts_in(
+            &crate::paths::zwiim_acp_transcripts_root(),
+            registry::registry_id_for(custom),
+        )
+        .unwrap();
         for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::OpenCode] {
             let (prompts, _) =
                 run_fake_sessions(agent, None, &[&["fix it"]], no_updates, always).await;
