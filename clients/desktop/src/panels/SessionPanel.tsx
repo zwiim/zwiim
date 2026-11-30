@@ -783,6 +783,28 @@ function OpenSession({
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
   const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
+  // The agent waits on an answer: its card docks above the composer, in the composer's column.
+  const requestCard = view?.pendingRequest && (
+    <div className="max-h-[60vh] overflow-y-auto">
+      <RequestCard
+        key={view.pendingRequest.request_id}
+        request={view.pendingRequest}
+        disabled={!online}
+        handOff={handOff}
+        onAnswer={async (answer) => {
+          const request = view.pendingRequest!;
+          const result = await controller.client.request("session.respond", {
+            session_id: sessionId,
+            request_id: request.request_id,
+            ...answer,
+          });
+          const receipt = receiptOf(request, answer);
+          if (receipt) setReceipts((rs) => [...rs.filter((r) => r.id !== receipt.id), receipt]);
+          if (result.session_id) onSessionStarted(result.session_id);
+        }}
+      />
+    </div>
+  );
   const queue = canFollowUp && !removed ? followUps : NO_FOLLOW_UPS;
   const tasks = view && (
     <TasksButton
@@ -911,7 +933,7 @@ function OpenSession({
   const offered = useHost((s) => s.agents);
   const announcement = useStateAnnouncement(sessionState(summary, view), view?.attach === "live");
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col" data-answer-keys>
       {/* The tab carries the state; this says its changes aloud, once. */}
       <p className="sr-only" aria-live="polite" aria-atomic data-testid="session-announcement">
         {announcement}
@@ -1045,25 +1067,6 @@ function OpenSession({
                   {view.lastError.message}
                 </p>
               ))}
-            {view?.pendingRequest && (
-              <RequestCard
-                key={view.pendingRequest.request_id}
-                request={view.pendingRequest}
-                disabled={!online}
-                handOff={handOff}
-                onAnswer={async (answer) => {
-                  const request = view.pendingRequest!;
-                  const result = await controller.client.request("session.respond", {
-                    session_id: sessionId,
-                    request_id: request.request_id,
-                    ...answer,
-                  });
-                  const receipt = receiptOf(request, answer);
-                  if (receipt) setReceipts((rs) => [...rs.filter((r) => r.id !== receipt.id), receipt]);
-                  if (result.session_id) onSessionStarted(result.session_id);
-                }}
-              />
-            )}
           </div>
         </div>
       </div>
@@ -1076,6 +1079,7 @@ function OpenSession({
                 {planNotice}
               </p>
             )}
+            {requestCard}
             {strip}
             <div
               // In the composer's place, on the composer's surface.
@@ -1176,7 +1180,12 @@ function OpenSession({
               )}
             </>
           }
-          dock={strip}
+          dock={
+            <>
+              {requestCard}
+              {strip}
+            </>
+          }
           queue={(put) => (
             <QueueChips sessionId={sessionId} items={queue} running={running} disabled={!online} onPull={put} />
           )}

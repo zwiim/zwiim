@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, Loader2 } from "lucide-react";
 import type { AgentRequest, ConnectorApprovalDecision, PermissionTool, RequestAnswer } from "@zwiim/sdk";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import { errorMessage } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +29,18 @@ export function RequestCard({
   const busy = sending !== null || disabled;
   const [error, setError] = useState<string | null>(null);
   const isPlan = request.kind === "permission" && (!!request.plan_markdown || request.tool?.kind === "switch_mode");
+  const options = request.kind === "permission" ? request.options : [];
+  const answerAt = (i: number) => {
+    const o = options[i];
+    if (o) void submit({ kind: "permission", answer: { option_id: o.option_id } }, o.option_id);
+  };
+  const reject = options.findIndex((o) => o.kind.startsWith("reject"));
+  const ref = useAnswerKeys({
+    count: options.length,
+    pick: answerAt,
+    escape: reject >= 0 ? () => answerAt(reject) : undefined,
+    disabled: busy || request.kind !== "permission",
+  });
 
   async function submit(answer: RequestAnswer, which: string) {
     setSending(which);
@@ -46,6 +59,7 @@ export function RequestCard({
       // "Needs you": the accent rule on the card's leading edge.
       className="bg-card animate-enter flex flex-col gap-3 rounded-lg p-4 shadow-[inset_2px_0_0_var(--brand)] motion-reduce:animate-none"
       data-testid="request-card"
+      data-answer-keys
     >
       {request.kind === "permission" && (
         <>
@@ -60,15 +74,16 @@ export function RequestCard({
             request.tool && <ToolDetails tool={request.tool} />
           )}
           <div className="flex flex-wrap gap-2">
-            {request.options.map((o) => (
+            {request.options.map((o, i) => (
               <Button
                 key={o.option_id}
+                ref={ref(i)}
                 size="sm"
                 variant={o.kind.startsWith("allow") ? "brand" : "outline"}
                 disabled={busy}
-                onClick={() => submit({ kind: "permission", answer: { option_id: o.option_id } }, o.option_id)}
+                onClick={() => answerAt(i)}
               >
-                {sending === o.option_id && <Loader2 className="animate-spin" />}
+                {sending === o.option_id ? <Loader2 className="animate-spin" /> : <Num n={i + 1} />}
                 {o.name}
               </Button>
             ))}
@@ -87,6 +102,82 @@ export function RequestCard({
       {error && <p className="text-destructive text-xs">{error}</p>}
     </div>
   );
+}
+
+/**
+ * The card's keys, from anywhere in its session (`data-answer-keys`) but a
+ * box someone types in, so the composer still steers: the number of an answer picks it, ↑↓ move between
+ * the answers, Enter picks the one focused (or `enter`, else the current
+ * one), Esc does `escape`. A focused answer button's own Enter is taken
+ * here, not clicked twice. Returns the ref setter for each answer's button.
+ */
+function useAnswerKeys({
+  count,
+  pick,
+  enter,
+  escape,
+  disabled,
+}: {
+  count: number;
+  pick(i: number): void;
+  enter?(): void;
+  escape?(): void;
+  disabled: boolean;
+}): (i: number) => (el: HTMLButtonElement | null) => void {
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const cur = useRef(0);
+  const latest = useRef({ count, pick, enter, escape });
+  latest.current = { count, pick, enter, escape };
+  useEffect(() => {
+    if (disabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+      // Only from the session the card asks in (or nothing focused): never from another panel.
+      if (target && target !== document.body && !target.closest("[data-answer-keys]")) return;
+      const { count, pick, enter, escape } = latest.current;
+      const at = buttons.current.findIndex((b) => b !== null && b === target);
+      const n = Number(e.key);
+      if (/^[1-9]$/.test(e.key) && n <= count) {
+        e.preventDefault();
+        pick(n - 1);
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && count > 0) {
+        e.preventDefault();
+        const from = at >= 0 ? at : cur.current;
+        cur.current = (from + (e.key === "ArrowDown" ? 1 : -1) + count) % count;
+        buttons.current[cur.current]?.focus();
+      } else if (e.key === "Enter") {
+        if (at >= 0) {
+          e.preventDefault();
+          pick(at);
+        } else if (!target?.closest("button, a")) {
+          e.preventDefault();
+          if (enter) enter();
+          else if (count > 0) pick(cur.current);
+        }
+      } else if (e.key === "Escape" && escape) {
+        e.preventDefault();
+        e.stopPropagation();
+        escape();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [disabled]);
+  return (i) => (el) => {
+    buttons.current[i] = el;
+  };
+}
+
+/** An answer's number, the key that picks it. */
+function Num({ n }: { n: number }) {
+  // Shown, not read out: the button's name stays its answer.
+  return n <= 9 ? (
+    <span aria-hidden className="contents">
+      <Kbd keys={String(n)} />
+    </span>
+  ) : null;
 }
 
 /** A spinner on the button whose answer is being sent. */
@@ -123,22 +214,35 @@ function QuestionForm({
     question_id: q.question_id,
     labels: [...(selected[q.question_id] ?? []), ...(other[q.question_id]?.trim() ? [other[q.question_id]!.trim()] : [])],
   }));
+  const ready = answers.every((a) => a.labels.length > 0);
+  const first = request.questions[0];
+  const answer = () => ready && onSubmit({ kind: "question", answer: { answers } }, "answer");
+  const decline = () => onSubmit({ kind: "question", answer: { answers: [], declined: true } }, "decline");
+  // The numbers pick among the first question's options.
+  const ref = useAnswerKeys({
+    count: first?.options.length ?? 0,
+    pick: (i) => first?.options[i] && toggle(first.question_id, first.options[i]!.label, first.multi_select),
+    enter: answer,
+    escape: decline,
+    disabled: busy,
+  });
 
   return (
     <>
       <p className="font-medium">The agent has a question</p>
-      {request.questions.map((q) => (
+      {request.questions.map((q, qi) => (
         <div key={q.question_id} className="flex flex-col gap-2">
           {q.header && (
             <span className="text-muted-foreground text-2xs font-semibold tracking-wide uppercase">{q.header}</span>
           )}
           <p>{q.question}</p>
           <div className="flex flex-col gap-1">
-            {q.options.map((o) => {
+            {q.options.map((o, oi) => {
               const on = selected[q.question_id]?.includes(o.label) ?? false;
               return (
                 <button
                   key={o.label}
+                  ref={qi === 0 ? ref(oi) : undefined}
                   type="button"
                   aria-pressed={on}
                   className={cn(
@@ -147,7 +251,10 @@ function QuestionForm({
                   )}
                   onClick={() => toggle(q.question_id, o.label, q.multi_select)}
                 >
-                  <span className="font-medium">{o.label}</span>
+                  <span className="flex items-center gap-2 font-medium">
+                    {qi === 0 && <Num n={oi + 1} />}
+                    {o.label}
+                  </span>
                   {o.description && <span className="text-muted-foreground block text-xs">{o.description}</span>}
                 </button>
               );
@@ -165,8 +272,8 @@ function QuestionForm({
         <Button
           size="sm"
           variant="brand"
-          disabled={busy || answers.some((a) => a.labels.length === 0)}
-          onClick={() => onSubmit({ kind: "question", answer: { answers } }, "answer")}
+          disabled={busy || !ready}
+          onClick={answer}
         >
           <Sending on={sending === "answer"} />
           Answer
@@ -175,7 +282,7 @@ function QuestionForm({
           size="sm"
           variant="outline"
           disabled={busy}
-          onClick={() => onSubmit({ kind: "question", answer: { answers: [], declined: true } }, "decline")}
+          onClick={decline}
         >
           <Sending on={sending === "decline"} />
           Decline
@@ -204,6 +311,16 @@ function PlanForm({
   const adjustments = feedback.trim();
   const plan = (answer: Extract<RequestAnswer, { kind: "plan_approval" }>["answer"]) =>
     onSubmit({ kind: "plan_approval", answer }, answer.decision);
+  const approve = () =>
+    plan(adjustments ? { decision: "request_changes", feedback: adjustments } : { decision: "approve" });
+  // 1 approves (or sends the adjustments), then Hand off where offered, then Abandon (which asks first).
+  const picks = [approve, ...(handOff ? [() => plan({ decision: "hand_off" })] : []), () => setConfirmAbandon(true)];
+  const ref = useAnswerKeys({
+    count: picks.length,
+    pick: (i) => picks[i]?.(),
+    escape: confirmAbandon ? () => setConfirmAbandon(false) : undefined,
+    disabled: busy,
+  });
 
   useEffect(() => {
     if (!copied) return;
@@ -235,12 +352,14 @@ function PlanForm({
           </span>
         ) : (
           <Button
+            ref={ref(picks.length - 1)}
             size="sm"
             variant="ghost"
             className="text-destructive enabled:hover:text-destructive"
             disabled={busy}
             onClick={() => setConfirmAbandon(true)}
           >
+            <Num n={picks.length} />
             Abandon
           </Button>
         )}
@@ -257,25 +376,19 @@ function PlanForm({
         </Button>
         {handOff && (
           <Button
+            ref={ref(1)}
             size="sm"
             variant="outline"
             disabled={busy}
             title="Continue this plan in a new session; this one stops"
             onClick={() => plan({ decision: "hand_off" })}
           >
-            <Sending on={sending === "hand_off"} />
+            {sending === "hand_off" ? <Sending on /> : <Num n={2} />}
             Hand off
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="brand"
-          disabled={busy}
-          onClick={() =>
-            plan(adjustments ? { decision: "request_changes", feedback: adjustments } : { decision: "approve" })
-          }
-        >
-          <Sending on={sending === "approve" || sending === "request_changes"} />
+        <Button ref={ref(0)} size="sm" variant="brand" disabled={busy} onClick={approve}>
+          {sending === "approve" || sending === "request_changes" ? <Sending on /> : <Num n={1} />}
           {adjustments ? "Send adjustments" : "Approve"}
         </Button>
       </div>
@@ -314,6 +427,18 @@ function ConnectorForm({
   onSubmit(a: RequestAnswer, which: string): void;
 }) {
   const risk = RISK[request.risk];
+  const offered = CONNECTOR_ANSWERS.filter((a) => request.answers.includes(a.decision));
+  const decide = (i: number) => {
+    const a = offered[i];
+    if (a) onSubmit({ kind: "connector_approval", answer: { decision: a.decision, binding_hash: request.binding_hash } }, a.decision);
+  };
+  const deny = offered.findIndex((a) => a.decision === "deny");
+  const ref = useAnswerKeys({
+    count: offered.length,
+    pick: decide,
+    escape: deny >= 0 ? () => decide(deny) : undefined,
+    disabled: busy,
+  });
   const until = new Date(request.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return (
     <>
@@ -340,17 +465,16 @@ function ConnectorForm({
         </pre>
       )}
       <div className="flex flex-wrap gap-2">
-        {CONNECTOR_ANSWERS.filter((a) => request.answers.includes(a.decision)).map(({ decision, label }) => (
+        {offered.map(({ decision, label }, i) => (
           <Button
             key={decision}
+            ref={ref(i)}
             size="sm"
             variant={decision === "once" ? "brand" : "outline"}
             disabled={busy}
-            onClick={() =>
-              onSubmit({ kind: "connector_approval", answer: { decision, binding_hash: request.binding_hash } }, decision)
-            }
+            onClick={() => decide(i)}
           >
-            <Sending on={sending === decision} />
+            {sending === decision ? <Sending on /> : <Num n={i + 1} />}
             {label}
           </Button>
         ))}

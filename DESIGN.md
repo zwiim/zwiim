@@ -1123,7 +1123,13 @@ where one disagrees with the sections above, the sections above win.
   ("Allowed:", "Always allowed:", "Denied:", "Answered:", "Approved the plan"),
   what it was about (the command or the connector's tool in a mono chip) and
   the time. It is never saved: a reload, or the next message's turn, shows
-  none. The card itself and its keys are as before.
+  none.
+- The approval card docks above the composer, in its column (spec §6.5),
+  scrolling inside itself past 60% of the window. Its answers are numbered:
+  1–9 pick one, ↑↓ move between them, Enter picks the focused one (a
+  question's Enter answers it), Esc denies (declines a question, backs out
+  of abandoning a plan). Keys typed in a box (the composer steering) and keys
+  from another panel are never taken.
 - The composer's connectors control is an icon only: the plug, with the count
   of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
   top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the

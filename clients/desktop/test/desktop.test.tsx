@@ -197,7 +197,7 @@ describe("RequestCard", () => {
     expect(screen.getByText("deletes")).toBeTruthy();
     expect(screen.getByText('{"id":"LIN-42"}')).toBeTruthy();
     // Off is the dialog's job: the card has no "Always deny".
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    expect(screen.getAllByRole("button").map((b) => b.textContent!.slice(b.querySelector("kbd")?.textContent?.length ?? 0))).toEqual([
       "Allow once",
       "Allow for this chat",
       "Always allow",
@@ -229,7 +229,7 @@ describe("RequestCard", () => {
       />,
     );
     expect(screen.getByText("Allow list_issues?")).toBeTruthy();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow once", "Deny"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent!.slice(b.querySelector("kbd")?.textContent?.length ?? 0))).toEqual(["Allow once", "Deny"]);
   });
 });
 
