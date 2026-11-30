@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  isSessionWorking,
   personalTabs,
   sessionTabs,
   tabAgentAction,
@@ -75,7 +76,7 @@ import { RecordingBar, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
 import { BrowserLogin } from "@/panels/BrowserLogin";
 import { BrowserSites } from "@/panels/BrowserSites";
-import { BrowserSteps } from "@/panels/BrowserSteps";
+import { BrowserStepsStrip, StepReplay, useBrowserSteps, useReplay } from "@/panels/BrowserStepsStrip";
 import { BrowserPreview } from "@/panels/BrowserPreview";
 import { cn } from "@/lib/utils";
 
@@ -117,6 +118,13 @@ export function BrowserPanel({
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
   const address = useRef<HTMLInputElement>(null);
   const recording = useRecording();
+  // What the session's agent did, along the bottom; a replay draws over the page.
+  const { steps, more, older } = useBrowserSteps(sessionId);
+  const replay = useReplay(steps, sessionId);
+  const working = useHost((s) => {
+    const summary = sessionId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId) : undefined;
+    return summary ? isSessionWorking(summary, s.sessions[summary.session_id]) : false;
+  });
 
   useEffect(() => {
     if (active) controller.watchBrowser();
@@ -277,6 +285,9 @@ export function BrowserPanel({
     });
 
   const unavailable = unavailableReason(browser.status, online);
+  // The strip shows under the session's own tabs, once its agent has a step.
+  const stepsShown = !!sessionId && !unavailable && tab?.owner.kind === "session" && steps.length > 0;
+  const replaying = stepsShown && replay.view !== null ? replay.view : null;
   return (
     <div
       className="flex h-full min-h-0 flex-col"
@@ -326,7 +337,6 @@ export function BrowserPanel({
             <Plus />
           </Button>
         </div>
-        {sessionId && !unavailable && <BrowserSteps key={`steps:${sessionId}`} sessionId={sessionId} disabled={!online} />}
         {sessionId && !unavailable && <BrowserLogin key={`login:${sessionId}`} sessionId={sessionId} disabled={!online} />}
         {sessionId && !unavailable && <BrowserSites key={`sites:${sessionId}`} sessionId={sessionId} disabled={!online} />}
         {onWide && (
@@ -401,6 +411,8 @@ export function BrowserPanel({
               <BrowserView
                 key={tab.tab_id}
                 tab={tab}
+                // A replay draws over the page; nothing reaches the page meanwhile.
+                inert={replaying !== null}
                 agent={tabAgentAction(browser, tab.tab_id)}
                 menu={tabMenu(browser, tab.tab_id)}
                 pick={tabUiRequests(browser, tab.tab_id).find(isPick)}
@@ -419,6 +431,7 @@ export function BrowserPanel({
                 }}
               />
             )}
+            {replaying !== null && sessionId && <StepReplay sessionId={sessionId} steps={steps} seq={replaying} />}
             {finding && <FindBar key={tab.tab_id} find={find} onClose={stopFinding} />}
             <EngineNotice
               engine={browser.engine}
@@ -441,6 +454,9 @@ export function BrowserPanel({
           </>
         )}
       </div>
+      {stepsShown && sessionId && (
+        <BrowserStepsStrip sessionId={sessionId} steps={steps} more={more} onOlder={older} working={working} replay={replay} />
+      )}
     </div>
   );
 }
@@ -996,6 +1012,7 @@ export function BrowserView({
   menu,
   pick,
   disabled = false,
+  inert = false,
   onShortcut,
   onDropFiles,
   onDropPath,
@@ -1010,6 +1027,8 @@ export function BrowserView({
   /** A select's list or a date picker the page waits on. */
   pick?: PickRequest;
   disabled?: boolean;
+  /** Out of reach: no pointer, keys or focus reach the page (a replay is over it). */
+  inert?: boolean;
   onShortcut(s: BrowserShortcut): void;
   /** Files dropped on the page, at a point in its CSS pixels. */
   onDropFiles?(at: { x: number; y: number }, files: File[]): void;
@@ -1183,6 +1202,7 @@ export function BrowserView({
     <div
       ref={box}
       className="bg-background absolute inset-0"
+      inert={inert}
       onDragOver={(e) => {
         if (disabled) return;
         const fromPanel = !!draggedFile() && !!onDropPath && !e.dataTransfer.types.includes("Files");

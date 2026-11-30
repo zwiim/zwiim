@@ -906,32 +906,90 @@ describe("browser panel", () => {
     expect(screen.queryByLabelText("Forget github.com")).toBeNull();
   });
 
-  it("shows what the agent did, a picture and a line a step", async () => {
+  const step = (seq: number, action: string, at = seq * 1000) => ({ seq, at, tab_id: "a", action, url: "https://example.com/", bytes: 9 });
+  const stepLabels = () => screen.getAllByRole("option").map((o) => o.getAttribute("aria-label"));
+
+  it("lays the agent's steps along the bottom, oldest first, and shows a card's moment", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});
-    const step = (seq: number, action: string) => ({ seq, at: 0, tab_id: "a", action, url: "https://example.com/", bytes: 9 });
-    // A full first page, so older steps are offered.
-    const first = [step(52, "Pressed Enter"), ...Array.from({ length: 49 }, (_, i) => step(51 - i, i ? "Hovered" : "Clicked"))];
-    t.handlers["browser.timeline.list"] = (p) => (p.before ? { steps: [step(1, "Opened https://example.com/")] } : { steps: first });
+    t.handlers["browser.timeline.list"] = () => ({
+      steps: [step(3, "Clicked “Create pull request”", 18000), step(2, "Typed the title", 9000), step(1, "Opened the repository", 0)],
+    });
     t.handlers["browser.timeline.image"] = () => ({ jpeg: "ZmFrZQ==" });
     await mount(t, [tab("a")]);
-    fireEvent.click(screen.getByTitle("What the agent did"));
-    await tick();
-    const dialog = within(screen.getByRole("dialog", { name: "What the agent did" }));
-    expect(dialog.getByText("Pressed Enter")).toBeTruthy();
-    expect(dialog.getByText("Clicked")).toBeTruthy();
     expect(t.calls.find((c) => c.op === "browser.timeline.list")!.params).toEqual({ session_id: "s1" });
-    fireEvent.click(dialog.getByText("Older steps"));
+    expect(stepLabels()).toEqual(["Opened the repository, 0:00", "Typed the title, 0:09", "Clicked “Create pull request”, 0:18"]);
+    const strip = within(screen.getByRole("region", { name: "Agent steps" }));
+    expect(strip.getByText("3 steps")).toBeTruthy();
+    expect(strip.getByText("Live")).toBeTruthy();
+    expect(screen.getAllByRole("option")[2]!.getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByTitle("What the agent did")).toBeNull();
+
+    fireEvent.click(screen.getAllByRole("option")[1]!);
     await tick();
-    expect(t.calls.filter((c) => c.op === "browser.timeline.list").at(-1)!.params).toEqual({ session_id: "s1", before: 3 });
-    expect(dialog.getByText("Opened https://example.com/")).toBeTruthy();
-    expect(dialog.queryByText("Older steps")).toBeNull();
-    const image = screen.getByRole("dialog", { name: "What the agent did" }).querySelector("img")!;
-    expect(image.src).toBe("data:image/jpeg;base64,ZmFrZQ==");
-    fireEvent.click(dialog.getByText("Clicked"));
-    expect(dialog.getByText("Back to all steps")).toBeTruthy();
-    expect(dialog.queryByText("Pressed Enter")).toBeNull();
+    expect(strip.getByText("Step 2 of 3")).toBeTruthy();
+    const replay = screen.getByTestId("step-replay");
+    expect(within(replay).getByText("Replay · 0:09")).toBeTruthy();
+    expect((replay.querySelector("img") as HTMLImageElement).src).toBe("data:image/jpeg;base64,ZmFrZQ==");
+    // The live page is out of reach under a replay: no input reaches it.
+    expect(screen.getByLabelText("Page: Example").closest("[inert]")).not.toBeNull();
+
+    // Arrow keys move the selected card.
+    fireEvent.keyDown(screen.getByRole("listbox", { name: "Steps" }), { key: "ArrowLeft" });
+    expect(strip.getByText("Step 1 of 3")).toBeTruthy();
+    fireEvent.click(strip.getByText("Back to live"));
+    expect(screen.queryByTestId("step-replay")).toBeNull();
+    expect(screen.getByLabelText("Page: Example").closest("[inert]")).toBeNull();
+    expect(strip.getByText("Live")).toBeTruthy();
+  });
+
+  it("plays the steps back a step at a time, through new ones, and returns to live", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    let listed = [step(2, "Typed the title"), step(1, "Opened the repository")];
+    t.handlers["browser.timeline.list"] = () => ({ steps: listed });
+    t.handlers["browser.timeline.image"] = () => ({ jpeg: "ZmFrZQ==" });
+    await mount(t, [tab("a")]);
+    const strip = within(screen.getByRole("region", { name: "Agent steps" }));
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByLabelText("Play the steps"));
+      expect(strip.getByText("Step 1 of 2")).toBeTruthy();
+      expect(screen.getByLabelText("Pause")).toBeTruthy();
+      // A new step lands mid-replay: the replay goes on through it.
+      listed = [step(3, "Clicked"), ...listed];
+      await act(async () => t.frame({ type: "browser.agent.action", action: { tab_id: "a", kind: "click", x: 1, y: 1 } } as never));
+      await act(async () => vi.advanceTimersByTime(1000));
+      await tick();
+      expect(strip.getByText("Step 1 of 3")).toBeTruthy();
+      await act(async () => vi.advanceTimersByTime(1100));
+      expect(strip.getByText("Step 2 of 3")).toBeTruthy();
+      fireEvent.click(screen.getByLabelText("Pause"));
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(strip.getByText("Step 2 of 3")).toBeTruthy();
+      fireEvent.click(screen.getByLabelText("Play the steps"));
+      await act(async () => vi.advanceTimersByTime(1100));
+      expect(strip.getByText("Step 3 of 3")).toBeTruthy();
+      await act(async () => vi.advanceTimersByTime(1100));
+      expect(strip.getByText("3 steps")).toBeTruthy();
+      expect(screen.queryByTestId("step-replay")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows no strip under the person's own tab", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.timeline.list"] = () => ({ steps: [step(1, "Opened the repository")] });
+    t.handlers["browser.timeline.image"] = () => ({ jpeg: "ZmFrZQ==" });
+    await mount(t, [tab("a"), tab("p", { owner: { kind: "personal" }, title: "Mine", position: 1 })]);
+    expect(screen.getByRole("region", { name: "Agent steps" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("tab").find((b) => b.textContent === "Mine · Mine")!);
+    expect(screen.queryByRole("region", { name: "Agent steps" })).toBeNull();
   });
 
   it("picks workspace files for a page's file input", async () => {
@@ -997,7 +1055,6 @@ describe("browser panel", () => {
       rerender(panel(id));
       await tick();
     }
-    expect(screen.getAllByTitle("What the agent did")).toHaveLength(1);
     expect(screen.getAllByTitle("Sign-ins kept for this workspace")).toHaveLength(1);
     expect(screen.getAllByTitle("Sites the agent may open")).toHaveLength(1);
   });

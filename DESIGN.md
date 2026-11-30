@@ -1160,7 +1160,18 @@ where one disagrees with the sections above, the sections above win.
   take a minute."), could not start (`destructive` line, the Host's message,
   **Try again**), crashed and asleep (**Reload**, **Load it again**). The
   page takes the one focus ring when focused. Hidden or collapsed, the view
-  streams nothing.
+  streams nothing. Under a chat's own tab, once its agent has a step, the
+  steps strip runs along the bottom (spec §7.4): a header with ▶ / ❚❚ (a
+  24px round `primary` button), "5 steps" and a `brand` "Live" dot, or "Step
+  3 of 5" and "Back to live", then one card per step, oldest on the left: a
+  98×60 picture (`rounded-chip`, a `border` ring) and a two-line `2xs`
+  caption, the newest spinning while the agent works. The selected card is
+  `brand-soft` with a `brand` ring and stays in view; the row scrolls
+  sideways with no scrollbar and is one tab stop, the arrows moving the
+  selection. ▶ replays the steps over the page at 1.1s a step, a 2px
+  `brand` progress line along the strip's top; a card shows its moment with
+  a "Replay · 0:09" badge (time since the first step). A replay covers the
+  page and the page takes no input under it.
 - Desktop's **Git** tab (spec §7.3) is a commit graph, 28px rows drawn a
   window at a time: each row's band of lanes (`--lane-1` brand, `--lane-2`
   violet, `--lane-3` teal, `--lane-4` muted, in turn; merges a ringed dot),
