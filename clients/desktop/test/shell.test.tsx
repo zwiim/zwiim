@@ -619,7 +619,7 @@ describe("workbench", () => {
     c.dispose();
   });
 
-  it("opens a changed file as a tab beside the session and closes it back to the session", async () => {
+  it("reviews a changed file in the panel, beside the conversation, never over it", async () => {
     const t = workbenchHost();
     t.handlers["git.diff"] = (p) => ({
       base_commit: null,
@@ -644,20 +644,67 @@ describe("workbench", () => {
     expect(screen.getByRole("button", { name: "Diff" }).title).toBe("1 changed file");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     await tick();
-    fireEvent.click(screen.getByText("src/a.txt"));
+    fireEvent.click(screen.getByRole("button", { name: "src/a.txt, modified. Review" }));
     await tick();
-    const tabs = screen.getByRole("navigation", { name: "Open tabs" });
-    expect(tabs.textContent).toContain("New session");
-    expect(tabs.textContent).toContain("a.txt");
-    expect(screen.getByTestId("diff-patch").textContent).toContain("+new");
-    expect(screen.getByTestId("diff-view").parentElement!.getAttribute("data-active")).toBe("true");
-    // Opening it again reuses the tab.
-    fireEvent.click(within(screen.getByTestId("diff-files")).getByText("src/a.txt"));
-    expect(screen.getAllByLabelText("Close a.txt")).toHaveLength(1);
-    fireEvent.click(screen.getByLabelText("Close a.txt"));
-    expect(screen.queryByTestId("diff-view")).toBeNull();
+    const review = screen.getByTestId("diff-review");
+    expect(review.parentElement!.className).not.toContain("invisible");
+    expect(within(review).getByTestId("diff-card").textContent).toContain("new");
+    // No tab opens in the middle: the conversation stays, and the panel widens beside it.
     expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
     expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+    expect(screen.getByTestId("workspace-panel").style.width).toBe("100%");
+    // Back to the list: the panel narrows again.
+    fireEvent.click(within(review).getByRole("button", { name: "Back to the list" }));
+    await tick();
+    expect(review.parentElement!.className).toContain("invisible");
+    expect(screen.getByTestId("workspace-panel").style.width).not.toBe("100%");
+    c.dispose();
+  });
+
+  it("reviews a file the agent edited, from its row in the conversation, in the panel at that file", async () => {
+    const t = workbenchHost();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        {
+          turn_id: "t1",
+          role: "assistant",
+          blocks: [
+            {
+              type: "tool_call",
+              tool_call_id: "c1",
+              title: "Edit",
+              input_preview: JSON.stringify({ file_path: "a.txt", old_string: "old", new_string: "new" }),
+              status: null,
+            },
+          ],
+          timestamp: "2026-10-06T06:33:00Z",
+          completed_at: "2026-10-06T06:41:31Z",
+          duration_ms: null,
+          model: null,
+          usage: null,
+        },
+      ],
+    });
+    const changed = (path: string) => ({ path, change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false });
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: null,
+      truncated: false,
+      files: p.file ? [changed(p.file)] : [changed("a.txt"), changed("b.txt")],
+      ...(p.file ? { patch: "@@ -1 +1 @@\n-old\n+new" } : {}),
+    });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    fireEvent.click(screen.getByText("repo-w2"));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: /1 tool call/ }));
+    const row = screen.getByTestId("tool-call");
+    fireEvent.click(within(row).getAllByRole("button")[0]!);
+    fireEvent.click(within(row).getByRole("button", { name: "Open in Diff" }));
+    await tick();
+    const review = screen.getByTestId("diff-review");
+    expect(review.parentElement!.className).not.toContain("invisible");
+    expect(within(review).getAllByTestId("diff-card").find((x) => x.getAttribute("aria-current"))?.dataset.path).toBe("a.txt");
+    expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
     c.dispose();
   });
 

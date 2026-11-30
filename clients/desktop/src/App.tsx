@@ -75,7 +75,7 @@ import { planCount } from "@/panels/tasks/plan";
 import { ProgressRing } from "@/panels/tasks/ProgressRing";
 import { ControlCenter } from "@/panels/ControlCenter";
 import { BrowserPanel } from "@/panels/BrowserPanel";
-import { DiffPanel, DiffView, type DiffCount } from "@/panels/DiffPanel";
+import { DiffPanel, type DiffCount } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
 import { movedPath } from "@/panels/files/tree";
 import { fileBlock, handToChat, type PageBlock } from "@/lib/page-handoff";
@@ -253,14 +253,13 @@ const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
   { id: "browser", label: "Browser", icon: Globe },
 ];
 
-/** A file opened beside the conversation: its changes, or its contents. */
+/** A file opened beside the conversation. Its changes show in the panel's Diff tab, never here. */
 interface OpenDoc {
-  kind: "diff" | "file";
   workspaceId: string;
   path: string;
 }
 
-const docKey = (d: OpenDoc) => `${d.kind}:${d.workspaceId}:${d.path}`;
+const docKey = (d: OpenDoc) => `file:${d.workspaceId}:${d.path}`;
 
 export function Workbench({
   bridge,
@@ -349,6 +348,8 @@ export function Workbench({
   const [docs, setDocs] = useState<OpenDoc[]>([]);
   /** A path to show in the Files list (a viewer's breadcrumb); numbered so each click runs once. */
   const [reveal, setReveal] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
+  /** A file whose changes the panel's review shows (a link in the chat); a new `n` shows it again. */
+  const [showChange, setShowChange] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   /** Open files with typing not yet saved; closing one asks first. */
@@ -765,19 +766,12 @@ export function Workbench({
                     workspace && !readOnly
                       ? {
                           workspace,
-                          open: (path) =>
-                            openDoc({
-                              kind: "file",
-                              workspaceId: workspace.workspace_id,
-                              path,
-                            }),
-                          // A plain folder has no changes to mark: the file opens as it is.
+                          open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
+                          // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
                           openDiff: (path) =>
-                            openDoc({
-                              kind: workspace.is_git_repo ? "diff" : "file",
-                              workspaceId: workspace.workspace_id,
-                              path,
-                            }),
+                            workspace.is_git_repo
+                              ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
+                              : openDoc({ workspaceId: workspace.workspace_id, path }),
                         }
                       : null
                   }
@@ -820,20 +814,16 @@ export function Workbench({
                 const onDirty = (dirty: boolean) => markUnsaved(key, dirty);
                 return (
                   <TabPane key={key} active={current === d}>
-                    {d.kind === "diff" ? (
-                      <DiffView workspace={own} path={d.path} active={current === d} onDirty={onDirty} />
-                    ) : (
-                      <FileView
-                        workspaceId={d.workspaceId}
-                        path={d.path}
-                        active={current === d}
-                        onDirty={onDirty}
-                        onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
-                        onAddToChat={
-                          chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
-                        }
-                      />
-                    )}
+                    <FileView
+                      workspaceId={d.workspaceId}
+                      path={d.path}
+                      active={current === d}
+                      onDirty={onDirty}
+                      onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
+                      onAddToChat={
+                        chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
+                      }
+                    />
                   </TabPane>
                 );
               })}
@@ -878,10 +868,11 @@ export function Workbench({
             hiddenTerminals={agentTerminals.ids}
             showing={current}
             remote={remote}
-            onOpen={(kind, path) => openDoc({ kind, workspaceId: workspace.workspace_id, path })}
+            onOpen={(path) => openDoc({ workspaceId: workspace.workspace_id, path })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
             reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
+            showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
             wide={browserWide}
             onWide={setBrowserWide}
             layout={panelSize}
@@ -1040,12 +1031,11 @@ function CenterTabs({
         {docs.map((d) => {
           const key = docKey(d);
           const name = d.path.split("/").pop() || d.path;
-          const Icon = d.kind === "diff" ? FileDiff : FileText;
           return (
             <div
               key={key}
               className={tabClass(active === key)}
-              title={d.kind === "diff" ? `Changes in ${d.path}` : d.path}
+              title={d.path}
               onAuxClick={(e) => e.button === 1 && onCloseDoc(key)}
             >
               <button
@@ -1053,7 +1043,7 @@ function CenterTabs({
                 aria-current={active === key ? "page" : undefined}
                 onClick={() => onSelectDoc(key)}
               >
-                <Icon className="size-3.5 shrink-0" />
+                <FileText className="size-3.5 shrink-0" />
                 <span className="truncate">{name}</span>
               </button>
               <button
@@ -1237,6 +1227,7 @@ function WorkspacePanel({
   onAddToChat,
   onMoved,
   reveal: revealAt,
+  showChange = null,
   wide,
   onWide,
   layout,
@@ -1257,12 +1248,14 @@ function WorkspacePanel({
   showing: OpenDoc | null;
   /** The host is on another computer, so its `localhost` is not this one's. */
   remote: boolean;
-  onOpen(kind: OpenDoc["kind"], path: string): void;
+  onOpen(path: string): void;
   /** Hand a file to the worktree's chat; absent while it has none. */
   onAddToChat?(path: string): void;
   onMoved(from: string, to: string): void;
   /** A path to show in Files; a new `n` shows it again. */
   reveal: { path: string; n: number } | null;
+  /** A file to review in Diff; a new `n` shows it again. */
+  showChange?: { path: string; n: number } | null;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
@@ -1331,8 +1324,21 @@ function WorkspacePanel({
     setVisited((v) => (v.has(tab) ? v : new Set([...v, tab])));
   }, [tab]);
 
-  // Wide holds only for the browser, open and docked.
-  const expanded = docked && wide && tab === "browser" && !collapsed;
+  // The Diff tab's review, or its list.
+  const [reviewing, setReviewing] = useState(false);
+  // A file asked for from the chat: the review opens at it.
+  const showChangeN = showChange?.n ?? 0;
+  useEffect(() => {
+    if (!showChangeN) return;
+    setTab("diff");
+    latestSetShown.current(true);
+    setReviewing(true);
+    if (docked) onWide(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showChangeN]);
+
+  // Wide holds only for the browser and the review, open and docked.
+  const expanded = docked && wide && (tab === "browser" || (tab === "diff" && reviewing)) && !collapsed;
   useEffect(() => {
     if (wide && !expanded) onWide(false);
   }, [wide, expanded, onWide]);
@@ -1437,8 +1443,8 @@ function WorkspacePanel({
             <FilesPanel
               workspaceId={workspaceId}
               isGitRepo={workspace.is_git_repo}
-              selected={showing?.kind === "file" ? showing.path : null}
-              onOpen={(path) => onOpen("file", path)}
+              selected={showing?.path ?? null}
+              onOpen={onOpen}
               onAddToChat={onAddToChat}
               onMoved={onMoved}
               reveal={revealAt}
@@ -1449,10 +1455,23 @@ function WorkspacePanel({
             <TabPane active={tab === "diff"}>
               <DiffPanel
                 workspace={workspace}
-                selected={showing?.kind === "diff" ? showing.path : null}
-                onOpen={(path) => onOpen("diff", path)}
                 onCount={setChanges}
                 active={tab === "diff"}
+                review={reviewing}
+                onReview={(on) => {
+                  setReviewing(on);
+                  // The review takes the room beside a narrow chat; the list gives it back.
+                  if (docked) onWide(on);
+                }}
+                focus={showChange}
+                onOpenFile={onOpen}
+                onMissing={(path) => {
+                  // No changes to review: the file opens as it is.
+                  setReviewing(false);
+                  onOpen(path);
+                }}
+                wide={expanded}
+                onWide={docked ? onWide : undefined}
               />
             </TabPane>
           )}

@@ -11,7 +11,7 @@ import {
 import { MONO_FONTS } from "@/lib/appearance";
 import { HostProvider } from "@/lib/host-context";
 import { rememberFonts } from "@/lib/prefs";
-import { DiffPanel, HIDDEN_DIFF_EVERY_MS, DiffView } from "@/panels/DiffPanel";
+import { DiffPanel, HIDDEN_DIFF_EVERY_MS } from "@/panels/DiffPanel";
 import { Sidebar, type SidebarProps } from "@/panels/Sidebar";
 import { TerminalPanel } from "@/panels/TerminalPanel";
 import { OpenSettingsContext } from "@/settings/open";
@@ -203,16 +203,10 @@ describe("diff on the host feed", () => {
         ...(p.file ? { patch: `@@ -1 +1 @@\n-v0\n+v${version}\n` } : {}),
       };
     };
-    t.handlers["files.read"] = (p) => ({ path: p.path, content: `v${version}\n`, etag: "e", mtime_ms: 0, readonly: false, line_ending: "lf" });
     const ws = worktree("a1b2c3d4");
-    await mount(
-      t,
-      <>
-        <DiffPanel workspace={ws} selected="a.txt" onOpen={() => {}} />
-        <DiffView workspace={ws} path="a.txt" />
-      </>,
-    );
-    expect(screen.getByTestId("diff-patch").textContent).toContain("+v1");
+    await mount(t, <DiffPanel workspace={ws} review />);
+    const card = (path: string) => screen.getAllByTestId("diff-card").find((c) => c.dataset.path === path);
+    expect(card("a.txt")!.textContent).toContain("v1");
     const diffCalls = () => t.calls.filter((c) => c.op === "git.diff").length;
     const before = diffCalls();
 
@@ -225,22 +219,24 @@ describe("diff on the host feed", () => {
     version = 2;
     await t.feedEvent("workspace.diff_changed", { workspace_id: "a1b2c3d4" });
     await tick();
+    await tick();
     expect(screen.getByTestId("diff-files").textContent).toContain("b.txt");
-    expect(screen.getByTestId("diff-patch").textContent).toContain("+v2");
+    expect(card("a.txt")!.textContent).toContain("v2");
     const refetched = t.calls
       .filter((c) => c.op === "git.diff")
       .slice(before)
       .map((c) => c.params);
-    expect(refetched).toHaveLength(2);
-    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4" });
-    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4", file: "a.txt" });
+    const asked = { scope: "base", renames: true };
+    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4", ...asked });
+    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4", file: "a.txt", ...asked, whole_file: true });
+    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4", file: "b.txt", ...asked, whole_file: true });
 
-    // The open file was committed away: its tab shows it unmarked instead of vanishing.
+    // A file committed away leaves the review, quietly.
     files = ["b.txt"];
     await t.feedEvent("workspace.diff_changed", { workspace_id: "a1b2c3d4" });
     await tick();
     expect(screen.getByTestId("diff-files").textContent).not.toContain("a.txt");
-    expect(screen.getByTestId("diff-patch").textContent).toContain("No uncommitted changes");
+    expect(card("a.txt")).toBeUndefined();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
@@ -258,7 +254,7 @@ describe("a hidden Diff panel", () => {
     const calls = (op: string) => t.calls.filter((c) => c.op === op).length;
     const counts: unknown[] = [];
     const panel = (active: boolean) => (
-      <DiffPanel workspace={ws} selected={null} onOpen={() => {}} active={active} onCount={(c) => counts.push(c)} />
+      <DiffPanel workspace={ws} active={active} onCount={(c) => counts.push(c)} />
     );
     const client = new HostClient({ transport: t });
     const controller = new HostController(client);

@@ -121,7 +121,7 @@ describe("a plain folder (not a Git repository)", () => {
       t,
       <>
         <GitPanel workspace={PLAIN} />
-        <DiffPanel workspace={PLAIN} selected={null} onOpen={() => {}} />
+        <DiffPanel workspace={PLAIN} />
       </>,
     );
     const notes = screen.getAllByTestId("not-git-repository");

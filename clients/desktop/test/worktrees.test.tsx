@@ -10,7 +10,7 @@ import {
   type WorkspaceInspection,
 } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
-import { DiffPanel, DiffView, uncommittedPaths } from "@/panels/DiffPanel";
+import { DiffPanel, uncommittedPaths } from "@/panels/DiffPanel";
 import { SessionPanel } from "@/panels/SessionPanel";
 import { busyMessage, removalNote, Sidebar, type SidebarProps } from "@/panels/Sidebar";
 import { OpenSettingsContext } from "@/settings/open";
@@ -693,42 +693,54 @@ describe("diff", () => {
       ...(p.file === "src/a.rs" ? { patch: "@@ -1 +1,2 @@\n-old\n+new\n+more" } : {}),
       ...(p.file === "logo.png" ? { patch: null } : {}),
     });
-    const onOpen = vi.fn();
-    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} selected={null} onOpen={onOpen} />);
-    expect(screen.getByText("Against main@3f9e1a2")).toBeTruthy();
+    const onReview = vi.fn();
+    const ui = (review: boolean) => () => <DiffPanel workspace={worktree("a1b2c3d4")} review={review} onReview={onReview} />;
+    await mount(t, ui(false));
+    expect(screen.getByRole("button", { name: "Compare: Branch changes vs main@3f9e1a2" })).toBeTruthy();
     const files = screen.getByTestId("diff-files").textContent!;
-    expect(files).toContain("src/a.rs");
+    expect(files).toContain("a.rs");
     expect(files).toContain("+2");
     expect(files).toContain("−1");
-    expect(files).toContain("untracked");
     expect(files).toContain("binary");
-    // The list only lists: a file's patch opens in its own tab.
-    fireEvent.click(screen.getByText("src/a.rs"));
-    expect(onOpen).toHaveBeenCalledWith("src/a.rs");
-    expect(screen.queryByTestId("diff-patch")).toBeNull();
+    expect(screen.getByTestId("diff-summary").textContent).toBe("3 files+3−10 of 3 viewed");
+    // Choosing a file opens the review, in the panel.
+    fireEvent.click(screen.getByRole("button", { name: "src/a.rs, modified. Review" }));
+    expect(onReview).toHaveBeenCalledWith(true);
+    expect(screen.queryByTestId("diff-review")).toBeNull();
     cleanup();
 
-    await mount(t, () => <DiffView workspace={worktree("a1b2c3d4")} path="src/a.rs" />);
-    const patch = screen.getByTestId("diff-patch").textContent!;
-    expect(patch).toContain("-old");
-    expect(patch).toContain("+more");
-    cleanup();
-    await mount(t, () => <DiffView workspace={worktree("a1b2c3d4")} path="logo.png" />);
-    expect(screen.getByTestId("diff-patch").textContent).toContain("Binary file — not shown");
+    await mount(t, ui(true));
+    const cards = screen.getAllByTestId("diff-card");
+    expect(cards.map((c) => c.dataset.path)).toEqual(["src/a.rs", "new.txt", "logo.png"]);
+    expect(cards[0]!.textContent).toContain("old");
+    expect(cards[0]!.textContent).toContain("more");
+    expect(cards[2]!.textContent).toContain("Binary file, not shown.");
+    const asked = { scope: "base", renames: true };
     expect(t.calls.filter((c) => c.op === "git.diff").map((c) => c.params)).toEqual([
-      { workspace_id: "a1b2c3d4" },
-      { workspace_id: "a1b2c3d4", file: "src/a.rs" },
-      { workspace_id: "a1b2c3d4", file: "logo.png" },
+      { workspace_id: "a1b2c3d4", ...asked },
+      { workspace_id: "a1b2c3d4", ...asked },
+      { workspace_id: "a1b2c3d4", file: "src/a.rs", ...asked, whole_file: true },
+      { workspace_id: "a1b2c3d4", file: "new.txt", ...asked, whole_file: true },
     ]);
   });
 
   it("labels the root's diff as uncommitted changes", async () => {
     const t = new FakeTransport();
     t.handlers["git.diff"] = () => ({ base_commit: BASE, truncated: false, files: [] });
-    await mount(t, () => <DiffPanel workspace={root} selected={null} onOpen={() => {}} />);
-    expect(screen.getByText("Uncommitted changes against HEAD")).toBeTruthy();
-    expect(screen.getByText("No changes")).toBeTruthy();
-    expect(screen.getByText("Edits the agent makes show here.")).toBeTruthy();
+    await mount(t, () => <DiffPanel workspace={root} />);
+    expect(screen.getByRole("button", { name: "Compare: Uncommitted vs HEAD" })).toBeTruthy();
+    expect(screen.getByText("No changes yet")).toBeTruthy();
+    expect(t.calls.find((c) => c.op === "git.diff")!.params).toEqual({ workspace_id: "root", scope: "uncommitted", renames: true });
+  });
+
+  it("labels the diff as before on a Host without scopes, and asks it nothing new", async () => {
+    const t = new FakeTransport();
+    t.handlers["host.hello"] = () =>
+      hostHello({ capabilities: hostHello().capabilities!.filter((c) => c !== "git.diff_scopes") });
+    t.handlers["git.diff"] = () => ({ base_commit: BASE, truncated: false, files: [] });
+    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} />);
+    expect(screen.getByText("Against main@3f9e1a2")).toBeTruthy();
+    expect(t.calls.find((c) => c.op === "git.diff")!.params).toEqual({ workspace_id: "a1b2c3d4" });
   });
 });
 
@@ -760,7 +772,7 @@ describe("discarding a file's changes", () => {
   it("offers Discard only on files with uncommitted changes, and asks first", async () => {
     const t = new FakeTransport();
     diffWith(t);
-    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} selected={null} onOpen={() => {}} />);
+    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} />);
     expect(screen.queryByRole("button", { name: "Discard changes to committed.rs" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Discard changes to src/a.rs" }));
@@ -784,7 +796,7 @@ describe("discarding a file's changes", () => {
     t.handlers["git.discard"] = () => {
       throw new ZwiimClientError("invalid_input", "Only a file can be discarded", 400);
     };
-    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} selected={null} onOpen={() => {}} />);
+    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} />);
     fireEvent.click(screen.getByRole("button", { name: "Discard changes to src/a.rs" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await tick();
@@ -797,8 +809,8 @@ describe("discarding a file's changes", () => {
     diffWith(t);
     t.handlers["host.hello"] = () =>
       hostHello({ capabilities: hostHello().capabilities!.filter((c) => c !== "git.discard") });
-    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} selected={null} onOpen={() => {}} />);
-    expect(screen.getByText("src/a.rs")).toBeTruthy();
+    await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} />);
+    expect(screen.getByRole("button", { name: "src/a.rs, modified. Review" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Discard changes/ })).toBeNull();
     expect(t.calls.some((c) => c.op === "git.status")).toBe(false);
   });
