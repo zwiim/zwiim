@@ -1004,6 +1004,37 @@ describe("browser panel", () => {
     }
   });
 
+  it("leaves a replay for the live page before acting on it, and on leaving the chat's tab", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.tab.navigate"] = () => tab("a");
+    t.handlers["browser.timeline.list"] = () => ({ steps: [step(2, "Typed the title"), step(1, "Opened the repository")] });
+    t.handlers["browser.timeline.image"] = () => ({ jpeg: "ZmFrZQ==" });
+    await mount(t, [tab("a"), tab("p", { owner: { kind: "personal" }, title: "Mine", position: 1 })]);
+    const replayOf = (i: number) => fireEvent.click(screen.getAllByRole("option")[i]!);
+    const mod = navigator.userAgent.includes("Mac") ? { metaKey: true } : { ctrlKey: true };
+
+    replayOf(0);
+    expect(screen.getByTestId("step-replay")).toBeTruthy();
+    fireEvent.click(screen.getByTitle("Reload"));
+    await tick();
+    expect(screen.queryByTestId("step-replay")).toBeNull();
+    expect(t.calls.find((c) => c.op === "browser.tab.navigate")!.params).toEqual({ tab_id: "a", action: "reload" });
+
+    // A browser shortcut from anywhere in the panel, the address bar say.
+    replayOf(0);
+    fireEvent.keyDown(screen.getByLabelText("Address"), { key: "[", code: "BracketLeft", ...mod });
+    await tick();
+    expect(screen.queryByTestId("step-replay")).toBeNull();
+
+    replayOf(0);
+    fireEvent.click(screen.getAllByRole("tab").find((b) => b.textContent === "Mine · Mine")!);
+    fireEvent.click(screen.getAllByRole("tab").find((b) => b.textContent === "Example")!);
+    expect(screen.queryByTestId("step-replay")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Agent steps" })).getByText("Live")).toBeTruthy();
+  });
+
   it("reads the steps and their pictures only while the Browser shows", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });

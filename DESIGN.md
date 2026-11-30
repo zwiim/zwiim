@@ -1175,7 +1175,9 @@ where one disagrees with the sections above, the sections above win.
   selection. ▶ replays the steps over the page at 1.1s a step, a 2px
   `brand` progress line along the strip's top; a card shows its moment with
   a "Replay · 0:09" badge (time since the first step). A replay covers the
-  page and the page takes no input under it.
+  page and the page takes no input under it; acting on the page (a browser
+  shortcut, the address bar, history) or leaving the chat's tab returns to
+  live first.
 - Desktop's Browser opens itself when the chat's agent opens a **new** tab
   while it works (spec §7.4; never on a navigation): a closed docked panel
   opens on the Browser at that tab, an open one switches to it. A person busy

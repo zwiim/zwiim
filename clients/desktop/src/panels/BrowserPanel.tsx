@@ -205,7 +205,13 @@ export function BrowserPanel({
     void find("", false);
   };
 
+  // Acting on the page (its keys, the address bar, history, a new tab) shows the live page first.
+  const toLive = () => {
+    if (replay.view !== null) replay.live();
+  };
+
   async function run(step: () => Promise<unknown>) {
+    toLive();
     setError(null);
     setSaved(null);
     try {
@@ -258,6 +264,7 @@ export function BrowserPanel({
 
   function shortcut(s: BrowserShortcut) {
     if (!online) return;
+    toLive();
     switch (s) {
       case "address":
         address.current?.focus();
@@ -299,6 +306,11 @@ export function BrowserPanel({
   // The strip shows under the session's own tabs, once its agent has a step.
   const stepsShown = !!sessionId && !unavailable && tab?.owner.kind === "session" && steps.length > 0;
   const replaying = stepsShown && replay.view !== null ? replay.view : null;
+  // Off a session's tab (a tab of one's own, say), a replay ends: back there, the page is live.
+  useEffect(() => {
+    if (!stepsShown) replay.live();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepsShown]);
   return (
     <div
       ref={root}
