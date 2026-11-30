@@ -17,13 +17,15 @@ const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 /// How long "GitHub didn't say" stands before it is asked again.
 const UNKNOWN_FOR: Duration = Duration::from_secs(60);
 
+/// When GitHub was asked, and what it said (`None`: it didn't say).
+type Answer = (Instant, Option<bool>);
+
 /// Whether the user may bypass every rule GitHub enforces on `base` in
 /// `root`'s repository: a repository admin (or maintainer) whom branch
 /// protection doesn't hold (`enforce_admins` off) and every ruleset on the
 /// branch lets bypass. Cached per repository and branch for [`FRESH_FOR`].
 pub(super) async fn can_bypass(host: &GitHost<'_>, root: &str, base: &str) -> bool {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String), (Instant, Option<bool>)>>> =
-        OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<(String, String), Answer>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let key = (root.to_string(), base.to_string());
     if let Some((at, answer)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
