@@ -109,6 +109,8 @@ export function DiffPanel({
   const workspaceId = workspace.workspace_id;
   const revision = useHost((s) => s.diffRevision[workspaceId] ?? 0);
   const canScope = useHost((s) => hasCapability(s.connection.compat, "git.diff_scopes"));
+  /** One commit's diff (`scope: "commit"`) needs a Host with the Git graph. */
+  const canCommit = useHost((s) => hasCapability(s.connection.compat, "git.log_graph"));
   const [scopeState, setScopeState] = useState<{ id: string; scope: DiffScope; commit?: string } | null>(null);
   const mine = scopeState?.id === workspaceId ? scopeState : null;
   const commit = mine?.scope === "commit" ? mine.commit : undefined;
@@ -200,10 +202,12 @@ export function DiffPanel({
   // A file asked for from outside: reviewed here, or handed back once the list shows it has no changes.
   const focusN = focus?.n ?? 0;
   const checked = useRef(0);
+  // A commit from an older Host's Git tab is never asked for: the file shows in the scope on screen.
+  const focusCommit = canCommit ? focus?.commit : undefined;
   useEffect(() => {
     if (!focus) return;
     // A commit's file shows that commit; anything else leaves a commit for the scope chosen before.
-    if (focus.commit) setScopeState({ id: workspaceId, scope: "commit", commit: focus.commit });
+    if (focusCommit) setScopeState({ id: workspaceId, scope: "commit", commit: focusCommit });
     else if (scope === "commit") setScopeState(null);
     setJump((j) => ({ path: focus.path, n: (j?.n ?? 0) + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -212,7 +216,7 @@ export function DiffPanel({
     // Checked once, against the first list that arrives: a file committed away later is not handed back.
     if (!focus || !diff || checked.current === focusN) return;
     // Wait for the list of what the focus asked to compare.
-    if (diffFor.current !== request || (focus.commit ? commit !== focus.commit : scope === "commit")) return;
+    if (diffFor.current !== request || (focusCommit ? commit !== focusCommit : scope === "commit")) return;
     checked.current = focusN;
     if (!diff.files.some((f) => f.path === focus.path)) onMissing?.(focus.path);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -144,10 +144,12 @@ export function GitPanel({
     const row = rows[index];
     if (!row) return;
     setNotice(null);
-    setSheet(row.kind === "wip" ? { kind: "commit" } : { kind: "detail", sha: row.entry.full_hash });
+    if (row.kind === "wip") setSheet({ kind: "commit" });
+    // A Host without the graph can't show one commit: its rows open nothing, as before.
+    else if (graph) setSheet({ kind: "detail", sha: row.entry.full_hash });
   };
   const indexOf = (sha: string) => rows.findIndex((r) => r.kind === "commit" && r.entry.full_hash === sha);
-  const detail = sheet?.kind === "detail" ? entries.find((e) => e.full_hash === sheet.sha) : undefined;
+  const detail = sheet?.kind === "detail" && graph ? entries.find((e) => e.full_hash === sheet.sha) : undefined;
   // The last commit shown stays in the sheet while it slides away.
   if (detail) lastDetail.current = detail;
   const showing = detail ?? lastDetail.current;

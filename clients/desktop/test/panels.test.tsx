@@ -261,6 +261,14 @@ describe("git panel", () => {
     expect(screen.getByText("init")).toBeTruthy();
     expect(screen.queryByRole("radiogroup", { name: "Which history" })).toBeNull();
     expect(screen.getByRole("listbox").querySelector("svg")).toBeNull();
+    // A commit row opens nothing there: an older Host can't show one commit.
+    const onOpenDiff = vi.fn();
+    cleanup();
+    await mount(t, <GitPanel workspace={W1} onOpenDiff={onOpenDiff} />);
+    fireEvent.click(screen.getByRole("option", { name: /^init/ }));
+    await tick();
+    expect(screen.queryByRole("dialog", { name: "Commit details" })).toBeNull();
+    expect(t.calls.some((c) => c.op === "git.diff")).toBe(false);
   });
 });
 

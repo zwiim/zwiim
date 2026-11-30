@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HostClient, HostController, type DiffFile, type WorkspaceInfo } from "@zwiim/sdk";
+import { CLIENT_CAPABILITIES, HostClient, HostController, type DiffFile, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { DiffPanel } from "@/panels/DiffPanel";
-import { FakeTransport, tick } from "./fakes";
+import { FakeTransport, hostHello, tick } from "./fakes";
 
 const BASE = "3f9e1a2".padEnd(40, "b");
 let ids = 0;
@@ -113,6 +113,17 @@ describe("the Diff tab's scope", () => {
     await tick();
     expect(diffCalls(t).at(-1)).toMatchObject({ scope: "base" });
     expect(onMissing).not.toHaveBeenCalled();
+  });
+
+  it("never asks a Host without the Git graph for one commit", async () => {
+    const t = host((scope) => (scope === "commit" ? [file("c.rs")] : [file("a.rs")]));
+    t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "git.log_graph") });
+    const ws = worktree();
+    const { rerender } = await mount(t, <DiffPanel workspace={ws} review />);
+    rerender(<DiffPanel workspace={ws} review focus={{ path: "a.rs", n: 1, commit: "9".repeat(40) }} />);
+    await tick();
+    expect(diffCalls(t).some((p) => p.scope === "commit" || "commit" in p)).toBe(false);
+    expect(screen.getByRole("button", { name: /^Compare: Branch changes/ })).toBeTruthy();
   });
 
   it("offers a repository's own folder no branch scope", async () => {
