@@ -26,23 +26,9 @@ import pkg from "../package.json";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 // jsdom cannot render xterm; only the terminal list matters here.
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    options = {};
-    loadAddon() {}
-    open() {}
-    focus() {}
-    reset() {}
-    write() {}
-    dispose() {}
-    onData() {
-      return { dispose() {} };
-    }
-    onResize() {
-      return { dispose() {} };
-    }
-  },
-}));
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
+vi.mock("@xterm/addon-search", async () => ({ SearchAddon: (await import("./xterm-fake")).FakeSearchAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("./xterm-fake")).FakeWebLinksAddon }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 
 const NO_UPDATES = { desktop: null, host: null, unified: false, setDesktop: () => {}, hint: false, checks: 0, check: async () => false };

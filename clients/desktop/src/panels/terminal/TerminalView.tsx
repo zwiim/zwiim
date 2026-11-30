@@ -1,12 +1,22 @@
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { MessageSquare, Copy } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { DEFAULT_SCROLLBACK_BYTES, hasCapability, type HostController } from "@zwiim/sdk";
-import { TERMINAL_BG, TERMINAL_FG, terminalFonts } from "@/lib/appearance";
+import { terminalFonts } from "@/lib/appearance";
 import { errorMessage, useHost } from "@/lib/host-context";
-import { fonts } from "@/lib/prefs";
+import { isModKey, platform } from "@/lib/platform";
+import { fonts, terminalDark } from "@/lib/prefs";
+import { matches, shortcut } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
+import { TerminalActionsContext, webAddress } from "./actions";
+import { selectionBlock } from "./excerpt";
+import { FindBar, type FindResults } from "./FindBar";
+import { fileMentions } from "./links";
+import { onThemeChange, terminalTheme } from "./theme";
 
 /**
  * Sends keystrokes one request at a time so they reach the PTY in order,
@@ -59,6 +69,8 @@ export interface TerminalApi {
   /** Everything this window holds of it, as plain text. */
   text(): string;
   focus(): void;
+  /** Open the find bar (⌘F). */
+  find(): void;
 }
 
 /** All of `term`'s buffer as text, trailing blank lines dropped. */
@@ -76,6 +88,11 @@ function bufferText(term: Terminal): string {
   return lines.join("\n");
 }
 
+const MOD_CLICK = platform() === "macos" ? "⌘-click" : "Ctrl-click";
+
+/** A hint over a link, or the bar over a selection, at a point in the view. */
+type Float = { x: number; y: number };
+
 export function TerminalView({
   controller,
   terminalId,
@@ -83,6 +100,8 @@ export function TerminalView({
   autoFocus,
   onError,
   onApi,
+  workspaceId,
+  name = "Terminal",
 }: {
   controller: HostController;
   terminalId: string;
@@ -92,7 +111,21 @@ export function TerminalView({
   onError(msg: string): void;
   /** The terminal's handle while it is mounted, then null. */
   onApi?(api: TerminalApi | null): void;
+  /** Its worktree: `path:line` inside it opens the file; its chat takes selections. */
+  workspaceId?: string;
+  /** What the chat calls it. */
+  name?: string;
 }) {
+  const actions = useContext(TerminalActionsContext);
+  const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId) ?? null);
+  const hasChat = useHost((s) => !!workspaceId && (s.sessionsByWorkspace[workspaceId]?.length ?? 0) > 0);
+  const latest = useRef({ actions, workspace, workspaceId, name, hasChat });
+  latest.current = { actions, workspace, workspaceId, name, hasChat };
+  const [tip, setTip] = useState<(Float & { text: string }) | null>(null);
+  const [selection, setSelection] = useState<Float | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [results, setResults] = useState<FindResults | null>(null);
+  const dark = usePref(terminalDark);
   const host = useRef<HTMLDivElement>(null);
   const aliveRef = useRef(alive);
   aliveRef.current = alive;
@@ -102,7 +135,7 @@ export function TerminalView({
   apiRef.current = onApi;
   const fontFamily = usePref(terminalFonts);
   const fontSize = usePref(() => fonts().terminalSize);
-  const shown = useRef<{ term: Terminal; fit(): void } | null>(null);
+  const shown = useRef<{ term: Terminal; fit(): void; search: SearchAddon; recolor(): void } | null>(null);
   const advanced = useHost((s) => hasCapability(s.connection.compat, "settings.advanced"));
 
   useEffect(() => {
@@ -112,12 +145,89 @@ export function TerminalView({
       fontSize: fonts().terminalSize,
       fontFamily: terminalFonts(),
       scrollback: scrollbackLines(DEFAULT_SCROLLBACK_BYTES),
-      // xterm paints its own canvas: these mirror the `--terminal` token (styles.css), dark in both themes.
-      theme: { background: TERMINAL_BG, foreground: TERMINAL_FG },
+      // xterm paints its own canvas in the `--terminal-*` colours its box has (styles.css).
+      theme: terminalTheme(el),
+      // Output is text people read: colours a program picks are lifted to 4.5:1 on either theme.
+      minimumContrastRatio: 4.5,
+      // Find marks its matches with decorations.
+      allowProposedApi: true,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    const where = (e: MouseEvent): Float => {
+      const box = el.getBoundingClientRect();
+      return { x: e.clientX - box.left, y: e.clientY - box.top };
+    };
+    const hover = (e: MouseEvent, text: string) => setTip({ ...where(e), text: `${text} · ${MOD_CLICK}` });
+    const leave = () => setTip(null);
+    // An http(s) address opens in the Zwiim browser, on ⌘-click so a plain click can still select.
+    term.loadAddon(
+      new WebLinksAddon(
+        (e, uri) => {
+          const url = webAddress(uri);
+          if (!url || !isModKey(e)) return;
+          e.preventDefault();
+          latest.current.actions?.openUrl(url);
+        },
+        { hover: (e) => hover(e, "Open in the Zwiim browser"), leave },
+      ),
+    );
+    // `path:line` inside the worktree opens the file; a path outside it is no link.
+    const files = term.registerLinkProvider({
+      provideLinks(y, callback) {
+        const { workspace: ws, workspaceId: id, actions: act } = latest.current;
+        const line = term.buffer.active.getLine(y - 1);
+        if (!ws || !id || !act?.openFile || !line) return callback(undefined);
+        const links = fileMentions(line.translateToString(true), ws).map((m) => ({
+          range: { start: { x: m.start + 1, y }, end: { x: m.end, y } },
+          text: `${m.path}:${m.line}`,
+          activate: (e: MouseEvent) => {
+            if (!isModKey(e)) return;
+            e.preventDefault();
+            latest.current.actions?.openFile?.(id, m.path);
+          },
+          hover: (e: MouseEvent) => hover(e, `Open ${m.path.split("/").pop()} in Zwiim`),
+          leave,
+        }));
+        callback(links.length ? links : undefined);
+      },
+    });
     term.open(el);
+    const recolor = () => {
+      const theme = terminalTheme(el);
+      term.options.theme = theme;
+      search.clearActiveDecoration?.();
+    };
+    const offTheme = onThemeChange(recolor);
+    const offResults = search.onDidChangeResults(({ resultIndex, resultCount }) =>
+      setResults({ index: resultIndex + 1, count: resultCount }),
+    );
+    // ⌘F finds and ⌘K clears, from the registry; every other key is the shell's.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      if (matches(e, shortcut("terminal-find").combo)) {
+        e.preventDefault();
+        setFinding(true);
+        return false;
+      }
+      if (matches(e, shortcut("terminal-clear").combo)) {
+        e.preventDefault();
+        term.clear();
+        return false;
+      }
+      return true;
+    });
+    // A selection made with the pointer offers Copy and Add to chat where the pointer let go.
+    const onUp = (e: MouseEvent) => {
+      const at = where(e);
+      requestAnimationFrame(() => setSelection(term.hasSelection() && term.getSelection().trim() ? at : null));
+    };
+    el.addEventListener("mouseup", onUp);
+    const offSelection = term.onSelectionChange(() => {
+      if (!term.hasSelection()) setSelection(null);
+    });
     // Drawn on the GPU when it can be; xterm's DOM renderer otherwise.
     try {
       const webgl = new WebglAddon();
@@ -182,11 +292,12 @@ export function TerminalView({
     document.addEventListener("transitioncancel", onSlid);
     const observer = new ResizeObserver(refit);
     observer.observe(el);
-    shown.current = { term, fit: refit };
+    shown.current = { term, fit: refit, search, recolor };
     apiRef.current?.({
       clear: () => term.clear(),
       text: () => bufferText(term),
       focus: () => term.focus(),
+      find: () => setFinding(true),
     });
     if (focusRef.current) term.focus();
 
@@ -198,6 +309,11 @@ export function TerminalView({
       document.removeEventListener("transitionend", onSlid);
       document.removeEventListener("transitioncancel", onSlid);
       observer.disconnect();
+      el.removeEventListener("mouseup", onUp);
+      offTheme();
+      offResults.dispose();
+      offSelection.dispose();
+      files.dispose();
       onData.dispose();
       onResize.dispose();
       off();
@@ -231,5 +347,89 @@ export function TerminalView({
     t.fit();
   }, [fontFamily, fontSize]);
 
-  return <div ref={host} className="animate-fade-in h-full w-full" data-testid="terminal" />;
+  // "Always dark" moves the box into dark colours; xterm repaints in them, without a remount.
+  useEffect(() => shown.current?.recolor(), [dark]);
+
+  function find(query: string, backwards: boolean, incremental: boolean) {
+    const t = shown.current;
+    if (!t) return;
+    if (!query) {
+      t.search.clearDecorations();
+      setResults(null);
+      return;
+    }
+    const theme = terminalTheme(host.current!);
+    const options = {
+      incremental,
+      decorations: {
+        matchBackground: theme.match,
+        matchOverviewRuler: theme.match,
+        activeMatchBackground: theme.matchActive,
+        activeMatchColorOverviewRuler: theme.matchActive,
+      },
+    };
+    const found = backwards ? t.search.findPrevious(query, options) : t.search.findNext(query, options);
+    if (!found) setResults({ index: 0, count: 0 });
+  }
+
+  function closeFind() {
+    shown.current?.search.clearDecorations();
+    setFinding(false);
+    setResults(null);
+    shown.current?.term.focus();
+  }
+
+  const selected = () => shown.current?.term.getSelection() ?? "";
+  const chat = actions?.addToChat && workspaceId && hasChat;
+
+  return (
+    <div className="relative h-full w-full">
+      <div ref={host} className="animate-fade-in h-full w-full" data-testid="terminal" />
+      {tip && !selection && (
+        <span
+          role="tooltip"
+          className="bg-foreground text-background rounded-control animate-tooltip-in pointer-events-none absolute z-10 px-2 py-1 text-xs whitespace-nowrap"
+          style={{ left: tip.x, top: Math.max(0, tip.y - 32) }}
+        >
+          {tip.text}
+        </span>
+      )}
+      {selection && (
+        <div
+          role="toolbar"
+          aria-label="Selected output"
+          className="bg-popover border-border rounded-popover shadow-pop absolute z-10 flex gap-0.5 border p-0.5"
+          style={{ left: Math.max(4, selection.x - 60), top: Math.max(4, selection.y - 40) }}
+          onKeyDown={(e) => e.key === "Escape" && setSelection(null)}
+        >
+          <button
+            type="button"
+            className="hover:bg-muted rounded-control text-ui flex h-7 items-center gap-1.5 px-2 transition-colors duration-120"
+            onClick={() => {
+              void navigator.clipboard?.writeText(selected()).catch(() => {});
+              setSelection(null);
+            }}
+          >
+            <Copy className="size-3.5" aria-hidden />
+            Copy
+          </button>
+          {chat && (
+            <button
+              type="button"
+              className="bg-brand text-brand-foreground hover:bg-brand/88 rounded-control text-ui flex h-7 items-center gap-1.5 px-2 transition-colors duration-120"
+              onClick={() => {
+                actions.addToChat!(workspaceId, selectionBlock(name, selected()));
+                shown.current?.term.clearSelection();
+                setSelection(null);
+              }}
+            >
+              <MessageSquare className="size-3.5" aria-hidden />
+              Add to chat
+            </button>
+          )}
+        </div>
+      )}
+      {finding && <FindBar results={results} onFind={find} onClose={closeFind} />}
+    </div>
+  );
 }

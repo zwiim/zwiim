@@ -16,23 +16,9 @@ import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTer
 import { TerminalPanel } from "@/panels/TerminalPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    loadAddon() {}
-    open() {}
-    focus() {}
-    reset() {}
-    write() {}
-    dispose() {}
-    onData() {
-      return { dispose() {} };
-    }
-    options: Record<string, unknown> = {};
-    onResize() {
-      return { dispose() {} };
-    }
-  },
-}));
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
+vi.mock("@xterm/addon-search", async () => ({ SearchAddon: (await import("./xterm-fake")).FakeSearchAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("./xterm-fake")).FakeWebLinksAddon }));
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: class {
     fit() {}

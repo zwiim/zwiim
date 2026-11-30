@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronUp, CircleAlert, Play, Plus, Square, SquareTerminal } from "lucide-react";
+import { Check, ChevronUp, CircleAlert, MessageSquare, Play, Plus, Square, SquareTerminal } from "lucide-react";
 import {
   hasCapability,
   SCRIPT_TERMINAL_TITLES,
@@ -12,10 +12,21 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Tooltip } from "@/components/ui/tooltip";
 import { openLink } from "@/lib/bridge";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import {
+  fonts,
+  rememberFonts,
+  rememberTerminalDark,
+  terminalDark,
+  TERMINAL_SIZE_MAX,
+  TERMINAL_SIZE_MIN,
+} from "@/lib/prefs";
 import { hint } from "@/lib/shortcuts";
+import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { useOpenSettings } from "@/settings/open";
 import { TerminalActionsContext } from "./terminal/actions";
+import { DevServerStrip, hostOf, useDevServer } from "./terminal/DevServer";
+import { fixBlock } from "./terminal/excerpt";
 import { TerminalSummary, TerminalTabs, terminalStatus, type BarTerminal } from "./terminal/TerminalBar";
 import { TerminalMenu, type TerminalMenuActions } from "./terminal/TerminalMenu";
 import { TerminalView, type TerminalApi } from "./terminal/TerminalView";
@@ -87,6 +98,10 @@ export function TerminalPanel({
   const [starting, setStarting] = useState<RepositoryScript | null>(null);
   const [unset, setUnset] = useState<RepositoryScript | null>(null);
   const openSettings = useOpenSettings();
+  const dark = usePref(terminalDark);
+  const textSize = usePref(() => fonts().terminalSize);
+  // Hand-offs go to the chat on screen or the worktree's newest: there must be one.
+  const hasChat = useHost((s) => (s.sessionsByWorkspace[workspaceId]?.length ?? 0) > 0);
   // Only this workspace's terminals; others belong to their own workspaces.
   const list = useMemo(
     () => Object.values(terminals).filter((t) => t.workspace_id === workspaceId && !hidden?.has(t.terminal_id)),
@@ -116,6 +131,9 @@ export function TerminalPanel({
   const running = list.find((t) => t.alive && t.title === SCRIPT_TERMINAL_TITLES.run);
   const current = list.find((t) => t.terminal_id === active) ?? null;
   const folded = place === "dock" && bar;
+  // The Run terminal's server, from the Host, while it runs.
+  const devUrl = useDevServer(workspaceId, previews && running ? running.terminal_id : null);
+  const devPort = devUrl && running ? { terminalId: running.terminal_id, port: hostOf(devUrl).split(":").pop() ?? "" } : null;
 
   /** Focus a terminal's tab again once what stood in for it (a confirm, a name field) is gone. */
   const refocus = (id: string) =>
@@ -185,7 +203,14 @@ export function TerminalPanel({
     else if (!remote) void openLink(url).catch(() => {});
   }
 
+  /** A failed terminal's last lines go to the chat, asking for a fix; the person sees them there before sending. */
+  function askToFix(t: TerminalMeta) {
+    const output = api.current?.text() ?? "";
+    actions?.addToChat?.(workspaceId, fixBlock(nameOf(t.terminal_id), t.exitCode ?? 1, output));
+  }
+
   const menu: TerminalMenuActions = {
+    find: current ? () => api.current?.find() : undefined,
     clear: current ? () => api.current?.clear() : undefined,
     copyAll: current ? () => void navigator.clipboard?.writeText(api.current?.text() ?? "").catch(() => {}) : undefined,
     rename:
@@ -203,6 +228,13 @@ export function TerminalPanel({
         ? { label: "Open as a tab", run: () => onPlace("tab") }
         : { label: "Back to the panel", run: () => onPlace("dock") }
       : undefined,
+    dark: { on: dark, toggle: () => rememberTerminalDark(!dark) },
+    textSize: {
+      size: textSize,
+      min: TERMINAL_SIZE_MIN,
+      max: TERMINAL_SIZE_MAX,
+      set: (terminalSize) => rememberFonts({ terminalSize }),
+    },
     stop: current?.alive ? () => setConfirmStop(current.terminal_id) : undefined,
   };
   const newButton =
@@ -237,7 +269,7 @@ export function TerminalPanel({
         )}
         {folded ? (
           list.length > 0 ? (
-            <TerminalSummary terminals={named} port={null} onPick={pick} />
+            <TerminalSummary terminals={named} port={devPort} onPick={pick} />
           ) : (
             <div className="flex min-w-0 flex-1 items-center gap-2 pl-1">
               <span className="text-foreground text-xs font-medium">Terminal</span>
@@ -325,6 +357,7 @@ export function TerminalPanel({
           className={cn(
             "bg-terminal relative flex min-h-0 flex-1 flex-col overflow-hidden",
             place === "dock" ? "rounded-card mx-2 mb-2 border" : "border-t",
+            dark && "terminal-dark",
           )}
         >
           {!online && (
@@ -332,6 +365,9 @@ export function TerminalPanel({
               <span className="bg-faint size-1.5 rounded-full" aria-hidden />
               Offline · terminals keep running on the Host
             </div>
+          )}
+          {devUrl && running && current.terminal_id === running.terminal_id && (
+            <DevServerStrip url={devUrl} onOpen={openUrl} />
           )}
           <div className="min-h-0 flex-1 p-1">
             <TerminalView
@@ -342,11 +378,15 @@ export function TerminalPanel({
               autoFocus={focusId === current.terminal_id}
               onError={setError}
               onApi={(a) => (api.current = a)}
+              workspaceId={workspaceId}
+              name={nameOf(current.terminal_id)}
             />
           </div>
           {!current.alive && (
             <ExitBar
               t={current}
+              onAskToFix={actions?.addToChat ? () => askToFix(current) : undefined}
+              hasChat={hasChat}
               onRunAgain={scriptOf(current) && scripts ? () => void runScript(scriptOf(current)!) : undefined}
               disabled={!online || starting !== null}
             />
@@ -380,7 +420,20 @@ export function TerminalPanel({
 }
 
 /** Under an ended terminal: how it ended, and Run again for a script. */
-function ExitBar({ t, onRunAgain, disabled }: { t: TerminalMeta; onRunAgain?: () => void; disabled: boolean }) {
+function ExitBar({
+  t,
+  onRunAgain,
+  onAskToFix,
+  hasChat,
+  disabled,
+}: {
+  t: TerminalMeta;
+  onRunAgain?: () => void;
+  /** Hand its last lines to the chat, asking for a fix; offered when it failed. */
+  onAskToFix?: () => void;
+  hasChat: boolean;
+  disabled: boolean;
+}) {
   const failed = terminalStatus(t) === "failed";
   return (
     <div
@@ -400,6 +453,14 @@ function ExitBar({ t, onRunAgain, disabled }: { t: TerminalMeta; onRunAgain?: ()
         </>
       )}
       <span className="flex-1" />
+      {failed && onAskToFix && (
+        <Tooltip content={hasChat ? "Adds its last lines to the chat, for you to send" : "Start a chat in this worktree first"}>
+          <Button size="xs" variant="ghost" disabled={!hasChat} onClick={onAskToFix}>
+            <MessageSquare />
+            Ask agent to fix
+          </Button>
+        </Tooltip>
+      )}
       {onRunAgain && (
         <Button size="xs" variant="outline" disabled={disabled} onClick={onRunAgain}>
           Run again

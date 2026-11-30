@@ -7,7 +7,7 @@
 import { useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
-export type ShortcutScope = "app" | "composer" | "review";
+export type ShortcutScope = "app" | "composer" | "review" | "terminal";
 export type ShortcutGroup = "General" | "Go" | "View" | "Chat";
 
 type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -42,7 +42,9 @@ export type ShortcutId =
   | "task-list"
   | "review-next"
   | "review-prev"
-  | "review-viewed";
+  | "review-viewed"
+  | "terminal-find"
+  | "terminal-clear";
 
 export interface Shortcut {
   id: ShortcutId;
@@ -275,6 +277,21 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: "Mark the file viewed and go on",
     group: "View",
     scope: "review",
+  },
+  // A focused terminal reads these from its own key handler (it keeps ⌘K, `terminalKeeps`).
+  {
+    id: "terminal-find",
+    combo: "Mod+F",
+    label: "Find in the terminal",
+    group: "View",
+    scope: "terminal",
+  },
+  {
+    id: "terminal-clear",
+    combo: "Mod+K",
+    label: "Clear the terminal",
+    group: "View",
+    scope: "terminal",
   },
 ];
 

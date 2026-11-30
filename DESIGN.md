@@ -845,8 +845,12 @@ Also present in every palette and mode: `--popover-foreground` (the same as
 `--ring`, `--brand-soft`, `--brand-halo`, `--add-bg`, `--del-bg`, `--selection`,
 `--pop-shadow`, `--scrim` and the `--syntax-*` set. `--pop-shadow` and `--scrim`
 are shared by every palette rather than set in each. Softer dark (below) lifts
-the dark surfaces a step in both palettes. The terminal (`--terminal`, #0D0E10)
-is dark in both themes.
+the dark surfaces a step in both palettes. The terminal follows the theme
+(spec §7.5): `--terminal` and its `--terminal-*` colours are light in a light
+window (#FCFDFE Cool, #FBFAF7 Warm) and dark in a dark one (#0F1113 Cool,
+#161615 Warm); its ⋯ menu's **Always dark** keeps it dark. Its text and
+colours hold 4.5:1 on its background, and xterm lifts any colour a program
+picks to 4.5:1.
 
 **Contrast rules.**
 
@@ -1331,7 +1335,18 @@ where one disagrees with the sections above, the sections above win.
   terminals keep running on the Host", and an ended terminal ends with a bar:
   `Exit N` (on `destructive` at 5%) or Done, with Run again for a script.
   Open as a tab moves the terminals to a center tab ("Terminal", after the
-  files); the dock then says so with **Bring it back here**. A workspace whose
+  files); the dock then says so with **Bring it back here**. Inside, the Run
+  terminal starts with a "Dev server localhost:5173" strip (the Host's
+  `workspace.previews`, a `done` dot, the address in mono `done`, **Open in
+  browser**). ⌘-click opens an `http(s)` address in the Zwiim browser and a
+  `path:line` inside the worktree in the file viewer, with a hint over the
+  link; nothing else is a link. ⌘F opens a find bar over the top-right corner
+  (count, previous, next, Esc), ⌘K clears. A selection offers Copy and
+  **Add to chat** (`brand`) where the pointer let go, and a failed terminal's
+  bar offers **Ask agent to fix**: both hand the chat on screen, else the
+  worktree's newest, a chip whose text (at most the last 80 lines, 8 KB)
+  shows on hover before it is sent. The ⋯ menu adds Find, Always dark and
+  Text size (− 12 +, the Appearance setting). A workspace whose
   folder is gone says so in Files ("This folder is no longer on the host") with
   the way back, instead of the host's red "Directory not found".
 - Desktop's slash menu (composer, `/name` opening the message) is named in the
@@ -1343,7 +1358,7 @@ where one disagrees with the sections above, the sections above win.
   a terminal icon and "Embedded terminal". A `/name` no listed command starts
   with gets one more row after the matches: a terminal icon, "Run `/name` in
   the embedded terminal" and the agent's name, muted. Both open a card over the
-  composer (`card`, `2xl` radius, `code` black body, `h-72`) with the agent's
+  composer (`card`, `2xl` radius, `terminal` body, `h-72`) with the agent's
   CLI already running the command and focus inside it; the header says
   "Complete `/name` below, then click Done", or "`/name` has finished" once the
   CLI exits. **Done** ends the CLI and closes the card. A new command replaces

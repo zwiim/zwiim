@@ -11,7 +11,6 @@ import {
   installedFonts,
   monoFonts,
   stepZoom,
-  TERMINAL_FG,
 } from "@/lib/appearance";
 import type { FontFamily, NativeBridge } from "@/lib/bridge";
 import { CODE_THEMES, HighlightedCode } from "@/lib/highlight";
@@ -479,8 +478,8 @@ function TerminalPreview({ fontFamily }: { fontFamily: string }) {
   const fontSize = usePref(() => fonts().terminalSize);
   return (
     <div
-      className="bg-terminal overflow-hidden rounded-lg px-3 py-2 whitespace-pre"
-      style={{ fontFamily, fontSize, color: TERMINAL_FG }}
+      className="bg-terminal text-terminal-foreground overflow-hidden rounded-lg px-3 py-2 whitespace-pre"
+      style={{ fontFamily, fontSize }}
       aria-hidden
       data-testid="terminal-font-preview"
     >

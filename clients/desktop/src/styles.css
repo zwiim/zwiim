@@ -80,8 +80,6 @@
   --merged: var(--lane-2);
   --scrim: rgba(10, 12, 14, 0.24);
   --selection: rgba(26, 104, 179, 0.2);
-  /* The terminal is dark in both themes. */
-  --terminal: #0d0e10;
   /* Zwiim code theme (Settings → Appearance → Code theme): the accent, teal and violet on graphite. */
   --syntax-foreground: #101214;
   --syntax-token-comment: #767a7e;
@@ -311,6 +309,58 @@
   --sidebar: #282724;
   --sidebar-foreground: #c9c6bf;
   --code: #1a1917;
+}
+/*
+ * The terminal follows the theme (spec §7.5): xterm reads these off its box,
+ * so a theme switch re-colors it in place. "Always dark" puts `.terminal-dark`
+ * on the box. `--terminal-match` and `--terminal-match-active` are #RRGGBB,
+ * as xterm's find marks need.
+ */
+:root {
+  --terminal: #fcfdfe;
+  --terminal-foreground: #101214;
+  --terminal-dim: #8c9094;
+  --terminal-black: #2b2a27;
+  --terminal-red: #c2453d;
+  --terminal-green: #2f7d4a;
+  --terminal-yellow: #9a6a12;
+  --terminal-blue: #1a68b3;
+  --terminal-magenta: #8250df;
+  --terminal-cyan: #11766a;
+  --terminal-white: #5f6368;
+  --terminal-selection: rgba(26, 104, 179, 0.16);
+  --terminal-match: #f3dc9a;
+  --terminal-match-active: #e7b850;
+}
+:root[data-palette="warm"]:not(.dark) {
+  --terminal: #fbfaf7;
+  --terminal-foreground: #2b2a27;
+  --terminal-dim: #8e8b84;
+  --terminal-blue: #2b6cb0;
+  --terminal-white: #6e6c66;
+  --terminal-selection: rgba(43, 108, 176, 0.16);
+}
+.dark,
+.terminal-dark {
+  --terminal: #0f1113;
+  --terminal-foreground: #dfe1e3;
+  --terminal-dim: #7e7b74;
+  --terminal-black: #3a3935;
+  --terminal-red: #f07b72;
+  --terminal-green: #7cc791;
+  --terminal-yellow: #e3b55a;
+  --terminal-blue: #7fb3ee;
+  --terminal-magenta: #c29bf5;
+  --terminal-cyan: #8fcfc4;
+  --terminal-white: #e4e1da;
+  --terminal-selection: rgba(127, 179, 238, 0.22);
+  --terminal-match: #6b5420;
+  --terminal-match-active: #a07a2c;
+}
+:root.dark[data-palette="warm"],
+:root[data-palette="warm"] .terminal-dark {
+  --terminal: #161615;
+  --terminal-foreground: #e4e1da;
 }
 /*
  * Colors for color vision differences (Settings → Appearance). Each pair was
@@ -687,6 +737,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-code: var(--code);
   --color-terminal: var(--terminal);
+  --color-terminal-foreground: var(--terminal-foreground);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-soft: var(--brand-soft);

@@ -14,33 +14,15 @@ import { DiffPanel, HIDDEN_DIFF_EVERY_MS } from "@/panels/DiffPanel";
 import { Sidebar, type SidebarProps } from "@/panels/Sidebar";
 import { TerminalPanel } from "@/panels/TerminalPanel";
 import { FakeTransport, tick } from "./fakes";
+import { xterms } from "./xterm-fake";
 
 const links = vi.hoisted(() => ({ openLink: vi.fn(async (_href: string) => {}) }));
 vi.mock("@/lib/bridge", async (o) => ({ ...(await o<typeof import("@/lib/bridge")>()), openLink: links.openLink }));
 
 // jsdom cannot render xterm; the panel's terminal list is what is under test.
-const xterms = vi.hoisted(() => [] as { options: Record<string, unknown> }[]);
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    options: Record<string, unknown>;
-    constructor(options: Record<string, unknown>) {
-      this.options = { ...options };
-      xterms.push(this);
-    }
-    loadAddon() {}
-    open() {}
-    focus() {}
-    reset() {}
-    write() {}
-    dispose() {}
-    onData() {
-      return { dispose() {} };
-    }
-    onResize() {
-      return { dispose() {} };
-    }
-  },
-}));
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
+vi.mock("@xterm/addon-search", async () => ({ SearchAddon: (await import("./xterm-fake")).FakeSearchAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("./xterm-fake")).FakeWebLinksAddon }));
 const fits = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: class {

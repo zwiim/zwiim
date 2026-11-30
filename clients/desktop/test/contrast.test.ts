@@ -117,8 +117,21 @@ describe("palette values", () => {
     expect(Object.fromEntries(Object.keys(expected).map((k) => [k, t[k].toUpperCase()]))).toEqual(expected);
   });
 
-  it("leaves the terminal dark and identical in every palette and mode", () => {
-    for (const mode of MODES) expect(tokens(mode)["--terminal"]).toBe(tokens("cool-light")["--terminal"]);
+  it("lets the terminal follow the theme, its text and colors 4.5:1 on its own background", () => {
+    const block = (selector: string) =>
+      [...blocks.entries()].find(([k]) => k.replace(/\s+/g, " ") === selector)?.[1] ?? {};
+    const coolLight = block(":root");
+    const warmLight = { ...coolLight, ...block(':root[data-palette="warm"]:not(.dark)') };
+    const coolDark = block(".dark, .terminal-dark");
+    const warmDark = { ...coolDark, ...block(':root.dark[data-palette="warm"], :root[data-palette="warm"] .terminal-dark') };
+    expect(coolLight["--terminal"]).not.toBe(coolDark["--terminal"]);
+    const below: string[] = [];
+    for (const [name, t] of Object.entries({ coolLight, warmLight, coolDark, warmDark }))
+      for (const fg of ["foreground", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]) {
+        const r = ratio(t[`--terminal-${fg}`]!, t["--terminal"]!);
+        if (r < 4.5) below.push(`${name} ${fg} = ${r.toFixed(2)}`);
+      }
+    expect(below).toEqual([]);
   });
 
   it("lets color-vision overrides win over the Warm palette", () => {

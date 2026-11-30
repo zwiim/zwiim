@@ -23,10 +23,6 @@ export function monoFonts(name: string): string {
   return name ? `"${name}", ${MONO_FONTS}` : MONO_FONTS;
 }
 
-/** The terminal's colours, the `--terminal` token (styles.css): dark in both themes. */
-export const TERMINAL_BG = "#0d0e10";
-export const TERMINAL_FG = "#d5d8db";
-
 /** The fonts a terminal draws in: its own choice, else code's. */
 export function terminalFonts(): string {
   const f = fonts();

@@ -286,6 +286,15 @@ export function rememberFonts(patch: Partial<Fonts>): void {
   write("fonts", { ...fonts(), ...patch });
 }
 
+/** The terminal stays dark whatever the window's theme ("Always dark" in its ⋯ menu). */
+export function terminalDark(): boolean {
+  return read<unknown>("terminal_dark", false) === true;
+}
+
+export function rememberTerminalDark(on: boolean): void {
+  write("terminal_dark", on);
+}
+
 /** Whether code draws a font's ligatures, `!=` and `=>` as one glyph each. */
 export function codeLigatures(): boolean {
   return read<unknown>("code_ligatures", true) !== false;

@@ -4,12 +4,16 @@
 
 import { useSyncExternalStore } from "react";
 
-/** One handed-over thing: `label` for its chip, `text` for the agent. `file`: from the workspace, not a page. */
+/**
+ * One handed-over thing: `label` for its chip, `text` for the agent. `file`:
+ * from the workspace, not a page; `terminal`: a terminal's output, shown in
+ * full on its chip before it is sent.
+ */
 export interface PageBlock {
   id: string;
   label: string;
   text: string;
-  kind?: "file";
+  kind?: "file" | "terminal";
 }
 
 const EMPTY: readonly PageBlock[] = [];

@@ -1,6 +1,17 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, FileText, GitBranchPlus, Loader2, Paperclip, SquareDashedMousePointer, Square, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  FileText,
+  GitBranchPlus,
+  Loader2,
+  Paperclip,
+  SquareDashedMousePointer,
+  Square,
+  SquareTerminal,
+  X,
+} from "lucide-react";
 import {
   effortFor,
   fastFor,
@@ -44,6 +55,7 @@ import { RevertDialog } from "@/components/RevertDialog";
 import { pastedFiles } from "@/attachments/long-paste";
 import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/usePendingAttachments";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
@@ -1268,26 +1280,44 @@ function OpenSession({
 
 const NO_TURNS: readonly HistoryTurn[] = [];
 
-/** An element picked on a page, going with the next message. */
+const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, page: SquareDashedMousePointer };
+
+/** An element picked on a page, a file or a terminal's output, going with the next message. */
 function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabled?: boolean; onRemove(): void }) {
+  const Icon = BLOCK_ICON[block.kind ?? "page"];
+  const label = <span className="text-foreground min-w-0 truncate px-2 font-mono">{block.label}</span>;
   return (
     <span
       className="bg-background border-border flex h-7 max-w-full min-w-0 items-center rounded-md border text-xs"
       title={
         block.kind === "file"
           ? "From the workspace: goes with this message"
-          : "Picked on a page: goes with this message as page content"
+          : block.kind === "terminal"
+            ? undefined
+            : "Picked on a page: goes with this message as page content"
       }
       data-testid="pending-page-block"
     >
       <span className="border-border flex h-full shrink-0 items-center border-r px-1.5">
-        {block.kind === "file" ? (
-          <FileText className="text-muted-foreground size-3.5" />
-        ) : (
-          <SquareDashedMousePointer className="text-muted-foreground size-3.5" />
-        )}
+        <Icon className="text-muted-foreground size-3.5" />
       </span>
-      <span className="text-foreground min-w-0 truncate px-2 font-mono">{block.label}</span>
+      {block.kind === "terminal" ? (
+        // A terminal's output is shown whole before it goes: on hover or focus of its name.
+        <Tooltip
+          className="min-w-0"
+          content={
+            <pre className="max-h-80 max-w-xl overflow-hidden text-left font-mono text-2xs whitespace-pre-wrap" data-testid="terminal-block-text">
+              {block.text}
+            </pre>
+          }
+        >
+          <button type="button" className="min-w-0 truncate rounded-chip outline-none" aria-label={`${block.label}: goes with this message`}>
+            {label}
+          </button>
+        </Tooltip>
+      ) : (
+        label
+      )}
       <button
         type="button"
         className="text-muted-foreground hover:text-foreground mr-1.5 shrink-0 disabled:opacity-50"

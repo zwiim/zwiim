@@ -448,8 +448,11 @@ export function Workbench({
           () => {},
         );
       },
+      openFile: (id, path) => openDoc({ workspaceId: id, path }),
+      addToChat: (id, block) => addToChat(id, block),
     }),
-    [controller, workspaceId, remote],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [controller, workspaceId, sessionId, docs, remote],
   );
 
   /** Show the worktree's terminals in the center, or put them back in the dock. */

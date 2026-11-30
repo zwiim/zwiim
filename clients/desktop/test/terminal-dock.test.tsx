@@ -9,59 +9,17 @@ import {
 } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { TerminalPanel } from "@/panels/TerminalPanel";
-import { TerminalActionsContext, webAddress } from "@/panels/terminal/actions";
+import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
+import { EXCERPT_MAX_BYTES, EXCERPT_MAX_LINES, excerpt } from "@/panels/terminal/excerpt";
+import { fileMentions } from "@/panels/terminal/links";
+import { platform } from "@/lib/platform";
 import { OpenSettingsContext } from "@/settings/open";
 import { FakeTransport, hostHello, tick } from "./fakes";
+import { searches, webLinks, xterms } from "./xterm-fake";
 
-// jsdom cannot render xterm: a stand-in that keeps what it was written, as lines.
-const xterms = vi.hoisted(
-  () => [] as { options: Record<string, unknown>; lines: string[]; cleared: number; focused: number }[],
-);
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    options: Record<string, unknown>;
-    lines: string[] = [""];
-    cleared = 0;
-    focused = 0;
-    constructor(options: Record<string, unknown>) {
-      this.options = { ...options };
-      xterms.push(this);
-    }
-    get buffer() {
-      const lines = this.lines;
-      return {
-        active: {
-          length: lines.length,
-          getLine: (i: number) => ({ isWrapped: false, translateToString: () => lines[i] ?? "" }),
-        },
-      };
-    }
-    loadAddon() {}
-    open() {}
-    focus() {
-      this.focused++;
-    }
-    reset() {
-      this.lines = [""];
-    }
-    clear() {
-      this.cleared++;
-      this.lines = [""];
-    }
-    write(data: string) {
-      const parts = data.split(/\r?\n/);
-      this.lines[this.lines.length - 1] += parts[0];
-      this.lines.push(...parts.slice(1));
-    }
-    dispose() {}
-    onData() {
-      return { dispose() {} };
-    }
-    onResize() {
-      return { dispose() {} };
-    }
-  },
-}));
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
+vi.mock("@xterm/addon-search", async () => ({ SearchAddon: (await import("./xterm-fake")).FakeSearchAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("./xterm-fake")).FakeWebLinksAddon }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -416,5 +374,227 @@ describe("terminal links", () => {
     for (const bad of ["file:///etc/passwd", "javascript:alert(1)", "vscode://x", "ssh://host", "localhost:5173", ""]) {
       expect(webAddress(bad), bad).toBeNull();
     }
+  });
+});
+
+describe("inside a terminal", () => {
+  const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+  const click = (mod: boolean) => new MouseEvent("click", mod ? MOD : {});
+
+  /** A worktree with a chat, so hand-offs have somewhere to go. */
+  function chatHost() {
+    const t = host();
+    t.handlers["workspace.list"] = () => [root, worktree];
+    t.handlers["session.list"] = (p: { workspace_id: string }) =>
+      p.workspace_id === "w1"
+        ? [
+            {
+              session_id: "s1",
+              workspace_id: "w1",
+              title: "Fix it",
+              agent: "claude_code",
+              status: "pending_review",
+              live: false,
+              created_at: "2026-11-30T00:00:00Z",
+              updated_at: "2026-11-30T00:00:00Z",
+            },
+          ]
+        : [];
+    return t;
+  }
+
+  function withActions(ui: React.ReactNode) {
+    const actions = {
+      openUrl: vi.fn<TerminalActions["openUrl"]>(),
+      openFile: vi.fn<NonNullable<TerminalActions["openFile"]>>(),
+      addToChat: vi.fn<NonNullable<TerminalActions["addToChat"]>>(),
+    };
+    return { actions, ui: <TerminalActionsContext.Provider value={actions}>{ui}</TerminalActionsContext.Provider> };
+  }
+
+  it("opens an http(s) address in the Zwiim browser on ⌘-click, and nothing else", async () => {
+    const t = host();
+    const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    await mount(t, ui);
+    await opened(t, "t1", "zsh");
+    const links = webLinks.at(-1)!;
+    links.handler(click(false), "http://localhost:5173/");
+    expect(actions.openUrl).not.toHaveBeenCalled();
+    links.handler(click(true), "http://localhost:5173/");
+    expect(actions.openUrl).toHaveBeenCalledWith("http://localhost:5173/");
+    for (const bad of ["file:///etc/passwd", "javascript:alert(1)"]) links.handler(click(true), bad);
+    expect(actions.openUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("links path:line inside the worktree to the file viewer, and nothing outside it", async () => {
+    const t = host();
+    const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    await mount(t, ui);
+    await opened(t, "t1", "zsh");
+    const term = xterms.at(-1)!;
+    term.lines = [
+      "panicked at runtime/host/src/terminal/tests.rs:67:5:",
+      "see ../other/a.rs:3 and /elsewhere/b.ts:9",
+      "error in ./src/c.tsx:12",
+    ];
+    const first = term.linksAt(1);
+    expect(first.map((l) => l.text)).toEqual(["runtime/host/src/terminal/tests.rs:67"]);
+    expect(first[0].range).toEqual({ start: { x: 13, y: 1 }, end: { x: 51, y: 1 } });
+    expect(term.linksAt(2)).toEqual([]);
+    expect(term.linksAt(3).map((l) => l.text)).toEqual(["src/c.tsx:12"]);
+    first[0].activate(click(false));
+    expect(actions.openFile).not.toHaveBeenCalled();
+    first[0].activate(click(true));
+    expect(actions.openFile).toHaveBeenCalledWith("w1", "runtime/host/src/terminal/tests.rs");
+  });
+
+  it("finds with ⌘F in the terminal, steps through matches and closes with Esc", async () => {
+    const t = host();
+    await mount(t, <TerminalPanel workspaceId="w1" />);
+    await opened(t, "t1", "zsh");
+    const term = xterms.at(-1)!;
+    act(() => void term.keyHandler!(new KeyboardEvent("keydown", { key: "f", ...MOD })));
+    const field = screen.getByRole("textbox", { name: "Find in terminal" });
+    expect(document.activeElement).toBe(field);
+    const search = searches.at(-1)!;
+    search.results = { resultIndex: 1, resultCount: 3 };
+    fireEvent.change(field, { target: { value: "FAILED" } });
+    expect(screen.getByRole("search").textContent).toContain("2 of 3");
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(search.asked.at(-1)).toEqual({ query: "FAILED", backwards: true });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("search")).toBeNull();
+    expect(term.focused).toBeGreaterThan(0);
+
+    // ⌘K clears; any other key is the shell's.
+    expect(term.keyHandler!(new KeyboardEvent("keydown", { key: "k", ...MOD }))).toBe(false);
+    expect(term.cleared).toBe(1);
+    expect(term.keyHandler!(new KeyboardEvent("keydown", { key: "c", ctrlKey: true }))).toBe(true);
+
+    // Find is in the ⋯ menu too.
+    await openMenu();
+    fireEvent.click(menu().getByRole("menuitem", { name: /^Find/ }));
+    expect(screen.getByRole("search")).toBeTruthy();
+  });
+
+  it("offers Copy and Add to chat over a selection; the chat gets the selected lines", async () => {
+    const t = chatHost();
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    await mount(t, ui);
+    await opened(t, "t1", "zsh");
+    const term = xterms.at(-1)!;
+    act(() => term.select("test terminal::exit ... FAILED"));
+    fireEvent.mouseUp(screen.getByTestId("terminal"));
+    await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
+    const bar = within(screen.getByRole("toolbar", { name: "Selected output" }));
+    fireEvent.click(bar.getByRole("button", { name: "Add to chat" }));
+    expect(actions.addToChat).toHaveBeenCalledWith("w1", {
+      kind: "terminal",
+      label: "Terminal · zsh",
+      text: "From the terminal `zsh`:\n```\ntest terminal::exit ... FAILED\n```",
+    });
+    expect(screen.queryByRole("toolbar", { name: "Selected output" })).toBeNull();
+
+    act(() => term.select("abc"));
+    fireEvent.mouseUp(screen.getByTestId("terminal"));
+    await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith("abc");
+  });
+
+  it("asks the agent to fix a failed terminal with its last lines only, and needs a chat", async () => {
+    const t = chatHost();
+    const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    await mount(t, ui);
+    await opened(t, "s1", "Setup");
+    const term = xterms.at(-1)!;
+    term.lines = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`);
+    await exited(t, "s1", { exit_code: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Ask agent to fix" }));
+    const [id, block] = actions.addToChat.mock.calls[0]!;
+    expect(id).toBe("w1");
+    expect(block.kind).toBe("terminal");
+    expect(block.label).toBe("Setup · exit 1");
+    const sent = block.text.split("\n");
+    expect(sent).toContain("line 500");
+    expect(sent).not.toContain("line 420");
+    expect(sent.filter((l: string) => l.startsWith("line ")).length).toBeGreaterThan(EXCERPT_MAX_LINES - 3);
+    expect(sent.filter((l: string) => l.startsWith("line ")).length).toBeLessThanOrEqual(EXCERPT_MAX_LINES);
+    expect(block.text).toMatch(/^`Setup` failed with exit code 1/);
+    cleanup();
+
+    // No chat in the worktree yet: nothing to send it to.
+    const lone = host();
+    await mount(lone, withActions(<TerminalPanel workspaceId="w1" />).ui);
+    await opened(lone, "s1", "Setup");
+    await exited(lone, "s1", { exit_code: 1 });
+    expect((screen.getByRole("button", { name: "Ask agent to fix" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the Run terminal's dev server, from the Host, opening in the Zwiim browser", async () => {
+    const t = host();
+    t.handlers["workspace.previews"] = () => ({ previews: [{ name: null, url: "http://localhost:5173/" }] });
+    const onFold = vi.fn();
+    const { actions, ui } = withActions(<TerminalPanel workspaceId="w1" />);
+    const view = await mount(t, ui);
+    await opened(t, "r1", "Run");
+    await tick();
+    const strip = within(screen.getByTestId("dev-server"));
+    expect(screen.getByTestId("dev-server").textContent).toContain("Dev serverlocalhost:5173");
+    fireEvent.click(strip.getByRole("button", { name: "Open in browser" }));
+    expect(actions.openUrl).toHaveBeenCalledWith("http://localhost:5173/");
+    // Folded, the bar shows its port beside it.
+    view.rerender(<TerminalActionsContext.Provider value={actions}><TerminalPanel workspaceId="w1" bar onFold={onFold} /></TerminalActionsContext.Provider>);
+    await tick();
+    expect(screen.getByTestId("terminal-summary").textContent).toBe("TerminalRun:5173");
+  });
+
+  it("keeps a light or dark terminal in the window's theme, or dark always, without a new view", async () => {
+    const t = host();
+    await mount(t, <TerminalPanel workspaceId="w1" />);
+    await opened(t, "t1", "zsh");
+    const term = xterms.at(-1)!;
+    const theme = term.options.theme;
+    expect(theme).toBeTruthy();
+    document.documentElement.classList.add("dark");
+    await act(async () => new Promise((r) => setTimeout(r)));
+    expect(term.options.theme).not.toBe(theme);
+    document.documentElement.classList.remove("dark");
+
+    await openMenu();
+    fireEvent.click(menu().getByRole("menuitem", { name: "Always dark, off" }));
+    expect(screen.getByTestId("terminal").closest(".terminal-dark")).toBeTruthy();
+    expect(xterms).toHaveLength(1);
+    await openMenu();
+    expect(menu().getByRole("menuitem", { name: "Always dark, on" })).toBeTruthy();
+
+    fireEvent.click(menu().getByRole("menuitem", { name: "Larger text" }));
+    expect(term.options.fontSize).toBe(13);
+    // The menu stays open to step again.
+    expect(screen.getByRole("menu", { name: "Terminal actions" })).toBeTruthy();
+  });
+});
+
+describe("terminal excerpts", () => {
+  it("keeps the last 80 lines within 8 KB, or a selection's first", () => {
+    const many = Array.from({ length: 200 }, (_, i) => `l${i}`).join("\n");
+    const end = excerpt(many, "end");
+    expect(end.cut).toBe(true);
+    expect(end.text.split("\n")).toHaveLength(EXCERPT_MAX_LINES);
+    expect(end.text.split("\n").at(-1)).toBe("l199");
+    expect(excerpt(many, "start").text.split("\n")[0]).toBe("l0");
+    const wide = Array.from({ length: 20 }, () => "x".repeat(1000)).join("\n");
+    expect(new TextEncoder().encode(excerpt(wide).text).length).toBeLessThanOrEqual(EXCERPT_MAX_BYTES);
+    expect(excerpt("short\n").cut).toBe(false);
+  });
+
+  it("finds path:line mentions only inside the worktree", () => {
+    const ws = { display_path: "~/zwiim/worktrees/zwiim/w1", name: "w1" };
+    expect(fileMentions("at /Users/me/zwiim/worktrees/zwiim/w1/src/a.rs:3:1", ws).map((m) => [m.path, m.line])).toEqual([
+      ["src/a.rs", 3],
+    ]);
+    expect(fileMentions("/Users/me/elsewhere/a.rs:3 ../b.rs:4 c.rs 1.2:3", ws)).toEqual([]);
   });
 });

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, MoreHorizontal, Settings } from "lucide-react";
+import { ExternalLink, Minus, MoreHorizontal, Plus, Settings } from "lucide-react";
 import type { Preview } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { Menu, MenuItem } from "@/components/ui/menu";
+import { Menu, MenuItem, MenuSwitch } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage, useController } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 
 /** What the ⋯ menu offers; an absent action is left out. */
 export interface TerminalMenuActions {
+  find?(): void;
   clear?(): void;
   copyAll?(): void;
   rename?(): void;
@@ -17,6 +18,10 @@ export interface TerminalMenuActions {
   previews?: { workspaceId: string; open(url: string): void; settings: (() => void) | null };
   /** Open as a center tab, or bring it back to the panel. */
   place?: { label: string; run(): void };
+  /** "Always dark": the terminal keeps dark colours in a light window. */
+  dark?: { on: boolean; toggle(): void };
+  /** The terminal's text size (the same as Settings › Appearance). */
+  textSize?: { size: number; min: number; max: number; set(size: number): void };
   stop?(): void;
 }
 
@@ -38,7 +43,7 @@ export function TerminalMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [servers, setServers] = useState(false);
-  const { clear, copyAll, rename, runSetup, previews, place, stop } = actions;
+  const { find, clear, copyAll, rename, runSetup, previews, place, dark, textSize, stop } = actions;
   return (
     <div className="relative flex shrink-0">
       <Tooltip content="More">
@@ -67,6 +72,11 @@ export function TerminalMenu({
         className="w-60"
         onClose={() => setOpen(false)}
       >
+        {find && (
+          <MenuItem shortcut="Mod+F" onSelect={find}>
+            Find
+          </MenuItem>
+        )}
         {clear && (
           <MenuItem shortcut="Mod+K" onSelect={clear}>
             Clear
@@ -81,6 +91,14 @@ export function TerminalMenu({
           <MenuItem onSelect={() => setTimeout(() => setServers(true))}>Preview URLs…</MenuItem>
         )}
         {place && <MenuItem onSelect={place.run}>{place.label}</MenuItem>}
+        {(dark || textSize) && SEP}
+        {dark && (
+          <MenuItem aria-label={`Always dark, ${dark.on ? "on" : "off"}`} onSelect={dark.toggle}>
+            Always dark
+            <MenuSwitch on={dark.on} />
+          </MenuItem>
+        )}
+        {textSize && <TextSize {...textSize} />}
         {stop && (
           <>
             {SEP}
@@ -100,6 +118,25 @@ export function TerminalMenu({
           onError={onError}
         />
       )}
+    </div>
+  );
+}
+
+/** Text size − 12 +: its buttons are menu items that leave the menu open, so a size can be stepped to. */
+function TextSize({ size, min, max, set }: NonNullable<TerminalMenuActions["textSize"]>) {
+  const step = "hover:bg-accent focus-visible:bg-accent rounded-chip flex size-6 items-center justify-center outline-none transition-colors duration-120 disabled:opacity-50";
+  return (
+    <div className="text-ui flex h-8 items-center gap-2 px-2" role="group" aria-label="Text size">
+      <span className="flex-1">Text size</span>
+      <button type="button" role="menuitem" tabIndex={-1} className={step} aria-label="Smaller text" disabled={size <= min} onClick={() => set(size - 1)}>
+        <Minus className="size-3.5" />
+      </button>
+      <span className="text-muted-foreground w-6 text-center text-xs tabular-nums" aria-live="polite">
+        {size}
+      </span>
+      <button type="button" role="menuitem" tabIndex={-1} className={step} aria-label="Larger text" disabled={size >= max} onClick={() => set(size + 1)}>
+        <Plus className="size-3.5" />
+      </button>
     </div>
   );
 }
