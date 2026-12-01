@@ -438,3 +438,218 @@ describe("agent setup", () => {
     controller.dispose();
   });
 });
+
+describe("Add another agent", () => {
+  const custom = (id: string, name: string, more: object = {}) => ({
+    agent: `custom:${id}`,
+    name,
+    available: true,
+    reason: null,
+    support: "experimental",
+    adapter: null,
+    options: null,
+    custom: true,
+    source: "manual",
+    definition: { description: "", command: "my-agent", args: ["--acp"], env: [], supports_mcp: true },
+    ...more,
+  });
+
+  /** A Host that adds and removes agents, keeping only what agent.list would say. */
+  function hostThatAdds() {
+    const { t } = hostWithAgents();
+    const base = t.handlers["agent.list"]!;
+    let added: object[] = [];
+    t.handlers["agent.list"] = (p) => [...(base(p) as object[]), ...added];
+    t.handlers["agent.registry"] = () => ({
+      agents: [
+        { registry_id: "goose", name: "Goose", description: "Open-source agent.", version: "1.4.2", authors: ["Block"], website: null, repository: null, license: null, added: false, runs_here: true },
+        { registry_id: "junie", name: "Junie", description: "JetBrains' coding agent.", version: null, authors: ["JetBrains"], website: null, repository: null, license: null, added: true, runs_here: true },
+        { registry_id: "winonly", name: "Win Only", description: "", version: null, authors: [], website: null, repository: null, license: null, added: false, runs_here: false },
+      ],
+      fetched_at: "2026-12-01T00:00:00Z",
+      stale: null,
+    });
+    t.handlers["agent.add_from_registry"] = ({ registry_id }) => {
+      added = [...added, custom(registry_id, "Goose", { source: "registry", definition: { description: "", command: "npx", args: ["goose-acp"], env: [], supports_mcp: true } })];
+      return { agent: `custom:${registry_id}` };
+    };
+    t.handlers["agent.save_custom"] = (p) => {
+      const id = p.id ?? "mine";
+      const env = Object.keys(p.env ?? {});
+      const prev = added.find((a: any) => a.agent === `custom:${id}`) as any;
+      const def = { ...(prev?.definition ?? { description: "", args: [] }), ...(p.command ? { command: p.command, args: p.args } : {}), env, supports_mcp: p.supports_mcp ?? true };
+      added = [...added.filter((a: any) => a.agent !== `custom:${id}`), custom(id, p.name, { source: prev?.source ?? "manual", definition: def })];
+      return { agent: `custom:${id}` };
+    };
+    t.handlers["agent.remove_custom"] = ({ id }) => {
+      added = added.filter((a: any) => a.agent !== `custom:${id}`);
+      return {};
+    };
+    return { t, seed: (a: object) => (added = [...added, a]) };
+  }
+
+  const saves = (t: FakeTransport) => t.calls.filter((x) => x.op === "agent.save_custom").map((x) => x.params);
+
+  it("adds an agent from the ACP registry; it lands in Your agents, selected", async () => {
+    const { t } = hostThatAdds();
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary();
+    fireEvent.click(dialog.getByRole("button", { name: "Add another agent…" }));
+    await tick();
+    expect(dialog.getByRole("note").textContent).toContain("Zwiim doesn't check these");
+    expect(dialog.getByRole("tab", { name: "ACP registry" }).getAttribute("aria-selected")).toBe("true");
+    const list = within(dialog.getByTestId("registry-list"));
+    expect(list.getByText("Added")).toBeTruthy();
+    expect(list.getByText("Not for this Mac")).toBeTruthy();
+    fireEvent.change(dialog.getByRole("textbox", { name: "Search the ACP registry" }), { target: { value: "jet" } });
+    expect(list.queryByText("Goose")).toBeNull();
+    fireEvent.change(dialog.getByRole("textbox", { name: "Search the ACP registry" }), { target: { value: "" } });
+
+    fireEvent.click(list.getByRole("button", { name: "Add Goose" }));
+    await tick();
+    expect(t.calls.find((x) => x.op === "agent.add_from_registry")?.params).toEqual({ registry_id: "goose" });
+    const row = within(dialog.getByRole("region", { name: "Your agents" })).getByTestId("agent-row-custom:goose");
+    expect(row.getAttribute("aria-current")).toBe("true");
+    expect(document.activeElement).toBe(row);
+    expect(dialog.getByTestId("agent-table").textContent).toContain("npx goose-acp");
+    expect(dialog.getByRole("button", { name: "Edit" })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("says why the registry couldn't load, and tries again", async () => {
+    const { t } = hostThatAdds();
+    const ok = t.handlers["agent.registry"]!;
+    t.handlers["agent.registry"] = () => {
+      throw Object.assign(new Error("Couldn't reach the ACP registry"), { code: "registry_unavailable" });
+    };
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary();
+    fireEvent.click(dialog.getByRole("button", { name: "Add another agent…" }));
+    await tick();
+    expect(dialog.getByRole("alert").textContent).toContain("Couldn't reach the ACP registry");
+    t.handlers["agent.registry"] = (p) => ({ ...(ok(p) as object), stale: "Couldn't reach the registry." });
+    fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+    await tick();
+    expect(t.calls.filter((x) => x.op === "agent.registry").at(-1)?.params).toEqual({ refresh: true });
+    expect(dialog.getByRole("status").textContent).toContain("Couldn't reach the registry.");
+    expect(dialog.getByTestId("registry-list")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("adds your own command, saving its environment only on submit", async () => {
+    const { t } = hostThatAdds();
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary();
+    fireEvent.click(dialog.getByRole("button", { name: "Add another agent…" }));
+    await tick();
+    const tab = dialog.getByRole("tab", { name: "ACP registry" });
+    fireEvent.keyDown(tab, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(dialog.getByRole("tab", { name: "Your own command" }));
+    const add = dialog.getByRole("button", { name: "Add agent" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+
+    fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "Mine" } });
+    fireEvent.change(dialog.getByLabelText("Command"), { target: { value: "/usr/local/bin/mine" } });
+    fireEvent.change(dialog.getByLabelText("Arguments"), { target: { value: '--acp --dir "a b"' } });
+    fireEvent.click(dialog.getByRole("button", { name: "Add a variable" }));
+    fireEvent.change(dialog.getByLabelText("Variable name"), { target: { value: "API_KEY" } });
+    // A variable with no value yet can't be added.
+    expect(add.disabled).toBe(true);
+    const value = dialog.getByLabelText("Value of API_KEY") as HTMLInputElement;
+    expect(value.type).toBe("password");
+    fireEvent.change(value, { target: { value: "secret-value-123" } });
+    fireEvent.click(dialog.getByRole("switch", { name: "Give it Zwiim's tools" }));
+    expect(saves(t)).toEqual([]);
+
+    fireEvent.click(add);
+    await tick();
+    expect(saves(t)).toEqual([
+      {
+        name: "Mine",
+        command: "/usr/local/bin/mine",
+        args: ["--acp", "--dir", "a b"],
+        env: { API_KEY: "secret-value-123" },
+        supports_mcp: false,
+      },
+    ]);
+    expect(within(dialog.getByRole("region", { name: "Your agents" })).getByTestId("agent-row-custom:mine").getAttribute("aria-current")).toBe("true");
+    const page = screen.getByRole("dialog", { name: "Agents" });
+    expect(page.textContent).toContain('/usr/local/bin/mine --acp --dir a b');
+    expect(page.textContent).toContain("tools off");
+    expect(page.textContent).toContain("API_KEY");
+    expect(page.textContent).not.toContain("secret-value-123");
+    expect([...page.querySelectorAll("input")].some((i) => i.value === "secret-value-123")).toBe(false);
+    c.dispose();
+  });
+
+  it("edits an added agent: kept values stay unsent, a removed one goes", async () => {
+    const { t, seed } = hostThatAdds();
+    seed(custom("mine", "Mine", { definition: { description: "", command: "my-agent", args: ["--acp"], env: ["KEEP", "DROP"], supports_mcp: true } }));
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary("custom:mine");
+    fireEvent.click(dialog.getByRole("button", { name: "Edit" }));
+    expect((dialog.getByLabelText("Command") as HTMLInputElement).value).toBe("my-agent");
+    expect((dialog.getByLabelText("Value of KEEP") as HTMLInputElement).placeholder).toBe("Kept in the keychain");
+    fireEvent.click(dialog.getByRole("button", { name: "Remove DROP" }));
+    fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "Mine 2" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await tick();
+    expect(saves(t)).toEqual([
+      { id: "mine", name: "Mine 2", command: "my-agent", args: ["--acp"], env: { KEEP: null }, supports_mcp: true },
+    ]);
+    expect(dialog.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(dialog.getByRole("heading", { name: "Mine 2" })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("edits a registry agent's name, environment and tools only", async () => {
+    const { t, seed } = hostThatAdds();
+    seed(custom("goose", "Goose", { source: "registry" }));
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary("custom:goose");
+    fireEvent.click(dialog.getByRole("button", { name: "Edit" }));
+    expect(dialog.queryByLabelText("Command")).toBeNull();
+    expect(dialog.queryByLabelText("Arguments")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await tick();
+    expect(saves(t)).toEqual([{ id: "goose", name: "Goose", env: {}, supports_mcp: true }]);
+    c.dispose();
+  });
+
+  it("turns its tools off from its page, and removes it after asking", async () => {
+    const { t, seed } = hostThatAdds();
+    seed(custom("mine", "Mine"));
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary("custom:mine");
+    fireEvent.click(dialog.getByRole("switch", { name: "Give it Zwiim's tools" }));
+    await tick();
+    expect(saves(t)).toEqual([{ id: "mine", name: "Mine", supports_mcp: false }]);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Remove agent" }));
+    expect(t.calls.some((x) => x.op === "agent.remove_custom")).toBe(false);
+    const confirm = within(dialog.getByRole("alertdialog", { name: "Remove Mine?" }));
+    expect(confirm.getByText(/Its chats stay/)).toBeTruthy();
+    fireEvent.click(confirm.getByRole("button", { name: "Remove agent" }));
+    await tick();
+    expect(t.calls.find((x) => x.op === "agent.remove_custom")?.params).toEqual({ id: "mine" });
+    expect(dialog.queryByTestId("agent-row-custom:mine")).toBeNull();
+    expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Add another agent…" }));
+    c.dispose();
+  });
+
+  it("offers no adding on a remote host", async () => {
+    const { t } = hostThatAdds();
+    const client = new HostClient({ transport: t, random: () => 0.5 });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={controller}>
+        <AgentsLibrary remote onClose={() => {}} />
+      </HostProvider>,
+    );
+    await tick();
+    expect(screen.queryByRole("button", { name: "Add another agent…" })).toBeNull();
+    controller.dispose();
+  });
+});

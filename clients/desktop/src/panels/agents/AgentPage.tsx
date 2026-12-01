@@ -2,19 +2,22 @@
 // the one action top-right, then its status, what it is, a table (Signs in
 // with / Models / Source / Used), and Repair for the agents Zwiim downloads.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Loader2, X } from "lucide-react";
 import type { AgentSummary, HostController } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { openLink } from "@/lib/bridge";
 import { errorMessage, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { ProgressBar } from "@/panels/GithubCloneDialog";
 import { reasonText } from "@/panels/ModelPickerAgents";
+import { CommandForm } from "./AddAgent";
 import {
   about,
+  customId,
   downloadOf,
   groupOf,
   INSTALL_GUIDE_URL,
@@ -59,18 +62,31 @@ export function AgentPage({
   controller,
   remote,
   onClose,
+  onRemoved,
 }: {
   agent: AgentSummary;
   auth: AgentAuth;
   controller: HostController;
   remote: boolean;
   onClose(): void;
+  /** An added agent was removed: the library picks another. */
+  onRemoved(): void;
 }) {
   const online = useOnline();
   const downloads = useHost((s) => s.downloads);
   const sessions = useHost((s) => s.sessionsByWorkspace);
   const setup = useSetup(a, controller);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const stopEditing = () => {
+    setEditing(false);
+    // Back on the Edit button once it is enabled again.
+    setTimeout(() => editButton.current?.focus(), 0);
+  };
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [busy, setBusy] = useState<"tools" | "remove" | null>(null);
+  const [changeError, setChangeError] = useState<string | null>(null);
   const status = auth.statuses?.find((s) => s.agent === a.agent);
   const group = groupOf(a, status);
   const percent = percentOf(downloadOf(a, downloads));
@@ -80,9 +96,31 @@ export function AgentPage({
   // Another agent: its own confirm.
   useEffect(() => setConfirmSignOut(false), [a.agent]);
 
+  async function change(what: "tools" | "remove", f: () => Promise<unknown>) {
+    setBusy(what);
+    setChangeError(null);
+    try {
+      await f();
+      if (what === "remove") onRemoved();
+    } catch (e) {
+      setChangeError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  const setTools = (on: boolean) =>
+    change("tools", () => controller.saveCustomAgent({ id: customId(a.agent), name: a.name, supports_mcp: on }));
+  const remove = () => change("remove", () => controller.removeCustomAgent(customId(a.agent)));
+
   let action: ReactNode = null;
   if (remote) action = null;
-  else if (setup.settingUp && !a.adapter?.installed) {
+  else if (a.custom) {
+    action = (
+      <Button ref={editButton} size="sm" variant="outline" disabled={editing} onClick={() => setEditing(true)}>
+        Edit
+      </Button>
+    );
+  } else if (setup.settingUp && !a.adapter?.installed) {
     action = (
       <div className="flex w-40 flex-col gap-1">
         <span className="text-muted-foreground text-xs tabular-nums" role="status">
@@ -111,7 +149,7 @@ export function AgentPage({
         )}
       </>
     );
-  } else if (hasSignIn && (status?.connected || status?.saved_key)) {
+  } else if (hasSignIn && a.agent !== "open_code" && (status?.connected || status?.saved_key)) {
     action = (
       <Button size="sm" variant="outline" disabled={off} onClick={() => setConfirmSignOut(true)}>
         {auth.busy === "sign-out" && <Loader2 className="animate-spin" />}
@@ -151,6 +189,9 @@ export function AgentPage({
       ),
     ],
     ...(a.definition ? ([["Runs", <Runs command={a.definition.command} args={a.definition.args} />]] as [string, ReactNode][]) : []),
+    ...(a.definition?.env.length
+      ? ([["Environment", <EnvNames names={a.definition.env} />]] as [string, ReactNode][])
+      : []),
     [
       "Works with Zwiim",
       <span className="flex flex-col gap-0.5" data-testid="agent-works-with">
@@ -163,6 +204,22 @@ export function AgentPage({
         </span>
       </span>,
     ],
+    ...(a.custom
+      ? ([
+          [
+            "Zwiim tools",
+            <span className="flex items-center gap-2.5">
+              <Switch
+                checked={tools}
+                onChange={(on) => void setTools(on)}
+                label="Give it Zwiim's tools"
+                disabled={remote || !online || busy !== null}
+              />
+              <span className="text-muted-foreground">Git, browser and questions</span>
+            </span>,
+          ],
+        ] as [string, ReactNode][])
+      : []),
     ["Source", sourceLine(a)],
     ...(a.available ? ([["Used", usedLine(a.agent, Object.values(sessions).flat())]] as [string, ReactNode][]) : []),
   ];
@@ -209,51 +266,92 @@ export function AgentPage({
           </Button>
         </div>
       )}
-      <div className="presence-fade min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6" key={a.agent}>
-        <div className="text-muted-foreground text-ui flex items-center gap-2" data-testid="agent-state">
-          <span className={cn("size-2 shrink-0 rounded-full", DOT[stateTone(a, group, setup.settingUp)])} aria-hidden />
-          {stateLine(a, group, status && signedInWith(a.agent, status), setup.settingUp, percent)}
+      {confirmRemove && (
+        <div
+          className="bg-destructive/5 border-border flex shrink-0 items-center gap-2 border-b px-6 py-2"
+          role="alertdialog"
+          aria-label={`Remove ${a.name}?`}
+        >
+          <span className="text-ui flex-1">
+            Remove {a.name}? Its chats stay; its running sessions end and its environment values leave the keychain.
+          </span>
+          <Button size="xs" variant="destructive" disabled={!online || busy !== null} onClick={() => void remove()}>
+            {busy === "remove" && <Loader2 className="animate-spin" />}
+            Remove agent
+          </Button>
+          <Button size="xs" variant="ghost" autoFocus onClick={() => setConfirmRemove(false)}>
+            Cancel
+          </Button>
         </div>
-        {about(a) && <p className="text-ui mt-2 mb-4">{about(a)}</p>}
-        <div className="rounded-card border" data-testid="agent-table">
-          {rows.map(([k, v]) => (
-            <div key={k} className="text-ui grid min-h-11 grid-cols-[120px_1fr] items-center gap-4 border-t px-3.5 py-2 first:border-t-0">
-              <span className="text-muted-foreground">{k}</span>
-              <div className="min-w-0">{v}</div>
-            </div>
-          ))}
+      )}
+      {editing ? (
+        <div className="presence-fade min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
+          <CommandForm agent={a} onSaved={stopEditing} onCancel={stopEditing} />
         </div>
-        {(setup.error || auth.error) && (
-          <p className="text-destructive text-ui mt-3" role="alert">
-            {setup.error ?? auth.error}
-          </p>
-        )}
-        {hasSignIn && (
-          <section className="mt-6" aria-label="Sign-in and keys">
-            <h4 className="text-muted-foreground mb-2 text-2xs font-semibold tracking-wider uppercase">Sign-in and keys</h4>
-            <SignInSection agent={a.agent} auth={auth} controller={controller} remote={remote} disabled={!online} />
-          </section>
-        )}
-        {!remote && a.adapter?.installed && (
-          <div className="mt-3 flex gap-2">
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!online || setup.settingUp || setup.asked !== null}
-              onClick={() => void setup.start()}
-            >
-              {setup.asked === "requesting" && <Loader2 className="animate-spin" />}
-              {setup.settingUp || setup.asked === "requesting" ? "Repairing…" : "Repair"}
-            </Button>
+      ) : (
+        <div className="presence-fade min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6" key={a.agent}>
+          <div className="text-muted-foreground text-ui flex items-center gap-2" data-testid="agent-state">
+            <span className={cn("size-2 shrink-0 rounded-full", DOT[stateTone(a, group, setup.settingUp)])} aria-hidden />
+            {stateLine(a, group, status && signedInWith(a.agent, status), setup.settingUp, percent)}
           </div>
-        )}
-      </div>
+          {about(a) && <p className="text-ui mt-2 mb-4">{about(a)}</p>}
+          <div className="rounded-card border" data-testid="agent-table">
+            {rows.map(([k, v]) => (
+              <div key={k} className="text-ui grid min-h-11 grid-cols-[120px_1fr] items-center gap-4 border-t px-3.5 py-2 first:border-t-0">
+                <span className="text-muted-foreground">{k}</span>
+                <div className="min-w-0">{v}</div>
+              </div>
+            ))}
+          </div>
+          {(setup.error || auth.error || changeError) && (
+            <p className="text-destructive text-ui mt-3" role="alert">
+              {setup.error ?? auth.error ?? changeError}
+            </p>
+          )}
+          {!remote && a.custom && (
+            <div className="mt-3 flex gap-2">
+              <Button size="xs" variant="ghost" className="text-destructive" onClick={() => setConfirmRemove(true)}>
+                Remove agent
+              </Button>
+            </div>
+          )}
+          {hasSignIn && (
+            <section className="mt-6" aria-label="Sign-in and keys">
+              <h4 className="text-muted-foreground mb-2 text-2xs font-semibold tracking-wider uppercase">Sign-in and keys</h4>
+              <SignInSection agent={a.agent} auth={auth} controller={controller} remote={remote} disabled={!online} />
+            </section>
+          )}
+          {!remote && a.adapter?.installed && (
+            <div className="mt-3 flex gap-2">
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={!online || setup.settingUp || setup.asked !== null}
+                onClick={() => void setup.start()}
+              >
+                {setup.asked === "requesting" && <Loader2 className="animate-spin" />}
+                {setup.settingUp || setup.asked === "requesting" ? "Repairing…" : "Repair"}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
 
 function Runs({ command, args }: { command: string; args: string[] }) {
   return <code className="font-mono text-xs break-all">{[command, ...args].join(" ")}</code>;
+}
+
+/** An added agent's environment: the names only; the values stay in the keychain. */
+function EnvNames({ names }: { names: string[] }) {
+  return (
+    <span>
+      <code className="font-mono text-xs">{names.join(", ")}</code>
+      <span className="text-muted-foreground"> · values in the keychain</span>
+    </span>
+  );
 }
 
 function Check() {

@@ -4,22 +4,26 @@
 // Settings › Manage agents… and first run's "Other agents".
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import type { AgentSummary } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
 import { Dialog } from "@/components/ui/dialog";
 import { useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { AddAgent } from "./AddAgent";
 import { AgentPage } from "./AgentPage";
 import { downloadOf, GROUPS, groupOf, matches, percentOf, type Group } from "./library";
 import { useAgentAuth } from "./SignIn";
+
+/** The right side's add page, as `selected`. */
+const ADD = "add";
 
 export function AgentsLibrary({
   initial,
   remote,
   onClose,
 }: {
-  /** The agent to show first; the first listed when absent. */
+  /** The agent to show first, or the add page; the first listed when absent. */
   initial?: string;
   remote: boolean;
   onClose(): void;
@@ -28,9 +32,13 @@ export function AgentsLibrary({
   const agents = useHost((s) => s.agents);
   const downloads = useHost((s) => s.downloads);
   const auth = useAgentAuth(controller);
+  /** An agent, "add" for Add another agent, or null before the list loads. */
   const [selected, setSelected] = useState<string | null>(initial ?? null);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  /** An agent just added: its row takes focus once the list shows it. */
+  const [added, setAdded] = useState<string | null>(null);
 
   useEffect(() => {
     controller.refreshAgents().catch(() => {});
@@ -50,8 +58,22 @@ export function AgentsLibrary({
 
   // Nothing picked (or the picked one went away): the first listed.
   useEffect(() => {
-    if (agents && !current && ordered[0]) setSelected(ordered[0].agent);
-  }, [agents, current, ordered]);
+    if (agents && !current && selected !== ADD && ordered[0]) setSelected(ordered[0].agent);
+  }, [agents, current, selected, ordered]);
+
+  useEffect(() => {
+    if (!added) return;
+    const row = list.current?.querySelector<HTMLButtonElement>(`[data-testid="agent-row-${CSS.escape(added)}"]`);
+    if (!row) return;
+    row.focus();
+    setAdded(null);
+  });
+
+  const landOn = (agent: string) => {
+    setQuery("");
+    setSelected(agent);
+    setAdded(agent);
+  };
 
   /** ↑ ↓ walk the list and show each agent; Home and End jump to its ends. */
   function onListKey(e: KeyboardEvent) {
@@ -116,10 +138,45 @@ export function AgentsLibrary({
             </section>
           ))}
         </div>
+        {!remote && (
+          <div className="border-border shrink-0 border-t p-2">
+            <button
+              ref={addButton}
+              type="button"
+              aria-pressed={selected === ADD}
+              className={cn(
+                "ease-std rounded-control text-ui flex h-8 w-full items-center gap-2 px-2 text-left transition-colors duration-120",
+                selected === ADD ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+              onClick={() => setSelected(ADD)}
+            >
+              <Plus className="size-3.5" aria-hidden />
+              Add another agent…
+            </button>
+          </div>
+        )}
       </nav>
-      <section className="flex min-w-0 flex-1 flex-col" aria-label={current?.name ?? "Agent"}>
-        {current && (
-          <AgentPage key={current.agent} agent={current} auth={auth} controller={controller} remote={remote} onClose={onClose} />
+      <section
+        className="flex min-w-0 flex-1 flex-col"
+        aria-label={selected === ADD ? "Add another agent" : (current?.name ?? "Agent")}
+      >
+        {selected === ADD ? (
+          <AddAgent onAdded={landOn} onClose={onClose} />
+        ) : (
+          current && (
+            <AgentPage
+              key={current.agent}
+              agent={current}
+              auth={auth}
+              controller={controller}
+              remote={remote}
+              onClose={onClose}
+              onRemoved={() => {
+                setSelected(null);
+                addButton.current?.focus();
+              }}
+            />
+          )
         )}
       </section>
     </Dialog>
@@ -140,8 +197,13 @@ function Row({
   onSelect(): void;
 }) {
   const downloading = a.adapter?.setup.state === "installing";
+  const el = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selected) el.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selected]);
   return (
     <button
+      ref={el}
       type="button"
       data-agent-row
       data-testid={`agent-row-${a.agent}`}
