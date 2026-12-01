@@ -322,6 +322,18 @@ describe("review rows", () => {
     expect(onOpenChanges).toHaveBeenLastCalledWith("a.rs", { scope: "uncommitted", renames: true, ignore_whitespace: true });
   });
 
+  it("opens the current row's file with O, and a deleted one not at all", async () => {
+    const onOpenFile = vi.fn();
+    await mount(host([file("a.rs"), file("gone.rs", { change: "deleted" })]), <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} />);
+    act(() => rowButton("a.rs").focus());
+    press("o");
+    expect(onOpenFile).toHaveBeenCalledWith("a.rs");
+    press("ArrowDown");
+    press("o");
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+    expect(within(rowOf("a.rs")).getByRole("button", { name: "Open a.rs" }).getAttribute("aria-keyshortcuts")).toBe("O");
+  });
+
   it("names a renamed file old → new", async () => {
     await mount(host([file("src/new.rs", { change: "renamed", old_path: "src/old.rs" })]), <DiffPanel workspace={worktree()} review />);
     expect(within(rowOf("src/new.rs")).getByTitle("src/old.rs → src/new.rs").textContent).toBe("old.rs → new.rs");

@@ -51,6 +51,7 @@ export type ShortcutId =
   | "review-next"
   | "review-prev"
   | "review-viewed"
+  | "review-open"
   | "terminal-find"
   | "terminal-clear";
 
@@ -325,6 +326,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: "review-viewed",
     combo: "V",
     label: "Mark viewed and go on",
+    group: "Diff",
+    scope: "review",
+  },
+  {
+    id: "review-open",
+    combo: "O",
+    label: "Open the file",
     group: "Diff",
     scope: "review",
   },

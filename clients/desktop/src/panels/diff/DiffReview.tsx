@@ -133,7 +133,11 @@ export function DiffReview({
       const file = files.find((f) => f.path === at);
       if (file && file.change !== "deleted") onOpenChanges(file.path);
     }
-    else if (matches(e, shortcut("review-viewed").combo)) {
+    else if (matches(e, shortcut("review-open").combo)) {
+      const file = files.find((f) => f.path === at);
+      if (!file || file.change === "deleted") return;
+      onOpenFile(file.path);
+    } else if (matches(e, shortcut("review-viewed").combo)) {
       const file = files.find((f) => f.path === at);
       if (!file) return;
       toggleViewed(file);
@@ -198,7 +202,7 @@ export function DiffReview({
         className="isolate min-h-0 flex-1 overflow-auto px-2 pt-2 pb-20"
         role="list"
         aria-label="Changes"
-        aria-keyshortcuts="ArrowUp ArrowDown J K V Enter"
+        aria-keyshortcuts="ArrowUp ArrowDown J K V O Enter"
         onKeyDown={onKeyDown}
       >
         {files.map((f) => (

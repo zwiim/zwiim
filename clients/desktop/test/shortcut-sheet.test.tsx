@@ -26,7 +26,7 @@ describe("the shortcut sheet", () => {
     expect(sheetRows("Panels", "sidebar").map((r) => r.key)).toEqual(["toggle-sidebar"]);
     expect(sheetRows("Panels", "⌘⇧E").map((r) => r.key)).toEqual(["show-files"]);
     expect(sheetRows("Terminal", "in the terminal").map((r) => r.key)).toEqual(["terminal-find", "terminal-clear"]);
-    expect(sheetRows("Diff", "diff")).toHaveLength(3);
+    expect(sheetRows("Diff", "diff")).toHaveLength(4);
   });
 
   it("shows three columns with focus notes, and says when nothing matches", () => {

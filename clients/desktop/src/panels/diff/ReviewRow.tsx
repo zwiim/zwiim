@@ -5,6 +5,7 @@
 import { Check, FileText } from "lucide-react";
 import type { DiffFile } from "@zwiim/sdk";
 import { Tooltip } from "@/components/ui/tooltip";
+import { hint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { Counts } from "./DiffList";
 import { LETTER, splitPath } from "./scope";
@@ -122,8 +123,15 @@ export function ReviewRow({
         </button>
       </Tooltip>
       {!gone && (
-        <Tooltip content="Open file">
-          <button type="button" tabIndex={-1} className={iconButton} aria-label={`Open ${file.path}`} onClick={onOpenFile}>
+        <Tooltip content={`Open file (${hint("review-open")})`}>
+          <button
+            type="button"
+            tabIndex={-1}
+            className={iconButton}
+            aria-label={`Open ${file.path}`}
+            aria-keyshortcuts="O"
+            onClick={onOpenFile}
+          >
             <FileText className="size-3.5" />
           </button>
         </Tooltip>
