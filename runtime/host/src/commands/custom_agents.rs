@@ -20,6 +20,7 @@ use crate::acp::error::AcpError;
 use crate::acp::remote_registry::{self, RegistryCatalogAgent};
 use crate::acp::{custom_registry, registry};
 use crate::commands::acp::emit_acp_agents_updated;
+use crate::connectors::credentials::SecretStore;
 use crate::db::service::custom_agent_service;
 use crate::db::AppDatabase;
 use crate::models::agent::AgentType;
@@ -120,12 +121,21 @@ pub async fn acp_save_custom_agent_core(
     Ok(())
 }
 
+/// Remove a custom agent, and its environment values from `secrets` (read off
+/// the row before it goes), whichever surface asked.
 pub async fn acp_delete_custom_agent_core(
     registry_id: String,
     delete_transcripts: bool,
     db: &AppDatabase,
     emitter: &EventEmitter,
+    secrets: &dyn SecretStore,
 ) -> Result<(), AcpError> {
+    let env_keys = custom_agent_service::get(&db.conn, &registry_id)
+        .await
+        .map_err(|e| AcpError::protocol(e.to_string()))?
+        .and_then(|row| custom_agent_service::def_from_model(&row))
+        .map(|def| def.spec.env_keys)
+        .unwrap_or_default();
     let existed = custom_agent_service::delete(&db.conn, &registry_id)
         .await
         .map_err(|e| AcpError::protocol(e.to_string()))?;
@@ -134,6 +144,7 @@ pub async fn acp_delete_custom_agent_core(
             "custom agent not found: {registry_id}"
         )));
     }
+    crate::agent_library::forget_env(secrets, &registry_id, &env_keys);
     custom_agent_service::hydrate_registry(&db.conn)
         .await
         .map_err(|e| AcpError::protocol(e.to_string()))?;
@@ -526,6 +537,18 @@ impl SaveCustomAgentParams {
                     self.distribution_kind
                 ))
             })?;
+        // An agent that runs the person's own command, and environment kept in
+        // the keychain, come only through `agent.save_custom`.
+        if distribution_kind == CustomDistributionKind::Command {
+            return Err(AcpError::protocol(
+                "a command agent is added with agent.save_custom".to_string(),
+            ));
+        }
+        if !self.spec.env_keys.is_empty() {
+            return Err(AcpError::protocol(
+                "environment values are saved with agent.save_custom".to_string(),
+            ));
+        }
         Ok(CustomAgentDef {
             registry_id: self.registry_id.trim().to_string(),
             name: self.name,
@@ -622,7 +645,8 @@ pub async fn acp_delete_custom_agent(
     app: tauri::AppHandle,
 ) -> Result<(), AcpError> {
     let emitter = EventEmitter::Tauri(app);
-    acp_delete_custom_agent_core(registry_id, delete_transcripts, &db, &emitter).await
+    let secrets = crate::connectors::credentials::Keychain;
+    acp_delete_custom_agent_core(registry_id, delete_transcripts, &db, &emitter, &secrets).await
 }
 
 #[cfg(feature = "tauri-runtime")]
@@ -704,6 +728,17 @@ mod tests {
             supports_mcp: None,
         };
         assert_eq!(params.into_def().unwrap().registry_id, "goose");
+    }
+
+    #[test]
+    fn save_params_leave_commands_and_environment_to_the_protocol() {
+        let mut command = npx_params("mine");
+        command.distribution_kind = "command".into();
+        assert!(command.into_def().is_err());
+        let mut env = npx_params("mine");
+        env.spec.env_keys = vec!["API_KEY".into()];
+        assert!(env.into_def().is_err());
+        assert!(npx_params("mine").into_def().is_ok());
     }
 
     fn npx_params(id: &str) -> SaveCustomAgentParams {

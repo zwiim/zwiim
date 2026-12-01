@@ -1369,11 +1369,13 @@ pub async fn acp_delete_custom_agent(
     Json(params): Json<AcpDeleteCustomAgentParams>,
 ) -> Result<Json<()>, AppCommandError> {
     let emitter = state.emitter.clone();
+    let library = state.agent_library().await;
     custom_agent_commands::acp_delete_custom_agent_core(
         params.registry_id,
         params.delete_transcripts,
         &state.db,
         &emitter,
+        library.secrets(),
     )
     .await
     .map_err(|e| AppCommandError::task_execution_failed(e.to_string()))?;

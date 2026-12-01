@@ -343,6 +343,33 @@ async fn a_new_agent_is_checked_before_anything_is_kept() {
 }
 
 #[tokio::test]
+// See the note on the first test: the custom registry is process-wide.
+#[allow(clippy::await_holding_lock)]
+async fn every_way_of_removing_an_agent_clears_its_keychain_values() {
+    let _guard = crate::acp::custom_registry::hydrate_test_guard();
+    let registry = FakeRegistry::start(Some(registry_json())).await;
+    let (h, secrets) = library_host(&registry).await;
+    ok(
+        &h,
+        "agent.save_custom",
+        json!({"name": "Mine", "command": "/bin/echo", "env": {"API_KEY": SECRET}}),
+    )
+    .await;
+    assert_eq!(secrets.names(), ["agent:mine:env:API_KEY"]);
+    // The internal path, as well as `agent.remove_custom`.
+    crate::commands::custom_agents::acp_delete_custom_agent_core(
+        "mine".into(),
+        false,
+        &h.state.db,
+        &h.state.emitter,
+        secrets.as_ref(),
+    )
+    .await
+    .unwrap();
+    assert!(secrets.names().is_empty(), "{:?}", secrets.names());
+}
+
+#[tokio::test]
 async fn a_paired_device_can_neither_change_agents_nor_read_recent_projects() {
     let registry = FakeRegistry::start(Some(registry_json())).await;
     let (h, secrets) = library_host(&registry).await;

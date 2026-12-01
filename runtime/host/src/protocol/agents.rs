@@ -430,9 +430,6 @@ pub async fn agent_remove_custom(
         .await
         .map_err(db_error)?
         .ok_or_else(|| ZwiimError::not_found("No such agent"))?;
-    let keys = custom_agent_service::def_from_model(&row)
-        .map(|d| d.spec.env_keys)
-        .unwrap_or_default();
     if let Some(agent) = AgentType::custom(&row.registry_id) {
         state
             .connection_manager
@@ -444,13 +441,13 @@ pub async fn agent_remove_custom(
         false,
         &state.db,
         &state.emitter,
+        library.secrets(),
     )
     .await
     .map_err(|e| {
         tracing::warn!("[agent-library] couldn't remove {}: {e}", row.registry_id);
         ZwiimError::internal()
     })?;
-    agent_library::forget_env(library.secrets(), &row.registry_id, &keys);
     crate::adapters::announce_change();
     Ok(Json(json!({})))
 }
