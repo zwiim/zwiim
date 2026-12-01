@@ -323,8 +323,11 @@ export function AgentPage({
           aria-label={`Remove the download of ${a.name}?`}
         >
           <span className="text-ui flex-1">
-            Remove Zwiim's copy of {a.name}? Its chats and sign-in stay; its running sessions end. You can download it
-            again any time.
+            Remove Zwiim's copy of {a.name}? Its chats and sign-in stay; its running sessions end.{" "}
+            {/* Claude Code is set up at every start. */}
+            {a.agent === "claude_code"
+              ? "It downloads again the next time Zwiim starts."
+              : "You can download it again any time."}
           </span>
           <Button
             size="xs"

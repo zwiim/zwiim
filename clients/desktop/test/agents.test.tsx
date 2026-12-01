@@ -439,6 +439,15 @@ describe("agent setup", () => {
     c.dispose();
   });
 
+  it("says Claude Code's removed download comes back at the next start", async () => {
+    const { t } = hostWithAgents();
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary("claude_code");
+    fireEvent.click(dialog.getByRole("button", { name: "Remove download" }));
+    expect(dialog.getByRole("alertdialog").textContent).toContain("It downloads again the next time Zwiim starts.");
+    c.dispose();
+  });
+
   it("is one Tab stop in the list, on the selected agent", async () => {
     const { t } = hostWithAgents();
     const c = await mountWorkbench(t);
@@ -461,6 +470,7 @@ describe("agent setup", () => {
     const removes = () => t.calls.filter((x) => x.op === "agent.remove_download");
     fireEvent.click(dialog.getByRole("button", { name: "Remove download" }));
     const confirm = within(dialog.getByRole("alertdialog", { name: "Remove the download of Codex CLI?" }));
+    expect(dialog.getByRole("alertdialog").textContent).toContain("You can download it again any time.");
     expect(removes()).toHaveLength(0);
     fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
     expect(dialog.queryByRole("alertdialog")).toBeNull();
