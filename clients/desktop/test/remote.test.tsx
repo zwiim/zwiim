@@ -304,6 +304,28 @@ describe("pairing", () => {
     await waitFor(() => expect(currentHost()).toBe("Studio"), WAIT);
   });
 
+  it("starts over with a newer link opened while the dialog shows", async () => {
+    const env = setup();
+    let opened!: (link: string) => void;
+    env.bridge.pairLinks = {
+      listen: vi.fn(async (onLink: (link: string) => void) => {
+        opened = onLink;
+      }),
+      share: vi.fn(async () => {}),
+    };
+    cleanup();
+    mount(env);
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    const first = pairingLink(env.studio.invite(-1000));
+    const second = pairingLink(env.studio.invite());
+    act(() => opened(first));
+    const box = () => within(screen.getByRole("dialog")).getByLabelText("Pairing link") as HTMLTextAreaElement;
+    expect((await screen.findByRole("dialog")) && box().value).toBe(first);
+    act(() => opened(second));
+    expect(box().value).toBe(second);
+    expect(within(screen.getByRole("dialog")).getByTestId("pair-summary")).toBeTruthy();
+  });
+
   it("says a damaged or expired link can't pair, and sends nothing for it", async () => {
     const env = setup();
     await screen.findAllByText("repo-w-local");

@@ -144,6 +144,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   const [path, setPath] = useState<ConnectionPath | null>(null);
   /** The pairing dialog, when open. */
   const [pairing, setPairing] = useState<PairTarget | null>(null);
+  /** The pairing dialog is pairing (a new link then waits its turn: it is dropped). */
+  const pairingBusy = useRef(false);
   /** The splash, shown once as the window opens (spec §9.2.1); a later host switch shows the plain wait. */
   const [splash, setSplash] = useState(true);
   // The macOS menu bar, from the shortcut registry; its items follow what the workbench runs.
@@ -153,6 +155,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   useEffect(() => {
     void bridge.pairLinks
       ?.listen((link) => {
+        // A pairing already under way finishes first; the link is dropped.
+        if (pairingBusy.current) return;
         setSplash(false);
         setPairing({ link });
       })
@@ -214,8 +218,11 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 
   const pairDialog = pairing && (
     <PairDialog
+      // A newer link starts the dialog over with it (the first may have expired).
+      key={pairing.link ?? pairing.hostId ?? "pair"}
       bridge={bridge}
       target={pairing}
+      onPending={(busy) => (pairingBusy.current = busy)}
       onClose={() => setPairing(null)}
       onPaired={(host) => {
         setPairing(null);

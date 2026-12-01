@@ -293,16 +293,23 @@ export function HostPicker({
 export function PairDialog({
   bridge,
   target,
+  onPending,
   onClose,
   onPaired,
 }: {
   bridge: NativeBridge;
   target: PairTarget;
+  /** Pairing is under way, or no longer. */
+  onPending?(pending: boolean): void;
   onClose(): void;
   onPaired(host: PairedHost): void;
 }) {
   const [text, setText] = useState(target.link ?? "");
   const [pending, setPending] = useState(false);
+  useEffect(() => {
+    onPending?.(pending);
+    return () => onPending?.(false);
+  }, [pending, onPending]);
   const [error, setError] = useState<string | null>(null);
   // What the text pairs with, read before anything is sent: a damaged or expired link says so, and
   // nothing is sent for it.
