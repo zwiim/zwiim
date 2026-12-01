@@ -355,10 +355,10 @@ async fn every_way_of_removing_an_agent_clears_its_keychain_values() {
         json!({"name": "Mine", "command": "/bin/echo", "env": {"API_KEY": SECRET}}),
     )
     .await;
-    assert_eq!(secrets.names(), ["agent:mine:env:API_KEY"]);
+    assert_eq!(secrets.names(), ["agent:my-mine:env:API_KEY"]);
     // The internal path, as well as `agent.remove_custom`.
     crate::commands::custom_agents::acp_delete_custom_agent_core(
-        "mine".into(),
+        "my-mine".into(),
         false,
         &h.state.db,
         &h.state.emitter,
@@ -384,7 +384,7 @@ async fn a_save_that_fails_keeps_the_values_it_would_have_replaced() {
     )
     .await;
     // A stored definition the save path refuses: the row can't be saved.
-    let row = custom_agent_service::get(&h.state.db.conn, "mine")
+    let row = custom_agent_service::get(&h.state.db.conn, "my-mine")
         .await
         .unwrap()
         .unwrap();
@@ -397,15 +397,52 @@ async fn a_save_that_fails_keeps_the_values_it_would_have_replaced() {
     let (status, _) = h
         .err(
             "agent.save_custom",
-            json!({"id": "mine", "name": "Mine", "env": {"API_KEY": "replacement-0002", "NEW": "n"}}),
+            json!({"id": "my-mine", "name": "Mine", "env": {"API_KEY": "replacement-0002", "NEW": "n"}}),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
-        secrets.get("agent:mine:env:API_KEY").unwrap().as_deref(),
+        secrets.get("agent:my-mine:env:API_KEY").unwrap().as_deref(),
         Some(SECRET)
     );
-    assert_eq!(secrets.names(), ["agent:mine:env:API_KEY"]);
+    assert_eq!(secrets.names(), ["agent:my-mine:env:API_KEY"]);
+}
+
+#[tokio::test]
+// See the note on the first test: the custom registry is process-wide.
+#[allow(clippy::await_holding_lock)]
+async fn your_own_agent_never_takes_a_registry_agents_id() {
+    let _guard = crate::acp::custom_registry::hydrate_test_guard();
+    let registry = FakeRegistry::start(Some(registry_json())).await;
+    let (h, _) = library_host(&registry).await;
+    let mine = ok(
+        &h,
+        "agent.save_custom",
+        json!({"name": "Goose", "command": "/bin/echo"}),
+    )
+    .await;
+    assert_eq!(mine, json!({"agent": "custom:my-goose"}));
+    // The registry's Goose is still not added, and adding it adds it.
+    let reg = ok(&h, "agent.registry", json!({})).await;
+    let goose = reg["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["registry_id"] == "goose")
+        .unwrap()
+        .clone();
+    assert_eq!(goose["added"], false);
+    let added = ok(
+        &h,
+        "agent.add_from_registry",
+        json!({"registry_id": "goose"}),
+    )
+    .await;
+    assert_eq!(added, json!({"agent": "custom:goose"}));
+    assert_eq!(
+        listed(&h, "custom:goose").await.unwrap()["source"],
+        "registry"
+    );
 }
 
 #[tokio::test]

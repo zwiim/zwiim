@@ -785,7 +785,8 @@ use serde::{Deserialize, Serialize};
 /// {registry_id}`, `agent.save_custom {id?, name, command?, args?, env?,
 /// supports_mcp?}` and `agent.remove_custom {id}` add, change and remove
 /// them; the first two return `{agent}`. `save_custom` without `id` adds an
-/// agent that runs `command` (a name on PATH or a full path) with `args`;
+/// agent (its id starting `my-`, never a registry id) that runs `command` (a
+/// name on PATH or a full path) with `args`;
 /// `env` names every variable the agent keeps, each with its new value or
 /// null to keep the stored one, values going to the keychain and never
 /// coming back (`keychain_unavailable` when it won't open); a registry

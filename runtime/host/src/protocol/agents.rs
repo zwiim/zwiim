@@ -75,10 +75,12 @@ pub async fn agent_registry(
         .catalog(p.refresh)
         .await
         .map_err(ZwiimError::registry_unavailable)?;
+    // Added from the registry, not an agent of the person's own that has the same id.
     let added: Vec<String> = custom_agent_service::list(&state.db.conn)
         .await
         .map_err(db_error)?
         .into_iter()
+        .filter(|row| row.source == CustomAgentSource::Registry.as_str())
         .map(|row| row.registry_id)
         .collect();
     let agents: Vec<RegistryEntry> = catalog
@@ -139,8 +141,17 @@ pub async fn agent_add_from_registry(
     let existing = custom_agent_service::get(&state.db.conn, &entry.registry_id)
         .await
         .map_err(db_error)?;
-    if existing.is_some() {
-        return Ok(Json(json!({ "agent": agent })));
+    match existing {
+        Some(row) if row.source == CustomAgentSource::Registry.as_str() => {
+            return Ok(Json(json!({ "agent": agent })));
+        }
+        Some(_) => {
+            return Err(ZwiimError::already_exists(format!(
+                "One of your own agents already uses the id {}; rename or remove it first",
+                entry.registry_id
+            )))
+        }
+        None => {}
     }
     if !entry.supported_on_platform {
         return Err(ZwiimError::invalid_input(format!(
@@ -209,8 +220,12 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-/// An id for a new agent named `name`: its name in lowercase words joined by
-/// `-`, unique on this Host and never a bundled agent's.
+/// What every id of a person's own agent starts with, so it never takes an id
+/// the ACP registry has or may list later.
+const OWN_ID_PREFIX: &str = "my-";
+
+/// An id for a new agent named `name`: `my-` and its name in lowercase words
+/// joined by `-`, unique on this Host and never a bundled agent's.
 fn new_id(name: &str, taken: &[String]) -> String {
     let mut base = String::new();
     for c in name.chars() {
@@ -224,6 +239,9 @@ fn new_id(name: &str, taken: &[String]) -> String {
     base.truncate(48);
     if base.is_empty() {
         base = "agent".into();
+    }
+    if !base.starts_with(OWN_ID_PREFIX) {
+        base = format!("{OWN_ID_PREFIX}{base}");
     }
     let usable = |id: &str| {
         is_valid_custom_agent_id(id)
@@ -506,11 +524,11 @@ mod tests {
     #[test]
     fn a_new_agents_id_comes_from_its_name_and_never_takes_another() {
         assert_eq!(new_id("My Agent!", &[]), "my-agent");
-        assert_eq!(new_id("  ", &[]), "agent");
+        assert_eq!(new_id("  ", &[]), "my-agent");
         assert_eq!(new_id("My agent", &["my-agent".into()]), "my-agent-2");
-        // A bundled agent's id, or a wire name, is never handed out.
-        assert_eq!(new_id("Cursor", &[]), "cursor-2");
-        assert_eq!(new_id("Codex", &[]), "codex-2");
-        assert_eq!(new_id("Kimi", &[]), "kimi-2");
+        // Never an id the ACP registry has (or may list later), nor a bundled one.
+        assert_eq!(new_id("Goose", &[]), "my-goose");
+        assert_eq!(new_id("Cursor", &[]), "my-cursor");
+        assert_eq!(new_id("Codex", &[]), "my-codex");
     }
 }
