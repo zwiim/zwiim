@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, type HostUpdateStatus } from "@zwiim/sdk";
@@ -251,12 +251,13 @@ describe("update card", () => {
       </HostProvider>,
     );
     const card = screen.getByTestId("update-card");
-    expect(card.textContent).toMatch(/older than this app/);
+    expect(card.getAttribute("aria-label")).toBe("Restart to finish updating");
+    expect(card.textContent).toMatch(/still runs an older version\. Changes wait until it restarts/);
     expect(screen.queryByLabelText("Dismiss")).toBeNull();
-    fireEvent.click(screen.getByText("Update"));
+    fireEvent.click(screen.getByText("Restart"));
     await tick();
     expect(card.textContent).toContain("The host restarts when 1 running turn finishes.");
-    expect(screen.queryByText("Update")).toBeNull();
+    expect(screen.queryByText("Restart")).toBeNull();
     fireEvent.click(screen.getByText("Restart now"));
     await tick();
     expect(applies(t)).toEqual([{ mode: "when_idle" }, { mode: "now" }]);
@@ -279,7 +280,7 @@ describe("update card", () => {
     const card = screen.getByTestId("update-card");
     expect(card.textContent).toContain("New update available");
     expect(card.textContent).toContain("Zwiim Host 0.3.0");
-    fireEvent.click(screen.getByText("See changes"));
+    fireEvent.click(screen.getByText("What's new"));
     expect(seen).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText("Update"));
     await tick();
@@ -348,7 +349,7 @@ describe("update card", () => {
     rerender(view({ ...u.current, activity: { state: "ready", version: "0.3.0" } }, hostStatus({ staged, blockers: idle })));
     await tick();
     const card = screen.getByTestId("update-card");
-    expect(card.getAttribute("aria-label")).toBe("Update ready");
+    expect(card.getAttribute("aria-label")).toBe("Zwiim 0.3.0 is ready");
     expect(screen.getByTestId("update-detail").textContent).toBe(
       "Zwiim 0.3.0 is downloaded for this app and its host. Sessions and workspaces are kept.",
     );
@@ -358,6 +359,45 @@ describe("update card", () => {
     await tick();
     expect(applies(t)).toEqual([{ mode: "now" }]);
     expect(u.restart).toHaveBeenCalledTimes(1);
+    controller.dispose();
+  });
+
+  it("says a downloaded update is ready, with What's new, and puts it away with Later", async () => {
+    const t = new FakeTransport();
+    const controller = await connect(t);
+    const u = desktopUpdates({
+      version: "0.2.0",
+      supported: true,
+      unsupported_reason: null,
+      channel: "stable",
+      activity: { state: "ready", version: "0.3.0" },
+    });
+    const seeChanges = vi.fn();
+    render(
+      <HostProvider value={controller}>
+        <UpdateCard
+          bridge={bridge(u)}
+          updates={{
+            desktop: u.current,
+            host: hostStatus({ staged, blockers: idle }),
+            unified: true,
+            setDesktop: () => {},
+            hint: true,
+            checks: 0,
+            check: async () => true,
+          }}
+          remote={false}
+          onSeeChanges={seeChanges}
+        />
+      </HostProvider>,
+    );
+    await tick();
+    const card = within(screen.getByTestId("update-card"));
+    fireEvent.click(card.getByRole("button", { name: "What's new" }));
+    expect(seeChanges).toHaveBeenCalledTimes(1);
+    fireEvent.click(card.getByRole("button", { name: "Later" }));
+    expect(screen.queryByTestId("update-card")).toBeNull();
+    expect(applies(t)).toEqual([]);
     controller.dispose();
   });
 
@@ -483,7 +523,7 @@ describe("update card", () => {
       </HostProvider>,
     );
     await tick();
-    expect(screen.getByTestId("update-card").getAttribute("aria-label")).toBe("Update ready");
+    expect(screen.getByTestId("update-card").getAttribute("aria-label")).toBe("Zwiim 0.3.0 is ready");
     expect(screen.getByTestId("update-detail").textContent).toBe(
       "Zwiim 0.3.0 is downloaded for this app, but its host couldn't be prepared (it stays on 0.2.0). Restart to update this app.",
     );
@@ -511,8 +551,8 @@ describe("update card", () => {
       </HostProvider>,
     );
     await tick();
-    expect(screen.getByTestId("update-card").getAttribute("aria-label")).toBe("Finish update");
-    expect(screen.getByTestId("update-detail").textContent).toBe("This app is on 0.3.0. Its host is still on 0.2.0.");
+    expect(screen.getByTestId("update-card").getAttribute("aria-label")).toBe("Restart to finish updating");
+    expect(screen.getByTestId("update-detail").textContent).toBe("This Mac still runs 0.2.0. Changes wait until it restarts.");
     fireEvent.click(screen.getByText("Restart now"));
     await tick();
     expect(applies(t)).toEqual([{ mode: "now" }]);

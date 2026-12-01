@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HostClient, HostController, type WorkspaceInfo } from "@zwiim/sdk";
-import { Workbench } from "@/App";
+import { HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
+import { App, Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberSelection, rememberWelcomed, welcomed } from "@/lib/prefs";
 import { agentsFoundLine, SplashOver } from "@/panels/launch/Splash";
 import { recentSource } from "@/panels/launch/FirstRun";
+import { RemoteOffline } from "@/panels/launch/Failures";
 import { FakeTransport, tick } from "./fakes";
 
 afterEach(() => {
@@ -294,5 +295,99 @@ describe("nothing open", () => {
     await tick();
     expect(screen.queryByTestId("home")).toBeNull();
     c.dispose();
+  });
+});
+
+describe("connection strips", () => {
+  beforeEach(() => rememberWelcomed());
+
+  it("starts a stopped Host once by itself, then leaves it to Start it again", async () => {
+    const t = new FakeTransport();
+    let starts = 0;
+    const b = bridge({
+      startHost: vi.fn(async () => {
+        starts += 1;
+        throw new Error("spawn failed");
+      }),
+    });
+    const c = await mount(t, b);
+    t.handlers["host.hello"] = () => {
+      throw new ZwiimClientError("host_not_running", "The host is not running");
+    };
+    await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+    const strip = await screen.findByTestId("connection-strip", {}, { timeout: 4000 });
+    await vi.waitFor(() => expect(strip.getAttribute("data-kind")).toBe("down"), { timeout: 4000 });
+    expect(starts).toBe(1);
+    expect(strip.textContent).toContain("Zwiim on this Mac stopped. Your chats are kept.");
+    expect(strip.textContent).toContain("Couldn't start it: spawn failed");
+    fireEvent.click(within(strip).getByRole("button", { name: "Start it again" }));
+    await tick();
+    expect(starts).toBe(2);
+    c.dispose();
+  }, 10_000);
+
+  it("says Back online when a real drop ends", async () => {
+    const t = new FakeTransport();
+    const c = await mount(t);
+    const hello = t.handlers["host.hello"]!;
+    t.handlers["host.hello"] = () => {
+      throw new ZwiimClientError("network", "down");
+    };
+    await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+    const strip = await screen.findByTestId("connection-strip", {}, { timeout: 4000 });
+    expect(strip.textContent).toContain("Reconnecting to this Mac…");
+    t.handlers["host.hello"] = hello;
+    fireEvent.click(within(strip).getByRole("button", { name: "Retry now" }));
+    expect(await screen.findByText("Back online. Nothing was lost.", {}, { timeout: 4000 })).toBeTruthy();
+    c.dispose();
+  }, 10_000);
+});
+
+describe("failure screens", () => {
+  it("says this Mac's Host couldn't start, shows its log and copies diagnostics", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const b = bridge({
+      startHost: vi.fn(async () => {
+        throw new Error("Port 47321 is in use");
+      }),
+      hostStartupLog: vi.fn(async () => "listening failed: address in use"),
+    });
+    render(<App bridge={b} />);
+    expect(await screen.findByText("Zwiim couldn't start on this Mac")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show what went wrong" }));
+    expect(await screen.findByText("listening failed: address in use")).toBeTruthy();
+    expect(screen.getByTestId("boot-details").textContent).toContain("Port 47321 is in use");
+    fireEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = (writeText.mock.calls[0] as unknown as [string])[0];
+    expect(copied).toContain("Start failed: Port 47321 is in use");
+    expect(copied).toContain("listening failed: address in use");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it("says a remote Mac isn't reachable and never switches to this Mac by itself", async () => {
+    const t = new FakeTransport();
+    t.handlers["host.hello"] = () => {
+      throw new ZwiimClientError("host_offline", "offline");
+    };
+    const controller = await connect(t);
+    const onLocal = vi.fn();
+    const b = bridge({
+      remote: {
+        pairedHosts: vi.fn(async () => [{ host_id: "h-studio", host_static_pubkey: "k", name: "Studio", paired_at: 0 }]),
+      } as unknown as NativeBridge["remote"],
+    });
+    render(
+      <HostProvider value={controller}>
+        <RemoteOffline bridge={b} hostId="h-studio" onLocal={onLocal} />
+      </HostProvider>,
+    );
+    expect(await screen.findByText("Studio isn't reachable")).toBeTruthy();
+    expect(onLocal).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use this Mac instead" }));
+    expect(onLocal).toHaveBeenCalledTimes(1);
+    controller.dispose();
   });
 });

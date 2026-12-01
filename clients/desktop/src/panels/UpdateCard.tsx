@@ -155,6 +155,8 @@ interface Card {
   choices?: { target: RestartTarget; blockers: Blockers | null; detail?: string };
   /** While this app's update downloads. */
   progress?: { percent: number | null; label: string };
+  /** "What's new" beside the title, and Later beside the restart (spec §9.2.6). */
+  ready?: boolean;
 }
 
 type Downloading = Extract<DesktopUpdateStatus["activity"], { state: "downloading" }>;
@@ -213,10 +215,13 @@ export function UpdateChoices({
   target,
   blockers,
   detail,
+  onLater,
 }: {
   target: RestartTarget;
   blockers: Blockers | null;
   detail?: string;
+  /** Put the card away until something changes. */
+  onLater?(): void;
 }) {
   const controller = useController();
   const phase = useRestartPhase();
@@ -270,6 +275,11 @@ export function UpdateChoices({
               Restart when idle
             </Button>
             {now}
+            {onLater && (
+              <Button className={secondary} variant="ghost" disabled={off} onClick={onLater}>
+                Later
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -342,7 +352,7 @@ export function UpdateCard({
   const h = updates.host;
   // Asked of this host, here or by an earlier window of this app.
   const waiting = applied ? applied.state === "restart_pending" : Boolean(h?.restart_pending);
-  const hostActions = waiting ? (
+  const hostActions = (label: "Update" | "Restart") => waiting ? (
     <Button
       className={secondary}
       variant="brand"
@@ -355,7 +365,7 @@ export function UpdateCard({
   ) : (
     !applied && (
       <Button className={secondary} variant="brand" disabled={busy} onClick={() => void restartHost("when_idle")}>
-        Update
+        {label}
       </Button>
     )
   );
@@ -370,7 +380,7 @@ export function UpdateCard({
 
   const seeChanges = (
     <Button className={secondary} variant="outline" onClick={onSeeChanges}>
-      See changes
+      What's new
     </Button>
   );
 
@@ -419,23 +429,25 @@ export function UpdateCard({
     // Restarting is under way, or waits for agents or for the user.
     const hostOnly = !phase.target.desktop;
     card = {
-      title: phase.kind === "ready" ? "Ready to restart" : hostOnly ? "Finish update" : "Update ready",
+      title: phase.kind === "ready" ? "Ready to restart" : hostOnly ? "Restart to finish updating" : `Zwiim ${phase.target.version} is ready`,
       choices: {
         target: phase.target,
         blockers: choicesBlockers,
-        detail: hostOnly ? `This app is on ${desktopVersion}. Its host is still on ${h.version}.` : undefined,
+        detail: hostOnly ? `This Mac still runs ${h.version}. Changes wait until it restarts.` : undefined,
       },
     };
   } else if (unified && h && desktopUpdates && d?.state === "ready") {
     card = hostPreparedFor(h, d.version)
       ? {
           key: `desktop:${d.version}`,
-          title: "Update ready",
+          title: `Zwiim ${d.version} is ready`,
+          ready: true,
           choices: { target: readyTarget(h, desktopUpdates, d.version), blockers: choicesBlockers },
         }
       : {
           key: `desktop:${d.version}`,
-          title: "Update ready",
+          title: `Zwiim ${d.version} is ready`,
+          ready: true,
           detail: `Zwiim ${d.version} is downloaded for this app, but its host couldn't be prepared (it stays on ${h.version}). Restart to update this app.`,
           actions: (
             <Button
@@ -457,18 +469,19 @@ export function UpdateCard({
   ) {
     // This app is new and its host is not: the update was left unfinished.
     card = {
-      title: "Finish update",
+      title: "Restart to finish updating",
       choices: {
         target: { host: true, desktop: null, version: staged.version },
         blockers: choicesBlockers,
-        detail: `This app is on ${desktopVersion}. Its host is still on ${h.version}.`,
+        detail: `This Mac still runs ${h.version}. Changes wait until it restarts.`,
       },
     };
   } else if (required?.update === "host" && !remote) {
+    // This app and the Host on this Mac no longer match: restarting it is all there is to do.
     card = {
-      title: "Host update required",
-      detail: hostDetail("The host on this computer is older than this app. Restart it to run the new version."),
-      actions: hostActions,
+      title: "Restart to finish updating",
+      detail: hostDetail("Zwiim on this Mac still runs an older version. Changes wait until it restarts."),
+      actions: hostActions("Restart"),
     };
   } else if (required) {
     card = {
@@ -499,7 +512,7 @@ export function UpdateCard({
       actions: (
         <>
           {seeChanges}
-          {hostActions}
+          {hostActions("Update")}
         </>
       ),
     };
@@ -525,8 +538,15 @@ export function UpdateCard({
       )}
       {card.choices ? (
         <div className="flex flex-col gap-0.5">
-          <p className="text-ui font-medium">{card.title}</p>
-          <UpdateChoices {...card.choices} />
+          <div className="flex items-center gap-2">
+            <p className="text-ui min-w-0 flex-1 font-medium">{card.title}</p>
+            {card.ready && (
+              <button className="text-brand shrink-0 text-xs hover:underline" onClick={onSeeChanges}>
+                What's new
+              </button>
+            )}
+          </div>
+          <UpdateChoices {...card.choices} onLater={card.ready && card.key ? () => setDismissed(card!.key!) : undefined} />
         </div>
       ) : (
         <>

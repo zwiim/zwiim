@@ -140,10 +140,16 @@ function DesktopSection({ bridge, remote }: { bridge: NativeBridge; remote: bool
               {a?.state === "ready" && `Version ${a.version} is installed. Restarting finishes it for this app and its host.`}
               {a?.state === "failed" && <span className="text-destructive">{a.message}</span>}
             </span>
-            {(a?.state === "idle" || a?.state === "up_to_date" || a?.state === "failed") && (
-              <Button size="xs" variant="outline" disabled={pending !== null} onClick={() => run("check", () => updates.check())}>
-                {pending === "check" && <Loader2 className="animate-spin" />}
-                Check for updates
+            {/* The update button is always there: busy while it checks or downloads. */}
+            {a?.state !== "available" && a?.state !== "ready" && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={pending !== null || a?.state === "checking" || a?.state === "downloading"}
+                onClick={() => run("check", () => updates.check())}
+              >
+                {(pending === "check" || a?.state === "checking") && <Loader2 className="animate-spin" />}
+                {a?.state === "downloading" ? "Downloading…" : "Check for updates"}
               </Button>
             )}
             {a?.state === "available" && (
@@ -297,10 +303,16 @@ function ZwiimSection({
                 `Downloading ${a.version}… ${mb(a.downloaded)}${a.total ? ` of ${mb(a.total)}` : ""}`}
               {a?.state === "failed" && "Couldn't reach the update server. Check your connection and try again."}
             </span>
-            {(a?.state === "idle" || a?.state === "up_to_date" || a?.state === "failed") && (
-              <Button size="xs" variant="outline" disabled={pending !== null} onClick={() => run("check", () => updates.check())}>
-                {pending === "check" && <Loader2 className="animate-spin" />}
-                Check for updates
+            {/* The update button is always there: busy while it checks or downloads. */}
+            {a?.state !== "available" && a?.state !== "ready" && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={pending !== null || a?.state === "checking" || a?.state === "downloading"}
+                onClick={() => run("check", () => updates.check())}
+              >
+                {(pending === "check" || a?.state === "checking") && <Loader2 className="animate-spin" />}
+                {a?.state === "downloading" ? "Downloading…" : "Check for updates"}
               </Button>
             )}
             {a?.state === "available" && (

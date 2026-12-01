@@ -21,6 +21,7 @@ import { hint } from "@/lib/shortcuts";
 import { SessionPanel, agentLabel, defaultAgent, offeredAgents } from "@/panels/SessionPanel";
 import { visibleWorkspaceOrder } from "@/panels/Sidebar";
 import { ConnectionStatus } from "@/panels/ConnectionStatus";
+import { BLIP_MS } from "@/panels/launch/ConnectionStrip";
 import { DESKTOP_CHECK_MS, UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import pkg from "../package.json";
 import { FakeTransport, hostHello, tick } from "./fakes";
@@ -98,8 +99,9 @@ describe("compatibility", () => {
     // The sidebar's status stays quiet; the update card says what to update.
     expect(screen.queryByTestId("connection-status")).toBeNull();
     expect(screen.getByTestId("update-card").textContent).toContain("App update required");
+    // Which side is older, said the right way round.
     expect(screen.getByTestId("update-detail").textContent).toBe(
-      "This host needs a newer version of Zwiim. Update this app to continue.",
+      "This app is older than the host it connects to. Update this app to continue.",
     );
     await expect(c.client.request("workspace.list", {})).rejects.toMatchObject({ code: "update_required" });
     c.dispose();
@@ -117,8 +119,8 @@ describe("compatibility", () => {
       </HostProvider>,
     );
     expect(screen.queryByTestId("connection-status")).toBeNull();
-    expect(screen.getByTestId("update-card").textContent).toContain("Host update required");
-    expect(screen.getByTestId("update-card").textContent).toContain("older than this app");
+    expect(screen.getByTestId("update-card").textContent).toContain("Restart to finish updating");
+    expect(screen.getByTestId("update-card").textContent).toContain("still runs an older version");
     c.dispose();
   });
 });
@@ -1114,19 +1116,33 @@ describe("workbench", () => {
     c.dispose();
   });
 
-  it("disables changes while the host is unreachable", async () => {
+  it("keeps the draft while the host is unreachable, and shows the strip only after a real drop", async () => {
     vi.useFakeTimers();
     try {
       const t = workbenchHost();
       const c = await mount(t, <Workbench bridge={bridge()} />);
-      expect(screen.queryByTestId("offline-banner")).toBeNull();
-      const send = () => screen.getByPlaceholderText(/^Describe the task/) as HTMLTextAreaElement;
-      expect(send().disabled).toBe(false);
+      expect(screen.queryByTestId("connection-strip")).toBeNull();
+      // The same box stays while its placeholder changes.
+      const area = screen.getByPlaceholderText(/^Describe the task/) as HTMLTextAreaElement;
+      const box = () => area;
+      // The link stays down: every reconnect fails.
+      t.handlers["host.hello"] = () => {
+        throw new ZwiimClientError("network", "down");
+      };
       await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
       await tick();
-      expect(screen.getByTestId("offline-banner").textContent).toContain("Changes are disabled");
-      expect(send().disabled).toBe(true);
+      // A blip shows nothing yet; the draft can still be written, but not sent.
+      expect(screen.queryByTestId("connection-strip")).toBeNull();
+      expect(box().disabled).toBe(false);
+      expect(box().placeholder).toBe("Reconnecting. Keep typing; your draft is kept.");
+      fireEvent.change(box(), { target: { value: "keep me" } });
+      expect((screen.getByRole("button", { name: /^Send/ }) as HTMLButtonElement).disabled).toBe(true);
       expect((screen.getByTitle("Add") as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => vi.advanceTimersByTime(BLIP_MS));
+      const strip = screen.getByTestId("connection-strip");
+      expect(strip.textContent).toContain("Reconnecting to this Mac…");
+      expect(within(strip).getByRole("button", { name: "Retry now" })).toBeTruthy();
+      expect(box().value).toBe("keep me");
       c.dispose();
     } finally {
       vi.useRealTimers();

@@ -39,6 +39,7 @@ const FRIENDLY: Record<string, string> = {
   unknown_outcome:
     "The connection dropped before the host answered. The request may or may not have been applied — check the current state before trying again.",
   network: "Cannot reach the host. Check that it is running, then try again.",
+  host_not_running: "Zwiim on this Mac isn't running. Start it again to continue; your chats are kept.",
   timeout: "The host did not answer in time. Check the current state before trying again.",
   unauthenticated: "The host no longer accepts this app's credentials. Reconnect to continue.",
   turn_in_progress: "The agent is still working on the previous message. Wait for it to finish, or cancel it.",
@@ -72,7 +73,7 @@ export function errorMessage(e: unknown): string {
 /** What an `update_required` verdict asks of the user, for this computer's host or a remote one. */
 export function updateRequiredMessage(compat: Compatibility | null, remote: boolean): string {
   if (compat?.status !== "update_required") return "An update is required before this app can use the host.";
-  if (compat.update === "client") return "This host needs a newer version of Zwiim. Update this app to continue.";
+  if (compat.update === "client") return "This app is older than the host it connects to. Update this app to continue.";
   return remote
     ? "This host runs an older version of Zwiim. Update Zwiim on that computer to continue."
     : "The host running on this computer is older than this app. Restart it to run the version that came with this app.";

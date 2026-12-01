@@ -355,7 +355,8 @@ describe("remote host", () => {
     await pairStudio(env);
     env.cloud.setOnline("host-studio", false);
     await waitFor(() => expect(badge()).toBe("Host offline"), WAIT);
-    expect(screen.getByTestId("offline-banner")).toBeTruthy();
+    // A drop that lasts shows the strip under the tabs.
+    await waitFor(() => expect(screen.getByTestId("connection-strip").textContent).toContain("Reconnecting"), WAIT);
     env.cloud.setOnline("host-studio", true);
     await waitFor(() => expect(badge()).toBe(RELAY), { timeout: 8000 });
   }, 12_000);

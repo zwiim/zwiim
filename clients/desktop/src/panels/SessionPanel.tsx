@@ -56,6 +56,7 @@ import { pastedFiles } from "@/attachments/long-paste";
 import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/usePendingAttachments";
 import { Button } from "@/components/ui/button";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { offlinePlaceholder } from "@/panels/launch/ConnectionStrip";
 import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
@@ -503,6 +504,7 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
 function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; seed: NewChatSeed | null; onStarted(id: string): void }) {
   const controller = useController();
   const online = useOnline();
+  const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId) ?? null);
   const picker = useNewSessionAgent(seed);
   const { agents, agent, start, settingUp } = picker;
@@ -530,8 +532,9 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
         workspaceId={workspaceId}
         initialDraft={seed?.text ? { text: seed.text, files: [] } : undefined}
         autoFocus={!!seed?.text}
-        placeholder="Describe the task. Ask for a task list to track progress"
-        disabled={!online || (agent === null && !settingUp)}
+        placeholder={offline ?? "Describe the task. Ask for a task list to track progress"}
+        disabled={agent === null && !settingUp}
+        offline={!online}
         waitingFor={settingUp?.name ?? null}
         heldGoes={picker.heldGoes}
         unattended={start?.shown.mode?.current === "unattended"}
@@ -591,6 +594,8 @@ function OpenSession({
   const removed = gone || root;
   const controller = useController();
   const online = useOnline();
+  // Offline the message can still be written; it says why it can't go yet.
+  const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const view = useHost((s) => s.sessions[sessionId]);
   const summary = useHost((s) => s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId));
   const agentName = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? null);
@@ -1136,7 +1141,9 @@ function OpenSession({
           placeholder={
             removed
               ? "This worktree was archived — the session is read-only"
-              : running
+              : offline
+                ? offline
+                : running
                 ? canFollowUp
                   ? "Add a follow-up"
                   : "Draft your next message while the agent works"
@@ -1144,7 +1151,8 @@ function OpenSession({
           }
           // A running turn only holds the send back: the next message can be
           // drafted, or with a host that keeps follow-ups, queued.
-          disabled={removed || !online}
+          disabled={removed}
+          offline={!online}
           busy={running && !canFollowUp}
           queueing={canFollowUp && (running || followUps.length > 0)}
           steerable={canSteer && running}
@@ -1632,6 +1640,8 @@ function Composer(props: {
   transcript?: AttachmentBlock | null;
   onRemoveTranscript?(): Promise<void>;
   disabled?: boolean;
+  /** The Host can't be reached: the message can be written (the draft is kept) but not sent. */
+  offline?: boolean;
   /** The agent is working: the message can be written but not sent. */
   busy?: boolean;
   /** Send queues the message behind the running turn or held follow-ups; send shows beside `action`. */
@@ -1693,7 +1703,7 @@ function Composer(props: {
   useEffect(() => {
     if (draftRef) draftRef.current = { text, files: attachments.files };
   }, [draftRef, text, attachments.files]);
-  const canAttach = attachments.enabled && !props.disabled && !sending;
+  const canAttach = attachments.enabled && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
   const slash = useSlashMenu({
     text,
@@ -1727,7 +1737,7 @@ function Composer(props: {
     const trimmed = text.trim();
     const attaching = attachments.files.length > 0;
     const picks = handed;
-    if ((!trimmed && !attaching && !picks.length && !props.transcript) || sending || props.busy) return;
+    if ((!trimmed && !attaching && !picks.length && !props.transcript) || sending || props.busy || props.offline) return;
     if (props.waitingFor) return setHeld(true);
     setSending(true);
     setError(null);
@@ -1931,6 +1941,7 @@ function Composer(props: {
                 onClick={() => void send()}
                 disabled={
                   props.disabled ||
+                  props.offline ||
                   props.busy ||
                   sending ||
                   (!text.trim() && attachments.files.length === 0 && handed.length === 0 && !props.transcript)

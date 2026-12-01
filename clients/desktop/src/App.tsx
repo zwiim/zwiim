@@ -94,6 +94,8 @@ import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
 import { AgentsLibrary } from "@/panels/agents/AgentsLibrary";
 import { Splash, SplashOver } from "@/panels/launch/Splash";
 import { FirstRun } from "@/panels/launch/FirstRun";
+import { ConnectionStrip, useConnectionStrip } from "@/panels/launch/ConnectionStrip";
+import { BootFailure, RemoteOffline } from "@/panels/launch/Failures";
 import { Home } from "@/panels/launch/Home";
 import { OpenAgentsContext } from "@/panels/agents/open";
 import { Sidebar, type AddKind, type AddRequest, type ContinueRequest } from "@/panels/Sidebar";
@@ -218,18 +220,13 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3" data-testid="boot">
         {boot.phase === "failed" ? (
-          <>
-            <p className="font-medium">Could not reach the Zwiim host</p>
-            <p className="text-muted-foreground max-w-md text-center text-xs">{boot.message}</p>
-            <Button size="sm" variant="outline" onClick={() => setAttempt((a) => a + 1)}>
-              Try again
-            </Button>
+          <BootFailure message={boot.message} bridge={bridge} onRetry={() => setAttempt((a) => a + 1)}>
             {bridge.remote && (
               <div className="w-64">
                 <HostPicker bridge={bridge} mode={mode} choice={choice} onChoose={choose} onPair={setPairing} />
               </div>
             )}
-          </>
+          </BootFailure>
         ) : splash ? (
           <Splash line={boot.phase === "starting" ? "Starting Zwiim on this Mac" : "Finding your agents"} />
         ) : (
@@ -258,6 +255,7 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
         onPair={setPairing}
         link={{ mode, path, onMode: chooseMode }}
       />
+      {choice.kind === "remote" && <RemoteOffline bridge={bridge} hostId={choice.hostId} onLocal={() => choose(LOCAL)} />}
       {splash && <SplashOver onDone={() => setSplash(false)} />}
       {pairDialog}
     </HostProvider>
@@ -412,6 +410,7 @@ export function Workbench({
     if (remote && !direct) onChoose?.(LOCAL);
   }, [remote, direct, onChoose]);
   const account = useAccount(bridge, { remote, onSignedOut });
+  const startHost = useMemo(() => (remote ? undefined : () => bridge.startHost()), [remote, bridge]);
   const remoteHostId = choice.kind === "remote" ? choice.hostId : null;
 
   // ⌘, opens settings, as in any Mac app; Mod with = - 0 zooms the window where it can.
@@ -700,6 +699,10 @@ export function Workbench({
     </Button>
   );
 
+  // One strip under the tabs when the link to the Host is really gone (spec §9.2.5).
+  const stripModel = useConnectionStrip(remote, startHost);
+  const strip = <ConnectionStrip model={stripModel} />;
+
   const view = (
     <div className="relative flex h-full">
       <SidebarFrame
@@ -873,7 +876,7 @@ export function Workbench({
       )}
       {pane === "automations" && (
         <main className="flex min-w-0 flex-1 flex-col outline-none" tabIndex={-1} data-shell-center="">
-          <OfflineBanner />
+          {strip}
           <AutomationsView
             onChat={() => setPane("workspace")}
             pickFile={() =>
@@ -892,8 +895,8 @@ export function Workbench({
         tabIndex={-1}
         data-shell-center={pane === "automations" ? undefined : ""}
       >
-        <OfflineBanner />
         {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
+        {(!workspaceId || firstRun) && pane === "workspace" && strip}
         {firstRun ? (
           <FirstRun
             account={account}
@@ -949,6 +952,7 @@ export function Workbench({
               // Behind the Automations canvas the tabs are out of view: their keys are left alone.
               shortcuts={pane === "workspace"}
             />
+            {pane === "workspace" && strip}
             <div
               className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
             >
@@ -2184,46 +2188,5 @@ function SidebarFrame({
         )}
       </aside>
     </>
-  );
-}
-
-/** While the host is unreachable nothing can change; say so once, up top, quietly. */
-function OfflineBanner() {
-  const status = useHost((s) => s.connection.status);
-  const offline = status !== "live";
-  const { mounted, state } = usePresence(offline, 200);
-  // Leaving, the banner keeps saying what it said.
-  const last = useRef(status);
-  if (offline) last.current = status;
-  if (!mounted) return null;
-  const shown = last.current;
-  const text =
-    shown === "incompatible"
-      ? "An update is required before this app can use the host. Changes are disabled."
-      : shown === "unauthenticated"
-        ? "This app is not authorized by the host. Changes are disabled."
-        : shown === "error"
-          ? "Not connected to the host. Changes are disabled."
-          : "Reconnecting to the host… Changes are disabled until it is back.";
-  const failed = shown === "incompatible" || shown === "unauthenticated" || shown === "error";
-  return (
-    <div className="collapsible shrink-0" data-state={state}>
-      <div>
-        <div
-          className="text-muted-foreground animate-fade-in flex items-center gap-2 border-b px-4 py-1.5 text-xs"
-          role="status"
-          data-testid="offline-banner"
-        >
-          {failed ? (
-            <WifiOff className="size-3.5" />
-          ) : (
-            <span className="grid size-3.5 place-items-center">
-              <span className="bg-muted-foreground animate-breathe size-2 rounded-full" />
-            </span>
-          )}
-          {text}
-        </div>
-      </div>
-    </div>
   );
 }
