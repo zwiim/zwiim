@@ -11,7 +11,7 @@ import type { ConnectionState } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { HOST_NOT_RUNNING } from "@/lib/boot";
 import { errorMessage, updateRequiredMessage, useController, useHost } from "@/lib/host-context";
-import { usePresence } from "@/lib/presence";
+import { Collapse } from "@/panels/activity/Collapse";
 import { hostRestartExpected, hostRestartSeen, useRestartPhase } from "@/panels/update-flow";
 import { cn } from "@/lib/utils";
 
@@ -218,56 +218,54 @@ export function ConnectionStrip({ model }: { model: StripModel }) {
   // Leaving, the strip keeps saying what it said.
   const last = useRef<Strip | null>(strip);
   if (strip) last.current = strip;
-  const { mounted, state } = usePresence(strip !== null, 300);
-  if (!mounted || !last.current) return null;
+  if (!last.current) return null;
   const shown = last.current;
   const where = model.remote ? "the host" : "this Mac";
 
   return (
-    <div className="collapsible shrink-0" data-state={state}>
-      <div>
-        <div
-          className={cn("text-ui flex min-h-10 items-center gap-2.5 border-b px-4 py-1.5", TONE[shown.kind])}
-          role="status"
-          data-testid="connection-strip"
-          data-kind={shown.kind}
-        >
-          <span className={cn("size-2 shrink-0 rounded-full", DOT[shown.kind])} aria-hidden />
-          <span className="min-w-0 flex-1">
-            {shown.kind === "drop" && (
-              <>
-                Reconnecting to {where}…{" "}
-                {model.reconnecting && seconds !== null && (
-                  <span className="text-muted-foreground tabular-nums">trying again in {seconds}s</span>
-                )}
-              </>
-            )}
-            {shown.kind === "restarting" && "Zwiim on this Mac stopped. Starting it again…"}
-            {shown.kind === "down" && (
-              <>
-                Zwiim on this Mac stopped. <span className="text-muted-foreground">Your chats are kept.</span>
-                {startError && (
-                  <span className="text-destructive block text-xs" role="alert">
-                    Couldn't start it: {startError}
-                  </span>
-                )}
-              </>
-            )}
-            {shown.kind === "failed" && shown.text}
-            {shown.kind === "back" && "Back online. Nothing was lost."}
-          </span>
+    // Collapse mounts it closed for a frame, so the strip eases in as well as out.
+    <Collapse open={strip !== null} className="shrink-0">
+      <div
+        className={cn("text-ui flex min-h-10 items-center gap-2.5 border-b px-4 py-1.5", TONE[shown.kind])}
+        role="status"
+        data-testid="connection-strip"
+        data-kind={shown.kind}
+      >
+        <span className={cn("size-2 shrink-0 rounded-full", DOT[shown.kind])} aria-hidden />
+        <span className="min-w-0 flex-1">
           {shown.kind === "drop" && (
-            <Button size="xs" variant="outline" onClick={model.retry}>
-              Retry now
-            </Button>
+            <>
+              Reconnecting to {where}…{" "}
+              {model.reconnecting && seconds !== null && (
+                <span className="text-muted-foreground tabular-nums">trying again in {seconds}s</span>
+              )}
+            </>
           )}
+          {shown.kind === "restarting" && "Zwiim on this Mac stopped. Starting it again…"}
           {shown.kind === "down" && (
-            <Button size="xs" variant="brand" disabled={starting} onClick={model.start}>
-              {starting ? "Starting…" : "Start it again"}
-            </Button>
+            <>
+              Zwiim on this Mac stopped. <span className="text-muted-foreground">Your chats are kept.</span>
+              {startError && (
+                <span className="text-destructive block text-xs" role="alert">
+                  Couldn't start it: {startError}
+                </span>
+              )}
+            </>
           )}
-        </div>
+          {shown.kind === "failed" && shown.text}
+          {shown.kind === "back" && "Back online. Nothing was lost."}
+        </span>
+        {shown.kind === "drop" && (
+          <Button size="xs" variant="outline" onClick={model.retry}>
+            Retry now
+          </Button>
+        )}
+        {shown.kind === "down" && (
+          <Button size="xs" variant="brand" disabled={starting} onClick={model.start}>
+            {starting ? "Starting…" : "Start it again"}
+          </Button>
+        )}
       </div>
-    </div>
+    </Collapse>
   );
 }
