@@ -196,6 +196,7 @@ export function GitPanel({
           <span className="flex-1" />
           <SegmentedControl
             label="Which history"
+            size="sm"
             value={scope}
             onChange={chooseScope}
             options={[

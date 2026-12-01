@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  FileDiff,
   FileText,
-  GitBranch,
-  Globe,
   Loader2,
   Menu,
   MessageSquare,
@@ -299,11 +296,11 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 
 type Tab = "files" | "diff" | "git" | "browser";
 
-const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
-  { id: "files", label: "Files", icon: FileText },
-  { id: "diff", label: "Diff", icon: FileDiff },
-  { id: "git", label: "Git", icon: GitBranch },
-  { id: "browser", label: "Browser", icon: Globe },
+const TABS: { id: Tab; label: string }[] = [
+  { id: "files", label: "Files" },
+  { id: "diff", label: "Diff" },
+  { id: "git", label: "Git" },
+  { id: "browser", label: "Browser" },
 ];
 
 /**
@@ -1190,10 +1187,18 @@ const TERMINAL_TAB = "terminal";
 /** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
 const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
 
+/** A center tab (mockup v24 `.tab`): a 28px pill, filled and medium when it is the one shown. */
 const tabClass = (selected: boolean) =>
   cn(
-    "group -mb-px flex max-w-56 shrink-0 items-center gap-1.5 border-b-2 px-3 text-ui transition-colors",
-    selected ? "border-foreground text-foreground" : "text-muted-foreground hover:text-foreground border-transparent",
+    "group flex h-7 max-w-56 shrink-0 items-center gap-2 rounded-control px-2.5 text-ui transition-colors",
+    selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+  );
+
+/** A center tab's ×: 16px, shown on hover and on the tab that is shown. */
+const tabClose = (selected: boolean) =>
+  cn(
+    "hover:bg-muted -mr-1 rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
+    selected && "opacity-100",
   );
 
 /**
@@ -1282,7 +1287,7 @@ function CenterTabs({
 
   return (
     <>
-      <nav className="flex h-11 shrink-0 items-stretch overflow-x-auto border-b px-2" aria-label="Open tabs">
+      <nav className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2" aria-label="Open tabs">
         {leading}
         {sessions.map((s) => (
           <SessionTab
@@ -1315,7 +1320,7 @@ function CenterTabs({
             <Plus />
           </Button>
         )}
-        {(docs.length > 0 || terminal) && <span className="bg-border mx-1.5 my-3 w-px shrink-0" aria-hidden />}
+        {(docs.length > 0 || terminal) && <span className="bg-border mx-1.5 h-4 w-px shrink-0" aria-hidden />}
         {docs.map((d) => {
           const key = docKey(d);
           const name = d.path.split("/").pop() || d.path;
@@ -1327,7 +1332,7 @@ function CenterTabs({
               onAuxClick={(e) => e.button === 1 && onCloseDoc(key)}
             >
               <button
-                className="flex min-w-0 items-center gap-1.5"
+                className="flex min-w-0 items-center gap-2"
                 aria-current={active === key ? "page" : undefined}
                 onClick={() => onSelectDoc(key)}
               >
@@ -1335,10 +1340,7 @@ function CenterTabs({
                 <span className="truncate">{name}</span>
               </button>
               <button
-                className={cn(
-                  "hover:bg-muted rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-                  active === key && "opacity-100",
-                )}
+                className={tabClose(active === key)}
                 aria-label={`Close ${name}`}
                 title="Close"
                 onClick={() => onCloseDoc(key)}
@@ -1351,7 +1353,7 @@ function CenterTabs({
         {terminal && (
           <div className={tabClass(active === TERMINAL_TAB)}>
             <button
-              className="flex min-w-0 items-center gap-1.5"
+              className="flex min-w-0 items-center gap-2"
               aria-current={active === TERMINAL_TAB ? "page" : undefined}
               onClick={() => onSelectDoc(TERMINAL_TAB)}
             >
@@ -1359,10 +1361,7 @@ function CenterTabs({
               <span className="truncate">Terminal</span>
             </button>
             <button
-              className={cn(
-                "hover:bg-muted rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-                active === TERMINAL_TAB && "opacity-100",
-              )}
+              className={tabClose(active === TERMINAL_TAB)}
               aria-label="Back to the panel"
               title="Back to the panel"
               onClick={() => onCloseDoc(TERMINAL_TAB)}
@@ -1416,7 +1415,7 @@ function SessionTab({
   return (
     <div className={tabClass(selected)} title={dot ? `${label} · ${said}` : (session.title ?? undefined)}>
       <button
-        className="flex min-w-0 items-center gap-1.5"
+        className="flex min-w-0 items-center gap-2"
         aria-label={dot ? `${label}, ${said}` : undefined}
         aria-current={selected ? "page" : undefined}
         onClick={onSelect}
@@ -1434,10 +1433,7 @@ function SessionTab({
         )}
       </button>
       <button
-        className={cn(
-          "hover:bg-muted rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-          selected && "opacity-100",
-        )}
+        className={tabClose(selected)}
         aria-label={`Delete ${label}`}
         title="Delete session"
         onClick={(e) => onDelete(e.currentTarget.getBoundingClientRect())}
@@ -1775,13 +1771,16 @@ function WorkspacePanel({
       <div className="shrink-0 px-2 pt-2 empty:hidden">
         <MergeCard workspaceId={workspaceId} sessionId={sessionId} />
       </div>
-      <nav className="flex h-11 shrink-0 items-center gap-1 border-b px-2" aria-label="Views">
+      {/* Mockup v24 `.ptabs`: words on the 44px line, the one shown medium over a 2px underline. */}
+      <nav className="flex h-11 shrink-0 items-stretch gap-4 border-b px-3.5" aria-label="Views">
         {TABS.map((t) => (
           <button
             key={t.id}
             className={cn(
-              "focus-visible:ring-ring/50 text-ui relative flex h-7 items-center gap-1.5 rounded-md px-2.5 transition-colors outline-none focus-visible:ring-2",
-              tab === t.id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+              "focus-visible:ring-ring/50 text-ui relative flex items-center gap-1.5 rounded-sm transition-colors outline-none focus-visible:ring-2",
+              tab === t.id
+                ? "text-foreground after:bg-foreground font-medium after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full"
+                : "text-muted-foreground hover:text-foreground",
             )}
             aria-current={tab === t.id ? "page" : undefined}
             title={t.id === "diff" && changes ? changedFiles(changes) : undefined}
@@ -1789,23 +1788,26 @@ function WorkspacePanel({
             // A file dragged from Files opens the browser on the way to a page.
             onDragEnter={() => t.id === "browser" && draggedFile() && setTab("browser")}
           >
-            <t.icon className="size-3.5" />
             {t.label}
             {t.id === "diff" && changes && (
-              <span className="text-muted-foreground text-xs tabular-nums" aria-hidden data-testid="diff-count">
+              <span
+                className="bg-accent text-muted-foreground text-2xs rounded-full px-1.5 font-normal tabular-nums"
+                aria-hidden
+                data-testid="diff-count"
+              >
                 {changes.count}
                 {changes.truncated && "+"}
               </span>
             )}
             {t.id === "browser" && autoOpen.dot && (
-              <span className="bg-brand ring-sidebar absolute top-1 right-0.5 size-1.5 rounded-full ring-2" data-testid="browser-dot">
+              <span className="bg-brand ring-background absolute top-3 -right-2 size-1.5 rounded-full ring-2" data-testid="browser-dot">
                 <span className="sr-only">, an agent opened a page</span>
               </span>
             )}
           </button>
         ))}
         <Button
-          className="ml-auto"
+          className="-mr-1.5 ml-auto self-center"
           size="icon-sm"
           variant="ghost"
           title={`Hide panel (${hint("toggle-panel")})`}
