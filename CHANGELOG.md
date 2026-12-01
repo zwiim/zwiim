@@ -53,6 +53,7 @@ have their own versions and are listed under Compatibility.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed
+- A file opened from the desktop's review showed its branch changes whatever the review compared; it now shows the changes the row counts (a commit from the Git tab, the last commit, uncommitted work or the branch), with whitespace hidden when the review hides it, and a commit's change as its own hunks.
 - In a wide review, the desktop's Diff ⋯ menu opened from the keyboard left focus outside it (a hidden "Split side by side" item took it); the menu now only lists Split where the header has no room for its own switch, and menus skip hidden items.
 - The desktop's buttons snapped instead of pressing in (their transition named `transform`, which Tailwind's scale does not use), with Reduce motion the menus, dialogs, drawers and arrivals vanished instead of fading, and the account, Add and row menus slid in though they are frequent menus; presses now ease to .96, reduced motion keeps every fade, and frequent menus open at once and fade out. The reconnecting strip now eases in as well as out.
 - In the desktop's chat, a turn's fold line was cut to "1 a…" and a thought's preview drew over its "Thinking" label; the line now reads in full ("5 tool calls · 2 agents · 3 messages", sub-agents counted as agents) and a long preview gives way to the row's words.

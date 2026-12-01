@@ -209,6 +209,40 @@ describe("file viewer", () => {
     expect(screen.getByTestId("file-changes-view")).toBeTruthy();
   });
 
+  it("loads its Changes as the review compared them, and shows a commit's change as its hunks alone", async () => {
+    const { t } = textHost("a.txt", "a\nB\nc\nd\n", { git: true });
+    // On the branch the file has no change; in the commit it does.
+    t.handlers["git.diff"] = (p) =>
+      p.scope === "commit"
+        ? {
+            base_commit: "abc",
+            truncated: false,
+            files: [{ path: "a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
+            patch: "@@ -2 +2 @@\n-b\n+B\n",
+          }
+        : { base_commit: "abc", truncated: false, files: [], patch: null };
+    const sha = "9".repeat(40);
+    await mount(t, <FileView workspaceId="w1" path="a.txt" showChanges={1} changesFrom={{ scope: "commit", commit: sha, renames: true }} />);
+    await tick();
+    const asked = t.calls.filter((c) => c.op === "git.diff").map((c) => c.params);
+    expect(asked).toContainEqual(expect.objectContaining({ workspace_id: "w1", file: "a.txt", scope: "commit", commit: sha }));
+    expect(screen.getByTestId("change-chip").textContent).toBe("M+1−1");
+    const changes = screen.getByTestId("file-changes-view");
+    // Only the commit's hunk, not the working copy around it.
+    expect(changes.textContent).toContain("B");
+    expect(changes.textContent).not.toContain("d");
+  });
+
+  it("asks for uncommitted changes with whitespace hidden when the review did", async () => {
+    const { t } = textHost("a.txt", "a\n", { git: true });
+    t.handlers["git.diff"] = () => ({ base_commit: "abc", truncated: false, files: [], patch: null });
+    await mount(t, <FileView workspaceId="w1" path="a.txt" showChanges={1} changesFrom={{ scope: "uncommitted", renames: true, ignore_whitespace: true }} />);
+    await tick();
+    expect(t.calls.filter((c) => c.op === "git.diff").map((c) => c.params)).toContainEqual(
+      expect.objectContaining({ file: "a.txt", scope: "uncommitted", ignore_whitespace: true }),
+    );
+  });
+
   it("opens Markdown's Split to edit, the page following the typing", async () => {
     const { t } = textHost("README.md", "# Hi\n");
     await mount(t, <FileView workspaceId="w1" path="README.md" />);

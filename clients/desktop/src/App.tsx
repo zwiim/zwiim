@@ -21,6 +21,7 @@ import {
   openTarget,
   type ConnectionMode,
   type ConnectionPath,
+  type DiffRequest,
   type HostController,
   type SessionSummary,
   type WorkspaceInfo,
@@ -317,6 +318,9 @@ interface OpenDoc {
   path: string;
   /** Asked to show its changes (from the review); each ask counts up, so an open tab switches again. */
   changes?: number;
+  /** The comparison those changes come from: the review's scope (a commit, the last commit, uncommitted or the
+      branch) and whitespace choice. The last ask wins, so a file opened from two scopes never shows a stale one. */
+  diff?: DiffRequest;
 }
 
 const docKey = (d: OpenDoc) => d.id;
@@ -577,7 +581,8 @@ export function Workbench({
   function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
     const open = docs.find((d) => d.workspaceId === doc.workspaceId && d.path === doc.path);
     if (open) {
-      if (doc.changes) setDocs((all) => all.map((d) => (d === open ? { ...d, changes: (d.changes ?? 0) + 1 } : d)));
+      if (doc.changes)
+        setDocs((all) => all.map((d) => (d === open ? { ...d, changes: (d.changes ?? 0) + 1, diff: doc.diff } : d)));
       return setActiveDoc(docKey(open));
     }
     const next: OpenDoc = { ...doc, id: doc.id ?? crypto.randomUUID() };
@@ -1092,6 +1097,7 @@ export function Workbench({
                       workspaceId={d.workspaceId}
                       path={d.path}
                       showChanges={d.changes}
+                      changesFrom={d.diff}
                       active={current === d}
                       onDirty={onDirty}
                       onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
@@ -1163,7 +1169,7 @@ export function Workbench({
             showing={current}
             remote={remote}
             onOpen={(path) => openDoc({ workspaceId: workspace.workspace_id, path })}
-            onOpenChanges={(path) => openDoc({ workspaceId: workspace.workspace_id, path, changes: 1 })}
+            onOpenChanges={(path, diff) => openDoc({ workspaceId: workspace.workspace_id, path, changes: 1, diff })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
             reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
@@ -1597,8 +1603,8 @@ function WorkspacePanel({
   onOpen(path: string): void;
   /** Hand a file to the worktree's chat; absent while it has none. */
   onAddToChat?(path: string): void;
-  /** Open a file showing its changes (a row of the Diff review). */
-  onOpenChanges(path: string): void;
+  /** Open a file showing its changes (a row of the Diff review), as the review compared them. */
+  onOpenChanges(path: string, diff: DiffRequest): void;
   onMoved(from: string, to: string): void;
   /** A path to show in Files; a new `n` shows it again. */
   reveal: { path: string; n: number } | null;

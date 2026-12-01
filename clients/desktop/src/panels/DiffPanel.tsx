@@ -102,7 +102,7 @@ export function DiffPanel({
   wide?: boolean;
   onWide?(wide: boolean): void;
   /** Show one file's changes on their own (the file viewer's Changes); else the file opens. */
-  onOpenChanges?(path: string): void;
+  onOpenChanges?(path: string, diff: DiffRequest): void;
 }) {
   const controller = useController();
   const workspaceId = workspace.workspace_id;
@@ -309,7 +309,7 @@ export function DiffPanel({
             onWide={onWide}
             onClose={() => onReview?.(false)}
             onOpenFile={openFile}
-            onOpenChanges={(path) => (onOpenChanges ?? openFile)(path)}
+            onOpenChanges={(path) => (onOpenChanges ? onOpenChanges(path, request) : openFile(path))}
           />
         </div>
       )}

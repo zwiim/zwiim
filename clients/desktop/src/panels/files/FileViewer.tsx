@@ -14,7 +14,7 @@ import {
   type DelimitedTable,
 } from "@zwiim/preview";
 import type { PdfHandle } from "@zwiim/preview/pdf";
-import { fullFile, hasCapability, isMarkdown, readChunks, ZwiimClientError, type DiffFile } from "@zwiim/sdk";
+import { fullFile, hasCapability, isMarkdown, readChunks, ZwiimClientError, type DiffFile, type DiffRequest } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
@@ -73,6 +73,7 @@ export function FileView({
   actions,
   startEditing = false,
   showChanges,
+  changesFrom,
   onStopEditing,
   onDirty,
   onReveal,
@@ -89,6 +90,8 @@ export function FileView({
   startEditing?: boolean;
   /** Show the file's changes rather than the file; a new count switches to them again. */
   showChanges?: number;
+  /** The comparison its changes come from (the review's scope); the branch's by default. */
+  changesFrom?: DiffRequest;
   /** Done leaves editing through this, rather than staying in the viewer. */
   onStopEditing?(): void;
   /** Whether there are unsaved edits, as that changes. */
@@ -149,19 +152,24 @@ export function FileView({
     show: (file) => setShown({ text: file }),
   });
 
-  // What this branch changed in the file, for its change bars and the Changes view.
+  // What changed in the file, for its change bars and the Changes view: on the branch, or as the review compared it.
   const [diff, setDiff] = useState<{ file: DiffFile | null; patch: string | null } | null>(null);
+  const scopeKey = changesFrom ? JSON.stringify(changesFrom) : "";
+  // A commit's change (one commit, or the last) ends at that commit, not at the working copy, so it shows as its
+  // hunks alone and draws no change bars over the file as it is now.
+  const pastImage = changesFrom?.scope === "commit" || changesFrom?.scope === "last_commit";
   useEffect(() => {
     if (!isGitRepo || kind !== "text" || given) return;
     let live = true;
-    controller.loadDiff(workspaceId, path).then(
+    controller.loadDiff(workspaceId, path, changesFrom ?? {}).then(
       (d) => live && setDiff({ file: d.files.find((f) => f.path === path) ?? null, patch: d.patch ?? null }),
       () => live && setDiff(null),
     );
     return () => {
       live = false;
     };
-  }, [controller, workspaceId, path, isGitRepo, kind, given, revision]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller, workspaceId, path, isGitRepo, kind, given, revision, scopeKey]);
 
   async function openElsewhere() {
     setOpening(true);
@@ -296,9 +304,9 @@ export function FileView({
   const find = useFind(active && !!findIn, root);
   const baseChanges = useMemo((): (LineChanges & { text: string }) | undefined => {
     if (given) return given;
-    if (!diff?.file || !read || diff.file.change === "deleted" || !diff.patch) return undefined;
+    if (!diff?.file || !read || diff.file.change === "deleted" || !diff.patch || pastImage) return undefined;
     return { ...lineChanges(fullFile(diff.patch, read.content)), text: read.content };
-  }, [given, diff, read]);
+  }, [given, diff, read, pastImage]);
   const shownChanges = useMemo(
     () => (baseChanges && text !== null ? carryChanges(baseChanges, baseChanges.text, text) : undefined),
     [baseChanges, text],
@@ -433,8 +441,10 @@ export function FileView({
   );
   const changesLines = useMemo(
     () =>
-      view === "changes" && diff?.file && read ? fullFile(diff.patch, diff.file.change === "deleted" ? null : read.content) : null,
-    [view, diff, read],
+      view === "changes" && diff?.file && read
+        ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : read.content)
+        : null,
+    [view, diff, read, pastImage],
   );
 
   const body = () => {

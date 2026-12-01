@@ -249,7 +249,7 @@ describe("review rows", () => {
     expect(diffCalls(t).filter((p) => p.file)).toEqual([]);
     expect(document.querySelector("table")).toBeNull();
     fireEvent.click(rowButton("src/a.rs"));
-    expect(onOpenChanges).toHaveBeenCalledWith("src/a.rs");
+    expect(onOpenChanges).toHaveBeenCalledWith("src/a.rs", { scope: "base", renames: true });
     expect(currentRow()).toBe("src/a.rs");
     fireEvent.click(within(rowOf("src/a.rs")).getByRole("button", { name: "Open src/a.rs" }));
     expect(onOpenFile).toHaveBeenCalledWith("src/a.rs");
@@ -285,7 +285,7 @@ describe("review rows", () => {
     press("j");
     expect(currentRow()).toBe("b.rs");
     press("Enter");
-    expect(onOpenChanges).toHaveBeenCalledWith("b.rs");
+    expect(onOpenChanges).toHaveBeenCalledWith("b.rs", expect.objectContaining({ scope: "base" }));
     press("v");
     expect(currentRow()).toBe("c.rs");
     expect(within(rowOf("b.rs")).getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("true");
@@ -296,6 +296,30 @@ describe("review rows", () => {
     fireEvent.click(screen.getByRole("button", { name: /^3 files/ }));
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "j" });
     expect(currentRow()).toBe("c.rs");
+  });
+
+  it("opens a row's changes as the review compares them: a Git commit, or uncommitted with whitespace hidden", async () => {
+    const sha = "9f8e7d6".padEnd(40, "c");
+    const t = host((scope) => (scope === "commit" ? [file("c.rs")] : [file("a.rs")]));
+    const ws = worktree();
+    const onOpenChanges = vi.fn();
+    const { rerender } = await mount(t, <DiffPanel workspace={ws} review onOpenChanges={onOpenChanges} />);
+    rerender(<DiffPanel workspace={ws} review onOpenChanges={onOpenChanges} focus={{ path: "c.rs", n: 1, commit: sha }} />);
+    await tick();
+    fireEvent.click(rowButton("c.rs"));
+    expect(onOpenChanges).toHaveBeenLastCalledWith("c.rs", { scope: "commit", commit: sha, renames: true });
+    // Back on the worktree: Uncommitted only, with whitespace changes hidden.
+    window.localStorage.setItem("zwiim.desktop.diff_hide_whitespace", "true");
+    rerender(<DiffPanel workspace={ws} review onOpenChanges={onOpenChanges} focus={{ path: "a.rs", n: 2 }} />);
+    await tick();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Compare:/ })[0]!);
+    fireEvent.click(within(screen.getByRole("menu", { name: "What to compare" })).getByRole("menuitem", { name: /^Uncommitted only/ }));
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+    const ws_ = screen.getByRole("menuitem", { name: /^Hide whitespace changes/ });
+    if (ws_.getAttribute("aria-label")!.endsWith("off")) fireEvent.click(ws_);
+    await tick();
+    fireEvent.click(rowButton("a.rs"));
+    expect(onOpenChanges).toHaveBeenLastCalledWith("a.rs", { scope: "uncommitted", renames: true, ignore_whitespace: true });
   });
 
   it("names a renamed file old → new", async () => {
