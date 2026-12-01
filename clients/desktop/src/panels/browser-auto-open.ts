@@ -14,6 +14,9 @@ import { PIP_DONE_MS, type PipState } from "@/panels/BrowserPip";
  * open panel to it, show it small (the picture-in-picture and a dot on the
  * Browser tab), or nothing.
  */
+/** How long "Hidden for this tab" stays after ×. */
+const NOTE_MS = 2200;
+
 export type AutoOpen = "open" | "switch" | "small" | "none";
 
 export function autoOpenAction({
@@ -116,6 +119,12 @@ export function useBrowserAutoOpen({
   const [dot, setDot] = useState(false);
   const [pip, setPip] = useState<PipState | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const [note, setNote] = useState(false);
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(false), NOTE_MS);
+    return () => clearTimeout(t);
+  }, [note]);
   const onScreen = shown && onBrowser;
   useEffect(() => {
     if (onScreen) setDot(false);
@@ -142,8 +151,19 @@ export function useBrowserAutoOpen({
   useEffect(() => {
     if (agentTab) setPip((p) => (p && !p.done && p.tabId !== agentTab ? { ...p, tabId: agentTab } : p));
   }, [agentTab]);
-  // The tab closed, or the turn over: "Done", then gone.
+  // The agent at work in one of the session's tabs, a new one or not, starts
+  // the picture too: it shows whenever the Browser tab is not on screen.
   const working = useSessionWorking(workspaceId, sessionId);
+  const agentSeq = useHost((s) => s.browser.agentTab?.seq ?? 0);
+  const lastSeq = useRef(agentSeq);
+  useEffect(() => {
+    if (agentSeq <= lastSeq.current) return;
+    lastSeq.current = agentSeq;
+    if (!agentTab || !sessionId || !working || browserAutoOpen() === "off") return;
+    setPip((p) => (p && !p.done ? p : { workspaceId, sessionId, tabId: agentTab, small: false, done: false }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentSeq]);
+  // The tab closed, or the turn over: "Done", then gone.
   const open = useHost((s) => !!pip && s.browser.tabs.some((t) => t.tab_id === pip.tabId));
   useEffect(() => {
     if (pip && !pip.done && (!open || !working)) setPip({ ...pip, done: true });
@@ -162,6 +182,11 @@ export function useBrowserAutoOpen({
     pip: pip && pip.sessionId === sessionId && !onScreen && !hidden.has(pip.tabId) ? pip : null,
     shrink: () => setPip((p) => p && { ...p, small: true }),
     grow: () => setPip((p) => p && { ...p, small: false }),
-    hide: (tabId: string) => setHidden((h) => new Set([...h, tabId])),
+    hide: (tabId: string) => {
+      setHidden((h) => new Set([...h, tabId]));
+      setNote(true);
+    },
+    /** Said for a moment after × hid it. */
+    note: note ? "Hidden for this tab. The Browser tab still shows it." : null,
   };
 }

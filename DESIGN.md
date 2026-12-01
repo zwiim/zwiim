@@ -1245,9 +1245,9 @@ where one disagrees with the sections above, the sections above win.
   (ringed in `sidebar`) until it is shown. A drawer never opens by itself.
   Settings › Browser › "When an agent opens a page": Show it / Show it small /
   Don't, on this computer.
-- Desktop's browser **picture-in-picture** (spec §7.4.5, mockup v37): while
-  the person is busy in the panel, or the setting says Show it small, the
-  agent's tab shows in a phone-shaped card fixed 16px from the window's
+- Desktop's browser **picture-in-picture** (spec §7.4.5, mockup v37): when
+  the chat's agent opens a tab or works in one of its tabs while the Browser
+  tab is not on screen (and the setting is not Don't), the agent's tab shows in a phone-shaped card fixed 16px from the window's
   bottom-right corner: 216×374, `rounded-pip`, `popover` with a `border` ring
   and `--pop-shadow`, under popovers (z-20). It zooms to where the agent
   acts (the Host's `browser.agent.action` point; 432 page px across the
@@ -1257,7 +1257,8 @@ where one disagrees with the sections above, the sections above win.
   where the agent acts, and a 28×20 page map bottom-right with the part in
   view outlined in `brand`; no caption. Hover or focus shows ↗ Open in
   Browser, – Shrink and × Hide for this tab (28px buttons on `foreground`
-  70%). Shrunk it is a 32px pill: the agent's icon, "**Claude Code** is
+  70%); × leaves "Hidden for this tab. The Browser tab still shows it." in
+  the corner for 2.2s. Shrunk it is a 32px pill: the agent's icon, "**Claude Code** is
   browsing github.com". A page waiting on the person rings it in `brand`
   (2px) with a `brand-soft` bar, "Needs you: sign in to github.com" and
   **Open**. It hides while the Browser tab is on screen and returns on

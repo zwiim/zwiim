@@ -1949,6 +1949,7 @@ function WorkspacePanel({
     <>
       <BrowserPipLayer
         pip={autoOpen.pip}
+        note={autoOpen.note}
         // The size the Browser tab would show the page at, so it never reflows.
         viewport={() => lastBrowserViewport() ?? viewportOf({ width: panelWidth, height: window.innerHeight - 200 })}
         onOpen={showBrowserTab}

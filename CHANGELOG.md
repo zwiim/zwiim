@@ -50,6 +50,7 @@ have their own versions and are listed under Compatibility.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed
+- The desktop's browser picture-in-picture showed only for a new agent tab opened while you were busy in the panel; it now shows whenever the chat's agent works in one of its tabs and the Browser tab is not on screen, and × says the Browser tab still shows the page.
 - The desktop's "update required" message named the wrong side when this app was the older one; it now says to update this app.
 - The Host's browser refused a new tab once 30 were open across every session; the tab cap is now each session's own (Settings › Browser › Tabs per session), and 30 for your own tabs, so tabs other chats hold never block a new one. The message says which cap was hit and to close a tab.
 - In the desktop's Git tab, "Show older commits" jumped the list back to the newest commits (and Enter on it opened a commit); the list now stays where it was and the older commits follow on below.

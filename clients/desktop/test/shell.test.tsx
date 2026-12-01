@@ -1286,6 +1286,39 @@ describe("workbench", () => {
       c.dispose();
     });
 
+    it("shows the agent's page small whenever it works in a tab off screen, not only a new one", async () => {
+      const { t, c, opens } = await working();
+      // The tab opens while the Browser is on screen: nothing to show small then.
+      fireEvent.click(views().getByText("Browser"));
+      await opens("b1");
+      fireEvent.click(views().getByText("Files"));
+      await exited();
+      expect(pip()).toBeNull();
+      // The agent goes on working in it while the person is elsewhere: the page shows small.
+      await act(async () => t.frame({ type: "browser.agent.action", action: { tab_id: "b1", kind: "click", x: 4, y: 5 } } as never));
+      expect(pip()).toBeTruthy();
+      // × hides it for that tab, says where it still is, and the agent's next step there brings nothing back.
+      fireEvent.click(screen.getByRole("button", { name: "Hide for this tab (the agent keeps going)" }));
+      await exited();
+      expect(screen.getByText("Hidden for this tab. The Browser tab still shows it.").getAttribute("role")).toBe("status");
+      await act(async () => t.frame({ type: "browser.agent.working", tab_id: "b1" } as never));
+      expect(pip()).toBeNull();
+      c.dispose();
+    });
+
+    it("shows nothing small for the agent's work when the setting says Don't", async () => {
+      window.localStorage.setItem("zwiim.desktop.browser_auto_open", JSON.stringify("off"));
+      try {
+        const { t, c, opens } = await working();
+        await opens("b1");
+        await act(async () => t.frame({ type: "browser.agent.action", action: { tab_id: "b1", kind: "click", x: 4, y: 5 } } as never));
+        expect(pip()).toBeNull();
+        c.dispose();
+      } finally {
+        window.localStorage.removeItem("zwiim.desktop.browser_auto_open");
+      }
+    });
+
     it("never moves the person's typing from the composer to a page's sign-in", async () => {
       const { t, c, opens } = await working();
       const composer = screen.getByPlaceholderText(/follow-up|Draft your next message|Send a message/) as HTMLTextAreaElement;

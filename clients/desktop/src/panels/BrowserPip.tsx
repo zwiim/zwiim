@@ -112,6 +112,7 @@ export interface PipState {
  */
 export function BrowserPipLayer({
   pip,
+  note = null,
   viewport,
   onOpen,
   onShrink,
@@ -119,6 +120,8 @@ export function BrowserPipLayer({
   onHide,
 }: {
   pip: PipState | null;
+  /** A word for a moment where the card was, after × hid it. */
+  note?: string | null;
   /** The size the tab is shown at, so the page never reflows for the card. */
   viewport(): BrowserViewport;
   onOpen(tabId: string): void;
@@ -130,7 +133,15 @@ export function BrowserPipLayer({
   if (pip) kept.current = pip;
   const { mounted, state } = usePresence(!!pip, EXIT_MS);
   const shown = pip ?? kept.current;
-  if (!mounted || !shown) return null;
+  if (!mounted || !shown)
+    return note ? (
+      <p
+        role="status"
+        className="bg-foreground/85 text-background fixed right-4 bottom-4 z-20 flex h-7.5 items-center rounded-full px-3 text-xs"
+      >
+        {note}
+      </p>
+    ) : null;
   return (
     <div
       data-state={state}
