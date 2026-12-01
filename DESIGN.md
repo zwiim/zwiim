@@ -1003,13 +1003,21 @@ scoped per surface, so one surface's `.row` never styles another's.
    | 860–1099 | rail, expands as overlay | drawer |
    | < 860 | overlay from ☰ | overlay |
 
-3. **Sidebar** lists worktrees only, each with a status dot and a count. Sessions
-   stay as center tabs.
-4. The collapsed sidebar rail keeps the account: its avatar sits at the rail's
-   foot (update dot on its corner) and opens the same account and settings
-   menu, rightward.
-5. The Updates card sits at the bottom of the sidebar, above the account
-   (planned).
+3. **Sidebar** (mockup v24). Its 44px header has the 18px Z mark, "Zwiim" at
+   14/600, a 6px `done` dot while the host is live (any other state gets its
+   own line under the header), Search (⌘K) and Hide; no hairline under it.
+   Then New session (⌘N, in the worktree shown), the Workspaces caption with
+   +, and the tree: a repository row (medium, its branch in mono 11px) with
+   its worktrees under it, indented, no rail, each in the UI face with a status
+   dot (a ring when idle) and its session count in `faint` 12px. Sessions stay
+   as center tabs.
+4. The sidebar's foot sits under a hairline: the Updates card, Automations,
+   Settings (⌘,) and the account, which names the host it shows ("Local · this
+   Mac"). The collapsed rail keeps Show and Search at its top and the account at
+   its foot (update dot on its corner), which opens the same menu, rightward.
+5. Center tabs are 28px pills, the one shown filled (`accent`) and medium. The
+   right panel's tabs are 13px words 16px apart, the one shown medium over a
+   2px underline, the Diff count in a small badge.
 
 ### Shortcuts
 

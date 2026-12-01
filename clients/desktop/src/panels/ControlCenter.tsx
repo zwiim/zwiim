@@ -230,10 +230,13 @@ export function ControlCenter({
           <Avatar email={email} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-ui truncate font-medium">{name}</span>
-            {pending && (
+            {pending ? (
               <span className="text-muted-foreground text-2xs flex items-center gap-1">
                 <Loader2 className="size-3 animate-spin" /> Finish signing in in your browser…
               </span>
+            ) : (
+              // Which host this window shows (mockup v24 `.acct`).
+              <span className="text-faint text-2xs truncate">{remote ? "Remote host" : "Local · this Mac"}</span>
             )}
           </span>
           {account.ownership.kind === "mismatch" && (

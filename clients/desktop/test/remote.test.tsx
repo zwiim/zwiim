@@ -476,7 +476,9 @@ describe("remote host", () => {
     const list = await openPicker();
     fireEvent.click(list.getByText("This computer"));
     await screen.findAllByText("repo-w-local", {}, WAIT);
-    await waitFor(() => expect(badge()).toBe("Connected"), WAIT);
+    // Back on this computer and healthy: the line goes, and the sidebar's dot says connected.
+    await waitFor(() => expect(screen.queryByTestId("connection-status")).toBeNull(), WAIT);
+    expect(screen.getByRole("img", { name: "Connected" })).toBeTruthy();
     // The pairing survives the outage.
     expect(env.pins).toHaveLength(1);
   });

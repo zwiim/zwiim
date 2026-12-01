@@ -505,7 +505,7 @@ export function Sidebar(props: SidebarProps) {
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
       <div className="flex items-center pr-1">
         <button
-          className="text-muted-foreground hover:text-foreground text-2xs flex items-center gap-1 rounded-sm px-2 font-semibold tracking-wide uppercase transition-colors"
+          className="text-faint hover:text-foreground text-2xs flex h-6 items-center gap-1 rounded-sm px-2 font-semibold tracking-wide uppercase transition-colors"
           aria-expanded={!folds.workspaces}
           onClick={() => fold({ ...folds, workspaces: !folds.workspaces })}
         >
@@ -1160,7 +1160,7 @@ const STATUS_DOT: Record<WorktreeState, string> = {
   needs_you: "bg-brand",
   failed: "bg-destructive",
   working: "bg-muted-foreground motion-safe:animate-breathe",
-  idle: "bg-faint",
+  idle: "border-faint border",
 };
 
 /** How long a new worktree's row keeps its flash (the animation's own length, and a little more). */
@@ -1242,9 +1242,7 @@ function WorkspaceRow(props: RowProps) {
             <WorkingMark className={isRoot ? "size-4" : undefined} />
           ) : isRoot && !w.is_git_repo ? (
             <Folder className="text-muted-foreground size-4 shrink-0" aria-label="Folder, not a Git repository" />
-          ) : isRoot ? (
-            <FolderGit2 className="text-muted-foreground size-4 shrink-0" />
-          ) : (
+          ) : isRoot ? null : (
             <GitBranch className="text-muted-foreground size-3.5 shrink-0" />
           )}
           <span
@@ -1252,7 +1250,7 @@ function WorkspaceRow(props: RowProps) {
               "truncate",
               // The name keeps its room; the branch beside it gives way first.
               isRoot && w.branch ? "max-w-[70%] shrink-0" : "min-w-0",
-              isRoot ? "font-medium" : "font-mono text-xs",
+              (isRoot || selected) && "font-medium",
               w.removed && "text-muted-foreground line-through",
             )}
           >
@@ -1274,7 +1272,7 @@ function WorkspaceRow(props: RowProps) {
         </button>
         {!isRoot && !w.removed && sessionCount > 0 && (
           <span
-            className="text-muted-foreground text-2xs flex shrink-0 items-center gap-1 pr-1 tabular-nums"
+            className="text-faint flex shrink-0 items-center gap-1 pr-1 text-xs tabular-nums"
             role="img"
             aria-label={dotLabel}
             title={dotLabel}
@@ -1361,7 +1359,7 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {nested && !folded && (
-        <div className="border-sidebar-border animate-fade-in ml-7 flex flex-col gap-px border-l py-0.5 pl-1.5">
+        <div className="animate-fade-in flex flex-col gap-px py-0.5 pl-3">
           {worktrees
             .filter((n) => !n.workspace.removed)
             .map((n) => (

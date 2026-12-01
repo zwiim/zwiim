@@ -524,7 +524,7 @@ export function UpdateCard({
   if (!card || (card.key && card.key === dismissed)) return null;
   return (
     <div
-      className="bg-background ring-border relative mx-1 mb-2 flex flex-col gap-2.5 rounded-xl p-3 shadow-sm ring-1 animate-enter"
+      className="bg-background ring-border animate-enter relative mt-0.5 mb-1.5 flex flex-col gap-2.5 rounded-popover py-2.5 pr-2.5 pl-3 shadow-sm ring-1"
       role="status"
       aria-label={card.title}
       data-testid="update-card"

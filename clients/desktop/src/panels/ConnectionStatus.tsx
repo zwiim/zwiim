@@ -92,6 +92,8 @@ export function ConnectionStatus({
 
   // An update is required: the sidebar's update card says which and offers it.
   if (conn.status === "incompatible") return null;
+  // Healthy is not news (DESIGN.md): the dot beside the sidebar's name says it. A remote host's path still shows.
+  if (conn.status === "live" && !pathLabel) return null;
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="connection-status">

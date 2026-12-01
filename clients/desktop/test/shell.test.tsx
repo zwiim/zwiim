@@ -599,7 +599,8 @@ describe("workbench", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     const header = screen.getByTestId("sidebar-header");
     expect(header.className).toContain("h-11");
-    expect(header.className).toContain("border-b");
+    // No hairline under it (mockup v24 `.sbar`): the sidebar reads as one column.
+    expect(header.className).not.toContain("border-b");
     expect(screen.getByRole("navigation", { name: "Open tabs" }).className).toContain("h-11");
     expect(screen.getByRole("navigation", { name: "Views" }).className).toContain("h-11");
     const panel = screen.getByTestId("workspace-panel");
@@ -875,6 +876,25 @@ describe("workbench", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Discard unsaved edits?" })).getByRole("button", { name: "Discard" }));
     expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
     expect(t.calls.some((x) => x.op === "files.write")).toBe(false);
+    c.dispose();
+  });
+
+  it("lays the sidebar out as the design: live dot, New session, and Settings with the account at its foot", async () => {
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    const sidebar = within(screen.getByTestId("sidebar"));
+    // Healthy is the header's dot, not a line of its own.
+    expect(within(screen.getByTestId("sidebar-header")).getByRole("img", { name: "Connected" })).toBeTruthy();
+    expect(screen.queryByTestId("connection-status")).toBeNull();
+    // New session starts one in the worktree shown, as ⌘N does.
+    fireEvent.click(screen.getByText("repo-w2"));
+    await tick();
+    fireEvent.click(sidebar.getByRole("button", { name: /^New session/ }));
+    expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+    // The foot: Settings over the account, which names the host it shows.
+    expect(sidebar.getByTestId("control-center").textContent).toContain("Local · this Mac");
+    fireEvent.click(sidebar.getByRole("button", { name: /^Settings/ }));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeTruthy();
     c.dispose();
   });
 

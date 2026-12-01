@@ -9,6 +9,8 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
+  Search,
+  Settings,
   SquareTerminal,
   WifiOff,
   X,
@@ -62,7 +64,8 @@ import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
 import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
-import { hint, useShortcut, type ShortcutId } from "@/lib/shortcuts";
+import { hint, runCommand, shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
+import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
 import { AutomationsRow } from "@/panels/automations/AutomationsRow";
@@ -788,19 +791,48 @@ export function Workbench({
               remote={remote}
               onSeeChanges={() => setSettings({ tab: "about" })}
             />
-            <div className="border-sidebar-border -mx-1.5 border-t px-1.5 pt-2">
-              <ControlCenter
-                account={account}
-                remote={remote}
-                updateHint={updates.hint}
-                onSettings={(tab) => setSettings({ tab })}
-                onCheckUpdates={updates.check}
+            {automations && (
+              <AutomationsRow
+                active={pane === "automations"}
+                onOpen={() => {
+                  setSideDrawer(false);
+                  setPane("automations");
+                }}
               />
-            </div>
+            )}
+            <button
+              className="hover:bg-sidebar-accent text-ui flex items-center gap-2 rounded-md px-2 py-1.5 text-left font-medium transition-colors"
+              onClick={() => setSettings({ tab: "general" })}
+            >
+              <Settings className="text-muted-foreground size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Settings</span>
+              <Kbd keys={shortcut("settings").combo} />
+            </button>
+            <ControlCenter
+              account={account}
+              remote={remote}
+              updateHint={updates.hint}
+              onSettings={(tab) => setSettings({ tab })}
+              onCheckUpdates={updates.check}
+            />
           </>
         }
       >
-        <div className="flex flex-col gap-2 px-1">
+        <Button
+          variant="outline"
+          className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
+          size="sm"
+          disabled={!workspace || readOnly}
+          title={!workspace ? "Choose a worktree first" : readOnly ? "This worktree's sessions are read-only" : undefined}
+          onClick={() => selectSession(null)}
+        >
+          <Plus className="text-muted-foreground" />
+          New session
+          <span className="ml-auto">
+            <Kbd keys={shortcut("new-session").combo} />
+          </span>
+        </Button>
+        <div className="flex flex-col gap-2 px-1 empty:hidden">
           {bridge.remote && onChoose && (
             <HostPicker
               bridge={bridge}
@@ -839,15 +871,6 @@ export function Workbench({
           addRequest={addRequest}
           onContinued={() => setContinueRequest(null)}
         />
-        {automations && (
-          <AutomationsRow
-            active={pane === "automations"}
-            onOpen={() => {
-              setSideDrawer(false);
-              setPane("automations");
-            }}
-          />
-        )}
       </SidebarFrame>
       {settings && (
         <SettingsDialog
@@ -2066,6 +2089,13 @@ const RAIL = 41;
 /** The chat column beside an expanded browser. */
 const WIDE_CHAT = 400;
 
+/** The sidebar header's dot: there while the host is live; any other state has its own line below. */
+function LiveDot() {
+  const live = useHost((s) => s.connection.status === "live");
+  if (!live) return null;
+  return <span className="bg-done -ml-0.5 size-1.5 shrink-0 rounded-full" role="img" aria-label="Connected" title="Connected" />;
+}
+
 /**
  * The sidebar. Docked, it is resizable and collapsible (its layout is a client
  * preference). In a narrower window it is a rail, or no column at all and a ☰
@@ -2147,12 +2177,26 @@ function SidebarFrame({
       inert={tucked}
       data-testid="sidebar"
     >
-      {/* On the tab bars' 44px line. */}
-      <div
-        className="border-sidebar-border flex h-11 shrink-0 items-center justify-between border-b pr-2 pl-3.5"
-        data-testid="sidebar-header"
-      >
-        <span className="text-base font-semibold tracking-tight">Zwiim</span>
+      {/* On the tab bars' 44px line (mockup v24 `.sbar`): the mark, the name, a dot while the host is live, search and hide. */}
+      <div className="flex h-11 shrink-0 items-center gap-2 pr-2 pl-3.5" data-testid="sidebar-header">
+        <span
+          className="bg-foreground text-background text-2xs grid size-4.5 shrink-0 place-items-center rounded-sm font-bold"
+          aria-hidden
+        >
+          Z
+        </span>
+        <span className="text-sm font-semibold">Zwiim</span>
+        <LiveDot />
+        <span className="flex-1" />
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Search (${hint("palette")})`}
+          aria-label="Search"
+          onClick={() => runCommand("palette")}
+        >
+          <Search />
+        </Button>
         <Button
           size="icon-sm"
           variant="ghost"
@@ -2163,9 +2207,12 @@ function SidebarFrame({
           <PanelLeftClose />
         </Button>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-5 px-2.5 py-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-2.5 pt-1">
         {children}
-        <div className="-mx-2.5 -mb-1 flex flex-col px-1.5">{footer}</div>
+        {/* The foot (mockup v24 `.sfoot`): the updates card, then the rows and the account, under a hairline. */}
+        <div className="border-sidebar-border -mx-2.5 mt-auto flex shrink-0 flex-col gap-px border-t px-2 pt-1.5 pb-2">
+          {footer}
+        </div>
       </div>
     </div>
   );
@@ -2181,6 +2228,16 @@ function SidebarFrame({
         onClick={show}
       >
         <PanelLeftOpen />
+      </Button>
+      <Button
+        className="animate-fade-in absolute top-10 left-1.5"
+        size="icon-sm"
+        variant="ghost"
+        title={`Search (${hint("palette")})`}
+        aria-label="Search"
+        onClick={() => runCommand("palette")}
+      >
+        <Search />
       </Button>
       <div className="animate-fade-in absolute bottom-2 left-1.5">{rail}</div>
     </>
