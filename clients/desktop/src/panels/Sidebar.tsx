@@ -528,7 +528,8 @@ export function Sidebar(props: SidebarProps) {
           {menuPresence.mounted && (
             <div
               ref={menuList}
-              className="bg-card text-card-foreground ring-border presence-menu shadow-pop absolute top-full right-0 z-40 mt-1 w-52 origin-top-right rounded-xl p-1.5 ring-1 outline-none"
+              className="bg-card text-card-foreground ring-border presence-menu shadow-pop absolute top-full right-0 z-40 mt-1 w-52 rounded-xl p-1.5 ring-1 outline-none"
+              style={{ "--origin": "top right" } as CSSProperties}
               role="menu"
               tabIndex={-1}
               aria-label="Add"
@@ -1477,8 +1478,10 @@ function RowMenu(props: {
     ? {
         left: anchor.right,
         ...(up ? { bottom: window.innerHeight - anchor.top + 4 } : { top: anchor.bottom + 4 }),
-        transform: "translateX(-100%)",
-        transformOrigin: up ? "bottom right" : "top right",
+        // `translate`, not `transform`: the exit's keyframes animate `transform` and would drop the shift.
+        translate: "-100% 0",
+        // The exit scales toward the ⋯ (DESIGN.md "Motion"): the keyframes read `--origin`.
+        ...({ "--origin": up ? "bottom right" : "top right" } as CSSProperties),
       }
     : undefined;
 

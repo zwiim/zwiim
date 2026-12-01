@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   Check,
   ChevronsUpDown,
@@ -110,9 +110,11 @@ export function ControlCenter({
           className={cn(
             "bg-card text-card-foreground ring-border presence-menu shadow-pop absolute z-30 flex flex-col gap-px rounded-xl p-1.5 ring-1 outline-none",
             compact
-              ? "bottom-0 left-full ml-2.5 w-64 origin-bottom-left"
-              : "right-0 bottom-full left-0 mb-1.5 origin-bottom",
+              ? "bottom-0 left-full ml-2.5 w-64"
+              : "right-0 bottom-full left-0 mb-1.5",
           )}
+          // The exit scales toward the account (DESIGN.md "Motion"): the keyframes read `--origin`.
+          style={{ "--origin": compact ? "bottom left" : "bottom center" } as CSSProperties}
           role="menu"
           tabIndex={-1}
           aria-label="Account and settings"
