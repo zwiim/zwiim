@@ -44,7 +44,7 @@ import {
   ZoomSetting,
 } from "@/settings/appearance";
 import { AdvancedSettings } from "@/settings/advanced";
-import { AGENT_SIGN_IN, AgentsPage } from "@/settings/agents";
+import { AgentsPage } from "@/settings/agents";
 import {
   AlwaysShowContextToggle,
   FollowUpModeSetting,
@@ -228,9 +228,7 @@ export const TABS: readonly TabDef[] = [
       "plan",
       "mode",
     ],
-    panel: (ctx) => (
-      <AgentsPage remote={ctx.remote} hostSettings={ctx.hostSettings} manage={ctx.settingId === AGENT_SIGN_IN} />
-    ),
+    panel: (ctx) => <AgentsPage hostSettings={ctx.hostSettings} />,
   },
   {
     id: "instructions",
@@ -553,14 +551,14 @@ export const SETTINGS: readonly SettingDef[] = [
       id: "agents-summary",
       group: "Your agents",
       title: "Your agents",
-      description: "Which agents are ready, and setting up the others.",
+      description: "Which agents are ready; Manage agents… sets up the others.",
       keywords: ["set up", "setup", "download", "install"],
     },
     {
       id: "agent-sign-in",
       group: "Your agents",
       title: "Sign in to an agent",
-      description: "Each agent's account sign-in, API keys and sign-out, under Manage agents.",
+      description: "Each agent's account sign-in, API keys and sign-out, in the Agents library (Manage agents…).",
       keywords: ["sign in", "sign out", "login", "api key", "key", "provider", "account", "claude", "codex", "opencode"],
     },
     {

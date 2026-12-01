@@ -5,7 +5,7 @@ import type { AgentSummary, ChoiceOption, OptionValue, SessionMode, SessionOptio
 import { favoriteModels, modelFast, rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { modelEffort } from "@/lib/prefs";
 import { alignsEnd, ModelPicker } from "@/panels/ModelPicker";
-import { OpenSettingsContext } from "@/settings/open";
+import { OpenAgentsContext } from "@/panels/agents/open";
 
 afterEach(cleanup);
 
@@ -688,9 +688,9 @@ describe("model picker", () => {
     expect(document.activeElement).toBe(chip());
   });
 
-  it("shows the agents as chips, the browsed one pressed, and + opens Settings on the agents page", () => {
-    const openSettings = vi.fn();
-    render(<OpenSettingsContext.Provider value={openSettings}>{picker()}</OpenSettingsContext.Provider>);
+  it("shows the agents as chips, the browsed one pressed, and + opens the Agents library", () => {
+    const openAgents = vi.fn();
+    render(<OpenAgentsContext.Provider value={openAgents}>{picker()}</OpenAgentsContext.Provider>);
     open();
     expect(agentChip({ name: "Claude Code, in use" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(agentChip({ name: "Codex" }));
@@ -698,7 +698,7 @@ describe("model picker", () => {
     expect(agentChip({ name: "Claude Code, in use" }).getAttribute("aria-pressed")).toBe("false");
     expect(document.activeElement).toBe(search());
     fireEvent.click(within(dialog()).getByRole("button", { name: "Add or manage agents" }));
-    expect(openSettings).toHaveBeenCalledWith({ tab: "agents", settingId: "agent-sign-in" });
+    expect(openAgents).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

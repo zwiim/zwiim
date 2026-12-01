@@ -91,8 +91,9 @@ import { ShortcutSheet } from "@/panels/palette/ShortcutSheet";
 import type { Scope } from "@/panels/palette/providers";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
-import { AGENT_SIGN_IN } from "@/settings/agents";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
+import { AgentsLibrary } from "@/panels/agents/AgentsLibrary";
+import { OpenAgentsContext } from "@/panels/agents/open";
 import { Sidebar, type ContinueRequest } from "@/panels/Sidebar";
 import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/TerminalPanel";
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
@@ -301,6 +302,9 @@ export function Workbench({
   const refusedCode = useHost((s) => (s.connection.status === "live" ? null : (s.connection.error?.code ?? null)));
   /** Where settings are open; null when they are closed. */
   const [settings, setSettings] = useState<SettingsTarget | null>(null);
+  /** Where the Agents library is open (the agent it shows first); null when it is closed. */
+  const [agentsLibrary, setAgentsLibrary] = useState<{ agent?: string } | null>(null);
+  const openAgents = useCallback((agent?: string) => setAgentsLibrary({ agent }), []);
   const updates = useUpdates(bridge, remote);
   useTurnAlerts(bridge);
   /** A remote host's folder path being asked for, and where the answer goes. */
@@ -408,8 +412,8 @@ export function Workbench({
   useShortcut("zoom-in", () => rememberZoom(stepZoom(zoom(), 1)), zoomable);
   useShortcut("zoom-out", () => rememberZoom(stepZoom(zoom(), -1)), zoomable);
   useShortcut("zoom-reset", () => rememberZoom(1), zoomable);
-  // ⌘⇧A: sign-in and keys for every agent, until the Agents library ships.
-  useShortcut("agents", () => setSettings({ tab: "agents", settingId: AGENT_SIGN_IN }));
+  // ⌘⇧A: the Agents library.
+  useShortcut("agents", () => setAgentsLibrary((open) => open ?? {}));
 
   // The host no longer trusts this device (revoked): its pairing is void.
   useEffect(() => {
@@ -787,6 +791,9 @@ export function Workbench({
           onClose={() => setSettings(null)}
         />
       )}
+      {agentsLibrary && (
+        <AgentsLibrary initial={agentsLibrary.agent} remote={remote} onClose={() => setAgentsLibrary(null)} />
+      )}
       {palette && (
         <CommandPalette
           request={palette}
@@ -1071,6 +1078,7 @@ export function Workbench({
   return (
     <VoiceContext.Provider value={bridge.voice}>
       <OpenSettingsContext.Provider value={setSettings}>
+        <OpenAgentsContext.Provider value={openAgents}>
         <RecordingProvider
           canShowBrowser={!!workspace && !readOnly}
           onShowBrowser={() => setPane("workspace")}
@@ -1078,6 +1086,7 @@ export function Workbench({
         >
           <TerminalActionsContext.Provider value={terminalActions}>{view}</TerminalActionsContext.Provider>
         </RecordingProvider>
+        </OpenAgentsContext.Provider>
       </OpenSettingsContext.Provider>
     </VoiceContext.Provider>
   );

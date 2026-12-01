@@ -386,7 +386,7 @@ describe("every row is searchable", () => {
 });
 
 describe("agent sign-in links", () => {
-  it("opens Manage agents… at sign-in from a search for an API key", async () => {
+  it("marks Manage agents… from a search for an API key", async () => {
     const t = new FakeTransport();
     t.handlers["agent.auth_status"] = () => [];
     const c = await mount(t);
@@ -395,7 +395,7 @@ describe("agent sign-in links", () => {
     expect(screen.getAllByRole("option")[0]!.textContent).toContain("Sign in to an agent");
     fireEvent.keyDown(dialog.getByRole("textbox", { name: "Search settings" }), { key: "Enter" });
     await tick();
-    expect(dialog.getByRole("button", { name: /^Manage agents/ }).getAttribute("aria-expanded")).toBe("true");
+    expect(dialog.getByRole("button", { name: /^Manage agents/ })).toBeTruthy();
     const area = document.querySelector('[data-setting-id="agent-sign-in"]')!;
     expect(area.hasAttribute("data-flash")).toBe(true);
     c.dispose();

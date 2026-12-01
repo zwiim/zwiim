@@ -1092,7 +1092,7 @@ function OpenSession({
                   onStarted={onSessionStarted}
                 />
               ) : view.lastError.code === "turn_failed_auth_required" ? (
-                <SignInNeededCard key={view.errorSerial} message={view.lastError.message} />
+                <SignInNeededCard key={view.errorSerial} message={view.lastError.message} agent={summary?.agent ?? undefined} />
               ) : (
                 <p className="text-destructive text-xs" role="alert">
                   {view.lastError.message}

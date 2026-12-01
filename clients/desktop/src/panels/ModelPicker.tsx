@@ -7,8 +7,7 @@ import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/l
 import { usePresence } from "@/lib/presence";
 import { hint as shortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { AGENT_SIGN_IN } from "@/settings/agents";
-import { useOpenSettings } from "@/settings/open";
+import { useOpenAgents } from "@/panels/agents/open";
 import { AgentChips } from "./ModelPickerAgents";
 import { buildSections, ModelList, type Entry } from "./ModelPickerList";
 import { PickerSettings } from "./ModelPickerSettings";
@@ -102,7 +101,7 @@ export function ModelPicker({
   const chip = useRef<HTMLButtonElement>(null);
   const searchEl = useRef<HTMLInputElement>(null);
   const chipEls = useRef<Record<string, HTMLButtonElement | null>>({});
-  const openSettings = useOpenSettings();
+  const openAgents = useOpenAgents();
   const panel = usePresence(open, EXIT_MS);
   const id = useId();
   const listId = `${id}-list`;
@@ -429,10 +428,10 @@ export function ModelPicker({
                     searchEl.current?.focus();
                   }}
                   onManage={
-                    openSettings
+                    openAgents
                       ? () => {
                           close();
-                          openSettings({ tab: "agents", settingId: AGENT_SIGN_IN });
+                          openAgents();
                         }
                       : undefined
                   }

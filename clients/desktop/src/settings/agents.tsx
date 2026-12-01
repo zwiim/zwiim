@@ -1,44 +1,28 @@
-// The Agents & models page: which of the host's agents are ready, setting up
-// the others (`agent.setup`, with progress per agent), "Manage agents…" for
-// signing in and keys (today's agents UI, until the Agents library ships), and
-// what a new chat starts with.
+// The Agents & models page (spec §9.1): which of the host's agents are ready,
+// "Manage agents…" for the Agents library (setting up, signing in, keys and
+// adding agents), and what a new chat starts with.
 
-import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useEffect } from "react";
 import { AgentIcon } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
 import { useController, useHost } from "@/lib/host-context";
-import { cn } from "@/lib/utils";
-import { AgentSetupRow, AgentsSettings } from "@/panels/Agents";
+import { useOpenAgents } from "@/panels/agents/open";
 import { ModelsSettings } from "@/settings/models";
 import { SettingGroup } from "@/settings/rows";
 
-/** The setting id of sign-in and keys, under Manage agents…: a link to it opens them. */
+/** The setting id of "Manage agents…", where sign-in and keys are now: a link to it marks the button. */
 export const AGENT_SIGN_IN = "agent-sign-in";
 
-export function AgentsPage({
-  remote,
-  hostSettings,
-  manage: opened = false,
-}: {
-  remote: boolean;
-  hostSettings: boolean;
-  /** Opened at sign-in and keys (a link or a search for them), so they show at once. */
-  manage?: boolean;
-}) {
+export function AgentsPage({ hostSettings }: { hostSettings: boolean }) {
   const controller = useController();
   const agents = useHost((s) => s.agents);
-  const [manage, setManage] = useState(opened);
-  useEffect(() => {
-    if (opened) setManage(true);
-  }, [opened]);
+  const openAgents = useOpenAgents();
 
   useEffect(() => {
     controller.refreshAgents().catch(() => {});
   }, [controller]);
 
   const ready = (agents ?? []).filter((a) => a.available);
-  const notDownloaded = (agents ?? []).filter((a) => a.adapter && !a.adapter.installed);
   const others = (agents ?? []).length - ready.length;
 
   return (
@@ -64,34 +48,14 @@ export function AgentsPage({
               </span>
             )}
           </div>
-          <Button
-            size="sm"
-            variant={manage ? "outline" : "brand"}
-            aria-expanded={manage}
-            aria-controls="settings-manage-agents"
-            onClick={() => setManage((m) => !m)}
-          >
-            Manage agents…
-            <ChevronDown className={cn("transition-transform duration-200 ease-std", manage && "rotate-180")} />
-          </Button>
+          {openAgents && (
+            <div className="shrink-0" data-setting-id={AGENT_SIGN_IN} tabIndex={-1}>
+              <Button size="sm" variant="brand" aria-haspopup="dialog" onClick={() => openAgents()}>
+                Manage agents…
+              </Button>
+            </div>
+          )}
         </div>
-        {notDownloaded.length > 0 && (
-          <div className="flex flex-col">
-            {notDownloaded.map((a) => (
-              <AgentSetupRow key={a.agent} summary={a} remote={remote} />
-            ))}
-          </div>
-        )}
-        {manage && (
-          <div
-            id="settings-manage-agents"
-            className="flex flex-col gap-3 rounded-card border p-3"
-            data-setting-id={AGENT_SIGN_IN}
-            tabIndex={-1}
-          >
-            <AgentsSettings remote={remote} />
-          </div>
-        )}
       </section>
       {hostSettings && <ModelsSettings />}
     </>
