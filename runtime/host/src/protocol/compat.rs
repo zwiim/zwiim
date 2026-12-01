@@ -400,8 +400,9 @@ use serde::{Deserialize, Serialize};
 /// `browser.timeline_mb` (1 to 1000; unset is 50) and
 /// `browser.timeline_days` (1 to 90; unset is 7): how much of each
 /// session's recording the Host keeps. Host only for now.
-/// `browser.tab.open` is refused with `too_many_tabs` past a session's tab
-/// cap or 30 tabs in all, and with `browser_memory_full` (its message says
+/// `browser.tab.open` is refused with `too_many_tabs` past its owner's tab
+/// cap (a session's, or 30 for the person's own tabs; never a count of every
+/// session's tabs), and with `browser_memory_full` (its message says
 /// which sessions hold the most) while the browser is at its memory budget.
 /// `settings` also gains `browser.session_tabs` (an integer from 1 to 30;
 /// unset is 20): the most tabs one session holds, those its pages open

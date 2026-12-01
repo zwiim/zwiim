@@ -2360,35 +2360,41 @@ impl BrowserService {
         });
     }
 
-    /// Whether `owner` may open another tab: within the tab caps, a session
-    /// holding at most `session_tabs`, and while the governor is not refusing
-    /// new tabs (design 11.2, 11.3).
+    /// Whether `owner` may open another tab: within its own cap, a session
+    /// holding at most `session_tabs` and the person or a lane at most
+    /// [`governor::MAX_TABS`], and while the governor is not refusing new tabs
+    /// (design 11.2, 11.3). Tabs other owners hold never count: the memory
+    /// budget, not a tab count, bounds the browser as a whole.
     fn room_for_tab(
         &self,
         inner: &Inner,
         owner: &TabOwner,
         session_tabs: usize,
     ) -> Result<(), BrowserError> {
-        if inner.tabs.len() >= governor::MAX_TABS {
-            return Err(BrowserError {
-                code: "too_many_tabs",
-                message: format!(
-                    "The browser holds {} tabs, its most; close some first.",
-                    governor::MAX_TABS
-                ),
-            });
-        }
+        let cap = match owner {
+            TabOwner::Session { .. } => session_tabs,
+            TabOwner::Personal | TabOwner::Lane { .. } => governor::MAX_TABS,
+        };
         let mine = inner
             .tabs
             .values()
             .filter(|t| t.info.owner == *owner)
             .count();
-        if matches!(owner, TabOwner::Session { .. }) && mine >= session_tabs {
+        if mine >= cap {
+            let message = match owner {
+                TabOwner::Session { .. } => format!(
+                    "This chat has {cap} browser tabs open, its most. Close one to open another."
+                ),
+                TabOwner::Personal => format!(
+                    "You have {cap} browser tabs open, the most. Close one to open another."
+                ),
+                TabOwner::Lane { site, .. } => format!(
+                    "The sign-in for {site} has {cap} browser tabs open, its most. Close one to open another."
+                ),
+            };
             return Err(BrowserError {
                 code: "too_many_tabs",
-                message: format!(
-                    "This session has {session_tabs} tabs, its most; close some first."
-                ),
+                message,
             });
         }
         if let Some(why) = self.usage_mut().refuse.clone() {
@@ -4826,12 +4832,46 @@ mod tests {
         let refused = svc.open(session("s3"), None).await.unwrap_err();
         assert_eq!(refused.code, "too_many_tabs");
         assert!(
-            refused.message.contains("has 2 tabs"),
+            refused.message.contains("has 2 browser tabs"),
             "{}",
             refused.message
         );
         svc.open(session("s2"), None).await.unwrap();
         svc.open(TabOwner::Personal, None).await.unwrap();
+    }
+
+    /// The cap is each owner's own: tabs other sessions hold, however many,
+    /// never block a new session's first tab (P18).
+    #[tokio::test]
+    async fn other_sessions_tabs_never_block_a_new_session() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let svc = service(&fake, &db.conn).await;
+        // Three sessions at their cap: more tabs than the person's own cap.
+        for s in ["s1", "s2", "s3"] {
+            for _ in 0..crate::settings::DEFAULT_SESSION_TABS {
+                svc.open(session(s), None).await.unwrap();
+            }
+        }
+        assert!(svc.list(None).await.len() > governor::MAX_TABS);
+        svc.open(session("s4"), None).await.unwrap();
+        svc.open(TabOwner::Personal, None).await.unwrap();
+        // The person's own tabs have their own cap, and say so plainly.
+        for _ in 1..governor::MAX_TABS {
+            svc.open(TabOwner::Personal, None).await.unwrap();
+        }
+        let refused = svc.open(TabOwner::Personal, None).await.unwrap_err();
+        assert_eq!(refused.code, "too_many_tabs");
+        assert_eq!(
+            refused.message,
+            "You have 30 browser tabs open, the most. Close one to open another."
+        );
+        // A full session's message names the chat and what to do.
+        let refused = svc.open(session("s1"), None).await.unwrap_err();
+        assert_eq!(
+            refused.message,
+            "This chat has 20 browser tabs open, its most. Close one to open another."
+        );
     }
 
     /// A session's cookies for the sites the person picks become its
