@@ -305,7 +305,6 @@ const Row = memo(
         {option}
       </Tooltip>
     );
-  
   },
   (a, b) =>
     a.active === b.active &&

@@ -5,6 +5,7 @@ import type { AgentSummary, ChoiceOption, OptionValue, SessionMode, SessionOptio
 import { favoriteModels, modelFast, rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { modelEffort } from "@/lib/prefs";
 import { alignsEnd, ModelPicker, panelPlace } from "@/panels/ModelPicker";
+import { Dialog } from "@/components/ui/dialog";
 import { OpenAgentsContext } from "@/panels/agents/open";
 
 afterEach(cleanup);
@@ -234,6 +235,39 @@ describe("model picker", () => {
       render(picker());
       open();
       expect(dialog().style.maxHeight).toBe("404px");
+    } finally {
+      spy.mockRestore();
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+    }
+  });
+
+  it("stays inside a dialog: never above its header, at most about eight rows, and opens below when the dialog has more room there", () => {
+    // The New worktree dialog: its body starts under the header at 300; the chip sits in its footer.
+    expect(panelPlace({ top: 620, bottom: 648 }, 900, { top: 300 })).toEqual({ up: true, maxHeight: 312 });
+    // A tall dialog: capped at 420, not the window's 640.
+    expect(panelPlace({ top: 820, bottom: 848 }, 900, { top: 60, bottom: 880 })).toEqual({ up: true, maxHeight: 420 });
+    // A chip near the dialog's top, with its body below: opens down, within the dialog.
+    expect(panelPlace({ top: 320, bottom: 348 }, 900, { top: 300, bottom: 760 })).toEqual({ up: false, maxHeight: 404 });
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const r = (top: number, bottom: number) => ({ left: 20, right: 200, top, bottom, height: bottom - top }) as DOMRect;
+      if (this.getAttribute("aria-modal") === "true") return r(250, 700);
+      if (this.hasAttribute("data-dialog-header")) return r(250, 298);
+      if (this.getAttribute("aria-haspopup") === "dialog") return r(620, 648);
+      return r(0, 0);
+    });
+    const height = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+    try {
+      render(
+        <Dialog aria-label="New worktree" onClose={() => {}}>
+          <div data-dialog-header>New worktree</div>
+          {picker()}
+        </Dialog>,
+      );
+      open();
+      // 620 − 298 − 8: the room between the header's foot and the chip.
+      expect(dialog().style.maxHeight).toBe("314px");
+      expect(dialog().parentElement!.className).toContain("bottom-full");
     } finally {
       spy.mockRestore();
       Object.defineProperty(window, "innerHeight", { configurable: true, value: height });

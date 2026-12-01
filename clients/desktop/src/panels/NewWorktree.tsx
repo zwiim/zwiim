@@ -245,7 +245,7 @@ export function NewWorktree({
   };
   const body = (
     <>
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2.5">
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2.5" data-dialog-header>
         <FolderGit2 className="text-muted-foreground ml-1 size-4 shrink-0" />
         <ControlSelect
           className="text-foreground text-sm font-medium"

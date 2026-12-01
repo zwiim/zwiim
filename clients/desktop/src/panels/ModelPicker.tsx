@@ -33,16 +33,35 @@ const EDGE = 8;
 /** Room above the chip that is enough to open upward, as the composer does, even with more below. */
 const ROOM = 320;
 
+/** Inside a dialog, the tallest the panel grows: about eight models with search and settings. */
+const DIALOG_MAX = 420;
+
 /**
  * Where the panel opens against the chip (viewport coordinates): above it, as from the composer, unless
  * the room there is short and there is more below (a chip high on screen); never taller than the
- * room on that side, so search and settings stay on screen and the list scrolls inside.
+ * room on that side, so search and settings stay on screen and the list scrolls inside. Given a
+ * `bound` (a dialog's body, under its header), the room is the dialog's, not the window's, so the
+ * panel never leaves the dialog or covers its header.
  */
-export function panelPlace(chip: { top: number; bottom: number }, viewport: number): { up: boolean; maxHeight: number } {
-  const above = chip.top - GAP - EDGE;
-  const below = viewport - chip.bottom - GAP - EDGE;
+export function panelPlace(
+  chip: { top: number; bottom: number },
+  viewport: number,
+  bound?: { top: number; bottom?: number },
+): { up: boolean; maxHeight: number } {
+  const above = bound ? chip.top - bound.top - GAP : chip.top - GAP - EDGE;
+  const below = bound ? (bound.bottom ?? viewport) - chip.bottom - GAP : viewport - chip.bottom - GAP - EDGE;
   const up = above >= ROOM || above >= below;
-  return { up, maxHeight: Math.max(0, Math.min(640, viewport - 160, up ? above : below)) };
+  const most = bound ? DIALOG_MAX : Math.min(640, viewport - 160);
+  return { up, maxHeight: Math.max(0, Math.min(most, up ? above : below)) };
+}
+
+/** The room a chip inside a dialog may use: the dialog's box under its header (`data-dialog-header`). */
+export function dialogBound(chip: HTMLElement): { top: number; bottom: number } | undefined {
+  const dialog = chip.closest<HTMLElement>('[aria-modal="true"]');
+  if (!dialog) return undefined;
+  const box = dialog.getBoundingClientRect();
+  const header = dialog.querySelector<HTMLElement>("[data-dialog-header]")?.getBoundingClientRect();
+  return { top: header ? header.bottom : box.top, bottom: box.bottom };
 }
 
 /** Whether the panel hangs from the chip's right edge: the left-aligned one would run past the window. */
@@ -192,12 +211,24 @@ export function ModelPicker({
     if (disabled) return;
     setView(agent);
     reset();
-    const rect = chip.current?.getBoundingClientRect();
-    setAlignEnd(!!rect && alignsEnd(rect, window.innerWidth));
-    // A chip not laid out yet (no size) keeps the default: above, by the stylesheet's height.
-    setPlace(rect && rect.height > 0 ? panelPlace(rect, window.innerHeight) : null);
+    measure();
     setOpen(true);
   }
+
+  function measure() {
+    const el = chip.current;
+    const rect = el?.getBoundingClientRect();
+    setAlignEnd(!!rect && alignsEnd(rect, window.innerWidth));
+    // A chip not laid out yet (no size) keeps the default: above, by the stylesheet's height.
+    setPlace(el && rect && rect.height > 0 ? panelPlace(rect, window.innerHeight, dialogBound(el)) : null);
+  }
+
+  // A window resized while the panel is open takes the panel's room with it.
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [open]);
 
   useImperativeHandle(handle, () => ({ toggle: () => (open ? close(true) : openPanel()) }));
 
