@@ -105,6 +105,9 @@ describe("pairing link", () => {
       "pairing_invalid",
     );
     expect(code(() => parsePairingInvitation(link, Date.parse("2026-09-26T12:06:00Z")))).toBe("pairing_expired");
+    // Bytes that aren't printable text are damage, not an invitation.
+    const binary = PAIRING_LINK_PREFIX + btoa("{\u00ff}").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+    expect(code(() => parsePairingInvitation(binary, NOW))).toBe("pairing_invalid");
   });
 });
 

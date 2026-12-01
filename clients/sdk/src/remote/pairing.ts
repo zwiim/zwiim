@@ -53,8 +53,10 @@ function linkPayload(text: string): string {
   try {
     const padded = encoded.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((encoded.length + 3) % 4);
     const binary = atob(padded);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    // An invitation is printable ASCII (JSON of ids, base64url and a timestamp), so its
+    // bytes are its text: no TextDecoder, which React Native's engine may lack.
+    if (!/^[\x20-\x7e]*$/.test(binary)) throw damaged();
+    return binary;
   } catch {
     throw damaged();
   }
