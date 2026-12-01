@@ -148,6 +148,16 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   const [splash, setSplash] = useState(true);
   // The macOS menu bar, from the shortcut registry; its items follow what the workbench runs.
   useAppMenu(bridge.menu);
+  // A `zwiim://pair` link opened on this Mac (also the one that launched the app, or one that
+  // arrives while it starts): the pairing dialog shows what it pairs with, and pairs only when asked.
+  useEffect(() => {
+    void bridge.pairLinks
+      ?.listen((link) => {
+        setSplash(false);
+        setPairing({ link });
+      })
+      .catch(() => {});
+  }, [bridge]);
 
   /**
    * Show another host. The current connection is closed and its state

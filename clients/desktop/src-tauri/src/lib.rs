@@ -25,6 +25,7 @@ pub mod lid_helper;
 pub mod login;
 pub mod menu;
 pub mod notify;
+pub mod pair_link;
 pub mod preview;
 pub mod reveal;
 pub mod update;
@@ -401,6 +402,8 @@ pub fn run() {
         reveal::reveal_folder,
         menu::app_menu_set,
         menu::app_menu_enable,
+        pair_link::pair_links_listen,
+        pair_link::share_pair_link,
         voice::models::voice_models,
         voice::models::voice_model_download,
         voice::models::voice_model_delete,
@@ -453,6 +456,7 @@ pub fn run() {
         .manage(download::Downloads::default())
         .manage(preview::Previews::default())
         .manage(menu::AppMenu::default())
+        .manage(pair_link::PairLinks::default())
         .on_menu_event(menu::on_menu_event)
         .invoke_handler(move |invoke| {
             let origin = invoke.message.headers().get("origin");
@@ -462,8 +466,17 @@ pub fn run() {
             }
             commands(invoke)
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Zwiim Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while running Zwiim Desktop")
+        .run(|app, event| {
+            // A `zwiim://pair` link clicked anywhere (also one that launched the app).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                pair_link::opened(app, urls.iter().map(|u| u.as_str()));
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
 
 #[cfg(test)]

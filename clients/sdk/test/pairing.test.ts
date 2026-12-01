@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import { HostClient } from "../src/client/host-client";
 import { CloudClient } from "../src/remote/cloud";
 import { encodeKey, generateDeviceKeys } from "../src/remote/keys";
-import { pairThroughCloud, parsePairingInvitation } from "../src/remote/pairing";
+import {
+  isPairingLink,
+  PAIRING_LINK_PREFIX,
+  pairingLink,
+  pairThroughCloud,
+  parsePairingInvitation,
+} from "../src/remote/pairing";
 import { RelayTransport } from "../src/transport/relay";
 import { FakeCloud, FakeHost, waitFor } from "./relay-fakes";
 
@@ -72,6 +78,35 @@ function setup() {
     });
   return { cloud, host, cloudClient, device, pair };
 }
+
+describe("pairing link", () => {
+  it("wraps exactly the v2 invitation, and reads back to it", () => {
+    const link = pairingLink(valid);
+    expect(link.startsWith(PAIRING_LINK_PREFIX)).toBe(true);
+    expect(/^[A-Za-z0-9_-]+$/.test(link.slice(PAIRING_LINK_PREFIX.length))).toBe(true);
+    // The payload is the QR's text, byte for byte.
+    const payload = link.slice(PAIRING_LINK_PREFIX.length).replace(/-/g, "+").replace(/_/g, "/");
+    expect(atob(payload + "===".slice((payload.length + 3) % 4))).toBe(text(valid));
+    expect(parsePairingInvitation(link, NOW)).toEqual(valid);
+    expect(parsePairingInvitation(`  ${link}\n`, NOW)).toEqual(valid);
+    expect(isPairingLink(link)).toBe(true);
+    expect(isPairingLink(text(valid))).toBe(false);
+  });
+
+  it("refuses a damaged or altered link, and an expired one", () => {
+    const link = pairingLink(valid);
+    expect(code(() => parsePairingInvitation(link.slice(0, -5), NOW))).toBe("pairing_invalid");
+    expect(code(() => parsePairingInvitation(`${link}!`, NOW))).toBe("pairing_invalid");
+    expect(code(() => parsePairingInvitation("zwiim://pair?code=abc", NOW))).toBe("pairing_invalid");
+    expect(code(() => parsePairingInvitation("zwiim://pair?invite=", NOW))).toBe("pairing_invalid");
+    expect(code(() => parsePairingInvitation(PAIRING_LINK_PREFIX + "a".repeat(3000), NOW))).toBe("pairing_invalid");
+    // A link whose invitation carries more than v2's fields is refused like such a QR.
+    expect(code(() => parsePairingInvitation(pairingLink({ ...valid, extra: 1 } as typeof valid), NOW))).toBe(
+      "pairing_invalid",
+    );
+    expect(code(() => parsePairingInvitation(link, Date.parse("2026-09-26T12:06:00Z")))).toBe("pairing_expired");
+  });
+});
 
 describe("pairing through the Cloud", () => {
   it("pairs the device's key, then connects like any trusted device", async () => {

@@ -145,6 +145,16 @@ export interface NativeBridge {
   folders?: FolderReveal;
   /** Only in the desktop app on macOS: the menu bar. */
   menu?: MenuBar;
+  /** Only in the desktop app on macOS: `zwiim://pair` links opened from elsewhere, and sharing one. */
+  pairLinks?: PairLinks;
+}
+
+/** Pairing links the system hands this app, and the share sheet for one. */
+export interface PairLinks {
+  /** Calls `onLink` with each link opened from now on, after those that arrived before. */
+  listen(onLink: (link: string) => void): Promise<void>;
+  /** The system share sheet (AirDrop, Messages, Mail…) for `link`, beside `anchor` (page pixels). */
+  share(link: string, anchor: { x: number; y: number; width: number; height: number }): Promise<void>;
 }
 
 /** The native menu bar, built from the shortcut registry; a click names the command it runs. */
@@ -440,6 +450,25 @@ export function tauriBridge(): NativeBridge {
         await invoke("reveal_folder", { path });
       },
     },
+    // Mac only: macOS hands the app `zwiim://` links and has the share sheet.
+    ...(platform() === "macos"
+      ? {
+          pairLinks: {
+            async listen(onLink: (link: string) => void) {
+              // On a channel, as the menu's clicks: core event commands stay disabled.
+              const { Channel, invoke } = await import("@tauri-apps/api/core");
+              const links = new Channel<string>();
+              links.onmessage = onLink;
+              const waiting = await invoke<string[]>("pair_links_listen", { onLink: links });
+              waiting.forEach(onLink);
+            },
+            async share(link: string, anchor: { x: number; y: number; width: number; height: number }) {
+              const { invoke } = await import("@tauri-apps/api/core");
+              await invoke("share_pair_link", { link, anchor });
+            },
+          } satisfies PairLinks,
+        }
+      : {}),
     // Mac only (spec §2 goal 6): elsewhere no in-window menu.
     ...(platform() === "macos"
       ? {

@@ -4,9 +4,9 @@
 // the remote host are the SDK's fakes, which speak the real Noise tunnel;
 // this computer's host is a plain fake.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { encodeKey, generateDeviceKeys, type DeviceInfo, type WorkspaceInfo } from "@zwiim/sdk";
+import { encodeKey, generateDeviceKeys, pairingLink, parsePairingInvitation, type DeviceInfo, type WorkspaceInfo } from "@zwiim/sdk";
 import { App } from "@/App";
 import type { NativeBridge, PairedHost } from "@/lib/bridge";
 import { FakeLan } from "../../sdk/test/lan-fakes";
@@ -135,7 +135,7 @@ async function openPicker() {
 
 async function pasteCode(text: string) {
   const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText("Pairing code"), { target: { value: text } });
+  fireEvent.change(dialog.getByLabelText("Pairing link"), { target: { value: text } });
   fireEvent.click(dialog.getByText("Pair"));
 }
 
@@ -264,6 +264,65 @@ describe("pairing", () => {
     fireEvent.click(again.getByText("Pair with a host…"));
     await pasteCode(invite);
     expect(await screen.findByText(/refused this pairing code/, {}, WAIT)).toBeTruthy();
+  });
+
+  it("pairs from a pasted zwiim:// link, saying which host first", async () => {
+    const env = setup();
+    await screen.findAllByText("repo-w-local");
+    const list = await openPicker();
+    fireEvent.click(list.getByText("Pair with a host…"));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Pairing link"), { target: { value: pairingLink(env.studio.invite()) } });
+    // The host's name comes from the account's list; trust stays the link's pinned key.
+    await waitFor(
+      () => expect(dialog.getByTestId("pair-summary").textContent).toMatch(/^Pairs this computer with Studio\. The link works once/),
+      WAIT,
+    );
+    expect(env.pins).toEqual([]);
+    fireEvent.click(dialog.getByText("Pair"));
+    await waitFor(() => expect(currentHost()).toBe("Studio"), WAIT);
+    expect(env.pins.map((p) => p.host_id)).toEqual(["host-studio"]);
+  });
+
+  it("opens a clicked link in the pairing dialog, and pairs only when asked", async () => {
+    const env = setup();
+    let opened!: (link: string) => void;
+    env.bridge.pairLinks = {
+      listen: vi.fn(async (onLink: (link: string) => void) => {
+        opened = onLink;
+      }),
+      share: vi.fn(async () => {}),
+    };
+    cleanup();
+    mount(env);
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    act(() => opened(pairingLink(env.studio.invite())));
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() => expect(dialog.getByTestId("pair-summary").textContent).toContain("Studio"), WAIT);
+    expect(env.studio.trusted.size).toBe(0);
+    fireEvent.click(dialog.getByText("Pair"));
+    await waitFor(() => expect(currentHost()).toBe("Studio"), WAIT);
+  });
+
+  it("says a damaged or expired link can't pair, and sends nothing for it", async () => {
+    const env = setup();
+    await screen.findAllByText("repo-w-local");
+    const link = pairingLink(env.studio.invite());
+    const cases: [string, RegExp][] = [
+      [link.slice(0, -6), /damaged|not a Zwiim pairing code|malformed/],
+      [pairingLink(env.studio.invite(-1000)), /expired/],
+    ];
+    for (const [text, message] of cases) {
+      const list = await openPicker();
+      fireEvent.click(list.getByText("Pair with a host…"));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("Pairing link"), { target: { value: text } });
+      expect(dialog.getByRole("alert").textContent).toMatch(message);
+      expect((dialog.getByText("Pair").closest("button") as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(dialog.getByText("Cancel"));
+    }
+    expect(env.pins).toEqual([]);
+    expect(env.studio.handshakes).toBe(0);
   });
 
   it("keeps the pairing and the chosen host across a restart", async () => {
@@ -609,6 +668,8 @@ describe("devices", () => {
   it("lists and revokes this host's devices, and shows a pairing QR with nothing reusable in it", async () => {
     const env = world();
     withDevices(env);
+    const share = vi.fn(async () => {});
+    env.bridge.pairLinks = { listen: vi.fn(async () => {}), share };
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
     await screen.findAllByText("repo-w-local");
@@ -624,6 +685,17 @@ describe("devices", () => {
     fireEvent.click(dialog.getByText("Pair a device"));
     expect(await dialog.findByRole("img", { name: "Pairing QR code" })).toBeTruthy();
     const payload = JSON.parse(dialog.getByTestId("pairing-text").textContent!);
+    // Copy link puts exactly that invitation in a zwiim:// link.
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    fireEvent.click(dialog.getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const link = (writeText.mock.calls[0] as unknown as [string])[0];
+    expect(parsePairingInvitation(link)).toEqual(payload);
+    // Share hands the same link to the system's share sheet.
+    fireEvent.click(dialog.getByRole("button", { name: "Share" }));
+    await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+    expect((share.mock.calls[0] as unknown as [string])[0]).toBe(link);
     expect(Object.keys(payload).sort()).toEqual(["code", "expires_at", "host_id", "host_static_pubkey", "v"]);
     expect(dialog.getByTestId("pairing-text").textContent).not.toMatch(/https?:|\d+\.\d+\.\d+\.\d+|token/);
     // Inline with its countdown, said politely once a minute rather than every second.

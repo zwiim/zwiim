@@ -55,7 +55,10 @@ export {
   type DeviceKeys,
 } from "./remote/keys";
 export {
+  isPairingLink,
   isValidDeviceId,
+  PAIRING_LINK_PREFIX,
+  pairingLink,
   pairThroughCloud,
   parsePairingInvitation,
   type PairThroughCloudOptions,

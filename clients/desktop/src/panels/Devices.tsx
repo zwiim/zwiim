@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Loader2, Plus } from "lucide-react";
+import { Check, Link, Loader2, Plus, Share } from "lucide-react";
 import { renderSVG } from "uqr";
-import type { BrowserAccess, CloudStatus, DeviceInfo, KeyPairingInvitation, LanStatus } from "@zwiim/sdk";
+import { pairingLink, type BrowserAccess, type CloudStatus, type DeviceInfo, type KeyPairingInvitation, type LanStatus } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { zoom } from "@/lib/prefs";
 import { enableRemoteAccess } from "@/lib/remote";
 import { cn } from "@/lib/utils";
 import { FieldError, SettingGroup, SwitchRow, useChange } from "@/settings/rows";
@@ -109,7 +110,14 @@ export function DevicesSettings({ bridge }: { bridge: NativeBridge }) {
       <RemoteAccess bridge={bridge} />
       <LanAccess />
       <SettingGroup title="Paired devices" />
-      {invite && <PairingCode invite={invite} onExpired={() => setInvite(null)} onCancel={() => setInvite(null)} />}
+      {invite && (
+        <PairingCode
+          invite={invite}
+          share={bridge.pairLinks?.share}
+          onExpired={() => setInvite(null)}
+          onCancel={() => setInvite(null)}
+        />
+      )}
       {paired && (
         <p className="text-done py-2 text-xs" role="status">
           Paired {paired}.
@@ -225,18 +233,25 @@ function DeviceRow({
 
 /**
  * The host's pairing QR: its id, its static key and a one-time code — no
- * address, nothing reusable. Another device scans it, or pastes its text.
+ * address, nothing reusable. A phone scans it; another computer gets the same
+ * invitation as a `zwiim://` link (copied, or shared through AirDrop or a
+ * message), which opens Zwiim there and pairs.
  */
 function PairingCode({
   invite,
+  share,
   onExpired,
   onCancel,
 }: {
   invite: KeyPairingInvitation;
+  /** The system share sheet, where there is one. */
+  share?: NonNullable<NativeBridge["pairLinks"]>["share"];
   onExpired(): void;
   onCancel(): void;
 }) {
   const text = JSON.stringify(invite);
+  const link = pairingLink(invite);
+  const [shareError, setShareError] = useState<string | null>(null);
   const expires = Date.parse(invite.expires_at);
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState(false);
@@ -286,12 +301,34 @@ function PairingCode({
           <Button
             size="sm"
             variant="ghost"
-            title="On another computer, choose Pair with a host and paste it."
-            onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
+            title="On another computer, open the link, or paste it into Pair a Mac."
+            onClick={() => void navigator.clipboard?.writeText(link).then(() => setCopied(true))}
           >
-            {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy code for a computer"}
+            {copied ? <Check /> : <Link />} {copied ? "Copied" : "Copy link"}
           </Button>
+          {share && (
+            <Button
+              size="sm"
+              variant="ghost"
+              title="Send the link to another computer with AirDrop, Messages or Mail."
+              onClick={(e) => {
+                // The sheet opens below the button, in the window's points.
+                const r = e.currentTarget.getBoundingClientRect();
+                const z = zoom();
+                setShareError(null);
+                share(link, { x: r.x * z, y: r.y * z, width: r.width * z, height: r.height * z }).catch((err) =>
+                  setShareError(errorMessage(err)),
+                );
+              }}
+            >
+              <Share /> Share
+            </Button>
+          )}
         </div>
+        <span className="text-muted-foreground text-xs">
+          On another computer, the link opens Zwiim and pairs. It works once, before the time above runs out.
+        </span>
+        <FieldError error={shareError} />
         <code hidden data-testid="pairing-text">
           {text}
         </code>
