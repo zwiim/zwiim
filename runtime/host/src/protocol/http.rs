@@ -748,20 +748,72 @@ pub async fn agent_setup(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(params): ZJson<AgentSetupParams>,
 ) -> ZResult<crate::adapters::AdapterStatus> {
-    let Some(adapter) = crate::adapters::ManagedAdapter::for_agent(params.agent) else {
-        return Err(ZwiimError::invalid_request(
-            "this agent is not set up by the host",
-        ));
-    };
+    let adapter = managed_adapter(params.agent)?;
     crate::adapters::setup_in_background(adapter);
+    Ok(Json(adapter_status(&state, params.agent, adapter).await))
+}
+
+/// `agent.cancel_setup`: stop a running `agent.setup` download. What it
+/// fetched is discarded and an installed version stays. Answers with the
+/// adapter's state; a cancel with nothing running changes nothing.
+pub async fn agent_cancel_setup(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(params): ZJson<AgentSetupParams>,
+) -> ZResult<crate::adapters::AdapterStatus> {
+    let adapter = managed_adapter(params.agent)?;
+    crate::adapters::cancel_setup(adapter);
+    Ok(Json(adapter_status(&state, params.agent, adapter).await))
+}
+
+/// `agent.remove_download`: delete Zwiim's copy of a host-managed adapter.
+/// Its running sessions end; its chats and sign-in stay, and `agent.setup`
+/// downloads it again. Refused while it is being set up.
+pub async fn agent_remove_download(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(params): ZJson<AgentSetupParams>,
+) -> ZResult<crate::adapters::AdapterStatus> {
+    let adapter = managed_adapter(params.agent)?;
+    if crate::adapters::setting_up(adapter) {
+        return Err(ZwiimError::invalid_request(
+            "It is downloading. Cancel the download first.",
+        ));
+    }
+    state
+        .connection_manager
+        .disconnect_by_agent_type(params.agent)
+        .await;
+    match crate::adapters::remove_download(adapter).await {
+        Ok(_) => {}
+        Err(crate::adapters::RemoveError::SettingUp) => {
+            return Err(ZwiimError::invalid_request(
+                "It is downloading. Cancel the download first.",
+            ))
+        }
+        Err(e) => {
+            tracing::warn!("[adapters] couldn't remove {}: {e}", adapter.id());
+            return Err(ZwiimError::internal());
+        }
+    }
+    Ok(Json(adapter_status(&state, params.agent, adapter).await))
+}
+
+fn managed_adapter(agent: AgentType) -> Result<crate::adapters::ManagedAdapter, ZwiimError> {
+    crate::adapters::ManagedAdapter::for_agent(agent)
+        .ok_or_else(|| ZwiimError::invalid_request("this agent is not set up by the host"))
+}
+
+async fn adapter_status(
+    state: &AppState,
+    agent: AgentType,
+    adapter: crate::adapters::ManagedAdapter,
+) -> crate::adapters::AdapterStatus {
     let setting =
-        crate::db::service::agent_setting_service::get_by_agent_type(&state.db.conn, params.agent)
+        crate::db::service::agent_setting_service::get_by_agent_type(&state.db.conn, agent)
             .await
             .ok()
             .flatten();
-    let env =
-        crate::commands::acp::build_runtime_env_from_setting(params.agent, setting.as_ref(), None);
-    Ok(Json(crate::adapters::status(adapter, &env)))
+    let env = crate::commands::acp::build_runtime_env_from_setting(agent, setting.as_ref(), None);
+    crate::adapters::status(adapter, &env)
 }
 
 // ─── agent sign-in ───────────────────────────────────────────────────────

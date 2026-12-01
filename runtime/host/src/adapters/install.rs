@@ -67,6 +67,9 @@ pub enum SetupError {
     Unhealthy(String),
     #[error("not available for this platform")]
     Unsupported,
+    /// Stopped by `agent.cancel_setup`.
+    #[error("setup was cancelled")]
+    Cancelled,
     #[error("{0}")]
     Io(String),
 }
@@ -415,6 +418,34 @@ impl Installer<'_> {
         let _ = std::fs::remove_dir_all(&staging);
         result
     }
+}
+
+/// Remove what an interrupted install of `adapter` left behind, and any
+/// Node download it left half done.
+pub async fn clear_interrupted(root: &Path, adapter: &str) {
+    sweep(&root.join(adapter));
+    let _guard = NODE_LOCK.lock().await;
+    sweep(&root.join(NODE_DIR));
+}
+
+/// Delete every installed version of `adapter`, then the Node runtimes no
+/// other adapter uses. Returns whether there was anything to delete. The
+/// caller makes sure no install of `adapter` is running.
+pub async fn uninstall(root: &Path, lock: &Lock, adapter: &str) -> io::Result<bool> {
+    let dir = root.join(adapter);
+    if !dir.exists() {
+        return Ok(false);
+    }
+    // One rename takes it out of reach of every launch, then it goes.
+    let trash = root.join(format!("{TRASH_PREFIX}{adapter}-{}", nanos()));
+    std::fs::rename(&dir, &trash)?;
+    sync_dir(root);
+    if let Err(e) = std::fs::remove_dir_all(&trash) {
+        tracing::warn!("[adapters] could not remove {}: {e}", trash.display());
+    }
+    let _guard = NODE_LOCK.lock().await;
+    prune(root, lock);
+    Ok(true)
 }
 
 /// Record `version` as active, keeping the one it replaces as the rollback

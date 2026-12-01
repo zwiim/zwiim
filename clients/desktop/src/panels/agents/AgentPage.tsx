@@ -1,10 +1,11 @@
 // One agent's page in the Agents library (spec §9.3): its name and maker with
 // the one action top-right, then its status, what it is, a table (Signs in
-// with / Models / Source / Used), and Repair for the agents Zwiim downloads.
+// with / Models / Source / Used), and Repair / Remove download for the agents
+// Zwiim downloads.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Loader2, X } from "lucide-react";
-import type { AgentSummary, HostController } from "@zwiim/sdk";
+import { hasCapability, type AgentSummary, type HostController } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -53,7 +54,18 @@ function useSetup(a: AgentSummary, controller: HostController) {
       setError(errorMessage(e));
     }
   }
-  return { settingUp, asked, error, start };
+
+  /** Stop the download (`agent.cancel_setup`); what it fetched is dropped. */
+  async function cancel() {
+    setError(null);
+    setAsked(null);
+    try {
+      await controller.cancelAgentSetup(a.agent);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+  return { settingUp, asked, error, start, cancel };
 }
 
 export function AgentPage({
@@ -85,7 +97,10 @@ export function AgentPage({
     setTimeout(() => editButton.current?.focus(), 0);
   };
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [busy, setBusy] = useState<"tools" | "remove" | null>(null);
+  const [confirmRemoveDownload, setConfirmRemoveDownload] = useState(false);
+  const [busy, setBusy] = useState<"tools" | "remove" | "download" | null>(null);
+  // Cancel and Remove download need a Host that has them.
+  const manageable = useHost((s) => hasCapability(s.connection.compat, "agent.manage_download"));
   const [changeError, setChangeError] = useState<string | null>(null);
   const status = auth.statuses?.find((s) => s.agent === a.agent);
   const group = groupOf(a, status);
@@ -94,9 +109,12 @@ export function AgentPage({
   const off = !online || auth.busy !== null;
 
   // Another agent: its own confirm.
-  useEffect(() => setConfirmSignOut(false), [a.agent]);
+  useEffect(() => {
+    setConfirmSignOut(false);
+    setConfirmRemoveDownload(false);
+  }, [a.agent]);
 
-  async function change(what: "tools" | "remove", f: () => Promise<unknown>) {
+  async function change(what: "tools" | "remove" | "download", f: () => Promise<unknown>) {
     setBusy(what);
     setChangeError(null);
     try {
@@ -111,6 +129,10 @@ export function AgentPage({
   const setTools = (on: boolean) =>
     change("tools", () => controller.saveCustomAgent({ id: customId(a.agent), name: a.name, supports_mcp: on }));
   const remove = () => change("remove", () => controller.removeCustomAgent(customId(a.agent)));
+  const removeDownload = async () => {
+    await change("download", () => controller.removeAgentDownload(a.agent));
+    setConfirmRemoveDownload(false);
+  };
 
   let action: ReactNode = null;
   if (remote) action = null;
@@ -129,6 +151,16 @@ export function AgentPage({
         <ProgressBar percent={percent} fill="bg-brand" label={`Downloading ${a.name}`} />
       </div>
     );
+    if (manageable) {
+      action = (
+        <>
+          {action}
+          <Button size="sm" variant="ghost" disabled={!online} onClick={() => void setup.cancel()}>
+            Cancel
+          </Button>
+        </>
+      );
+    }
   } else if (a.adapter && !a.adapter.installed) {
     action = (
       <Button size="sm" variant="brand" disabled={!online || setup.asked !== null} onClick={() => void setup.start()}>
@@ -284,6 +316,30 @@ export function AgentPage({
           </Button>
         </div>
       )}
+      {confirmRemoveDownload && (
+        <div
+          className="bg-destructive/5 border-border flex shrink-0 items-center gap-2 border-b px-6 py-2"
+          role="alertdialog"
+          aria-label={`Remove the download of ${a.name}?`}
+        >
+          <span className="text-ui flex-1">
+            Remove Zwiim's copy of {a.name}? Its chats and sign-in stay; its running sessions end. You can download it
+            again any time.
+          </span>
+          <Button
+            size="xs"
+            variant="destructive"
+            disabled={!online || busy !== null}
+            onClick={() => void removeDownload()}
+          >
+            {busy === "download" && <Loader2 className="animate-spin" />}
+            Remove download
+          </Button>
+          <Button size="xs" variant="ghost" autoFocus onClick={() => setConfirmRemoveDownload(false)}>
+            Cancel
+          </Button>
+        </div>
+      )}
       {editing ? (
         <div className="presence-fade min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
           <CommandForm agent={a} onSaved={stopEditing} onCancel={stopEditing} />
@@ -332,6 +388,17 @@ export function AgentPage({
                 {setup.asked === "requesting" && <Loader2 className="animate-spin" />}
                 {setup.settingUp || setup.asked === "requesting" ? "Repairing…" : "Repair"}
               </Button>
+              {manageable && a.adapter.source === "managed" && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="text-destructive"
+                  disabled={!online || setup.settingUp || busy !== null}
+                  onClick={() => setConfirmRemoveDownload(true)}
+                >
+                  Remove download
+                </Button>
+              )}
             </div>
           )}
         </div>

@@ -259,6 +259,15 @@ static SETUP_LOCKS: LazyLock<HashMap<ManagedAdapter, tokio::sync::Mutex<()>>> =
             .collect()
     });
 
+/// Bumped by [`cancel_setup`]; a running setup stops when it moves.
+static CANCELS: LazyLock<HashMap<ManagedAdapter, tokio::sync::watch::Sender<u64>>> =
+    LazyLock::new(|| {
+        ManagedAdapter::ALL
+            .into_iter()
+            .map(|a| (a, tokio::sync::watch::channel(0).0))
+            .collect()
+    });
+
 fn record(adapter: ManagedAdapter) -> Record {
     RECORDS
         .lock()
@@ -346,6 +355,9 @@ async fn setup_with(
     lock: &Lock,
     fetch: &dyn Fetch,
 ) -> Result<(), SetupError> {
+    // Subscribed before waiting for the lock, so a cancel while this one
+    // waits behind another stops it too.
+    let mut cancelled = CANCELS[&adapter].subscribe();
     let _running = SETUP_LOCKS[&adapter].lock().await;
     let Some(platform) = Platform::current() else {
         return Err(SetupError::Unsupported);
@@ -369,7 +381,14 @@ async fn setup_with(
         env: adapter.launch_env(),
         downloads: Some((&crate::downloads::global(), adapter.label())),
     };
-    let result = installer.ensure(adapter.id()).await;
+    let result = tokio::select! {
+        result = installer.ensure(adapter.id()) => result,
+        _ = cancelled.changed() => {
+            // The install stopped at an await; what it left is never run.
+            install::clear_interrupted(root, adapter.id()).await;
+            Err(SetupError::Cancelled)
+        }
+    };
     match &result {
         Ok(Outcome::Current(_)) => {
             tracing::info!("[adapters] {} is current and healthy", adapter.id())
@@ -381,12 +400,17 @@ async fn setup_with(
             adapter.id(),
             replaced.as_deref().unwrap_or("nothing")
         ),
+        Err(SetupError::Cancelled) => {
+            tracing::info!("[adapters] setting up {} was cancelled", adapter.id())
+        }
         Err(e) => tracing::warn!("[adapters] setting up {} failed: {e}", adapter.id()),
     }
     // Health of whatever launches now: the new version, or the one kept.
     let health = match (&result, install::active(root, adapter.id())) {
         (_, None) => None,
         (Ok(_), Some(active)) => Some((active.version, true)),
+        // Cancelled: what launches did not change, nor what is known of it.
+        (Err(SetupError::Cancelled), Some(_)) => record(adapter).health,
         (Err(SetupError::Unhealthy(_)), Some(active)) if !needs_install => {
             Some((active.version, false))
         }
@@ -401,7 +425,7 @@ async fn setup_with(
     update(adapter, |r| {
         r.health = health;
         r.setup = match &result {
-            Ok(_) => Setup::Idle,
+            Ok(_) | Err(SetupError::Cancelled) => Setup::Idle,
             Err(SetupError::Offline(m)) => Setup::NeedsNetwork { message: m.clone() },
             Err(e) => Setup::Failed {
                 message: e.to_string(),
@@ -449,6 +473,54 @@ pub fn setup_in_background(adapter: ManagedAdapter) {
     tokio::spawn(async move {
         let _ = setup(adapter).await;
     });
+}
+
+/// Whether a [`setup`] of `adapter` is running.
+pub fn setting_up(adapter: ManagedAdapter) -> bool {
+    SETUP_LOCKS[&adapter].try_lock().is_err()
+}
+
+/// Stop a running [`setup`] of `adapter`: its download ends, nothing it
+/// fetched is kept, and the version already installed (if any) stays.
+/// Returns whether one was running.
+pub fn cancel_setup(adapter: ManagedAdapter) -> bool {
+    let running = setting_up(adapter);
+    if running {
+        CANCELS[&adapter].send_modify(|n| *n += 1);
+    }
+    running
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RemoveError {
+    /// A setup is running; cancel it first.
+    #[error("it is being set up")]
+    SettingUp,
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Delete Zwiim's copy of `adapter` (every version kept) and any Node
+/// runtime only it used. `agent.setup` downloads it again. Returns whether
+/// there was a copy. Refused while a setup runs.
+pub async fn remove_download(adapter: ManagedAdapter) -> Result<bool, RemoveError> {
+    remove_download_at(adapter, &root(), Lock::embedded()).await
+}
+
+async fn remove_download_at(
+    adapter: ManagedAdapter,
+    root: &Path,
+    lock: &Lock,
+) -> Result<bool, RemoveError> {
+    let Ok(_running) = SETUP_LOCKS[&adapter].try_lock() else {
+        return Err(RemoveError::SettingUp);
+    };
+    let removed = install::uninstall(root, lock, adapter.id()).await?;
+    if removed {
+        tracing::info!("[adapters] removed Zwiim's copy of {}", adapter.id());
+    }
+    update(adapter, |r| *r = Record::default());
+    Ok(removed)
 }
 
 // ─── credentials ────────────────────────────────────────────────────────

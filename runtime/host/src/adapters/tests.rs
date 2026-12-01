@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
 use base64::engine::general_purpose::STANDARD;
@@ -730,6 +731,123 @@ async fn setup_reports_needs_network_then_healthy() {
     let r = record(ManagedAdapter::Codex);
     assert_eq!(r.setup, Setup::Idle);
     assert_eq!(r.health, Some(("1.0.0".to_string(), true)));
+}
+
+/// Hands out the files of `inner` but never finishes the first adapter
+/// package, so a setup sits mid-download until it is cancelled.
+struct StalledFetch {
+    inner: FakeFetch,
+    started: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl install::Fetch for StalledFetch {
+    async fn fetch(
+        &self,
+        url: &str,
+        dest: &Path,
+        progress: &crate::downloads::Progress,
+    ) -> Result<(), FetchError> {
+        if url.starts_with("https://registry.test/acp-") {
+            std::fs::write(dest, b"partial").unwrap();
+            self.started.notify_one();
+            std::future::pending::<()>().await;
+        }
+        self.inner.fetch(url, dest, progress).await
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_setup_keeps_nothing_it_fetched_and_reads_idle() {
+    // OpenCode's runtime state is used only here.
+    let w = World::new();
+    let mut lock = w.publish(Release {
+        version: "1.0.0",
+        healthy: true,
+    });
+    let tree = lock.adapters.remove("claude").unwrap();
+    lock.adapters.insert("opencode".into(), tree);
+    let fetch = Arc::new(StalledFetch {
+        inner: FakeFetch::default(),
+        started: tokio::sync::Notify::new(),
+    });
+    for (url, bytes) in w.fetch.files.lock().unwrap().drain() {
+        fetch.inner.serve(&url, bytes);
+    }
+    let root = w.root().to_path_buf();
+    assert!(!cancel_setup(ManagedAdapter::OpenCode), "nothing runs yet");
+
+    let running = {
+        let fetch = fetch.clone();
+        tokio::spawn(async move {
+            setup_with(ManagedAdapter::OpenCode, &root, &lock, fetch.as_ref()).await
+        })
+    };
+    fetch.started.notified().await;
+    assert_eq!(record(ManagedAdapter::OpenCode).setup, Setup::Installing);
+    assert!(cancel_setup(ManagedAdapter::OpenCode));
+    let result = running.await.unwrap();
+    assert!(matches!(result, Err(SetupError::Cancelled)), "{result:?}");
+
+    assert_eq!(record(ManagedAdapter::OpenCode).setup, Setup::Idle);
+    assert!(install::active(w.root(), "opencode").is_none());
+    // No staging tree is left, and no version directory appeared.
+    assert!(w.dirs("opencode").is_empty(), "{:?}", w.dirs("opencode"));
+    assert!(
+        w.dirs("node").iter().all(|d| !d.starts_with('.')),
+        "{:?}",
+        w.dirs("node")
+    );
+    assert!(!setting_up(ManagedAdapter::OpenCode));
+}
+
+#[tokio::test]
+async fn removing_a_download_deletes_it_and_the_node_only_it_used() {
+    // Claude's runtime state is used only here.
+    let w = World::new();
+    let claude = w.publish(Release {
+        version: "1.0.0",
+        healthy: true,
+    });
+    w.installer(&claude).ensure("claude").await.unwrap();
+    let codex = w.publish_adapter(
+        "codex",
+        Release {
+            version: "2.0.0",
+            healthy: true,
+        },
+    );
+    w.installer(&codex).ensure("codex").await.unwrap();
+    let mut both = claude.clone();
+    both.adapters.extend(codex.adapters.clone());
+
+    // Refused while a setup runs.
+    {
+        let _running = SETUP_LOCKS[&ManagedAdapter::Claude].lock().await;
+        assert!(matches!(
+            remove_download_at(ManagedAdapter::Claude, w.root(), &both).await,
+            Err(RemoveError::SettingUp)
+        ));
+    }
+    assert!(remove_download_at(ManagedAdapter::Claude, w.root(), &both)
+        .await
+        .unwrap());
+    assert!(install::active(w.root(), "claude").is_none());
+    assert!(!w.root().join("claude").exists());
+    // Codex still runs on the shared Node.
+    assert!(install::active(w.root(), "codex").is_some());
+    assert_eq!(w.dirs("node"), vec![NODE_VERSION.to_string()]);
+    assert_eq!(record(ManagedAdapter::Claude), Record::default());
+
+    // Again: nothing to remove, and no error.
+    assert!(!remove_download_at(ManagedAdapter::Claude, w.root(), &both)
+        .await
+        .unwrap());
+    // The last adapter on Node takes Node with it. (Codex's runtime state
+    // belongs to another test, so this one goes below it.)
+    assert!(install::uninstall(w.root(), &both, "codex").await.unwrap());
+    assert!(w.dirs("node").is_empty(), "{:?}", w.dirs("node"));
+    assert!(!w.root().join("codex").exists());
 }
 
 // ─── the committed lock ─────────────────────────────────────────────────

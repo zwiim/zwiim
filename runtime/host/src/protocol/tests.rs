@@ -41,6 +41,8 @@ const OPS: &[&str] = &[
     "host.folders",
     "agent.list",
     "agent.setup",
+    "agent.cancel_setup",
+    "agent.remove_download",
     "agent.auth_status",
     "agent.sign_in",
     "agent.save_key",
@@ -5601,6 +5603,22 @@ async fn agent_setup_only_sets_up_host_managed_adapters() {
 }
 
 #[tokio::test]
+async fn agent_download_control_is_for_host_managed_adapters_only() {
+    let h = host(false).await;
+    for op in ["agent.cancel_setup", "agent.remove_download"] {
+        let (status, code) = h.err(op, json!({"agent": "gemini"})).await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+            "{op}"
+        );
+    }
+    // Nothing downloading: a cancel changes nothing and answers the state.
+    let status = h.ok("agent.cancel_setup", json!({"agent": "claude_code"})).await;
+    assert!(status["setup"]["state"].is_string(), "{status}");
+}
+
+#[tokio::test]
 async fn agent_sign_in_status_reaches_every_client_and_never_a_key() {
     let h = host(false).await;
     let codex_home = tempfile::tempdir().unwrap();
@@ -6206,6 +6224,8 @@ async fn a_paired_device_cannot_manage_devices_or_claim_the_host() {
         ("host.restart", json!({"mode": "now"})),
         ("host.update.set_channel", json!({"channel": "beta"})),
         ("agent.setup", json!({"agent": "claude_code"})),
+        ("agent.cancel_setup", json!({"agent": "codex"})),
+        ("agent.remove_download", json!({"agent": "codex"})),
         ("agent.sign_in", json!({"agent": "codex"})),
         (
             "agent.save_key",

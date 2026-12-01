@@ -276,6 +276,20 @@ export class HostController {
     return status;
   }
 
+  /** Stop `agent`'s download; the list follows. */
+  async cancelAgentSetup(agent: AgentType): Promise<AdapterStatus> {
+    const status = await this.client.request("agent.cancel_setup", { agent });
+    await this.refreshAgents().catch(() => {});
+    return status;
+  }
+
+  /** Delete Zwiim's copy of `agent`; `setupAgent` downloads it again. */
+  async removeAgentDownload(agent: AgentType): Promise<AdapterStatus> {
+    const status = await this.client.request("agent.remove_download", { agent });
+    await this.refreshAgents().catch(() => {});
+    return status;
+  }
+
   /**
    * The ACP registry's agents, as the Host fetched it (Zwiim's own left out).
    * `refresh` fetches again even when the Host's copy is fresh.

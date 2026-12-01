@@ -797,7 +797,15 @@ use serde::{Deserialize, Serialize};
 /// history, that still exist, newest first, at most 20. All five need local
 /// authority (`permission_denied` for a paired device), so the paths never
 /// leave the Mac. `agent.custom`, `host.recent_projects`.
-pub const PROTOCOL_REVISION: u32 = 58;
+///
+/// 59 (agent downloads): `agent.cancel_setup {agent}` stops a running
+/// `agent.setup` download, discarding what it fetched and keeping any
+/// installed version; `agent.remove_download {agent}` deletes Zwiim's copy
+/// of a host-managed adapter and ends its running sessions, its chats and
+/// sign-in kept (`invalid_request` while it downloads). Both answer with the
+/// adapter's state, like `agent.setup`, and need local authority.
+/// `agent.manage_download`.
+pub const PROTOCOL_REVISION: u32 = 59;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -878,6 +886,7 @@ pub const CAPABILITIES: &[&str] = &[
     "workspace.worktree_options",
     "agent.custom",
     "host.recent_projects",
+    "agent.manage_download",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1113,6 +1122,12 @@ mod tests {
         assert!(PROTOCOL_REVISION >= 58);
         assert!(CAPABILITIES.contains(&"agent.custom"));
         assert!(CAPABILITIES.contains(&"host.recent_projects"));
+    }
+
+    #[test]
+    fn agent_download_control_is_revision_59() {
+        assert!(PROTOCOL_REVISION >= 59);
+        assert!(CAPABILITIES.contains(&"agent.manage_download"));
     }
 
     #[test]

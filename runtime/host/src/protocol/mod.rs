@@ -126,6 +126,8 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             post(http::host_update_set_channel),
         )
         .route("/agent.setup", post(http::agent_setup))
+        .route("/agent.cancel_setup", post(http::agent_cancel_setup))
+        .route("/agent.remove_download", post(http::agent_remove_download))
         .route("/agent.sign_in", post(http::agent_sign_in))
         .route("/agent.save_key", post(http::agent_save_key))
         .route("/agent.remove_key", post(http::agent_remove_key))

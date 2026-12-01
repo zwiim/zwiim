@@ -2887,6 +2887,17 @@ export interface Operations {
   "agent.list": [Record<string, never>, AgentSummary[]];
   /** Install or repair a host-managed adapter in the background (local authority). */
   "agent.setup": [{ agent: AgentType }, AdapterStatus];
+  /**
+   * Stop a running `agent.setup` download; what it fetched is discarded and an
+   * installed version stays (local authority). Capability `agent.manage_download`.
+   */
+  "agent.cancel_setup": [{ agent: AgentType }, AdapterStatus];
+  /**
+   * Delete Zwiim's copy of a host-managed adapter. Its sessions end; chats and
+   * sign-in stay. `invalid_request` while it downloads (local authority).
+   * Capability `agent.manage_download`.
+   */
+  "agent.remove_download": [{ agent: AgentType }, AdapterStatus];
   /** Claude Code's and Codex's sign-ins on the Host, read fresh. */
   "agent.auth_status": [Record<string, never>, AgentAuthStatus[]];
   /** Open the provider's sign-in page on the Host's Mac; asking again starts over (local authority). */
@@ -3631,6 +3642,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "agent.add_from_registry",
   "agent.save_custom",
   "agent.remove_custom",
+  "agent.remove_download",
   "playbook.create",
   "playbook.save",
   "playbook.file.set",

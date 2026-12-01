@@ -420,6 +420,51 @@ describe("agent setup", () => {
     c.dispose();
   });
 
+  it("cancels a download from beside its progress", async () => {
+    const { t } = hostWithAgents();
+    let codex = row("codex", "Codex CLI", { state: "installing" });
+    t.handlers["agent.list"] = () => [codex];
+    t.handlers["agent.cancel_setup"] = () => {
+      codex = row("codex", "Codex CLI", { state: "idle" });
+      return codex.adapter;
+    };
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary("codex");
+    expect(dialog.getByRole("progressbar")).toBeTruthy();
+    fireEvent.click(within(dialog.getByTestId("agent-action")).getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(t.calls.filter((x) => x.op === "agent.cancel_setup").map((x) => x.params)).toEqual([{ agent: "codex" }]);
+    expect(dialog.getByTestId("agent-state").textContent).toBe("Not downloaded");
+    expect(dialog.getByRole("button", { name: "Download" })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("removes a download only after asking", async () => {
+    const { t } = hostWithAgents();
+    let codex = row("codex", "Codex CLI", { state: "idle" }, true);
+    t.handlers["agent.list"] = () => [row("claude_code", "Claude Code", { state: "idle" }, true), codex];
+    t.handlers["agent.remove_download"] = () => {
+      codex = row("codex", "Codex CLI", { state: "idle" });
+      return codex.adapter;
+    };
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary("codex");
+    const removes = () => t.calls.filter((x) => x.op === "agent.remove_download");
+    fireEvent.click(dialog.getByRole("button", { name: "Remove download" }));
+    const confirm = within(dialog.getByRole("alertdialog", { name: "Remove the download of Codex CLI?" }));
+    expect(removes()).toHaveLength(0);
+    fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+    expect(dialog.queryByRole("alertdialog")).toBeNull();
+
+    fireEvent.click(dialog.getByRole("button", { name: "Remove download" }));
+    fireEvent.click(within(dialog.getByRole("alertdialog")).getByRole("button", { name: "Remove download" }));
+    await tick();
+    expect(removes().map((x) => x.params)).toEqual([{ agent: "codex" }]);
+    expect(dialog.queryByRole("alertdialog")).toBeNull();
+    expect(dialog.getByTestId("agent-state").textContent).toBe("Not downloaded");
+    c.dispose();
+  });
+
   it("shows the state but no Download button on a remote host", async () => {
     const { t } = hostWithAgents();
     t.handlers["agent.list"] = () => [row("codex", "Codex CLI", { state: "idle" })];

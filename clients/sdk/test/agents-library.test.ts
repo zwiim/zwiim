@@ -62,6 +62,26 @@ describe("the Agents library", () => {
     });
   });
 
+  it("cancels and removes a download, re-reading the list each time", async () => {
+    const t = setup();
+    let reads = 0;
+    t.transport.handlers["agent.list"] = () => {
+      reads += 1;
+      return [];
+    };
+    const idle = { installed: false, setup: { state: "idle" } };
+    t.transport.handlers["agent.cancel_setup"] = () => idle;
+    t.transport.handlers["agent.remove_download"] = () => idle;
+    expect(await t.controller.cancelAgentSetup("codex")).toEqual(idle);
+    expect(await t.controller.removeAgentDownload("codex")).toEqual(idle);
+    expect(reads).toBe(2);
+    const writes = t.transport.requests.filter((r) => r.op !== "agent.list");
+    expect(writes.map((r) => [r.op, r.params, r.options])).toEqual([
+      ["agent.cancel_setup", { agent: "codex" }, { mutating: false }],
+      ["agent.remove_download", { agent: "codex" }, { mutating: true }],
+    ]);
+  });
+
   it("lists recent projects", async () => {
     const t = setup();
     const project = { path: "/Users/me/app", name: "app", last_used_at: "2026-12-01T00:00:00Z", agents: ["codex"] };
