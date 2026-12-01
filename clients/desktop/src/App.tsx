@@ -765,6 +765,12 @@ export function Workbench({
     </>
   );
 
+  /** New session in the worktree shown, as ⌘N; from the overlay sidebar, the drawer goes so the composer shows. */
+  function newSession() {
+    leaveSideDrawer();
+    selectSession(null);
+  }
+
   const view = (
     <div className="relative flex h-full">
       <SidebarFrame
@@ -778,15 +784,38 @@ export function Workbench({
         reveal={continueRequest !== null || revealAdd}
         folded={browserWide && !!workspace && !readOnly}
         onUnfold={() => setBrowserWide(false)}
+        railTop={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            title={`New session (${hint("new-session")})`}
+            aria-label="New session"
+            disabled={!workspace || readOnly}
+            onClick={newSession}
+          >
+            <Plus />
+          </Button>
+        }
         rail={
-          <ControlCenter
-            compact
-            account={account}
-            remote={remote}
-            updateHint={updates.hint}
-            onSettings={(tab) => setSettings({ tab })}
-            onCheckUpdates={updates.check}
-          />
+          <>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title={`Settings (${hint("settings")})`}
+              aria-label="Settings"
+              onClick={() => setSettings({ tab: "general" })}
+            >
+              <Settings />
+            </Button>
+            <ControlCenter
+              compact
+              account={account}
+              remote={remote}
+              updateHint={updates.hint}
+              onSettings={(tab) => setSettings({ tab })}
+              onCheckUpdates={updates.check}
+            />
+          </>
         }
         footer={
           <>
@@ -829,7 +858,7 @@ export function Workbench({
           size="sm"
           disabled={!workspace || readOnly}
           title={!workspace ? "Choose a worktree first" : readOnly ? "This worktree's sessions are read-only" : undefined}
-          onClick={() => selectSession(null)}
+          onClick={newSession}
         >
           <Plus className="text-muted-foreground" />
           New session
@@ -2118,6 +2147,7 @@ function SidebarFrame({
   children,
   footer,
   rail,
+  railTop,
   reveal = false,
   folded = false,
   onUnfold,
@@ -2135,6 +2165,8 @@ function SidebarFrame({
   footer: React.ReactNode;
   /** The collapsed rail's foot (account and settings). */
   rail: React.ReactNode;
+  /** The collapsed rail's buttons under Show (mockup v24 `.rail`: New session). */
+  railTop?: React.ReactNode;
   /** Show a collapsed sidebar, for work that happens there. */
   reveal?: boolean;
   /** Shown as a rail for now, its own layout kept (the expanded browser). */
@@ -2225,27 +2257,28 @@ function SidebarFrame({
   // The collapsed or narrow window's rail: show, and the account at its foot.
   const railed = (
     <>
-      <Button
-        className="animate-fade-in absolute top-1.5 left-1.5"
-        size="icon-sm"
-        variant="ghost"
-        title={`Show sidebar (${hint("toggle-sidebar")})`}
-        aria-label="Show sidebar"
-        onClick={show}
-      >
-        <PanelLeftOpen />
-      </Button>
-      <Button
-        className="animate-fade-in absolute top-10 left-1.5"
-        size="icon-sm"
-        variant="ghost"
-        title={`Search (${hint("palette")})`}
-        aria-label="Search"
-        onClick={() => runCommand("palette")}
-      >
-        <Search />
-      </Button>
-      <div className="animate-fade-in absolute bottom-2 left-1.5">{rail}</div>
+      <div className="animate-fade-in absolute inset-x-0 top-1.5 flex flex-col items-center gap-1.5">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Show sidebar (${hint("toggle-sidebar")})`}
+          aria-label="Show sidebar"
+          onClick={show}
+        >
+          <PanelLeftOpen />
+        </Button>
+        {railTop}
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Search (${hint("palette")})`}
+          aria-label="Search"
+          onClick={() => runCommand("palette")}
+        >
+          <Search />
+        </Button>
+      </div>
+      <div className="animate-fade-in absolute inset-x-0 bottom-2 flex flex-col items-center gap-1.5">{rail}</div>
     </>
   );
   // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives. Docked

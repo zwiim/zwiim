@@ -46,7 +46,8 @@ from the list).
 | Machine | **Geist Mono** | Anything the system emits: paths, commands, tool rows, branch/worktree names, the Now bar, timers, counts, terminal output, code, diffs |
 
 The rule is semantic, not decorative: if the text came from a filesystem, a
-process, or a clock, it is mono.
+process, or a clock, it is mono. On the desktop, a worktree's name in the
+sidebar uses the UI face (mockup v24); branch names stay mono.
 
 - **Loading:** `@expo-google-fonts/geist` and `@expo-google-fonts/geist-mono`
   via `expo-font`; bundle weights 400/500/600 (sans) and 400/500 (mono). Hold
@@ -1008,14 +1009,15 @@ scoped per surface, so one surface's `.row` never styles another's.
 3. **Sidebar** (mockup v24). Its 44px header has the 18px Z mark, "Zwiim" at
    14/600, a 6px `done` dot while the host is live (any other state gets its
    own line under the header), Search (⌘K) and Hide; no hairline under it.
-   Then New session (⌘N, in the worktree shown), the Workspaces caption with
+   Then New session (⌘N, in the worktree shown; from the overlay drawer it also
+   closes the drawer), the Workspaces caption with
    +, and the tree: a repository row (medium, its branch in mono 11px) with
    its worktrees under it, indented, no rail, each in the UI face with a status
    dot (a ring when idle) and its session count in `faint` 12px. Sessions stay
    as center tabs.
 4. The sidebar's foot sits under a hairline: the Updates card, Automations,
    Settings (⌘,) and the account, which names the host it shows ("Local · this
-   Mac"). The collapsed rail keeps Show and Search at its top and the account at
+   Mac"). The collapsed rail keeps Show, New session and Search at its top, and Settings and the account at
    its foot (update dot on its corner), which opens the same menu, rightward.
 5. Center tabs are 28px pills, the one shown filled (`accent`) and medium. The
    right panel's tabs are 13px words 16px apart, the one shown medium over a

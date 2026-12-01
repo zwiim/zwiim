@@ -103,6 +103,23 @@ describe.each([1000, 800])("a %ipx window", (width) => {
     controller.dispose();
   });
 
+  it("New session in the sidebar's drawer starts one and closes the drawer, so the composer shows", async () => {
+    const { controller } = await mount(width);
+    // A 1000px window keeps the rail: New session, Search and Settings sit on it too (mockup v24 `.rail`).
+    if (width === 1000) {
+      const rail = within(screen.getByRole("button", { name: "Show sidebar" }).closest("aside")!);
+      for (const name of ["New session", "Search", "Settings"]) expect(rail.getByRole("button", { name })).toBeTruthy();
+    }
+    press({ key: "b", ...MOD });
+    const open = drawer("Sidebar")!;
+    const start = within(open).getByRole("button", { name: /^New session/ }) as HTMLButtonElement;
+    expect(start.disabled).toBe(false);
+    fireEvent.click(start);
+    expect(drawer("Sidebar")).toBeNull();
+    expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+    controller.dispose();
+  });
+
   it("⌘⌥B opens the panel's drawer with focus inside, and closes it with focus kept", async () => {
     const { controller } = await mount(width);
     press({ key: "∫", altKey: true, code: "KeyB", ...MOD });
