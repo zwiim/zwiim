@@ -163,6 +163,21 @@ describe("design lint", () => {
         for (const kept of ["animate-tooltip", "animate-popover", "animate-dialog", "animate-drawer", "animate-fade", "presence-"])
           expect(reset, `${open} leaves out ${kept}`).toContain(`[class*="${kept}"]`);
       }
+      // Derived: every token swapped to a fade is left out of both resets, and every left-out family is a fade.
+      const swapped = [...block(":root.reduce-motion {").matchAll(/--animate-([a-z-]+):\s*fade-(?:in|out) /g)].map((m) => m[1]!);
+      expect(swapped.length).toBeGreaterThan(10);
+      for (const open of ["@media (prefers-reduced-motion: reduce)", ":root.reduce-motion\n  :not("]) {
+        const start = css.lastIndexOf(open);
+        const reset = css.slice(start, css.indexOf("animation-duration: 1ms", start));
+        const kept = [...reset.matchAll(/\[class\*="([a-z-]+)"\]/g)].map((m) => m[1]!);
+        for (const name of swapped)
+          expect(kept.some((k) => `animate-${name}`.startsWith(k)), `${open} leaves out animate-${name}`).toBe(true);
+        for (const k of kept)
+          expect(
+            k === "presence-" || k === "animate-fade" || swapped.some((name) => `animate-${name}`.startsWith(k)),
+            `${open} leaves out ${k}, which is no fade`,
+          ).toBe(true);
+      }
       for (const name of ["pop-in", "pop-out", "enter", "rise"])
         expect(block(":root.reduce-motion {")).toMatch(new RegExp(`--animate-${name}:\\s*fade-(in|out) `));
     });
