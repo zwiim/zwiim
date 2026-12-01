@@ -88,7 +88,26 @@ fn hide_after(line: &str, marker: &str) -> String {
 /// `line` with secrets taken out and `home` shown as `~`.
 pub fn scrub(line: &str, home: Option<&str>) -> String {
     let mut line = crate::redact::scrub_secrets(line).into_owned();
-    for marker in ["bearer ", "token=", "key=", "secret=", "password="] {
+    // Query and form values, JSON fields (`"access_token":"…"`, `"api_key": "…"`)
+    // and HTTP credentials; each value ends at a space, quote, `&` or `,`.
+    const MARKERS: &[&str] = &[
+        "bearer ",
+        "basic ",
+        "authorization: ",
+        "token=",
+        "key=",
+        "secret=",
+        "password=",
+        "token\":\"",
+        "token\": \"",
+        "key\":\"",
+        "key\": \"",
+        "secret\":\"",
+        "secret\": \"",
+        "password\":\"",
+        "password\": \"",
+    ];
+    for marker in MARKERS {
         line = hide_after(&line, marker);
     }
     match home.filter(|h| h.len() > 1) {
@@ -148,6 +167,19 @@ mod tests {
         assert_eq!(
             out,
             "2026-11-30 00:06:15 WARN  auth Bearer <redacted> failed for https://x/?token=<redacted>&v=1 with <redacted> in ~/repo"
+        );
+    }
+
+    #[test]
+    fn json_fields_and_http_credentials_are_scrubbed() {
+        let line = r#"refresh failed: {"access_token":"tok123", "api_key": "k456", "client_secret":"s789"} Authorization: Basic dXNlcjpwYXNz"#;
+        let out = scrub(line, None);
+        for secret in ["tok123", "k456", "s789", "dXNlcjpwYXNz"] {
+            assert!(!out.contains(secret), "{out}");
+        }
+        assert_eq!(
+            out,
+            r#"refresh failed: {"access_token":"<redacted>", "api_key": "<redacted>", "client_secret":"<redacted>"} Authorization: <redacted> <redacted>"#
         );
     }
 
