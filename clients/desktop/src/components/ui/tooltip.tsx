@@ -138,8 +138,11 @@ export function Tooltip({
   }, [shown]);
 
   const child = children.props;
+  // Nothing to say (a row whose text all fits): no tooltip at all.
+  const empty = content == null || content === false || content === "";
+  const showing = mounted && !empty;
   const describedBy =
-    [child["aria-describedby"], mounted ? id : undefined]
+    [child["aria-describedby"], showing ? id : undefined]
       .filter(Boolean)
       .join(" ") || undefined;
   return (
@@ -172,7 +175,7 @@ export function Tooltip({
           hide();
         },
       })}
-      {mounted &&
+      {showing &&
         createPortal(
           <span
             ref={tip}

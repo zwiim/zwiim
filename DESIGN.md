@@ -901,8 +901,8 @@ carried over" below. Text size is the existing Zoom setting.
 3. Roles: body 14/22, UI 13/18, metadata 12, section caps 11/600, dialog
    title 18/600, empty-state title 20/600. Dense controls use unitless
    line-heights.
-4. Mono is for code, paths, commands, hashes and branches, and for model names
-   in the composer chip and the model picker.
+4. Mono is for code, paths, commands, hashes and branches, and for the model
+   name in the composer chip. The model picker's rows use the UI face (13/500).
 
 ### Radius
 

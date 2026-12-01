@@ -21,6 +21,7 @@ export function SegmentedControl<T extends string>({
   onChange,
   label,
   disabled,
+  size = "default",
 }: {
   value: T;
   options: Option<T>[];
@@ -28,6 +29,8 @@ export function SegmentedControl<T extends string>({
   label: string;
   /** Every option off at once, as while the host is out of reach. */
   disabled?: boolean;
+  /** `sm`: 24px options in 12px type, for a dense surface such as the model picker. */
+  size?: "default" | "sm";
 }) {
   if (disabled) options = options.map((o) => ({ ...o, disabled: true }));
   const id = useId();
@@ -62,7 +65,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="bg-secondary inline-flex h-8 items-center gap-0.5 rounded-control p-0.5"
+      className={cn("bg-secondary inline-flex items-center gap-0.5 rounded-control p-0.5", size === "sm" ? "h-7" : "h-8")}
     >
       {options.map((o, i) => {
         const reasonId = o.disabled && o.reason ? `${id}-${i}` : undefined;
@@ -78,7 +81,8 @@ export function SegmentedControl<T extends string>({
             onClick={() => !o.disabled && onChange(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              "text-ui inline-flex h-7 items-center gap-1.5 rounded-control px-3 whitespace-nowrap transition-[background-color,color,box-shadow] duration-120 ease-std [&_svg]:size-4 [&_svg]:shrink-0",
+              "inline-flex items-center gap-1.5 rounded-control whitespace-nowrap transition-[background-color,color,box-shadow] duration-120 ease-std [&_svg]:size-4 [&_svg]:shrink-0",
+              size === "sm" ? "h-6 px-2.5 text-xs" : "text-ui h-7 px-3",
               o.value === value
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground",

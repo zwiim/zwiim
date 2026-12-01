@@ -27,6 +27,24 @@ const EXIT_MS = 150;
 /** How long typing pauses before the result count is announced. */
 const COUNT_DELAY_MS = 300;
 
+/** Space kept between the chip and the panel, and between the panel and the window's edge. */
+const GAP = 8;
+const EDGE = 8;
+/** Room above the chip that is enough to open upward, as the composer does, even with more below. */
+const ROOM = 320;
+
+/**
+ * Where the panel opens against the chip (viewport coordinates): above it, as from the composer, unless
+ * the room there is short and there is more below (a chip high on screen); never taller than the
+ * room on that side, so search and settings stay on screen and the list scrolls inside.
+ */
+export function panelPlace(chip: { top: number; bottom: number }, viewport: number): { up: boolean; maxHeight: number } {
+  const above = chip.top - GAP - EDGE;
+  const below = viewport - chip.bottom - GAP - EDGE;
+  const up = above >= ROOM || above >= below;
+  return { up, maxHeight: Math.max(0, Math.min(640, viewport - 160, up ? above : below)) };
+}
+
 /** Whether the panel hangs from the chip's right edge: the left-aligned one would run past the window. */
 export function alignsEnd(chip: { left: number; right: number }, viewport: number): boolean {
   return chip.left + PANEL_WIDTH > viewport && chip.right > viewport - chip.left;
@@ -86,6 +104,7 @@ export function ModelPicker({
   const fast = options.fast ?? null;
   const [open, setOpen] = useState(false);
   const [alignEnd, setAlignEnd] = useState(false);
+  const [place, setPlace] = useState<{ up: boolean; maxHeight: number } | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
   const [act, setAct] = useState<string | null>(null);
@@ -175,6 +194,8 @@ export function ModelPicker({
     reset();
     const rect = chip.current?.getBoundingClientRect();
     setAlignEnd(!!rect && alignsEnd(rect, window.innerWidth));
+    // A chip not laid out yet (no size) keeps the default: above, by the stylesheet's height.
+    setPlace(rect && rect.height > 0 ? panelPlace(rect, window.innerHeight) : null);
     setOpen(true);
   }
 
@@ -376,7 +397,7 @@ export function ModelPicker({
       {hint && <span className="sr-only">{hint}</span>}
       {panel.mounted && (
         <div
-          className={cn("absolute bottom-full z-20 mb-2", alignEnd ? "right-0" : "left-0")}
+          className={cn("absolute z-20", place?.up === false ? "top-full mt-2" : "bottom-full mb-2", alignEnd ? "right-0" : "left-0")}
           aria-hidden={!open || undefined}
           inert={!open}
         >
@@ -388,9 +409,14 @@ export function ModelPicker({
             data-align={alignEnd ? "end" : "start"}
             onKeyDown={onPanelKey}
             onPointerMove={() => keyed && setKeyed(false)}
-            style={{ "--origin": alignEnd ? "bottom right" : "bottom left" } as CSSProperties}
+            style={
+              {
+                "--origin": `${place?.up === false ? "top" : "bottom"} ${alignEnd ? "right" : "left"}`,
+                ...(place && { maxHeight: place.maxHeight }),
+              } as CSSProperties
+            }
             className={cn(
-              "bg-popover text-popover-foreground shadow-pop flex max-h-[min(640px,100vh-160px)] w-[500px] flex-col overflow-hidden rounded-xl border",
+              "bg-popover text-popover-foreground shadow-pop flex max-h-[min(640px,100vh-160px)] w-[500px] flex-col overflow-hidden rounded-card border",
               !open && "animate-menu-out pointer-events-none [animation-duration:150ms]",
             )}
           >

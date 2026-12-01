@@ -1,4 +1,4 @@
-import { memo, useRef, type MutableRefObject, type ReactNode } from "react";
+import { memo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Check, Star } from "lucide-react";
 import type { AgentSummary, SessionOptions } from "@zwiim/sdk";
 import { agentBrand } from "@/components/AgentIcon";
@@ -177,7 +177,7 @@ const SETTING_KIND = { mode: "Mode", effort: "Thinking", fast: "Speed" } as cons
 
 type Handlers = { onHover(e: Entry): void; onPick(e: Entry): void; onStar(e: Entry): void };
 
-const row = "flex h-9 items-center gap-3 rounded-control px-2.5";
+const row = "flex min-h-9 items-center gap-3 rounded-control px-2.5";
 const keyRing = "ring-brand ring-[1.5px] ring-inset";
 
 /**
@@ -208,6 +208,15 @@ const Row = memo(
     context: string | null;
     h: MutableRefObject<Handlers>;
   }) {
+    const nameEl = useRef<HTMLSpanElement>(null);
+    const purposeEl = useRef<HTMLSpanElement>(null);
+    /** What the row cuts off, measured as the pointer comes in: only that goes in the tooltip. */
+    const [cut, setCut] = useState({ name: false, purpose: false });
+    const measure = () => {
+      const n = nameEl.current;
+      const p = purposeEl.current;
+      setCut({ name: !!n && n.scrollWidth > n.clientWidth, purpose: !!p && p.scrollHeight > p.clientHeight + 1 });
+    };
     if (e.setting) {
       const kind = SETTING_KIND[e.setting.kind];
       return (
@@ -246,6 +255,7 @@ const Row = memo(
         aria-disabled={e.blocked ? true : undefined}
         aria-label={label}
         aria-description={description}
+        onPointerEnter={measure}
         onPointerMove={() => !active && h.current.onHover(e)}
         onClick={() => !e.blocked && h.current.onPick(e)}
         className={cn(
@@ -256,10 +266,10 @@ const Row = memo(
           active && ring && keyRing,
         )}
       >
-        <span className="text-foreground max-w-[200px] min-w-28 shrink-0 truncate font-mono text-xs font-medium">
+        <span ref={nameEl} className="text-foreground max-w-[200px] min-w-24 shrink-0 truncate text-ui font-medium">
           <Marked text={e.label} query={query} />
         </span>
-        <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">
+        <span ref={purposeEl} className="text-muted-foreground line-clamp-2 min-w-0 flex-1 py-1.5 text-xs">
           {e.blocked ?? (e.description && <Marked text={e.description} query={query} />)}
         </span>
         {e.kind === "model" && (
@@ -283,13 +293,19 @@ const Row = memo(
       </div>
     );
     if (e.kind !== "model") return option;
-    // The full name and purpose (either may be cut off), and the context window where it is known.
-    const tip = [e.description ? `${e.label} — ${e.description}` : e.label, context && `${context} context`].filter(Boolean).join(" · ");
+    // Only what the row does not already show: a name or purpose it cuts off, and the context window.
+    const tip = [
+      [cut.name && e.label, cut.purpose && e.description].filter(Boolean).join(" — "),
+      context && `${context} context`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <Tooltip content={tip} className="flex w-full">
         {option}
       </Tooltip>
     );
+  
   },
   (a, b) =>
     a.active === b.active &&

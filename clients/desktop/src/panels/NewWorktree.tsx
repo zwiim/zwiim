@@ -245,7 +245,7 @@ export function NewWorktree({
   };
   const body = (
     <>
-      <div className="flex items-center gap-1 border-b px-3 py-2">
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2.5">
         <FolderGit2 className="text-muted-foreground ml-1 size-4 shrink-0" />
         <ControlSelect
           className="text-foreground text-sm font-medium"
@@ -337,7 +337,7 @@ export function NewWorktree({
         disabled={locked}
         onRemove={attachments.remove}
       />
-      <div className="text-muted-foreground flex items-center gap-3 px-4 pb-2 text-xs">
+      <div className="text-muted-foreground flex items-center gap-3 px-4 pb-3 text-xs">
         <span className="min-w-0 flex-1 truncate">
           Gets its own folder and branch <span className="text-faint">· named when it’s created</span>
         </span>
@@ -384,7 +384,7 @@ export function NewWorktree({
           </Button>
         </div>
       ) : (
-        <div className="flex items-center gap-2 px-2 pb-2">
+        <div className={cn("flex shrink-0 items-center gap-1", inline ? "px-2 pb-2" : "h-13 border-t px-2.5")}>
           <div className="flex min-w-0 flex-1 items-center gap-0.5">
             {/* Plan mode is ⇧Tab; Auto is the default, changed inside a session. */}
             {!noAgent && (

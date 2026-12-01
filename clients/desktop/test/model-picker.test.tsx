@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentSummary, ChoiceOption, OptionValue, SessionMode, SessionOptions } from "@zwiim/sdk";
 import { favoriteModels, modelFast, rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { modelEffort } from "@/lib/prefs";
-import { alignsEnd, ModelPicker } from "@/panels/ModelPicker";
+import { alignsEnd, ModelPicker, panelPlace } from "@/panels/ModelPicker";
 import { OpenAgentsContext } from "@/panels/agents/open";
 
 afterEach(cleanup);
@@ -209,6 +209,28 @@ describe("model picker", () => {
       fireEvent.click(option(/^Haiku/));
       expect(onChange).toHaveBeenCalledWith({ model: "haiku" });
     });
+  });
+
+  it("opens where there is room and is never taller than that room, so search and settings stay on screen", () => {
+    // The composer's chip near the window's foot: above, at most 640 and the window less 160.
+    expect(panelPlace({ top: 860, bottom: 888 }, 900)).toEqual({ up: true, maxHeight: 640 });
+    // The New worktree dialog's chip, mid-window: above, only as tall as the room there.
+    expect(panelPlace({ top: 420, bottom: 448 }, 900)).toEqual({ up: true, maxHeight: 404 });
+    // A chip high on the screen opens below it.
+    expect(panelPlace({ top: 120, bottom: 148 }, 900)).toEqual({ up: false, maxHeight: 640 });
+    const spy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ left: 20, right: 200, top: 420, bottom: 448, height: 28 } as DOMRect);
+    const height = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+    try {
+      render(picker());
+      open();
+      expect(dialog().style.maxHeight).toBe("404px");
+    } finally {
+      spy.mockRestore();
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+    }
   });
 
   it("keeps the panel inside the window: it hangs from the chip's right edge when there is no room to the right", () => {
@@ -581,18 +603,30 @@ describe("model picker", () => {
     expect(names()[0]).toMatch(/^Opus/);
   });
 
-  it("shows the full name, purpose and the reported context window in a row's tooltip", () => {
+  it("puts only what a row does not show in its tooltip: the context window, or text it cuts off", () => {
     vi.useFakeTimers();
     try {
       render(<ModelPicker agents={AGENTS} agent="claude_code" options={claudeOptions()} started disabled={false} contextSize={1_000_000} onChange={() => {}} />);
       open();
       fireEvent.pointerEnter(option(/^Sonnet/).parentElement!);
       act(() => void vi.advanceTimersByTime(600));
-      expect(screen.getByRole("tooltip").textContent).toBe("Sonnet — Everyday coding · 1M context");
+      expect(screen.getByRole("tooltip").textContent).toBe("1M context");
       fireEvent.pointerLeave(option(/^Sonnet/).parentElement!);
+      act(() => void vi.advanceTimersByTime(200));
+      // Opus's name and purpose fit: no tooltip repeats them.
       fireEvent.pointerEnter(option(/^Opus/).parentElement!);
+      fireEvent.pointerEnter(option(/^Opus/));
       act(() => void vi.advanceTimersByTime(600));
-      expect(screen.getAllByRole("tooltip").at(-1)!.textContent).toBe("Opus — Most capable");
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      fireEvent.pointerLeave(option(/^Opus/).parentElement!);
+      // A purpose cut off at two lines goes in the tooltip.
+      const purpose = option(/^Haiku/).children[1] as HTMLElement;
+      Object.defineProperty(purpose, "scrollHeight", { configurable: true, value: 60 });
+      Object.defineProperty(purpose, "clientHeight", { configurable: true, value: 36 });
+      fireEvent.pointerEnter(option(/^Haiku/).parentElement!);
+      fireEvent.pointerEnter(option(/^Haiku/));
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByRole("tooltip").textContent).toBe("Quick edits");
     } finally {
       vi.useRealTimers();
     }

@@ -47,6 +47,7 @@ export function PickerSettings({
         <span className={label}>Thinking</span>
         {thinking.levels ? (
           <SegmentedControl
+            size="sm"
             label="Thinking"
             value={effort ?? ""}
             options={thinking.levels.map((l) => ({ value: l.value, label: l.label, disabled: !!l.reason, reason: l.reason ?? undefined }))}
@@ -66,6 +67,7 @@ export function PickerSettings({
         {mode ? (
           <>
             <SegmentedControl
+              size="sm"
               label="Mode"
               value={mode.current}
               options={MODES.map((m) => ({
