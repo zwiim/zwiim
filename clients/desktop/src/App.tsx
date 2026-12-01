@@ -147,6 +147,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   const [pairing, setPairing] = useState<PairTarget | null>(null);
   /** The pairing dialog is pairing (a new link then waits its turn: it is dropped). */
   const pairingBusy = useRef(false);
+  /** The remote Mac can't be reached: its screen covers the workbench, which is inert meanwhile. */
+  const [unreachable, setUnreachable] = useState(false);
   /** Why the window showed this Mac instead of the remote one chosen (never silently, spec §9.2.7). */
   const [notice, setNotice] = useState<string | null>(null);
   /** The splash, shown once as the window opens (spec §9.2.1); a later host switch shows the plain wait. */
@@ -275,6 +277,7 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 
   return (
     <HostProvider value={boot.controller} key={choiceKey(choice)}>
+      <div className="contents" inert={unreachable && choice.kind === "remote"}>
       <Workbench
         bridge={bridge}
         choice={choice}
@@ -284,7 +287,10 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
         notice={notice}
         onDismissNotice={() => setNotice(null)}
       />
-      {choice.kind === "remote" && <RemoteOffline bridge={bridge} hostId={choice.hostId} onLocal={() => choose(LOCAL)} />}
+      </div>
+      {choice.kind === "remote" && (
+        <RemoteOffline bridge={bridge} hostId={choice.hostId} onLocal={() => choose(LOCAL)} onShown={setUnreachable} />
+      )}
       {splash && <SplashOver onDone={() => setSplash(false)} />}
       {pairDialog}
     </HostProvider>

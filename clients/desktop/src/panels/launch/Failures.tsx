@@ -122,7 +122,18 @@ const UNREACHABLE = new Set(["host_offline", "lan_unavailable", "cloud_unavailab
  * chosen: it says so, and offers Try again or this Mac. It never switches by
  * itself; once the Mac answers, it goes.
  */
-export function RemoteOffline({ bridge, hostId, onLocal }: { bridge: NativeBridge; hostId: string; onLocal(): void }) {
+export function RemoteOffline({
+  bridge,
+  hostId,
+  onLocal,
+  onShown,
+}: {
+  bridge: NativeBridge;
+  hostId: string;
+  onLocal(): void;
+  /** It shows, or no longer: the workbench behind it is inert meanwhile. */
+  onShown?(shown: boolean): void;
+}) {
   const controller = useController();
   const conn = useHost((s) => s.connection);
   const reached = useRef(false);
@@ -152,7 +163,9 @@ export function RemoteOffline({ bridge, hostId, onLocal }: { bridge: NativeBridg
   const retry = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (unreachable) retry.current?.focus();
-  }, [unreachable]);
+    onShown?.(unreachable);
+  }, [unreachable, onShown]);
+  useEffect(() => () => onShown?.(false), [onShown]);
   if (!unreachable) return null;
   const seconds = retryAt.current !== null ? Math.max(0, Math.ceil((retryAt.current - now) / 1000)) : null;
   const who = name ?? "The other Mac";
@@ -160,6 +173,7 @@ export function RemoteOffline({ bridge, hostId, onLocal }: { bridge: NativeBridg
     <div
       className="bg-background animate-fade-in fixed inset-0 z-40 flex flex-col items-center justify-center gap-3.5 px-6 text-center"
       role="alertdialog"
+      aria-modal="true"
       aria-labelledby="remote-offline-title"
       data-testid="remote-offline"
     >

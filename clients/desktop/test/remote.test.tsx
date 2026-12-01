@@ -347,6 +347,24 @@ describe("pairing", () => {
     expect(env.studio.handshakes).toBe(0);
   });
 
+  it("says a chosen Mac isn't reachable, over a workbench that takes no keys, and never switches by itself", async () => {
+    const env = setup();
+    await screen.findAllByText("repo-w-local");
+    await pairStudio(env);
+    cleanup();
+    env.cloud.setOnline("host-studio", false);
+    mount(env);
+    const screenOver = await screen.findByTestId("remote-offline", {}, WAIT);
+    expect(screenOver.getAttribute("aria-modal")).toBe("true");
+    expect(screenOver.textContent).toContain("Studio isn't reachable");
+    expect(screen.getByTestId("sidebar").closest("[inert]")).not.toBeNull();
+    expect(currentHost()).toBe("Studio");
+    fireEvent.click(within(screenOver).getByRole("button", { name: "Use this Mac instead" }));
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    expect(screen.queryByTestId("remote-offline")).toBeNull();
+    expect(screen.getByTestId("sidebar").closest("[inert]")).toBeNull();
+  });
+
   it("keeps the pairing and the chosen host across a restart", async () => {
     const env = setup();
     await screen.findAllByText("repo-w-local");
