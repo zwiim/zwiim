@@ -3,11 +3,13 @@ import { ChevronRight, GitCompareArrows, Link2, MoreHorizontal, Search, X } from
 import { hasCapability, listFolder, ZwiimClientError } from "@zwiim/sdk";
 import { FolderIcon, fileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { Tooltip } from "@/components/ui/tooltip";
 import { fileDragProps } from "@/lib/file-drag";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { isModKey } from "@/lib/platform";
+import { shortcut } from "@/lib/shortcuts";
 import { filesHidden, filesIgnored, rememberFilesHidden, rememberFilesIgnored } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
@@ -515,7 +517,7 @@ export function FilesPanel({
                 }
               }}
             />
-            {filter && (
+            {filter ? (
               <button
                 type="button"
                 className="text-muted-foreground hover:text-foreground shrink-0"
@@ -524,6 +526,11 @@ export function FilesPanel({
               >
                 <X className="size-3" />
               </button>
+            ) : (
+              // Quick open by name from anywhere (mockup v24 `.fsearch kbd`).
+              <span aria-hidden>
+                <Kbd keys={shortcut("open-file").combo} />
+              </span>
             )}
           </label>
         )}
