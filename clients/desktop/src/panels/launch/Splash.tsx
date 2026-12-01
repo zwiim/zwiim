@@ -135,11 +135,27 @@ export function SplashOver({ onDone }: { onDone(): void }) {
     return () => window.clearTimeout(t);
   }, [step, opening]);
 
-  // Any key skips it; it never holds focus.
+  // Any key skips it; it never holds focus. While it shows, a plain key stops here, so the key that
+  // skips it never reaches what waits behind (Enter on first run's Open a folder…); a chord with
+  // ⌘, ⌃ or ⌥ (⌘⇧A) still goes on to the app.
   useEffect(() => {
-    const skip = () => setStep("leaving");
+    const plain = (e: KeyboardEvent) => !e.metaKey && !e.ctrlKey && !e.altKey;
+    const swallow = (e: KeyboardEvent) => {
+      if (!plain(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const skip = (e: KeyboardEvent) => {
+      setStep("leaving");
+      swallow(e);
+    };
     window.addEventListener("keydown", skip, true);
-    return () => window.removeEventListener("keydown", skip, true);
+    // Space acts on its key up.
+    window.addEventListener("keyup", swallow, true);
+    return () => {
+      window.removeEventListener("keydown", skip, true);
+      window.removeEventListener("keyup", swallow, true);
+    };
   }, []);
 
   const line =

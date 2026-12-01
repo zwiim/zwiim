@@ -129,6 +129,35 @@ describe("the splash", () => {
   });
 });
 
+describe("the splash over first launch", () => {
+  it("swallows the key that skips it, so nothing behind it acts, but lets chords through", async () => {
+    const t = new FakeTransport();
+    const pickFolder = vi.fn(async () => null);
+    const controller = await connect(t);
+    const done = vi.fn();
+    render(
+      <HostProvider value={controller}>
+        <Workbench bridge={bridge({ pickFolder })} />
+        <SplashOver onDone={done} />
+      </HostProvider>,
+    );
+    await tick();
+    const open = screen.getByRole("button", { name: "Open a folder…" });
+    expect(document.activeElement).toBe(open);
+    const reached = vi.fn();
+    open.addEventListener("keydown", reached);
+    const enter = fireEvent.keyDown(open, { key: "Enter" });
+    // Default prevented and stopped: Enter never activates the button behind.
+    expect(enter).toBe(false);
+    expect(reached).not.toHaveBeenCalled();
+    expect(pickFolder).not.toHaveBeenCalled();
+    fireEvent.keyDown(open, { key: "A", metaKey: true, shiftKey: true });
+    expect(reached).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1), { timeout: 1000 });
+    controller.dispose();
+  });
+});
+
 describe("first launch", () => {
   it("is a checklist in the middle, focused on opening a project, with this Mac's recent projects", async () => {
     const t = new FakeTransport();
