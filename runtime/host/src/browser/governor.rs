@@ -39,9 +39,12 @@ pub const BUDGET_SHARE: u64 = 25;
 pub const RENDERER_BYTES: u64 = 300 << 20;
 pub const MIN_RENDERERS: u32 = 4;
 /// The most tabs the person's own browser, or one automation lane, holds,
-/// and the highest `browser.session_tabs` (a session's own cap) may be. There
-/// is no cap on tabs in all: the memory budget bounds the whole browser.
+/// and the highest `browser.session_tabs` (a session's own cap) may be.
 pub const MAX_TABS: usize = 30;
+/// A safety ceiling on every owner's tabs together, far above any one owner's
+/// cap: the memory budget bounds the browser, but it samples every few
+/// seconds, so a burst of sessions, popups or lanes could overshoot it first.
+pub const MAX_TABS_IN_ALL: usize = 120;
 
 /// The system's memory pressure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

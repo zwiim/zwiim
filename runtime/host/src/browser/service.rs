@@ -2363,8 +2363,9 @@ impl BrowserService {
     /// Whether `owner` may open another tab: within its own cap, a session
     /// holding at most `session_tabs` and the person or a lane at most
     /// [`governor::MAX_TABS`], and while the governor is not refusing new tabs
-    /// (design 11.2, 11.3). Tabs other owners hold never count: the memory
-    /// budget, not a tab count, bounds the browser as a whole.
+    /// (design 11.2, 11.3). Tabs other owners hold count only toward the
+    /// generous [`governor::MAX_TABS_IN_ALL`] safety ceiling; the memory
+    /// budget is what bounds the browser as a whole.
     fn room_for_tab(
         &self,
         inner: &Inner,
@@ -2395,6 +2396,15 @@ impl BrowserService {
             return Err(BrowserError {
                 code: "too_many_tabs",
                 message,
+            });
+        }
+        let all = governor::MAX_TABS_IN_ALL;
+        if inner.tabs.len() >= all {
+            return Err(BrowserError {
+                code: "too_many_tabs",
+                message: format!(
+                    "Zwiim's browser has {all} tabs open across every chat, its most. Close some to open another."
+                ),
             });
         }
         if let Some(why) = self.usage_mut().refuse.clone() {
@@ -4871,6 +4881,49 @@ mod tests {
         assert_eq!(
             refused.message,
             "This chat has 20 browser tabs open, its most. Close one to open another."
+        );
+    }
+
+    /// A lane has its own cap of 30, and says which sign-in is full.
+    #[tokio::test]
+    async fn a_lane_holds_at_most_its_own_tabs() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let svc = service(&fake, &db.conn).await;
+        for _ in 0..governor::MAX_TABS {
+            svc.open(lane("jobsy.example", "main"), None).await.unwrap();
+        }
+        let refused = svc
+            .open(lane("jobsy.example", "main"), None)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "too_many_tabs");
+        assert_eq!(
+            refused.message,
+            "The sign-in for jobsy.example has 30 browser tabs open, its most. Close one to open another."
+        );
+        svc.open(lane("jobsy.example", "second"), None).await.unwrap();
+    }
+
+    /// Every owner's tabs together stop at the safety ceiling, with a message
+    /// that says it is all of Zwiim's browser, not this chat.
+    #[tokio::test]
+    async fn every_owners_tabs_stop_at_the_safety_ceiling() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let svc = service(&fake, &db.conn).await;
+        let per = crate::settings::DEFAULT_SESSION_TABS;
+        for s in 0..governor::MAX_TABS_IN_ALL / per {
+            for _ in 0..per {
+                svc.open(session(&format!("s{s}")), None).await.unwrap();
+            }
+        }
+        assert_eq!(svc.list(None).await.len(), governor::MAX_TABS_IN_ALL);
+        let refused = svc.open(session("fresh"), None).await.unwrap_err();
+        assert_eq!(refused.code, "too_many_tabs");
+        assert_eq!(
+            refused.message,
+            "Zwiim's browser has 120 tabs open across every chat, its most. Close some to open another."
         );
     }
 
