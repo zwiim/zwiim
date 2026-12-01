@@ -79,6 +79,18 @@ function TabMark({ tab }: { tab: BrowserTab }) {
   );
 }
 
+/** ← → Home End move focus between a tab list's tabs (manual activation: Enter or Space shows the tab). */
+function roveTabs(e: React.KeyboardEvent<HTMLElement>) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+  const tabs = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const i = tabs.indexOf(document.activeElement as HTMLElement);
+  if (i < 0 || tabs.length === 0) return;
+  e.preventDefault();
+  const next =
+    e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  tabs[next]!.focus();
+}
+
 /** The row of tabs: the chat's agent tabs, a divider, the person's own; + and ⤢ at the ends. */
 export function BrowserTabStrip({
   tabs,
@@ -113,6 +125,7 @@ export function BrowserTabStrip({
     return (
       <div
         key={t.tab_id}
+        role="presentation"
         className={cn(
           "group/tab rounded-control flex h-7 max-w-37.5 min-w-0 shrink-0 items-center gap-1.5 pr-1 pl-2 text-xs transition-colors duration-100",
           on ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -124,7 +137,17 @@ export function BrowserTabStrip({
             className="flex min-w-0 items-center gap-2 outline-none focus-visible:underline"
             aria-selected={on}
             aria-label={`${label}, ${whose}`}
+            aria-keyshortcuts="Delete"
+            data-tab={t.tab_id}
+            // Roving: only the tab shown is a Tab stop; ← → move between tabs.
+            tabIndex={on || (!selected && t === tabs[0]) ? 0 : -1}
             onClick={() => onSelect(t.tab_id)}
+            onKeyDown={(e) => {
+              if ((e.key === "Delete" || e.key === "Backspace") && !disabled) {
+                e.preventDefault();
+                onClose(t.tab_id);
+              }
+            }}
           >
             <TabMark tab={t} />
             <span className="truncate">{label}</span>
@@ -137,6 +160,8 @@ export function BrowserTabStrip({
             on ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
           )}
           aria-label={`Close ${label}`}
+          // Out of the Tab order: Delete on the tab closes it from the keyboard.
+          tabIndex={-1}
           disabled={disabled}
           onClick={() => onClose(t.tab_id)}
         >
@@ -147,14 +172,12 @@ export function BrowserTabStrip({
   };
   return (
     <div className="flex h-10 shrink-0 items-center gap-0.5 border-b pr-1.5 pl-2">
-      <div
-        className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        role="tablist"
-        aria-label="Browser tabs"
-      >
-        {agents.map(item)}
-        {agents.length > 0 && mine.length > 0 && <span className="bg-border mx-1 h-4 w-px shrink-0" role="separator" aria-hidden />}
-        {mine.map(item)}
+      <div className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="flex h-full min-w-0 shrink-0 items-center gap-0.5" role="tablist" aria-label="Browser tabs" onKeyDown={roveTabs}>
+          {agents.map(item)}
+          {agents.length > 0 && mine.length > 0 && <span className="bg-border mx-1 h-4 w-px shrink-0" role="separator" aria-hidden />}
+          {mine.map(item)}
+        </div>
         <Tooltip content={`New tab ${formatShortcut("Mod+T")}`}>
           <Button size="icon-sm" variant="ghost" aria-label="New tab" disabled={!canOpen} onClick={onNew}>
             <Plus className="size-3.5" />

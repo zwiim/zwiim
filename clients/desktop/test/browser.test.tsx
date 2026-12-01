@@ -286,11 +286,34 @@ describe("browser panel", () => {
     // Agent tabs first, a divider, then the person's own; each says whose it is.
     expect(screen.getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual(["Example, agent's tab", "Mine, your tab"]);
     expect(within(screen.getByRole("tablist")).getAllByRole("separator", { hidden: true })).toHaveLength(1);
+    // The tab list holds tabs: + sits outside it, the closes are out of the Tab order, and ← → rove.
+    expect(within(screen.getByRole("tablist")).queryByRole("button", { name: "New tab" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close Mine" }).tabIndex).toBe(-1);
+    const [first, second] = screen.getAllByRole("tab");
+    expect([first!.tabIndex, second!.tabIndex]).toEqual([0, -1]);
+    act(() => first!.focus());
+    fireEvent.keyDown(first!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(first);
 
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.tab.open")!.params).toEqual({ owner: { kind: "session", session_id: "s1" } });
     expect(screen.getAllByRole("tab").map(tabName)).toContain("New tab");
+  });
+
+  it("closes the focused tab with Delete, as its × does", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.tab.close"] = () => ({});
+    await mount(t, [tab("a")]);
+    const only = screen.getByRole("tab");
+    expect(only.getAttribute("aria-keyshortcuts")).toBe("Delete");
+    fireEvent.keyDown(only, { key: "Delete" });
+    await tick();
+    expect(t.calls.filter((c) => c.op === "browser.tab.close").map((c) => c.params)).toEqual([{ tab_id: "a" }]);
   });
 
   it("announces the Host's refusal when a new tab is past the cap", async () => {
