@@ -84,6 +84,8 @@ export function GraphList({
   const rowId = (i: number) => `${id}-row-${i}`;
 
   const move = (e: React.KeyboardEvent) => {
+    // Keys on the footer's button are the button's: Enter loads more, it opens no commit.
+    if (e.target !== e.currentTarget) return;
     const page = Math.max(1, Math.floor((height || ROW * 10) / ROW) - 1);
     const to: Record<string, number> = {
       ArrowDown: active + 1,
@@ -120,7 +122,13 @@ export function GraphList({
       className="group/list relative min-h-0 flex-1 overflow-auto pb-2 outline-none"
       onScroll={(e) => setScroll(e.currentTarget.scrollTop)}
       onKeyDown={move}
-      onFocus={() => active < 0 && rows.length > 0 && onActive(0)}
+      // Focus picks the first row in view, never the top one: a click on the
+      // footer's "Show older commits" focuses the list too, and the active row
+      // is kept in view, which would jump back to the newest commits.
+      onFocus={(e) => {
+        if (active >= 0 || rows.length === 0) return;
+        onActive(Math.min(rows.length - 1, Math.ceil(e.currentTarget.scrollTop / ROW)));
+      }}
       data-testid="git-log"
     >
       <div className="relative" style={{ height: rows.length * ROW }}>

@@ -191,6 +191,69 @@ describe("git panel", () => {
     expect(within(list).getAllByRole("option")).toHaveLength(2);
   });
 
+  it("pages through a long history with no repeats and no gaps, and ends cleanly", async () => {
+    const t = new FakeTransport();
+    const TOTAL = 450;
+    const sha = (n: number) => n.toString(16).padStart(40, "0");
+    // Newest first, in a straight line: commit n's parent is n + 1.
+    const history = Array.from({ length: TOTAL }, (_, n) => ({
+      hash: sha(n).slice(-7),
+      full_hash: sha(n),
+      author: "Ashish",
+      date: "2026-09-24T00:00:00Z",
+      message: `Commit ${n}`,
+      files: [],
+      pushed: true,
+      parents: n + 1 < TOTAL ? [sha(n + 1)] : [],
+      refs: [],
+    }));
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = (p) => {
+      const skip = p.skip ?? 0;
+      return log(history.slice(skip, skip + (p.limit ?? 100)));
+    };
+    await mount(t, <GitPanel workspace={W1} />);
+    const list = screen.getByRole("listbox", { name: "Commits" });
+    const shown = () => within(list).queryAllByRole("option").map((r) => r.getAttribute("aria-label")!.split(",")[0]!);
+    // Scroll on from where the list is to its end, a screenful at a time, noting rows as they come into view.
+    const seen: string[] = [];
+    const scrollToEnd = () => {
+      for (let top = list.scrollTop; top <= TOTAL * 28; top += 28 * 20) {
+        list.scrollTop = top;
+        fireEvent.scroll(list);
+        for (const label of shown()) if (!seen.includes(label)) seen.push(label);
+      }
+      // Rest at the bottom, the last row in view.
+      list.scrollTop = (seen.length - 1) * 28;
+      fireEvent.scroll(list);
+    };
+    // "Show older commits", pressed as a person does: focus lands in the list first.
+    const showOlder = async () => {
+      const more = screen.getByRole("button", { name: "Show older commits" });
+      const at = list.scrollTop;
+      more.focus();
+      fireEvent.keyDown(more, { key: "Enter" });
+      fireEvent.click(more);
+      await tick();
+      // The view stays where the person was, and no commit opened.
+      expect(list.scrollTop).toBe(at);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // The next row down is the next older commit.
+      expect(shown().at(-1)).not.toBe(seen.at(-1));
+    };
+    scrollToEnd();
+    expect(seen).toEqual(history.slice(0, 200).map((c) => c.message));
+    await showOlder();
+    scrollToEnd();
+    expect(seen).toEqual(history.slice(0, 400).map((c) => c.message));
+    await showOlder();
+    scrollToEnd();
+    expect(seen).toEqual(history.map((c) => c.message));
+    // Every commit is there: nothing more to ask for.
+    expect(screen.queryByRole("button", { name: "Show older commits" })).toBeNull();
+    expect(t.calls.filter((c) => c.op === "git.log").map((c) => c.params.limit)).toEqual([200, 400, 600]);
+  });
+
   it("moves through the rows with the arrows and opens one with Enter", async () => {
     const t = new FakeTransport();
     t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];

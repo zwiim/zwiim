@@ -50,6 +50,7 @@ have their own versions and are listed under Compatibility.
 
 ### Fixed
 - The desktop's "update required" message named the wrong side when this app was the older one; it now says to update this app.
+- In the desktop's Git tab, "Show older commits" jumped the list back to the newest commits (and Enter on it opened a commit); the list now stays where it was and the older commits follow on below.
 
 ### Security
 - None.
