@@ -55,6 +55,8 @@ export function AgentsLibrary({
   );
   const ordered = groups.flatMap((g) => g.agents);
   const current = agents?.find((a) => a.agent === selected) ?? null;
+  // One Tab stop in the list (arrows move within it): the selected row, else the first.
+  const tabStop = ordered.some((a) => a.agent === selected) ? selected : ordered[0]?.agent;
 
   // Nothing picked (or the picked one went away): the first listed.
   useEffect(() => {
@@ -132,6 +134,7 @@ export function AgentsLibrary({
                   group={g.id}
                   percent={percentOf(downloadOf(a, downloads))}
                   selected={a.agent === selected}
+                  tabbable={a.agent === tabStop}
                   onSelect={() => setSelected(a.agent)}
                 />
               ))}
@@ -188,12 +191,15 @@ function Row({
   group,
   percent,
   selected,
+  tabbable,
   onSelect,
 }: {
   agent: AgentSummary;
   group: Group;
   percent: number | null;
   selected: boolean;
+  /** The list's one Tab stop. */
+  tabbable: boolean;
   onSelect(): void;
 }) {
   const downloading = a.adapter?.setup.state === "installing";
@@ -208,6 +214,7 @@ function Row({
       data-agent-row
       data-testid={`agent-row-${a.agent}`}
       aria-current={selected ? "true" : undefined}
+      tabIndex={tabbable ? 0 : -1}
       className={cn(
         "ease-std rounded-control text-ui flex h-9 w-full items-center gap-2 px-2 text-left transition-colors duration-120",
         selected ? "bg-accent" : "hover:bg-muted",

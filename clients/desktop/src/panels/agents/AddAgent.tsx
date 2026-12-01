@@ -51,7 +51,8 @@ export function AddAgent({ onAdded, onClose }: { onAdded(agent: string): void; o
               role="tab"
               id={`${id}-${t.id}`}
               aria-selected={tab === t.id}
-              aria-controls={`${id}-${t.id}-panel`}
+              // Only the shown tab's panel is rendered.
+              aria-controls={tab === t.id ? `${id}-${t.id}-panel` : undefined}
               tabIndex={tab === t.id ? 0 : -1}
               className={cn(
                 "text-ui rounded-control h-7 px-3 transition-colors duration-120 ease-std",
@@ -334,7 +335,8 @@ export function CommandForm({
                 aria-label={`Value of ${r.name.trim() || "the variable"}`}
                 className="flex-1 font-mono"
                 type="password"
-                autoComplete="off"
+                // Not offered to Passwords: it is the agent's, kept in the Host's keychain.
+                autoComplete="new-password"
                 spellCheck={false}
                 placeholder={r.stored ? "Kept in the keychain" : "Value"}
                 value={r.value}

@@ -544,9 +544,9 @@ export function UpdateCard({
           <div className="flex items-center gap-2">
             <p className="text-ui min-w-0 flex-1 font-medium">{card.title}</p>
             {card.ready && (
-              <button className="text-brand shrink-0 text-xs hover:underline" onClick={onSeeChanges}>
+              <Button size="xs" variant="ghost" className="text-brand shrink-0" onClick={onSeeChanges}>
                 What's new
-              </button>
+              </Button>
             )}
           </div>
           <UpdateChoices {...card.choices} onLater={card.ready && card.key ? () => setDismissed(card!.key!) : undefined} />

@@ -439,6 +439,15 @@ describe("agent setup", () => {
     c.dispose();
   });
 
+  it("is one Tab stop in the list, on the selected agent", async () => {
+    const { t } = hostWithAgents();
+    const c = await mountWorkbench(t);
+    const dialog = await openLibrary("codex");
+    const rows = dialog.getAllByRole("button").filter((b) => b.hasAttribute("data-agent-row"));
+    expect(rows.filter((r) => r.tabIndex === 0).map((r) => r.dataset.testid)).toEqual(["agent-row-codex"]);
+    c.dispose();
+  });
+
   it("removes a download only after asking", async () => {
     const { t } = hostWithAgents();
     let codex = row("codex", "Codex CLI", { state: "idle" }, true);
@@ -590,6 +599,9 @@ describe("Add another agent", () => {
     const tab = dialog.getByRole("tab", { name: "ACP registry" });
     fireEvent.keyDown(tab, { key: "ArrowRight" });
     expect(document.activeElement).toBe(dialog.getByRole("tab", { name: "Your own command" }));
+    // Only the shown tab names a panel; the other's isn't rendered.
+    expect(dialog.getByRole("tab", { name: "Your own command" }).getAttribute("aria-controls")).toBeTruthy();
+    expect(tab.hasAttribute("aria-controls")).toBe(false);
     const add = dialog.getByRole("button", { name: "Add agent" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
 
@@ -598,6 +610,8 @@ describe("Add another agent", () => {
     fireEvent.change(dialog.getByLabelText("Arguments"), { target: { value: '--acp --dir "a b"' } });
     fireEvent.click(dialog.getByRole("button", { name: "Add a variable" }));
     fireEvent.change(dialog.getByLabelText("Variable name"), { target: { value: "API_KEY" } });
+    // Never offered to Passwords.
+    expect(dialog.getByLabelText("Value of API_KEY").getAttribute("autocomplete")).toBe("new-password");
     // A variable with no value yet can't be added.
     expect(add.disabled).toBe(true);
     const value = dialog.getByLabelText("Value of API_KEY") as HTMLInputElement;
