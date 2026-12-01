@@ -24,12 +24,21 @@ import { Popover, type PopoverProps } from "./popover";
  *   Items are out of the Tab order (`tabIndex={-1}`); only the arrows move between them.
  */
 
+/**
+ * A menu's enabled, shown items. Never hide a MenuItem with CSS (`display:none`): render it or not. A hidden item can't
+ * take focus, so it would strand the keyboard; these skip `hidden` and `aria-hidden` items as a backstop.
+ */
+const ITEMS = [
+  '[role="menuitem"]:not(:disabled):not([hidden]):not([aria-hidden="true"])',
+  '[role="menuitemradio"]:not(:disabled):not([hidden]):not([aria-hidden="true"])',
+].join(", ");
+
 /** Arrow Up/Down, Home and End move focus between a menu's enabled items (the ARIA menu pattern). */
 export function moveMenuFocus(e: ReactKeyboardEvent<HTMLElement>) {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
   const items = Array.from(
     e.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
+      ITEMS,
     ),
   );
   if (items.length === 0) return;
@@ -59,7 +68,7 @@ if (typeof window !== "undefined")
 export function focusMenu(menu: HTMLElement | null) {
   (clickedByPointer
     ? menu
-    : menu?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)')
+    : menu?.querySelector<HTMLElement>(ITEMS)
   )?.focus();
 }
 

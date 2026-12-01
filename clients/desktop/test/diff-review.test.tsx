@@ -326,10 +326,29 @@ describe("review rows", () => {
     await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review />);
     fireEvent.click(screen.getByRole("button", { name: "View options" }));
     const item = screen.getByRole("menuitem", { name: "Split side by side: off" });
-    expect(item.className).toContain("@xl:hidden");
     fireEvent.click(item);
     expect(window.localStorage.getItem("zwiim.desktop.diff_layout")).toBe('"split"');
     expect(screen.getByRole("radio", { name: "Split" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps the ⋯ menu's keyboard on its items where the header is wide: no hidden Split item", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { width: this.dataset.testid === "diff-review" ? 800 : 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON() {} } as DOMRect;
+    });
+    try {
+      await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review />);
+      const trigger = screen.getByRole("button", { name: "View options" });
+      trigger.focus();
+      // A keyboard click (detail 0): the menu focuses its first item.
+      fireEvent.click(trigger, { detail: 0 });
+      expect(screen.queryByRole("menuitem", { name: /^Split side by side/ })).toBeNull();
+      const first = screen.getByRole("menuitem", { name: "Hide whitespace changes: off" });
+      expect(document.activeElement).toBe(first);
+      fireEvent.keyDown(first, { key: "ArrowUp" });
+      expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Mark all as viewed" }));
+    } finally {
+      width.mockRestore();
+    }
   });
 
   it("drops what a narrow header has no room for, instead of drawing one label over another", async () => {

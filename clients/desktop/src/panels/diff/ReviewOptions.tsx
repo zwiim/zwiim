@@ -9,6 +9,7 @@ export function ReviewOptions({
   hideWhitespace,
   split,
   onSplit,
+  narrow,
   onHideWhitespace,
   onAllViewed,
 }: {
@@ -16,13 +17,15 @@ export function ReviewOptions({
   /** Split side by side; the header's own switch for it shows only where it has room. */
   split: boolean;
   onSplit(on: boolean): void;
+  /** The header has no room for its Split switch, so the menu carries it. */
+  narrow: boolean;
   onHideWhitespace(on: boolean): void;
   onAllViewed(): void;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
-  const toggle = (label: string, on: boolean, set: (on: boolean) => void, className?: string) => (
-    <MenuItem aria-label={`${label}: ${on ? "on" : "off"}`} className={className} onSelect={() => set(!on)}>
+  const toggle = (label: string, on: boolean, set: (on: boolean) => void) => (
+    <MenuItem aria-label={`${label}: ${on ? "on" : "off"}`} onSelect={() => set(!on)}>
       {label}
       <MenuSwitch on={on} />
     </MenuItem>
@@ -43,7 +46,7 @@ export function ReviewOptions({
         </Button>
       </Tooltip>
       <Menu open={open} anchor={anchor} side="bottom" align="end" label="View options" className="w-60" onClose={() => setOpen(false)}>
-        {toggle("Split side by side", split, onSplit, "@xl:hidden")}
+        {narrow && toggle("Split side by side", split, onSplit)}
         {toggle("Hide whitespace changes", hideWhitespace, onHideWhitespace)}
         <div className="bg-border my-1 h-px" role="separator" />
         <MenuItem onSelect={onAllViewed}>Mark all as viewed</MenuItem>

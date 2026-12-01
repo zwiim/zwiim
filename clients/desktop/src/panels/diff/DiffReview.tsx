@@ -3,7 +3,7 @@
 // a file's changes show. ↑ ↓ (and J K) move between rows, Enter (or a click)
 // shows a file's changes on their own, and V marks one viewed and moves on.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, Columns2, Maximize2, Minimize2, Rows2 } from "lucide-react";
 import type { DiffFile } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,9 @@ import { usePref } from "@/lib/use-pref";
 import { JumpMenu } from "./JumpMenu";
 import { ReviewOptions } from "./ReviewOptions";
 import { ReviewRow } from "./ReviewRow";
+
+/** The header's width from which its Unified/Split switch shows (`@xl`, 36rem). */
+const SPLIT_ROOM = 576;
 
 /** "3 of 8 viewed" and its bar, as the header has room: the text from 672px, the bar from 768px. */
 function Progress({ viewed, total }: { viewed: number; total: number }) {
@@ -105,6 +108,21 @@ export function DiffReview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusN, files.some((f) => f.path === focus?.path)]);
 
+  // Narrower than the header's Split switch needs (576px, `@xl`): the ⋯ menu carries Split instead. Measured, not
+  // CSS-hidden, because a hidden menu item would still take the menu's keyboard focus.
+  const box = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(true);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const measure = () => setNarrow(node.getBoundingClientRect().width < SPLIT_ROOM);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.defaultPrevented || typing(e.target)) return;
     if (e.key === "ArrowDown" || matches(e, shortcut("review-next").combo)) step(1);
@@ -125,7 +143,7 @@ export function DiffReview({
 
   return (
     // A container, so the header drops what it has no room for in a narrow panel instead of drawing over itself.
-    <div className="@container flex h-full min-h-0 flex-col" data-testid="diff-review">
+    <div ref={box} className="@container flex h-full min-h-0 flex-col" data-testid="diff-review">
       <PanelToolbar label="Review">
         <Tooltip content="Back to the list">
           <Button size="icon-sm" variant="ghost" aria-label="Back to the list" onClick={onClose}>
@@ -162,6 +180,7 @@ export function DiffReview({
           hideWhitespace={hideWhitespace}
           split={layout === "split"}
           onSplit={(on) => rememberDiffLayout(on ? "split" : "unified")}
+          narrow={narrow}
           onHideWhitespace={rememberDiffHideWhitespace}
           onAllViewed={() => onViewed(files, true)}
         />
