@@ -27,7 +27,7 @@ export function ScopePicker({
         ref={anchor}
         type="button"
         className={cn(
-          "hover:bg-muted focus-visible:ring-ring/50 flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-control px-2 text-ui whitespace-nowrap transition-colors outline-none focus-visible:ring-2",
+          "hover:bg-muted focus-visible:ring-ring/50 flex h-7 max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-control px-2 text-ui whitespace-nowrap transition-colors outline-none focus-visible:ring-2",
           open && "bg-muted",
         )}
         aria-haspopup="menu"
@@ -35,7 +35,7 @@ export function ScopePicker({
         aria-label={`Compare: ${label} ${detail}`.trim()}
         onClick={() => setOpen((o) => !o)}
       >
-        <span className="shrink-0">{label}</span>
+        <span className="min-w-8 truncate">{label}</span>
         {detail && <span className="text-faint min-w-0 truncate font-mono text-xs">{detail}</span>}
         <ChevronDown className="text-faint size-3 shrink-0" />
       </button>

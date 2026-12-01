@@ -252,31 +252,27 @@ describe("word highlights", () => {
 });
 
 describe("file cards", () => {
-  it("fold and unfold; deleted and too-large files start folded", async () => {
+  it("shows every card's changes with no fold, and opens the file from the card's header", async () => {
     const t = cardHost([
       file("a.rs"),
       file("gone.rs", { change: "deleted", additions: 0, deletions: 2 }),
       file("big.json", { too_large: true, additions: null, deletions: null }),
     ], { "gone.rs": "@@ -1,2 +0,0 @@\n-x\n-y\n" });
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    const fold = (path: string) => within(cardOf(path)).getAllByRole("button")[0]!;
-    expect(fold("a.rs").getAttribute("aria-expanded")).toBe("true");
-    expect(fold("gone.rs").getAttribute("aria-expanded")).toBe("false");
-    expect(fold("big.json").getAttribute("aria-expanded")).toBe("false");
-    // Folded cards ask the Host nothing.
-    expect(diffCalls(t).filter((p) => p.file).map((p) => p.file)).toEqual(["a.rs"]);
-
-    fireEvent.click(fold("a.rs"));
-    expect(cardOf("a.rs").querySelector("table")).toBeNull();
-    fireEvent.click(fold("gone.rs"));
+    const onOpenFile = vi.fn();
+    await mount(t, <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} />);
+    expect(screen.getAllByTestId("diff-card").flatMap((c) => [...c.querySelectorAll("[aria-expanded]")])).toEqual([]);
     await tick();
     expect([...cardOf("gone.rs").querySelectorAll("tr[data-kind]")].map((r) => r.getAttribute("data-kind"))).toEqual(["del", "del"]);
-    fireEvent.click(fold("big.json"));
     expect(cardOf("big.json").textContent).toContain("Too large to show here.");
-    expect(within(cardOf("big.json")).getByRole("button", { name: "Open file" })).toBeTruthy();
+    // A too-large file is never asked for.
+    expect(diffCalls(t).filter((p) => p.file).map((p) => p.file).sort()).toEqual(["a.rs", "gone.rs"]);
+    fireEvent.click(within(cardOf("a.rs")).getByRole("button", { name: "Open a.rs" }));
+    expect(onOpenFile).toHaveBeenCalledWith("a.rs");
+    // A deleted file has nothing to open.
+    expect(within(cardOf("gone.rs")).queryByRole("button", { name: "Open gone.rs" })).toBeNull();
   });
 
-  it("moves with J and K, and V marks the file viewed, folds it and goes on", async () => {
+  it("moves with J and K, and V marks the file viewed and goes on", async () => {
     const t = cardHost([file("a.rs"), file("b.rs"), file("c.rs")]);
     await mount(t, <DiffPanel workspace={worktree()} review />);
     const current = () => screen.getAllByTestId("diff-card").find((c) => c.getAttribute("aria-current"))?.dataset.path;
@@ -292,11 +288,10 @@ describe("file cards", () => {
     expect(current()).toBe("c.rs");
     const b = within(cardOf("b.rs"));
     expect(b.getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("true");
-    expect(b.getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByTestId("diff-review").textContent).toContain("1 of 3 viewed");
-    // Unmarked from its header, it opens again.
+    // Unmarked from its header.
     fireEvent.click(b.getByRole("button", { name: "Viewed b.rs" }));
-    expect(b.getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("true");
+    expect(b.getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("false");
     // Keys typed into a field are the field's.
     fireEvent.click(screen.getByRole("button", { name: /^3 files/ }));
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "j" });
@@ -352,8 +347,6 @@ describe("file cards", () => {
     expect(cardOf("changed.png").textContent).toContain("Before · 3 B");
     expect(imgs("added.png")).toEqual([["After", "data:image/png;base64,AAAA"]]);
     expect(cardOf("added.png").textContent).toContain("New image");
-    // A deleted image starts folded, like any deleted file.
-    fireEvent.click(within(cardOf("gone.png")).getAllByRole("button")[0]!);
     await tick();
     expect(imgs("gone.png")).toEqual([["Before", "data:image/png;base64,AAAA"]]);
     expect(diffCalls(t).filter((p) => p.file).every((p) => p.images === true && !p.whole_file)).toBe(true);
@@ -376,21 +369,50 @@ describe("file cards", () => {
     expect(text()).toContain("whitespace-pre");
   });
 
-  it("marks every file viewed, or folds and opens them all, from the options", async () => {
+  it("marks every file viewed from the options, which hold no expand or collapse", async () => {
     const t = cardHost([file("a.rs"), file("b.rs")]);
     await mount(t, <DiffPanel workspace={worktree()} review />);
-    const open = () => screen.getAllByTestId("diff-card").map((c) => within(c).getAllByRole("button")[0]!.getAttribute("aria-expanded"));
-    const choose = (name: string) => {
-      fireEvent.click(screen.getByRole("button", { name: "View options" }));
-      fireEvent.click(screen.getByRole("menuitem", { name }));
-    };
-    choose("Collapse all files");
-    expect(open()).toEqual(["false", "false"]);
-    choose("Expand all files");
-    expect(open()).toEqual(["true", "true"]);
-    choose("Mark all as viewed");
-    expect(open()).toEqual(["false", "false"]);
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+    const items = screen.getAllByRole("menuitem").map((i) => i.getAttribute("aria-label") ?? i.textContent);
+    expect(items).toEqual([
+      "Split side by side: off",
+      "Hide whitespace changes: off",
+      "Wrap long lines: on",
+      "Show whole files: off",
+      "Mark all as viewed",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark all as viewed" }));
     expect(screen.getByTestId("diff-review").textContent).toContain("2 of 2 viewed");
+  });
+
+  it("switches to Split from the options where the header has no room for its own switch", async () => {
+    const t = cardHost([file("a.rs")]);
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+    const item = screen.getByRole("menuitem", { name: "Split side by side: off" });
+    expect(item.className).toContain("@xl:hidden");
+    fireEvent.click(item);
+    expect(window.localStorage.getItem("zwiim.desktop.diff_layout")).toBe('"split"');
+    expect(screen.getByRole("radio", { name: "Split" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("drops what a narrow header has no room for, instead of drawing one label over another", async () => {
+    const t = cardHost([file("a.rs")]);
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    const review = screen.getByTestId("diff-review");
+    expect(review.className).toContain("@container");
+    // The scope's label truncates inside its button rather than spilling onto "1 file".
+    const scope = within(review).getByRole("button", { name: /^Compare:/ });
+    expect(scope.className).toContain("overflow-hidden");
+    expect((scope.firstElementChild as HTMLElement).className).toContain("truncate");
+    expect(within(review).getByTitle("Files you marked viewed").className).toMatch(/\bhidden\b.*@2xl:flex/);
+    expect(within(review).getByRole("radiogroup", { name: "Layout" }).parentElement!.className).toBe("hidden @xl:flex");
+  });
+
+  it("keeps the cards' sticky headers inside the list, under the header's menus", async () => {
+    const t = cardHost([file("a.rs")]);
+    await mount(t, <DiffPanel workspace={worktree()} review />);
+    expect(screen.getByRole("region", { name: "Changes" }).className).toContain("isolate");
   });
 
   it("draws a big file a thousand lines at a time", async () => {

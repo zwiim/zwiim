@@ -1,9 +1,9 @@
 // One file of the review: a header that stays in view while its lines
-// scroll past, and its changes, loaded once the card is open and nears the
-// view. Folded, it is only its header.
+// scroll past, and its changes, loaded once the card nears the view. A
+// click on the header opens the file.
 
 import { useMemo, useRef, useState, type RefObject } from "react";
-import { Check, ChevronDown, FileText } from "lucide-react";
+import { Check } from "lucide-react";
 import { fullFile, type DiffFile, type DiffRequest, type FileLine } from "@zwiim/sdk";
 import { previewKind } from "@zwiim/preview";
 import { Button } from "@/components/ui/button";
@@ -64,13 +64,11 @@ export function DiffCard({
   revision,
   active,
   current,
-  folded,
   viewed,
   layout,
   wrap,
   whole,
   scroller,
-  onFold,
   onViewed,
   onOpenFile,
   onAsk,
@@ -84,14 +82,12 @@ export function DiffCard({
   active: boolean;
   /** The card the review is at. */
   current: boolean;
-  folded: boolean;
   viewed: boolean;
   layout: DiffLayout;
   wrap: boolean;
   /** Every line, nothing folded. */
   whole: boolean;
   scroller: RefObject<HTMLElement | null>;
-  onFold(folded: boolean): void;
   onViewed(): void;
   onOpenFile(path: string): void;
   /** Ask the chat about one line; absent while the worktree has no chat. */
@@ -105,11 +101,20 @@ export function DiffCard({
     file,
     image ? { ...request, images: true } : { ...request, whole_file: true },
     revision,
-    active && near && !folded && (image || (!file.binary && !file.too_large)),
+    active && near && (image || (!file.binary && !file.too_large)),
   );
   const [dir, name] = splitPath(file.path);
   const { letter, label, className } = LETTER[file.change];
-  const open = !folded;
+  const what = (
+    <>
+      <span className={cn("w-3 shrink-0 text-center font-mono text-2xs font-semibold", className)} title={label}>
+        {letter}
+      </span>
+      <CardPath file={file} />
+      <Counts file={file} />
+      {!file.binary && !file.too_large && <Blocks file={file} />}
+    </>
+  );
 
   return (
     <section
@@ -120,28 +125,19 @@ export function DiffCard({
       data-path={file.path}
       data-testid="diff-card"
     >
-      <header
-        className={cn(
-          "bg-card sticky top-0 z-10 flex h-9 items-center gap-2 rounded-t-card px-2 text-ui",
-          open ? "border-border border-b" : "rounded-b-card",
+      <header className="bg-card border-border sticky top-0 z-10 flex h-9 items-center gap-2 rounded-t-card border-b px-2 text-ui">
+        {file.change === "deleted" ? (
+          <span className="flex min-w-0 flex-1 items-center gap-2 pl-1">{what}</span>
+        ) : (
+          <button
+            type="button"
+            className="hover:bg-muted focus-visible:ring-ring/50 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control pl-1 text-left outline-none transition-colors focus-visible:ring-2"
+            aria-label={`Open ${file.path}`}
+            onClick={() => onOpenFile(file.path)}
+          >
+            {what}
+          </button>
         )}
-      >
-        <button
-          type="button"
-          className="text-faint hover:bg-muted hover:text-foreground grid size-6 shrink-0 place-items-center rounded-control transition-colors"
-          aria-expanded={open}
-          aria-label={open ? `Fold ${file.path}` : `Unfold ${file.path}`}
-          onClick={() => onFold(open)}
-        >
-          <ChevronDown className={cn("size-3.5 transition-transform duration-150", folded && "-rotate-90")} />
-        </button>
-        <span className={cn("w-3 shrink-0 text-center font-mono text-2xs font-semibold", className)} title={label}>
-          {letter}
-        </span>
-        <CardPath file={file} />
-        <Counts file={file} />
-        {!file.binary && !file.too_large && <Blocks file={file} />}
-        <span className="flex-1" />
         <Tooltip content="Mark as viewed (V)">
           <button
             type="button"
@@ -164,32 +160,23 @@ export function DiffCard({
             Viewed
           </button>
         </Tooltip>
-        {file.change !== "deleted" && (
-          <Tooltip content="Open file">
-            <Button size="icon-sm" variant="ghost" className="size-6" aria-label={`Open ${file.path}`} onClick={() => onOpenFile(file.path)}>
-              <FileText className="size-3.5" />
-            </Button>
-          </Tooltip>
-        )}
       </header>
-      {open && (
-        <div className={cn("[content-visibility:auto]", !wrap && "overflow-x-auto")}>
-          <Body
-            file={file}
-            name={name}
-            dir={dir}
-            image={image}
-            state={state}
-            layout={layout}
-            wrap={wrap}
-            whole={whole}
-            ignoringWhitespace={!!request.ignore_whitespace}
-            onRetry={retry}
-            onOpenFile={onOpenFile}
-            onAsk={onAsk && ((at) => onAsk(file.path, at))}
-          />
-        </div>
-      )}
+      <div className={cn("[content-visibility:auto]", !wrap && "overflow-x-auto")}>
+        <Body
+          file={file}
+          name={name}
+          dir={dir}
+          image={image}
+          state={state}
+          layout={layout}
+          wrap={wrap}
+          whole={whole}
+          ignoringWhitespace={!!request.ignore_whitespace}
+          onRetry={retry}
+          onOpenFile={onOpenFile}
+          onAsk={onAsk && ((at) => onAsk(file.path, at))}
+        />
+      </div>
     </section>
   );
 }
