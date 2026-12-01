@@ -1255,7 +1255,7 @@ export interface AgentSummary {
   custom?: boolean;
   /** Where an added agent came from; null for the others. Capability `agent.custom`. */
   source?: "registry" | "manual" | null;
-  /** What an added agent runs; null for the others. Capability `agent.custom`. */
+  /** What an added agent runs; null for the others, and for a paired device. Capability `agent.custom`. */
   definition?: CustomAgentDefinition | null;
 }
 

@@ -645,8 +645,17 @@ pub struct AgentSummary {
 }
 
 /// The host's agents and whether each can be used. Detection only: nothing is
-/// installed.
-pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<Vec<AgentSummary>> {
+/// installed. A paired device is not told what an added agent runs (its
+/// command and arguments may name home paths or carry tokens): `definition`
+/// is null for it.
+pub async fn agent_list(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<crate::web::auth::Principal>>,
+) -> ZResult<Vec<AgentSummary>> {
+    let device = matches!(
+        principal,
+        Some(Extension(crate::web::auth::Principal::Device(_)))
+    );
     use crate::acp::error::AcpError;
     let settings =
         crate::db::service::agent_setting_service::list_map_by_agent_type(&state.db.conn)
@@ -709,6 +718,7 @@ pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<V
             crate::session_options::learn_in_background(state.clone(), agent);
         }
         let (source, definition) = super::agents::custom_fields(agent);
+        let definition = definition.filter(|_| !device);
         out.push(AgentSummary {
             agent,
             name: crate::acp::registry::get_agent_meta(agent).name.to_string(),

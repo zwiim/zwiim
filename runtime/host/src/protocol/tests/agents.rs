@@ -215,6 +215,20 @@ async fn your_own_command_keeps_its_environment_in_the_keychain_only() {
         json!({"description": "", "command": "/bin/echo", "args": ["--acp"], "env": ["API_KEY"], "supports_mcp": true})
     );
 
+    // A paired device sees the agent, but not what it runs.
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, list) = h.call_as(&device, "agent.list", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let seen = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["agent"] == "custom:my-agent")
+        .expect("listed to the device");
+    assert_eq!(seen["source"], "manual");
+    assert!(seen["definition"].is_null(), "{seen}");
+    assert!(!list.to_string().contains("/bin/echo"));
+
     // At launch the value joins the agent's environment.
     let mut from_memory = std::collections::BTreeMap::new();
     crate::agent_library::apply_env_from(

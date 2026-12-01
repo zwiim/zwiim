@@ -803,7 +803,8 @@ use serde::{Deserialize, Serialize};
 /// installed version; `agent.remove_download {agent}` deletes Zwiim's copy
 /// of a host-managed adapter and ends its running sessions, its chats and
 /// sign-in kept (`invalid_request` while it downloads). Both answer with the
-/// adapter's state, like `agent.setup`, and need local authority.
+/// adapter's state, like `agent.setup`, and need local authority. A paired
+/// device's `agent.list` carries no added agent's `definition` (null).
 /// `agent.manage_download`.
 pub const PROTOCOL_REVISION: u32 = 59;
 
