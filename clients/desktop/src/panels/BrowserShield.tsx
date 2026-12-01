@@ -245,7 +245,10 @@ function SiteAccess({ sessionId, sites, onSites }: { sessionId: string; sites: s
               ))}
             </ul>
           ) : (
-            <p className="text-muted-foreground text-xs">Add a site. Until one is listed, the agent may open any site.</p>
+            // An empty list is any site to the Host: say so plainly, as removing the last site widens access.
+            <p className="text-warn-text text-xs" role="status">
+              No site listed: the agent may open any site until you add one.
+            </p>
           )}
           <form
             className="mt-1 flex gap-2"

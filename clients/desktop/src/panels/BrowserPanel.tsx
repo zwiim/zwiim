@@ -358,7 +358,11 @@ export function BrowserPanel({
           Click an element on the page to add it to your next message. Esc cancels.
         </p>
       )}
-      {error && <p className="text-destructive border-b px-3 py-1.5 text-xs">{error}</p>}
+      {error && (
+        <p className="text-destructive border-b px-3 py-1.5 text-xs" role="alert">
+          {error}
+        </p>
+      )}
       {saved && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
           {saved}

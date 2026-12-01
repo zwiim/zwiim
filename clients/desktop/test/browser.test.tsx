@@ -293,6 +293,20 @@ describe("browser panel", () => {
     expect(screen.getAllByRole("tab").map(tabName)).toContain("New tab");
   });
 
+  it("announces the Host's refusal when a new tab is past the cap", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    const message = "This chat has 20 browser tabs open, its most. Close one to open another.";
+    t.handlers["browser.tab.open"] = () => {
+      throw new ZwiimClientError("too_many_tabs", message);
+    };
+    await mount(t, [tab("a")]);
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    await tick();
+    expect(screen.getByRole("alert").textContent).toBe(message);
+  });
+
   it("with no tab open, says so and offers a new one", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.tab.open"] = (p) => tab("n", { owner: p.owner, url: "about:blank", title: "", position: 1 });
@@ -912,13 +926,22 @@ describe("browser panel", () => {
     fireEvent.change(input, { target: { value: "bad site" } });
     fireEvent.submit(input.closest("form")!);
     await tick();
-    expect(screen.getByRole("alert").textContent).toContain("is not a site");
+    expect(within(dialog).getByRole("alert").textContent).toContain("is not a site");
     expect(input.value).toBe("bad site");
 
     fireEvent.click(screen.getByLabelText("Remove github.com"));
     await tick();
     expect(t.calls.filter((c) => c.op === "browser.sites.set").at(-1)!.params).toEqual({ session_id: "s1", sites: ["docs.rs"] });
     expect(screen.queryByText("github.com")).toBeNull();
+
+    // Removing the last listed site widens access, and the dialog says so.
+    fireEvent.click(screen.getByLabelText("Remove docs.rs"));
+    await tick();
+    expect(t.calls.filter((c) => c.op === "browser.sites.set").at(-1)!.params).toEqual({ session_id: "s1", sites: [] });
+    expect(within(dialog).getByRole("status").textContent).toBe("No site listed: the agent may open any site until you add one.");
+    fireEvent.change(input, { target: { value: "docs.rs" } });
+    fireEvent.submit(input.closest("form")!);
+    await tick();
 
     // Any site clears the list.
     fireEvent.click(within(dialog).getByRole("radio", { name: "Any site" }));
