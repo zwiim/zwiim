@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import {
   hasCapability,
+  isClientError,
   openTarget,
   type ConnectionMode,
   type ConnectionPath,
@@ -146,6 +147,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   const [pairing, setPairing] = useState<PairTarget | null>(null);
   /** The pairing dialog is pairing (a new link then waits its turn: it is dropped). */
   const pairingBusy = useRef(false);
+  /** Why the window showed this Mac instead of the remote one chosen (never silently, spec §9.2.7). */
+  const [notice, setNotice] = useState<string | null>(null);
   /** The splash, shown once as the window opens (spec §9.2.1); a later host switch shows the plain wait. */
   const [splash, setSplash] = useState(true);
   // The macOS menu bar, from the shortcut registry; its items follow what the workbench runs.
@@ -204,8 +207,15 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
         controller = c;
         if (disposed) c?.dispose();
       },
-      () => {
-        if (!disposed) choose(LOCAL);
+      (e: unknown) => {
+        if (disposed) return;
+        // It can never be reached from here (not paired any more, or no way to in this build).
+        setNotice(
+          isClientError(e, "device_refused")
+            ? "The Mac this window showed is no longer paired with this computer. Showing this Mac instead."
+            : `The Mac this window showed can't be reached from here (${errorMessage(e)}). Showing this Mac instead.`,
+        );
+        choose(LOCAL);
       },
     );
     // Closing the window (or switching hosts) only drops this connection;
@@ -271,6 +281,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
         onChoose={choose}
         onPair={setPairing}
         link={{ mode, path, onMode: chooseMode }}
+        notice={notice}
+        onDismissNotice={() => setNotice(null)}
       />
       {choice.kind === "remote" && <RemoteOffline bridge={bridge} hostId={choice.hostId} onLocal={() => choose(LOCAL)} />}
       {splash && <SplashOver onDone={() => setSplash(false)} />}
@@ -307,8 +319,13 @@ export function Workbench({
   onChoose,
   onPair,
   link,
+  notice = null,
+  onDismissNotice,
 }: {
   bridge: NativeBridge;
+  /** Said once over the middle, until dismissed: why this host is the one shown. */
+  notice?: string | null;
+  onDismissNotice?(): void;
   /** The host shown; this computer's unless one was chosen. */
   choice?: HostChoice;
   onChoose?(choice: HostChoice): void;
@@ -718,7 +735,19 @@ export function Workbench({
 
   // One strip under the tabs when the link to the Host is really gone (spec §9.2.5).
   const stripModel = useConnectionStrip(remote, startHost);
-  const strip = <ConnectionStrip model={stripModel} />;
+  const strip = (
+    <>
+      {notice && (
+        <div className="bg-brand-soft text-ui flex min-h-10 shrink-0 items-center gap-2.5 border-b px-4 py-1.5" role="status" data-testid="host-notice">
+          <span className="min-w-0 flex-1">{notice}</span>
+          <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={onDismissNotice}>
+            <X />
+          </Button>
+        </div>
+      )}
+      <ConnectionStrip model={stripModel} />
+    </>
+  );
 
   const view = (
     <div className="relative flex h-full">

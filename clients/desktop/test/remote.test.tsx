@@ -369,6 +369,12 @@ describe("pairing", () => {
     mount(env);
     await screen.findAllByText("repo-w-local", {}, WAIT);
     expect(currentHost()).toBe("This computer");
+    // Never silently: the window says why, until dismissed.
+    expect(screen.getByTestId("host-notice").textContent).toContain(
+      "The Mac this window showed is no longer paired with this computer. Showing this Mac instead.",
+    );
+    fireEvent.click(within(screen.getByTestId("host-notice")).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("host-notice")).toBeNull();
   });
 });
 
