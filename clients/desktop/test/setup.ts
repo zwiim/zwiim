@@ -1,7 +1,7 @@
 // Node's own (file-less) localStorage shadows jsdom's; tests get an
 // in-memory one, emptied before each test. (Node-environment tests have no
 // window.)
-import { beforeEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 
 const storage = new Map<string, string>();
 if (typeof window !== "undefined") {
@@ -43,4 +43,28 @@ if (typeof window !== "undefined") {
       return base?.get?.call(this) ?? 0;
     },
   });
+}
+
+// jsdom has no matchMedia, so motion code would read "can't tell". Tests run with the system's Reduce motion off,
+// as most people's is; a test can stub its own.
+if (typeof window !== "undefined" && !window.matchMedia) {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
+// A closed dialog plays its exit from a copy for 150ms; the copies of a test's last dialogs go with the test.
+if (typeof window !== "undefined") {
+  afterEach(() => document.querySelectorAll("[data-dialog-ghost]").forEach((g) => g.remove()));
 }

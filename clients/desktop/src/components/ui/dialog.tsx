@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 
@@ -96,13 +95,18 @@ export function Dialog({
         if (opener?.isConnected && (document.activeElement === document.body || document.activeElement === null)) {
           opener.focus();
         }
-        const reduce = prefersReducedMotion(true);
-        if (reduce) return;
+        // Its exit plays from a copy; under reduced motion the swapped tokens make that a fade (DESIGN.md "Motion").
         const ghost = node.cloneNode(true) as HTMLElement;
         ghost.setAttribute("aria-hidden", "true");
+        ghost.setAttribute("data-dialog-ghost", "");
         ghost.inert = true;
         ghost.style.pointerEvents = "none";
         ghost.querySelectorAll("[data-state]").forEach((el) => el.setAttribute("data-state", "closed"));
+        // A copy to look at only: no ids or test ids that would name it alongside the page's own.
+        [ghost, ...ghost.querySelectorAll("[id], [data-testid]")].forEach((el) => {
+          el.removeAttribute("id");
+          el.removeAttribute("data-testid");
+        });
         ghost.setAttribute("data-state", "closed");
         document.body.appendChild(ghost);
         setTimeout(() => ghost.remove(), EXIT_MS);

@@ -223,6 +223,30 @@ describe("Popover focus", () => {
   });
 });
 
+describe("Dialog exit", () => {
+  it("plays its exit from a copy, also under reduced motion, where the swapped tokens make it a fade", async () => {
+    for (const reduce of [false, true]) {
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: reduce && q.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+      const { rerender } = render(
+        <Dialog aria-label="Going" onClose={() => {}}>
+          <p data-testid="inside">Body</p>
+        </Dialog>,
+      );
+      rerender(<></>);
+      await act(async () => {});
+      const ghost = document.querySelector<HTMLElement>("[data-dialog-ghost]")!;
+      expect(ghost, `reduce ${reduce}`).toBeTruthy();
+      expect(ghost.getAttribute("data-state")).toBe("closed");
+      expect(ghost.getAttribute("aria-hidden")).toBe("true");
+      // A copy to look at only: it names nothing the page names.
+      expect(ghost.querySelector("[data-testid], [id]")).toBeNull();
+      ghost.remove();
+      vi.unstubAllGlobals();
+      cleanup();
+    }
+  });
+});
+
 describe("Escape scoping", () => {
   it("closes only the top one of stacked dialogs (the palette over Settings)", () => {
     const under = vi.fn();
