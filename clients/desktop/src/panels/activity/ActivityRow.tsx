@@ -78,7 +78,9 @@ export function RowChip({ text, soft, testId }: { text: string; soft?: boolean; 
     </code>
   );
   return (
-    <Tooltip content={<span className="block max-w-120 break-all whitespace-pre-wrap">{text}</span>} className="min-w-0">
+    // The chip gives way first: it shrinks to nothing before the row's words do, so a long preview never
+    // draws over "Thinking" or a verb.
+    <Tooltip content={<span className="block max-w-120 break-all whitespace-pre-wrap">{text}</span>} className="min-w-0 shrink-[999]">
       {chip}
     </Tooltip>
   );
@@ -166,7 +168,7 @@ export function ActivityRow({
       </span>
       {/* Running: the words shimmer, only where motion is allowed. */}
       <span
-        className={cn("text-foreground/90 flex min-w-0 whitespace-nowrap", running && "motion-safe:animate-shimmer")}
+        className={cn("text-foreground/90 flex min-w-0 overflow-hidden whitespace-nowrap", running && "motion-safe:animate-shimmer")}
         data-testid="row-words"
       >
         {words}

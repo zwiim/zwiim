@@ -99,10 +99,12 @@ export function TurnFold({
   const kinds = KIND_WORDS.filter(([k]) => (counts.kinds[k] ?? 0) > 0);
   return (
     <div className={cn("text-ui flex flex-col", className)} data-testid="turn-fold" data-open={open}>
-      <Tooltip content="⌥-click folds or opens every turn" className="max-w-full self-start">
+      {/* The wrapper takes the line's outdent, not the button: a button pulled out by its own margin is
+          wider than the wrapper sized to it, and its words were cut ("1 a…"). */}
+      <Tooltip content="⌥-click folds or opens every turn" className="-mx-2 max-w-[calc(100%+1rem)] self-start">
         <button
           type="button"
-          className="text-muted-foreground hover:text-foreground hover:bg-muted rounded-control -mx-2 inline-flex h-8 max-w-full min-w-0 items-center gap-2 px-2 text-left transition-colors duration-120"
+          className="text-muted-foreground hover:text-foreground hover:bg-muted rounded-control inline-flex h-8 max-w-full min-w-0 items-center gap-2 px-2 text-left transition-colors duration-120"
           aria-expanded={open}
           aria-controls={open ? id : undefined}
           onClick={(e) => {

@@ -480,6 +480,9 @@ describe("transcript", () => {
     const [full, empty] = screen.getAllByTestId("thought");
     const row = within(full!).getByRole("button");
     expect(within(full!).getByTestId("thought-preview").textContent).toBe("Planning the fix");
+    // The preview gives way before "Thinking" does, and the words never spill under it.
+    expect(within(full!).getByTestId("thought-preview").parentElement!.className).toContain("shrink-[999]");
+    expect(within(full!).getByTestId("row-words").className).toContain("overflow-hidden");
     expect(row.querySelector(".lucide-brain")).toBeTruthy();
     fireEvent.click(row);
     expect(row.getAttribute("aria-expanded")).toBe("true");
@@ -938,6 +941,10 @@ describe("turn folds", () => {
     // A blank text is no message; the answer after the last step is not in the fold.
     expect(within(fold).getByTestId("fold-text").textContent).toBe("4 tool calls, 2 messages");
     expect(button.getAttribute("aria-expanded")).toBe("false");
+    // The line's outdent sits on its wrapper, not the button: pulled out by its own margin, the button
+    // was wider than the wrapper sized to it and its words were cut ("1 a…").
+    expect(button.className).not.toMatch(/(^|\s)-mx-2(\s|$)/);
+    expect(button.parentElement!.className).toMatch(/(^|\s)-mx-2(\s|$)/);
     // Folded: each kind's icon, its count past one, and the counts in words for a screen reader.
     const kinds = within(fold).getByTestId("fold-kinds");
     expect(kinds.querySelector(".lucide-file-text")).toBeTruthy();

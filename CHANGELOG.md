@@ -50,6 +50,7 @@ have their own versions and are listed under Compatibility.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed
+- In the desktop's chat, a turn's fold line was cut to "1 a…" and a thought's preview drew over its "Thinking" label; the line now reads in full and a long preview gives way to the row's words.
 - The desktop's review ⋯ menu drew behind the file cards, and in a narrow panel the review header drew the scope over the file count; the menu now sits over the cards and the header drops what it has no room for.
 - The desktop's model picker ran off the top of the window when opened from the New worktree dialog; it now opens where it has room, no taller than that, and its list scrolls inside. Model names use the interface font, a model's purpose wraps instead of cutting off, and its tooltip shows only what the row cuts off and the context window.
 - The desktop's browser picture-in-picture showed only for a new agent tab opened while you were busy in the panel; it now shows whenever the chat's agent works in one of its tabs and the Browser tab is not on screen, and × says the Browser tab still shows the page.
