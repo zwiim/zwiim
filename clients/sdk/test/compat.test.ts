@@ -107,8 +107,14 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 58 and keeps an Agents library", () => {
+    expect(CLIENT_REVISION).toBe(58);
+    expect(CLIENT_CAPABILITIES).toContain("agent.custom");
+    expect(CLIENT_CAPABILITIES).toContain("host.recent_projects");
+  });
+
   it("speaks revision 57 and starts worktrees from a pull request, setup optional", () => {
-    expect(CLIENT_REVISION).toBe(57);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(57);
     expect(CLIENT_CAPABILITIES).toContain("workspace.worktree_options");
   });
 

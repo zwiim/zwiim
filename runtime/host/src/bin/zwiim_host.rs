@@ -58,6 +58,13 @@ fn main() -> ExitCode {
     let resolved_data_dir = zwiim_host::git_credential::absolutize(&resolved_data_dir);
     std::env::set_var("ZWIIM_DATA_DIR", &resolved_data_dir);
 
+    // `--startup-log`: print the end of the Host's log, scrubbed, for
+    // Desktop's "Couldn't start" screen. Needs no running Host.
+    if args.iter().any(|a| a == "--startup-log") {
+        println!("{}", zwiim_host::logging::startup_log::read_host());
+        return ExitCode::SUCCESS;
+    }
+
     // `--seed`: Desktop offers the Host it bundles to the installer at every
     // launch, so a Desktop update never downloads the Host a second time.
     if args.iter().any(|a| a == "--seed") {
@@ -471,6 +478,7 @@ async fn async_main() -> Exit {
         browser: Default::default(),
         browser_streams: Default::default(),
         connectors,
+        agent_library: Default::default(),
     });
 
     // Load (first boot: mint) the host's identity keys off the startup path.

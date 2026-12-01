@@ -1251,6 +1251,72 @@ export interface AgentSummary {
    * `effort_by_model`; null where none applies. Capability `settings`.
    */
   defaults?: AgentDefaults;
+  /** Added on this Host rather than shipped with Zwiim. Capability `agent.custom`. */
+  custom?: boolean;
+  /** Where an added agent came from; null for the others. Capability `agent.custom`. */
+  source?: "registry" | "manual" | null;
+  /** What an added agent runs; null for the others. Capability `agent.custom`. */
+  definition?: CustomAgentDefinition | null;
+}
+
+/** What an added agent runs (`agent.list`). */
+export interface CustomAgentDefinition {
+  description: string;
+  /** The program, as launched: a name on the Host's PATH or a full path. */
+  command: string;
+  args: string[];
+  /** Its environment variables' names; the values stay in the Host's keychain. */
+  env: string[];
+  /** Zwiim's tools (zwiim-mcp) are given to it. */
+  supports_mcp: boolean;
+}
+
+/** One ACP registry agent the Agents library can add (`agent.registry`). */
+export interface RegistryAgent {
+  registry_id: string;
+  name: string;
+  description: string;
+  version: string | null;
+  /** Who makes it. */
+  authors: string[];
+  website: string | null;
+  repository: string | null;
+  license: string | null;
+  /** Already one of the Host's agents. */
+  added: boolean;
+  /** It publishes something the Host's Mac can run. */
+  runs_here: boolean;
+}
+
+export interface RegistryList {
+  agents: RegistryAgent[];
+  fetched_at: string;
+  /** Set when the Host couldn't fetch it and this is the last list it kept: why, in words. */
+  stale: string | null;
+}
+
+/**
+ * `agent.save_custom`: a new agent running `command` (with `args`), or a
+ * change to an added one (`id`). `env` names every variable the agent keeps,
+ * each with its new value or null to keep the stored one; one left out is
+ * removed. Values go to the Host's keychain and never come back.
+ */
+export interface SaveCustomAgent {
+  id?: string;
+  name: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string | null>;
+  supports_mcp?: boolean;
+}
+
+/** A folder an agent on the Host's Mac worked in lately (`host.recent_projects`). */
+export interface RecentProject {
+  path: string;
+  name: string;
+  last_used_at: string;
+  /** The agents whose history has it. */
+  agents: AgentType[];
 }
 
 /** What a new session of an agent starts with unless the client picks otherwise. */
@@ -2831,6 +2897,22 @@ export interface Operations {
   "agent.remove_key": [{ agent: AgentType; provider?: string }, AgentAuthStatus];
   /** Delete the saved key, sign the account out, end the agent's running sessions (local authority). */
   "agent.sign_out": [{ agent: AgentType }, AgentAuthStatus];
+  /**
+   * The ACP registry as the Host fetched it, without the agents Zwiim ships
+   * (local authority). Capability `agent.custom`.
+   */
+  "agent.registry": [{ refresh?: boolean }, RegistryList];
+  /** Add a registry agent (local authority). Capability `agent.custom`. */
+  "agent.add_from_registry": [{ registry_id: string }, { agent: AgentType }];
+  /** Add or change an added agent (local authority). Capability `agent.custom`. */
+  "agent.save_custom": [SaveCustomAgent, { agent: AgentType }];
+  /** Remove an added agent and its keychain values; its chats stay (local authority). */
+  "agent.remove_custom": [{ id: string }, Record<string, never>];
+  /**
+   * Folders the Host's agents worked in lately, that still exist, newest
+   * first (local authority; never over the relay). Capability `host.recent_projects`.
+   */
+  "host.recent_projects": [Record<string, never>, { projects: RecentProject[] }];
   "workspace.list": [Record<string, never>, WorkspaceInfo[]];
   /** `path` needs local host authority; paired devices use `home_path` (folder names under home). */
   "workspace.add": [
@@ -3546,6 +3628,9 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "connector.tool.set_enabled",
   "connector.tool_budget.set",
   "connector.set_enabled",
+  "agent.add_from_registry",
+  "agent.save_custom",
+  "agent.remove_custom",
   "playbook.create",
   "playbook.save",
   "playbook.file.set",

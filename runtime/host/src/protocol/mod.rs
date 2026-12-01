@@ -10,6 +10,7 @@
 //! authority (`web::auth::require_local_authority`); `device.pair` is the one
 //! unauthenticated operation, authorized by its one-time pairing code.
 
+pub mod agents;
 pub mod browser;
 pub mod compat;
 pub mod connector;
@@ -129,6 +130,16 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/agent.save_key", post(http::agent_save_key))
         .route("/agent.remove_key", post(http::agent_remove_key))
         .route("/agent.sign_out", post(http::agent_sign_out))
+        // Adding or changing an agent decides what program the Host runs.
+        .route("/agent.registry", post(agents::agent_registry))
+        .route(
+            "/agent.add_from_registry",
+            post(agents::agent_add_from_registry),
+        )
+        .route("/agent.save_custom", post(agents::agent_save_custom))
+        .route("/agent.remove_custom", post(agents::agent_remove_custom))
+        // Paths from this Mac's agent history never leave it.
+        .route("/host.recent_projects", post(http::host_recent_projects))
         // The browser's engine, site lists, downloads and local stream stay
         // with the Mac; devices reach their sessions' tabs by their browser
         // access (below).

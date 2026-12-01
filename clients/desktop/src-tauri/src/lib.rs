@@ -175,6 +175,27 @@ fn start_host() -> Result<(), String> {
     Ok(())
 }
 
+/// The Host's start-up log for the "Couldn't start" screen: the bundled Host
+/// reads its own log back, scrubbed (`zwiim-host --startup-log`), so this
+/// works when the Host itself won't start.
+#[tauri::command]
+async fn host_startup_log() -> Result<String, String> {
+    let bin = host_binary();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        Command::new(&bin)
+            .arg("--startup-log")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Cannot run {}: {e}", bin.display()))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+}
+
 /// Sign-in in progress can be cancelled from the UI.
 #[derive(Default)]
 struct SignIn {
@@ -346,6 +367,7 @@ pub fn run() {
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         discover_host,
         start_host,
+        host_startup_log,
         account_status,
         account_sign_in,
         account_cancel_sign_in,

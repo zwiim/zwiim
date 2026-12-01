@@ -108,8 +108,16 @@ pub async fn init_database(
     // chokepoint every runtime (desktop, server) goes through, so custom agents
     // are live from the first `all_acp_agents()` / `get_agent_meta()` call.
     // A failure here must not block startup — the built-in agents still work.
-    if let Err(e) = service::custom_agent_service::hydrate_registry(&conn).await {
-        tracing::warn!("[custom-agent] failed to hydrate custom agent registry: {e}");
+    // With no rows there is nothing to publish (a new process's registry is
+    // empty already), and leaving it alone keeps one database's start from
+    // unpublishing another's agents where a process opens several (tests).
+    let has_custom_agents = service::custom_agent_service::list(&conn)
+        .await
+        .map_or(true, |rows| !rows.is_empty());
+    if has_custom_agents {
+        if let Err(e) = service::custom_agent_service::hydrate_registry(&conn).await {
+            tracing::warn!("[custom-agent] failed to hydrate custom agent registry: {e}");
+        }
     }
 
     // Load user-authorized workspace links before any file command can run, so

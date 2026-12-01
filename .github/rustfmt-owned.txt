@@ -189,3 +189,10 @@ runtime/host/src/file_search.rs
 runtime/host/src/file_search/tests.rs
 runtime/host/src/workspace_diff.rs
 runtime/host/src/workspace_diff/scope_tests.rs
+runtime/host/src/agent_library.rs
+runtime/host/src/agent_library/tests.rs
+runtime/host/src/recent_projects.rs
+runtime/host/src/recent_projects/tests.rs
+runtime/host/src/protocol/agents.rs
+runtime/host/src/protocol/tests/agents.rs
+runtime/host/src/logging/startup_log.rs

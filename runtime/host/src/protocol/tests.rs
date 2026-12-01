@@ -20,6 +20,7 @@ use crate::web::event_bridge::emit_with_state;
 use crate::web::router::build_router;
 use crate::web::shutdown::ShutdownSignal;
 
+mod agents;
 mod connector;
 
 pub(crate) const HOST_TOKEN: &str = "host-token";
@@ -45,6 +46,11 @@ const OPS: &[&str] = &[
     "agent.save_key",
     "agent.remove_key",
     "agent.sign_out",
+    "agent.registry",
+    "agent.add_from_registry",
+    "agent.save_custom",
+    "agent.remove_custom",
+    "host.recent_projects",
     "workspace.list",
     "workspace.add",
     "workspace.inspect",
@@ -6207,6 +6213,14 @@ async fn a_paired_device_cannot_manage_devices_or_claim_the_host() {
         ),
         ("agent.remove_key", json!({"agent": "codex"})),
         ("agent.sign_out", json!({"agent": "codex"})),
+        ("agent.registry", json!({})),
+        ("agent.add_from_registry", json!({"registry_id": "goose"})),
+        (
+            "agent.save_custom",
+            json!({"name": "Mine", "command": "/bin/sh"}),
+        ),
+        ("agent.remove_custom", json!({"id": "goose"})),
+        ("host.recent_projects", json!({})),
         (
             "device.update",
             json!({"device_id": "dev-1", "browser_access": "control"}),

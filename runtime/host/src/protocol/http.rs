@@ -246,6 +246,19 @@ pub async fn host_folders(Extension(state): Extension<Arc<AppState>>) -> ZResult
     })))
 }
 
+/// `host.recent_projects`: folders this Mac's agents worked in lately, from
+/// their own history, that still exist. The operator's alone, so the list
+/// never leaves the Mac (see the router).
+pub async fn host_recent_projects(Extension(state): Extension<Arc<AppState>>) -> ZResult<Value> {
+    let worktrees = state.worktrees_dir.clone();
+    let projects = tokio::task::spawn_blocking(move || {
+        crate::recent_projects::scan(&crate::recent_projects::Sources::system(), &worktrees)
+    })
+    .await
+    .map_err(|_| ZwiimError::internal())?;
+    Ok(Json(json!({ "projects": projects })))
+}
+
 /// `host.diagnostics`: what support needs to know about this Host — its
 /// versions, protocol, adapters, update and rollback state, and database
 /// migrations. Facts only: never credentials, tokens, keys or paths.
@@ -622,6 +635,13 @@ pub struct AgentSummary {
     /// The Host's defaults this agent offers, already current in `options`
     /// and `effort_by_model`; a field is `null` where none applies.
     pub defaults: crate::settings::AgentDefaults,
+    /// Added on this Host (`agent.add_from_registry`, `agent.save_custom`)
+    /// rather than shipped with Zwiim.
+    pub custom: bool,
+    /// For an added agent, where it came from: `registry` or `manual`.
+    pub source: Option<&'static str>,
+    /// For an added agent, what it runs; `null` for the others.
+    pub definition: Option<super::agents::CustomDefinition>,
 }
 
 /// The host's agents and whether each can be used. Detection only: nothing is
@@ -633,7 +653,8 @@ pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<V
             .await
             .map_err(db_error)?;
     let default_agent = crate::settings::default_agent(&state.db.conn).await;
-    let agents = crate::acp::registry::builtin_acp_agents();
+    let mut agents = crate::acp::registry::builtin_acp_agents();
+    agents.extend(crate::acp::custom_registry::all());
     let checks = futures::future::join_all(
         agents
             .iter()
@@ -687,6 +708,7 @@ pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<V
         if reason.is_none() && managed.is_some() && options.is_none() {
             crate::session_options::learn_in_background(state.clone(), agent);
         }
+        let (source, definition) = super::agents::custom_fields(agent);
         out.push(AgentSummary {
             agent,
             name: crate::acp::registry::get_agent_meta(agent).name.to_string(),
@@ -704,6 +726,9 @@ pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<V
             commands,
             default: default_agent == Some(agent),
             defaults,
+            custom: agent.custom_id().is_some(),
+            source,
+            definition,
         });
     }
     Ok(Json(out))

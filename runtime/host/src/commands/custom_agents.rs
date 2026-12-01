@@ -202,6 +202,25 @@ pub async fn acp_add_registry_agent_core(
         .ok_or_else(|| {
             AcpError::protocol(format!("{registry_id} is not in the ACP registry"))
         })?;
+    add_registry_entry_core(entry, distribution_kind, db, emitter).await
+}
+
+/// Add one already-fetched registry entry (`agent.add_from_registry` reads
+/// the Agents library's cached catalog; the internal endpoint fetches anew).
+pub async fn add_registry_entry_core(
+    entry: &RegistryCatalogAgent,
+    distribution_kind: Option<String>,
+    db: &AppDatabase,
+    emitter: &EventEmitter,
+) -> Result<(), AcpError> {
+    // A registry entry never takes a bundled agent's place, under its own id
+    // or the registry's alias for it.
+    if remote_registry::is_builtin_registry_id(&entry.registry_id) {
+        return Err(AcpError::protocol(format!(
+            "{} is already built into zwiim",
+            entry.registry_id
+        )));
+    }
 
     let kind = match distribution_kind.as_deref() {
         Some(raw) => Some(CustomDistributionKind::parse(raw).ok_or_else(|| {

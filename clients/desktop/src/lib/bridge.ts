@@ -113,6 +113,8 @@ export interface DesktopUpdates {
 export interface NativeBridge {
   discover(): Promise<DiscoveredHost | null>;
   startHost(): Promise<void>;
+  /** Only in the desktop app: the end of the Host's log, scrubbed, readable when the Host won't start. */
+  hostStartupLog?(): Promise<string>;
   /** Absolute directory chosen by the user, or null when cancelled. */
   pickFolder(): Promise<string | null>;
   /** Absolute file chosen by the user, or null when cancelled; absent where the app cannot show a picker. */
@@ -302,6 +304,10 @@ export function tauriBridge(): NativeBridge {
     async startHost() {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("start_host");
+    },
+    async hostStartupLog() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string>("host_startup_log");
     },
     async pickFolder() {
       const { open } = await import("@tauri-apps/plugin-dialog");

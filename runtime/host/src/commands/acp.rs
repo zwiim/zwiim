@@ -10387,6 +10387,8 @@ pub(crate) async fn build_session_runtime_env(
     let mut runtime_env =
         build_runtime_env_from_setting(agent_type, setting.as_ref(), local_config_json.as_deref());
     apply_model_provider_env(agent_type, setting.as_ref(), &mut runtime_env, &db.conn).await;
+    // Zwiim: an added agent's environment values, from the keychain.
+    crate::agent_library::apply_env(agent_type, &mut runtime_env);
     // `apply_model_provider_env` writes this agent's generic credential trio —
     // for cline that is `CLINE_BASE_URL`/`CLINE_API_KEY`/`CLINE_MODEL` — so a
     // model-provider binding left over from a BYO setup would put a key back

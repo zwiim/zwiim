@@ -11,6 +11,7 @@
 pub mod acp;
 pub mod adapters;
 pub mod agent_auth;
+pub mod agent_library;
 pub mod attachments;
 pub mod automation;
 pub mod agent_images;
@@ -54,6 +55,7 @@ mod network;
 pub mod parsers;
 pub mod paths;
 pub mod process;
+pub mod recent_projects;
 pub mod protocol;
 pub mod redact;
 pub mod follow_ups;

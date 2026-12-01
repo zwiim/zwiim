@@ -770,7 +770,34 @@ use serde::{Deserialize, Serialize};
 /// session summary carries `attention`, `needs_you` or `failed`, while its
 /// live agent waits on the person or its last turn failed; absent otherwise.
 /// `workspace.worktree_options`.
-pub const PROTOCOL_REVISION: u32 = 57;
+///
+/// 58 (Agents library): `agent.list` rows carry `custom` (added on this Host
+/// rather than shipped), `source` (`registry` or `manual` for an added agent,
+/// else null) and `definition` (an added agent's `{description, command,
+/// args, env, supports_mcp}`, `env` its variables' names only; else null);
+/// added agents are listed after the shipped ones. `agent.registry
+/// {refresh?}` returns `{agents: [{registry_id, name, description, version,
+/// authors, website, repository, license, added, runs_here}], fetched_at,
+/// stale}`: the ACP registry as the Host fetched it (kept 10 minutes; the
+/// client never fetches it), without the agents Zwiim ships; when a fetch
+/// fails the last list kept answers with `stale` saying why, and with none
+/// kept it is `registry_unavailable`. `agent.add_from_registry
+/// {registry_id}`, `agent.save_custom {id?, name, command?, args?, env?,
+/// supports_mcp?}` and `agent.remove_custom {id}` add, change and remove
+/// them; the first two return `{agent}`. `save_custom` without `id` adds an
+/// agent that runs `command` (a name on PATH or a full path) with `args`;
+/// `env` names every variable the agent keeps, each with its new value or
+/// null to keep the stored one, values going to the keychain and never
+/// coming back (`keychain_unavailable` when it won't open); a registry
+/// agent's `command` and `args` are the registry's (`invalid_input`). Removal
+/// deletes the values and ends the agent's running sessions; its chats stay.
+/// The host feed's `agent.list_changed` follows each change.
+/// `host.recent_projects` returns `{projects: [{path, name, last_used_at,
+/// agents}]}`: folders Claude Code and Codex worked in, from their own
+/// history, that still exist, newest first, at most 20. All five need local
+/// authority (`permission_denied` for a paired device), so the paths never
+/// leave the Mac. `agent.custom`, `host.recent_projects`.
+pub const PROTOCOL_REVISION: u32 = 58;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -849,6 +876,8 @@ pub const CAPABILITIES: &[&str] = &[
     "git.log_graph",
     "terminal.rename",
     "workspace.worktree_options",
+    "agent.custom",
+    "host.recent_projects",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1077,6 +1106,13 @@ mod tests {
     #[test]
     fn connectors_are_revision_46() {
         assert!(PROTOCOL_REVISION >= 46);
+    }
+
+    #[test]
+    fn the_agents_library_is_revision_58() {
+        assert!(PROTOCOL_REVISION >= 58);
+        assert!(CAPABILITIES.contains(&"agent.custom"));
+        assert!(CAPABILITIES.contains(&"host.recent_projects"));
     }
 
     #[test]

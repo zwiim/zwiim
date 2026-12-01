@@ -34,12 +34,15 @@ import type {
   PrMerged,
   PrState,
   PublishTarget,
+  RecentProject,
+  RegistryList,
   RepositoryScript,
   ResolveStarted,
   ResolveStrategy,
   NewConnector,
   PlaybookDraft,
   RunResolveChoice,
+  SaveCustomAgent,
   SessionEvent,
   SessionOptions,
   SessionRevertResult,
@@ -271,6 +274,42 @@ export class HostController {
     const status = await this.client.request("agent.setup", { agent });
     await this.refreshAgents().catch(() => {});
     return status;
+  }
+
+  /**
+   * The ACP registry's agents, as the Host fetched it (Zwiim's own left out).
+   * `refresh` fetches again even when the Host's copy is fresh.
+   */
+  agentRegistry(refresh = false): Promise<RegistryList> {
+    return this.client.request("agent.registry", refresh ? { refresh: true } : {});
+  }
+
+  /** Add a registry agent; the agent list follows. */
+  async addAgentFromRegistry(registry_id: string): Promise<AgentType> {
+    const { agent } = await this.client.request("agent.add_from_registry", { registry_id });
+    await this.refreshAgents().catch(() => {});
+    return agent;
+  }
+
+  /**
+   * Add an agent that runs the person's own command, or change an added one.
+   * Environment values go to the Host's keychain once; send null to keep one.
+   */
+  async saveCustomAgent(agent: SaveCustomAgent): Promise<AgentType> {
+    const saved = await this.client.request("agent.save_custom", agent);
+    await this.refreshAgents().catch(() => {});
+    return saved.agent;
+  }
+
+  /** Remove an added agent; its chats stay. */
+  async removeCustomAgent(id: string): Promise<void> {
+    await this.client.request("agent.remove_custom", { id });
+    await this.refreshAgents().catch(() => {});
+  }
+
+  /** Folders the Host's agents worked in lately (the Host's own Mac only). */
+  async recentProjects(): Promise<RecentProject[]> {
+    return (await this.client.request("host.recent_projects", {})).projects;
   }
 
   /**
