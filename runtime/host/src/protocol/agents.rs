@@ -384,6 +384,11 @@ pub async fn agent_save_custom(
         .map_err(|e| ZwiimError::invalid_input(capitalize(&e.to_string())))?;
 
     let secrets = library.secrets();
+    // The values this save replaces, to put back if the row can't be saved.
+    let replaced = match &env {
+        Some(env) => agent_library::overwritten(secrets, &def.registry_id, &previous, env),
+        None => Vec::new(),
+    };
     if let Some(env) = &env {
         def.spec.env_keys = agent_library::write_env(secrets, &def.registry_id, &previous, env)
             .map_err(env_error)?;
@@ -400,6 +405,7 @@ pub async fn agent_save_custom(
             .cloned()
             .collect();
         agent_library::forget_env(secrets, &def.registry_id, &added);
+        agent_library::restore_env(secrets, &def.registry_id, &replaced);
         return Err(ZwiimError::invalid_input(capitalize(&e.to_string())));
     }
     let removed: Vec<String> = previous

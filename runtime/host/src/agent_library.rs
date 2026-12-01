@@ -243,21 +243,50 @@ pub fn check_env(
     Ok(())
 }
 
+/// The stored values a change would overwrite (kept names given a new
+/// value), read before it is written so a failure can put them back.
+pub fn overwritten(
+    store: &dyn SecretStore,
+    agent_id: &str,
+    previous: &[String],
+    next: &BTreeMap<String, Option<Zeroizing<String>>>,
+) -> Vec<(String, Zeroizing<String>)> {
+    next.iter()
+        .filter(|(key, value)| value.is_some() && previous.contains(key))
+        .filter_map(|(key, _)| {
+            let value = store.get(&secret_name(agent_id, key)).ok().flatten()?;
+            Some((key.clone(), Zeroizing::new(value)))
+        })
+        .collect()
+}
+
+/// Put back values [`overwritten`] read. Best effort, logged by name only.
+pub fn restore_env(store: &dyn SecretStore, agent_id: &str, kept: &[(String, Zeroizing<String>)]) {
+    for (key, value) in kept {
+        if let Err(e) = store.set(&secret_name(agent_id, key), value) {
+            tracing::warn!("[agent-library] couldn't restore {key} for {agent_id}: {e}");
+        }
+    }
+}
+
 /// Write the new values of a checked change ([`check_env`]) and return the
 /// key names the row keeps, sorted. A write that fails takes back the values
-/// this call added under new names, and nothing else changes.
+/// this call added under new names and restores the ones it replaced, so
+/// nothing changes.
 pub fn write_env(
     store: &dyn SecretStore,
     agent_id: &str,
     previous: &[String],
     next: &BTreeMap<String, Option<Zeroizing<String>>>,
 ) -> Result<Vec<String>, EnvError> {
+    let kept = overwritten(store, agent_id, previous, next);
     let mut added = Vec::new();
     for (key, value) in next {
         let Some(value) = value else { continue };
         if let Err(e) = store.set(&secret_name(agent_id, key), value) {
             tracing::warn!("[agent-library] couldn't keep {key} for {agent_id}: {e}");
             forget_env(store, agent_id, &added);
+            restore_env(store, agent_id, &kept);
             return Err(EnvError::Store);
         }
         if !previous.contains(key) {

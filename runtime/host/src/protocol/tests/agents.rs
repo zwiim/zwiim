@@ -370,6 +370,45 @@ async fn every_way_of_removing_an_agent_clears_its_keychain_values() {
 }
 
 #[tokio::test]
+// See the note on the first test: the custom registry is process-wide.
+#[allow(clippy::await_holding_lock)]
+async fn a_save_that_fails_keeps_the_values_it_would_have_replaced() {
+    use crate::connectors::credentials::SecretStore;
+    let _guard = crate::acp::custom_registry::hydrate_test_guard();
+    let registry = FakeRegistry::start(Some(registry_json())).await;
+    let (h, secrets) = library_host(&registry).await;
+    ok(
+        &h,
+        "agent.save_custom",
+        json!({"name": "Mine", "command": "/bin/echo", "env": {"API_KEY": SECRET}}),
+    )
+    .await;
+    // A stored definition the save path refuses: the row can't be saved.
+    let row = custom_agent_service::get(&h.state.db.conn, "mine")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut def = custom_agent_service::def_from_model(&row).unwrap();
+    def.skills_dir = Some("not/absolute".into());
+    custom_agent_service::upsert(&h.state.db.conn, &def)
+        .await
+        .unwrap();
+
+    let (status, _) = h
+        .err(
+            "agent.save_custom",
+            json!({"id": "mine", "name": "Mine", "env": {"API_KEY": "replacement-0002", "NEW": "n"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        secrets.get("agent:mine:env:API_KEY").unwrap().as_deref(),
+        Some(SECRET)
+    );
+    assert_eq!(secrets.names(), ["agent:mine:env:API_KEY"]);
+}
+
+#[tokio::test]
 async fn a_paired_device_can_neither_change_agents_nor_read_recent_projects() {
     let registry = FakeRegistry::start(Some(registry_json())).await;
     let (h, secrets) = library_host(&registry).await;
