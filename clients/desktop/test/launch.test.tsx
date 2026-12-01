@@ -6,6 +6,8 @@ import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberSelection, rememberWelcomed, welcomed } from "@/lib/prefs";
 import { agentsFoundLine, SplashOver } from "@/panels/launch/Splash";
+import { BLIP_MS, STOP_GRACE_MS } from "@/panels/launch/ConnectionStrip";
+import { expectHostRestart, hostRestartSeen } from "@/panels/update-flow";
 import { recentSource } from "@/panels/launch/FirstRun";
 import { RemoteOffline } from "@/panels/launch/Failures";
 import { FakeTransport, tick } from "./fakes";
@@ -299,32 +301,85 @@ describe("nothing open", () => {
 });
 
 describe("connection strips", () => {
-  beforeEach(() => rememberWelcomed());
+  beforeEach(() => {
+    rememberWelcomed();
+    hostRestartSeen();
+  });
 
-  it("starts a stopped Host once by itself, then leaves it to Start it again", async () => {
-    const t = new FakeTransport();
-    let starts = 0;
-    const b = bridge({
-      startHost: vi.fn(async () => {
-        starts += 1;
-        throw new Error("spawn failed");
-      }),
-    });
-    const c = await mount(t, b);
+  /** The Host on this Mac stops: discovery says it is not running, so every reconnect fails so. */
+  async function stopHost(t: FakeTransport) {
     t.handlers["host.hello"] = () => {
       throw new ZwiimClientError("host_not_running", "The host is not running");
     };
     await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
-    const strip = await screen.findByTestId("connection-strip", {}, { timeout: 4000 });
-    await vi.waitFor(() => expect(strip.getAttribute("data-kind")).toBe("down"), { timeout: 4000 });
-    expect(starts).toBe(1);
+  }
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const kind = () => screen.queryByTestId("connection-strip")?.getAttribute("data-kind") ?? null;
+
+  it("starts a stopped Host once by itself, after it stays stopped, then leaves it to Start it again", async () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport();
+    const startHost = vi.fn(async () => {
+      throw new Error("spawn failed");
+    });
+    const c = await mount(t, bridge({ startHost }));
+    await stopHost(t);
+    await advance(BLIP_MS);
+    // At first it reads as a dropped link: a supervised relaunch may still win.
+    expect(kind()).toBe("drop");
+    expect(startHost).not.toHaveBeenCalled();
+    await advance(STOP_GRACE_MS);
+    expect(startHost).toHaveBeenCalledTimes(1);
+    expect(kind()).toBe("down");
+    const strip = screen.getByTestId("connection-strip");
     expect(strip.textContent).toContain("Zwiim on this Mac stopped. Your chats are kept.");
     expect(strip.textContent).toContain("Couldn't start it: spawn failed");
     fireEvent.click(within(strip).getByRole("button", { name: "Start it again" }));
-    await tick();
-    expect(starts).toBe(2);
+    await advance(0);
+    expect(startHost).toHaveBeenCalledTimes(2);
     c.dispose();
-  }, 10_000);
+  });
+
+  it("never counts a restart Zwiim asked for as a stop, and keeps the one automatic start for a real one", async () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport();
+    const hello = t.handlers["host.hello"]!;
+    const startHost = vi.fn(async () => {});
+    const c = await mount(t, bridge({ startHost }));
+    // An update restarts the Host: the gap reads as stopped.
+    expectHostRestart();
+    await stopHost(t);
+    await advance(BLIP_MS + STOP_GRACE_MS + 1000);
+    expect(startHost).not.toHaveBeenCalled();
+    expect(kind()).toBe("drop");
+    // It comes back by itself.
+    t.handlers["host.hello"] = hello;
+    await act(async () => c.client.retryNow());
+    await advance(0);
+    expect(c.store.getState().connection.status).toBe("live");
+    // Later it really stops: the one automatic start is still there.
+    await stopHost(t);
+    await advance(BLIP_MS + STOP_GRACE_MS);
+    expect(startHost).toHaveBeenCalledTimes(1);
+    c.dispose();
+  });
+
+  it("treats the Host draining to restart as planned too", async () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport();
+    const startHost = vi.fn(async () => {});
+    const c = await mount(t, bridge({ startHost }));
+    t.handlers["host.hello"] = () => {
+      throw new ZwiimClientError("host_restarting", "The host is restarting");
+    };
+    await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+    await advance(BLIP_MS);
+    expect(c.store.getState().connection.error?.code).toBe("host_restarting");
+    await stopHost(t);
+    await advance(BLIP_MS + STOP_GRACE_MS + 1000);
+    expect(startHost).not.toHaveBeenCalled();
+    c.dispose();
+  });
 
   it("says Back online when a real drop ends", async () => {
     const t = new FakeTransport();

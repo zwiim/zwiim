@@ -6,7 +6,7 @@ import { DESKTOP_CLIENT } from "@/lib/app-info";
 import type { DesktopUpdateStatus, NativeBridge } from "@/lib/bridge";
 import { errorMessage, updateRequiredMessage, useController, useHost } from "@/lib/host-context";
 import { readyTarget, restartIntoUpdate, stopsText, UpdateChoices } from "@/panels/UpdateCard";
-import { hostPreparedFor, isUnified, restartNow, useRestartPhase } from "@/panels/update-flow";
+import { expectHostRestart, hostPreparedFor, isUnified, restartNow, useRestartPhase } from "@/panels/update-flow";
 import { SwitchRow } from "@/settings/rows";
 
 /** While the pane is open, how often the host's update state is read. */
@@ -402,6 +402,7 @@ function HostSection({
     });
   const apply = (mode: "when_idle" | "now") =>
     run(`apply:${mode}`, async () => {
+      expectHostRestart();
       setApplied(await controller.client.request("host.update.apply", { mode }));
     });
 

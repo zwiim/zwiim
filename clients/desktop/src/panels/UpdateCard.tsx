@@ -19,6 +19,7 @@ import {
   useRestartWatch,
   waitAgain,
   agentsWorking,
+  expectHostRestart,
   type Blockers,
   type RestartTarget,
 } from "@/panels/update-flow";
@@ -184,6 +185,7 @@ export async function restartIntoUpdate(controller: HostController, updates: Des
   if (!remote) {
     const host = await controller.client.request("host.update.status", {}).catch(() => null);
     if (host?.restart_required && !host.restart_pending) {
+      expectHostRestart();
       await controller.client.request("host.update.apply", { mode: "when_idle" }).catch(() => {});
     }
   }
@@ -346,6 +348,7 @@ export function UpdateCard({
 
   const restartHost = (mode: HostRestartMode) =>
     run(async () => {
+      expectHostRestart();
       setApplied(await controller.client.request("host.update.apply", { mode }));
     });
 

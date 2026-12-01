@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { HOST_NOT_RUNNING } from "@/lib/boot";
 import { errorMessage, updateRequiredMessage, useController, useHost } from "@/lib/host-context";
 import { usePresence } from "@/lib/presence";
+import { hostRestartExpected, hostRestartSeen, useRestartPhase } from "@/panels/update-flow";
 import { cn } from "@/lib/utils";
 
 /** A link down for less than this is a blip: nothing is shown. */
@@ -20,6 +21,11 @@ export const BLIP_MS = 2000;
 export const BACK_MS = 1700;
 /** How long the automatic restart may take before the strip asks the person. */
 export const RESTART_GRACE_MS = 20_000;
+/**
+ * How long this Mac's Host must stay stopped before the window starts it: a supervised restart
+ * (an update, Restart now) relaunches it by itself well within this.
+ */
+export const STOP_GRACE_MS = 5000;
 
 type Strip =
   | { kind: "drop" }
@@ -83,6 +89,27 @@ export function useConnectionStrip(remote: boolean, onStartHost?: () => Promise<
   const live = conn.status === "live";
   const stopped = hostStopped(conn, remote);
   const failed = conn.status === "unauthenticated" || conn.status === "error" || conn.status === "incompatible";
+  // A restart Zwiim asked for (an update, Restart now), or one the Host said it was draining for,
+  // is not a crash: it reads as a dropped link, and the one automatic start is kept for a real stop.
+  useRestartPhase();
+  const draining = useRef(false);
+  if (conn.error?.code === "host_restarting") draining.current = true;
+  const [plannedOver, setPlannedOver] = useState(false);
+  const planned = !plannedOver && (draining.current || hostRestartExpected());
+  useEffect(() => {
+    if (!live) return;
+    draining.current = false;
+    hostRestartSeen();
+    setPlannedOver(false);
+  }, [live]);
+  // A planned restart that never comes back is a stop after all.
+  useEffect(() => {
+    if (!stopped || !planned) return;
+    const t = window.setTimeout(() => setPlannedOver(true), RESTART_GRACE_MS);
+    return () => window.clearTimeout(t);
+  }, [stopped, planned]);
+  /** This Mac's Host stopped by itself (not a planned restart). */
+  const crashed = stopped && !planned;
 
   // Only a link that was up can drop; the first connect is the splash's.
   const wasLive = useRef(live);
@@ -100,11 +127,11 @@ export function useConnectionStrip(remote: boolean, onStartHost?: () => Promise<
     // A refusal shows even on the first connect; a drop needs a link that was up.
     if ((!wasLive.current && !failed) || dropped) return;
     setBack(false);
-    // A stopped Host or a refusal is news at once; a dropped link only once it stays down.
-    if (stopped || failed) return setDropped(true);
+    // A refusal is news at once; a dropped link or a stopped Host only once it stays down.
+    if (failed) return setDropped(true);
     const t = window.setTimeout(() => setDropped(true), BLIP_MS);
     return () => window.clearTimeout(t);
-  }, [live, stopped, failed, dropped]);
+  }, [live, failed, dropped]);
   useEffect(() => {
     if (!back) return;
     const t = window.setTimeout(() => setBack(false), BACK_MS);
@@ -131,11 +158,15 @@ export function useConnectionStrip(remote: boolean, onStartHost?: () => Promise<
       setStarting(false);
     }
   }
+  // Only once it stays stopped, so a supervised relaunch wins first.
   useEffect(() => {
-    if (!stopped || !onStartHost || restartedOnce.current) return;
-    restartedOnce.current = true;
-    void start(true);
-  }, [stopped, onStartHost]);
+    if (!crashed || !onStartHost || restartedOnce.current) return;
+    const t = window.setTimeout(() => {
+      restartedOnce.current = true;
+      void start(true);
+    }, STOP_GRACE_MS);
+    return () => window.clearTimeout(t);
+  }, [crashed, onStartHost]);
   useEffect(() => {
     if (live) setRestarting(false);
     if (!restarting) return;
@@ -165,8 +196,9 @@ export function useConnectionStrip(remote: boolean, onStartHost?: () => Promise<
       strip = { kind: "failed", text: "This app is no longer authorized by the host. Changes wait until it is." };
     } else if (conn.status === "error") {
       strip = { kind: "failed", text: "Not connected to the host. Changes wait until it is back." };
-    } else if (stopped && onStartHost) strip = { kind: restarting ? "restarting" : "down" };
-    else strip = { kind: "drop" };
+    } else if (crashed && onStartHost && (restartedOnce.current || startError)) {
+      strip = { kind: restarting ? "restarting" : "down" };
+    } else strip = { kind: "drop" };
   } else if (back) strip = { kind: "back" };
 
   return {
