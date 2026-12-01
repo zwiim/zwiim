@@ -99,35 +99,3 @@ export function Avatar({ email, size = "sm" }: { email: string | null; size?: "s
     </span>
   );
 }
-
-/** First run, when this build can sign in: Google or local, never forced. */
-export function Welcome({ state, onLocal }: { state: AccountState; onLocal(): void }) {
-  return (
-    <div className="bg-background/80 absolute inset-0 z-20 flex items-center justify-center backdrop-blur-sm" data-testid="welcome">
-      <div className="bg-popover shadow-pop animate-enter flex w-80 flex-col gap-3 rounded-xl border p-6">
-        <p className="text-lg font-semibold">Welcome to Zwiim</p>
-        <p className="text-muted-foreground text-xs">
-          Sign in to link this computer's host to your account. Everything runs here either way.
-        </p>
-        <Button variant="brand" onClick={() => void state.signIn()} disabled={state.pending}>
-          {state.pending && <Loader2 className="animate-spin" />}
-          {state.pending ? "Finish signing in in your browser…" : "Continue with Google"}
-        </Button>
-        {state.pending ? (
-          <Button variant="ghost" onClick={() => void state.cancelSignIn()}>
-            Cancel
-          </Button>
-        ) : (
-          <Button variant="outline" onClick={onLocal}>
-            Continue locally
-          </Button>
-        )}
-        {state.error && (
-          <p className="text-destructive text-xs" role="alert">
-            {state.error}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}

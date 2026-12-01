@@ -85,10 +85,14 @@ export interface SidebarProps {
   remote: boolean;
   /** A read-only root session's Continue to a new worktree; each `nonce` is taken once, then `onContinued`. */
   continueRequest?: ContinueRequest | null;
-  /** The main area's Add repository: each increase runs the add-folder flow once. */
-  addRequest?: number;
+  /** The main area's Add repository (or first run's card): each new `n` runs its flow once. */
+  addRequest?: AddRequest;
   onContinued?(): void;
 }
+
+/** Add a project as the sidebar's + does: pick a folder, clone from GitHub, or a folder already known. */
+export type AddKind = { kind: "pick" } | { kind: "clone" } | { kind: "path"; path: string };
+export type AddRequest = AddKind & { n: number };
 
 /** One Continue click: the root to continue, and a number no earlier click used. */
 export interface ContinueRequest {
@@ -404,13 +408,31 @@ export function Sidebar(props: SidebarProps) {
   }, [request?.nonce]);
 
   // The main area's Add repository, as the + does; each click runs once, as with Continue.
-  const addTaken = useRef(props.addRequest ?? 0);
+  const addTaken = useRef(props.addRequest?.n ?? 0);
   useEffect(() => {
-    const n = props.addRequest ?? 0;
-    if (n === addTaken.current) return;
-    addTaken.current = n;
-    void addWorkspace();
+    const request = props.addRequest;
+    if (!request || request.n === addTaken.current) return;
+    addTaken.current = request.n;
+    if (request.kind === "pick") void addWorkspace();
+    else if (request.kind === "path") void addPath(request.path);
+    else {
+      setError(null);
+      setGithub(true);
+    }
   }, [props.addRequest]);
+
+  /** A folder already known (a recent project): added as a picked one is. */
+  async function addPath(path: string) {
+    setError(null);
+    setLarge(null);
+    setAdding(true);
+    try {
+      if (publishable) await addPicked(path);
+      else await add(path, false);
+    } finally {
+      setAdding(false);
+    }
+  }
 
   /**
    * Adds the folder as a local Git repository, with no GitHub repository

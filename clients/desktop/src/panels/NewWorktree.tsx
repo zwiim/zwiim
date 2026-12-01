@@ -57,12 +57,18 @@ export function fetchLine(fetch: BaseFetch | undefined, base: string): string {
  */
 export function NewWorktree({
   rootId,
+  inline = false,
   onClose,
   onCreated,
   onStarted,
 }: {
   /** The repository preselected. */
   rootId: string;
+  /**
+   * In the window's middle when nothing is open ("What should we work on?", spec §9.2.4) rather
+   * than a dialog: no close button, no focus taken, and nothing to close when it is done.
+   */
+  inline?: boolean;
   onClose(): void;
   onCreated(workspaceId: string): void;
   onStarted(workspaceId: string, sessionId: string): void;
@@ -155,7 +161,7 @@ export function NewWorktree({
   }
 
   function finish() {
-    done.current = window.setTimeout(onClose, DONE_MS);
+    if (!inline) done.current = window.setTimeout(onClose, DONE_MS);
   }
 
   async function create() {
@@ -186,7 +192,8 @@ export function NewWorktree({
           fetched: fetch,
           created: info,
         });
-        onCreated(info.workspace_id);
+        // Inline, the new worktree opens with its chat, once that started (or right away without a task).
+        if (!inline || !task) onCreated(info.workspace_id);
       }
       if (!task) {
         finish();
@@ -226,21 +233,18 @@ export function NewWorktree({
   const failedStart = steps?.start === "bad";
   const label = created ? "Try again" : task && !noAgent ? "Create and start" : "Create worktree";
 
-  return (
-    <Dialog
-      className="max-w-2xl"
-      aria-label="New worktree"
-      dismissible={!pending}
-      onClose={onClose}
-      onDragOver={(e) => {
-        if (attachments.enabled && !locked && !taskBlocked && e.dataTransfer.types.includes("Files")) e.preventDefault();
-      }}
-      onDrop={(e) => {
-        if (!attachments.enabled || locked || taskBlocked || e.dataTransfer.files.length === 0) return;
-        e.preventDefault();
-        attach(e.dataTransfer.files);
-      }}
-    >
+  const drop = {
+    onDragOver: (e: React.DragEvent) => {
+      if (attachments.enabled && !locked && !taskBlocked && e.dataTransfer.types.includes("Files")) e.preventDefault();
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!attachments.enabled || locked || taskBlocked || e.dataTransfer.files.length === 0) return;
+      e.preventDefault();
+      attach(e.dataTransfer.files);
+    },
+  };
+  const body = (
+    <>
       <div className="flex items-center gap-1 border-b px-3 py-2">
         <FolderGit2 className="text-muted-foreground ml-1 size-4 shrink-0" />
         <ControlSelect
@@ -253,21 +257,28 @@ export function NewWorktree({
         />
         <span className="text-muted-foreground text-sm">from</span>
         <BasePicker repo={repo} bases={bases} value={base} prs={options} disabled={locked} onChange={setBase} />
-        <Button className="ml-auto" size="icon-sm" variant="ghost" title="Close" disabled={pending} onClick={onClose}>
-          <X />
-        </Button>
+        {!inline && (
+          <Button className="ml-auto" size="icon-sm" variant="ghost" title="Close" disabled={pending} onClick={onClose}>
+            <X />
+          </Button>
+        )}
       </div>
       <div className="relative">
         <textarea
           ref={area}
-          className="placeholder:text-muted-foreground block min-h-36 w-full resize-none bg-transparent px-4 pt-3 pb-1 leading-relaxed outline-none disabled:opacity-60"
+          className={cn(
+            "placeholder:text-muted-foreground block w-full resize-none bg-transparent px-4 pt-3 pb-1 leading-relaxed outline-none disabled:opacity-60",
+            inline ? "min-h-24" : "min-h-36",
+          )}
           placeholder={
             taskBlocked
               ? "Set up an agent to give it a task"
-              : "What should the agent do here? Leave it empty to just create the worktree."
+              : inline
+                ? "Describe a task. It gets its own worktree and chat."
+                : "What should the agent do here? Leave it empty to just create the worktree."
           }
           aria-label="What should the agent do here?"
-          autoFocus
+          autoFocus={!inline}
           value={text}
           disabled={locked || taskBlocked}
           onChange={(e) => {
@@ -362,9 +373,11 @@ export function NewWorktree({
       )}
       {failedStart ? (
         <div className="flex items-center justify-end gap-2 px-3 pb-3">
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            Close; I’ll start it later
-          </Button>
+          {!inline && (
+            <Button size="sm" variant="ghost" onClick={onClose}>
+              Close; I’ll start it later
+            </Button>
+          )}
           <Button size="sm" variant="brand" disabled={pending || !online} onClick={() => void create()}>
             {pending && <Loader2 className="animate-spin" />}
             Try again
@@ -407,6 +420,21 @@ export function NewWorktree({
           </Button>
         </div>
       )}
+    </>
+  );
+  // A component made here would mount afresh on every render (and lose the typing): one tree, two frames.
+  return inline ? (
+    <section
+      className="bg-popover rounded-composer shadow-pop flex flex-col border"
+      aria-label="New task"
+      data-testid="home-composer"
+      {...drop}
+    >
+      {body}
+    </section>
+  ) : (
+    <Dialog className="max-w-2xl" aria-label="New worktree" dismissible={!pending} onClose={onClose} {...drop}>
+      {body}
     </Dialog>
   );
 }

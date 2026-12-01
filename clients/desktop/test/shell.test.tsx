@@ -2096,7 +2096,7 @@ describe("start on a current Host", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     expect(shown()).toEqual({ workspaceId: null, sessionId: null });
     expect(selected()).toEqual([]);
-    expect(screen.getByText("Pick a repository to open one.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What should we work on?" })).toBeTruthy();
     expect(screen.queryByText("No workspace yet")).toBeNull();
     // Another client's change does not pick one either.
     await t.feedEvent("workspace.changed", { workspace: ws("r3") });
@@ -2123,8 +2123,22 @@ describe("start on a current Host", () => {
     c.dispose();
   });
 
-  it("shows the empty state when no root has a worktree, creating none", async () => {
+  it("asks what to work on when no root has a worktree, creating none", async () => {
     const t = currentHost([ws("r1"), { ...ws("p1"), is_git_repo: false, branch: null }]);
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    expect(shown()).toEqual({ workspaceId: null, sessionId: null });
+    expect(selected()).toEqual([]);
+    const home = within(screen.getByTestId("home"));
+    expect(home.getByRole("heading", { name: "What should we work on?" })).toBeTruthy();
+    // The composer starts in the Git repository, with the keys worth knowing under it.
+    expect(within(screen.getByTestId("home-composer")).getByRole("combobox", { name: "Repository" })).toBeTruthy();
+    expect(home.getByLabelText("Keys").textContent).toContain("Commands");
+    expect(created(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("shows the empty state when no repository can have a worktree, creating none", async () => {
+    const t = currentHost([{ ...ws("p1"), is_git_repo: false, branch: null }]);
     const pick = vi.fn(async () => null);
     const c = await mount(t, <Workbench bridge={bridge({ pickFolder: pick })} />);
     expect(shown()).toEqual({ workspaceId: null, sessionId: null });
@@ -2144,7 +2158,7 @@ describe("start on a current Host", () => {
 
   it("reveals a collapsed sidebar when Add repository runs its flow there", async () => {
     window.localStorage.setItem("zwiim.desktop.sidebar", JSON.stringify({ width: 240, collapsed: true }));
-    const t = currentHost([ws("r1"), { ...ws("p1"), is_git_repo: false, branch: null }]);
+    const t = currentHost([{ ...ws("p1"), is_git_repo: false, branch: null }]);
     const pick = vi.fn(async () => null);
     const c = await mount(t, <Workbench bridge={bridge({ pickFolder: pick })} />);
     expect(JSON.parse(window.localStorage.getItem("zwiim.desktop.sidebar")!).collapsed).toBe(true);
@@ -2155,9 +2169,10 @@ describe("start on a current Host", () => {
     c.dispose();
   });
 
-  it("with no workspaces at all, keeps the add-a-folder empty state", async () => {
+  it("with no workspaces at all, shows first launch's checklist, then the add-a-folder empty state", async () => {
     const t = currentHost([]);
     const c = await mount(t, <Workbench bridge={bridge()} />);
+    fireEvent.click(within(screen.getByTestId("first-run")).getByRole("button", { name: "Skip for now" }));
     expect(screen.getByText("No workspace yet")).toBeTruthy();
     expect(screen.getByText("Add a project folder to get started.")).toBeTruthy();
     expect(screen.queryByText("Pick a repository to open one.")).toBeNull();
@@ -2175,7 +2190,7 @@ describe("start on a current Host", () => {
     await tick();
     expect(shown()).toEqual({ workspaceId: null, sessionId: null });
     expect(selected()).toEqual([]);
-    expect(screen.getByText("Pick a repository to open one.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What should we work on?" })).toBeTruthy();
     c.dispose();
   });
 

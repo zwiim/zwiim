@@ -65,7 +65,6 @@ import { connectRemote } from "@/lib/remote";
 import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, useShortcut, type ShortcutId } from "@/lib/shortcuts";
-import { Welcome } from "@/panels/Account";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
 import { AutomationsRow } from "@/panels/automations/AutomationsRow";
@@ -93,8 +92,11 @@ import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
 import { AgentsLibrary } from "@/panels/agents/AgentsLibrary";
+import { Splash, SplashOver } from "@/panels/launch/Splash";
+import { FirstRun } from "@/panels/launch/FirstRun";
+import { Home } from "@/panels/launch/Home";
 import { OpenAgentsContext } from "@/panels/agents/open";
-import { Sidebar, type ContinueRequest } from "@/panels/Sidebar";
+import { Sidebar, type AddKind, type AddRequest, type ContinueRequest } from "@/panels/Sidebar";
 import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/TerminalPanel";
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
@@ -140,6 +142,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   const [path, setPath] = useState<ConnectionPath | null>(null);
   /** The pairing dialog, when open. */
   const [pairing, setPairing] = useState<PairTarget | null>(null);
+  /** The splash, shown once as the window opens (spec §9.2.1); a later host switch shows the plain wait. */
+  const [splash, setSplash] = useState(true);
   // The macOS menu bar, from the shortcut registry; its items follow what the workbench runs.
   useAppMenu(bridge.menu);
 
@@ -151,6 +155,7 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   shown.current = choice;
   const choose = useCallback((next: HostChoice) => {
     if (sameChoice(shown.current, next)) return;
+    setSplash(false);
     rememberHostChoice(next);
     setBoot({ phase: "discovering" });
     setChoice(next);
@@ -225,6 +230,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
               </div>
             )}
           </>
+        ) : splash ? (
+          <Splash line={boot.phase === "starting" ? "Starting Zwiim on this Mac" : "Finding your agents"} />
         ) : (
           <>
             <Loader2 className="text-muted-foreground size-5 animate-spin" />
@@ -251,6 +258,7 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
         onPair={setPairing}
         link={{ mode, path, onMode: chooseMode }}
       />
+      {splash && <SplashOver onDone={() => setSplash(false)} />}
       {pairDialog}
     </HostProvider>
   );
@@ -419,24 +427,39 @@ export function Workbench({
   useEffect(() => {
     if (remoteHostId && refusedCode === "device_refused") void bridge.remote?.forgetHost(remoteHostId);
   }, [bridge, remoteHostId, refusedCode]);
-  const [showWelcome, setShowWelcome] = useState(() => !welcomed());
-  // First run only: once any account has signed in, signing out means local mode.
+  /**
+   * First launch's checklist (spec §9.2.2), in the middle until Start working or Skip. Decided once the
+   * workspaces are read: a Mac that already has projects (from before the checklist) never sees it.
+   */
+  const [firstRun, setFirstRun] = useState<boolean | null>(() => (remote || welcomed() ? false : null));
   useEffect(() => {
-    if (account.account) setShowWelcome(false);
-  }, [account.account]);
+    if (firstRun !== null || workspaces === null) return;
+    const fresh = workspaces.length === 0;
+    if (!fresh) rememberWelcomed();
+    setFirstRun(fresh);
+  }, [firstRun, workspaces]);
   const workspace = workspaces?.find((w) => w.workspace_id === workspaceId) ?? null;
   // A removed worktree has no checkout: only its sessions' history remains.
   const removed = workspace?.removed ?? false;
   // On a current Host the repository folder's own sessions are read-only history too (§5.3, D8).
   const readOnlyRoot = publishable && workspace?.parent_workspace_id === null;
   const readOnly = removed || readOnlyRoot;
+  // Nothing open: the task composer starts in a repository's new worktree (a Host with worktrees only).
+  const homeRepo = publishable
+    ? (workspaces?.find((w) => w.parent_workspace_id === null && w.is_git_repo && !w.removed) ?? null)
+    : null;
   // On the way back to the host the content stays, dimmed (DESIGN.md "Reconnecting").
   const status = useHost((s) => s.connection.status);
   const reconnecting = status === "reconnecting" || status === "connecting" || status === "handshaking";
   /** A read-only root's Continue, until the sidebar takes it; numbered so each click runs once. */
   const [continueRequest, setContinueRequest] = useState<ContinueRequest | null>(null);
-  // The empty state's Add repository: the sidebar runs its own add flow once per click.
-  const [addRequest, setAddRequest] = useState(0);
+  // The empty state's Add repository and first run's project card: the sidebar runs its own add flow once per click.
+  const [addRequest, setAddRequest] = useState<AddRequest | undefined>(undefined);
+  const requestAdd = (r: AddKind) => {
+    setAddRequest((last) => ({ ...r, n: (last?.n ?? 0) + 1 }));
+    // The sidebar shows its errors and confirm, so it must be in view.
+    setRevealAdd(true);
+  };
   const [revealAdd, setRevealAdd] = useState(false);
   useEffect(() => {
     if (revealAdd) setRevealAdd(false);
@@ -679,15 +702,6 @@ export function Workbench({
 
   const view = (
     <div className="relative flex h-full">
-      {showWelcome && account.status?.available && !account.account && (
-        <Welcome
-          state={account}
-          onLocal={() => {
-            rememberWelcomed();
-            setShowWelcome(false);
-          }}
-        />
-      )}
       <SidebarFrame
         layout={sideLayout}
         onLayout={setSideLayout}
@@ -879,8 +893,20 @@ export function Workbench({
         data-shell-center={pane === "automations" ? undefined : ""}
       >
         <OfflineBanner />
-        {!workspaceId && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
-        {workspaceId ? (
+        {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
+        {firstRun ? (
+          <FirstRun
+            account={account}
+            project={workspace && !readOnly ? workspace : null}
+            onOpenFolder={() => requestAdd({ kind: "pick" })}
+            onClone={() => requestAdd({ kind: "clone" })}
+            onOpenRecent={(path) => requestAdd({ kind: "path", path })}
+            onDone={() => {
+              rememberWelcomed();
+              setFirstRun(false);
+            }}
+          />
+        ) : workspaceId ? (
           <>
             {removed && (
               <p
@@ -1008,6 +1034,19 @@ export function Workbench({
               )}
             </div>
           </>
+        ) : homeRepo ? (
+          <Home
+            rootId={homeRepo.workspace_id}
+            onCreated={selectWorkspace}
+            onStarted={(wid, id) => {
+              setWorkspaceId(wid);
+              selectSession(id);
+            }}
+            onOpenChat={(wid, id) => {
+              setWorkspaceId(wid);
+              selectSession(id);
+            }}
+          />
         ) : (
           <div className="m-auto">
             <EmptyState
@@ -1022,16 +1061,7 @@ export function Workbench({
                   : "Add a project folder to get started."
               }
               actions={
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={!online}
-                  onClick={() => {
-                    // The sidebar runs the flow and shows its errors and confirm, so it must be in view.
-                    setAddRequest((n) => n + 1);
-                    setRevealAdd(true);
-                  }}
-                >
+                <Button size="sm" variant="secondary" disabled={!online} onClick={() => requestAdd({ kind: "pick" })}>
                   Add repository
                 </Button>
               }

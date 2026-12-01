@@ -473,6 +473,35 @@
   --animate-snake-dot: snake-dot 1.2s steps(1) infinite;
   /* A line the agent just changed glows once (motion-safe only). */
   --animate-line-flash: line-flash 1600ms ease-out both;
+  /* The splash (spec 9.2): the Z draws itself, then its ring and each agent's dot come in
+     (motion-safe only; reduced motion fades the splash alone). */
+  --animate-splash-draw: splash-draw 600ms var(--ease-drawer) 200ms both;
+  --animate-splash-ring: splash-ring 300ms var(--ease-out) 450ms both;
+  --animate-splash-dot: splash-dot 260ms var(--ease-out) both;
+  --animate-splash-out: splash-out 280ms var(--ease-out) both;
+  @keyframes splash-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+  }
+  @keyframes splash-ring {
+    from {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+  }
+  @keyframes splash-dot {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+  }
+  @keyframes splash-out {
+    to {
+      opacity: 0;
+      transform: scale(1.02);
+    }
+  }
   @keyframes line-flash {
     from {
       background-color: var(--brand-halo);
@@ -912,6 +941,7 @@
     --animate-sheet-in: fade-in 300ms var(--ease-drawer) both;
     --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
     --animate-pip-out: fade-out 150ms var(--ease-out) both;
+    --animate-splash-out: fade-out 280ms var(--ease-out) both;
   }
 }
 :root.reduce-motion *,
@@ -944,6 +974,7 @@
   --animate-sheet-in: fade-in 300ms var(--ease-drawer) both;
   --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
   --animate-pip-out: fade-out 150ms var(--ease-out) both;
+  --animate-splash-out: fade-out 280ms var(--ease-out) both;
 }
 /* A theme or palette switch lands at once: transitions are off for the one frame it takes. */
 :root.switching-theme *,

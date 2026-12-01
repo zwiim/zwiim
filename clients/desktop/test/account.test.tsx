@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController, ZwiimClientError } from "@zwiim/sdk";
 import { Workbench } from "@/App";
@@ -42,12 +42,14 @@ async function mount(t: FakeTransport, b: NativeBridge) {
 const claims = (t: FakeTransport) => t.calls.filter((c) => c.op === "host.claim").map((c) => c.params);
 
 describe("account", () => {
-  it("offers Google or local on first run; local needs no account and is remembered", async () => {
+  it("offers an optional sign-in on first run; skipping needs no account and is remembered", async () => {
     const t = new FakeTransport();
     const c = await mount(t, bridge(null));
-    expect(screen.getByText("Continue with Google")).toBeTruthy();
-    fireEvent.click(screen.getByText("Continue locally"));
-    expect(screen.queryByTestId("welcome")).toBeNull();
+    const firstRun = within(screen.getByTestId("first-run"));
+    expect(firstRun.getByText("Continue with Google")).toBeTruthy();
+    expect(firstRun.getByText(/links this Mac to your account and turns on remote access/)).toBeTruthy();
+    fireEvent.click(firstRun.getByText("Skip for now"));
+    expect(screen.queryByTestId("first-run")).toBeNull();
     expect(welcomed()).toBe(true);
     expect(screen.getByText("Local mode")).toBeTruthy();
     expect(claims(t)).toEqual([]);
@@ -57,7 +59,7 @@ describe("account", () => {
   it("hides sign-in in a build without it", async () => {
     const t = new FakeTransport();
     const c = await mount(t, bridge(null, false));
-    expect(screen.queryByTestId("welcome")).toBeNull();
+    expect(screen.queryByText("Continue with Google")).toBeNull();
     expect(openMenu().queryByText("Sign in")).toBeNull();
     expect(screen.getByText("Local mode")).toBeTruthy();
     c.dispose();
@@ -73,7 +75,8 @@ describe("account", () => {
     expect(b.signIn).toHaveBeenCalledTimes(1);
     expect(claims(t)).toEqual([{ user_id: "u-me", email: "me@example.com" }]);
     expect(openSettings("Account").getByText("This Mac is yours")).toBeTruthy();
-    expect(screen.queryByTestId("welcome")).toBeNull();
+    // Signed in, the checklist's sign-in is done; the checklist stays until Start working or Skip.
+    expect(within(screen.getByTestId("first-run")).queryByText("Continue with Google")).toBeNull();
     c.dispose();
   });
 
@@ -112,7 +115,6 @@ describe("account", () => {
     expect(t.calls.slice(before)).toEqual([]);
     expect(screen.getByText("Local mode")).toBeTruthy();
     expect(openSettings("Account").getByTestId("host-owner").textContent).toBe("Host owner: me@example.com");
-    expect(screen.queryByTestId("welcome")).toBeNull();
     c.dispose();
   });
 
@@ -136,7 +138,7 @@ describe("account", () => {
     const c = await mount(t, b);
     fireEvent.click(screen.getByText("Continue with Google"));
     await tick();
-    expect(screen.getByTestId("welcome").querySelector("[role=alert]")!.textContent).toBe("Sign-in failed: Denied");
+    expect(screen.getByTestId("first-run").querySelector("[role=alert]")!.textContent).toBe("Sign-in failed: Denied");
     expect(claims(t)).toEqual([]);
     c.dispose();
   });
