@@ -1197,11 +1197,25 @@ where one disagrees with the sections above, the sections above win.
   cancel. Every later download (a new agent, `gh`) joins this row, not a
   screen of its own.
 - Desktop's **Browser** view (Globe) is the fourth view beside Files, Diff
-  and Git. Its tab strip matches the terminals' (the selected tab `accent`,
-  a close X on each); the person's own tabs read `Mine · ` in `mut` before
-  their title, after the chat's tabs. Under it, an address bar: back,
-  forward, reload (stop while loading) as ghost icon buttons, the URL in mono
-  12 in an input, and "Open in my browser" (ExternalLink). The page fills the
+  and Git (spec §7.4.1, mockup v24). Its chrome is two 40px rows. The tab
+  row: the chat's agent tabs, a 16px divider, then the person's own; each
+  28px tab (`rounded-control`, `accent` when selected) has a 16px mark (the
+  site's letter on `foreground` 80%, a 12px badge for whose it is: a bot for
+  the agent's, a person for yours; a `brand` spinner round it while it
+  loads), the title in `xs`, a 6px `warn` dot when its page asks something,
+  and a close X shown on hover and on the selected tab; then + (New tab, ⌘T)
+  and, at the end, ⤢ to widen. The address row: Back, Forward and Reload
+  (Stop while loading) as ghost icon buttons, the address (28px, `accent`,
+  `rounded-control`) with the shield at its start (sign-ins and site access,
+  one popover: saved sign-ins with a switch each, "Agent may open" Any site /
+  Only listed with the list, and Browser settings), the site in weight and
+  the rest `faint` at rest, the whole URL to edit when focused, and a
+  "iPhone · 393" chip while previewed; then Pick (`brand-soft` while
+  picking) and ⋯: Find in page (⌘F), Zoom − 100% + (the page laid out
+  narrower and drawn denser, per tab, for the window's life), Reload when
+  files change (a switch), Preview as Desktop / iPhone / Android / iPad,
+  Record as playbook (your own tab), Save as PDF (⌘P) and Open in my
+  browser. The page fills the
   rest, drawn as large as fits and centred. Notices sit in the middle in
   `mut` `ui`: no tabs (Globe, "No tabs open.", `secondary` **New tab**),
   starting ("Starting the browser… The first start downloads it, which can

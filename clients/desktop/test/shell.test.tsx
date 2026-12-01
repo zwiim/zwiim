@@ -1388,7 +1388,8 @@ describe("workbench", () => {
       await opens("b1");
       expect(panelHidden()).toBe(false);
       expect(view()).toBe("Browser");
-      expect(screen.getByRole("tab", { selected: true }).textContent).toBe("GitHub");
+      const tabName = (b: HTMLElement) => b.getAttribute("aria-label")!.replace(/, (agent's|your) tab$/, "");
+      expect(tabName(screen.getByRole("tab", { selected: true }))).toBe("GitHub");
       c.dispose();
     });
 

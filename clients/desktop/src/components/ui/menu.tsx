@@ -19,7 +19,7 @@ import { Popover, type PopoverProps } from "./popover";
  *     select  a MenuItem was chosen: focus moved to the anchor first, then its onSelect ran (so a dialog
  *             it opens returns focus to the anchor).
  *     tab     Tab or Shift+Tab was pressed in the menu; the key is not cancelled, so focus moves on.
- *   Arrow Up/Down wrap over the enabled items, Home/End jump; opened from the keyboard it focuses the
+ *   Arrow Up/Down wrap over the enabled items (menuitem and menuitemradio), Home/End jump; opened from the keyboard it focuses the
  *   first item, opened by a pointer it focuses the menu itself, so no item wears the keyboard ring.
  *   Items are out of the Tab order (`tabIndex={-1}`); only the arrows move between them.
  */
@@ -29,7 +29,7 @@ export function moveMenuFocus(e: ReactKeyboardEvent<HTMLElement>) {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
   const items = Array.from(
     e.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitem"]:not(:disabled)',
+      '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
     ),
   );
   if (items.length === 0) return;
@@ -59,7 +59,7 @@ if (typeof window !== "undefined")
 export function focusMenu(menu: HTMLElement | null) {
   (clickedByPointer
     ? menu
-    : menu?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+    : menu?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)')
   )?.focus();
 }
 

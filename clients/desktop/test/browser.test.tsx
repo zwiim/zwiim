@@ -236,6 +236,11 @@ describe("what the page does not paint", () => {
   });
 });
 
+/** A browser tab's title, without its mark or whose it is. */
+const tabName = (b: HTMLElement) => b.getAttribute("aria-label")!.replace(/, (agent's|your) tab$/, "");
+/** Opens the address row's ⋯ menu. */
+const more = () => fireEvent.click(screen.getByRole("button", { name: "More browser actions" }));
+
 describe("browser panel", () => {
   beforeEach(() => {
     vi.stubGlobal(
@@ -276,13 +281,16 @@ describe("browser panel", () => {
     t.handlers["browser.view.close"] = () => ({});
     t.handlers["browser.tab.open"] = (p) => tab("n", { owner: p.owner, url: "about:blank", title: "", position: 1 });
     await mount(t, [tab("a"), tab("p", { owner: { kind: "personal" }, title: "Mine" }), tab("other", { owner: { kind: "session", session_id: "s2" } })]);
-    const tabs = screen.getAllByRole("tab").map((b) => b.textContent);
-    expect(tabs).toEqual(["Example", "Mine · Mine"]);
+    const tabs = screen.getAllByRole("tab").map(tabName);
+    expect(tabs).toEqual(["Example", "Mine"]);
+    // Agent tabs first, a divider, then the person's own; each says whose it is.
+    expect(screen.getAllByRole("tab").map((b) => b.getAttribute("aria-label"))).toEqual(["Example, agent's tab", "Mine, your tab"]);
+    expect(within(screen.getByRole("tablist")).getAllByRole("separator", { hidden: true })).toHaveLength(1);
 
-    fireEvent.click(screen.getByTitle("New tab"));
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.tab.open")!.params).toEqual({ owner: { kind: "session", session_id: "s1" } });
-    expect(screen.getAllByRole("tab").map((b) => b.textContent)).toContain("New tab");
+    expect(screen.getAllByRole("tab").map(tabName)).toContain("New tab");
   });
 
   it("with no tab open, says so and offers a new one", async () => {
@@ -300,7 +308,7 @@ describe("browser panel", () => {
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});
     await mount(t, [tab("a"), tab("b", { title: "Bee", position: 1 }), tab("p", { owner: { kind: "personal" }, title: "Mine" })]);
-    const selected = () => screen.getByRole("tab", { selected: true }).textContent;
+    const selected = () => tabName(screen.getByRole("tab", { selected: true }));
     const acts = (tab_id: string) =>
       act(async () => t.frame({ type: "browser.agent.action", action: { tab_id, kind: "click", x: 1, y: 1 } } as never));
     expect(selected()).toBe("Example");
@@ -319,10 +327,10 @@ describe("browser panel", () => {
     await act(async () => t.frame({ type: "browser.tab.state", tab: tab("o", { owner: { kind: "session", session_id: "s2" } }) } as never));
     await acts("o");
     expect(selected()).toBe("Bee");
-    fireEvent.click(screen.getAllByRole("tab").find((b) => b.textContent === "Mine · Mine")!);
+    fireEvent.click(screen.getAllByRole("tab").find((b) => tabName(b) === "Mine")!);
     await acts("a");
     await act(async () => t.frame({ type: "browser.tab.state", tab: tab("m", { title: "Later", position: 3 }) } as never));
-    expect(selected()).toBe("Mine · Mine");
+    expect(selected()).toBe("Mine");
   });
 
   it("goes to what the address bar says, and steps through history", async () => {
@@ -339,7 +347,7 @@ describe("browser panel", () => {
     expect(t.calls.find((c) => c.op === "browser.tab.navigate")!.params).toEqual({ tab_id: "a", url: "http://localhost:5173" });
     expect(address.value).toBe("http://localhost:5173");
 
-    fireEvent.click(screen.getByTitle("Back"));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await tick();
     expect(t.calls.filter((c) => c.op === "browser.tab.navigate").at(-1)!.params).toEqual({ tab_id: "a", action: "back" });
   });
@@ -447,7 +455,8 @@ describe("browser panel", () => {
     t.handlers["browser.view.close"] = () => ({});
     t.handlers["browser.tab.print"] = () => ({ name: "Example.pdf" });
     await mount(t, [tab("a")]);
-    fireEvent.click(screen.getByTitle("Save as PDF"));
+    more();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Save as PDF/ }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.tab.print")!.params).toEqual({ tab_id: "a" });
     expect(screen.getByRole("status").textContent).toBe("Saved Example.pdf to this chat's downloads.");
@@ -475,7 +484,7 @@ describe("browser panel", () => {
     await mount(t, [tab("a")]);
     const owner = { kind: "session", session_id: "s1" };
 
-    fireEvent.click(screen.getByTitle("Pick an element for the chat"));
+    fireEvent.click(screen.getByRole("button", { name: "Pick an element for the chat" }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.tab.pick")!.params).toEqual({ tab_id: "a" });
     expect(screen.getByText(/Click an element on the page/)).toBeTruthy();
@@ -486,9 +495,9 @@ describe("browser panel", () => {
     expect(handed.at(-1)).toMatchObject([{ label: "button#go", text: "page content block" }]);
 
     // Pressed again while picking, it stops; nothing more is handed over.
-    fireEvent.click(screen.getByTitle("Pick an element for the chat"));
+    fireEvent.click(screen.getByRole("button", { name: "Pick an element for the chat" }));
     await tick();
-    fireEvent.click(screen.getByTitle("Stop picking"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop picking" }));
     await tick();
     expect(t.calls.filter((c) => c.op === "browser.tab.pick_cancel").map((c) => c.params)).toEqual([{ tab_id: "a" }]);
     await act(async () => t.frame({ type: "browser.tab.picked", tab_id: "a", owner, pick: null } as never));
@@ -501,13 +510,13 @@ describe("browser panel", () => {
     t.handlers["browser.view.close"] = () => ({});
     t.handlers["browser.tab.reload_on_save"] = (p) => tab("a", { reload_on_save: p.on });
     await mount(t, [tab("a", { reload_on_save: false })]);
-    fireEvent.click(screen.getByTitle("Reload when files in this chat's worktree change"));
+    more();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reload when files change, off" }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.tab.reload_on_save")!.params).toEqual({ tab_id: "a", on: true });
     await act(async () => t.frame({ type: "browser.tab.state", tab: tab("a", { reload_on_save: true }) } as never));
-    const on = screen.getByTitle("Reloading when files change: turn off");
-    expect(on.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(on);
+    more();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reload when files change, on" }));
     await tick();
     expect(t.calls.filter((c) => c.op === "browser.tab.reload_on_save").at(-1)!.params).toEqual({ tab_id: "a", on: false });
   });
@@ -518,7 +527,7 @@ describe("browser panel", () => {
     t.handlers["browser.view.close"] = () => ({});
     const onWide = vi.fn();
     await mount(t, [tab("a")], undefined, { wide: false, onWide });
-    fireEvent.click(screen.getByTitle("Expand the browser beside the chat"));
+    fireEvent.click(screen.getByRole("button", { name: "Expand the browser beside the chat" }));
     expect(onWide).toHaveBeenCalledTimes(1);
   });
 
@@ -528,18 +537,35 @@ describe("browser panel", () => {
     t.handlers["browser.view.close"] = () => ({});
     t.handlers["browser.tab.preview"] = (p) => tab("a", p.preview ? { preview: p.preview } : {});
     await mount(t, [tab("a")]);
-    fireEvent.click(screen.getByTitle("Preview as a phone or tablet"));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /iPhone/ }));
+    more();
+    expect(screen.getByRole("menuitemradio", { name: "Desktop" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "iPhone" }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.tab.preview")!.params).toEqual({ tab_id: "a", preview: "iphone" });
     await act(async () => t.frame({ type: "browser.tab.state", tab: tab("a", { preview: "iphone" }) } as never));
-    const on = screen.getByTitle("Previewing as iPhone");
-    expect(on.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(on);
-    expect(screen.getByRole("menuitemradio", { name: /iPhone/ }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Desktop/ }));
+    // The address says which device the page is shown as.
+    expect(screen.getByText("iPhone · 393")).toBeTruthy();
+    expect(screen.getByRole("menuitemradio", { name: "iPhone" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Desktop" }));
     await tick();
     expect(t.calls.filter((c) => c.op === "browser.tab.preview").at(-1)!.params).toEqual({ tab_id: "a", preview: null });
+  });
+
+  it("zooms the page from the ⋯ menu by laying it out narrower and drawing it denser", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    await mount(t, [tab("a")]);
+    const opened = t.calls.find((c) => c.op === "browser.view.open")!.params.viewport;
+    more();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Zoom in" }));
+    expect(screen.getByRole("menuitem", { name: "Zoom 110%, reset" })).toBeTruthy();
+    const sent = t.streams[0]!.sent.at(-1) as { type: string; width: number; scale: number };
+    expect(sent.type).toBe("viewport");
+    expect(sent.width).toBe(Math.max(100, Math.round(opened.width / 1.1)));
+    expect(sent.scale).toBeCloseTo(opened.scale * 1.1);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Zoom 110%, reset" }));
+    expect((t.streams[0]!.sent.at(-1) as { scale: number }).scale).toBeCloseTo(opened.scale);
   });
 
   it("offers no reload on save for the person's tabs, or an older host", async () => {
@@ -547,7 +573,8 @@ describe("browser panel", () => {
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});
     await mount(t, [tab("a")]);
-    expect(screen.queryByTitle("Reload when files in this chat's worktree change")).toBeNull();
+    more();
+    expect(screen.queryByRole("menuitem", { name: /Reload when files change/ })).toBeNull();
   });
 
   it("uploads files dropped on the page, then drops them where they fell", async () => {
@@ -853,10 +880,13 @@ describe("browser panel", () => {
     ]);
   });
 
-  it("keeps the session's agent to the sites the person lists", async () => {
+  const shield = () => screen.getByRole("button", { name: "Sign-ins and site access" });
+
+  it("keeps the session's agent to the sites the person lists, behind the shield", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.login.get"] = () => ({ available: [], saved: [] });
     t.handlers["browser.sites.get"] = () => ({ sites: ["github.com"] });
     t.handlers["browser.sites.set"] = (p) => {
       if (p.sites.includes("bad site")) throw new ZwiimClientError("invalid_site", "\"bad site\" is not a site");
@@ -864,11 +894,10 @@ describe("browser panel", () => {
     };
     await mount(t, [tab("a")]);
     expect(t.calls.find((c) => c.op === "browser.sites.get")!.params).toEqual({ session_id: "s1" });
-    const button = screen.getByTitle("Sites the agent may open");
-    expect(button.textContent).toBe("1");
-    fireEvent.click(button);
-    const dialog = screen.getByRole("dialog", { name: "Sites the agent may open" });
-    expect(dialog.textContent).toContain("opens only these sites");
+    fireEvent.click(shield());
+    await tick();
+    const dialog = screen.getByRole("dialog", { name: "Sign-ins and site access" });
+    expect(within(dialog).getByRole("radio", { name: "Only listed" }).getAttribute("aria-checked")).toBe("true");
     const input = screen.getByLabelText("Add a site") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "https://docs.rs/serde" } });
     fireEvent.submit(input.closest("form")!);
@@ -890,14 +919,21 @@ describe("browser panel", () => {
     await tick();
     expect(t.calls.filter((c) => c.op === "browser.sites.set").at(-1)!.params).toEqual({ session_id: "s1", sites: ["docs.rs"] });
     expect(screen.queryByText("github.com")).toBeNull();
+
+    // Any site clears the list.
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Any site" }));
+    await tick();
+    expect(t.calls.filter((c) => c.op === "browser.sites.set").at(-1)!.params).toEqual({ session_id: "s1", sites: [] });
+    expect(screen.queryByLabelText("Add a site")).toBeNull();
   });
 
-  it("keeps the sites the person picks signed in for the workspace", async () => {
+  it("keeps the sites the person switches on signed in for the workspace", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.sites.get"] = () => ({ sites: [] });
     let saved = ["github.com"];
-    t.handlers["browser.login.get"] = () => ({ available: ["app.example", "github.com", "cdn.example"], saved });
+    t.handlers["browser.login.get"] = () => ({ available: ["app.example", "github.com"], saved });
     t.handlers["browser.login.save"] = (p) => {
       saved = [...saved, ...p.sites].sort();
       return { saved };
@@ -907,27 +943,22 @@ describe("browser panel", () => {
       return { saved };
     };
     await mount(t, [tab("a")]);
-    const button = screen.getByTitle("Sign-ins kept for this workspace");
-    expect(button.textContent).toBe("1");
-    fireEvent.click(button);
+    fireEvent.click(shield());
     await tick();
-    const dialog = screen.getByRole("dialog", { name: "Sign-ins kept for this workspace" });
-    expect(dialog.textContent).toContain("New sessions in this workspace start signed in");
-    // A kept site is listed once, to forget; the others to keep.
-    expect(screen.getByLabelText("Forget github.com")).toBeTruthy();
-    expect(screen.getAllByText("github.com")).toHaveLength(1);
-    const keep = screen.getByRole("button", { name: "Keep signed in" }) as HTMLButtonElement;
-    expect(keep.disabled).toBe(true);
-    fireEvent.click(screen.getByLabelText("app.example"));
-    fireEvent.click(keep);
+    const dialog = screen.getByRole("dialog", { name: "Sign-ins and site access" });
+    expect(dialog.textContent).toContain("Signed in · kept for new chats");
+    const keep = (site: string) => within(dialog).getByRole("switch", { name: `Keep ${site} signed in` });
+    expect(keep("github.com").getAttribute("aria-checked")).toBe("true");
+    expect(keep("app.example").getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(keep("app.example"));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.login.save")!.params).toEqual({ session_id: "s1", sites: ["app.example"] });
-    expect(screen.getByLabelText("Forget app.example")).toBeTruthy();
+    expect(keep("app.example").getAttribute("aria-checked")).toBe("true");
 
-    fireEvent.click(screen.getByLabelText("Forget github.com"));
+    fireEvent.click(keep("github.com"));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.login.forget")!.params).toEqual({ session_id: "s1", sites: ["github.com"] });
-    expect(screen.queryByLabelText("Forget github.com")).toBeNull();
+    expect(keep("github.com").getAttribute("aria-checked")).toBe("false");
   });
 
   const step = (seq: number, action: string, at = seq * 1000) => ({ seq, at, tab_id: "a", action, url: "https://example.com/", bytes: 9 });
@@ -1021,7 +1052,7 @@ describe("browser panel", () => {
 
     replayOf(0);
     expect(screen.getByTestId("step-replay")).toBeTruthy();
-    fireEvent.click(screen.getByTitle("Reload"));
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     await tick();
     expect(screen.queryByTestId("step-replay")).toBeNull();
     expect(t.calls.find((c) => c.op === "browser.tab.navigate")!.params).toEqual({ tab_id: "a", action: "reload" });
@@ -1033,8 +1064,8 @@ describe("browser panel", () => {
     expect(screen.queryByTestId("step-replay")).toBeNull();
 
     replayOf(0);
-    fireEvent.click(screen.getAllByRole("tab").find((b) => b.textContent === "Mine · Mine")!);
-    fireEvent.click(screen.getAllByRole("tab").find((b) => b.textContent === "Example")!);
+    fireEvent.click(screen.getAllByRole("tab").find((b) => tabName(b) === "Mine")!);
+    fireEvent.click(screen.getAllByRole("tab").find((b) => tabName(b) === "Example")!);
     expect(screen.queryByTestId("step-replay")).toBeNull();
     expect(within(screen.getByRole("region", { name: "Agent steps" })).getByText("Live")).toBeTruthy();
   });
@@ -1083,7 +1114,7 @@ describe("browser panel", () => {
     t.handlers["browser.timeline.image"] = () => ({ jpeg: "ZmFrZQ==" });
     await mount(t, [tab("a"), tab("p", { owner: { kind: "personal" }, title: "Mine", position: 1 })]);
     expect(screen.getByRole("region", { name: "Agent steps" })).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("tab").find((b) => b.textContent === "Mine · Mine")!);
+    fireEvent.click(screen.getAllByRole("tab").find((b) => tabName(b) === "Mine")!);
     expect(screen.queryByRole("region", { name: "Agent steps" })).toBeNull();
   });
 
@@ -1143,15 +1174,16 @@ describe("browser panel", () => {
         <BrowserPanel workspaceId="w1" sessionId={sessionId} active />
       </HostProvider>
     );
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
     const { rerender } = render(panel("s1"));
     await tick();
-    await act(async () => t.frame({ type: "browser.snapshot", tabs: [], engine: { state: "running", version: "157" } } as never));
+    await act(async () => t.frame({ type: "browser.snapshot", tabs: [tab("p", { owner: { kind: "personal" } })], engine: { state: "running", version: "157" } } as never));
     for (const id of ["s2", "s3", "s1"]) {
       rerender(panel(id));
       await tick();
     }
-    expect(screen.getAllByTitle("Sign-ins kept for this workspace")).toHaveLength(1);
-    expect(screen.getAllByTitle("Sites the agent may open")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Sign-ins and site access" })).toHaveLength(1);
   });
 
   it("says when the host refuses the browser", async () => {
@@ -1206,7 +1238,8 @@ describe("recording in the browser panel", () => {
     );
     await tick();
     expect(screen.queryByTestId("recording-bar")).toBeNull();
-    fireEvent.click(screen.getByTitle("Record what you do here as a playbook"));
+    more();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Record as playbook" }));
     await tick();
     expect(t.calls.filter((c) => c.op === "browser.record.start").map((c) => c.params)).toEqual([{ tab_id: "p" }]);
     expect(screen.getByTestId("recording-bar")).toBeTruthy();
@@ -1233,7 +1266,8 @@ describe("recording in the browser panel", () => {
       t.frame({ type: "browser.snapshot", tabs: [tab("a")], engine: { state: "running", version: "157" } } as never),
     );
     await tick();
-    expect(screen.queryByTitle("Record what you do here as a playbook")).toBeNull();
+    more();
+    expect(screen.queryByRole("menuitem", { name: "Record as playbook" })).toBeNull();
     controller.dispose();
   });
 
@@ -1260,7 +1294,8 @@ describe("recording in the browser panel", () => {
         t.frame({ type: "browser.snapshot", tabs: [mine], engine: { state: "running", version: "157" } } as never),
       );
       await tick();
-      expect(screen.queryByTitle("Record what you do here as a playbook")).toBeNull();
+      more();
+    expect(screen.queryByRole("menuitem", { name: "Record as playbook" })).toBeNull();
       controller.dispose();
     } finally {
       automations.shown = true;
