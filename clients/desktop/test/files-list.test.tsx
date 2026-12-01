@@ -82,9 +82,8 @@ describe("files list rows", () => {
     expect(movedPath("srcs/y.ts", "src", "lib")).toBeNull();
   });
 
-  it("hands a file, or one of its lines, to a chat", () => {
+  it("hands a file to a chat", () => {
     expect(fileBlock("src/a.ts")).toEqual({ kind: "file", label: "@src/a.ts", text: "Workspace file: `src/a.ts`" });
-    expect(fileBlock("a.md", { line: 3, snippet: "```js" }).text).toBe("Workspace file `a.md`, line 3:\n~~~\n```js\n~~~");
   });
 });
 

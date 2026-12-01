@@ -82,7 +82,7 @@ import { BrowserPipLayer } from "@/panels/BrowserPip";
 import { DiffPanel, type DiffCount, type DiffFocus } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
 import { movedPath } from "@/panels/files/tree";
-import { fileBlock, handToChat, type FileLineRef, type PageBlock } from "@/lib/page-handoff";
+import { fileBlock, handToChat, type PageBlock } from "@/lib/page-handoff";
 import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
 import { MergeCard } from "@/panels/merge/MergeCard";

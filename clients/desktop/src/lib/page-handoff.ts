@@ -34,27 +34,9 @@ export function handToChat(sessionId: string, block: Omit<PageBlock, "id">): voi
   set(sessionId, blocks.slice(-MAX_BLOCKS));
 }
 
-/** One line of a file, as "ask about this line" hands it over. */
-export interface FileLineRef {
-  line: number;
-  snippet: string;
-  /** The line was removed: `line` numbers it before the change. */
-  removed?: boolean;
-  /** What the person asks about it. */
-  question?: string;
-}
-
-/** A workspace file, or one line of it with its text, as a block for a chat's next message. */
-export function fileBlock(path: string, at?: FileLineRef): Omit<PageBlock, "id"> {
-  if (!at) return { kind: "file", label: `@${path}`, text: `Workspace file: \`${path}\`` };
-  const fence = at.snippet.includes("```") ? "~~~" : "```";
-  const where = at.removed ? `removed line ${at.line} (numbered before the change)` : `line ${at.line}`;
-  const question = at.question?.trim();
-  return {
-    kind: "file",
-    label: `@${path}:${at.line}`,
-    text: `${question ? `${question}\n\n` : ""}Workspace file \`${path}\`, ${where}:\n${fence}\n${at.snippet}\n${fence}`,
-  };
+/** A workspace file, as a block for a chat's next message. */
+export function fileBlock(path: string): Omit<PageBlock, "id"> {
+  return { kind: "file", label: `@${path}`, text: `Workspace file: \`${path}\`` };
 }
 
 /** Take block `id` back out of chat `sessionId`'s next message. */
