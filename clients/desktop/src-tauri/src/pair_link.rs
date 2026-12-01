@@ -165,8 +165,9 @@ mod mac {
             NSPoint::new(anchor.x, y),
             NSSize::new(anchor.width, anchor.height),
         );
-        // NSMinYEdge: below the button.
-        let edge: usize = 1;
+        // Below the button: the edge is in the view's own coordinates, so in
+        // a flipped view (WKWebView's) that is NSMaxYEdge, else NSMinYEdge.
+        let edge: usize = if flipped { 3 } else { 1 };
         let _: () = unsafe {
             msg_send![&*picker, showRelativeToRect: rect, ofView: view, preferredEdge: edge]
         };
