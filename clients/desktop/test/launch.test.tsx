@@ -6,7 +6,7 @@ import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberSelection, rememberWelcomed, welcomed } from "@/lib/prefs";
 import { agentsFoundLine, SplashOver } from "@/panels/launch/Splash";
-import { BLIP_MS, STOP_GRACE_MS } from "@/panels/launch/ConnectionStrip";
+import { BLIP_MS, ConnectionStrip, STOP_GRACE_MS, type StripModel } from "@/panels/launch/ConnectionStrip";
 import { expectHostRestart, hostRestartSeen } from "@/panels/update-flow";
 import { recentSource } from "@/panels/launch/FirstRun";
 import { RemoteOffline } from "@/panels/launch/Failures";
@@ -473,5 +473,30 @@ describe("failure screens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use this Mac instead" }));
     expect(onLocal).toHaveBeenCalledTimes(1);
     controller.dispose();
+  });
+});
+
+describe("connection strip motion", () => {
+  it("eases in the first time it shows: closed for a frame, then open", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    const model = (strip: StripModel["strip"]): StripModel => ({
+      strip,
+      remote: false,
+      seconds: null,
+      reconnecting: strip !== null,
+      starting: false,
+      startError: null,
+      start: () => {},
+      retry: () => {},
+    });
+    const { container, rerender } = render(<ConnectionStrip model={model(null)} />);
+    expect(container.querySelector(".collapsible")).toBeNull();
+    rerender(<ConnectionStrip model={model({ kind: "drop" })} />);
+    const wrap = container.querySelector(".collapsible")!;
+    expect(wrap.getAttribute("data-state")).toBe("closed");
+    expect(screen.getByTestId("connection-strip").textContent).toContain("Reconnecting");
+    act(() => frames.forEach((f) => f(0)));
+    expect(wrap.getAttribute("data-state")).toBe("open");
   });
 });
