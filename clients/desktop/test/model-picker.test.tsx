@@ -126,6 +126,13 @@ describe("model picker", () => {
     expect(chip().getAttribute("aria-haspopup")).toBe("dialog");
   });
 
+  it("writes the chip's model name in the UI face, never mono", () => {
+    render(picker());
+    const name = within(chip()).getByText("Sonnet");
+    expect(name.className).not.toContain("font-mono");
+    expect(name.closest(".font-mono")).toBeNull();
+  });
+
   it("hides what the agent does not offer", () => {
     render(picker({ options: { ...claudeOptions("sonnet", "normal", ["normal", "plan"]), effort: null } }));
     expect(chip().getAttribute("aria-label")).toBe("Ask mode, Claude Code, Sonnet");

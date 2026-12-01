@@ -36,6 +36,8 @@ const FORBIDDEN = [
     re: /\b(p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|ms|me|gap|gap-x|gap-y|space-x|space-y)-\[[0-9.]+(px|r?em)\]/,
   },
   { name: "transition-all", re: /\btransition-all\b|transition:\s*all\b/ },
+  // Model names use the UI face everywhere (DESIGN.md "Type").
+  { name: "mono model name", re: /font-mono[^"]*">\{currentLabel\(/ },
 ];
 
 describe("design lint", () => {

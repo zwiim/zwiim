@@ -389,7 +389,7 @@ export function ModelPicker({
           </span>
         )}
         <AgentIcon agent={agent} name={agentName} size={18} />
-        {model && <span className="truncate font-mono">{currentLabel(model)}</span>}
+        {model && <span className="truncate">{currentLabel(model)}</span>}
         {effort && <span className="text-muted-foreground shrink-0">{currentLabel(effort)}</span>}
         {fast && <Zap aria-hidden className="text-brand size-3 shrink-0 fill-current" />}
         <ChevronDown aria-hidden className="text-faint size-[13px] shrink-0" />
