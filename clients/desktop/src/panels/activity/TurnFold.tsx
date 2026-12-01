@@ -20,7 +20,7 @@ export interface FoldCounts {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "10 tool calls, 2 messages", "12 tool calls, 3 agents, 3 messages": the parts there are. */
+/** "10 tool calls · 2 messages", "12 tool calls · 3 agents · 3 messages": the parts there are; a sub-agent counts as an agent, never as a tool call. */
 export function foldText({ tools, agents, messages }: Pick<FoldCounts, "tools" | "agents" | "messages">): string {
   const parts = [
     tools > 0 && plural(tools, "tool call", "tool calls"),
@@ -28,7 +28,7 @@ export function foldText({ tools, agents, messages }: Pick<FoldCounts, "tools" |
     messages > 0 && plural(messages, "message", "messages"),
   ].filter(Boolean);
   // Only thinking: the line says so.
-  return parts.length > 0 ? parts.join(", ") : "Thinking";
+  return parts.length > 0 ? parts.join(" · ") : "Thinking";
 }
 
 /** Each kind's count as said aloud, the order the folded line shows them in. */
@@ -59,7 +59,7 @@ type Kept = { open: boolean; serial: number } | null;
 
 /**
  * One turn's work (thinking, tool calls, sub-agents, the messages between
- * them) under one line: "10 tool calls, 2 messages", with each kind's icon
+ * them) under one line: "10 tool calls · 2 messages", with each kind's icon
  * and count while folded. A running turn stays open; a finished one starts
  * folded unless Settings › General says otherwise. ⌥-click folds or opens
  * every turn.

@@ -939,7 +939,7 @@ describe("turn folds", () => {
     const fold = screen.getByTestId("turn-fold");
     const button = line(fold);
     // A blank text is no message; the answer after the last step is not in the fold.
-    expect(within(fold).getByTestId("fold-text").textContent).toBe("4 tool calls, 2 messages");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("4 tool calls · 2 messages");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     // The line's outdent sits on its wrapper, not the button: pulled out by its own margin, the button
     // was wider than the wrapper sized to it and its words were cut ("1 a…").
@@ -1141,7 +1141,7 @@ describe("turn folds", () => {
     });
     const { controller } = await openSession(t);
     const fold = screen.getByTestId("turn-fold");
-    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls, 1 agent");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls · 1 agent");
     expect(within(fold).getByTestId("fold-kinds").querySelector(".lucide-bot")).toBeTruthy();
     fireEvent.click(line(fold));
     // The card inside the fold still opens to what its sub-agent did.
@@ -2281,7 +2281,7 @@ describe("sub-agent cards", () => {
     await frame(event(4, "agent.subagent_message_delta", { parent_id: "x9", text: "orphan says" }));
     // It folds with the turn's work, counted as an agent.
     const fold = screen.getByTestId("turn-fold");
-    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls, 1 agent");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls · 1 agent");
     expect(within(fold).getAllByTestId("subagent-card")).toHaveLength(1);
     controller.dispose();
   });
@@ -2541,7 +2541,7 @@ describe("sub-agent cards", () => {
   it("captions sub-agents side by side as running in parallel", async () => {
     const { controller } = await twoSubagents();
     expect(screen.getByTestId("parallel-caption").textContent).toBe("2 agents in parallel");
-    expect(within(screen.getByTestId("turn-fold")).getByTestId("fold-text").textContent).toBe("2 agents, 1 message");
+    expect(within(screen.getByTestId("turn-fold")).getByTestId("fold-text").textContent).toBe("2 agents · 1 message");
     controller.dispose();
   });
 
