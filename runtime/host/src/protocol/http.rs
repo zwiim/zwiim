@@ -776,8 +776,9 @@ pub async fn agent_cancel_setup(
 }
 
 /// `agent.remove_download`: delete Zwiim's copy of a host-managed adapter.
-/// Its running sessions end; its chats and sign-in stay, and `agent.setup`
-/// downloads it again. Refused while it is being set up.
+/// Its running sessions end once it is gone (they keep the files they have
+/// open until then); its chats and sign-in stay, and `agent.setup` downloads
+/// it again. Refused while it is being set up.
 pub async fn agent_remove_download(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(params): ZJson<AgentSetupParams>,
@@ -788,12 +789,14 @@ pub async fn agent_remove_download(
             "It is downloading. Cancel the download first.",
         ));
     }
-    state
-        .connection_manager
-        .disconnect_by_agent_type(params.agent)
-        .await;
     match crate::adapters::remove_download(adapter).await {
-        Ok(_) => {}
+        // Only once the copy is gone: a removal that fails ends nothing.
+        Ok(_) => {
+            state
+                .connection_manager
+                .disconnect_by_agent_type(params.agent)
+                .await;
+        }
         Err(crate::adapters::RemoveError::SettingUp) => {
             return Err(ZwiimError::invalid_request(
                 "It is downloading. Cancel the download first.",
