@@ -701,9 +701,10 @@ describe("workbench", () => {
     await tick();
     expect(within(panel).getByRole("button", { name: /^Diff/, current: "page" })).toBeTruthy();
     expect(t.calls.filter((x) => x.op === "git.diff").map((x) => x.params)).toContainEqual(
-      expect.objectContaining({ scope: "commit", commit: sha, file: "src/a.txt" }),
+      expect.objectContaining({ scope: "commit", commit: sha }),
     );
-    expect(within(panel).getByTestId("diff-review")).toBeTruthy();
+    const review = within(panel).getByTestId("diff-review");
+    expect(within(review).getAllByTestId("review-row").find((x) => x.getAttribute("aria-current"))?.dataset.path).toBe("src/a.txt");
     c.dispose();
   });
 
@@ -736,7 +737,7 @@ describe("workbench", () => {
     await tick();
     const review = screen.getByTestId("diff-review");
     expect(review.parentElement!.className).not.toContain("invisible");
-    expect(within(review).getByTestId("diff-card").textContent).toContain("new");
+    expect(within(review).getByTestId("review-row").dataset.path).toBe("src/a.txt");
     // No tab opens in the middle: the conversation stays, and the panel widens beside it.
     expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
     expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
@@ -746,39 +747,12 @@ describe("workbench", () => {
     await tick();
     expect(review.parentElement!.className).toContain("invisible");
     expect(screen.getByTestId("workspace-panel").style.width).not.toBe("100%");
-    c.dispose();
-  });
-
-  it("asks the worktree's chat about a line of the review, with the line attached", async () => {
-    const t = workbenchHost();
-    t.handlers["git.diff"] = (p) => ({
-      base_commit: null,
-      truncated: false,
-      files: [{ path: "src/a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
-      ...(p.file ? { patch: "@@ -1 +1 @@\n-old\n+new" } : {}),
-    });
-    const c = await mount(t, <Workbench bridge={bridge()} />);
-    fireEvent.click(screen.getByText("repo-w2"));
-    await tick();
-    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
-    await tick();
+    // A row shows that file's changes on their own: the file opens as a tab, on its Changes.
     fireEvent.click(screen.getByRole("button", { name: "Review all" }));
     await tick();
-    const card = within(screen.getByTestId("diff-review")).getByTestId("diff-card");
-    fireEvent.click(within(card).getAllByRole("button", { name: "Ask about this line" })[1]!);
-    const question = screen.getByRole("textbox", { name: "Question" });
-    fireEvent.change(question, { target: { value: "Why new?" } });
-    fireEvent.keyDown(question, { key: "Enter" });
+    fireEvent.click(within(review).getByRole("button", { name: "src/a.txt, modified. Show its changes" }));
     await tick();
-    const chat = within(screen.getByRole("navigation", { name: "Open tabs" }))
-      .getAllByRole("button")
-      .filter((b) => b.getAttribute("aria-current") === "page")
-      .map((b) => b.textContent);
-    expect(chat).toEqual(["old task"]);
-    const chip = screen.getByTestId("pending-page-block");
-    expect(chip.textContent).toBe("@src/a.txt:1");
-    // Handed blocks outlive a test: this one goes.
-    fireEvent.click(screen.getByRole("button", { name: "Remove @src/a.txt:1" }));
+    expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).toContain("a.txt");
     c.dispose();
   });
 
@@ -824,7 +798,7 @@ describe("workbench", () => {
     await tick();
     const review = screen.getByTestId("diff-review");
     expect(review.parentElement!.className).not.toContain("invisible");
-    expect(within(review).getAllByTestId("diff-card").find((x) => x.getAttribute("aria-current"))?.dataset.path).toBe("a.txt");
+    expect(within(review).getAllByTestId("review-row").find((x) => x.getAttribute("aria-current"))?.dataset.path).toBe("a.txt");
     expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
     c.dispose();
   });

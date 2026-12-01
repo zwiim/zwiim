@@ -99,6 +99,7 @@ function Changes({ path, lines, layout, testId, note }: { path: string; lines: F
         layout={layout}
         opened={opened}
         onReveal={(at, more) => setOpened((o) => ({ ...o, [at]: (o[at] ?? 0) + more }))}
+        words
       />
     </div>
   );

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, type DiffFile, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
@@ -102,7 +102,7 @@ describe("the Diff tab's scope", () => {
     await tick();
     expect(diffCalls(t)).toContainEqual({ workspace_id: ws.workspace_id, scope: "commit", commit: sha, renames: true });
     expect(onMissing).not.toHaveBeenCalled();
-    expect(screen.getAllByTestId("diff-card").map((c) => c.dataset.path)).toEqual(["c.rs"]);
+    expect(screen.getAllByTestId("review-row").map((c) => c.dataset.path)).toEqual(["c.rs"]);
     fireEvent.click(screen.getAllByRole("button", { name: "Compare: Commit 9f8e7d6" })[0]!);
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
     expect(items.at(-1)!.textContent).toBe("A commit from the Git tab9f8e7d6 · From the graph");
@@ -139,7 +139,7 @@ describe("the Diff tab's scope", () => {
 });
 
 describe("the review", () => {
-  it("opens from Review all, every file a card, in the panel", async () => {
+  it("opens from Review all, every file a row, in the panel", async () => {
     const t = host([file("src/a.rs"), file("b.rs")]);
     const onReview = vi.fn();
     const ws = worktree();
@@ -150,12 +150,7 @@ describe("the review", () => {
     rerender(<DiffPanel workspace={ws} review onReview={onReview} />);
     await tick();
     const review = screen.getByTestId("diff-review");
-    expect(within(review).getAllByTestId("diff-card").map((c) => c.textContent)).toEqual([
-      expect.stringContaining("new src/a.rs"),
-      expect.stringContaining("new b.rs"),
-    ]);
-    // No left file list: the header holds the jump menu.
-    expect(within(review).queryByRole("list")).toBeNull();
+    expect(within(review).getAllByTestId("review-row").map((r) => r.dataset.path)).toEqual(["src/a.rs", "b.rs"]);
     fireEvent.click(within(review).getByRole("button", { name: "Back to the list" }));
     expect(onReview).toHaveBeenLastCalledWith(false);
   });
@@ -174,8 +169,9 @@ describe("the review", () => {
     expect(options[1]!.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(document.activeElement).toBe(jump);
-    const current = screen.getAllByTestId("diff-card").filter((c) => c.getAttribute("aria-current"));
+    // Focus lands on the chosen row, where Enter shows its changes.
+    expect(document.activeElement).toBe(rowButton("src/b.rs"));
+    const current = screen.getAllByTestId("review-row").filter((c) => c.getAttribute("aria-current"));
     expect(current.map((c) => c.dataset.path)).toEqual(["src/b.rs"]);
   });
 
@@ -184,7 +180,7 @@ describe("the review", () => {
     const onMissing = vi.fn();
     const ws = worktree();
     const { rerender } = await mount(t, <DiffPanel workspace={ws} review focus={{ path: "b.rs", n: 1 }} onMissing={onMissing} />);
-    expect(screen.getAllByTestId("diff-card").find((c) => c.getAttribute("aria-current"))?.dataset.path).toBe("b.rs");
+    expect(screen.getAllByTestId("review-row").find((c) => c.getAttribute("aria-current"))?.dataset.path).toBe("b.rs");
     rerender(<DiffPanel workspace={ws} review focus={{ path: "notes.txt", n: 2 }} onMissing={onMissing} />);
     await tick();
     expect(onMissing).toHaveBeenCalledWith("notes.txt");
@@ -215,24 +211,10 @@ describe("viewed marks", () => {
   });
 });
 
-const thirty = (change?: [number, string]) =>
-  Array.from({ length: 30 }, (_, i) => (change && i + 1 === change[0] ? change[1] : ` line ${i + 1}`)).join("\n");
-
-/** A Host for the cards: each file's patch as given, or `-old\n+new`. */
-function cardHost(files: DiffFile[], patches: Record<string, string | null> = {}, images?: Record<string, unknown>) {
-  const t = host(files);
-  const list = t.handlers["git.diff"]!;
-  t.handlers["git.diff"] = (p) => {
-    const base = list(p) as Record<string, unknown>;
-    if (!p.file) return base;
-    if (p.images) return { ...base, patch: null, images: images?.[p.file] };
-    return p.file in patches ? { ...base, patch: patches[p.file] } : base;
-  };
-  return t;
-}
-
-const cardOf = (path: string) => screen.getAllByTestId("diff-card").find((c) => c.dataset.path === path)!;
-const press = (key: string) => fireEvent.keyDown(screen.getByRole("region", { name: "Changes" }), { key });
+const rowOf = (path: string) => screen.getAllByTestId("review-row").find((r) => r.dataset.path === path)!;
+const rowButton = (path: string) => rowOf(path).querySelector<HTMLButtonElement>("[data-row]")!;
+const currentRow = () => screen.getAllByTestId("review-row").find((r) => r.getAttribute("aria-current"))?.dataset.path;
+const press = (key: string) => fireEvent.keyDown(document.activeElement ?? screen.getByRole("list", { name: "Changes" }), { key });
 
 describe("word highlights", () => {
   it("marks the words that changed, and nothing in a rewrite", async () => {
@@ -251,143 +233,97 @@ describe("word highlights", () => {
   });
 });
 
-describe("file cards", () => {
-  it("shows every card's changes with no fold, and opens the file from the card's header", async () => {
-    const t = cardHost([
-      file("a.rs"),
+describe("review rows", () => {
+  it("lists each file as one row with no inline diff; a click shows its changes, Open opens the file", async () => {
+    const t = host([
+      file("src/a.rs", { additions: 3, deletions: 1 }),
       file("gone.rs", { change: "deleted", additions: 0, deletions: 2 }),
       file("big.json", { too_large: true, additions: null, deletions: null }),
-    ], { "gone.rs": "@@ -1,2 +0,0 @@\n-x\n-y\n" });
+    ]);
     const onOpenFile = vi.fn();
-    await mount(t, <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} />);
-    expect(screen.getAllByTestId("diff-card").flatMap((c) => [...c.querySelectorAll("[aria-expanded]")])).toEqual([]);
-    await tick();
-    expect([...cardOf("gone.rs").querySelectorAll("tr[data-kind]")].map((r) => r.getAttribute("data-kind"))).toEqual(["del", "del"]);
-    expect(cardOf("big.json").textContent).toContain("Too large to show here.");
-    // A too-large file is never asked for.
-    expect(diffCalls(t).filter((p) => p.file).map((p) => p.file).sort()).toEqual(["a.rs", "gone.rs"]);
-    fireEvent.click(within(cardOf("a.rs")).getByRole("button", { name: "Open a.rs" }));
-    expect(onOpenFile).toHaveBeenCalledWith("a.rs");
-    // A deleted file has nothing to open.
-    expect(within(cardOf("gone.rs")).queryByRole("button", { name: "Open gone.rs" })).toBeNull();
+    const onOpenChanges = vi.fn();
+    await mount(t, <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} onOpenChanges={onOpenChanges} />);
+    expect(rowOf("src/a.rs").textContent).toBe("Msrc/a.rs+3−1Viewed");
+    expect(rowOf("big.json").textContent).toContain("too large");
+    // No file's patch is asked for: the review is only the list.
+    expect(diffCalls(t).filter((p) => p.file)).toEqual([]);
+    expect(document.querySelector("table")).toBeNull();
+    fireEvent.click(rowButton("src/a.rs"));
+    expect(onOpenChanges).toHaveBeenCalledWith("src/a.rs");
+    expect(currentRow()).toBe("src/a.rs");
+    fireEvent.click(within(rowOf("src/a.rs")).getByRole("button", { name: "Open src/a.rs" }));
+    expect(onOpenFile).toHaveBeenCalledWith("src/a.rs");
+    // A deleted file has nothing to open: its row only selects.
+    expect(within(rowOf("gone.rs")).queryByRole("button", { name: "Open gone.rs" })).toBeNull();
+    fireEvent.click(rowButton("gone.rs"));
+    expect(onOpenChanges).toHaveBeenCalledTimes(1);
+    expect(currentRow()).toBe("gone.rs");
   });
 
-  it("moves with J and K, and V marks the file viewed and goes on", async () => {
-    const t = cardHost([file("a.rs"), file("b.rs"), file("c.rs")]);
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    const current = () => screen.getAllByTestId("diff-card").find((c) => c.getAttribute("aria-current"))?.dataset.path;
-    press("j");
-    expect(current()).toBe("a.rs");
-    press("j");
-    press("j");
-    press("j");
-    expect(current()).toBe("c.rs");
+  it("opens the file when the panel has no way to show changes alone", async () => {
+    const onOpenFile = vi.fn();
+    await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} />);
+    fireEvent.click(rowButton("a.rs"));
+    expect(onOpenFile).toHaveBeenCalledWith("a.rs");
+  });
+
+  it("moves with ↑ ↓ (and J K), opens with Enter, and V marks the file viewed and goes on", async () => {
+    const onOpenChanges = vi.fn();
+    await mount(host([file("a.rs"), file("b.rs"), file("c.rs")]), <DiffPanel workspace={worktree()} review onOpenChanges={onOpenChanges} />);
+    // One Tab stop: the first row until one is chosen.
+    expect(screen.getAllByTestId("review-row").map((r) => r.querySelector("[data-row]")!.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
+    act(() => rowButton("a.rs").focus());
+    press("ArrowDown");
+    expect(currentRow()).toBe("b.rs");
+    expect(document.activeElement).toBe(rowButton("b.rs"));
+    press("ArrowDown");
+    press("ArrowDown");
+    expect(currentRow()).toBe("c.rs");
+    press("ArrowUp");
+    expect(currentRow()).toBe("b.rs");
     press("k");
-    expect(current()).toBe("b.rs");
+    press("j");
+    expect(currentRow()).toBe("b.rs");
+    press("Enter");
+    expect(onOpenChanges).toHaveBeenCalledWith("b.rs");
     press("v");
-    expect(current()).toBe("c.rs");
-    const b = within(cardOf("b.rs"));
-    expect(b.getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("true");
+    expect(currentRow()).toBe("c.rs");
+    expect(within(rowOf("b.rs")).getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("diff-review").textContent).toContain("1 of 3 viewed");
-    // Unmarked from its header.
-    fireEvent.click(b.getByRole("button", { name: "Viewed b.rs" }));
-    expect(b.getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(within(rowOf("b.rs")).getByRole("button", { name: "Viewed b.rs" }));
+    expect(within(rowOf("b.rs")).getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("false");
     // Keys typed into a field are the field's.
     fireEvent.click(screen.getByRole("button", { name: /^3 files/ }));
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "j" });
-    expect(current()).toBe("c.rs");
-  });
-
-  it("shows Split side by side and remembers it, with the changed words marked", async () => {
-    const t = cardHost([file("a.rs")], { "a.rs": "@@ -1 +1 @@\n-let total = 1;\n+let total = 2;\n" });
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    const marked = () => [...cardOf("a.rs").querySelectorAll("span.tok")].filter((s) => /bg-(done|destructive)\/25/.test(s.className)).map((s) => s.textContent);
-    expect(marked()).toEqual(["1", "2"]);
-    fireEvent.click(screen.getByRole("radio", { name: "Split" }));
-    const row = [...cardOf("a.rs").querySelectorAll("tr")].find((r) => r.textContent?.includes("total = 1"));
-    expect(row?.textContent).toContain("total = 2");
-    expect(window.localStorage.getItem("zwiim.desktop.diff_layout")).toBe('"split"');
-  });
-
-  it("folds unchanged stretches that open on a click, or shows whole files", async () => {
-    const t = cardHost([file("a.txt")], { "a.txt": `@@ -1,30 +1,30 @@\n${thirty([15, "-old 15\n+new 15"])}\n` });
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    const folds = () => within(cardOf("a.txt")).queryAllByTestId("fold");
-    expect(folds().map((f) => f.textContent)).toEqual(["11 unmodified lines", "12 unmodified lines"]);
-    fireEvent.click(folds()[0]!);
-    expect(folds()).toHaveLength(1);
-    expect(cardOf("a.txt").textContent).toContain("line 11");
-
-    fireEvent.click(screen.getByRole("button", { name: "View options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Show whole files: off" }));
-    expect(folds()).toHaveLength(0);
-    expect(cardOf("a.txt").textContent).toContain("line 30");
+    expect(currentRow()).toBe("c.rs");
   });
 
   it("names a renamed file old → new", async () => {
-    const t = cardHost([file("src/new.rs", { change: "renamed", old_path: "src/old.rs" })], { "src/new.rs": "" });
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    expect(within(cardOf("src/new.rs")).getByTitle("src/old.rs → src/new.rs").textContent).toBe("old.rs → new.rs");
-    expect(cardOf("src/new.rs").textContent).toContain("Moved, with no changes inside.");
+    await mount(host([file("src/new.rs", { change: "renamed", old_path: "src/old.rs" })]), <DiffPanel workspace={worktree()} review />);
+    expect(within(rowOf("src/new.rs")).getByTitle("src/old.rs → src/new.rs").textContent).toBe("old.rs → new.rs");
   });
 
-  it("shows an image before and after, a new one only after", async () => {
-    const png = (f: string, change: DiffFile["change"] = "modified") => file(f, { change, binary: true, additions: null, deletions: null });
-    const t = cardHost([png("changed.png"), png("added.png", "added"), png("gone.png", "deleted")], {}, {
-      "changed.png": { before: "AAAA", after: "AAAAAAAA" },
-      "added.png": { before: null, after: "AAAA" },
-      "gone.png": { before: "AAAA", after: null },
-    });
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    const imgs = (path: string) => [...cardOf(path).querySelectorAll("img")].map((i) => [i.alt, i.getAttribute("src")]);
-    expect(imgs("changed.png")).toEqual([
-      ["Before", "data:image/png;base64,AAAA"],
-      ["After", "data:image/png;base64,AAAAAAAA"],
-    ]);
-    expect(cardOf("changed.png").textContent).toContain("Before · 3 B");
-    expect(imgs("added.png")).toEqual([["After", "data:image/png;base64,AAAA"]]);
-    expect(cardOf("added.png").textContent).toContain("New image");
-    await tick();
-    expect(imgs("gone.png")).toEqual([["Before", "data:image/png;base64,AAAA"]]);
-    expect(diffCalls(t).filter((p) => p.file).every((p) => p.images === true && !p.whole_file)).toBe(true);
-  });
-
-  it("hides whitespace changes and wraps lines as the options say", async () => {
-    const t = cardHost([file("a.rs")]);
+  it("hides whitespace changes from the options", async () => {
+    const t = host([file("a.rs")]);
     const ws = worktree();
     await mount(t, <DiffPanel workspace={ws} review />);
     fireEvent.click(screen.getByRole("button", { name: "View options" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Hide whitespace changes: off" }));
     await tick();
     expect(diffCalls(t)).toContainEqual({ workspace_id: ws.workspace_id, scope: "base", renames: true, ignore_whitespace: true });
-    expect(diffCalls(t)).toContainEqual(expect.objectContaining({ file: "a.rs", ignore_whitespace: true }));
-    const text = () => cardOf("a.rs").querySelector("td:last-child")!.className;
-    expect(text()).toContain("whitespace-pre-wrap");
-    fireEvent.click(screen.getByRole("button", { name: "View options" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Wrap long lines: on" }));
-    expect(text()).not.toContain("whitespace-pre-wrap");
-    expect(text()).toContain("whitespace-pre");
   });
 
-  it("marks every file viewed from the options, which hold no expand or collapse", async () => {
-    const t = cardHost([file("a.rs"), file("b.rs")]);
-    await mount(t, <DiffPanel workspace={worktree()} review />);
+  it("marks every file viewed from the options, which hold nothing for an inline diff", async () => {
+    await mount(host([file("a.rs"), file("b.rs")]), <DiffPanel workspace={worktree()} review />);
     fireEvent.click(screen.getByRole("button", { name: "View options" }));
     const items = screen.getAllByRole("menuitem").map((i) => i.getAttribute("aria-label") ?? i.textContent);
-    expect(items).toEqual([
-      "Split side by side: off",
-      "Hide whitespace changes: off",
-      "Wrap long lines: on",
-      "Show whole files: off",
-      "Mark all as viewed",
-    ]);
+    expect(items).toEqual(["Split side by side: off", "Hide whitespace changes: off", "Mark all as viewed"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Mark all as viewed" }));
     expect(screen.getByTestId("diff-review").textContent).toContain("2 of 2 viewed");
   });
 
   it("switches to Split from the options where the header has no room for its own switch", async () => {
-    const t = cardHost([file("a.rs")]);
-    await mount(t, <DiffPanel workspace={worktree()} review />);
+    await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review />);
     fireEvent.click(screen.getByRole("button", { name: "View options" }));
     const item = screen.getByRole("menuitem", { name: "Split side by side: off" });
     expect(item.className).toContain("@xl:hidden");
@@ -397,8 +333,7 @@ describe("file cards", () => {
   });
 
   it("drops what a narrow header has no room for, instead of drawing one label over another", async () => {
-    const t = cardHost([file("a.rs")]);
-    await mount(t, <DiffPanel workspace={worktree()} review />);
+    await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review />);
     const review = screen.getByTestId("diff-review");
     expect(review.className).toContain("@container");
     // The scope's label truncates inside its button rather than spilling onto "1 file".
@@ -409,86 +344,8 @@ describe("file cards", () => {
     expect(within(review).getByRole("radiogroup", { name: "Layout" }).parentElement!.className).toBe("hidden @xl:flex");
   });
 
-  it("keeps the cards' sticky headers inside the list, under the header's menus", async () => {
-    const t = cardHost([file("a.rs")]);
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    expect(screen.getByRole("region", { name: "Changes" }).className).toContain("isolate");
-  });
-
-  it("draws a big file a thousand lines at a time", async () => {
-    const patch = `@@ -0,0 +1,2500 @@\n${Array.from({ length: 2500 }, (_, i) => `+l${i}`).join("\n")}\n`;
-    const t = cardHost([file("big.txt", { change: "added", additions: 2500, deletions: 0 })], { "big.txt": patch });
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    const rows = () => cardOf("big.txt").querySelectorAll("tr[data-kind]").length;
-    expect(rows()).toBe(1000);
-    fireEvent.click(within(cardOf("big.txt")).getByRole("button", { name: /^Show 1,000 more lines/ }));
-    expect(rows()).toBe(2000);
-    fireEvent.click(within(cardOf("big.txt")).getByRole("button", { name: "Show 500 more lines" }));
-    expect(rows()).toBe(2500);
-  });
-
-  it("draws a big file's first lines, and the rest when asked", async () => {
-    const patch = `@@ -0,0 +1,1500 @@\n${Array.from({ length: 1500 }, (_, i) => `+l${i}`).join("\n")}\n`;
-    const t = cardHost([file("big.txt", { change: "added", additions: 1500, deletions: 0 })], { "big.txt": patch });
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    expect(cardOf("big.txt").querySelectorAll("tr[data-kind]")).toHaveLength(1000);
-    fireEvent.click(within(cardOf("big.txt")).getByRole("button", { name: "Show 500 more lines" }));
-    expect(cardOf("big.txt").querySelectorAll("tr[data-kind]")).toHaveLength(1500);
-  });
-});
-
-describe("asking about a line", () => {
-  it("hands the line, its place and the question to the chat", async () => {
-    const t = cardHost([file("src/a.rs")], { "src/a.rs": "@@ -1,2 +1,2 @@\n keep\n-let x = 1;\n+let x = 2;\n" });
-    const onAsk = vi.fn();
-    await mount(t, <DiffPanel workspace={worktree()} review onAsk={onAsk} />);
-    const asks = within(cardOf("src/a.rs")).getAllByRole("button", { name: "Ask about this line" });
-    expect(asks).toHaveLength(3);
-    fireEvent.click(asks[2]!);
-    const box = screen.getByRole("group", { name: "Ask about a.rs:2" });
-    const question = within(box).getByRole("textbox", { name: "Question" });
-    expect(document.activeElement).toBe(question);
-    fireEvent.click(within(box).getByRole("button", { name: "Explain" }));
-    fireEvent.keyDown(question, { key: "Enter" });
-    expect(onAsk).toHaveBeenCalledWith("src/a.rs", { line: 2, snippet: "let x = 2;", removed: false, question: "Explain this change." });
-    expect(screen.queryByRole("group", { name: /Ask about/ })).toBeNull();
-    expect(cardOf("src/a.rs").textContent).toContain("Added to the chat with a.rs:2");
-
-    // A removed line is named by its old number; Esc puts the box away.
-    fireEvent.click(asks[1]!);
-    const again = within(screen.getByRole("group", { name: "Ask about a.rs:2" })).getByRole("textbox");
-    fireEvent.change(again, { target: { value: "Why?" } });
-    fireEvent.keyDown(again, { key: "Escape" });
-    expect(screen.queryByRole("group", { name: /Ask about/ })).toBeNull();
-    expect(onAsk).toHaveBeenCalledTimes(1);
-  });
-
-  it("reaches every line from the keyboard: one stop, arrows, Enter asks", async () => {
-    const t = cardHost([file("src/a.rs")], { "src/a.rs": "@@ -1,2 +1,2 @@\n keep\n-let x = 1;\n+let x = 2;\n" });
-    const onAsk = vi.fn();
-    await mount(t, <DiffPanel workspace={worktree()} review onAsk={onAsk} />);
-    const lines = within(cardOf("src/a.rs")).getByRole("table", { name: /src\/a\.rs lines/ });
-    expect(lines.tabIndex).toBe(0);
-    fireEvent.focus(lines);
-    const on = () => lines.querySelector("[data-cursor]")?.textContent;
-    expect(on()).toContain("keep");
-    fireEvent.keyDown(lines, { key: "ArrowDown" });
-    fireEvent.keyDown(lines, { key: "ArrowDown" });
-    expect(on()).toContain("let x = 2;");
-    expect(lines.getAttribute("aria-activedescendant")).toBe(lines.querySelector("[data-cursor]")!.id);
-    fireEvent.keyDown(lines, { key: "ArrowUp" });
-    expect(on()).toContain("let x = 1;");
-    fireEvent.keyDown(lines, { key: "End" });
-    fireEvent.keyDown(lines, { key: "Enter" });
-    const box = screen.getByRole("group", { name: "Ask about a.rs:2" });
-    fireEvent.change(within(box).getByRole("textbox", { name: "Question" }), { target: { value: "Why?" } });
-    fireEvent.keyDown(within(box).getByRole("textbox", { name: "Question" }), { key: "Enter" });
-    expect(onAsk).toHaveBeenCalledWith("src/a.rs", { line: 2, snippet: "let x = 2;", removed: false, question: "Why?" });
-  });
-
-  it("offers no + without a chat to ask", async () => {
-    const t = cardHost([file("a.rs")]);
-    await mount(t, <DiffPanel workspace={worktree()} review />);
-    expect(within(cardOf("a.rs")).queryAllByRole("button", { name: "Ask about this line" })).toHaveLength(0);
+  it("keeps the list in its own stacking context, under the header's menus", async () => {
+    await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review />);
+    expect(screen.getByRole("list", { name: "Changes" }).className).toContain("isolate");
   });
 });

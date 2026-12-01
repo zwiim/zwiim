@@ -172,7 +172,7 @@ describe("workspace tree on the host feed", () => {
 });
 
 describe("diff on the host feed", () => {
-  it("refetches the open workspace's diff and file patch on workspace.diff_changed", async () => {
+  it("refetches the open workspace's diff on workspace.diff_changed, and the review's rows follow", async () => {
     const t = new FakeTransport();
     t.handlers["workspace.list"] = () => [root, worktree("a1b2c3d4")];
     let files = ["a.txt"];
@@ -196,8 +196,8 @@ describe("diff on the host feed", () => {
     };
     const ws = worktree("a1b2c3d4");
     await mount(t, <DiffPanel workspace={ws} review />);
-    const card = (path: string) => screen.getAllByTestId("diff-card").find((c) => c.dataset.path === path);
-    expect(card("a.txt")!.textContent).toContain("v1");
+    const card = (path: string) => screen.getAllByTestId("review-row").find((c) => c.dataset.path === path);
+    expect(card("a.txt")!.textContent).toContain("+1");
     const diffCalls = () => t.calls.filter((c) => c.op === "git.diff").length;
     const before = diffCalls();
 
@@ -212,15 +212,15 @@ describe("diff on the host feed", () => {
     await tick();
     await tick();
     expect(screen.getByTestId("diff-files").textContent).toContain("b.txt");
-    expect(card("a.txt")!.textContent).toContain("v2");
+    expect(card("a.txt")!.textContent).toContain("+2");
+    expect(card("b.txt")).toBeTruthy();
     const refetched = t.calls
       .filter((c) => c.op === "git.diff")
       .slice(before)
       .map((c) => c.params);
     const asked = { scope: "base", renames: true };
-    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4", ...asked });
-    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4", file: "a.txt", ...asked, whole_file: true });
-    expect(refetched).toContainEqual({ workspace_id: "a1b2c3d4", file: "b.txt", ...asked, whole_file: true });
+    // Only the list: the review asks for no file's patch.
+    expect(refetched).toEqual([{ workspace_id: "a1b2c3d4", ...asked }]);
 
     // A file committed away leaves the review, quietly.
     files = ["b.txt"];

@@ -315,6 +315,8 @@ interface OpenDoc {
   id: string;
   workspaceId: string;
   path: string;
+  /** Asked to show its changes (from the review); each ask counts up, so an open tab switches again. */
+  changes?: number;
 }
 
 const docKey = (d: OpenDoc) => d.id;
@@ -574,7 +576,10 @@ export function Workbench({
   /** Show the file's tab, opening one if it has none here (with `id`, the tab closed last). */
   function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
     const open = docs.find((d) => d.workspaceId === doc.workspaceId && d.path === doc.path);
-    if (open) return setActiveDoc(docKey(open));
+    if (open) {
+      if (doc.changes) setDocs((all) => all.map((d) => (d === open ? { ...d, changes: (d.changes ?? 0) + 1 } : d)));
+      return setActiveDoc(docKey(open));
+    }
     const next: OpenDoc = { ...doc, id: doc.id ?? crypto.randomUUID() };
     setDocs((all) => [...all, next]);
     setActiveDoc(docKey(next));
@@ -1066,6 +1071,7 @@ export function Workbench({
                     <FileView
                       workspaceId={d.workspaceId}
                       path={d.path}
+                      showChanges={d.changes}
                       active={current === d}
                       onDirty={onDirty}
                       onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
@@ -1137,10 +1143,8 @@ export function Workbench({
             showing={current}
             remote={remote}
             onOpen={(path) => openDoc({ workspaceId: workspace.workspace_id, path })}
+            onOpenChanges={(path) => openDoc({ workspaceId: workspace.workspace_id, path, changes: 1 })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
-            onAskLine={
-              chatFor(workspace.workspace_id) ? (path, at) => addToChat(workspace.workspace_id, fileBlock(path, at)) : undefined
-            }
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
             reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
@@ -1541,7 +1545,7 @@ function WorkspacePanel({
   remote,
   onOpen,
   onAddToChat,
-  onAskLine,
+  onOpenChanges,
   onMoved,
   reveal: revealAt,
   showChange = null,
@@ -1574,8 +1578,8 @@ function WorkspacePanel({
   onOpen(path: string): void;
   /** Hand a file to the worktree's chat; absent while it has none. */
   onAddToChat?(path: string): void;
-  /** Hand one line of a file, and a question about it, to the worktree's chat; absent while it has none. */
-  onAskLine?(path: string, at: FileLineRef): void;
+  /** Open a file showing its changes (a row of the Diff review). */
+  onOpenChanges(path: string): void;
   onMoved(from: string, to: string): void;
   /** A path to show in Files; a new `n` shows it again. */
   reveal: { path: string; n: number } | null;
@@ -1846,7 +1850,7 @@ function WorkspacePanel({
                 }}
                 wide={expanded}
                 onWide={docked ? onWide : undefined}
-                onAsk={onAskLine}
+                onOpenChanges={onOpenChanges}
               />
             </TabPane>
           )}

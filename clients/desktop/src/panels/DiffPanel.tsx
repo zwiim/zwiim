@@ -16,7 +16,6 @@ import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { Dialog } from "@/components/ui/dialog";
 import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
-import type { FileLineRef } from "@/lib/page-handoff";
 import { diffHideWhitespace } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
@@ -68,8 +67,8 @@ export interface DiffFocus {
  * scope: a worktree's branch against its base by default, the root's
  * uncommitted changes against HEAD. Refetched when the host says this
  * workspace's diff may have changed. Choosing a file, or Review all, opens
- * the review: every file as a card, in this panel, never over the
- * conversation. A file with uncommitted changes can have them discarded,
+ * the review: every file as a row, in this panel, never over the
+ * conversation; a row shows that file's changes on their own. A file with uncommitted changes can have them discarded,
  * after a confirm. Hidden, it only keeps the tab's count fresh: the diff at
  * most every few seconds, and not which files are uncommitted until it shows.
  */
@@ -84,7 +83,7 @@ export function DiffPanel({
   onMissing,
   wide = false,
   onWide,
-  onAsk,
+  onOpenChanges,
 }: {
   workspace: WorkspaceInfo;
   /** How many files changed, once known; null while loading or with no Git. */
@@ -102,8 +101,8 @@ export function DiffPanel({
   /** The panel fills the window beside a narrow chat. */
   wide?: boolean;
   onWide?(wide: boolean): void;
-  /** Ask the chat about one line; absent while the worktree has no chat. */
-  onAsk?(path: string, at: FileLineRef): void;
+  /** Show one file's changes on their own (the file viewer's Changes); else the file opens. */
+  onOpenChanges?(path: string): void;
 }) {
   const controller = useController();
   const workspaceId = workspace.workspace_id;
@@ -301,11 +300,7 @@ export function DiffPanel({
       {reviewed && (
         <div className={cn("absolute inset-0", !review && "invisible")} aria-hidden={!review} inert={!review}>
           <DiffReview
-            workspaceId={workspaceId}
             files={files}
-            request={request}
-            revision={revision}
-            active={active && review}
             focus={jump}
             viewed={viewed.has}
             onViewed={viewed.set}
@@ -314,7 +309,7 @@ export function DiffPanel({
             onWide={onWide}
             onClose={() => onReview?.(false)}
             onOpenFile={openFile}
-            onAsk={onAsk}
+            onOpenChanges={(path) => (onOpenChanges ?? openFile)(path)}
           />
         </div>
       )}

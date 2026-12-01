@@ -185,6 +185,30 @@ describe("file viewer", () => {
     expect(screen.getByTestId("file-content")).toBeTruthy();
   });
 
+  it("opens on its Changes when the Diff review asks, and switches to them again on a new ask", async () => {
+    const { t } = textHost("a.txt", "a\nB\nc\n", { git: true });
+    t.handlers["git.diff"] = () => ({
+      base_commit: "abc",
+      truncated: false,
+      files: [{ path: "a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
+      patch: "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+    });
+    const controller = await mount(t, null);
+    const view = (n: number) => (
+      <HostProvider value={controller}>
+        <FileView workspaceId="w1" path="a.txt" showChanges={n} />
+      </HostProvider>
+    );
+    const { rerender } = render(view(1));
+    await tick();
+    await tick();
+    expect(screen.getByTestId("file-changes-view")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "File" }));
+    expect(screen.queryByTestId("file-changes-view")).toBeNull();
+    rerender(view(2));
+    expect(screen.getByTestId("file-changes-view")).toBeTruthy();
+  });
+
   it("opens Markdown's Split to edit, the page following the typing", async () => {
     const { t } = textHost("README.md", "# Hi\n");
     await mount(t, <FileView workspaceId="w1" path="README.md" />);

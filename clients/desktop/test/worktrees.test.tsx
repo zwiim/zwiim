@@ -826,7 +826,7 @@ describe("repository menu", () => {
 });
 
 describe("diff", () => {
-  it("lists changed files with counts and indicators, and shows a file's patch", async () => {
+  it("lists changed files with counts and indicators, and reviews them as rows", async () => {
     const t = new FakeTransport();
     t.handlers["git.diff"] = (p) => ({
       base_commit: BASE,
@@ -880,18 +880,15 @@ describe("diff", () => {
     cleanup();
 
     await mount(t, ui(true));
-    const cards = screen.getAllByTestId("diff-card");
-    expect(cards.map((c) => c.dataset.path)).toEqual(["src/a.rs", "new.txt", "logo.png"]);
-    expect(cards[0]!.textContent).toContain("old");
-    expect(cards[0]!.textContent).toContain("more");
-    expect(cards[2]!.textContent).toContain("Binary file, not shown.");
+    const rows = screen.getAllByTestId("review-row");
+    expect(rows.map((c) => c.dataset.path)).toEqual(["src/a.rs", "new.txt", "logo.png"]);
+    expect(rows[0]!.textContent).toContain("+2−1");
+    expect(rows[2]!.textContent).toContain("binary");
+    // The rows need no file's patch.
     const asked = { scope: "base", renames: true };
     expect(t.calls.filter((c) => c.op === "git.diff").map((c) => c.params)).toEqual([
       { workspace_id: "a1b2c3d4", ...asked },
       { workspace_id: "a1b2c3d4", ...asked },
-      { workspace_id: "a1b2c3d4", file: "src/a.rs", ...asked, whole_file: true },
-      { workspace_id: "a1b2c3d4", file: "new.txt", ...asked, whole_file: true },
-      { workspace_id: "a1b2c3d4", file: "logo.png", ...asked, images: true },
     ]);
   });
 
