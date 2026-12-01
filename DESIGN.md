@@ -940,13 +940,18 @@ Three levels:
 The table is built as `animate-tooltip-in` / `-out`, `animate-menu-out`,
 `animate-popover-in` / `-out`, `animate-dialog-in` / `-out` and
 `animate-drawer-in` / `-out` and `animate-pip-out` (`styles.css`, with `--ease-drawer`). A scale starts
-from `--origin`, which a popover sets from its trigger side.
+from `--origin`, which a popover sets from its trigger side. A surface not built on the shared
+`Popover` uses `presence-menu` when it is a frequent menu (no enter, the menu exit) and
+`presence-pop` when it is an occasional popover (180ms .97 in, 130ms out, from its own `origin-*`).
 
 1. Every popover goes through `usePresence`, so its exit plays.
-2. A press scales to .96.
+2. A press scales to .96. Tailwind's `scale-*` writes the `scale` property, so a
+   pressable names `scale` in its transition (`transform` would never animate it).
 3. Name the transitioned properties. Never use `transition-all`.
-4. Reduced motion means opacity only: the surface animations above fade, and
-   the global rule makes every animation and transition instant. It follows the
+4. Reduced motion means opacity only: the surface animations above, the presence
+   utilities and the transcript arrivals keep their length but only fade, and so
+   does an opacity cross-fade (`transition-opacity`); the global rule makes every
+   other animation and transition instant. It follows the
    system setting, and Settings › Appearance › **Reduce motion** ("Stops
    animations in Zwiim even when the system allows them.") turns it on
    regardless.

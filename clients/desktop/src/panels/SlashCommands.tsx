@@ -193,7 +193,7 @@ export function useSlashMenu({
       aria-hidden={!open || undefined}
       inert={!open}
       className={cn(
-        "bg-popover text-popover-foreground presence-pop shadow-pop absolute left-0 z-30 max-h-64 w-full overflow-y-auto rounded-xl border p-1",
+        "bg-popover text-popover-foreground presence-menu shadow-pop absolute left-0 z-30 max-h-64 w-full overflow-y-auto rounded-xl border p-1",
         below ? "top-full mt-1 origin-top" : "bottom-full mb-2 origin-bottom",
       )}
     >

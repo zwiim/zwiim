@@ -528,7 +528,7 @@ export function Sidebar(props: SidebarProps) {
           {menuPresence.mounted && (
             <div
               ref={menuList}
-              className="bg-card text-card-foreground ring-border presence-pop shadow-pop absolute top-full right-0 z-40 mt-1 w-52 origin-top-right rounded-xl p-1.5 ring-1 outline-none"
+              className="bg-card text-card-foreground ring-border presence-menu shadow-pop absolute top-full right-0 z-40 mt-1 w-52 origin-top-right rounded-xl p-1.5 ring-1 outline-none"
               role="menu"
               tabIndex={-1}
               aria-label="Add"
@@ -1505,7 +1505,7 @@ function RowMenu(props: {
         createPortal(
           <div
             ref={list}
-            className="bg-card text-card-foreground ring-border presence-pop shadow-pop fixed z-50 w-52 rounded-xl p-1.5 ring-1 outline-none"
+            className="bg-card text-card-foreground ring-border presence-menu shadow-pop fixed z-50 w-52 rounded-xl p-1.5 ring-1 outline-none"
             style={style}
             role="menu"
             tabIndex={-1}

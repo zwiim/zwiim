@@ -1268,7 +1268,7 @@ function OpenSession({
             !removed && (
               <button
                 type="button"
-                className="bg-foreground text-background enabled:hover:bg-foreground/85 ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,opacity,transform] duration-120 enabled:active:scale-[.96] disabled:opacity-50"
+                className="bg-foreground text-background enabled:hover:bg-foreground/85 ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,opacity,scale] duration-120 enabled:active:scale-[.96] disabled:opacity-50"
                 aria-label="Stop agent"
                 title="Stop the agent's current turn"
                 data-testid="stop-agent"
@@ -1937,7 +1937,7 @@ function Composer(props: {
             {(!props.action || props.queueing) && (
               <button
                 type="button"
-                className="bg-brand text-brand-foreground enabled:hover:bg-brand/88 disabled:bg-muted disabled:text-muted-foreground ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,color,transform] duration-120 enabled:active:scale-[.96]"
+                className="bg-brand text-brand-foreground enabled:hover:bg-brand/88 disabled:bg-muted disabled:text-muted-foreground ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,color,scale] duration-120 enabled:active:scale-[.96]"
                 onClick={() => void send()}
                 disabled={
                   props.disabled ||

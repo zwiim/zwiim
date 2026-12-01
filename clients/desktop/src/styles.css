@@ -433,7 +433,6 @@
   --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
-  --ease-rise: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-drawer: cubic-bezier(0.2, 0, 0, 1);
   --default-transition-duration: 120ms;
   --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
@@ -441,8 +440,10 @@
   --animate-enter: enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
   /* Transcript arrivals: up from below and settle into place. */
   --animate-rise: rise 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  --animate-pop-in: pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
-  --animate-pop-out: pop-out 130ms cubic-bezier(0.7, 0, 0.84, 0) both;
+  /* An occasional popover that is not the shared Popover (`presence-pop`): the table's 180ms .97 in,
+     130ms fade out, scaled from its own `origin-*`. */
+  --animate-pop-in: pop-in 180ms var(--ease-out) both;
+  --animate-pop-out: pop-out 130ms var(--ease-out) both;
   --animate-fade-in: fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
   --animate-fade-out: fade-out 130ms cubic-bezier(0.7, 0, 0.84, 0) both;
   /* The surface motion table (DESIGN.md "Motion"). A scale starts from `--origin` (a popover sets
@@ -466,8 +467,6 @@
   /* The browser's picture-in-picture opens at once and fades toward its corner (spec 7.4.5). */
   --animate-pip-out: pip-out 150ms var(--ease-out) both;
   --animate-breathe: breathe 1.6s ease-in-out infinite;
-  --animate-blink: blink 1s step-end infinite;
-  --animate-attention: attention 240ms cubic-bezier(0.23, 1, 0.32, 1);
   --animate-shimmer: shimmer 1.6s ease-in-out infinite;
   /* The working mark: four dots light one after another, clockwise. */
   --animate-snake-dot: snake-dot 1.2s steps(1) infinite;
@@ -672,13 +671,12 @@
   @keyframes pop-in {
     from {
       opacity: 0;
-      transform: translateY(-4px) scale(0.98);
+      transform: scale(0.97);
     }
   }
   @keyframes pop-out {
     to {
       opacity: 0;
-      transform: translateY(-2px) scale(0.98);
     }
   }
   @keyframes fade-in {
@@ -699,17 +697,6 @@
     }
     50% {
       opacity: 0.55;
-    }
-  }
-  @keyframes blink {
-    50% {
-      opacity: 0;
-    }
-  }
-  /* "Needs you" arriving: one pop, never a loop. */
-  @keyframes attention {
-    50% {
-      transform: scale(1.5);
     }
   }
   @keyframes snake-dot {
@@ -883,6 +870,13 @@
     pointer-events: none;
   }
 }
+/* A frequent menu not built on the shared Menu (DESIGN.md "Motion"): no enter, the 130ms exit. */
+@utility presence-menu {
+  &[data-state="closed"] {
+    animation: var(--animate-menu-out);
+    pointer-events: none;
+  }
+}
 @utility presence-fade {
   animation: var(--animate-fade-in);
   &[data-state="closed"] {
@@ -908,14 +902,35 @@
   }
 }
 
-/* Reduce Motion: nothing moves or loops; state changes stay as instant cross-fades.
-   The system's setting and Zwiim's own (the reduce-motion class) do the same. */
+/* Reduce Motion: nothing moves or loops. The surfaces in the motion table, the presence utilities
+   and the arrivals keep their length but only fade (their tokens swap to fade-in / fade-out below),
+   and an opacity cross-fade (`transition-opacity`) keeps its length; every other animation and
+   transition is instant. The system's setting and Zwiim's own (the reduce-motion class) do the same. */
 @media (prefers-reduced-motion: reduce) {
-  *,
+  :not(
+      [class*="animate-fade"],
+      [class*="animate-tooltip"],
+      [class*="animate-menu-out"],
+      [class*="animate-popover"],
+      [class*="animate-dialog"],
+      [class*="animate-drawer"],
+      [class*="animate-sheet"],
+      [class*="animate-pip"],
+      [class*="animate-splash-out"],
+      [class*="animate-tick"],
+      [class*="animate-pop-"],
+      [class*="animate-enter"],
+      [class*="animate-rise"],
+      [class*="presence-"]
+    ),
   ::before,
   ::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
+  }
+  :not([class*="transition-opacity"]),
+  ::before,
+  ::after {
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
@@ -942,13 +957,37 @@
     --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
     --animate-pip-out: fade-out 150ms var(--ease-out) both;
     --animate-splash-out: fade-out 280ms var(--ease-out) both;
+    --animate-pop-in: fade-in 180ms var(--ease-out) both;
+    --animate-pop-out: fade-out 130ms var(--ease-out) both;
+    --animate-enter: fade-in 280ms var(--ease-out) both;
+    --animate-rise: fade-in 320ms var(--ease-out) both;
   }
 }
-:root.reduce-motion *,
+:root.reduce-motion
+  :not(
+    [class*="animate-fade"],
+    [class*="animate-tooltip"],
+    [class*="animate-menu-out"],
+    [class*="animate-popover"],
+    [class*="animate-dialog"],
+    [class*="animate-drawer"],
+    [class*="animate-sheet"],
+    [class*="animate-pip"],
+    [class*="animate-splash-out"],
+    [class*="animate-tick"],
+    [class*="animate-pop-"],
+    [class*="animate-enter"],
+    [class*="animate-rise"],
+    [class*="presence-"]
+  ),
 :root.reduce-motion *::before,
 :root.reduce-motion *::after {
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
+}
+:root.reduce-motion :not([class*="transition-opacity"]),
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
   transition-duration: 1ms !important;
   scroll-behavior: auto !important;
 }
@@ -975,6 +1014,10 @@
   --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
   --animate-pip-out: fade-out 150ms var(--ease-out) both;
   --animate-splash-out: fade-out 280ms var(--ease-out) both;
+  --animate-pop-in: fade-in 180ms var(--ease-out) both;
+  --animate-pop-out: fade-out 130ms var(--ease-out) both;
+  --animate-enter: fade-in 280ms var(--ease-out) both;
+  --animate-rise: fade-in 320ms var(--ease-out) both;
 }
 /* A theme or palette switch lands at once: transitions are off for the one frame it takes. */
 :root.switching-theme *,

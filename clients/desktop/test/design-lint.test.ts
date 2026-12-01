@@ -148,5 +148,21 @@ describe("design lint", () => {
       const { getByRole } = render(createElement(Button, null, "Go"));
       expect(getByRole("button").className).toContain("enabled:active:scale-[.96]");
     });
+    it("transitions the scale property a press changes, never only transform", () => {
+      // Tailwind 4's scale-* utilities write `scale`, which a `transform` transition never animates.
+      const pressed = hits(/active:scale-/);
+      expect(pressed.length).toBeGreaterThan(0);
+      for (const line of pressed) expect(line, line).toMatch(/transition-\[[^\]]*\bscale\b[^\]]*\]|transition-transform/);
+    });
+    it("keeps the reduced-motion fades their length: the instant reset leaves them out", () => {
+      for (const open of ["@media (prefers-reduced-motion: reduce)", ":root.reduce-motion"]) {
+        const start = css.lastIndexOf(open.startsWith("@") ? open : `${open}\n  :not(`);
+        const reset = css.slice(start, css.indexOf("animation-duration: 1ms", start));
+        for (const kept of ["animate-tooltip", "animate-popover", "animate-dialog", "animate-drawer", "animate-fade", "presence-"])
+          expect(reset, `${open} leaves out ${kept}`).toContain(`[class*="${kept}"]`);
+      }
+      for (const name of ["pop-in", "pop-out", "enter", "rise"])
+        expect(block(":root.reduce-motion {")).toMatch(new RegExp(`--animate-${name}:\\s*fade-(in|out) `));
+    });
   });
 });
