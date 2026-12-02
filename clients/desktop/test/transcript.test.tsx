@@ -1544,6 +1544,33 @@ describe("changed files", () => {
       controller.dispose();
     });
 
+    it("opens the options below the icon when the transcript's top edge would cut them off", async () => {
+      const t = new FakeTransport();
+      t.handlers["session.history"] = forkable();
+      const { controller } = await openSession(t);
+      const [first] = screen.getAllByTestId("turn-footer");
+      const icon = within(first!).getByRole("button", { name: "Fork" });
+      const rect = (top: number) => ({ top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON() {} });
+      const scroller = icon.closest<HTMLElement>("[class*='overflow-y-auto']") ?? document.body;
+      scroller.style.overflowY = "auto";
+      const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+      const top = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return rect(this === scroller ? 100 : 400) as DOMRect;
+      });
+      fireEvent.click(icon);
+      const menu = within(first!).getByRole("button", { name: "Fork to new tab" }).parentElement!;
+      expect(menu.className).toContain("bottom-full");
+      fireEvent.click(icon);
+      top.mockImplementation(function (this: Element) {
+        return rect(this === scroller ? 100 : 130) as DOMRect;
+      });
+      fireEvent.click(icon);
+      expect(within(first!).getByRole("button", { name: "Fork to new tab" }).parentElement!.className).toContain("top-full");
+      height.mockRestore();
+      top.mockRestore();
+      controller.dispose();
+    });
+
     it("keeps the options behind the fork icon until it is clicked, whatever the mouse does", async () => {
       const t = new FakeTransport();
       t.handlers["session.history"] = forkable();

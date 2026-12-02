@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, memo, useContext, useEffect, useRef, useState } from "react";
+import { cloneElement, isValidElement, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   FileText,
   GitFork,
@@ -1023,7 +1023,26 @@ export const TurnFooter = memo(function TurnFooter({
 function ForkMenu({ fork }: { fork: TurnFork }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const presence = usePresence(open);
+  /** Opens below the icon: above it, the transcript's scrolled edge would cut it off. */
+  const [below, setBelow] = useState(false);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const box = menu.current;
+    const icon = root.current;
+    if (!box || !icon) return;
+    let edge = 0;
+    for (let el = icon.parentElement; el; el = el.parentElement) {
+      const y = getComputedStyle(el).overflowY;
+      if (y === "auto" || y === "scroll" || y === "hidden") {
+        edge = el.getBoundingClientRect().top;
+        break;
+      }
+    }
+    setBelow(icon.getBoundingClientRect().top - box.offsetHeight - 4 < edge);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -1059,7 +1078,11 @@ function ForkMenu({ fork }: { fork: TurnFork }) {
       </button>
       {presence.mounted && (
         <div
-          className="bg-card text-card-foreground presence-pop shadow-pop absolute bottom-full left-0 z-20 mb-1 flex w-max origin-bottom-left flex-col rounded-lg border p-1 font-sans"
+          ref={menu}
+          className={cn(
+            "bg-card text-card-foreground presence-pop shadow-pop absolute left-0 z-20 flex w-max flex-col rounded-lg border p-1 font-sans",
+            below ? "top-full mt-1 origin-top-left" : "bottom-full mb-1 origin-bottom-left",
+          )}
           data-state={presence.state}
           aria-hidden={!open || undefined}
           inert={!open}
