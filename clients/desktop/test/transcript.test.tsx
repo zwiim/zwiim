@@ -968,6 +968,76 @@ describe("turn folds", () => {
     controller.dispose();
   });
 
+  it("folds a reply recorded as several turns under one line, its answer after it", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("u1", "user", [{ type: "text", text: "news?" }]),
+        turn("a1", "assistant", [{ type: "thought", text: "Find a search tool" }]),
+        turn("a2", "assistant", [call("c1", "ToolSearch", JSON.stringify({ query: "select:WebSearch" })), result("c1")]),
+        turn("a3", "assistant", [{ type: "text", text: "Searching now." }]),
+        turn("a4", "assistant", [
+          { type: "tool_call", tool_call_id: "s1", title: "Task", input_preview: null, status: "completed", subagent: { description: "Dig", blocks: [{ type: "text", text: "dug" }] } },
+        ]),
+        turn("a5", "assistant", [{ type: "thought", text: "Summarise" }, call("c2", "WebSearch", JSON.stringify({ query: "tech news" })), result("c2")]),
+        turn("a6", "assistant", [{ type: "text", text: "Here is the news." }]),
+        turn("u2", "user", [{ type: "text", text: "thanks" }]),
+        turn("a7", "assistant", [{ type: "text", text: "Any time." }]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const fold = screen.getByTestId("turn-fold");
+    expect(screen.getAllByTestId("turn-fold")).toEqual([fold]);
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls · 1 agent · 1 message");
+    expect(line(fold).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Here is the news.")).toBeTruthy();
+    fireEvent.click(line(fold));
+    expect(within(fold).getAllByTestId("thought")).toHaveLength(2);
+    expect(within(fold).getAllByTestId("tool-call")).toHaveLength(2);
+    expect(within(fold).getByTestId("subagent-card")).toBeTruthy();
+    expect(within(fold).getByText("Searching now.")).toBeTruthy();
+    expect(within(fold).queryByText("Here is the news.")).toBeNull();
+    controller.dispose();
+  });
+
+  it("keeps a reply recorded as several turns in one fold while it runs, and folds it when it ends", async () => {
+    const t = new FakeTransport();
+    const user = turn("u1", "user", [{ type: "text", text: "go" }]);
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [user, turn("a1", "assistant", [{ type: "thought", text: "Plan" }]), turn("a2", "assistant", [call("c1", "Read", "a.ts"), result("c1")])],
+    });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame({
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "agent.tool_call", payload: { tool_call_id: "c2", title: "Read b.ts", kind: "read", status: "in_progress", content: null } },
+    });
+    const fold = () => screen.getByTestId("turn-fold");
+    expect(screen.getAllByTestId("turn-fold")).toHaveLength(1);
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold()).getAllByTestId("tool-call")).toHaveLength(2);
+    expect(within(fold()).getByTestId("thought")).toBeTruthy();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        user,
+        turn("a1", "assistant", [{ type: "thought", text: "Plan" }]),
+        turn("a2", "assistant", [call("c1", "Read", "a.ts"), result("c1")]),
+        turn("a3", "assistant", [call("c2", "Read", "b.ts"), result("c2")]),
+        turn("a4", "assistant", [{ type: "text", text: "Both read." }]),
+      ],
+    });
+    await frame({ type: "event", event: { session_id: "s1", seq: 3, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
+    await act(() => tick());
+    expect(screen.getAllByTestId("turn-fold")).toHaveLength(1);
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("false");
+    expect(within(fold()).getByTestId("fold-text").textContent).toBe("2 tool calls");
+    expect(screen.getByText("Both read.")).toBeTruthy();
+    controller.dispose();
+  });
+
   it("starts finished turns open when the setting is off, and folds them when it comes back on", async () => {
     rememberFoldFinishedTurns(false);
     const t = new FakeTransport();
@@ -1550,6 +1620,25 @@ describe("changed files", () => {
       });
       expect(t.calls.at(-1)?.params).toEqual({ session_id: "s1", turn_id: "a1", target: "new_worktree" });
       expect(open).toHaveBeenCalledWith("w2", "s2");
+      controller.dispose();
+    });
+
+    it("forks a reply recorded as several turns from its last", async () => {
+      const t = new FakeTransport();
+      t.handlers["session.history"] = history([
+        at(turn("u1", "user", [{ type: "text", text: "go" }]), "2026-10-06T06:32:00Z"),
+        at(turn("a1", "assistant", [{ type: "thought", text: "hm" }]), "", ""),
+        { ...at(turn("a2", "assistant", [{ type: "text", text: "ok" }]), "", ""), fork_targets: ["new_worktree"] },
+      ]);
+      t.handlers["session.fork"] = () => ({ session_id: "s2", workspace_id: "w2" });
+      const { controller } = await openSession(t, undefined, vi.fn());
+      const footers = screen.getAllByTestId("turn-footer");
+      expect(footers).toHaveLength(1);
+      const option = forkOption(footers[0]!, "Fork to new worktree");
+      await act(async () => {
+        fireEvent.click(option);
+      });
+      expect(t.calls.at(-1)?.params).toEqual({ session_id: "s1", turn_id: "a2", target: "new_worktree" });
       controller.dispose();
     });
 

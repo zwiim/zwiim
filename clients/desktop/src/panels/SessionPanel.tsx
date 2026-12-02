@@ -653,10 +653,12 @@ function OpenSession({
   }, [liveSent?.message_id]);
   useEffect(() => setReceipts([]), [sessionId]);
   const settledSent = view?.settled?.userMessage ?? null;
-  const turns = useMemo(
+  const before = useMemo(
     () => (history ? historyBefore(history, [liveSent, settledSent]) : NO_TURNS),
     [history, liveSent, settledSent],
   );
+  // One row per reply: an agent can record a reply as several turns.
+  const { turns, rowOf } = useMemo(() => joinReplies(before), [before]);
   // What a new turn opens is kept under its message until the history has the
   // turn, then under its reply there, before that reply's row first draws. A
   // history read before the turn ended (back after it ended while away) waits
@@ -749,9 +751,11 @@ function OpenSession({
   const forks = useMemo(() => {
     const out = new Map<number, TurnFork>();
     if (!canFork || removed || !history) return out;
-    for (const [end, group] of footers) {
-      const forkTurn = forkTurnOf(turns, group);
+    // Read from the turns as recorded: the one a fork starts from is the reply's last.
+    for (const group of turnGroups(before)) {
+      const forkTurn = forkTurnOf(before, group);
       if (!forkTurn) continue;
+      const end = rowOf[group.end]!;
       out.set(end, {
         turnId: forkTurn.turn_id,
         targets: forkTurn.fork_targets!,
@@ -762,7 +766,7 @@ function OpenSession({
       });
     }
     return out;
-  }, [canFork, removed, history, turns, footers, lastFooter, forkDisabled, forkError, fork]);
+  }, [canFork, removed, history, before, rowOf, lastFooter, forkDisabled, forkError, fork]);
   // A prompt already in the history while the agent still answers it has no
   // row yet, nor once it has finished until the history has the turn: that
   // live turn carries on the history's last.
@@ -805,7 +809,7 @@ function OpenSession({
   const livePlanRow = useMemo(() => <PlanRow sessionId={sessionId} side="top" className="mt-4 first:mt-0" />, [sessionId]);
   // A turn that just ended keeps its list until the history that saves it is read.
   const livePlan = planned && currentPlan(view)?.state === "working";
-  const planAt = planned && view && !livePlan ? planTurn(view) : -1;
+  const planAt = planned && view && !livePlan ? (rowOf[planTurn(view)] ?? -1) : -1;
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
   const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
@@ -1400,6 +1404,46 @@ export function historyBefore(history: readonly HistoryTurn[], sent: readonly (P
   }
   return turns;
 }
+
+/**
+ * The history with each run of agent turns between two prompts as one turn,
+ * so a reply folds under one line: an agent can record it as several turns
+ * (Claude Code, one per message). The joined turn keeps its first reply's id,
+ * which the live turn's open state moves to, and ends when its last does.
+ * `rowOf` gives each recorded turn's row.
+ */
+export function joinReplies(turns: readonly HistoryTurn[]): { turns: readonly HistoryTurn[]; rowOf: readonly number[] } {
+  const out: HistoryTurn[] = [];
+  const rowOf: number[] = [];
+  let run: HistoryTurn[] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    const last = run[run.length - 1]!;
+    const first = run.find((t) => t.role === "assistant") ?? run[0]!;
+    out.push(
+      run.length === 1
+        ? last
+        : {
+            ...first,
+            fork_targets: undefined,
+            blocks: run.flatMap((t) => t.blocks),
+            completed_at: last.completed_at ?? last.timestamp,
+            duration_ms: null,
+          },
+    );
+    run = [];
+  };
+  for (const t of turns) {
+    if (t.role === "user") {
+      flush();
+      out.push(t);
+    } else run.push(t);
+    rowOf.push(out.length - (t.role === "user" ? 1 : 0));
+  }
+  flush();
+  return { turns: out.length === turns.length ? turns : out, rowOf };
+}
+
 const NO_FOLLOW_UPS: readonly QueuedFollowUp[] = [];
 
 /** A history row's height until it is measured, and the rows mounted past the view. Each row carries its own space above it (`rowGap`). */
