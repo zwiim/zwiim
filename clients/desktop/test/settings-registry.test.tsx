@@ -163,7 +163,6 @@ describe("settings registry", () => {
       "fold-finished-turns",
       "always-show-context",
       "turn-sound",
-      "keep-reachable",
     ]);
     const login = { status: vi.fn(), set: vi.fn() };
     const notifier = { notify: vi.fn() };
@@ -173,9 +172,13 @@ describe("settings registry", () => {
       "always-show-context",
       "turn-notify",
       "turn-sound",
-      "host-login",
-      "keep-reachable",
     ]);
+    expect(ids(visibleSettings("devices", ctx({ bridge: bridge({ hostLogin: login }) })))).toEqual(
+      expect.arrayContaining(["host-login", "keep-reachable"]),
+    );
+    expect(ids(visibleSettings("devices", ctx({ remote: true, bridge: bridge({ hostLogin: login }) })))).not.toContain(
+      "keep-reachable",
+    );
     expect(ids(visibleSettings("general", ctx({ remote: true, bridge: bridge({ hostLogin: login }) })))).toEqual([
       "send-key",
       "fold-finished-turns",

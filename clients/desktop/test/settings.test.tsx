@@ -528,7 +528,7 @@ function status(over: Partial<Reach> = {}): Reach {
 }
 
 describe("keeping the Mac reachable", () => {
-  it("offers the reachability mode in General and sends only what changed", async () => {
+  it("offers the reachability mode in Devices and sends only what changed", async () => {
     const t = new FakeTransport();
     let current = status();
     t.handlers["host.keep_awake.status"] = () => current;
@@ -537,7 +537,7 @@ describe("keeping the Mac reachable", () => {
       return current;
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     const group = dialog.getByRole("radiogroup", { name: KEEP_REACHABLE });
     expect(group).toBeTruthy();
@@ -594,7 +594,7 @@ describe("keeping the Mac reachable", () => {
       const t = new FakeTransport();
       t.handlers["host.keep_awake.status"] = () => status(over);
       const c = await mount(t);
-      openSettings("General");
+      openSettings("Devices");
       await tick();
       expect(screen.getByTestId("keep-awake-status").textContent).toContain(text);
       c.dispose();
@@ -604,7 +604,7 @@ describe("keeping the Mac reachable", () => {
     t.handlers["host.keep_awake.status"] = () =>
       status({ warnings: ["lid_close_will_sleep", "on_battery_will_drain"] });
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     expect(dialog.getByText("Closing the lid will still sleep this Mac")).toBeTruthy();
     expect(dialog.getByText("Running on battery: this drains it")).toBeTruthy();
@@ -619,11 +619,11 @@ describe("keeping the Mac reachable", () => {
       throw new Error("nope");
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     fireEvent.click(dialog.getByRole("radio", { name: "Never" }));
     await tick();
-    expect(dialog.getByRole("alert")).toBeTruthy();
+    expect(dialog.getAllByRole("alert").some((a) => a.textContent?.includes("nope"))).toBe(true);
     c.dispose();
   });
 
@@ -631,7 +631,7 @@ describe("keeping the Mac reachable", () => {
     const t = new FakeTransport();
     t.handlers["host.keep_awake.status"] = () => status({ active: true });
     const c = await mount(t);
-    openSettings("General");
+    openSettings("Devices");
     await tick();
     expect(screen.getByTestId("keep-awake-status").textContent).toContain("Reachable: holding awake");
     await t.feedEvent("host.keep_awake_changed", status({ active: false, blocked_by: "on_battery" }));
@@ -649,7 +649,7 @@ describe("keeping the Mac reachable", () => {
       return current;
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     fireEvent.click(dialog.getByRole("radio", { name: "Never" }));
     await tick();
@@ -663,7 +663,7 @@ describe("keeping the Mac reachable", () => {
     const t = new FakeTransport();
     t.handlers["host.keep_awake.status"] = () => status({ supported: false });
     const c = await mount(t);
-    openSettings("General");
+    openSettings("Devices");
     await tick();
     expect(screen.queryByRole("radiogroup", { name: KEEP_REACHABLE })).toBeNull();
     c.dispose();
@@ -678,7 +678,7 @@ describe("staying awake with the lid closed", () => {
       const t = new FakeTransport();
       t.handlers["host.keep_awake.status"] = () => lid(support);
       const c = await mount(t);
-      openSettings("General");
+      openSettings("Devices");
       await tick();
       expect(screen.getByTestId("keep-awake-status")).toBeTruthy();
       expect(screen.queryByTestId("keep-awake-lid")).toBeNull();
@@ -697,7 +697,7 @@ describe("staying awake with the lid closed", () => {
       return current;
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     const row = screen.getByTestId("keep-awake-lid");
     const box = dialog.getByRole("switch", { name: "Stay awake with the lid closed" }) as HTMLInputElement;
@@ -717,7 +717,7 @@ describe("staying awake with the lid closed", () => {
     t.handlers["host.keep_awake.status"] = () => lid("needs_setup");
     const setup = vi.fn(async () => "requires_approval" as const);
     const c = await mount(t, { ...bridge(), lidHelper: { setup } });
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     expect(screen.getByTestId("keep-awake-lid")).toBeTruthy();
     expect(dialog.queryByRole("switch", { name: "Stay awake with the lid closed" })).toBeNull();
@@ -738,7 +738,7 @@ describe("staying awake with the lid closed", () => {
     const t = new FakeTransport();
     t.handlers["host.keep_awake.status"] = () => lid("needs_setup");
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     expect(dialog.queryByRole("button", { name: "Set up" })).toBeNull();
     c.dispose();

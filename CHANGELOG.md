@@ -20,6 +20,7 @@ have their own versions and are listed under Compatibility.
 - Playbooks (Labs, off by default): the automation engine's foundation — playbooks that outlive sessions, runs that survive restarts without redoing sent items, approval rules, Host-checked done, caps and site pauses — with `playbook.*`, `run.*` and `site.*` protocol operations (including validated `format: 1` playbooks and "Try on one item"). Building; no UI yet.
 
 ### Changed
+- Desktop Settings: "Start the host when you log in" and "Keep this Mac reachable" moved from General to Devices, beside how your devices reach this Mac.
 - The desktop's composer chip writes the model name in the UI face, as the model picker does; model names are no longer monospace anywhere.
 - The desktop's sidebar follows the design: a Z mark, the name and a live dot with Search in its header, New session under it, the Workspaces tree with each worktree in the UI face, a status dot (a ring when idle) and its session count, and at its foot the Updates card, Automations, Settings and the account, which says which host it shows. "Connected" no longer takes a line of its own, and the collapsed rail has New session, Search and Settings. New session from the overlay sidebar closes it.
 - The desktop's center tabs are 28px pills, the one shown filled and medium, and the right panel's Files, Diff, Git and Browser are words on the 44px line with a 2px underline under the one shown and the Diff count in a small badge, as the design has them. The Git tab's History switch is the small size.

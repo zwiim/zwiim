@@ -393,29 +393,6 @@ export const SETTINGS: readonly SettingDef[] = [
     keywords: ["sound", "chime", "audio", "alert", "done", "finished"],
     render: (_, s) => <TurnSoundToggle setting={s} />,
   },
-  {
-    id: "host-login",
-    tab: "general",
-    group: "This Mac",
-    scope: THIS_MAC_ONLY,
-    title: "Start the host when you log in",
-    description:
-      "So your other devices can reach this computer without opening the app. Takes effect at your next login.",
-    keywords: ["startup", "launch", "boot", "background"],
-    available: (ctx) => !ctx.remote && !!ctx.bridge.hostLogin,
-    render: (ctx, s) => <HostLoginToggle bridge={ctx.bridge} setting={s} />,
-  },
-  {
-    id: "keep-reachable",
-    tab: "general",
-    group: "This Mac",
-    scope: THIS_MAC_ONLY,
-    title: `Keep ${deviceNoun()} reachable`,
-    keywords: ["sleep", "awake", "lid", "battery", "power"],
-    available: (ctx) => !ctx.remote,
-    render: (ctx, s) => <KeepReachable bridge={ctx.bridge} setting={s} />,
-  },
-
   // Appearance
   {
     id: "palette",
@@ -720,6 +697,28 @@ export const SETTINGS: readonly SettingDef[] = [
   ]).map((s) => ({ ...s, available: (ctx: SettingsContext) => ctx.repositorySettings })),
 
   // Devices
+  {
+    id: "host-login",
+    tab: "devices",
+    group: "This Mac",
+    scope: THIS_MAC_ONLY,
+    title: "Start the host when you log in",
+    description:
+      "So your other devices can reach this computer without opening the app. Takes effect at your next login.",
+    keywords: ["startup", "launch", "boot", "background"],
+    available: (ctx) => !ctx.remote && !!ctx.bridge.hostLogin,
+    render: (ctx, s) => <HostLoginToggle bridge={ctx.bridge} setting={s} />,
+  },
+  {
+    id: "keep-reachable",
+    tab: "devices",
+    group: "This Mac",
+    scope: THIS_MAC_ONLY,
+    title: `Keep ${deviceNoun()} reachable`,
+    keywords: ["sleep", "awake", "lid", "battery", "power"],
+    available: (ctx) => !ctx.remote,
+    render: (ctx, s) => <KeepReachable bridge={ctx.bridge} setting={s} />,
+  },
   ...drawnBy("devices", [
     {
       id: "remote-access",
