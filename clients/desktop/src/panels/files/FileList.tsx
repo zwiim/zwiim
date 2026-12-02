@@ -249,14 +249,16 @@ export function FilesPanel({
     setTarget(null);
   }, [target, rows]);
 
-  // One row's menu at a time; it opens beside the row, above it near the bottom.
+  // One row's menu at a time; it opens beside the row, above it near the bottom when there is more room above.
   const [menu, setMenu] = useState<{ key: string; side: "top" | "bottom" } | null>(null);
   const menuAnchor = useRef<HTMLElement | null>(null);
   function openMenu(row: ListRow, el: HTMLElement) {
     if (row.kind !== "file" && row.kind !== "dir") return;
     menuAnchor.current = el;
     const box = tree.current?.getBoundingClientRect();
-    const low = !!box && el.getBoundingClientRect().bottom > box.bottom - 240;
+    const at = el.getBoundingClientRect();
+    // In a short tree both sides may be tight: the roomier one cuts off least.
+    const low = !!box && box.bottom - at.bottom < 240 && at.top - box.top > box.bottom - at.bottom;
     setMenu({ key: keyOfRow(row), side: low ? "top" : "bottom" });
   }
 

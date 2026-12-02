@@ -232,6 +232,27 @@ describe("files list", () => {
     expect(document.activeElement).toBe(row("a.txt"));
   });
 
+  it("opens a row's menu toward the roomier side of a short tree", async () => {
+    const t = new FakeTransport();
+    workspace(t, { "": [file("a.txt")] });
+    await mount(t, <FilesPanel workspaceId="w1" selected={null} onOpen={() => {}} />);
+    const tree = screen.getByRole("tree");
+    const at = (top: number) =>
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return (this === tree ? new DOMRect(0, 0, 300, 200) : new DOMRect(0, top, 300, 24)) as DOMRect;
+      });
+    // Near the top of a 200px tree: too tight below for the menu, but tighter still above.
+    let rects = at(20);
+    fireEvent.keyDown(row("a.txt"), { key: "ContextMenu" });
+    expect(screen.getByRole("menu", { name: "a.txt" }).className).toContain("top-full");
+    fireEvent.keyDown(screen.getByRole("menu", { name: "a.txt" }), { key: "Escape" });
+    rects.mockRestore();
+    rects = at(150);
+    fireEvent.keyDown(row("a.txt"), { key: "ContextMenu" });
+    expect(screen.getByRole("menu", { name: "a.txt" }).className).toContain("bottom-full");
+    rects.mockRestore();
+  });
+
   it("adds a file to the chat from its row", async () => {
     const t = new FakeTransport();
     workspace(t, { "": [file("a.txt")] });

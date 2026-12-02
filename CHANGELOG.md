@@ -53,6 +53,7 @@ have their own versions and are listed under Compatibility.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed
+- In a short desktop Files tree, a row's menu always opened upward and its first items were cut off above the tree; it now opens toward whichever side has more room.
 - The desktop browser's tab row hides its scrollbar, so with a plain mouse wheel tabs past the first few couldn't be reached, and a tab chosen off-screen stayed hidden; the wheel now scrolls the row, and the shown tab scrolls into view.
 - In a narrow desktop sidebar, the Workspaces + menu ran past the sidebar's left edge and its icons were cut off; it now stays inside the sidebar.
 - In the desktop browser's ⋯ menu, pressing Zoom in or Zoom out from the keyboard until the limit lost focus, leaving the menu open with no key reaching it; at the limit the button now stays focused and does nothing.
