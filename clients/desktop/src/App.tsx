@@ -2278,7 +2278,8 @@ function SidebarFrame({
           <Search />
         </Button>
       </div>
-      <div className="animate-fade-in absolute inset-x-0 bottom-2 flex flex-col items-center gap-1.5">{rail}</div>
+      {/* Its fade makes it a layer of its own: over the center, so the account menu opening into it stays on top. */}
+      <div className="animate-fade-in absolute inset-x-0 bottom-2 z-30 flex flex-col items-center gap-1.5">{rail}</div>
     </>
   );
   // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives. Docked
