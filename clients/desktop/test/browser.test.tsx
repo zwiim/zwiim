@@ -603,6 +603,14 @@ describe("browser panel", () => {
     expect(sent.scale).toBeCloseTo(opened.scale * 1.1);
     fireEvent.click(screen.getByRole("menuitem", { name: "Zoom 110%, reset" }));
     expect((t.streams[0]!.sent.at(-1) as { scale: number }).scale).toBeCloseTo(opened.scale);
+    // At the limit a step keeps the keyboard's focus: it is only marked off, and does nothing.
+    const out = screen.getByRole("menuitem", { name: "Zoom out" });
+    for (let i = 0; i < 20; i++) fireEvent.click(out);
+    expect(out.getAttribute("aria-disabled")).toBe("true");
+    expect((out as HTMLButtonElement).disabled).toBe(false);
+    const sends = t.streams[0]!.sent.length;
+    fireEvent.click(out);
+    expect(t.streams[0]!.sent.length).toBe(sends);
   });
 
   it("offers no reload on save for the person's tabs, or an older host", async () => {

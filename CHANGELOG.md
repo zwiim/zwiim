@@ -53,6 +53,7 @@ have their own versions and are listed under Compatibility.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed
+- In the desktop browser's ⋯ menu, pressing Zoom in or Zoom out from the keyboard until the limit lost focus, leaving the menu open with no key reaching it; at the limit the button now stays focused and does nothing.
 - The desktop browser's shield popover (sign-ins and site access) ran past the panel's edge at its default width, cutting off its switches and remove buttons; it now stops at the panel's edge.
 - In the desktop's Git tab, a long branch name pushed the History switch past the panel's edge, and the branch name at the top was cut short with no way to read it; the switch now shortens the branch name to fit, and both show it in full on hover.
 - In the desktop's chat, a turn's Fork menu near the top of the scrolled chat opened upward and its first options were cut off; it now opens below the icon when there is no room above.

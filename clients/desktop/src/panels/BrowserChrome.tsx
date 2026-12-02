@@ -393,7 +393,7 @@ export function BrowserAddressRow({
 
 const SEP = <div className="bg-border my-1 h-px" role="separator" />;
 const STEP =
-  "hover:bg-accent focus-visible:bg-accent rounded-chip flex size-6 items-center justify-center outline-none transition-colors duration-120 disabled:opacity-50";
+  "hover:bg-accent focus-visible:bg-accent rounded-chip flex size-6 items-center justify-center outline-none transition-colors duration-120 aria-disabled:opacity-50";
 
 /** ⋯: find, zoom, reload on save, preview as a device, record, save as PDF, open outside. */
 function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: boolean; menu: AddressMenu }) {
@@ -426,6 +426,7 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
         <MenuItem shortcut="Mod+F" onSelect={find}>
           Find in page
         </MenuItem>
+        {/* At a limit its step is aria-disabled, not disabled: a disabled button would drop the keyboard's focus out of the menu. */}
         <div className="text-ui flex h-8 items-center gap-2 px-2" role="group" aria-label="Zoom">
           <span className="flex-1">Zoom</span>
           <button
@@ -434,8 +435,8 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
             tabIndex={-1}
             className={STEP}
             aria-label="Zoom out"
-            disabled={zoom.value <= ZOOMS[0]!}
-            onClick={() => zoom.set(zoomStep(zoom.value, -1))}
+            aria-disabled={zoom.value <= ZOOMS[0]! || undefined}
+            onClick={() => zoom.value > ZOOMS[0]! && zoom.set(zoomStep(zoom.value, -1))}
           >
             <Minus className="size-3.5" />
           </button>
@@ -455,8 +456,8 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
             tabIndex={-1}
             className={STEP}
             aria-label="Zoom in"
-            disabled={zoom.value >= maxZoom()}
-            onClick={() => zoom.set(zoomStep(zoom.value, 1))}
+            aria-disabled={zoom.value >= maxZoom() || undefined}
+            onClick={() => zoom.value < maxZoom() && zoom.set(zoomStep(zoom.value, 1))}
           >
             <Plus className="size-3.5" />
           </button>
