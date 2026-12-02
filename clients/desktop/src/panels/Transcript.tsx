@@ -47,6 +47,7 @@ import {
   type DelegationReport,
   type ToolSummary,
 } from "@/lib/tools";
+import { clipBox } from "@/components/ui/popover";
 import { usePresence } from "@/lib/presence";
 import { Counts } from "./activity/ActivityRow";
 import { useKeptState } from "./activity/kept";
@@ -1033,15 +1034,7 @@ function ForkMenu({ fork }: { fork: TurnFork }) {
     const box = menu.current;
     const icon = root.current;
     if (!box || !icon) return;
-    let edge = 0;
-    for (let el = icon.parentElement; el; el = el.parentElement) {
-      const y = getComputedStyle(el).overflowY;
-      if (y === "auto" || y === "scroll" || y === "hidden") {
-        edge = el.getBoundingClientRect().top;
-        break;
-      }
-    }
-    setBelow(icon.getBoundingClientRect().top - box.offsetHeight - 4 < edge);
+    setBelow(icon.getBoundingClientRect().top - box.offsetHeight - 4 < clipBox(icon).top);
   }, [open]);
 
   useEffect(() => {

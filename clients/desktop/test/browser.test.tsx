@@ -919,6 +919,24 @@ describe("browser panel", () => {
 
   const shield = () => screen.getByRole("button", { name: "Sign-ins and site access" });
 
+  it("keeps the shield's popover inside the panel, narrower where the panel is", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.login.get"] = () => ({ available: [], saved: [] });
+    t.handlers["browser.sites.get"] = () => ({ sites: [] });
+    await mount(t, [tab("a")]);
+    const panel = shield().parentElement!.parentElement!;
+    panel.style.overflowX = "hidden";
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return (this === panel ? new DOMRect(0, 0, 360, 600) : new DOMRect(104, 10, 22, 22)) as DOMRect;
+    });
+    fireEvent.click(shield());
+    await tick();
+    expect(screen.getByRole("dialog", { name: "Sign-ins and site access" }).style.maxWidth).toBe("248px");
+    rects.mockRestore();
+  });
+
   it("keeps the session's agent to the sites the person lists, behind the shield", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });

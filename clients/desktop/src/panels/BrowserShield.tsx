@@ -8,11 +8,11 @@
 // Site access (design 13.2): with a list of sites, the chat's agent opens only
 // those and its own dev servers. The person's own navigations are never limited.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Settings, Shield, ShieldCheck, X } from "lucide-react";
 import type { BrowserLoginSites } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { Popover } from "@/components/ui/popover";
+import { clipBox, Popover } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -38,6 +38,12 @@ export function BrowserShield({ sessionId, disabled }: { sessionId: string; disa
       live = false;
     };
   }, [controller, sessionId]);
+  // Its width, as far as the panel's edge: past it, the panel would cut off its switches and buttons.
+  const [room, setRoom] = useState<number>();
+  useLayoutEffect(() => {
+    const node = trigger.current;
+    if (open && node) setRoom(clipBox(node).right - node.getBoundingClientRect().left - 8);
+  }, [open]);
   const listed = (sites?.length ?? 0) > 0;
   const label = "Sign-ins and site access";
 
@@ -57,7 +63,10 @@ export function BrowserShield({ sessionId, disabled }: { sessionId: string; disa
           {listed ? <ShieldCheck className="text-brand" /> : <Shield />}
         </button>
       </Tooltip>
-      <Popover open={open} anchor={trigger} label={label} className="flex w-72 flex-col p-3" onClose={() => setOpen(false)}>
+      <Popover open={open} anchor={trigger} label={label} className="flex w-72 flex-col p-3"
+        style={{ maxWidth: room }}
+        onClose={() => setOpen(false)}
+      >
         {open && sites && (
           <ShieldBody sessionId={sessionId} sites={sites} onSites={setSites} onDone={() => setOpen(false)} />
         )}

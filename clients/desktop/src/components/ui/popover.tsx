@@ -49,6 +49,15 @@ export function originFor(side: Side, align: Align): string {
   return `${facing} ${across}`;
 }
 
+/** The nearest box above `el` that cuts off what overflows it (a scroll area, a panel), or the window's. */
+export function clipBox(el: Element): DOMRect {
+  for (let at = el.parentElement; at; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") return at.getBoundingClientRect();
+  }
+  return new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+}
+
 /** The classes that put a surface against an anchor: render it inside the `relative` box that hugs the anchor. */
 export function placement(side: Side, align: Align): string {
   const vertical = side === "top" || side === "bottom";
