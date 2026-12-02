@@ -144,10 +144,11 @@ export function ActivityRow({
   const id = useId();
   const content = (
     <>
+      {/* The swap is instant: a hover reveal in a list does not fade, or the two glyphs show doubled mid-fade. */}
       <span className="text-muted-foreground grid size-4 shrink-0 place-items-center *:col-start-1 *:row-start-1">
         <span
           className={cn(
-            "grid place-items-center transition-opacity duration-120",
+            "grid place-items-center",
             details && (open ? "opacity-0" : "group-hover/row:opacity-0 group-focus-visible/row:opacity-0"),
           )}
         >
@@ -157,12 +158,12 @@ export function ActivityRow({
           <>
             <Plus
               className={cn(
-                "size-3.5 opacity-0 transition-opacity duration-120",
+                "size-3.5 opacity-0",
                 !open && "group-hover/row:opacity-100 group-focus-visible/row:opacity-100",
               )}
               aria-hidden
             />
-            <Minus className={cn("size-3.5 transition-opacity duration-120", open ? "opacity-100" : "opacity-0")} aria-hidden />
+            <Minus className={cn("size-3.5", open ? "opacity-100" : "opacity-0")} aria-hidden />
           </>
         )}
       </span>

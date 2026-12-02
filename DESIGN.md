@@ -1143,7 +1143,7 @@ where one disagrees with the sections above, the sections above win.
   folds with it there; its answer streams in the live turn. The fold opens
   and closes over 200ms inside the row the transcript measures.
 - Desktop's tool rows (spec §6.3): the kind's icon (a + on hover, a − while
-  open), what the call did in plain words ("Read a.rs", "Run cargo", "Ask
+  open, swapped at once, never faded), what the call did in plain words ("Read a.rs", "Run cargo", "Ask
   deepwiki"), then the raw path or command in a grey mono chip (`rounded-chip`,
   cut to fit, whole in a tooltip) only when it says more than the words, an
   edit's `+n −n`, an image's thumbnail. The words are built once
