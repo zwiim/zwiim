@@ -904,9 +904,10 @@ function OpenSession({
     setCancelling(true);
     try {
       await controller.client.request("session.cancel", { session_id: sessionId });
+      // Focus back to the box Esc came from, or the composer's own: the confirm going would leave it nowhere.
+      const box = composerBox();
       setConfirmCancel(false);
-      // A stop asked for with Esc hands focus back to the composer it came from.
-      stopFrom.current?.focus();
+      box?.focus({ preventScroll: true });
       stopFrom.current = null;
     } catch (e) {
       setCancelError(errorMessage(e));
@@ -966,10 +967,19 @@ function OpenSession({
     },
     running && !removed && !view?.pendingRequest && online && !confirmCancel,
   );
-  // The confirm Esc opened takes focus on its Stop button.
+  // The confirm takes focus on its Stop button, so Enter confirms and Esc reaches it, however it opened: the Stop
+  // button it came from is disabled while it shows, and would hold focus where no key does anything.
   useEffect(() => {
-    if (confirmCancel && stopFrom.current) stopButton.current?.focus();
+    if (confirmCancel) stopButton.current?.focus({ preventScroll: true });
   }, [confirmCancel]);
+  /** The box a stop goes back to: the one Esc came from, or the composer's own. */
+  const composerBox = (): HTMLTextAreaElement | null => {
+    if (stopFrom.current) return stopFrom.current;
+    // The confirm sits beside the composer, not in it: up to the column that holds both.
+    let at = stopButton.current?.parentElement ?? null;
+    while (at && !at.querySelector('[data-testid="composer"]')) at = at.parentElement;
+    return at?.querySelector<HTMLTextAreaElement>('[data-testid="composer"] textarea') ?? null;
+  };
   const offered = useHost((s) => s.agents);
   const announcement = useStateAnnouncement(sessionState(summary, view), view?.attach === "live");
   return (
@@ -1198,15 +1208,22 @@ function OpenSession({
                   onKeyDown={(e) => {
                     if (e.key !== "Escape" || cancelling) return;
                     e.preventDefault();
+                    const box = composerBox();
                     setConfirmCancel(false);
-                    // Back to the box Esc came from, or the composer's own.
-                    const box =
-                      stopFrom.current ?? e.currentTarget.closest('[data-testid="composer"]')?.querySelector("textarea");
-                    box?.focus();
+                    box?.focus({ preventScroll: true });
                   }}
                 >
                   <span className="flex-1">Stop the agent's current turn?</span>
-                  <Button size="xs" variant="ghost" disabled={cancelling} onClick={() => setConfirmCancel(false)}>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={cancelling}
+                    onClick={() => {
+                      const box = composerBox();
+                      setConfirmCancel(false);
+                      box?.focus({ preventScroll: true });
+                    }}
+                  >
                     Keep going
                   </Button>
                   <Button

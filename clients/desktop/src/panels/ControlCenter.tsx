@@ -85,6 +85,9 @@ export function ControlCenter({
   }, [open]);
 
   const go = (tab: SettingsTab) => {
+    // Focus to the account button first: Settings returns it there on close, where the item, gone with the menu,
+    // would leave it nowhere.
+    trigger.current?.focus({ preventScroll: true });
     setOpen(false);
     onSettings(tab);
   };

@@ -1525,6 +1525,17 @@ function DeleteSession({
   const [error, setError] = useState<string | null>(null);
 
   const open = state === "open";
+  // What opened it (the tab's ×), read before Cancel takes focus.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  // Closed, focus goes back to the ×; after a delete, to the tab now shown. Left on the closing popup, it falls to
+  // nothing.
+  useEffect(() => {
+    if (open) return;
+    const back = opener?.isConnected
+      ? opener
+      : document.querySelector<HTMLElement>('nav[aria-label="Open tabs"] [aria-current="page"]');
+    back?.focus({ preventScroll: true });
+  }, [open, opener]);
 
   useEffect(() => {
     if (!open) return;
@@ -1558,6 +1569,15 @@ function DeleteSession({
         data-state={state}
         aria-hidden={!open || undefined}
         inert={!open}
+        // Tab stays on its two buttons, never into the chat behind it.
+        onKeyDown={(e) => {
+          if (e.key !== "Tab") return;
+          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+          const edge = e.shiftKey ? buttons[0] : buttons[buttons.length - 1];
+          if (buttons.length && document.activeElement !== edge) return;
+          e.preventDefault();
+          (e.shiftKey ? buttons[buttons.length - 1] : buttons[0])?.focus();
+        }}
         style={{
           top: anchor.bottom + 6,
           left: Math.max(8, Math.min(anchor.right - 288, window.innerWidth - 296)),

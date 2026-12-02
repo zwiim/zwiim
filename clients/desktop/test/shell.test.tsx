@@ -1015,10 +1015,13 @@ describe("workbench", () => {
     await tick();
     expect(within(tabs()).getByRole("button", { name: "new task" }).getAttribute("aria-current")).toBe("page");
 
-    // Cancel leaves it; a working agent refuses, with nothing removed.
-    fireEvent.click(within(tabs()).getByRole("button", { name: "Delete new task" }));
+    // Cancel leaves it, focus back on its ×; a working agent refuses, with nothing removed.
+    const x = within(tabs()).getByRole("button", { name: "Delete new task" });
+    act(() => x.focus());
+    fireEvent.click(x);
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Delete session" })).getByText("Cancel"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(x);
     fireEvent.click(within(tabs()).getByRole("button", { name: "Delete new task" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     await tick();

@@ -375,6 +375,20 @@ describe("open session options", () => {
     controller.dispose();
   });
 
+  it("keeps focus on the stop confirm from the Stop button, and hands it back to the composer", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await open(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts(), "prompting") });
+    // A click on Stop disables it while the confirm shows: focus goes to the confirm's Stop, where Esc reaches it.
+    fireEvent.click(screen.getByLabelText("Stop agent"));
+    const confirm = screen.getByTestId("confirm-cancel");
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Keep going" }));
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(document.activeElement).toBe(within(screen.getByTestId("composer")).getByRole("textbox"));
+    controller.dispose();
+  });
+
   it("opens the picker with Command . and cycles effort and mode with Command Shift . and Shift Tab", async () => {
     const t = new FakeTransport();
     t.handlers["session.set_options"] = (p) => ({

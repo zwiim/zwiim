@@ -115,6 +115,15 @@ export function baseLabel(w: WorkspaceInfo): string | null {
 const HOVER_ACTION =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
 
+/**
+ * Before a chosen item runs, focus goes back to the menu's button: a dialog the item opens returns focus there
+ * on close, where the item itself, gone with the menu, would leave it nowhere.
+ */
+export function backToTrigger(e: React.MouseEvent, root: HTMLElement | null) {
+  if ((e.target as Element).closest('[role="menuitem"]'))
+    root?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true });
+}
+
 /** The `+` menu's items, as the account menu's. */
 const MENU_ITEM =
   "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-ui transition-colors disabled:opacity-50";
@@ -534,6 +543,7 @@ export function Sidebar(props: SidebarProps) {
               tabIndex={-1}
               aria-label="Add"
               data-state={menuPresence.state}
+              onClickCapture={(e) => backToTrigger(e, menuRoot.current)}
               aria-hidden={!menu || undefined}
               inert={!menu}
               onKeyDown={moveMenuFocus}
@@ -1515,6 +1525,7 @@ function RowMenu(props: {
             aria-hidden={!open || undefined}
             inert={!open}
             onKeyDown={moveMenuFocus}
+            onClickCapture={(e) => backToTrigger(e, root.current)}
           >
             {props.children}
           </div>,
