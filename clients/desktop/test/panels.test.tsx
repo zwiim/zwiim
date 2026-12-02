@@ -293,9 +293,13 @@ describe("git panel", () => {
     const list = screen.getByRole("listbox", { name: "Commits" });
     list.focus();
     await tick();
+    // Focus moves without scrolling: the panel's clipped box would stay shifted toward the sheet.
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
     fireEvent.keyDown(list, { key: "Enter" });
     await tick();
     const sheet = screen.getByRole("dialog", { name: "Commit details" });
+    expect(focus.mock.contexts.at(-1)).toBe(sheet);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
     expect(within(sheet).getByText("Add audit line")).toBeTruthy();
     expect(within(sheet).getByText("Why it matters.")).toBeTruthy();
     expect(within(sheet).getByText("not pushed")).toBeTruthy();
@@ -312,6 +316,8 @@ describe("git panel", () => {
 
     fireEvent.keyDown(sheet, { key: "Escape" });
     expect(document.activeElement).toBe(list);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    focus.mockRestore();
   });
 
   it("lists commits without lanes from a Host without the graph", async () => {

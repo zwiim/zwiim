@@ -27,7 +27,9 @@ export function GitSheet({
   const { mounted, state } = usePresence(open, EXIT_MS);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (open) box.current?.focus();
+    // Without preventScroll the browser scrolls the panel to the sheet, still below its foot as it
+    // slides in, and the panel's clipped box stays shifted up.
+    if (open) box.current?.focus({ preventScroll: true });
   }, [open]);
   if (!mounted) return null;
   return (

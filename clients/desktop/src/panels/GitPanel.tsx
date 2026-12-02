@@ -137,8 +137,8 @@ export function GitPanel({
 
   const closeSheet = () => {
     setSheet(null);
-    // Back to the row that opened it.
-    list.current?.focus();
+    // Back to the row that opened it, leaving the panel where it is.
+    list.current?.focus({ preventScroll: true });
   };
   const open = (index: number) => {
     const row = rows[index];
