@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -50,6 +50,7 @@ import {
   type WorktreeRemoved,
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { clipBox } from "@/components/ui/popover";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   endZone,
@@ -208,6 +209,12 @@ export function Sidebar(props: SidebarProps) {
   const menuRoot = useRef<HTMLDivElement>(null);
   const menuList = useRef<HTMLDivElement>(null);
   const menuPresence = usePresence(menu);
+  // Its width, as far as the sidebar's left edge: in a narrow sidebar the sidebar would cut off its icons.
+  const [menuRoom, setMenuRoom] = useState<number>();
+  useLayoutEffect(() => {
+    const node = menuRoot.current;
+    if (menu && node) setMenuRoom(node.getBoundingClientRect().right - clipBox(node).left - 4);
+  }, [menu]);
   // Not part of `busy`: a clone's `{ workspace_id }` opens its root while the dialog is still open.
   const [github, setGithub] = useState(false);
   // Failed clones this window put away; the Host expires them on its own.
@@ -538,7 +545,7 @@ export function Sidebar(props: SidebarProps) {
             <div
               ref={menuList}
               className="bg-card text-card-foreground ring-border presence-menu shadow-pop absolute top-full right-0 z-40 mt-1 w-52 rounded-xl p-1.5 ring-1 outline-none"
-              style={{ "--origin": "top right" } as CSSProperties}
+              style={{ "--origin": "top right", maxWidth: menuRoom } as CSSProperties}
               role="menu"
               tabIndex={-1}
               aria-label="Add"
