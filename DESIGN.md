@@ -1125,17 +1125,17 @@ where one disagrees with the sections above, the sections above win.
   still asks first.
 - Desktop folds each turn's work (spec §6.3): everything from the user's
   message to the answer (thinking, tool calls, sub-agents and the messages
-  between them) sits under one line, `10 tool calls, 2 messages` or `12 tool
-  calls, 3 agents, 3 messages` (zero parts dropped, singular for one;
+  between them) sits under one line, `10 tool calls · 2 messages` or `12 tool
+  calls · 3 agents · 3 messages` (zero parts dropped, singular for one;
   `Thinking` when that is all there is), with a chevron. Folded, the line
   adds each kind's icon with its count past one, and the counts in words for
   a screen reader. What follows the turn's last step is its answer, shown
   under the line. The running turn stays open, as does a turn whose
-  sub-agent still works in the background; a finished one starts folded
-  unless Settings › General › **Finished turns start folded** is off. A turn
-  that ends in view stays as it was until the chat is reopened. A click
-  toggles one turn; ⌥-click folds or opens every turn already finished, and
-  never a running one. A turn's fold, rows
+  sub-agent still works in the background; when it finishes it folds (and a
+  finished one starts folded) unless Settings › General › **Finished turns
+  start folded** is off. A click toggles one turn, and that choice holds for
+  the turn, running or finished; ⌥-click folds or opens every turn already
+  finished, and never a running one. A turn's fold, rows
   and sub-agents keep their open state while the session is open, and a turn
   opened live stays as it was once the history has it. While a turn the
   history holds is still running, the live reply's work up to its last step

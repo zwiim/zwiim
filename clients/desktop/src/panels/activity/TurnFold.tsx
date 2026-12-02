@@ -54,15 +54,18 @@ export interface FoldAll {
 }
 export const FoldAllContext = createContext<FoldAll | null>(null);
 
-/** A turn's own choice, and the fold-all it was made after. */
-type Kept = { open: boolean; serial: number } | null;
+/**
+ * A turn's own choice (null: none, it follows running and the setting), and
+ * the fold-all it was made after.
+ */
+type Kept = { open: boolean | null; serial: number } | null;
 
 /**
  * One turn's work (thinking, tool calls, sub-agents, the messages between
  * them) under one line: "10 tool calls · 2 messages", with each kind's icon
- * and count while folded. A running turn stays open; a finished one starts
- * folded unless Settings › General says otherwise. ⌥-click folds or opens
- * every turn.
+ * and count while folded. A running turn stays open; once it finishes it
+ * folds, unless Settings › General says otherwise or the reader toggled it.
+ * ⌥-click folds or opens every turn.
  */
 export function TurnFold({
   counts,
@@ -82,18 +85,15 @@ export function TurnFold({
   const all = useContext(FoldAllContext);
   const serial = all?.state?.serial ?? 0;
   const [kept, setKept] = useKeptState<Kept>(stateKey && `${stateKey}/fold`, null);
-  // Seen running, a turn keeps its own state from then on: open, unless the
-  // reader folded it. So a turn that ends in view stays as it was (until the
-  // chat is reopened), and a fold-all made while it ran does not reach it.
+  // Seen running, a turn is past any fold-all made before: a fold-all made
+  // while it ran does not reach it. It keeps the reader's own choice, if any.
   useEffect(() => {
-    if (running) setKept((k) => (k && k.serial === serial ? k : { open: k?.open ?? true, serial }));
+    if (running) setKept((k) => (k && k.serial === serial ? k : { open: k?.open ?? null, serial }));
   }, [running, serial, setKept]);
   // The reader's own choice since the last fold-all; else a running turn is
-  // open; else the last fold-all; else the setting.
-  const open =
-    kept && kept.serial === serial
-      ? kept.open
-      : running || (all?.state ? !all.state.folded : !startFolded);
+  // open; else the last fold-all it ran before; else the setting.
+  const own = kept && kept.serial === serial ? kept : null;
+  const open = own?.open ?? (running || (!own && all?.state ? !all.state.folded : !startFolded));
   const id = useId();
   const text = foldText(counts);
   const kinds = KIND_WORDS.filter(([k]) => (counts.kinds[k] ?? 0) > 0);
