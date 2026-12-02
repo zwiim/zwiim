@@ -1,0 +1,644 @@
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Pencil, Search } from "lucide-react";
+import {
+  delimitedEditable,
+  delimiterFor,
+  findInTable,
+  findMatches,
+  replaceInTable,
+  replaceMatches,
+  parseDelimited,
+  previewErrorMessage,
+  previewKind,
+  serializeDelimited,
+  type DelimitedTable,
+} from "@zwiim/preview";
+import type { PdfHandle } from "@zwiim/preview/pdf";
+import { fullFile, hasCapability, isMarkdown, readChunks, ZwiimClientError, type DiffFile, type DiffRequest } from "@zwiim/sdk";
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { SegmentedControl } from "@/components/ui/segmented";
+import { Tooltip } from "@/components/ui/tooltip";
+import { isTauri, openFileBytes } from "@/lib/bridge";
+import { languageFor } from "@/lib/highlight";
+import { errorMessage, useController, useHost } from "@/lib/host-context";
+import { isModKey } from "@/lib/platform";
+import { diffLayout, markdownStyle } from "@/lib/prefs";
+import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
+import { usePref } from "@/lib/use-pref";
+import { lineChanges } from "../DiffPanel";
+import { at, FindBar, useFind } from "../preview/FindBar";
+import { useDomFind } from "../preview/dom-find";
+import { PreviewLoading } from "../preview/PreviewState";
+import { ConflictBanner, useConflict } from "./conflict";
+import { carryChanges, lineEnding, type LineChanges } from "./FileText";
+import { lineDiff } from "./line-diff";
+import {
+  countLines,
+  head,
+  LARGE_TEXT_CHARS,
+  LARGE_TEXT_LINES,
+  LOAD_ALL_LINES,
+  useFileLoad,
+  type Typed,
+} from "./use-file-load";
+import { PreviewBody, TextBody } from "./ViewerBody";
+import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, ViewerMenu } from "./ViewerParts";
+
+export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
+
+const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+
+/** `lines a–b` for the lines that changed, by index. */
+function linesLabel(lines: ReadonlySet<number>): string {
+  const sorted = [...lines].sort((a, b) => a - b);
+  const first = sorted[0]! + 1;
+  const last = sorted[sorted.length - 1]! + 1;
+  return first === last ? `line ${first}` : `lines ${first}–${last}`;
+}
+
+/**
+ * One file's contents in its own tab. Text opens to read; Edit (or a
+ * double-click, or ⌘E) types into it, and Save (⌘S) writes it with the etag
+ * it was read at. Markdown shows as a page, its source, or both. A file the
+ * agent changes while you edit it asks what to keep; one that changes while
+ * you read it updates and its changed lines glow. What has no preview opens
+ * in its own app. `active` is whether its tab is the one showing.
+ */
+export function FileView({
+  workspaceId,
+  path,
+  active = true,
+  changes: given,
+  actions,
+  startEditing = false,
+  changesFrom,
+  onStopEditing,
+  onDirty,
+  onReveal,
+  onAddToChat,
+}: {
+  workspaceId: string;
+  path: string;
+  active?: boolean;
+  /** Lines changed against a base, for the text `text` (the diff tab's edit); else the viewer reads them. */
+  changes?: LineChanges & { text: string };
+  /** More header buttons, before the file's own. */
+  actions?: React.ReactNode;
+  /** Opens editing, for a view that only shows the file to edit it. */
+  startEditing?: boolean;
+  /** The comparison its changes come from (the Diff list's scope); the branch's by default. */
+  changesFrom?: DiffRequest;
+  /** Done leaves editing through this, rather than staying in the viewer. */
+  onStopEditing?(): void;
+  /** Whether there are unsaved edits, as that changes. */
+  onDirty?(dirty: boolean): void;
+  /** Show a folder (or the file) in the Files list. */
+  onReveal?(path: string): void;
+  /** Hand the file to the chat. */
+  onAddToChat?(path: string): void;
+}) {
+  const controller = useController();
+  const root = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"rendered" | "source">("rendered");
+  const markdownFile = isMarkdown(path);
+  const [md, setMd] = useState<"preview" | "source" | "split">("preview");
+  // A CSV/TSV being edited: the table, and the text and etag it was read at.
+  const [sheetEdit, setSheetEdit] = useState<{ table: DelimitedTable; source: string; etag: string } | null>(null);
+  // Typing is on; `textEdit` holds what was typed, once it differs from the file.
+  const [editing, setEditing] = useState(startEditing);
+  const [textEdit, setTextEdit] = useState<Typed | null>(null);
+  const typedRef = useRef<Typed | null>(textEdit);
+  typedRef.current = textEdit;
+  const [saving, setSaving] = useState(false);
+  const [savedOnce, setSavedOnce] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [wholeLarge, setWholeLarge] = useState(false);
+  const [view, setView] = useState<"file" | "changes">("file");
+  const [actual, setActual] = useState(false);
+  const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
+  const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+  // A page renders only in the app, where it gets its own origin.
+  const isPage = previewKind(path.slice(path.lastIndexOf("/") + 1)) === "html" && isTauri();
+  const load = useFileLoad({ workspaceId, path, page: isPage, mode, typed: typedRef });
+  const { kind, name, shown, setShown, failure, setFailure, loading, reloads, partial, flash, conflict, lastRead, refresh, revision } = load;
+  const page = isPage;
+  const delimiter = delimiterFor(name);
+  const compat = useHost((s) => s.connection.compat);
+  const canWrite = hasCapability(compat, "files.write");
+  const isGitRepo = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId)?.is_git_repo ?? false);
+  const dirty = useMemo(
+    () => (sheetEdit ? serializeDelimited(sheetEdit.table) !== sheetEdit.source : !!textEdit && textEdit.text !== textEdit.source),
+    [sheetEdit, textEdit],
+  );
+  useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
+  const book = usePref(markdownStyle) === "book";
+  const layout = usePref(diffLayout);
+  const onViewError = useCallback((e: unknown) => setFailure(e), [setFailure]);
+  const conflictActions = useConflict({
+    conflict,
+    setConflict: load.setConflict,
+    typed: textEdit,
+    setTyped: setTextEdit,
+    show: (file) => setShown({ text: file }),
+  });
+
+  // What changed in the file, for its change bars and the Changes view: on the branch, or as the review compared it.
+  const [diff, setDiff] = useState<{ file: DiffFile | null; patch: string | null } | null>(null);
+  const scopeKey = changesFrom ? JSON.stringify(changesFrom) : "";
+  // A commit's change (one commit, or the last) ends at that commit, not at the working copy, so it shows as its
+  // hunks alone and draws no change bars over the file as it is now.
+  const pastImage = changesFrom?.scope === "commit" || changesFrom?.scope === "last_commit";
+  useEffect(() => {
+    if (!isGitRepo || kind !== "text" || given) return;
+    let live = true;
+    controller.loadDiff(workspaceId, path, changesFrom ?? {}).then(
+      (d) => live && setDiff({ file: d.files.find((f) => f.path === path) ?? null, patch: d.patch ?? null }),
+      () => live && setDiff(null),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller, workspaceId, path, isGitRepo, kind, given, revision, scopeKey]);
+
+  async function openElsewhere() {
+    setOpening(true);
+    setOpenError(null);
+    try {
+      const chunks = readChunks(controller.client, workspaceId, path);
+      const first = await chunks.next();
+      if (first.done) return;
+      async function* bytes() {
+        yield first.value!.bytes;
+        for await (const c of chunks) yield c.bytes;
+      }
+      await openFileBytes(first.value.name, first.value.mime_type, bytes());
+    } catch (e) {
+      setOpenError(previewErrorMessage(e, name) ?? errorMessage(e));
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  /** Starts editing the CSV/TSV; false, with the reason shown, when it cannot be. */
+  async function startSheetEdit(): Promise<boolean> {
+    if (!delimiter) return false;
+    setEditError(null);
+    try {
+      const file = await controller.client.request("files.read", { workspace_id: workspaceId, path });
+      const table = parseDelimited(file.content, delimiter);
+      if (!delimitedEditable(table)) {
+        setEditError("Only files up to 1,000 rows and 100 columns can be edited here.");
+        return false;
+      }
+      setSheetEdit({ table, source: file.content, etag: file.etag });
+      return true;
+    } catch (e) {
+      setEditError(errorMessage(e));
+      return false;
+    }
+  }
+
+  const sheet = shown && "sheets" in shown ? shown.sheets[0] : undefined;
+  const sheetEditable = !!delimiter && !!sheet && !sheet.truncated && canWrite;
+  const read = shown && "text" in shown ? shown.text : null;
+  const markdown = markdownFile && !!read;
+  // Each line is a row on the page: past the caps only the start shows, read only.
+  const totalLines = useMemo(() => (read ? countLines(read.content) : 0), [read]);
+  const tooBig = !!read && (read.content.length > LARGE_TEXT_CHARS || totalLines > LARGE_TEXT_LINES);
+  const large = tooBig && !wholeLarge;
+  const canLoadAll = totalLines <= LOAD_ALL_LINES;
+  const readText = read ? (large ? head(read.content, LARGE_TEXT_CHARS, LARGE_TEXT_LINES) : read.content) : null;
+  const text = read ? (textEdit?.text ?? readText) : partial ? partial.text : null;
+  // Typing and replace save the whole text back, so only text the Host read
+  // exactly (no U+FFFD standing in for bytes it could not decode), whole and
+  // not too big to draw, into a file it can write.
+  const replaceable = !!read && canWrite && !read.readonly && !read.content.includes("\uFFFD") && !tooBig;
+  // Typing goes through a textarea, which has only "\n": text with one kind of
+  // line ending is edited and saved back with that ending, mixed ones only by replace.
+  const eol = replaceable ? lineEnding(read.content) : null;
+  const canType = !!eol;
+  const typing = editing && canType;
+  // Text that can't be typed into here (replace may still change it).
+  const readOnly = (!!read && !canType) || !!partial;
+  const preview = markdown && md === "preview";
+  const largeBytes = useMemo(() => (large && read ? new Blob([read.content]).size : 0), [large, read]);
+  const shownLines = large && readText !== null ? countLines(readText) : 0;
+
+  function startEdit() {
+    if (sheetEditable && !sheetEdit) return void startSheetEdit();
+    if (!canType || editing) return;
+    setEditing(true);
+    if (markdown && md === "preview") setMd("split");
+    setView("file");
+    // The textarea mounts with editing; put the caret in it.
+    requestAnimationFrame(() => root.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="File text"]')?.focus());
+  }
+
+  function stopEdit() {
+    // Replace on a CSV/TSV edits it; left open, it would start editing again.
+    if (sheetEdit) find.setReplacing(false);
+    setSheetEdit(null);
+    setTextEdit(null);
+    setEditError(null);
+    // During a conflict the file is what the agent left, not what was read.
+    conflictActions.revert();
+    setEditing(false);
+    if (onStopEditing) onStopEditing();
+  }
+
+  async function save() {
+    const edit = sheetEdit ?? textEdit;
+    if (!edit) return;
+    setSaving(true);
+    setEditError(null);
+    try {
+      const body = sheetEdit ? serializeDelimited(sheetEdit.table) : textEdit!.text;
+      const saved = await controller.client.request("files.write", { workspace_id: workspaceId, path, content: body, etag: edit.etag });
+      setSavedOnce(true);
+      if (sheetEdit) stopEdit();
+      else {
+        // Show what was saved at once; typing that went on during the save stays as edits on top of it.
+        setShown((s) => (s && "text" in s ? { text: { ...s.text, ...saved, content: body } } : s));
+        if (lastRead.current) lastRead.current = { ...lastRead.current, ...saved, content: body };
+        setTextEdit((e) => (e && e.text !== body ? { ...e, source: body, etag: saved.etag } : null));
+      }
+      void refresh();
+    } catch (e) {
+      if (e instanceof ZwiimClientError && e.code === "file_changed" && !sheetEdit) {
+        // Someone wrote it since: say so and ask, with what it is now.
+        if (!(await load.conflictFromDisk())) setEditError(errorMessage(e));
+      } else if (e instanceof ZwiimClientError && e.code === "file_changed") {
+        setEditError("This file changed on disk since you started editing. Revert to see the latest version.");
+      } else setEditError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // What find searches: the text as shown in lines, or the rendered page. A
+  // page framed at its own origin cannot be searched from here.
+  const findText = text !== null && !preview ? text : null;
+  // A CSV/TSV being edited is searched cell by cell, the way replace changes it.
+  const findIn: "cells" | "text" | "dom" | "pdf" | "page" | null = sheetEdit
+    ? "cells"
+    : findText !== null
+      ? "text"
+      : shown && "pdf" in shown
+        ? "pdf"
+        : shown && ("sheets" in shown || "word" in shown || (read && preview))
+          ? "dom"
+          : shown && "html" in shown
+            ? "page"
+            : null;
+  const find = useFind(active && !!findIn, root);
+  const baseChanges = useMemo((): (LineChanges & { text: string }) | undefined => {
+    if (given) return given;
+    if (!diff?.file || !read || diff.file.change === "deleted" || !diff.patch || pastImage) return undefined;
+    return { ...lineChanges(fullFile(diff.patch, read.content)), text: read.content };
+  }, [given, diff, read, pastImage]);
+  const shownChanges = useMemo(
+    () => (baseChanges && text !== null ? carryChanges(baseChanges, baseChanges.text, text) : undefined),
+    [baseChanges, text],
+  );
+  const query = useDeferredValue(find.query);
+  const matches = useMemo(
+    () => (find.open && findText !== null ? findMatches(findText, query, find.options) : []),
+    [find.open, findText, query, find.options],
+  );
+  const cellMatches = useMemo(
+    () => (find.open && sheetEdit ? findInTable(sheetEdit.table, query, find.options) : []),
+    [find.open, sheetEdit, query, find.options],
+  );
+  const domCount = useDomFind(content, find.open && findIn === "dom", query, find.options, find.current);
+  // pdf.js finds, counts and keeps its own current match.
+  const [pdf, setPdf] = useState<PdfHandle | null>(null);
+  const [pdfFound, setPdfFound] = useState<{ current: number; total: number } | null>(null);
+  useEffect(() => {
+    if (!pdf) return;
+    pdf.onFindCount((current, total) => setPdfFound({ current, total }));
+    return () => pdf.onFindCount(null);
+  }, [pdf]);
+  useEffect(() => {
+    if (!pdf) return;
+    setPdfFound(null);
+    if (find.open && query) pdf.find(query, find.options);
+    else pdf.closeFind();
+  }, [pdf, find.open, query, find.options]);
+  const count =
+    findIn === "dom" ? domCount : findIn === "pdf" ? pdfFound?.total : findIn === "cells" ? cellMatches.length : matches.length;
+  // Replace works on the source, typed into: opening it leaves the rendered
+  // Markdown and starts editing (a CSV/TSV says why it cannot, closing the row again).
+  useEffect(() => {
+    if (!find.replacing || !replaceable) return;
+    if (markdown && md === "preview") setMd("source");
+    if (canType && !editing) setEditing(true);
+  }, [find.replacing, replaceable, markdown, md, canType, editing]);
+  const starting = useRef(false);
+  useEffect(() => {
+    if (!find.replacing || !sheetEditable || sheetEdit || starting.current) return;
+    starting.current = true;
+    void startSheetEdit().then((ok) => {
+      starting.current = false;
+      if (!ok) find.setReplacing(false);
+    });
+  });
+
+  /** Replaces the current match, moving to the next, or every match. Nothing is written until Save. */
+  function replace(which: "current" | "all") {
+    if (sheetEdit) return replaceCells(which);
+    if (!read || findText === null) return;
+    const i = at(find, matches.length);
+    const chosen = which === "all" ? matches : matches.slice(i, i + 1);
+    if (!chosen.length) return;
+    const next = replaceMatches(findText, chosen, find.replacement);
+    edit(next);
+    // The next match starts after the replacement, even one the replacement itself contains.
+    const after = chosen[0]!.start + find.replacement.length;
+    const left = findMatches(next, query, find.options).findIndex((m) => m.start >= after);
+    find.setCurrent(Math.max(0, left));
+  }
+
+  /** Makes `next` the text; back to what was read, nothing is edited. */
+  function edit(next: string) {
+    if (!read) return;
+    setTextEdit((e) => {
+      const source = e?.source ?? read.content;
+      return next === source ? null : { source, etag: e?.etag ?? read.etag, text: next };
+    });
+  }
+
+  function replaceCells(which: "current" | "all") {
+    if (!sheetEdit) return;
+    const i = at(find, cellMatches.length);
+    const chosen = which === "all" ? cellMatches : cellMatches.slice(i, i + 1);
+    if (!chosen.length) return;
+    const table = replaceInTable(sheetEdit.table, chosen, find.replacement);
+    setSheetEdit({ ...sheetEdit, table });
+    const { r, c, start } = chosen[0]!;
+    const after = start + find.replacement.length;
+    const left = findInTable(table, query, find.options).findIndex(
+      (m) => m.r > r || (m.r === r && (m.c > c || (m.c === c && m.start >= after))),
+    );
+    find.setCurrent(Math.max(0, left));
+  }
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (isModKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (dirty && !saving) void save();
+      return;
+    }
+    // ⌘E edits here; in a text field elsewhere it dictates.
+    if (matchesKey(e, shortcut("dictate").combo) && !(editing || sheetEdit)) {
+      e.preventDefault();
+      startEdit();
+    }
+  }
+
+  const editable = (canType && canWrite) || sheetEditable;
+  const inEdit = typing || !!sheetEdit;
+  const lines = text === null ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+  const language = languageFor(path);
+  const facts: string[] = [];
+  if (shown && "image" in shown) {
+    if (imageSize) facts.push(`${imageSize.w} × ${imageSize.h}`);
+    facts.push(sizeLabel(shown.bytes), (name.split(".").pop() ?? "").toUpperCase());
+  } else if (preview && text !== null) {
+    const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+    facts.push(`${words} ${words === 1 ? "word" : "words"}`, "Markdown");
+  } else if (text !== null) {
+    facts.push(typing ? `Ln ${caret.line}, Col ${caret.col}` : `${lines} ${lines === 1 ? "line" : "lines"}`);
+    if (language) facts.push(language[0]!.toUpperCase() + language.slice(1));
+    if (read) facts.push(lineEnding(read.content) === "\r\n" ? "CRLF" : "LF");
+  }
+  const state = saving
+    ? "Saving…"
+    : dirty
+      ? "Edited · not saved"
+      : flash
+        ? `Updated · ${linesLabel(flash.lines)}`
+        : savedOnce
+          ? "Saved"
+          : inEdit
+            ? "Editing · no changes yet"
+            : null;
+  const changed = !given && diff?.file && read ? diff.file : null;
+  const { comparing } = conflictActions;
+  const compareLines = useMemo(
+    () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
+    [comparing, conflict, textEdit],
+  );
+  const changesLines = useMemo(
+    () =>
+      view === "changes" && diff?.file && read
+        ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : read.content)
+        : null,
+    [view, diff, read, pastImage],
+  );
+
+  const body = () => {
+    const preview_ = PreviewBody({
+      workspaceId,
+      path,
+      shown,
+      failure,
+      reloads,
+      opening,
+      onOpenElsewhere: () => void openElsewhere(),
+      onError: onViewError,
+      onPdf: setPdf,
+      sheet: sheetEdit && {
+        table: sheetEdit.table,
+        onChange: (table) => setSheetEdit((e) => e && { ...e, table }),
+        matches: cellMatches,
+        current: at(find, cellMatches.length),
+      },
+      actual,
+      onImageSize: setImageSize,
+    });
+    if (failure || !partial) {
+      if (preview_ !== null) return preview_;
+    }
+    if (text === null || (!read && !partial)) return <PreviewLoading />;
+    return (
+      <TextBody
+        path={path}
+        text={text}
+        layout={layout}
+        compare={compareLines}
+        changes={changesLines}
+        markdown={markdown ? md : null}
+        book={book}
+        lines={{
+          changes: shownChanges,
+          bars: !given,
+          flash: flash?.lines,
+          matches,
+          current: at(find, matches.length),
+          onChange: typing ? (v) => edit(eol === "\r\n" ? v.replace(/\n/g, "\r\n") : v) : undefined,
+          onCaret: (line, col) => setCaret({ line, col }),
+        }}
+        editable={editable && !inEdit ? startEdit : null}
+      />
+    );
+  };
+
+  return (
+    <div ref={root} className="flex h-full min-h-0 flex-col" data-testid="file-view" onKeyDown={onKeyDown}>
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3 text-xs">
+        <Breadcrumbs path={path} onReveal={onReveal} />
+        {inEdit && <EditingPill />}
+        <span className="flex-1" />
+        {actions}
+        {changed && !inEdit && (
+          <>
+            <ChangeChip letter={LETTER[changed.change]} additions={changed.additions} deletions={changed.deletions} />
+            {!markdown && (
+              <SegmentedControl
+                label="Show"
+                value={view}
+                onChange={(v) => setView(v)}
+                options={[
+                  { value: "file" as const, label: "File" },
+                  { value: "changes" as const, label: "Changes" },
+                ]}
+              />
+            )}
+          </>
+        )}
+        {page && (
+          <SegmentedControl
+            label="Show"
+            value={mode}
+            onChange={(v) => setMode(v)}
+            options={[
+              { value: "rendered" as const, label: "Rendered" },
+              { value: "source" as const, label: "Source" },
+            ]}
+          />
+        )}
+        {markdown && (
+          <SegmentedControl
+            label="Markdown"
+            value={md}
+            onChange={(v) => setMd(v)}
+            options={[
+              { value: "preview" as const, label: "Preview" },
+              { value: "source" as const, label: "Source" },
+              { value: "split" as const, label: "Split" },
+            ]}
+          />
+        )}
+        {shown && "image" in shown && (
+          <SegmentedControl
+            label="Zoom"
+            value={actual ? "actual" : "fit"}
+            onChange={(v) => setActual(v === "actual")}
+            options={[
+              { value: "fit" as const, label: "Fit" },
+              { value: "actual" as const, label: "100%" },
+            ]}
+          />
+        )}
+        {findIn && (
+          <Tooltip content="Find and replace">
+            <Button size="icon-sm" variant="ghost" aria-label="Find" onClick={() => find.show()}>
+              <Search />
+            </Button>
+          </Tooltip>
+        )}
+        {inEdit ? (
+          <>
+            <Button size="xs" variant="ghost" onClick={stopEdit} disabled={saving}>
+              {dirty ? "Revert" : "Done"}
+            </Button>
+            <Button size="xs" variant="brand" aria-label="Save" onClick={() => void save()} disabled={!dirty || saving}>
+              {saving && <Loader2 className="animate-spin" />} Save <Kbd keys="Mod+S" />
+            </Button>
+          </>
+        ) : (
+          editable && (
+            <Tooltip content="Edit (double-click the text, or ⌘E)">
+              <Button size="xs" variant="ghost" onClick={startEdit} disabled={loading}>
+                <Pencil /> Edit
+              </Button>
+            </Tooltip>
+          )
+        )}
+        <ViewerMenu
+          opening={opening}
+          actions={{
+            onOpenElsewhere: () => void openElsewhere(),
+            onReload: () => void refresh(),
+            onCopyPath: () => void navigator.clipboard?.writeText(path).catch(() => {}),
+            onAddToChat: onAddToChat && (() => onAddToChat(path)),
+          }}
+        />
+      </div>
+      {conflict && (
+        <ConflictBanner
+          comparing={comparing}
+          onCompare={() => conflictActions.setComparing((c) => !c)}
+          onKeepMine={conflictActions.keepMine}
+          onUseTheirs={conflictActions.useTheirs}
+        />
+      )}
+      {(large || partial) && (
+        <Banner
+          tone="info"
+          actions={
+            <>
+              {large && canLoadAll && (
+                <Button size="xs" variant="outline" onClick={() => setWholeLarge(true)}>
+                  Load all
+                </Button>
+              )}
+              <Button size="xs" variant="ghost" disabled={opening} onClick={() => void openElsewhere()}>
+                Open in default app
+              </Button>
+            </>
+          }
+        >
+          <span className="font-medium">
+            Large file, {sizeLabel(partial ? partial.size : largeBytes)}
+            {read && `, ${totalLines.toLocaleString("en-US")} lines`}.
+          </span>{" "}
+          Showing the first {(partial ? countLines(partial.text) : shownLines).toLocaleString("en-US")} lines, read only.
+          {large && !canLoadAll && " Too long to show whole here: open it in its own app."}
+        </Banner>
+      )}
+      {find.open && findIn && (
+        <FindBar
+          find={find}
+          count={count}
+          note={findIn === "page" ? "Switch to Source to search this page." : undefined}
+          onReplace={(replaceable && (findIn === "text" || markdown)) || sheetEdit || sheetEditable ? replace : undefined}
+          {...(findIn === "pdf" && {
+            current: Math.max(0, (pdfFound?.current ?? 1) - 1),
+            onStep: (by: 1 | -1) => pdf?.find(query, find.options, by > 0 ? "next" : "previous"),
+          })}
+        />
+      )}
+      {editError && (
+        <p className="text-destructive px-4 pt-3 text-xs" role="alert">
+          {editError}
+        </p>
+      )}
+      {openError && (
+        <p className="text-destructive px-4 pt-3 text-xs" role="alert" data-testid="open-error">
+          {openError}
+        </p>
+      )}
+      <div ref={content} className="flex min-h-0 flex-1 flex-col">
+        {body()}
+      </div>
+      {(text !== null || (shown && "image" in shown)) && <StatusBar facts={facts} state={state} readOnly={readOnly && !preview} />}
+    </div>
+  );
+}
+

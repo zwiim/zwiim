@@ -1,6 +1,17 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, GitBranch, GitBranchPlus, Loader2, Paperclip, SquareDashedMousePointer, Square, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  FileText,
+  GitBranchPlus,
+  Loader2,
+  Paperclip,
+  SquareDashedMousePointer,
+  Square,
+  SquareTerminal,
+  X,
+} from "lucide-react";
 import {
   effortFor,
   fastFor,
@@ -45,11 +56,15 @@ import { pastedFiles } from "@/attachments/long-paste";
 import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/usePendingAttachments";
 import { Button } from "@/components/ui/button";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { offlinePlaceholder } from "@/panels/launch/ConnectionStrip";
+import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
+import { hint, matches, shortcut, useShortcut } from "@/lib/shortcuts";
 import { agentChoices, autoConvertLongText, followUpMode, rememberAgentChoices, rememberModelEffort, modelFast, sendKey } from "@/lib/prefs";
 import { isOtherSendKey, isSendKey, sendShortcut } from "@/lib/send-key";
 import { usePref } from "@/lib/use-pref";
+import { sessionState, type SessionState } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
 import { ContextRing } from "./ContextRing";
 import { ModelPicker } from "./ModelPicker";
@@ -59,13 +74,16 @@ import { UnreachableCard } from "./UnreachableCard";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
 import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type ComposerDraft } from "./forkedDraft";
 import { PlanStrip } from "./PlanStrip";
-import { showsTurnRail, TurnRail } from "./TurnRail";
+import { currentPlan, planTurn } from "./tasks/plan";
+import { PlanRow } from "./tasks/PlanRow";
+import { QueueChips } from "./tasks/QueueChips";
+import { TasksButton } from "./tasks/TasksButton";
 import { HostDownloads } from "./HostDownloads";
 import { Dictation } from "./Dictation";
 import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
-import { ConnectorsButton } from "./ConnectorsDialog";
+import { ConnectorsButton } from "./connectors/ConnectorsButton";
 import {
   BackgroundWaiting,
   carriedBlocks,
@@ -74,12 +92,16 @@ import {
   KeptStateContext,
   LiveTurnView,
   moveKept,
+  rowGap,
+  type RowKind,
   sentKeys,
   stopReasonText,
   TurnFooter,
   type TurnFork,
   type KeptState,
 } from "./Transcript";
+import { FoldAllContext, type FoldAll } from "./activity/TurnFold";
+import { receiptOf, ReceiptLine, type Receipt } from "./activity/Receipt";
 
 const UNAVAILABLE: Record<string, string> = {
   not_installed: "not installed",
@@ -152,17 +174,25 @@ export function newSessionOptions(
 
 /**
  * The agent to preselect: the one picked here if still usable, else the
- * Host's default agent, else the first usable supported one, else the first
- * usable one.
+ * Host's default agent, else none while that agent sets up, else the first
+ * usable supported one, else the first usable one.
  */
 export function defaultAgent(agents: AgentSummary[], preferred: string | null): string | null {
   const usable = agents.filter((a) => a.available);
+  const picked = usable.find((a) => a.agent === preferred);
+  if (!picked && agents.some((a) => a.default && a.reason === "installing")) return null;
   return (
-    usable.find((a) => a.agent === preferred) ??
+    picked ??
     usable.find((a) => a.default) ??
     usable.find((a) => a.support === "supported") ??
     usable[0]
   )?.agent ?? null;
+}
+
+/** The offered agent the Host is setting up (its default first), which a new session waits for. */
+export function settingUpAgent(agents: AgentSummary[]): AgentSummary | null {
+  const installing = offeredAgents(agents).filter((a) => a.reason === "installing");
+  return installing.find((a) => a.default) ?? installing[0] ?? null;
 }
 
 /** How often, and how many times, to look for an agent's options being learned. */
@@ -170,10 +200,22 @@ const LEARN_POLL_MS = 2000;
 const LEARN_POLLS = 30;
 
 /**
- * The agent a new session starts with and its options: the agent picked here
- * (else the first usable one), and the model/effort/mode picks for it.
+ * What a new session starts with, chosen before it was shown: an agent and its picks (a new chat
+ * with another agent), or a task typed in the palette. Each seed is a new `n`.
  */
-export function useNewSessionAgent() {
+export interface NewChatSeed {
+  agent?: string;
+  request?: OptionsRequest;
+  /** The message the composer starts with. */
+  text?: string;
+  n?: number;
+}
+
+/**
+ * The agent a new session starts with and its options: the agent picked here
+ * (else `seed`'s, else the first usable one), and the model/effort/mode picks for it.
+ */
+export function useNewSessionAgent(seed: NewChatSeed | null = null) {
   const controller = useController();
   const listed = useHost((s) => s.agents);
   const agents = useMemo(() => listed && offeredAgents(listed), [listed]);
@@ -184,6 +226,10 @@ export function useNewSessionAgent() {
   }, [controller]);
   const [chosen, setChosen] = useState<string | null>(null);
   const agent = agents ? defaultAgent(agents, chosen) : null;
+  const settingUp = agents && agent === null ? settingUpAgent(agents) : null;
+  // The agent a held first message waits for, remembered after its setup ends.
+  const [waited, setWaited] = useState<string | null>(null);
+  if (settingUp && settingUp.agent !== waited) setWaited(settingUp.agent);
   const summary = agents?.find((a) => a.agent === agent) ?? null;
   const advertised = summary?.options ?? null;
   // A supported agent that has not run on this host yet: the host learns its
@@ -199,6 +245,19 @@ export function useNewSessionAgent() {
     return () => window.clearInterval(timer);
   }, [controller, learning, agent]);
   const [picks, setPicks] = useState<OptionsRequest>({});
+  /** Starts `next` with the model and effort just picked for it. */
+  function chooseWith(next: string, request: OptionsRequest) {
+    setChosen(next);
+    setPicks(request);
+    rememberAgentChoices(next, { model: request.model, effort: request.effort });
+  }
+  // A seed is applied once, as that pick would be, before the first paint.
+  const seeded = useRef(false);
+  useLayoutEffect(() => {
+    if (seeded.current || !seed?.agent) return;
+    seeded.current = true;
+    chooseWith(seed.agent, seed.request ?? {});
+  });
   const start =
     advertised && summary
       ? newSessionOptions(
@@ -213,6 +272,13 @@ export function useNewSessionAgent() {
   return {
     agents,
     agent,
+    /** While no agent is usable: the one being set up, which a first message waits for. */
+    settingUp,
+    /**
+     * A message held for `settingUp` may go to `agent` now: it is the agent the
+     * message waited for, or the one the person picked. Not one the list fell to.
+     */
+    heldGoes: agent !== null && (agent === waited || agent === chosen),
     /** What the agent offers before any pick. */
     advertised,
     /** Its slash commands, from its last session on this host. */
@@ -222,12 +288,7 @@ export function useNewSessionAgent() {
       setPicks((p) => ({ ...p, ...req }));
       if (agent) rememberAgentChoices(agent, { model: req.model, effort: req.effort });
     },
-    /** Starts `next` with the model and effort just picked for it. */
-    chooseWith(next: string, request: OptionsRequest) {
-      setChosen(next);
-      setPicks(request);
-      rememberAgentChoices(next, { model: request.model, effort: request.effort });
-    },
+    chooseWith,
   };
 }
 
@@ -240,9 +301,12 @@ function nextValue(values: readonly string[], current: string): string | null {
 }
 
 /**
- * The composer's option keys: `Mod+.` toggles the picker; `Mod+Shift+/` cycles
- * the effort and `Shift+Tab` the mode from the message box, each refused (with
- * `locked` as the reason) while the options cannot change.
+ * The composer's keys, read from the shortcut table: `Mod+.` toggles the
+ * picker; `Mod+Shift+.` cycles the effort and `Shift+Tab` the mode from the
+ * message box, each refused (with `locked` as the reason) while the options
+ * cannot change. Escape runs `stop` from the message box, once nothing else
+ * (a picker, a menu, the slash list) has taken it; `stop` is null when there
+ * is nothing to stop.
  */
 function useOptionKeys(
   options: SessionOptions | null,
@@ -250,19 +314,25 @@ function useOptionKeys(
   agent: string | null,
   change: (request: OptionsRequest) => void,
   refuse: (reason: string) => void,
+  stop: ((from: HTMLTextAreaElement) => void) | null = null,
 ) {
   const handle = useRef<{ toggle(): void } | null>(null);
   function onKey(e: React.KeyboardEvent) {
     if (e.defaultPrevented || e.nativeEvent.isComposing) return;
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.shiftKey && e.key === ".") {
+    if (matches(e, shortcut("model-picker").combo)) {
       e.preventDefault();
       handle.current?.toggle();
       return;
     }
-    if (!options || !(e.target instanceof HTMLTextAreaElement)) return;
-    const effort = mod && e.shiftKey && (e.code === "Slash" || e.key === "/" || e.key === "?");
-    const mode = !mod && !e.altKey && e.shiftKey && e.key === "Tab";
+    if (!(e.target instanceof HTMLTextAreaElement)) return;
+    if (stop && matches(e, shortcut("stop-agent").combo)) {
+      e.preventDefault();
+      stop(e.target);
+      return;
+    }
+    if (!options) return;
+    const effort = matches(e, shortcut("cycle-effort").combo);
+    const mode = matches(e, shortcut("cycle-mode").combo);
     if (!effort && !mode) return;
     e.preventDefault();
     if (locked !== null) return refuse(locked);
@@ -289,7 +359,9 @@ export function NewSessionControls({
   disabled: boolean;
   handle?: React.Ref<{ toggle(): void }>;
 }) {
-  const { agents, agent, start } = picker;
+  const { agents, start } = picker;
+  // While it sets up, the picker shows that agent, and another can be picked.
+  const agent = picker.agent ?? picker.settingUp?.agent ?? null;
   if (!agents || agent === null) return null;
   return (
     <ModelPicker
@@ -365,6 +437,10 @@ export function SessionPanel(props: {
   onOpenSession?(workspaceId: string, id: string): void;
   /** A repository-folder session's Continue: a new worktree for its root. */
   onContinue?(): void;
+  /** The model picker's "new chat with another agent": show a new session that starts with `agent` and `request`. */
+  onNewChat?(agent: string, request: OptionsRequest): void;
+  /** What a new session shown for `onNewChat` starts with. */
+  newChat?: NewChatSeed | null;
 }) {
   const removed = useHost((s) => s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.removed ?? false);
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
@@ -389,7 +465,9 @@ export function SessionPanel(props: {
         </p>
       );
     }
-    return <NewSession key={props.workspaceId} workspaceId={props.workspaceId} onStarted={props.onSessionStarted} />;
+    return (
+      <NewSession key={`${props.workspaceId}/${props.newChat?.n ?? ""}`} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
+    );
   }
   return (
     <OpenSession
@@ -401,6 +479,7 @@ export function SessionPanel(props: {
       onContinue={props.onContinue}
       onSessionStarted={props.onSessionStarted}
       onOpenSession={props.onOpenSession}
+      onNewChat={props.onNewChat}
     />
   );
 }
@@ -422,36 +501,42 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
   );
 }
 
-function NewSession({ workspaceId, onStarted }: { workspaceId: string; onStarted(id: string): void }) {
+function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; seed: NewChatSeed | null; onStarted(id: string): void }) {
   const controller = useController();
   const online = useOnline();
+  const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId) ?? null);
-  const picker = useNewSessionAgent();
-  const { agents, agent, start } = picker;
+  const picker = useNewSessionAgent(seed);
+  const { agents, agent, start, settingUp } = picker;
   const terminal = useAgentTerminal(workspaceId, agent);
+  const agentName = agents?.find((a) => a.agent === agent)?.name ?? null;
   const optionKeys = useOptionKeys(start?.shown ?? null, null, agent, picker.pick, () => {});
+  // The palette and the menu bar open the picker too (the composer reads ⌘. itself).
+  useShortcut("model-picker", () => optionKeys.handle.current?.toggle(), agent !== null);
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-        <p className="text-xl font-semibold tracking-tight">Start a session</p>
-        {workspace && (
-          <p className="text-muted-foreground flex items-center gap-1.5 text-sm">
-            {workspace.alias ?? workspace.name}
-            {workspace.branch && (
-              <>
-                <GitBranch className="size-3.5" />
-                <span className="font-mono text-xs">{workspace.branch}</span>
-              </>
-            )}
+      {/* Nothing to say until the person types: one muted line above the composer, no title block. */}
+      <div className="flex flex-1 flex-col items-center justify-end gap-2 px-6 pb-3 text-center">
+        {agents === null && <p className="text-muted-foreground text-xs">Checking which agents this host can run…</p>}
+        {agents !== null && agent === null && settingUp && (
+          <p className="text-muted-foreground text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
+        )}
+        {agents !== null && agent === null && !settingUp && <NoAgents />}
+        {agentName && workspace && (
+          <p className="text-muted-foreground text-ui" data-testid="new-session-hint">
+            Ask {agentName} anything in {workspace.alias ?? workspace.name}
           </p>
         )}
-        {agents === null && <p className="text-muted-foreground text-xs">Checking which agents this host can run…</p>}
-        {agents !== null && agent === null && <NoAgents />}
       </div>
       <Composer
         workspaceId={workspaceId}
-        placeholder="Describe the task. Ask for a task list to track progress"
-        disabled={!online || agent === null}
+        initialDraft={seed?.text ? { text: seed.text, files: [] } : undefined}
+        autoFocus={!!seed?.text}
+        placeholder={offline ?? "Describe the task. Ask for a task list to track progress"}
+        disabled={agent === null && !settingUp}
+        offline={!online}
+        waitingFor={settingUp?.name ?? null}
+        heldGoes={picker.heldGoes}
         unattended={start?.shown.mode?.current === "unattended"}
         banner={start && <UnattendedBanner options={start.shown} disabled={!online} onChange={picker.pick} />}
         controls={<NewSessionControls picker={picker} disabled={!online} handle={optionKeys.handle} />}
@@ -492,6 +577,7 @@ function OpenSession({
   onContinue,
   onSessionStarted,
   onOpenSession,
+  onNewChat,
 }: {
   workspaceId: string;
   sessionId: string;
@@ -502,11 +588,14 @@ function OpenSession({
   /** A plan was handed off to a new session in this workspace. */
   onSessionStarted(id: string): void;
   onOpenSession?(workspaceId: string, id: string): void;
+  onNewChat?(agent: string, request: OptionsRequest): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
   const controller = useController();
   const online = useOnline();
+  // Offline the message can still be written; it says why it can't go yet.
+  const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const view = useHost((s) => s.sessions[sessionId]);
   const summary = useHost((s) => s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId));
   const agentName = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? null);
@@ -524,6 +613,9 @@ function OpenSession({
   const terminal = useAgentTerminal(workspaceId, removed ? null : summary?.agent);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  /** The composer box whose Esc asked to stop (null: the Stop button did), where focus returns. */
+  const stopFrom = useRef<HTMLTextAreaElement | null>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const [cancelling, setCancelling] = useState(false);
   // The message a reset is being asked about, and what the last one left to say.
   const [resetting, setResetting] = useState<{ turnId: string; chat: boolean } | null>(null);
@@ -537,16 +629,36 @@ function OpenSession({
   const [planNotice, setPlanNotice] = useState<string | null>(null);
   // What is open in the history, kept while the session is open.
   const [kept] = useState<KeptState>(() => new Map());
+  // What the person answered the agent's approvals with, this turn: a line each in the live chat,
+  // never saved, so a reload shows none.
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  // ⌥-click on a turn's line folds or opens every turn, kept while the session is open.
+  const [foldAllState, setFoldAll] = useState<FoldAll["state"]>(null);
+  const foldAll = useMemo<FoldAll>(
+    () => ({ state: foldAllState, set: (folded) => setFoldAll((s) => ({ folded, serial: (s?.serial ?? 0) + 1 })) }),
+    [foldAllState],
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const history = view?.history;
   // The history without the turn shown live: a history read during a turn can
   // already hold its start, which the live turn draws.
   const liveSent = view?.live.userMessage ?? null;
+  // A new message starts a new turn: the last one's receipts go (as they do with the session).
+  const receiptTurn = useRef<string | null>(null);
+  useEffect(() => {
+    const id = liveSent?.message_id;
+    if (!id || id === receiptTurn.current) return;
+    receiptTurn.current = id;
+    setReceipts([]);
+  }, [liveSent?.message_id]);
+  useEffect(() => setReceipts([]), [sessionId]);
   const settledSent = view?.settled?.userMessage ?? null;
-  const turns = useMemo(
+  const before = useMemo(
     () => (history ? historyBefore(history, [liveSent, settledSent]) : NO_TURNS),
     [history, liveSent, settledSent],
   );
+  // One row per reply: an agent can record a reply as several turns.
+  const { turns, rowOf } = useMemo(() => joinReplies(before), [before]);
   // What a new turn opens is kept under its message until the history has the
   // turn, then under its reply there, before that reply's row first draws. A
   // history read before the turn ended (back after it ended while away) waits
@@ -571,7 +683,6 @@ function OpenSession({
     getScrollElement: () => scroller.current,
     estimateSize: estimateRow,
     getItemKey: useCallback((i: number) => turns[i]!.turn_id, [turns]),
-    gap: ROW_GAP_PX,
     overscan: ROW_OVERSCAN,
     scrollMargin: listTop,
     // Attaching to the transcript leaves it where it is.
@@ -581,11 +692,21 @@ function OpenSession({
     const top = list.current?.offsetTop ?? 0;
     if (top !== listTop) setListTop(top);
   });
-  const { atBottom, jump, scrollProps } = useStickToBottom(
+  const { atBottom, jump, scrollProps, following } = useStickToBottom(
     scroller,
     [view?.history, view?.live, view?.settled, view?.pendingRequest, view?.lastError, view?.background],
     rows.getTotalSize(),
   );
+  // While the view follows the end, the end keeps it in place: a row measured
+  // then (a running turn's fold opening as it starts) must not also shift the
+  // view by its growth, or that shift, cut short at the end, is replayed later
+  // when the reader opens something. Otherwise the virtualizer's own rule.
+  useLayoutEffect(() => {
+    Object.defineProperty(rows, "shouldAdjustScrollPositionOnItemSizeChange", {
+      configurable: true,
+      get: () => (following() ? neverAdjust : undefined),
+    });
+  }, [rows, following]);
 
   useEffect(() => {
     controller.openSession(sessionId);
@@ -630,9 +751,11 @@ function OpenSession({
   const forks = useMemo(() => {
     const out = new Map<number, TurnFork>();
     if (!canFork || removed || !history) return out;
-    for (const [end, group] of footers) {
-      const forkTurn = forkTurnOf(turns, group);
+    // Read from the turns as recorded: the one a fork starts from is the reply's last.
+    for (const group of turnGroups(before)) {
+      const forkTurn = forkTurnOf(before, group);
       if (!forkTurn) continue;
+      const end = rowOf[group.end]!;
       out.set(end, {
         turnId: forkTurn.turn_id,
         targets: forkTurn.fork_targets!,
@@ -643,7 +766,7 @@ function OpenSession({
       });
     }
     return out;
-  }, [canFork, removed, history, turns, footers, lastFooter, forkDisabled, forkError, fork]);
+  }, [canFork, removed, history, before, rowOf, lastFooter, forkDisabled, forkError, fork]);
   // A prompt already in the history while the agent still answers it has no
   // row yet, nor once it has finished until the history has the turn: that
   // live turn carries on the history's last.
@@ -680,10 +803,41 @@ function OpenSession({
       ),
     [planFrom, firstBlocks, onSessionStarted],
   );
-  // The can't-reach card shows in place of the error line, and of the plan's resume bar.
+  // The plan's row in the chat: under the running turn while it works through it, else where the
+  // saved plan was made. It reads the session itself, so the rows around it do not redraw.
+  const planRow = useMemo(() => <PlanRow sessionId={sessionId} className="mt-4" />, [sessionId]);
+  const livePlanRow = useMemo(() => <PlanRow sessionId={sessionId} side="top" className="mt-4 first:mt-0" />, [sessionId]);
+  // A turn that just ended keeps its list until the history that saves it is read.
+  const livePlan = planned && currentPlan(view)?.state === "working";
+  const planAt = planned && view && !livePlan ? (rowOf[planTurn(view)] ?? -1) : -1;
+  // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
-  const strip = view && (
-    <PlanStrip
+  const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
+  // The agent waits on an answer: its card docks above the composer, in the composer's column.
+  const requestCard = view?.pendingRequest && (
+    <div className="max-h-[60vh] overflow-y-auto">
+      <RequestCard
+        key={view.pendingRequest.request_id}
+        request={view.pendingRequest}
+        disabled={!online}
+        handOff={handOff}
+        onAnswer={async (answer) => {
+          const request = view.pendingRequest!;
+          const result = await controller.client.request("session.respond", {
+            session_id: sessionId,
+            request_id: request.request_id,
+            ...answer,
+          });
+          const receipt = receiptOf(request, answer);
+          if (receipt) setReceipts((rs) => [...rs.filter((r) => r.id !== receipt.id), receipt]);
+          if (result.session_id) onSessionStarted(result.session_id);
+        }}
+      />
+    </div>
+  );
+  const queue = canFollowUp && !removed ? followUps : NO_FOLLOW_UPS;
+  const tasks = view && (
+    <TasksButton
       view={view}
       root={root}
       archived={gone}
@@ -692,8 +846,14 @@ function OpenSession({
       onNotice={setPlanNotice}
     />
   );
-  const railFollowUps = canFollowUp && !removed ? followUps : [];
-  const rail = !!view && showsTurnRail(running && !removed, railFollowUps);
+  // Read back up the chat: the way down sits in the composer's top gutter, over no text.
+  const jumpToLatest = !atBottom && (
+    <div className="flex justify-center">
+      <Button className="animate-fade-in rounded-full" size="xs" variant="outline" onClick={jump}>
+        <ArrowDown /> Jump to latest
+      </Button>
+    </div>
+  );
   const empty =
     view?.history?.length === 0 && !view.settled && !view.live.userMessage && !view.live.message && !running;
   // A fork can still change agent until its first message.
@@ -744,7 +904,11 @@ function OpenSession({
     setCancelling(true);
     try {
       await controller.client.request("session.cancel", { session_id: sessionId });
+      // Focus back to the box Esc came from, or the composer's own: the confirm going would leave it nowhere.
+      const box = composerBox();
       setConfirmCancel(false);
+      box?.focus({ preventScroll: true });
+      stopFrom.current = null;
     } catch (e) {
       setCancelError(errorMessage(e));
     } finally {
@@ -781,17 +945,49 @@ function OpenSession({
     summary?.agent ?? null,
     (req) => void changeOptions(req),
     (reason) => reason && setOptionsError(reason),
+    // Esc asks to stop a running turn (as the Stop button does), with focus on
+    // Stop so Enter confirms; with the question open, it takes it back unless
+    // the stop is under way. An approval card has the turn's attention.
+    running && !removed && !view?.pendingRequest
+      ? (from) => {
+          if (confirmCancel) return void (!cancelling && setConfirmCancel(false));
+          if (!online) return;
+          stopFrom.current = from;
+          setConfirmCancel(true);
+        }
+      : null,
   );
+  // The palette and the menu bar run these too; the composer reads their keys itself.
+  useShortcut("model-picker", () => optionKeys.handle.current?.toggle(), !!options);
+  useShortcut(
+    "stop-agent",
+    () => {
+      stopFrom.current = null;
+      setConfirmCancel(true);
+    },
+    running && !removed && !view?.pendingRequest && online && !confirmCancel,
+  );
+  // The confirm takes focus on its Stop button, so Enter confirms and Esc reaches it, however it opened: the Stop
+  // button it came from is disabled while it shows, and would hold focus where no key does anything.
+  useEffect(() => {
+    if (confirmCancel) stopButton.current?.focus({ preventScroll: true });
+  }, [confirmCancel]);
+  /** The box a stop goes back to: the one Esc came from, or the composer's own. */
+  const composerBox = (): HTMLTextAreaElement | null => {
+    if (stopFrom.current) return stopFrom.current;
+    // The confirm sits beside the composer, not in it: up to the column that holds both.
+    let at = stopButton.current?.parentElement ?? null;
+    while (at && !at.querySelector('[data-testid="composer"]')) at = at.parentElement;
+    return at?.querySelector<HTMLTextAreaElement>('[data-testid="composer"] textarea') ?? null;
+  };
   const offered = useHost((s) => s.agents);
+  const announcement = useStateAnnouncement(sessionState(summary, view), view?.attach === "live");
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-2.5 px-5">
-        <span className="truncate text-sm font-medium">{summary?.title || "Session"}</span>
-        {(agentName ?? summary?.agent) && (
-          <span className="text-muted-foreground shrink-0 text-xs">{agentName ?? summary?.agent}</span>
-        )}
-        <SessionStatus view={view} />
-      </header>
+    <div className="flex h-full min-h-0 flex-col" data-answer-keys>
+      {/* The tab carries the state; this says its changes aloud, once. */}
+      <p className="sr-only" aria-live="polite" aria-atomic data-testid="session-announcement">
+        {announcement}
+      </p>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scroller}
@@ -800,7 +996,7 @@ function OpenSession({
           className="relative min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
           data-testid="transcript"
         >
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-6 pt-4 pb-6">
+          <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-6 pt-4 pb-6">
             {view?.history === null && (
               <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
                 <Loader2 className="size-3 animate-spin" /> Loading the conversation…
@@ -815,10 +1011,11 @@ function OpenSession({
               ))}
             {/* What is open in the history and the live turn that carries on it. */}
             <KeptStateContext.Provider value={kept}>
+              <FoldAllContext.Provider value={foldAll}>
               {turns.length > 0 && (
                 <div
                   ref={list}
-                  className="flex flex-col gap-5"
+                  className="flex flex-col"
                   // The rows above and below the mounted ones, as space.
                   style={{
                     paddingTop: first ? first.start - listTop : 0,
@@ -830,6 +1027,7 @@ function OpenSession({
                     <HistoryRow
                       key={key}
                       index={i}
+                      gap={rowGap(i === 0 ? null : turnKind(turns[i - 1]!), turnKind(turns[i]!))}
                       measure={rows.measureElement}
                       turn={turns[i]!}
                       group={i !== runningEnd ? footers.get(i) : undefined}
@@ -838,17 +1036,21 @@ function OpenSession({
                       revertDisabled={running || !online}
                       background={view?.background ?? null}
                       ended={i !== runningEnd}
+                      running={i === runningEnd && running}
                       live={lateTurns.has(i) ? view?.live : undefined}
                       carry={i === runningEnd && carried > 0 ? continues : undefined}
                       carried={i === runningEnd ? carried : 0}
                       card={i === firstUser ? firstCard : undefined}
+                      plan={i === planAt ? planRow : undefined}
                     />
                   ))}
                 </div>
               )}
               {view?.settled && (
                 <LiveTurnView
+                  className={startsTurn(view.settled)}
                   turn={view.settled}
+                  plan={livePlan && !running ? livePlanRow : undefined}
                   userCard={liveFirst && liveFirst === view.settled.userMessage ? firstCard : undefined}
                   background={view.background}
                   earlier={earlier}
@@ -858,23 +1060,44 @@ function OpenSession({
               )}
               {view && (
                 <LiveTurnView
+                  className={startsTurn(view.live)}
                   turn={view.live}
                   userCard={liveFirst && liveFirst === view.live.userMessage ? firstCard : undefined}
                   streaming={running}
                   reconnecting={view.reconnecting}
                   animate
+                  plan={livePlan && running ? livePlanRow : undefined}
                   background={view.background}
                   earlier={earlier}
                   from={continues === view.live ? carried : 0}
                   keys={continues === view.live ? keys : sentKeys(view.live)}
                 />
               )}
+              {receipts.length > 0 && (
+                <div className="flex flex-col" data-testid="approval-receipts">
+                  {receipts.map((r) => (
+                    <ReceiptLine key={r.id} receipt={r} className="animate-fade-in motion-reduce:animate-none" />
+                  ))}
+                </div>
+              )}
+              </FoldAllContext.Provider>
             </KeptStateContext.Provider>
+            {/* A queue held after a stopped or failed turn waits for the person, as the chat's last line. */}
+            {!running && queue.length > 0 && (
+              <p className="text-muted-foreground text-xs" role="status" data-testid="queue-paused">
+                Paused · Send one to carry on
+              </p>
+            )}
             {/* The turn is over but its background work is not: say so where the turn ended. */}
             <BackgroundWaiting background={view?.background} className="animate-fade-in motion-reduce:animate-none" />
             {stopped && (
               <p className="text-muted-foreground text-xs" data-testid="stop-reason">
                 {stopped}
+              </p>
+            )}
+            {view?.attach === "error" && (
+              <p className="text-destructive text-xs" role="alert" data-testid="attach-error">
+                {view.attachError?.message ?? "Could not open this session."}
               </p>
             )}
             {view?.lastError &&
@@ -888,49 +1111,25 @@ function OpenSession({
                   onStarted={onSessionStarted}
                 />
               ) : view.lastError.code === "turn_failed_auth_required" ? (
-                <SignInNeededCard key={view.errorSerial} message={view.lastError.message} />
+                <SignInNeededCard key={view.errorSerial} message={view.lastError.message} agent={summary?.agent ?? undefined} />
               ) : (
                 <p className="text-destructive text-xs" role="alert">
                   {view.lastError.message}
                 </p>
               ))}
-            {view?.pendingRequest && (
-              <RequestCard
-                key={view.pendingRequest.request_id}
-                request={view.pendingRequest}
-                disabled={!online}
-                handOff={handOff}
-                onAnswer={async (answer) => {
-                  const result = await controller.client.request("session.respond", {
-                    session_id: sessionId,
-                    request_id: view.pendingRequest!.request_id,
-                    ...answer,
-                  });
-                  if (result.session_id) onSessionStarted(result.session_id);
-                }}
-              />
-            )}
           </div>
         </div>
-        {!atBottom && (
-          <Button
-            className="bg-popover shadow-pop animate-fade-in absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full"
-            size="xs"
-            variant="outline"
-            onClick={jump}
-          >
-            <ArrowDown /> Jump to latest
-          </Button>
-        )}
       </div>
       {root ? (
         <div className="shrink-0 px-6 pt-1 pb-4">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+          <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
+            {jumpToLatest}
             {planNotice && (
               <p className="text-destructive text-xs" role="alert">
                 {planNotice}
               </p>
             )}
+            {requestCard}
             {strip}
             <div
               // In the composer's place, on the composer's surface.
@@ -938,6 +1137,7 @@ function OpenSession({
               data-testid="root-continue"
             >
               <span className="text-muted-foreground min-w-0 flex-1">This session ran in the repository folder.</span>
+              {tasks}
               <ContinueButton onContinue={onContinue} />
             </div>
           </div>
@@ -951,10 +1151,13 @@ function OpenSession({
           handoffChat={sessionId}
           transcript={waitingTranscript(view)}
           onRemoveTranscript={() => controller.removeTranscript(sessionId)}
+          top={jumpToLatest}
           placeholder={
             removed
               ? "This worktree was archived — the session is read-only"
-              : running
+              : offline
+                ? offline
+                : running
                 ? canFollowUp
                   ? "Add a follow-up"
                   : "Draft your next message while the agent works"
@@ -962,7 +1165,8 @@ function OpenSession({
           }
           // A running turn only holds the send back: the next message can be
           // drafted, or with a host that keeps follow-ups, queued.
-          disabled={removed || !online}
+          disabled={removed}
+          offline={!online}
           busy={running && !canFollowUp}
           queueing={canFollowUp && (running || followUps.length > 0)}
           steerable={canSteer && running}
@@ -1001,12 +1205,34 @@ function OpenSession({
                 <div
                   className="bg-card animate-enter flex items-center gap-2 rounded-lg px-3 py-2 text-xs shadow-sm"
                   data-testid="confirm-cancel"
+                  onKeyDown={(e) => {
+                    if (e.key !== "Escape" || cancelling) return;
+                    e.preventDefault();
+                    const box = composerBox();
+                    setConfirmCancel(false);
+                    box?.focus({ preventScroll: true });
+                  }}
                 >
                   <span className="flex-1">Stop the agent's current turn?</span>
-                  <Button size="xs" variant="ghost" disabled={cancelling} onClick={() => setConfirmCancel(false)}>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={cancelling}
+                    onClick={() => {
+                      const box = composerBox();
+                      setConfirmCancel(false);
+                      box?.focus({ preventScroll: true });
+                    }}
+                  >
                     Keep going
                   </Button>
-                  <Button size="xs" variant="destructive" disabled={!online || cancelling} onClick={cancel}>
+                  <Button
+                    ref={stopButton}
+                    size="xs"
+                    variant="destructive"
+                    disabled={!online || cancelling}
+                    onClick={cancel}
+                  >
                     {cancelling && <Loader2 className="animate-spin" />}
                     Stop
                   </Button>
@@ -1016,17 +1242,17 @@ function OpenSession({
           }
           dock={
             <>
+              {requestCard}
               {strip}
-              {rail && (
-                <TurnRail
-                  view={view}
-                  sessionId={sessionId}
-                  followUps={railFollowUps}
-                  running={running}
-                  disabled={!online}
-                  agent={agentName ?? summary?.agent ?? null}
-                />
-              )}
+            </>
+          }
+          queue={(put) => (
+            <QueueChips sessionId={sessionId} items={queue} running={running} disabled={!online} onPull={put} />
+          )}
+          tools={
+            <>
+              {tasks}
+              {(options || view?.usage) && <ContextRing view={view} agent={agentName ?? summary?.agent ?? null} />}
             </>
           }
           banner={
@@ -1051,9 +1277,10 @@ function OpenSession({
                   disabledReason={optionsLock}
                   onChange={(req) => void changeOptions(req)}
                   onAgent={agentOpen ? (agent, req) => void changeAgent(agent as AgentType, req) : undefined}
+                  onNewChat={agentOpen ? undefined : onNewChat}
+                  contextSize={view?.usage?.size ?? null}
                   handle={optionKeys.handle}
                 />
-                {!rail && <ContextRing view={view} agent={agentName ?? summary?.agent ?? null} />}
               </>
             )
           }
@@ -1062,12 +1289,15 @@ function OpenSession({
             !removed && (
               <button
                 type="button"
-                className="bg-foreground text-background enabled:hover:bg-foreground/85 ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,opacity,transform] duration-120 enabled:active:scale-[.96] disabled:opacity-50"
+                className="bg-foreground text-background enabled:hover:bg-foreground/85 ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,opacity,scale] duration-120 enabled:active:scale-[.96] disabled:opacity-50"
                 aria-label="Stop agent"
                 title="Stop the agent's current turn"
                 data-testid="stop-agent"
                 disabled={!online || confirmCancel}
-                onClick={() => setConfirmCancel(true)}
+                onClick={() => {
+                  stopFrom.current = null;
+                  setConfirmCancel(true);
+                }}
               >
                 <Square className="size-3 fill-current" />
               </button>
@@ -1098,28 +1328,76 @@ function OpenSession({
 
 const NO_TURNS: readonly HistoryTurn[] = [];
 
-/** An element picked on a page, going with the next message. */
+const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, page: SquareDashedMousePointer };
+
+/** An element picked on a page, a file or a terminal's output, going with the next message. */
 function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabled?: boolean; onRemove(): void }) {
+  const Icon = BLOCK_ICON[block.kind ?? "page"];
+  const terminal = block.kind === "terminal";
+  // A terminal's output is read whole before it goes: its name opens it under the chips, scrollable.
+  const [open, setOpen] = useState(false);
+  const previewId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const label = <span className="text-foreground min-w-0 truncate px-2 font-mono">{block.label}</span>;
   return (
-    <span
-      className="bg-background border-border flex h-7 max-w-full min-w-0 items-center rounded-md border text-xs"
-      title="Picked on a page: goes with this message as page content"
-      data-testid="pending-page-block"
-    >
-      <span className="border-border flex h-full shrink-0 items-center border-r px-1.5">
-        <SquareDashedMousePointer className="text-muted-foreground size-3.5" />
-      </span>
-      <span className="text-foreground min-w-0 truncate px-2 font-mono">{block.label}</span>
-      <button
-        type="button"
-        className="text-muted-foreground hover:text-foreground mr-1.5 shrink-0 disabled:opacity-50"
-        aria-label={`Remove ${block.label}`}
-        disabled={disabled}
-        onClick={onRemove}
+    <>
+      <span
+        className="bg-background border-border flex h-7 max-w-full min-w-0 items-center rounded-md border text-xs"
+        title={
+          block.kind === "file"
+            ? "From the workspace: goes with this message"
+            : terminal
+              ? undefined
+              : "Picked on a page: goes with this message as page content"
+        }
+        data-testid="pending-page-block"
       >
-        <X className="size-3" />
-      </button>
-    </span>
+        <span className="border-border flex h-full shrink-0 items-center border-r px-1.5">
+          <Icon className="text-muted-foreground size-3.5" />
+        </span>
+        {terminal ? (
+          <button
+            ref={toggle}
+            type="button"
+            className="hover:bg-muted min-w-0 truncate rounded-chip"
+            aria-expanded={open}
+            aria-controls={previewId}
+            title={open ? "Hide what goes with this message" : "Show what goes with this message"}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {label}
+          </button>
+        ) : (
+          label
+        )}
+        <button
+          type="button"
+          className="text-muted-foreground hover:text-foreground mr-1.5 shrink-0 disabled:opacity-50"
+          aria-label={`Remove ${block.label}`}
+          disabled={disabled}
+          onClick={onRemove}
+        >
+          <X className="size-3" />
+        </button>
+      </span>
+      {terminal && open && (
+        <pre
+          id={previewId}
+          tabIndex={0}
+          aria-label={`${block.label}: what goes with this message`}
+          className="bg-code border-border rounded-control max-h-60 basis-full overflow-auto border px-3 py-2 font-mono text-xs whitespace-pre-wrap"
+          data-testid="terminal-block-text"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            setOpen(false);
+            toggle.current?.focus();
+          }}
+        >
+          {block.text}
+        </pre>
+      )}
+    </>
   );
 }
 
@@ -1143,35 +1421,61 @@ export function historyBefore(history: readonly HistoryTurn[], sent: readonly (P
   }
   return turns;
 }
+
+/**
+ * The history with each run of agent turns between two prompts as one turn,
+ * so a reply folds under one line: an agent can record it as several turns
+ * (Claude Code, one per message). The joined turn keeps its first reply's id,
+ * which the live turn's open state moves to, and ends when its last does.
+ * `rowOf` gives each recorded turn's row.
+ */
+export function joinReplies(turns: readonly HistoryTurn[]): { turns: readonly HistoryTurn[]; rowOf: readonly number[] } {
+  const out: HistoryTurn[] = [];
+  const rowOf: number[] = [];
+  let run: HistoryTurn[] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    const last = run[run.length - 1]!;
+    const first = run.find((t) => t.role === "assistant") ?? run[0]!;
+    out.push(
+      run.length === 1
+        ? last
+        : {
+            ...first,
+            fork_targets: undefined,
+            blocks: run.flatMap((t) => t.blocks),
+            completed_at: last.completed_at ?? last.timestamp,
+            duration_ms: null,
+          },
+    );
+    run = [];
+  };
+  for (const t of turns) {
+    if (t.role === "user") {
+      flush();
+      out.push(t);
+    } else run.push(t);
+    rowOf.push(out.length - (t.role === "user" ? 1 : 0));
+  }
+  flush();
+  return { turns: out.length === turns.length ? turns : out, rowOf };
+}
+
 const NO_FOLLOW_UPS: readonly QueuedFollowUp[] = [];
 
-/** A history row's height until it is measured, the space between rows (gap-5), and the rows mounted past the view. */
+/** A history row's height until it is measured, and the rows mounted past the view. Each row carries its own space above it (`rowGap`). */
 const ROW_ESTIMATE_PX = 160;
-const ROW_GAP_PX = 20;
 const ROW_OVERSCAN = 4;
 const estimateRow = () => ROW_ESTIMATE_PX;
 
-/**
- * One history turn and the row under it (how long it ran, what it changed),
- * measured where it sits. It redraws only when what it shows changes, not as
- * the live turn streams.
- */
-const HistoryRow = memo(function HistoryRow({
-  index,
-  measure,
-  turn,
-  group,
-  fork,
-  onRevert,
-  revertDisabled,
-  background,
-  ended,
-  live,
-  carry,
-  carried,
-  card,
-}: {
+const turnKind = (t: HistoryTurn): RowKind => (t.role === "user" ? "user" : "prose");
+/** A live turn that opens with the user's message starts 24px down: the stack's 16 and 8 more. */
+const startsTurn = (t: { userMessage: unknown }) => (t.userMessage ? "mt-2 first:mt-0" : undefined);
+
+interface HistoryRowProps {
   index: number;
+  /** The space above the row, from `rowGap`. */
+  gap: string;
   measure(el: HTMLElement | null): void;
   turn: HistoryTurn;
   group: TurnGroup | undefined;
@@ -1180,6 +1484,8 @@ const HistoryRow = memo(function HistoryRow({
   revertDisabled: boolean;
   background: SessionBackground | null;
   ended: boolean;
+  /** The agent is still running this turn: its fold stays open. */
+  running: boolean;
   /** Only for a turn whose sub-agent is still adding to the live turn, so the rest do not redraw as it streams. */
   live: LiveTurn | undefined;
   /** The live turn that carries on this one's run, running or just finished and not yet in the history. */
@@ -1188,59 +1494,71 @@ const HistoryRow = memo(function HistoryRow({
   carried: number;
   /** Shown in place of the user message: a continued plan's first message is a card. */
   card?: React.ReactNode;
-}) {
+  /** After the turn: the plan it made ("Made a plan · 6 tasks"). */
+  plan?: React.ReactNode;
+}
+
+/**
+ * The same history row: what it carries of the live turn is compared by what
+ * the row draws from it (its first `carried` blocks, its calls, its
+ * sub-agents), not by the live turn itself, which the session makes anew on
+ * every streamed word of the answer that follows.
+ */
+function sameHistoryRow(a: HistoryRowProps, b: HistoryRowProps): boolean {
+  for (const k of Object.keys({ ...a, ...b }) as (keyof HistoryRowProps)[])
+    if (k !== "carry" && !Object.is(a[k], b[k])) return false;
+  const [x, y] = [a.carry, b.carry];
+  if (x === y) return true;
+  if (!x || !y || x.toolCalls !== y.toolCalls || x.subagents !== y.subagents) return false;
+  const [p, q] = [x.message?.content ?? [], y.message?.content ?? []];
+  for (let i = 0; i < a.carried; i++) if (p[i] !== q[i]) return false;
+  return true;
+}
+
+/**
+ * One history turn and the row under it (how long it ran, what it changed),
+ * measured where it sits. It redraws only when what it shows changes, not as
+ * the live turn streams.
+ */
+const HistoryRow = memo(function HistoryRow({
+  index,
+  gap,
+  measure,
+  turn,
+  group,
+  fork,
+  onRevert,
+  revertDisabled,
+  background,
+  ended,
+  running,
+  live,
+  carry,
+  carried,
+  card,
+  plan,
+}: HistoryRowProps) {
   const revert = useCallback(() => onRevert?.(index), [onRevert, index]);
   return (
-    <div ref={measure} data-index={index} className="flex flex-col gap-5">
+    // Padding, not margin, so the virtualizer's measure includes the space.
+    <div ref={measure} data-index={index} className={cn("flex flex-col", gap.replace("mt-", "pt-"))}>
       <HistoryTurnView
         turn={turn}
         onRevert={onRevert && revert}
         revertDisabled={revertDisabled}
         background={background}
         ended={ended}
+        running={running}
         live={live}
         carry={carry}
         carried={carried}
         userCard={card}
       />
+      {plan}
       {group && <TurnFooter group={group} stateKey={`${turn.turn_id}/footer`} fork={fork} />}
     </div>
   );
-});
-
-/** Where the agent is: a dot and a word, next to the session title. */
-function SessionStatus({ view }: { view: SessionView | undefined }) {
-  if (!view) return null;
-  let text: string;
-  let dot: string;
-  if (view.attach === "live") {
-    const s = view.agentStatus;
-    text = s === "prompting" ? "Working" : s === "connecting" ? "Starting…" : "Agent ready";
-    dot =
-      s === "prompting"
-        ? "bg-muted-foreground animate-breathe"
-        : s === "connecting"
-          ? "bg-faint animate-breathe"
-          : "bg-done";
-  } else if (view.attach === "attaching") {
-    text = "Attaching…";
-    dot = "bg-faint animate-breathe";
-  } else if (view.attach === "error") {
-    text = view.attachError?.message ?? "Error";
-    dot = "bg-destructive";
-  } else if (view.attach === "detached") {
-    text = "Idle";
-    dot = "bg-faint";
-  } else {
-    return null;
-  }
-  return (
-    <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs" data-testid="session-status">
-      <span className={cn("size-2 shrink-0 rounded-full", dot)} />
-      <span className="truncate">{text}</span>
-    </span>
-  );
-}
+}, sameHistoryRow);
 
 /**
  * Follow new content while the reader is at the bottom, gliding down to what
@@ -1272,7 +1590,7 @@ function useStickToBottom(ref: React.RefObject<HTMLDivElement | null>, deps: unk
 
   const glide = useCallback(
     (el: HTMLDivElement, smooth: boolean) => {
-      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const reduce = prefersReducedMotion();
       if (!smooth || reduce || typeof requestAnimationFrame !== "function") {
         stop();
         el.scrollTop = el.scrollHeight;
@@ -1348,12 +1666,18 @@ function useStickToBottom(ref: React.RefObject<HTMLDivElement | null>, deps: unk
     el.scrollTop = el.scrollHeight;
   }, [ref, size]);
 
+  /** The view follows the end, nobody having moved it since content arrived. */
+  const following = useCallback(() => pinned.current && settling.current, []);
+
   return {
     atBottom,
     jump,
+    following,
     scrollProps: { onScroll, onWheel: onIntent, onTouchMove: onIntent, onPointerDown: onIntent, onKeyDown: onIntent },
   };
 }
+
+const neverAdjust = () => false;
 
 const COMPOSER_MAX_PX = 240;
 
@@ -1367,6 +1691,8 @@ function Composer(props: {
   placeholder: string;
   /** What the message and its files start as. */
   initialDraft?: ComposerDraft;
+  /** The message box takes focus once shown (a task handed over from the palette). */
+  autoFocus?: boolean;
   /** Kept up to date with the message and its files, for the panel to read. */
   draftRef?: React.RefObject<ComposerDraft>;
   /** The chat whose page picks (browser design 10.6) go with the next message. */
@@ -1375,6 +1701,8 @@ function Composer(props: {
   transcript?: AttachmentBlock | null;
   onRemoveTranscript?(): Promise<void>;
   disabled?: boolean;
+  /** The Host can't be reached: the message can be written (the draft is kept) but not sent. */
+  offline?: boolean;
   /** The agent is working: the message can be written but not sent. */
   busy?: boolean;
   /** Send queues the message behind the running turn or held follow-ups; send shows beside `action`. */
@@ -1386,14 +1714,30 @@ function Composer(props: {
   steerable?: boolean;
   /** Unattended is on: the frame says so. */
   unattended?: boolean;
+  /** First in the composer's top gutter: the way back down the chat. */
+  top?: React.ReactNode;
   /** Above the composer: confirmations and errors. */
   notice?: React.ReactNode;
-  /** On the composer's top edge, below the notices: the plan strip. */
+  /**
+   * The agent being set up: a message sent now stays in the box and goes once
+   * this clears, unless the composer is disabled by then.
+   */
+  waitingFor?: string | null;
+  /**
+   * Once `waitingFor` clears, whether a held message goes. Otherwise the hold
+   * drops and the message stays in the box for the person to send.
+   */
+  heldGoes?: boolean;
+  /** On the composer's top edge, below the notices: where a continued plan went. */
   dock?: React.ReactNode;
   /** Inside, above the message: mode warnings. */
   banner?: React.ReactNode;
+  /** Inside, above the message: the queued follow-ups, given what puts one back in the box. */
+  queue?(put: (text: string) => void): React.ReactNode;
   leading?: React.ReactNode;
   controls?: React.ReactNode;
+  /** After the controls, before connectors and attach: the Tasks button and the context ring. */
+  tools?: React.ReactNode;
   /** Sees every key pressed inside the composer, for the option shortcuts. */
   onOptionKey?(e: React.KeyboardEvent): void;
   /** Replaces send (the stop button while the agent works). */
@@ -1408,6 +1752,8 @@ function Composer(props: {
   const [text, setText] = useState(props.initialDraft?.text ?? "");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Sent while the agent sets up: waits, still editable, for `waitingFor` to clear.
+  const [held, setHeld] = useState(false);
   const sendMode = usePref(sendKey);
   const steerFirst = usePref(followUpMode) === "steer";
   const area = useRef<HTMLTextAreaElement>(null);
@@ -1418,7 +1764,7 @@ function Composer(props: {
   useEffect(() => {
     if (draftRef) draftRef.current = { text, files: attachments.files };
   }, [draftRef, text, attachments.files]);
-  const canAttach = attachments.enabled && !props.disabled && !sending;
+  const canAttach = attachments.enabled && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
   const slash = useSlashMenu({
     text,
@@ -1452,7 +1798,8 @@ function Composer(props: {
     const trimmed = text.trim();
     const attaching = attachments.files.length > 0;
     const picks = handed;
-    if ((!trimmed && !attaching && !picks.length && !props.transcript) || sending || props.busy) return;
+    if ((!trimmed && !attaching && !picks.length && !props.transcript) || sending || props.busy || props.offline) return;
+    if (props.waitingFor) return setHeld(true);
     setSending(true);
     setError(null);
     try {
@@ -1482,6 +1829,15 @@ function Composer(props: {
     }
   }
 
+  // Once, with what the box holds then; an agent that did not set up, or one
+  // the person did not pick, leaves it there.
+  useEffect(() => {
+    if (!held || props.waitingFor) return;
+    setHeld(false);
+    if (!props.disabled && props.heldGoes) void send();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [held, props.waitingFor, props.disabled, props.heldGoes]);
+
   const steering = !!props.steerable && steerFirst;
   const sendLabel = steering ? "Steer" : props.queueing ? "Queue message" : "Send";
   const sendTitle =
@@ -1505,9 +1861,13 @@ function Composer(props: {
 
   return (
     <div className="shrink-0 px-6 pt-1 pb-4">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+      <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
+        {props.top}
         <HostDownloads />
         {props.notice}
+        {held && props.waitingFor && (
+          <p className="text-muted-foreground text-xs" role="status">{`Sends when ${props.waitingFor} is ready`}</p>
+        )}
         {error && (
           <p className="text-destructive text-xs" role="alert">
             {error}
@@ -1535,6 +1895,11 @@ function Composer(props: {
         >
           {slash.menu}
           {props.banner}
+          {props.queue?.((pulled) => {
+            // A draft already in the box stays, after the message taken back.
+            setText((t) => (t.trim() ? `${pulled}\n\n${t}` : pulled));
+            area.current?.focus();
+          })}
           <PendingAttachments
             className="px-4 pt-3"
             leading={
@@ -1565,6 +1930,7 @@ function Composer(props: {
           />
           <textarea
             ref={area}
+            autoFocus={props.autoFocus}
             // The composer's ring shows its focus.
             className="placeholder:text-muted-foreground text-body block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 outline-none disabled:cursor-not-allowed"
             placeholder={placeholder}
@@ -1593,7 +1959,7 @@ function Composer(props: {
               } else if (props.steerable && isOtherSendKey(e)) {
                 e.preventDefault();
                 void send(!steerFirst);
-              } else if (canAttach && e.key.toLowerCase() === "u" && (e.metaKey || e.ctrlKey)) {
+              } else if (canAttach && matches(e, shortcut("attach").combo)) {
                 e.preventDefault();
                 fileInput.current?.click();
               }
@@ -1613,12 +1979,13 @@ function Composer(props: {
           <div className="flex items-center gap-1 px-2 pb-2">
             {props.leading}
             <div className="flex min-w-0 flex-1 items-center gap-0.5">{props.controls}</div>
+            {props.tools}
             <ConnectorsButton workspaceId={props.workspaceId} />
             {attachments.enabled && (
               <Button
                 size="icon-sm"
                 variant="ghost"
-                title={`Attach files (${formatShortcut("Mod+U")})`}
+                title={`Attach files (${hint("attach")})`}
                 aria-label="Attach files"
                 disabled={!canAttach || sending}
                 onClick={() => fileInput.current?.click()}
@@ -1631,10 +1998,11 @@ function Composer(props: {
             {(!props.action || props.queueing) && (
               <button
                 type="button"
-                className="bg-brand text-brand-foreground enabled:hover:bg-brand/88 disabled:bg-muted disabled:text-muted-foreground ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,color,transform] duration-120 enabled:active:scale-[.96]"
+                className="bg-brand text-brand-foreground enabled:hover:bg-brand/88 disabled:bg-muted disabled:text-muted-foreground ease-std grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,color,scale] duration-120 enabled:active:scale-[.96]"
                 onClick={() => void send()}
                 disabled={
                   props.disabled ||
+                  props.offline ||
                   props.busy ||
                   sending ||
                   (!text.trim() && attachments.files.length === 0 && handed.length === 0 && !props.transcript)
@@ -1650,4 +2018,32 @@ function Composer(props: {
       </div>
     </div>
   );
+}
+
+/** The words a polite live region says when a session's state changes: working, needs you, failed, done. */
+function useStateAnnouncement(state: SessionState, attached: boolean): string {
+  const [said, setSaid] = useState("");
+  // What the session was when last seen attached; none until it is, so what a session opens with is not announced.
+  const before = useRef<SessionState | null>(null);
+  useEffect(() => {
+    if (!attached) {
+      before.current = null;
+      return setSaid("");
+    }
+    const prev = before.current;
+    before.current = state;
+    if (prev === null || prev === state) return;
+    setSaid(
+      state === "working"
+        ? "Working"
+        : state === "needs you"
+          ? "Needs your input"
+          : state === "failed"
+            ? "Failed"
+            : prev === "working" || prev === "needs you"
+              ? "Done"
+              : "",
+    );
+  }, [state, attached]);
+  return said;
 }

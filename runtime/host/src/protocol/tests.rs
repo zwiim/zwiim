@@ -20,6 +20,7 @@ use crate::web::event_bridge::emit_with_state;
 use crate::web::router::build_router;
 use crate::web::shutdown::ShutdownSignal;
 
+mod agents;
 mod connector;
 
 pub(crate) const HOST_TOKEN: &str = "host-token";
@@ -40,11 +41,18 @@ const OPS: &[&str] = &[
     "host.folders",
     "agent.list",
     "agent.setup",
+    "agent.cancel_setup",
+    "agent.remove_download",
     "agent.auth_status",
     "agent.sign_in",
     "agent.save_key",
     "agent.remove_key",
     "agent.sign_out",
+    "agent.registry",
+    "agent.add_from_registry",
+    "agent.save_custom",
+    "agent.remove_custom",
+    "host.recent_projects",
     "workspace.list",
     "workspace.add",
     "workspace.inspect",
@@ -64,11 +72,17 @@ const OPS: &[&str] = &[
     "files.read",
     "files.write",
     "files.create",
+    "files.rename",
+    "files.delete",
+    "files.find",
+    "files.search",
     "files.download",
     "attachments.upload",
     "git.status",
     "git.log",
     "git.branches",
+    "git.prs",
+    "git.push",
     "git.commit",
     "git.diff",
     "git.discard",
@@ -86,6 +100,7 @@ const OPS: &[&str] = &[
     "terminal.write",
     "terminal.resize",
     "terminal.kill",
+    "terminal.rename",
     "terminal.list",
     "terminal.snapshot",
     "session.start",
@@ -3211,6 +3226,15 @@ async fn pull_request_ops_answer_in_zwiim_shape() {
         .await,
         (StatusCode::BAD_REQUEST, "invalid_request".into())
     );
+    // `admin` is a yes or no, nothing else.
+    assert_eq!(
+        h.err(
+            "git.pr_merge",
+            json!({"workspace_id": wid, "number": 1, "head_sha": "a", "admin": "yes"})
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid_request".into())
+    );
     // Auto-merge says on or off, and turning it on names the head.
     assert_eq!(
         h.err(
@@ -3579,8 +3603,9 @@ async fn worktree_create_diff_and_guarded_removal() {
     let wid = h.workspace_id.clone();
     let text = |s: &str| json!([{"type": "text", "text": s}]);
 
-    // Create: the host picks branch and path; only public fields come back.
-    let wt = h
+    // Create: the host picks branch and path; only public fields come back,
+    // and how fetching the base went (nothing to fetch: no remote).
+    let mut wt = h
         .ok("workspace.create_worktree", json!({"workspace_id": wid}))
         .await;
     assert_eq!(
@@ -3591,6 +3616,7 @@ async fn worktree_create_diff_and_guarded_removal() {
             "base_commit",
             "branch",
             "display_path",
+            "fetch",
             "is_git_repo",
             "kind",
             "name",
@@ -3599,6 +3625,8 @@ async fn worktree_create_diff_and_guarded_removal() {
             "workspace_id"
         ]
     );
+    assert_eq!(wt["fetch"], json!({"status": "skipped"}));
+    wt.as_object_mut().unwrap().remove("fetch");
     assert_eq!(wt["display_path"], Value::Null);
     assert_eq!(wt["is_git_repo"], true);
     let wt_id = wt["workspace_id"].as_str().unwrap().to_string();
@@ -3620,8 +3648,9 @@ async fn worktree_create_diff_and_guarded_removal() {
 
     // The base is a branch the host lists; anything else is refused.
     let bases = h.ok("git.branches", json!({"workspace_id": wid})).await;
-    assert_eq!(keys(&bases), ["default", "local", "remote"]);
+    assert_eq!(keys(&bases), ["committed_at", "default", "local", "remote"]);
     assert_eq!(bases["default"], "main");
+    assert!(bases["committed_at"]["main"].is_string());
     assert!(bases["local"].as_array().unwrap().contains(&json!("main")));
     let from_main = h
         .ok(
@@ -3639,6 +3668,36 @@ async fn worktree_create_diff_and_guarded_removal() {
         .await
         .1,
         "invalid_input"
+    );
+
+    // Setup can be skipped; a branch and a pull request don't mix.
+    h.ok(
+        "workspace.create_worktree",
+        json!({"workspace_id": wid, "run_setup": false}),
+    )
+    .await;
+    assert_eq!(
+        h.err(
+            "workspace.create_worktree",
+            json!({"workspace_id": wid, "base": "main", "from_pr": 7})
+        )
+        .await
+        .1,
+        "invalid_input"
+    );
+    // Only a worktree's branch is pushed, never the repository folder's.
+    assert_eq!(
+        h.err("git.push", json!({"workspace_id": wid})).await.1,
+        "invalid_input"
+    );
+    // The number is a number, never a string a flag could hide in.
+    assert_eq!(
+        h.err(
+            "workspace.create_worktree",
+            json!({"workspace_id": wid, "from_pr": "--repo=evil/x"})
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid_request".into())
     );
 
     // The client never names a path or branch, and only roots have worktrees.
@@ -3802,6 +3861,19 @@ async fn worktree_create_diff_and_guarded_removal() {
         )
     );
     assert!(terminal_ids(h.ok("terminal.list", json!({})).await).contains(&tid));
+    // Forced, it discards only what the person was shown.
+    assert_eq!(
+        h.err_details(
+            "workspace.remove_worktree",
+            json!({"workspace_id": wt_id, "force": true, "discard": ["not-this.txt"]})
+        )
+        .await,
+        (
+            StatusCode::CONFLICT,
+            "workspace_dirty".into(),
+            Some(json!({"changes": 1}))
+        )
+    );
     let removed = h
         .ok(
             "workspace.remove_worktree",
@@ -4055,9 +4127,11 @@ async fn workspace_resolve_conflicts_refuses_before_sending() {
 async fn workspace_continue_refuses_before_asking_github() {
     let h = host(false).await;
     let wid = h.workspace_id.clone();
-    let wt = h
+    let mut wt = h
         .ok("workspace.create_worktree", json!({"workspace_id": wid}))
         .await;
+    // Listed, a worktree is itself: the reply's `fetch` is about its making.
+    wt.as_object_mut().unwrap().remove("fetch");
     let wt_id = wt["workspace_id"].as_str().unwrap().to_string();
 
     // Clients offer Continue only to a Host that serves it.
@@ -4383,6 +4457,111 @@ async fn ws_terminal_output_and_exit() {
     assert!(exited, "terminal.exit not delivered");
 }
 
+/// The `terminal.exit` payload of a `/bin/sh` terminal, after `input` (or a
+/// kill when `None`).
+async fn terminal_exit_payload(input: Option<&str>) -> Value {
+    let h = host(true).await;
+    let spawned = h
+        .ok(
+            "terminal.spawn",
+            json!({"workspace_id": h.wt_workspace_id, "shell": "/bin/sh"}),
+        )
+        .await;
+    let tid = spawned["terminal_id"].as_str().unwrap().to_string();
+    let mut ws = h.ws().await;
+    ws.send_json(&json!({"op": "terminal.subscribe", "terminal_id": tid}))
+        .await;
+    ws.send_json(&json!({"op": "ping"})).await;
+    // Subscribed once the ping is answered.
+    loop {
+        if recv(&mut ws).await["type"] == "pong" {
+            break;
+        }
+    }
+    match input {
+        Some(data) => {
+            h.ok("terminal.write", json!({"terminal_id": tid, "data": data}))
+                .await;
+        }
+        None => {
+            h.ok("terminal.kill", json!({"terminal_id": tid})).await;
+        }
+    }
+    for _ in 0..400 {
+        let f = recv(&mut ws).await;
+        if f["type"] == "terminal" && f["event"]["type"] == "terminal.exit" {
+            return f["event"]["payload"].clone();
+        }
+    }
+    panic!("terminal.exit not delivered");
+}
+
+#[tokio::test]
+async fn terminal_exit_carries_the_exit_code() {
+    assert_eq!(
+        terminal_exit_payload(Some("exit 0\n")).await,
+        json!({"exit_code": 0})
+    );
+    assert_eq!(
+        terminal_exit_payload(Some("exit 3\n")).await,
+        json!({"exit_code": 3})
+    );
+    // Killed: a signal ended it, so there is no code.
+    assert_eq!(
+        terminal_exit_payload(None).await,
+        json!({"exit_code": null})
+    );
+}
+
+#[tokio::test]
+async fn terminals_can_be_renamed() {
+    let h = host(false).await;
+    let spawned = h
+        .ok(
+            "terminal.spawn",
+            json!({"workspace_id": h.wt_workspace_id, "shell": "/bin/sh"}),
+        )
+        .await;
+    let tid = spawned["terminal_id"].as_str().unwrap().to_string();
+
+    let renamed = h
+        .ok(
+            "terminal.rename",
+            json!({"terminal_id": tid, "title": "  dev server  "}),
+        )
+        .await;
+    assert_eq!(renamed, json!({"title": "dev server"}));
+    let list = h.ok("terminal.list", json!({})).await;
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["terminal_id"] == tid.as_str() && t["title"] == "dev server"));
+
+    for title in ["", "   ", "two\nlines", &"x".repeat(65), "Run", "Setup"] {
+        assert_eq!(
+            h.err(
+                "terminal.rename",
+                json!({"terminal_id": tid, "title": title})
+            )
+            .await
+            .1,
+            "invalid_input",
+            "{title:?}"
+        );
+    }
+    assert_eq!(
+        h.err(
+            "terminal.rename",
+            json!({"terminal_id": "nope", "title": "x"})
+        )
+        .await
+        .1,
+        "not_found"
+    );
+    h.ok("terminal.kill", json!({"terminal_id": tid})).await;
+}
+
 #[tokio::test]
 async fn terminal_spawn_agent_params_are_checked() {
     let h = host(true).await;
@@ -4619,6 +4798,8 @@ async fn host_feed_reaches_every_subscribed_socket_only() {
             json!({"workspace_id": h.workspace_id}),
         )
         .await;
+    let mut wt = wt;
+    wt.as_object_mut().unwrap().remove("fetch");
     let wid = wt["workspace_id"].clone();
     let created = event_is("workspace.changed", |p| {
         p["workspace"]["workspace_id"] == wid
@@ -5084,6 +5265,23 @@ async fn repository_scripts_run_around_a_worktrees_life() {
         json!({"API_URL": "http://localhost:4000"})
     );
 
+    // Asked not to, a new worktree skips the setup script.
+    let skipped = h
+        .ok(
+            "workspace.create_worktree",
+            json!({"workspace_id": wid, "run_setup": false}),
+        )
+        .await;
+    let list = h.ok("terminal.list", json!({})).await;
+    assert!(
+        !list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["workspace_id"] == skipped["workspace_id"]),
+        "{list}"
+    );
+
     // The setup script starts in a terminal of the new worktree, without
     // holding up the reply.
     let wt = h
@@ -5402,6 +5600,22 @@ async fn agent_setup_only_sets_up_host_managed_adapters() {
         (status, code.as_str()),
         (StatusCode::BAD_REQUEST, "invalid_request")
     );
+}
+
+#[tokio::test]
+async fn agent_download_control_is_for_host_managed_adapters_only() {
+    let h = host(false).await;
+    for op in ["agent.cancel_setup", "agent.remove_download"] {
+        let (status, code) = h.err(op, json!({"agent": "gemini"})).await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+            "{op}"
+        );
+    }
+    // Nothing downloading: a cancel changes nothing and answers the state.
+    let status = h.ok("agent.cancel_setup", json!({"agent": "claude_code"})).await;
+    assert!(status["setup"]["state"].is_string(), "{status}");
 }
 
 #[tokio::test]
@@ -6010,6 +6224,8 @@ async fn a_paired_device_cannot_manage_devices_or_claim_the_host() {
         ("host.restart", json!({"mode": "now"})),
         ("host.update.set_channel", json!({"channel": "beta"})),
         ("agent.setup", json!({"agent": "claude_code"})),
+        ("agent.cancel_setup", json!({"agent": "codex"})),
+        ("agent.remove_download", json!({"agent": "codex"})),
         ("agent.sign_in", json!({"agent": "codex"})),
         (
             "agent.save_key",
@@ -6017,6 +6233,14 @@ async fn a_paired_device_cannot_manage_devices_or_claim_the_host() {
         ),
         ("agent.remove_key", json!({"agent": "codex"})),
         ("agent.sign_out", json!({"agent": "codex"})),
+        ("agent.registry", json!({})),
+        ("agent.add_from_registry", json!({"registry_id": "goose"})),
+        (
+            "agent.save_custom",
+            json!({"name": "Mine", "command": "/bin/sh"}),
+        ),
+        ("agent.remove_custom", json!({"id": "goose"})),
+        ("host.recent_projects", json!({})),
         (
             "device.update",
             json!({"device_id": "dev-1", "browser_access": "control"}),
@@ -6474,6 +6698,196 @@ async fn files_download_guard_keeps_a_link_away_from_hidden_files() {
         json!({"workspace_id": wid, "path": "env.txt"}),
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_tree_hides_ignored_and_hidden_files_unless_asked() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::write(wt.join(".gitignore"), "build/\n").unwrap();
+    std::fs::create_dir(wt.join("build")).unwrap();
+    std::fs::write(wt.join("build/out.js"), "x").unwrap();
+    std::fs::write(wt.join(".env"), "x").unwrap();
+    let names = |tree: &Value| -> Vec<(String, bool)> {
+        tree.as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["name"].as_str().unwrap().to_string(), n["ignored"] == true))
+            .collect()
+    };
+    // A caller from before the rules, sending neither, lists everything as it did.
+    let old = names(&h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1})).await);
+    assert!(old.contains(&("build".into(), false)), "{old:?}");
+    assert!(old.contains(&(".env".into(), false)), "{old:?}");
+    let plain = names(
+        &h.ok(
+            "workspace.tree",
+            json!({"workspace_id": wid, "max_depth": 1, "include_ignored": false, "include_hidden": false}),
+        )
+        .await,
+    );
+    assert!(!plain.iter().any(|(n, _)| n == "build" || n.starts_with('.')), "{plain:?}");
+    // One rule given: the other is as before, all listed.
+    let hidden_only = names(
+        &h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1, "include_hidden": false}))
+            .await,
+    );
+    assert!(hidden_only.contains(&("build".into(), true)), "{hidden_only:?}");
+    assert!(!hidden_only.iter().any(|(n, _)| n.starts_with('.')), "{hidden_only:?}");
+    let all = names(
+        &h.ok(
+            "workspace.tree",
+            json!({"workspace_id": wid, "max_depth": 1, "include_ignored": true, "include_hidden": true}),
+        )
+        .await,
+    );
+    assert!(all.contains(&("build".into(), true)), "{all:?}");
+    assert!(all.contains(&(".env".into(), false)), "{all:?}");
+}
+
+#[tokio::test]
+async fn find_and_search_list_matches_and_stay_inside_the_workspace() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::create_dir_all(wt.join("src")).unwrap();
+    std::fs::write(wt.join("src/needle.txt"), "one\nfind the needle here\n").unwrap();
+    let outside = h._dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("needle-secret.txt"), "needle outside\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
+
+    let found = h
+        .ok("files.find", json!({"workspace_id": wid, "query": "needle", "query_id": "panel"}))
+        .await;
+    assert_eq!(found["files"], json!([{"name": "needle.txt", "path": "src/needle.txt"}]), "{found}");
+    assert_eq!(found["truncated"], false);
+    let hits = h
+        .ok("files.search", json!({"workspace_id": wid, "query": "NEEDLE"}))
+        .await;
+    assert_eq!(
+        hits["matches"],
+        json!([{"path": "src/needle.txt", "line": 2, "text": "find the needle here", "start": 9, "end": 15}]),
+        "{hits}"
+    );
+    let scoped = h
+        .ok("files.search", json!({"workspace_id": wid, "query": "needle", "path": "src", "limit": 1}))
+        .await;
+    assert_eq!(scoped["matches"].as_array().unwrap().len(), 1);
+
+    let outside_path = outside.to_string_lossy().into_owned();
+    for op in ["files.find", "files.search"] {
+        for path in ["../", outside_path.as_str(), "away", "src/../.."] {
+            let (status, _) = h
+                .err(op, json!({"workspace_id": wid, "query": "needle", "path": path}))
+                .await;
+            assert!(status.is_client_error(), "{op} {path}: {status}");
+        }
+        assert_eq!(
+            h.err(op, json!({"workspace_id": wid, "query": ""})).await.1,
+            "invalid_input",
+            "{op}"
+        );
+    }
+    assert_eq!(
+        h.err("files.search", json!({"workspace_id": wid, "query": "(", "regex": true}))
+            .await
+            .1,
+        "invalid_input"
+    );
+}
+
+#[tokio::test]
+async fn rename_and_delete_stay_inside_the_workspace() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::create_dir_all(wt.join("dir/sub")).unwrap();
+    std::fs::write(wt.join("dir/sub/a.txt"), "a").unwrap();
+    std::fs::write(wt.join("b.txt"), "b").unwrap();
+
+    let renamed = h
+        .ok("files.rename", json!({"workspace_id": wid, "path": "dir/sub/a.txt", "new_name": "c.txt"}))
+        .await;
+    assert_eq!(renamed["path"], "dir/sub/c.txt");
+    assert!(wt.join("dir/sub/c.txt").is_file() && !wt.join("dir/sub/a.txt").exists());
+    assert_eq!(
+        h.err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "dir"}))
+            .await
+            .1,
+        "already_exists"
+    );
+    for new_name in ["../b.txt", "x/y", "", ".git"] {
+        let (status, _) = h
+            .err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": new_name}))
+            .await;
+        assert!(status.is_client_error(), "{new_name}: {status}");
+    }
+
+    let outside = h._dir.path().join("keep");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious.txt"), "keep me").unwrap();
+    let outside_file = outside.join("precious.txt").to_string_lossy().into_owned();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
+    for path in [
+        "../keep/precious.txt",
+        outside_file.as_str(),
+        "away/precious.txt",
+        "",
+        ".git",
+        ".git/HEAD",
+        ".GIT",
+        ".Git/HEAD",
+    ] {
+        for (op, body) in [
+            ("files.delete", json!({"workspace_id": wid, "path": path})),
+            ("files.rename", json!({"workspace_id": wid, "path": path, "new_name": "z"})),
+        ] {
+            let (status, _) = h.err(op, body).await;
+            assert!(status.is_client_error(), "{op} {path}: {status}");
+        }
+    }
+    assert!(outside.join("precious.txt").is_file());
+
+    // A dangling link at the new name blocks the rename, untouched.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(wt.join("nowhere"), wt.join("dangling")).unwrap();
+        assert_eq!(
+            h.err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "dangling"}))
+                .await
+                .1,
+            "already_exists"
+        );
+        assert!(std::fs::symlink_metadata(wt.join("dangling")).unwrap().file_type().is_symlink());
+        assert!(wt.join("b.txt").is_file());
+    }
+    // Changing only a name's case works, on a case-insensitive disk too.
+    let renamed = h
+        .ok("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "B.txt"}))
+        .await;
+    assert_eq!(renamed["path"], "B.txt");
+    let listed: Vec<String> = std::fs::read_dir(wt)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(listed.contains(&"B.txt".to_string()) && !listed.contains(&"b.txt".to_string()), "{listed:?}");
+
+    // A link goes, never what it points at.
+    #[cfg(unix)]
+    {
+        h.ok("files.delete", json!({"workspace_id": wid, "path": "away"})).await;
+        assert!(!wt.join("away").exists() && outside.join("precious.txt").is_file());
+    }
+    h.ok("files.delete", json!({"workspace_id": wid, "path": "dir"})).await;
+    assert!(!wt.join("dir").exists());
+    assert_eq!(
+        h.err("files.delete", json!({"workspace_id": wid, "path": "dir"})).await.1,
+        "not_found"
+    );
 }
 
 #[tokio::test]
@@ -9877,4 +10291,192 @@ async fn a_playbooks_facts_are_listed_and_set() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn git_diff_takes_scopes_renames_whitespace_whole_files_and_images() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::write(wt.join("old.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(wt.join("pic.png"), b"\x89PNG\r\n\x1a\n\0a").unwrap();
+    git(wt, &["add", "-A"]);
+    git(wt, &["commit", "-q", "-m", "Add old"]);
+    git(wt, &["mv", "old.txt", "new.txt"]);
+    std::fs::write(wt.join("pic.png"), b"\x89PNG\r\n\x1a\n\0b").unwrap();
+
+    let all = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "uncommitted", "renames": true}),
+        )
+        .await;
+    let files = all["files"].as_array().unwrap();
+    let moved = files.iter().find(|f| f["path"] == "new.txt").unwrap();
+    assert_eq!(moved["change"], "renamed", "{all}");
+    assert_eq!(moved["old_path"], "old.txt");
+    assert!(all.get("commit").is_none());
+    // Without `renames`, as before: no file says renamed or has an old path.
+    let plain = h
+        .ok("git.diff", json!({"workspace_id": wid, "scope": "uncommitted"}))
+        .await;
+    assert!(plain["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f.get("old_path").is_none() && f["change"] != "renamed"));
+
+    let one = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "uncommitted", "file": "pic.png", "images": true,
+                   "whole_file": true, "ignore_whitespace": true}),
+        )
+        .await;
+    assert_eq!(one["images"]["before"], "iVBORw0KGgoAYQ==", "{one}");
+    assert_eq!(one["images"]["after"], "iVBORw0KGgoAYg==");
+
+    let last = h
+        .ok("git.diff", json!({"workspace_id": wid, "scope": "last_commit"}))
+        .await;
+    assert_eq!(last["commit"]["subject"], "Add old", "{last}");
+    let paths: Vec<_> = last["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect();
+    assert_eq!(paths, [json!("old.txt"), json!("pic.png")]);
+
+    // Scopes are names, never commits or refs.
+    for scope in [json!("HEAD~1"), json!("branch"), json!(1)] {
+        assert_eq!(
+            h.err("git.diff", json!({"workspace_id": wid, "scope": scope})).await,
+            (StatusCode::BAD_REQUEST, "invalid_request".into()),
+            "{scope}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn git_log_carries_parents_and_refs_for_the_branch_or_all_branches() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    git(wt, &["commit", "-q", "--allow-empty", "-m", "on the branch"]);
+    let head = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(wt)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    git(wt, &["tag", "v-test"]);
+    git(wt, &["branch", "elsewhere", "HEAD~1"]);
+    git(wt, &["switch", "-q", "elsewhere"]);
+    git(wt, &["commit", "-q", "--allow-empty", "-m", "only elsewhere"]);
+    git(wt, &["switch", "-q", "-"]);
+
+    // The call as older clients make it: today's rows, for the branch only.
+    let log = h
+        .ok("git.log", json!({"workspace_id": wid, "limit": 5}))
+        .await;
+    let top = &log["entries"][0];
+    assert_eq!(top["message"], "on the branch", "{log}");
+    for key in ["hash", "full_hash", "author", "date", "files", "pushed"] {
+        assert!(top.get(key).is_some(), "{key}: {top}");
+    }
+    assert!(log.get("has_upstream").is_some());
+    assert!(!log.to_string().contains("only elsewhere"), "{log}");
+    // Additive: the parents and the refs pointing at each row.
+    assert_eq!(top["full_hash"], head.as_str());
+    assert_eq!(top["parents"].as_array().unwrap().len(), 1);
+    let refs = top["refs"].as_array().unwrap();
+    assert!(refs.iter().any(|r| r["kind"] == "head"), "{top}");
+    assert!(refs.contains(&json!({"name": "v-test", "kind": "tag"})), "{top}");
+
+    let all = h
+        .ok(
+            "git.log",
+            json!({"workspace_id": wid, "limit": 10, "all_branches": true, "with_files": false}),
+        )
+        .await;
+    let only = all["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["message"] == "only elsewhere")
+        .expect("all branches lists the other branch");
+    assert_eq!(only["refs"], json!([{"name": "elsewhere", "kind": "local"}]));
+    assert_eq!(only["files"], json!([]));
+}
+
+#[tokio::test]
+async fn git_diff_shows_one_commit_by_hash_never_by_ref() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let wt = std::path::Path::new(&h.wt);
+    std::fs::write(wt.join("one.txt"), "one\n").unwrap();
+    git(wt, &["add", "-A"]);
+    git(wt, &["commit", "-q", "-m", "Add one"]);
+    std::fs::write(wt.join("two.txt"), "two\n").unwrap();
+    git(wt, &["add", "-A"]);
+    git(wt, &["commit", "-q", "-m", "Add two"]);
+    let log = h
+        .ok("git.log", json!({"workspace_id": wid, "limit": 2}))
+        .await;
+    let older = log["entries"][1]["full_hash"].as_str().unwrap().to_string();
+
+    let shown = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "commit", "commit": older}),
+        )
+        .await;
+    assert_eq!(shown["commit"]["subject"], "Add one", "{shown}");
+    assert_eq!(shown["commit"]["sha"], older.as_str());
+    let paths: Vec<_> = shown["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].clone())
+        .collect();
+    assert_eq!(paths, [json!("one.txt")]);
+    let one = h
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "commit", "commit": older, "file": "one.txt"}),
+        )
+        .await;
+    assert!(one["patch"].as_str().unwrap().contains("+one"), "{one}");
+
+    // A branch named like a short hash.
+    git(wt, &["branch", "cafe", &older]);
+    for commit in [
+        json!("HEAD"),
+        json!("--output=x"),
+        json!("abc..def"),
+        json!(null),
+        json!("cafe"),
+        json!(&older[..7]),
+        json!(&older[..39]),
+    ] {
+        assert_eq!(
+            h.err(
+                "git.diff",
+                json!({"workspace_id": wid, "scope": "commit", "commit": commit})
+            )
+            .await,
+            (StatusCode::BAD_REQUEST, "invalid_input".into()),
+            "{commit}"
+        );
+    }
+    assert_eq!(
+        h.err(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "commit", "commit": "d".repeat(40)})
+        )
+        .await
+        .1,
+        "not_found"
+    );
 }

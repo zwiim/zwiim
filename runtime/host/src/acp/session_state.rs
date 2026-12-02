@@ -403,6 +403,15 @@ pub struct PendingUserMessage {
     pub blocks: Vec<crate::acp::types::UserMessageBlock>,
 }
 
+/// Whether a tool call's `_meta` marks it as the agent compacting its
+/// context: `contextCompaction`, `true` or a versioned object, which
+/// claude-agent-acp and codex-acp send and Zwiim stamps on Grok's compaction
+/// notifications. A custom agent that follows the same convention is seen too.
+fn is_context_compaction(meta: Option<&serde_json::Value>) -> bool {
+    meta.and_then(|m| m.get("contextCompaction"))
+        .is_some_and(|v| v.as_bool() == Some(true) || v.is_object())
+}
+
 /// 后端权威的会话状态。每个 AgentConnection 持有一个 Arc<RwLock<SessionState>>。
 ///
 /// 字段范围：仅当前 turn 的 in-flight 数据 + 元信息 + 协商出的能力。
@@ -824,6 +833,13 @@ pub struct SessionState {
     /// like `turn_in_flight`.
     pub last_turn_ended_abnormally: bool,
 
+    /// The last turn failed: a terminal error or failure ended it, the
+    /// provider was unreachable, or the agent's connection broke. Unlike
+    /// `last_error`, a recoverable error (a load fallback, a refused mode)
+    /// never sets it. Cleared by the next prompt. Read for a session's
+    /// `attention`; backend-internal, like `turn_in_flight`.
+    pub turn_failed: bool,
+
     /// This turn saw a connection retry (a Codex `connection` warning or a
     /// Claude `api_retry` without an HTTP status), so a connection-flavoured
     /// error that ends the turn means the provider is unreachable. Reset by
@@ -871,6 +887,27 @@ pub struct SessionState {
     /// belongs to which launch. Shared by the connection's frame handler and
     /// its event loops.
     pub codex_children: crate::acp::codex_subagents::SharedChildRouter,
+
+    /// Zwiim's session instructions as the block a turn carries
+    /// (`harness::instructions_block`), for an agent with no channel of its
+    /// own for them; `None` for one that has one, and for an engine session.
+    /// Backend-internal, like the three fields below: never on a snapshot.
+    pub instructions_block: Option<Arc<str>>,
+    /// Counts the times the agent session may have lost the block: each agent
+    /// session the connection opens (new, load, resume, fork) and each
+    /// compaction seen. See [`Self::take_instructions`].
+    instructions_epoch: u64,
+    /// The epoch the running turn's block was sent in, until the turn ends.
+    instructions_sent: Option<u64>,
+    /// The epoch whose block a turn the agent completed carried.
+    instructions_delivered: Option<u64>,
+    /// The epoch the agent session was opened at; a later one is a compaction.
+    instructions_opened: u64,
+    /// The Host's record of what the opened session holds was read.
+    instructions_ledger_read: bool,
+    /// What to save on the conversation row once the turn ends: the record of
+    /// the delivered block, or `None` once the agent compacted.
+    instructions_ledger_write: Option<Option<String>>,
 }
 
 impl SessionState {
@@ -943,6 +980,7 @@ impl SessionState {
             background_tasks: Vec::new(),
             emitted_background: BackgroundView::default(),
             last_turn_ended_abnormally: false,
+            turn_failed: false,
             turn_connection_retried: false,
             turn_unreachable: false,
             reconnecting: false,
@@ -952,6 +990,114 @@ impl SessionState {
             config_stale_kind: None,
             last_native_title: None,
             codex_children: crate::acp::codex_subagents::CodexChildRouter::shared(),
+            instructions_block: None,
+            instructions_epoch: 0,
+            instructions_sent: None,
+            instructions_delivered: None,
+            instructions_opened: 0,
+            instructions_ledger_read: false,
+            instructions_ledger_write: None,
+        }
+    }
+
+    /// The connection opened an agent session (new, load, resume, or a fork
+    /// carrying on in its child). Its first turn carries the block, unless the
+    /// Host's record says this session already holds it
+    /// ([`Self::apply_instructions_ledger`]).
+    pub fn instructions_session_opened(&mut self) {
+        self.instructions_epoch += 1;
+        self.instructions_opened = self.instructions_epoch;
+        self.instructions_ledger_read = false;
+    }
+
+    /// `<block digest> <agent session id>`: what the conversation row keeps
+    /// once the block reached this agent session.
+    fn instructions_record(&self) -> Option<String> {
+        let block = self.instructions_block.as_deref()?;
+        let session = self.external_id.as_deref()?;
+        Some(format!("{} {session}", crate::harness::block_digest(block)))
+    }
+
+    /// The conversation whose record to read before this session's first
+    /// turn: owed, nothing compacted since it opened, not read yet.
+    pub fn instructions_ledger_due(&self) -> Option<i32> {
+        (!self.instructions_ledger_read
+            && self.owes_instructions()
+            && self.instructions_epoch == self.instructions_opened)
+            .then_some(self.conversation_id)
+            .flatten()
+    }
+
+    /// The conversation row's record, read: when it names this very block on
+    /// this very agent session, the session already holds it.
+    pub fn apply_instructions_ledger(&mut self, saved: Option<String>) {
+        self.instructions_ledger_read = true;
+        if self.owes_instructions()
+            && self.instructions_epoch == self.instructions_opened
+            && saved.is_some()
+            && saved == self.instructions_record()
+        {
+            self.instructions_delivered = Some(self.instructions_epoch);
+        }
+    }
+
+    /// What to save on the conversation row, once.
+    pub fn take_instructions_ledger_write(&mut self) -> Option<Option<String>> {
+        self.instructions_ledger_write.take()
+    }
+
+    /// The agent compacted its context, so its session may no longer hold
+    /// the instructions block: the next turn that can carry it does, and the
+    /// conversation row forgets it was delivered.
+    pub fn instructions_lost(&mut self) {
+        self.instructions_epoch += 1;
+        if self.instructions_block.is_some() {
+            self.instructions_ledger_write = Some(None);
+        }
+    }
+
+    /// The instructions block for the turn `blocks` is about to start, when
+    /// the agent session still owes it and the turn can carry it (a slash
+    /// command can't; see `harness::takes_notices`). It counts as delivered
+    /// only once the agent completes the turn ([`Self::settle_instructions`]).
+    pub fn take_instructions(
+        &mut self,
+        blocks: &[crate::acp::types::PromptInputBlock],
+    ) -> Option<Arc<str>> {
+        self.instructions_sent = None;
+        let block = self.instructions_block.clone()?;
+        if self.instructions_delivered == Some(self.instructions_epoch)
+            || !crate::harness::takes_notices(blocks)
+        {
+            return None;
+        }
+        self.instructions_sent = Some(self.instructions_epoch);
+        Some(block)
+    }
+
+    /// Whether the agent session still owes the instructions block.
+    pub fn owes_instructions(&self) -> bool {
+        self.instructions_block.is_some()
+            && self.instructions_delivered != Some(self.instructions_epoch)
+    }
+
+    /// A turn ended with `stop_reason`. The block it carried is delivered when
+    /// the agent ran the turn through; after a cancel, an error or an empty
+    /// turn the next turn carries it again.
+    fn settle_instructions(&mut self, stop_reason: &str) {
+        let Some(epoch) = self.instructions_sent.take() else {
+            return;
+        };
+        if matches!(
+            stop_reason,
+            "end_turn" | "max_tokens" | "max_turn_requests" | "refusal"
+        ) {
+            self.instructions_delivered = Some(epoch);
+            if epoch == self.instructions_epoch {
+                if let Some(record) = self.instructions_record() {
+                    self.instructions_ledger_write = Some(Some(record));
+                }
+            }
         }
     }
 
@@ -1225,6 +1371,7 @@ impl SessionState {
                     // new error scope, so stale recoverable errors must not be
                     // resurrected by a later snapshot attach.
                     self.last_error = None;
+                    self.turn_failed = false;
                     self.turn_connection_retried = false;
                     self.turn_unreachable = false;
                     self.connection_retry_since = None;
@@ -1336,6 +1483,9 @@ impl SessionState {
                 meta,
                 images,
             } => {
+                if is_context_compaction(meta.as_ref()) {
+                    self.instructions_lost();
+                }
                 self.settle_retry_incidents_on_progress();
                 self.upsert_tool_call(
                     tool_call_id,
@@ -1369,6 +1519,9 @@ impl SessionState {
                 images,
                 ..
             } => {
+                if is_context_compaction(meta.as_ref()) {
+                    self.instructions_lost();
+                }
                 self.upsert_tool_call(
                     tool_call_id,
                     None,
@@ -1498,6 +1651,7 @@ impl SessionState {
                 }
             }
             AcpEvent::TurnComplete { stop_reason, .. } => {
+                self.settle_instructions(stop_reason);
                 // Diagnostic only (no behavior change): pairs with the
                 // StatusChanged log above. This is the ACTUAL point the turn
                 // settles (`self.status` flips to `Connected` right below,
@@ -1734,8 +1888,14 @@ impl SessionState {
                 message,
                 code,
                 details,
+                terminal,
                 ..
             } => {
+                // A turn's own error fails it; a load fallback or a refused
+                // mode (no turn running) does not.
+                self.turn_failed |= *terminal
+                    || self.turn_in_flight
+                    || matches!(self.status, ConnectionStatus::Prompting);
                 // Capture so post-mortem readers (probe path, debug
                 // snapshots) can surface the agent's own error message
                 // after the connection task has cleaned up its map
@@ -1884,6 +2044,7 @@ impl SessionState {
                         .insert(record.id.clone(), record.clone());
                     // A terminal failure ends the turn with no reply; a
                     // client attaching later must still see why.
+                    self.turn_failed |= record.as_error().is_some();
                     let terminal = record.as_error().filter(|_| !self.turn_unreachable);
                     if let Some((code, message)) = terminal {
                         self.last_error = Some(SessionLastError {
@@ -1930,6 +2091,7 @@ impl SessionState {
                     details: None,
                 });
                 self.turn_unreachable = true;
+                self.turn_failed = true;
                 self.reconnecting = false;
                 self.connection_retry_since = None;
             }
@@ -6009,5 +6171,194 @@ mod tests {
         assert!(!s.turn_unreachable);
         assert!(!s.reconnecting);
         assert!(s.connection_retry_since.is_none());
+    }
+
+    fn turn_end(s: &mut SessionState, stop_reason: &str) {
+        s.apply_event(&AcpEvent::TurnComplete {
+            session_id: "s".into(),
+            stop_reason: stop_reason.into(),
+            agent_type: "gemini".into(),
+        });
+    }
+
+    fn says(text: &str) -> Vec<crate::acp::types::PromptInputBlock> {
+        vec![crate::acp::types::PromptInputBlock::Text { text: text.into() }]
+    }
+
+    /// Owed once per agent session: the first turn carries the block, the
+    /// next doesn't, and a new session (new, load, resume, fork) owes it again.
+    #[test]
+    fn the_instructions_block_goes_once_per_agent_session() {
+        let mut s = fresh_state();
+        s.instructions_session_opened();
+        assert_eq!(s.take_instructions(&says("hi")), None, "no block, nothing owed");
+        assert!(!s.owes_instructions());
+
+        s.instructions_block = Some(Arc::from("BLOCK"));
+        assert!(s.owes_instructions());
+        assert_eq!(s.take_instructions(&says("hi")).as_deref(), Some("BLOCK"));
+        turn_end(&mut s, "end_turn");
+        assert!(!s.owes_instructions());
+        assert_eq!(s.take_instructions(&says("again")), None);
+        turn_end(&mut s, "end_turn");
+
+        s.instructions_session_opened();
+        assert_eq!(s.take_instructions(&says("resumed")).as_deref(), Some("BLOCK"));
+        turn_end(&mut s, "end_turn");
+        assert_eq!(s.take_instructions(&says("then")), None);
+    }
+
+    /// Delivered only once the agent ran the turn through: a failed, empty or
+    /// cancelled first turn leaves it owed, and a slash command defers it.
+    #[test]
+    fn a_turn_that_did_not_run_leaves_the_block_owed() {
+        for reason in ["cancelled", "empty", "auth_required", "unknown"] {
+            let mut s = fresh_state();
+            s.instructions_block = Some(Arc::from("BLOCK"));
+            assert!(s.take_instructions(&says("hi")).is_some());
+            turn_end(&mut s, reason);
+            assert!(s.owes_instructions(), "{reason}");
+            assert!(s.take_instructions(&says("hi")).is_some(), "{reason}");
+            turn_end(&mut s, "end_turn");
+            assert!(!s.owes_instructions(), "{reason}");
+        }
+
+        let mut s = fresh_state();
+        s.instructions_block = Some(Arc::from("BLOCK"));
+        assert_eq!(s.take_instructions(&says("/compact")), None);
+        turn_end(&mut s, "end_turn");
+        assert!(s.owes_instructions(), "a slash command carries no block");
+        // A turn sent before a reconnect that never ended can't mark a later one.
+        assert!(s.take_instructions(&says("hi")).is_some());
+        assert_eq!(s.take_instructions(&says("/model")), None);
+        turn_end(&mut s, "end_turn");
+        assert!(s.owes_instructions());
+    }
+
+    fn compaction(meta: serde_json::Value) -> AcpEvent {
+        AcpEvent::ToolCall {
+            tool_call_id: "compact-1".into(),
+            title: "Compact conversation".into(),
+            kind: "think".into(),
+            status: "in_progress".into(),
+            content: None,
+            raw_input: None,
+            raw_output: None,
+            locations: None,
+            meta: Some(meta),
+            images: None,
+        }
+    }
+
+    /// A compaction loses the block, even one in the very turn that carried it.
+    #[test]
+    fn a_compaction_owes_the_block_again() {
+        for meta in [
+            serde_json::json!({ "contextCompaction": true }),
+            serde_json::json!({ "contextCompaction": { "version": 1 } }),
+        ] {
+            let mut s = fresh_state();
+            s.instructions_block = Some(Arc::from("BLOCK"));
+            assert!(s.take_instructions(&says("hi")).is_some());
+            turn_end(&mut s, "end_turn");
+            s.apply_event(&compaction(meta.clone()));
+            assert!(s.owes_instructions(), "{meta}");
+
+            assert!(s.take_instructions(&says("hi")).is_some());
+            s.apply_event(&compaction(meta.clone()));
+            turn_end(&mut s, "end_turn");
+            assert!(s.owes_instructions(), "compacted mid-turn: {meta}");
+        }
+        let mut s = fresh_state();
+        s.instructions_block = Some(Arc::from("BLOCK"));
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "end_turn");
+        for meta in [
+            serde_json::json!({ "contextCompaction": false }),
+            serde_json::json!({ "other": true }),
+        ] {
+            s.apply_event(&compaction(meta));
+        }
+        assert!(!s.owes_instructions());
+    }
+
+    /// A connection on agent session `sid` of conversation 7, the block open.
+    fn opened(block: &str, sid: &str) -> SessionState {
+        let mut s = fresh_state();
+        s.instructions_block = Some(Arc::from(block));
+        s.conversation_id = Some(7);
+        s.external_id = Some(sid.into());
+        s.instructions_session_opened();
+        s
+    }
+
+    /// The record a turn that carried `block` on `sid` saves.
+    fn delivered_record(block: &str, sid: &str) -> Option<String> {
+        let mut s = opened(block, sid);
+        assert_eq!(s.instructions_ledger_due(), Some(7));
+        s.apply_instructions_ledger(None);
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "end_turn");
+        s.take_instructions_ledger_write().expect("a record to save")
+    }
+
+    /// A respawned connection resuming the agent session that already holds
+    /// this very block sends nothing; another session, or another block, does.
+    #[test]
+    fn a_resumed_session_that_holds_the_block_is_not_sent_it_again() {
+        let saved = delivered_record("BLOCK", "s-1");
+        assert!(saved.is_some());
+
+        let mut same = opened("BLOCK", "s-1");
+        assert_eq!(same.instructions_ledger_due(), Some(7));
+        same.apply_instructions_ledger(saved.clone());
+        assert!(!same.owes_instructions());
+        assert_eq!(same.take_instructions(&says("hi")), None);
+        assert_eq!(same.instructions_ledger_due(), None, "read once");
+
+        // A new agent session (new, the load→new fallback, a fork).
+        let mut other = opened("BLOCK", "s-2");
+        other.apply_instructions_ledger(saved.clone());
+        assert!(other.take_instructions(&says("hi")).is_some());
+
+        // Instructions that changed since.
+        let mut changed = opened("BLOCK 2", "s-1");
+        changed.apply_instructions_ledger(saved.clone());
+        assert!(changed.take_instructions(&says("hi")).is_some());
+
+        // A compaction since the session opened.
+        let mut compacted = opened("BLOCK", "s-1");
+        compacted.instructions_lost();
+        assert_eq!(compacted.instructions_ledger_due(), None);
+        compacted.apply_instructions_ledger(saved);
+        assert!(compacted.take_instructions(&says("hi")).is_some());
+    }
+
+    /// What the connection saves: the record once a turn delivered the block,
+    /// a clear once the agent compacted, nothing otherwise.
+    #[test]
+    fn the_ledger_learns_deliveries_and_compactions() {
+        let mut s = opened("BLOCK", "s-1");
+        assert_eq!(s.take_instructions_ledger_write(), None);
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "cancelled");
+        assert_eq!(s.take_instructions_ledger_write(), None, "not delivered");
+        assert!(s.take_instructions(&says("hi")).is_some());
+        turn_end(&mut s, "end_turn");
+        let saved = s.take_instructions_ledger_write().unwrap();
+        assert_eq!(
+            saved,
+            Some(format!("{} s-1", crate::harness::block_digest("BLOCK")))
+        );
+        assert_eq!(s.take_instructions_ledger_write(), None, "taken once");
+        s.instructions_lost();
+        assert_eq!(s.take_instructions_ledger_write(), Some(None));
+        // No block (a native agent): nothing to keep.
+        let mut native = fresh_state();
+        native.conversation_id = Some(7);
+        native.instructions_session_opened();
+        native.instructions_lost();
+        assert_eq!(native.instructions_ledger_due(), None);
+        assert_eq!(native.take_instructions_ledger_write(), None);
     }
 }

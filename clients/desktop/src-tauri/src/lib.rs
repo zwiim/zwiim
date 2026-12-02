@@ -23,7 +23,9 @@ pub mod fonts;
 pub mod lan;
 pub mod lid_helper;
 pub mod login;
+pub mod menu;
 pub mod notify;
+pub mod pair_link;
 pub mod preview;
 pub mod reveal;
 pub mod update;
@@ -172,6 +174,27 @@ fn start_host() -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// The Host's start-up log for the "Couldn't start" screen: the bundled Host
+/// reads its own log back, scrubbed (`zwiim-host --startup-log`), so this
+/// works when the Host itself won't start.
+#[tauri::command]
+async fn host_startup_log() -> Result<String, String> {
+    let bin = host_binary();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        Command::new(&bin)
+            .arg("--startup-log")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Cannot run {}: {e}", bin.display()))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
 /// Sign-in in progress can be cancelled from the UI.
@@ -345,6 +368,7 @@ pub fn run() {
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
         discover_host,
         start_host,
+        host_startup_log,
         account_status,
         account_sign_in,
         account_cancel_sign_in,
@@ -376,6 +400,10 @@ pub fn run() {
         notify::desktop_notify,
         fonts::installed_fonts,
         reveal::reveal_folder,
+        menu::app_menu_set,
+        menu::app_menu_enable,
+        pair_link::pair_links_listen,
+        pair_link::share_pair_link,
         voice::models::voice_models,
         voice::models::voice_model_download,
         voice::models::voice_model_delete,
@@ -427,6 +455,9 @@ pub fn run() {
         .manage(lan::Links::default())
         .manage(download::Downloads::default())
         .manage(preview::Previews::default())
+        .manage(menu::AppMenu::default())
+        .manage(pair_link::PairLinks::default())
+        .on_menu_event(menu::on_menu_event)
         .invoke_handler(move |invoke| {
             let origin = invoke.message.headers().get("origin");
             if !is_app_origin(origin.and_then(|o| o.to_str().ok())) {
@@ -435,8 +466,17 @@ pub fn run() {
             }
             commands(invoke)
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Zwiim Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while running Zwiim Desktop")
+        .run(|app, event| {
+            // A `zwiim://pair` link clicked anywhere (also one that launched the app).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                pair_link::opened(app, urls.iter().map(|u| u.as_str()));
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
 
 #[cfg(test)]

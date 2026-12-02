@@ -6,6 +6,7 @@ import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberTurnAlerts, turnAlerts } from "@/lib/prefs";
 import { TurnNotifyToggle, TurnSoundToggle } from "@/settings/chat";
+import { on } from "./ui";
 
 const chime = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/chime", () => ({ playChime: chime }));
@@ -122,11 +123,11 @@ describe("turn alert settings", () => {
     );
     const notifyBox = screen.getByTestId("turn-notify") as HTMLInputElement;
     const soundBox = screen.getByTestId("turn-sound") as HTMLInputElement;
-    expect([notifyBox.checked, soundBox.checked]).toEqual([true, false]);
+    expect([on(notifyBox), on(soundBox)]).toEqual([true, false]);
     fireEvent.click(notifyBox);
     fireEvent.click(soundBox);
     expect(turnAlerts()).toEqual({ notify: false, sound: true });
-    expect([notifyBox.checked, soundBox.checked]).toEqual([false, true]);
+    expect([on(notifyBox), on(soundBox)]).toEqual([false, true]);
     expect(chime).toHaveBeenCalledTimes(1);
   });
 });

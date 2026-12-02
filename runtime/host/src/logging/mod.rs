@@ -15,11 +15,14 @@
 //! - [`budget`] caps how much the file sink may write per day, so no log
 //!   firehose can fill the user's disk before the next rotation.
 //! - [`throttle`] collapses bursts of a near-duplicate line to one per window.
+//! - [`startup_log`] reads the end of the Host's log back, scrubbed, for
+//!   Desktop's "Couldn't start" screen.
 
 pub mod budget;
 pub mod hub;
 pub mod init;
 pub mod layer;
+pub mod startup_log;
 pub mod throttle;
 
 use serde::{Deserialize, Serialize};

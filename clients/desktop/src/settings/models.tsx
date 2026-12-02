@@ -1,20 +1,13 @@
-// The Models tab: what a new chat starts with on the host — which agent, in
+// What a new chat starts with on the host, on the Agents & models page — which agent, in
 // which mode, and each agent's model and effort. The host keeps these, so a
 // chat started from a phone starts the same way as one started here.
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import {
-  effortFor,
-  type AgentSummary,
-  type AgentType,
-  type HostSettingKey,
-  type HostSettings,
-  type SessionMode,
-} from "@zwiim/sdk";
-import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
-import { ControlSelect, MODE_LABEL } from "@/panels/OptionsBar";
-import type { SettingMeta } from "@/settings/registry";
-import { SettingRow } from "@/settings/rows";
+import { useEffect } from "react";
+import { effortFor, type AgentSummary, type AgentType, type HostSettingKey, type SessionMode } from "@zwiim/sdk";
+import { useController, useHost, useOnline } from "@/lib/host-context";
+import { MODE_LABEL } from "@/panels/OptionsBar";
+import { LoadError, useHostSettings, type HostValues } from "@/settings/host-settings";
+import { SegmentedRow, SelectRow, SettingGroup, SettingRow } from "@/settings/rows";
 
 /** The agents whose model and effort the host keeps a default for. */
 const PER_AGENT: { agent: AgentType; effortLabel: string }[] = [
@@ -22,7 +15,10 @@ const PER_AGENT: { agent: AgentType; effortLabel: string }[] = [
   { agent: "codex", effortLabel: "Thinking level" },
 ];
 
-const MODES: SessionMode[] = ["unattended", "normal", "plan"];
+const MODES: SessionMode[] = ["normal", "plan", "unattended"];
+
+/** The mode a new chat starts in while none is chosen. */
+const DEFAULT_MODE: SessionMode = "unattended";
 
 /** While the host reads an agent's models, how often to ask again. */
 const LEARN_POLL_MS = 2000;
@@ -30,20 +26,15 @@ const LEARN_POLL_MS = 2000;
 /** What an unset choice shows; the select's value for it is "". */
 const UNSET = "";
 
-type Values = HostSettings["values"];
+type Values = HostValues;
 
 export function ModelsSettings() {
   const controller = useController();
   const online = useOnline();
   const agents = useHost((s) => s.agents);
-  const [values, setValues] = useState<Values | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { values, error, update: save } = useHostSettings();
 
   useEffect(() => {
-    controller.client.request("settings.get", {}).then(
-      (s) => setValues(s.values),
-      (e) => setError(errorMessage(e)),
-    );
     // What each agent offers comes with the agent list.
     controller.refreshAgents().catch(() => {});
   }, [controller]);
@@ -61,62 +52,43 @@ export function ModelsSettings() {
     return () => clearInterval(t);
   }, [learning, controller]);
 
-  const update = useCallback(
-    (patch: Values) => {
-      setError(null);
-      controller.client
-        .request("settings.update", { values: patch })
-        .then((s) => {
-          setValues(s.values);
-          // New chats read the defaults from the agent list.
-          return controller.refreshAgents();
-        })
-        .catch((e) => setError(errorMessage(e)));
-    },
-    [controller],
-  );
+  // New chats read the defaults from the agent list.
+  const update = (patch: Values) => save(patch).then(() => controller.refreshAgents());
 
-  if (!values) {
-    return error ? (
-      <p className="text-destructive" role="alert">
-        {error}
-      </p>
-    ) : null;
-  }
+  if (!values) return <LoadError error={error} />;
   const value = (key: HostSettingKey) => text(values[key]) ?? UNSET;
   const set = (key: HostSettingKey, v: string) => update({ [key]: v === UNSET ? null : v });
   const usable = (agents ?? []).filter((a) => a.available || a.agent === values["defaults.agent"]);
+  // Unset is the host's default mode, Auto: choosing Auto keeps it unset.
+  const mode = (text(values["defaults.mode"]) as SessionMode | null) ?? DEFAULT_MODE;
 
   return (
     <>
-      <p className="text-muted-foreground">
-        What a new chat starts with on the host, from this computer or any other device. A chat can still change
-        them.
+      <SettingGroup title="New chats start with" />
+      <p className="text-muted-foreground text-xs">
+        On the host, from this computer or any other device. A chat can still change them.
       </p>
-      <Row id="default-agent" title="Agent">
-        <ControlSelect
-          label="Default agent"
-          value={value("defaults.agent")}
-          disabled={!online}
-          onChange={(v) => set("defaults.agent", v)}
-          options={[
-            { value: UNSET, label: "First available" },
-            ...usable.map((a) => ({ value: a.agent, label: a.name })),
-          ]}
-        />
-      </Row>
-      <Row id="default-mode" title="Mode" description="Plan has the agent propose a plan before it changes anything.">
-        <ControlSelect
-          label="Default mode"
-          value={value("defaults.mode")}
-          disabled={!online}
-          onChange={(v) => set("defaults.mode", v)}
-          options={[
-            { value: UNSET, label: `Default (${MODE_LABEL.unattended})` },
-            ...MODES.map((m) => ({ value: m, label: MODE_LABEL[m] })),
-          ]}
-        />
-      </Row>
+      <SelectRow
+        setting={{ id: "default-agent", title: "Agent" }}
+        value={value("defaults.agent")}
+        disabled={!online}
+        onChange={(v) => set("defaults.agent", v)}
+        options={[
+          { value: UNSET, label: "First available" },
+          ...usable.map((a) => ({ value: a.agent, label: a.name })),
+        ]}
+      />
+      <SegmentedRow
+        setting={{
+          id: "default-mode",
+          title: "Mode",
+          description: "Plan has the agent propose a plan before it changes anything.",
+        }}
+        value={mode}
+        disabled={!online}
+        onChange={(m) => set("defaults.mode", m === DEFAULT_MODE ? UNSET : m)}
+        options={MODES.map((m) => ({ value: m, label: MODE_LABEL[m] }))}
+      />
       {PER_AGENT.map(({ agent, effortLabel }) => {
         const summary = agents?.find((a) => a.agent === agent);
         return summary ? (
@@ -135,11 +107,6 @@ export function ModelsSettings() {
           />
         ) : null;
       })}
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
     </>
   );
 }
@@ -163,66 +130,53 @@ function AgentDefaultsRows({
   model: string | null;
   effort: string | null;
   disabled: boolean;
-  onChange(patch: { model?: string | null; effort?: string | null }): void;
+  onChange(patch: { model?: string | null; effort?: string | null }): Promise<unknown>;
 }) {
   const offered = summary.options?.model;
   if (!summary.options || !offered) {
     return (
-      <Row id={`${summary.agent}-model`} title={`${summary.name} model`}>
-        <span className="text-muted-foreground">
+      <SettingRow setting={{ id: `${summary.agent}-model`, title: `${summary.name} model` }}>
+        <span className="text-muted-foreground text-xs">
           {summary.available ? `Reading ${summary.name}'s models…` : `Set up ${summary.name} to choose`}
         </span>
-      </Row>
+      </SettingRow>
     );
   }
   const efforts = (m: string | null) => effortFor(summary, m ?? offered.current);
   const shownEffort = efforts(model);
   return (
     <>
-      <Row id={`${summary.agent}-model`} title={`${summary.name} model`}>
-        <ControlSelect
-          label={`${summary.name} model`}
-          value={model ?? UNSET}
+      <SelectRow
+        setting={{ id: `${summary.agent}-model`, title: `${summary.name} model` }}
+        value={model ?? UNSET}
+        disabled={disabled}
+        onChange={(v) => {
+          const next = v === UNSET ? null : v;
+          const keeps = !effort || !!efforts(next)?.values.some((o) => o.value === effort);
+          return onChange(keeps ? { model: next } : { model: next, effort: null });
+        }}
+        options={[
+          { value: UNSET, label: "Agent's default" },
+          ...offered.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined })),
+        ]}
+      />
+      {shownEffort && (
+        <SelectRow
+          setting={{ id: `${summary.agent}-effort`, title: `${summary.name} ${effortLabel.toLowerCase()}` }}
+          value={effort ?? UNSET}
           disabled={disabled}
-          onChange={(v) => {
-            const next = v === UNSET ? null : v;
-            const keeps = !effort || !!efforts(next)?.values.some((o) => o.value === effort);
-            onChange(keeps ? { model: next } : { model: next, effort: null });
-          }}
+          onChange={(v) => onChange({ effort: v === UNSET ? null : v })}
           options={[
-            { value: UNSET, label: "Agent's default" },
-            ...offered.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined })),
+            { value: UNSET, label: "Model's default" },
+            ...shownEffort.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined })),
           ]}
         />
-      </Row>
-      {shownEffort && (
-        <Row id={`${summary.agent}-effort`} title={`${summary.name} ${effortLabel.toLowerCase()}`}>
-          <ControlSelect
-            label={`${summary.name} ${effortLabel.toLowerCase()}`}
-            value={effort ?? UNSET}
-            disabled={disabled}
-            onChange={(v) => onChange({ effort: v === UNSET ? null : v })}
-            options={[
-              { value: UNSET, label: "Model's default" },
-              ...shownEffort.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined })),
-            ]}
-          />
-        </Row>
       )}
     </>
   );
 }
 
-/** A setting the models tab keeps as text; anything else reads as unset. */
+/** A setting the models page keeps as text; anything else reads as unset. */
 function text(v: Values[string]): string | null {
   return typeof v === "string" ? v : null;
-}
-
-function Row({
-  id,
-  title,
-  description,
-  children,
-}: SettingMeta & { children: ReactNode }) {
-  return <SettingRow setting={{ id, title, description }}>{children}</SettingRow>;
 }

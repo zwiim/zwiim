@@ -2,8 +2,8 @@
 // colors, how big it draws, the fonts code and terminals use, and how a
 // markdown file reads. Local to this computer.
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, FileText, Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronDown, FileText, Monitor, Moon, Sun } from "lucide-react";
 import { Markdown } from "@/components/Markdown";
 import {
   fontChoices,
@@ -11,7 +11,6 @@ import {
   installedFonts,
   monoFonts,
   stepZoom,
-  TERMINAL_FG,
 } from "@/lib/appearance";
 import type { FontFamily, NativeBridge } from "@/lib/bridge";
 import { CODE_THEMES, HighlightedCode } from "@/lib/highlight";
@@ -22,11 +21,15 @@ import {
   colorVision,
   fonts,
   markdownStyle,
+  palette,
+  reduceMotion,
   rememberCodeLigatures,
   rememberCodeTheme,
   rememberColorVision,
   rememberFonts,
   rememberMarkdownStyle,
+  rememberPalette,
+  rememberReduceMotion,
   rememberSoftDark,
   rememberTheme,
   rememberZoom,
@@ -41,104 +44,174 @@ import {
   type ColorVision,
   type Fonts,
   type MarkdownStyle,
+  type Palette,
   type Theme,
 } from "@/lib/prefs";
 import { applyTheme } from "@/lib/theme";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
-import { ControlSelect } from "@/panels/OptionsBar";
+import { Select } from "@/components/ui/select";
 import type { SettingMeta } from "@/settings/registry";
-import { SettingRow, ToggleRow } from "@/settings/rows";
+import { SegmentedRow, SelectRow, SettingRow, StepperRow, SwitchRow, useChange, useSaved } from "@/settings/rows";
 
 const THEMES: { value: Theme; label: string; icon: typeof Sun }[] = [
-  { value: "system", label: "System", icon: Monitor },
   { value: "light", label: "Light", icon: Sun },
   { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
 ];
 
 export function ThemeSetting({ setting }: { setting: SettingMeta }) {
   const [current, setCurrent] = useState(theme);
   return (
-    <SettingRow setting={setting}>
-      <div className="bg-muted flex gap-0.5 rounded-lg p-0.5" role="radiogroup" aria-label={setting.title}>
-        {THEMES.map((t) => (
-          <button
-            key={t.value}
-            className={cn(
-              "grid size-7 place-items-center rounded-md transition-colors",
-              current === t.value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-            )}
-            role="radio"
-            aria-checked={current === t.value}
-            aria-label={t.label}
-            title={t.label}
-            onClick={() => {
-              rememberTheme(t.value);
-              applyTheme(t.value);
-              setCurrent(t.value);
-            }}
-          >
-            <t.icon className="size-3.5" />
-          </button>
-        ))}
-      </div>
-    </SettingRow>
+    <SegmentedRow
+      setting={setting}
+      value={current}
+      options={THEMES.map((t) => ({ value: t.value, label: t.label, icon: <t.icon /> }))}
+      onChange={(value) => {
+        rememberTheme(value);
+        applyTheme(value);
+        setCurrent(value);
+      }}
+    />
   );
 }
 
-/** A value stepped down and up, shown between its two buttons; the value itself resets it. */
-function Stepper({
-  label,
-  value,
-  canDown,
-  canUp,
-  onDown,
-  onUp,
-  onReset,
-}: {
+/** A palette's swatch colors, as the app draws them: light and dark. These match the tokens in styles.css. */
+const PALETTES: {
+  value: Palette;
   label: string;
-  value: string;
-  canDown: boolean;
-  canUp: boolean;
-  onDown(): void;
-  onUp(): void;
-  onReset(): void;
-}) {
-  const step =
-    "text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground grid size-7 place-items-center rounded-md transition-colors disabled:opacity-40";
+  light: PaletteSwatch;
+  dark: PaletteSwatch;
+}[] = [
+  {
+    value: "warm",
+    label: "Warm",
+    light: { background: "#FAF9F6", sidebar: "#F2F1EC", foreground: "#1F1E1C", muted: "#6E6C66", brand: "#2B6CB0" },
+    dark: { background: "#1C1B19", sidebar: "#171614", foreground: "#E6E3DD", muted: "#A8A49C", brand: "#7DB3E8" },
+  },
+  {
+    value: "cool",
+    label: "Cool",
+    light: { background: "#FFFFFF", sidebar: "#F6F8F9", foreground: "#101214", muted: "#5F6368", brand: "#1A68B3" },
+    dark: { background: "#121416", sidebar: "#17191B", foreground: "#DFE1E3", muted: "#A3A6A9", brand: "#6CB4F0" },
+  },
+];
+
+interface PaletteSwatch {
+  background: string;
+  sidebar: string;
+  foreground: string;
+  muted: string;
+  brand: string;
+}
+
+/** Whether the window is drawn dark now, whichever way the theme got it there. */
+function useWindowDark(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      const watch = new MutationObserver(notify);
+      watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+      return () => watch.disconnect();
+    },
+    () => document.documentElement.classList.contains("dark"),
+  );
+}
+
+/** A small window drawn in one palette's colors: sidebar, a line of text, a dimmer line, the accent. */
+function PalettePreview({ colors }: { colors: PaletteSwatch }) {
   return (
-    <div className="bg-muted flex items-center gap-0.5 rounded-lg p-0.5" role="group" aria-label={label}>
-      <button className={step} aria-label={`Smaller ${label.toLowerCase()}`} disabled={!canDown} onClick={onDown}>
-        <Minus className="size-3.5" />
-      </button>
-      <button
-        className="text-ui hover:bg-background min-w-12 rounded-md px-1.5 py-1 font-mono tabular-nums transition-colors"
-        title={`Reset ${label.toLowerCase()}`}
-        onClick={onReset}
-      >
-        {value}
-      </button>
-      <button className={step} aria-label={`Larger ${label.toLowerCase()}`} disabled={!canUp} onClick={onUp}>
-        <Plus className="size-3.5" />
-      </button>
+    <div
+      className="flex h-16 overflow-hidden rounded-md border"
+      style={{ backgroundColor: colors.background }}
+      data-swatch
+      aria-hidden
+    >
+      <div className="w-1/4" style={{ backgroundColor: colors.sidebar }} />
+      <div className="flex flex-1 flex-col justify-center gap-1.5 px-3">
+        <div className="h-1.5 w-3/4 rounded-full" style={{ backgroundColor: colors.foreground }} />
+        <div className="h-1.5 w-1/2 rounded-full" style={{ backgroundColor: colors.muted }} />
+        <div className="size-2.5 rounded-full" style={{ backgroundColor: colors.brand }} />
+      </div>
     </div>
   );
 }
 
+export function PaletteSetting({ setting }: { setting: SettingMeta }) {
+  const current = usePref(palette);
+  const saved = useSaved();
+  const pick = (value: Palette) => {
+    rememberPalette(value);
+    saved();
+  };
+  const dark = useWindowDark();
+  const cards = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function move(e: KeyboardEvent, from: number) {
+    const step = ["ArrowRight", "ArrowDown"].includes(e.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(e.key) ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const to = (from + step + PALETTES.length) % PALETTES.length;
+    pick(PALETTES[to]!.value);
+    cards.current[to]?.focus();
+  }
+
+  return (
+    <SettingRow
+      setting={setting}
+      below={
+        <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label={setting.title}>
+          {PALETTES.map((p, i) => (
+            <button
+              key={p.value}
+              ref={(el) => {
+                cards.current[i] = el;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={current === p.value}
+              aria-label={p.label}
+              tabIndex={current === p.value ? 0 : -1}
+              className={cn(
+                "hover:bg-muted flex flex-col gap-2 rounded-popover border p-2 text-left transition-[box-shadow,background-color]",
+                current === p.value && "ring-ring ring-2",
+              )}
+              onClick={() => pick(p.value)}
+              onKeyDown={(e) => move(e, i)}
+            >
+              <PalettePreview colors={dark ? p.dark : p.light} />
+              <span className="text-ui px-0.5">{p.label}</span>
+            </button>
+          ))}
+        </div>
+      }
+    />
+  );
+}
+
+export function ReduceMotionToggle({ setting }: { setting: SettingMeta }) {
+  const on = usePref(reduceMotion);
+  return <SwitchRow setting={setting} testId="reduce-motion" checked={on} onChange={rememberReduceMotion} />;
+}
+
 export function ZoomSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(zoom);
+  const min = ZOOM_LEVELS[0];
+  const max = ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
   return (
-    <SettingRow setting={setting}>
-      <Stepper
-        label="Zoom"
-        value={`${Math.round(current * 100)}%`}
-        canDown={current > ZOOM_LEVELS[0]}
-        canUp={current < ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
-        onDown={() => rememberZoom(stepZoom(current, -1))}
-        onUp={() => rememberZoom(stepZoom(current, 1))}
-        onReset={() => rememberZoom(1)}
-      />
-    </SettingRow>
+    <StepperRow
+      setting={setting}
+      value={Math.round(current * 100)}
+      text={`${Math.round(current * 100)}%`}
+      min={Math.round(min * 100)}
+      max={Math.round(max * 100)}
+      canDown={current > min}
+      canUp={current < max}
+      isDefault={current === 1}
+      onDown={() => rememberZoom(stepZoom(current, -1))}
+      onUp={() => rememberZoom(stepZoom(current, 1))}
+      onReset={() => rememberZoom(1)}
+      onEnd={(end) => rememberZoom(end === "min" ? min : max)}
+    />
   );
 }
 
@@ -169,6 +242,7 @@ function FontSetting({
   preview(fontFamily: string): ReactNode;
 }) {
   const saved = usePref(() => fonts()[font]);
+  const markSaved = useSaved();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
@@ -213,8 +287,16 @@ function FontSetting({
 
   function pick(row: FontRow | undefined) {
     if (!row) return;
-    if (row.name !== saved) rememberFonts({ [font]: row.name } as Partial<Fonts>);
+    if (row.name !== saved) {
+      rememberFonts({ [font]: row.name } as Partial<Fonts>);
+      markSaved();
+    }
+    close();
+  }
+  /** Close the list, focus back on its button: the list going leaves focus nowhere, and Tab out of Settings. */
+  function close() {
     setOpen(false);
+    root.current?.querySelector("button")?.focus({ preventScroll: true });
   }
 
   const fallback = inherited || "JetBrains Mono";
@@ -249,7 +331,7 @@ function FontSetting({
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.stopPropagation();
-                setOpen(false);
+                close();
               } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
                 const n = rows.length;
@@ -360,8 +442,8 @@ function TerminalPreview({ fontFamily }: { fontFamily: string }) {
   const fontSize = usePref(() => fonts().terminalSize);
   return (
     <div
-      className="bg-terminal overflow-hidden rounded-lg px-3 py-2 whitespace-pre"
-      style={{ fontFamily, fontSize, color: TERMINAL_FG }}
+      className="bg-terminal text-terminal-foreground overflow-hidden rounded-lg px-3 py-2 whitespace-pre"
+      style={{ fontFamily, fontSize }}
       aria-hidden
       data-testid="terminal-font-preview"
     >
@@ -402,23 +484,26 @@ export function TerminalFontSetting({ setting, bridge }: { setting: SettingMeta;
 export function TerminalSizeSetting({ setting }: { setting: SettingMeta }) {
   const size = usePref(() => fonts().terminalSize);
   return (
-    <SettingRow setting={setting}>
-      <Stepper
-        label="Terminal text size"
-        value={`${size}px`}
-        canDown={size > TERMINAL_SIZE_MIN}
-        canUp={size < TERMINAL_SIZE_MAX}
-        onDown={() => rememberFonts({ terminalSize: size - 1 })}
-        onUp={() => rememberFonts({ terminalSize: size + 1 })}
-        onReset={() => rememberFonts({ terminalSize: TERMINAL_SIZE_DEFAULT })}
-      />
-    </SettingRow>
+    <StepperRow
+      setting={setting}
+      value={size}
+      text={`${size}px`}
+      min={TERMINAL_SIZE_MIN}
+      max={TERMINAL_SIZE_MAX}
+      canDown={size > TERMINAL_SIZE_MIN}
+      canUp={size < TERMINAL_SIZE_MAX}
+      isDefault={size === TERMINAL_SIZE_DEFAULT}
+      onDown={() => rememberFonts({ terminalSize: size - 1 })}
+      onUp={() => rememberFonts({ terminalSize: size + 1 })}
+      onReset={() => rememberFonts({ terminalSize: TERMINAL_SIZE_DEFAULT })}
+      onEnd={(end) => rememberFonts({ terminalSize: end === "min" ? TERMINAL_SIZE_MIN : TERMINAL_SIZE_MAX })}
+    />
   );
 }
 
 export function SoftDarkToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(softDark);
-  return <ToggleRow setting={setting} testId="soft-dark" checked={on} onChange={rememberSoftDark} />;
+  return <SwitchRow setting={setting} testId="soft-dark" checked={on} onChange={rememberSoftDark} />;
 }
 
 const COLOR_VISIONS: { value: ColorVision; label: string }[] = [
@@ -429,21 +514,12 @@ const COLOR_VISIONS: { value: ColorVision; label: string }[] = [
 
 export function ColorVisionSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(colorVision);
-  return (
-    <SettingRow setting={setting}>
-      <ControlSelect
-        label={setting.title}
-        value={current}
-        onChange={(v) => rememberColorVision(v as ColorVision)}
-        options={COLOR_VISIONS}
-      />
-    </SettingRow>
-  );
+  return <SelectRow setting={setting} value={current} options={COLOR_VISIONS} onChange={rememberColorVision} />;
 }
 
 export function CodeLigaturesToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(codeLigatures);
-  return <ToggleRow setting={setting} testId="code-ligatures" checked={on} onChange={rememberCodeLigatures} />;
+  return <SwitchRow setting={setting} testId="code-ligatures" checked={on} onChange={rememberCodeLigatures} />;
 }
 
 const CODE_THEME_OPTIONS = CODE_THEMES.map((t) => ({ value: t.id, label: t.label }));
@@ -456,8 +532,10 @@ export function branchFor(task: Task, prefix = "zwiim") {
 
 export function CodeThemeSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(codeTheme);
+  const [error, run] = useChange();
   return (
     <SettingRow
+      error={error}
       setting={setting}
       below={
         <pre
@@ -471,12 +549,14 @@ export function CodeThemeSetting({ setting }: { setting: SettingMeta }) {
         </pre>
       }
     >
-      <ControlSelect
-        label={setting.title}
-        value={current}
-        onChange={(v) => rememberCodeTheme(v as CodeTheme)}
-        options={CODE_THEME_OPTIONS}
-      />
+      <div className="w-48">
+        <Select
+          label={setting.title}
+          value={current}
+          onChange={(v) => run(() => rememberCodeTheme(v))}
+          options={CODE_THEME_OPTIONS}
+        />
+      </div>
     </SettingRow>
   );
 }
@@ -495,7 +575,10 @@ The host now **keeps** each terminal's output across restarts, so a long build i
 export function MarkdownStyleSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(markdownStyle);
   return (
-    <SettingRow
+    <SegmentedRow
+      value={current}
+      options={MARKDOWN_STYLES}
+      onChange={rememberMarkdownStyle}
       setting={setting}
       below={
         <div className="bg-card overflow-hidden rounded-lg border" aria-hidden data-testid="markdown-style-preview">
@@ -505,13 +588,6 @@ export function MarkdownStyleSetting({ setting }: { setting: SettingMeta }) {
           />
         </div>
       }
-    >
-      <ControlSelect
-        label={setting.title}
-        value={current}
-        onChange={(v) => rememberMarkdownStyle(v as MarkdownStyle)}
-        options={MARKDOWN_STYLES}
-      />
-    </SettingRow>
+    />
   );
 }

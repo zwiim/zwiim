@@ -873,9 +873,47 @@ export interface WorkspaceDetail extends WorkspaceInfo {
   default_agent: AgentType | null;
 }
 
+/** `ignored`: named by `.gitignore` (or `.ignore`); listed only with `include_ignored`. */
 export type FileTreeNode =
-  | { kind: "file"; name: string; path: string }
-  | { kind: "dir"; name: string; path: string; children: FileTreeNode[]; symlink?: boolean };
+  | { kind: "file"; name: string; path: string; ignored?: boolean }
+  | { kind: "dir"; name: string; path: string; children: FileTreeNode[]; symlink?: boolean; ignored?: boolean };
+
+/** `files.find`: files whose name or path holds the query, best first. */
+export interface FoundFiles {
+  files: { name: string; path: string }[];
+  /** More may match than were returned. */
+  truncated: boolean;
+}
+
+/** One matching line. `start`/`end` mark the match in `text` (JavaScript string offsets). */
+export interface SearchMatch {
+  path: string;
+  /** 1-based. */
+  line: number;
+  /** The line, or the part of a long one around the match. */
+  text: string;
+  start: number;
+  end: number;
+}
+
+/** `files.search`: matching lines, file by file. */
+export interface SearchResults {
+  matches: SearchMatch[];
+  /** More may match: a cap or the time limit ended the search. */
+  truncated: boolean;
+}
+
+/** Which files `files.find` and `files.search` look at, and how many they return. */
+export interface FileQueryScope {
+  /** A folder to look in; the whole workspace when absent. */
+  path?: string;
+  include_ignored?: boolean;
+  include_hidden?: boolean;
+  /** 200 unless asked; 1,000 at most. */
+  limit?: number;
+  /** A newer call with the same id stops this one on the Host. */
+  query_id?: string;
+}
 
 export interface FileContent {
   path: string;
@@ -936,6 +974,19 @@ export interface GitLogEntry {
   message: string;
   files: GitLogFileChange[];
   pushed: boolean | null;
+  /** Full hashes of the parents, first parent first; empty for a root commit (Hosts with `git.log_graph`). */
+  parents?: string[];
+  /** Names pointing at the commit (Hosts with `git.log_graph`). */
+  refs?: GitLogRef[];
+}
+
+/** `head`: the checked-out branch, or `HEAD` itself when detached. */
+export type GitLogRefKind = "head" | "local" | "remote" | "tag";
+
+export interface GitLogRef {
+  /** `main`, `origin/main`, `v1.0`; `HEAD` for a detached head. */
+  name: string;
+  kind: GitLogRefKind;
 }
 
 /** Branches a new worktree can start from, and the one to suggest (the remote's default branch, else the checked-out one). */
@@ -943,6 +994,37 @@ export interface WorktreeBases {
   local: string[];
   remote: string[];
   default: string | null;
+  /**
+   * When each listed branch's last commit was made (RFC 3339), for listing
+   * by recency; a branch git can't date is missing. Revision 57+.
+   */
+  committed_at?: Record<string, string>;
+}
+
+/**
+ * How bringing a new worktree's base up to date went: `fetched` from the
+ * remote, `failed` (the worktree started from the local copy; `message` says
+ * why in plain words) or `skipped` (a local base, or no remote). Revision 57+.
+ */
+export type BaseFetch =
+  | { status: "fetched"; branch: string }
+  | { status: "failed"; branch: string; message: string }
+  | { status: "skipped" };
+
+/** `workspace.create_worktree`'s reply: the new worktree, and its base's fetch (revision 57+). */
+export type WorktreeCreated = WorkspaceInfo & { fetch?: BaseFetch };
+
+/** An open pull request a new worktree can start from (`git.prs`, revision 57+). */
+export interface OpenPullRequest {
+  number: number;
+  title: string;
+  /** The branch it merges from. */
+  head: string;
+  author: string | null;
+  draft: boolean;
+  /** Its branch lives in a fork; a worktree can't start from it. */
+  fork: boolean;
+  updated_at: string;
 }
 
 export interface GitLogResult {
@@ -950,10 +1032,13 @@ export interface GitLogResult {
   has_upstream: boolean;
 }
 
-export type DiffChange = "added" | "modified" | "deleted";
+/** `renamed` only comes back when the request asked for `renames`. */
+export type DiffChange = "added" | "modified" | "deleted" | "renamed";
 
 export interface DiffFile {
   path: string;
+  /** A renamed file's path before the move. */
+  old_path?: string;
   change: DiffChange;
   /** Null for binary and oversized files. */
   additions: number | null;
@@ -971,6 +1056,34 @@ export interface WorkspaceDiff {
   truncated: boolean;
   /** Only with `file`: its patch, or null when binary/oversized. */
   patch?: string | null;
+  /** With `scope: "last_commit"` or `"commit"`: the commit shown. */
+  commit?: { sha: string; subject: string };
+  /** With `file` and `whole_file`: the patch holds every line of the file. */
+  whole_file?: boolean;
+  /** With `file` and `images`, for an image: each side base64, null where missing or too large. */
+  images?: { before: string | null; after: string | null };
+}
+
+/**
+ * What `git.diff` compares: `base`, everything since the workspace's base
+ * (the default); `uncommitted`, the working tree against HEAD;
+ * `last_commit`, HEAD against its parent; `commit`, the commit named by
+ * `commit` against its first parent (Hosts with `git.log_graph`).
+ */
+export type DiffScope = "base" | "uncommitted" | "last_commit" | "commit";
+
+/** `git.diff`'s options (Hosts with `git.diff_scopes`). */
+export interface DiffRequest {
+  scope?: DiffScope;
+  /** A moved file is one `renamed` file with its `old_path`. */
+  renames?: boolean;
+  ignore_whitespace?: boolean;
+  /** With a file: its patch holds every line. */
+  whole_file?: boolean;
+  /** With an image file: its bytes before and after. */
+  images?: boolean;
+  /** With `scope: "commit"`: a hash `git.log` listed. */
+  commit?: string;
 }
 
 // ─── terminal ────────────────────────────────────────────────────────────
@@ -992,7 +1105,16 @@ export interface TerminalSnapshot {
 
 export type TerminalEvent =
   | { terminal_id: string; seq: number; type: "terminal.output"; payload: { data: string } }
-  | { terminal_id: string; seq: number; type: "terminal.exit"; payload: Record<string, never> };
+  | {
+      terminal_id: string;
+      seq: number;
+      type: "terminal.exit";
+      /**
+       * `exit_code`: what the process exited with; null when a signal ended
+       * it (a kill) or it is unknown. Absent from Hosts before revision 56.
+       */
+      payload: { exit_code?: number | null };
+    };
 
 // ─── session ─────────────────────────────────────────────────────────────
 
@@ -1129,6 +1251,72 @@ export interface AgentSummary {
    * `effort_by_model`; null where none applies. Capability `settings`.
    */
   defaults?: AgentDefaults;
+  /** Added on this Host rather than shipped with Zwiim. Capability `agent.custom`. */
+  custom?: boolean;
+  /** Where an added agent came from; null for the others. Capability `agent.custom`. */
+  source?: "registry" | "manual" | null;
+  /** What an added agent runs; null for the others, and for a paired device. Capability `agent.custom`. */
+  definition?: CustomAgentDefinition | null;
+}
+
+/** What an added agent runs (`agent.list`). */
+export interface CustomAgentDefinition {
+  description: string;
+  /** The program, as launched: a name on the Host's PATH or a full path. */
+  command: string;
+  args: string[];
+  /** Its environment variables' names; the values stay in the Host's keychain. */
+  env: string[];
+  /** Zwiim's tools (zwiim-mcp) are given to it. */
+  supports_mcp: boolean;
+}
+
+/** One ACP registry agent the Agents library can add (`agent.registry`). */
+export interface RegistryAgent {
+  registry_id: string;
+  name: string;
+  description: string;
+  version: string | null;
+  /** Who makes it. */
+  authors: string[];
+  website: string | null;
+  repository: string | null;
+  license: string | null;
+  /** Already one of the Host's agents. */
+  added: boolean;
+  /** It publishes something the Host's Mac can run. */
+  runs_here: boolean;
+}
+
+export interface RegistryList {
+  agents: RegistryAgent[];
+  fetched_at: string;
+  /** Set when the Host couldn't fetch it and this is the last list it kept: why, in words. */
+  stale: string | null;
+}
+
+/**
+ * `agent.save_custom`: a new agent running `command` (with `args`), or a
+ * change to an added one (`id`). `env` names every variable the agent keeps,
+ * each with its new value or null to keep the stored one; one left out is
+ * removed. Values go to the Host's keychain and never come back.
+ */
+export interface SaveCustomAgent {
+  id?: string;
+  name: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string | null>;
+  supports_mcp?: boolean;
+}
+
+/** A folder an agent on the Host's Mac worked in lately (`host.recent_projects`). */
+export interface RecentProject {
+  path: string;
+  name: string;
+  last_used_at: string;
+  /** The agents whose history has it. */
+  agents: AgentType[];
 }
 
 /** What a new session of an agent starts with unless the client picks otherwise. */
@@ -1319,7 +1507,15 @@ export interface SessionSummary {
    * when none are. Capability `session.follow_ups`.
    */
   follow_ups?: QueuedFollowUp[];
+  /**
+   * What its live agent wants from the person: `needs_you` while a question,
+   * approval or plan waits on them; `failed` once its last turn failed, until
+   * the next prompt. Absent otherwise. Revision 57+.
+   */
+  attention?: SessionAttention;
 }
+
+export type SessionAttention = "needs_you" | "failed";
 
 /** A prompt waiting for the session's running turn to end. */
 export interface QueuedFollowUp {
@@ -1868,6 +2064,12 @@ export interface PrMergeInfo {
   auto?: PrAutoMerge | null;
   /** Auto-merge can be turned on: open and waiting only on required checks or review. Revision 22+. */
   auto_available?: boolean;
+  /**
+   * The user can merge it anyway with their admin rights (`git.pr_merge`
+   * `admin`): it waits only on required checks or review, and GitHub says
+   * they may bypass every rule on its base. False when unknown. Revision 55+.
+   */
+  can_bypass?: boolean;
 }
 
 /** An auto-merge GitHub has queued for a pull request. */
@@ -1961,6 +2163,8 @@ export type HostFeedEvent = { seq: number } & (
   | { type: "clone.changed"; payload: { clone: CloneJob } }
   | { type: "clone.removed"; payload: { clone_id: string } }
   | { type: "host.keep_awake_changed"; payload: KeepAwakeStatus }
+  /** Revision 52: an adapter's setup or health changed. Re-read `agent.list`. */
+  | { type: "agent.list_changed"; payload: Record<string, never> }
   /** Capability `downloads`: one started or moved (at most every 250 ms each). */
   | { type: "download.changed"; payload: { download: HostDownload } }
   | { type: "download.removed"; payload: { download_id: string } }
@@ -2683,6 +2887,17 @@ export interface Operations {
   "agent.list": [Record<string, never>, AgentSummary[]];
   /** Install or repair a host-managed adapter in the background (local authority). */
   "agent.setup": [{ agent: AgentType }, AdapterStatus];
+  /**
+   * Stop a running `agent.setup` download; what it fetched is discarded and an
+   * installed version stays (local authority). Capability `agent.manage_download`.
+   */
+  "agent.cancel_setup": [{ agent: AgentType }, AdapterStatus];
+  /**
+   * Delete Zwiim's copy of a host-managed adapter. Its sessions end; chats and
+   * sign-in stay. `invalid_request` while it downloads (local authority).
+   * Capability `agent.manage_download`.
+   */
+  "agent.remove_download": [{ agent: AgentType }, AdapterStatus];
   /** Claude Code's and Codex's sign-ins on the Host, read fresh. */
   "agent.auth_status": [Record<string, never>, AgentAuthStatus[]];
   /** Open the provider's sign-in page on the Host's Mac; asking again starts over (local authority). */
@@ -2693,6 +2908,22 @@ export interface Operations {
   "agent.remove_key": [{ agent: AgentType; provider?: string }, AgentAuthStatus];
   /** Delete the saved key, sign the account out, end the agent's running sessions (local authority). */
   "agent.sign_out": [{ agent: AgentType }, AgentAuthStatus];
+  /**
+   * The ACP registry as the Host fetched it, without the agents Zwiim ships
+   * (local authority). Capability `agent.custom`.
+   */
+  "agent.registry": [{ refresh?: boolean }, RegistryList];
+  /** Add a registry agent (local authority). Capability `agent.custom`. */
+  "agent.add_from_registry": [{ registry_id: string }, { agent: AgentType }];
+  /** Add or change an added agent (local authority). Capability `agent.custom`. */
+  "agent.save_custom": [SaveCustomAgent, { agent: AgentType }];
+  /** Remove an added agent and its keychain values; its chats stay (local authority). */
+  "agent.remove_custom": [{ id: string }, Record<string, never>];
+  /**
+   * Folders the Host's agents worked in lately, that still exist, newest
+   * first (local authority; never over the relay). Capability `host.recent_projects`.
+   */
+  "host.recent_projects": [Record<string, never>, { projects: RecentProject[] }];
   "workspace.list": [Record<string, never>, WorkspaceInfo[]];
   /** `path` needs local host authority; paired devices use `home_path` (folder names under home). */
   "workspace.add": [
@@ -2721,10 +2952,29 @@ export interface Operations {
   /** Make one folder `name` inside the folder `path` (folder names under home); `already_exists` if taken. */
   "workspace.create_folder": [{ path: string[]; name: string }, BrowseEntry];
   "workspace.open": [{ workspace_id: string }, WorkspaceDetail];
+  /**
+   * A folder's entries. Ignored files and dotfiles are left out unless
+   * `include_ignored` / `include_hidden` (Hosts with `workspace.tree_filter`;
+   * older ones refuse the fields and list everything).
+   */
   "workspace.tree": [
-    { workspace_id: string; path?: string; max_depth?: number },
+    { workspace_id: string; path?: string; max_depth?: number; include_ignored?: boolean; include_hidden?: boolean },
     FileTreeNode[],
   ];
+  /** Files by name or path, ignoring case (Hosts with `files.find`). */
+  "files.find": [{ workspace_id: string; query: string } & FileQueryScope, FoundFiles];
+  /**
+   * Lines in text files that match (Hosts with `files.search`); links, binary
+   * files and files over 1 MB are skipped. A bad regex is `invalid_input`.
+   */
+  "files.search": [
+    { workspace_id: string; query: string; regex?: boolean; case_sensitive?: boolean; whole_word?: boolean } & FileQueryScope,
+    SearchResults,
+  ];
+  /** Rename in the same folder (Hosts with `files.rename`); a taken name is `already_exists`. */
+  "files.rename": [{ workspace_id: string; path: string; new_name: string }, { path: string }];
+  /** Delete a file, or a folder and what it holds (Hosts with `files.delete`). A link goes, not its target. */
+  "files.delete": [{ workspace_id: string; path: string }, Record<string, never>];
   "files.read": [{ workspace_id: string; path: string }, FileContent];
   /**
    * Replace a text file's content (Hosts with `files.write`). With `etag` from
@@ -2741,12 +2991,23 @@ export interface Operations {
   /** Store a file (base64, up to 10 MB) in the workspace for an `attachment` prompt block. */
   "attachments.upload": [{ workspace_id: string; name: string; data: string }, UploadedAttachment];
   "git.status": [{ workspace_id: string; show_all_untracked?: boolean }, GitStatusEntry[]];
-  "git.log": [{ workspace_id: string; limit?: number; skip?: number }, GitLogResult];
+  "git.log": [
+    {
+      workspace_id: string;
+      limit?: number;
+      skip?: number;
+      /** Every branch, remote branch and tag; the current branch when absent. */
+      all_branches?: boolean;
+      /** `false` leaves each row's `files` empty. */
+      with_files?: boolean;
+    },
+    GitLogResult,
+  ];
   "git.commit": [
     { workspace_id: string; message: string; files: string[] },
     { committed_files: number },
   ];
-  "git.diff": [{ workspace_id: string; file?: string }, WorkspaceDiff];
+  "git.diff": [{ workspace_id: string; file?: string } & DiffRequest, WorkspaceDiff];
   /**
    * Throw away one file's uncommitted changes, staged and unstaged (Hosts with
    * `git.discard`): it goes back to HEAD, and a file added since is removed.
@@ -2754,6 +3015,10 @@ export interface Operations {
    */
   "git.discard": [{ workspace_id: string; file: string }, { discarded: boolean }];
   "git.branches": [{ workspace_id: string }, WorktreeBases];
+  /** Open pull requests, most recently updated first (`workspace.worktree_options`). */
+  "git.prs": [{ workspace_id: string }, { pull_requests: OpenPullRequest[] }];
+  /** Push the branch to its remote, never forced (`workspace.worktree_options`). */
+  "git.push": [{ workspace_id: string }, { remote: string; branch: string }];
   /** The Host's view of the branch's pull request; `refresh` asks GitHub now. */
   "git.pr": [{ workspace_id: string; refresh?: boolean }, PrEntry];
   /**
@@ -2761,7 +3026,14 @@ export interface Operations {
    * `not_mergeable` (details.reason) if GitHub would not merge it now.
    */
   "git.pr_merge": [
-    { workspace_id: string; number: number; head_sha: string; method?: MergeMethod },
+    {
+      workspace_id: string;
+      number: number;
+      head_sha: string;
+      method?: MergeMethod;
+      /** Past required checks or review with the user's admin rights; send only where `merge.can_bypass`. Revision 55+. */
+      admin?: boolean;
+    },
     PrMerged,
   ];
   /**
@@ -2774,9 +3046,25 @@ export interface Operations {
     { workspace_id: string; number: number; enabled: boolean; head_sha?: string; method?: MergeMethod },
     PrAutoMerged,
   ];
-  /** `base`: a branch from `git.branches`; the root's HEAD when absent. */
-  "workspace.create_worktree": [{ workspace_id: string; base?: string }, WorkspaceInfo];
-  "workspace.remove_worktree": [{ workspace_id: string; force?: boolean }, WorktreeRemoved];
+  /**
+   * `base`: a branch from `git.branches`; the root's HEAD when absent.
+   * `from_pr` (never with `base`): an open pull request's number, to start
+   * from its branch. `run_setup: false` skips the setup script. Both
+   * `workspace.worktree_options`.
+   */
+  "workspace.create_worktree": [
+    { workspace_id: string; base?: string; from_pr?: number; run_setup?: boolean },
+    WorktreeCreated,
+  ];
+  /**
+   * `delete_branch` overrides `git.delete_branch_on_remove` for this call. `discard` (with `force`): the
+   * uncommitted files the person saw; any other change is refused with `workspace_dirty`. Both
+   * `workspace.worktree_options`.
+   */
+  "workspace.remove_worktree": [
+    { workspace_id: string; force?: boolean; delete_branch?: boolean; discard?: string[] },
+    WorktreeRemoved,
+  ];
   "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];
   "workspace.group_create": [{ name: string }, WorkspaceGroup];
   "workspace.group_rename": [{ group_id: string; name: string }, WorkspaceGroup];
@@ -2809,6 +3097,12 @@ export interface Operations {
   "terminal.write": [{ terminal_id: string; data: string }, Record<string, never>];
   "terminal.resize": [{ terminal_id: string; cols: number; rows: number }, Record<string, never>];
   "terminal.kill": [{ terminal_id: string }, Record<string, never>];
+  /**
+   * A new title, trimmed, 1 to 64 characters on one line (capability
+   * `terminal.rename`). A script's terminal (`Setup`, `Run`) keeps its title,
+   * and no other takes one of those.
+   */
+  "terminal.rename": [{ terminal_id: string; title: string }, { title: string }];
   "terminal.list": [Record<string, never>, TerminalInfo[]];
   "terminal.snapshot": [{ terminal_id: string }, TerminalSnapshot];
   "session.start": [
@@ -3274,12 +3568,15 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "git.discard",
   "git.pr_merge",
   "git.pr_auto_merge",
+  "git.push",
   "session.set_options",
   "workspace.add",
   "workspace.create_folder",
   "workspace.create_worktree",
   "attachments.upload",
   "files.write",
+  "files.rename",
+  "files.delete",
   "workspace.remove_worktree",
   "workspace.remove",
   "workspace.group_create",
@@ -3293,6 +3590,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "terminal.write",
   "terminal.resize",
   "terminal.kill",
+  "terminal.rename",
   "browser.tab.open",
   "browser.tab.close",
   "browser.tab.navigate",
@@ -3341,6 +3639,10 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "connector.tool.set_enabled",
   "connector.tool_budget.set",
   "connector.set_enabled",
+  "agent.add_from_registry",
+  "agent.save_custom",
+  "agent.remove_custom",
+  "agent.remove_download",
   "playbook.create",
   "playbook.save",
   "playbook.file.set",

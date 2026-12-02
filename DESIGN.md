@@ -1,7 +1,7 @@
 # Design System — Zwiim Mobile
 
 Source of truth for the Zwiim mobile client (`clients/mobile`, Expo + React Native).
-Desktop shares the color tokens; see "Desktop alignment" at the end.
+Desktop shares the color tokens; see "Desktop" near the end.
 
 Approved direction: variant A of the 2026-09-26 consultation (Now bar + approve
 from the list).
@@ -46,7 +46,8 @@ from the list).
 | Machine | **Geist Mono** | Anything the system emits: paths, commands, tool rows, branch/worktree names, the Now bar, timers, counts, terminal output, code, diffs |
 
 The rule is semantic, not decorative: if the text came from a filesystem, a
-process, or a clock, it is mono.
+process, or a clock, it is mono. On the desktop, a worktree's name in the
+sidebar uses the UI face (mockup v24); branch names stay mono.
 
 - **Loading:** `@expo-google-fonts/geist` and `@expo-google-fonts/geist-mono`
   via `expo-font`; bundle weights 400/500/600 (sans) and 400/500 (mono). Hold
@@ -803,31 +804,286 @@ glyph, a title, one line, one action.
 6. **Switch Host:** tap Host bar → sheet listing Hosts with status → pick →
    reconnect; the Host bar changes name immediately and shows `connecting…`.
 
-## Desktop alignment
+## Desktop
 
-- Desktop (`clients/desktop/src/styles.css`) uses these Tide color values and the
-  status mapping above; `brand` there is `accent` here.
-- Desktop uses Inter + JetBrains Mono (bundled via `@fontsource-variable`, the
-  same two-voices rule); mobile uses Geist. Desktop type scale: `2xs` 11/14,
-  `xs` 12/16, `ui` 13/18 (rows, buttons), `sm` 14/20, `body` 14/22 (prose),
-  `base` 16/22, `xl` 20/26 (dialog titles); mono 12/18 in rows and the terminal.
-- Desktop motion: state changes 120ms standard curve; menus, popovers and dialogs
-  enter in 180ms (out-curve) and leave in 130ms (in-curve); a press scales to .98;
-  folds animate their height in 200ms. Transcript arrivals (messages, tool rows,
-  thinking) rise 12px and fade in over 320ms (`ease-rise`). Streaming text has no
-  caret on desktop; under it, the working mark (a 3×3 dot grid; a three-dot snake
-  walks its edge clockwise, 1.2s loop) with "Working" and the elapsed time says it is still arriving. A running tool row has
-  no spinner: its verb shimmers until it finishes. The same mark stands in for a
-  session tab's icon while it works, and for a sidebar worktree's (or repository's)
-  icon while any session in it works; desktop has no breathing dot there. Both
-  side panels slide to their rail and back, and the terminal folds to its tab
-  strip and back, in 200ms (`ease-std`); a drag-resize follows the pointer with
-  no animation. Reduce Motion stops everything.
-- Desktop's collapsed sidebar rail keeps the account: its avatar sits at the
-  rail's foot (update dot on its corner) and opens the same account and settings
-  menu, rightward.
-- Desktop focus: one ring everywhere, 2px `brand` at 55%, offset 2. Disabled
-  buttons keep their tooltip.
+Desktop is `clients/desktop`. It follows the mobile rules above for status
+meaning and the two-voices type, and sets its own values below. Where a later
+revamp plan has not built something yet, it is marked "(planned)". This section
+is the visual source of truth for desktop; the token values live in
+`clients/desktop/src/styles.css`.
+
+### Palettes and tokens
+
+Two palettes, **Warm** (default) and **Cool**, each with a light and a dark
+mode. Settings › Appearance picks the palette with two preview cards, beside
+Light / Dark / System. The palette is `data-palette="warm"` on `<html>`; Cool has
+no block of its own. Cool is the Tide palette from before the revamp, unchanged. Warm is
+paper-and-ink neutrals with a slightly softer blue. `brand` here is `accent` in
+the mobile sections.
+
+| Token | Warm light | Warm dark | Cool light | Cool dark |
+|---|---|---|---|---|
+| `--background` | #FAF9F6 | #1C1B19 | #FFFFFF | #121416 |
+| `--sidebar` | #F2F1EC | #171614 | #F6F8F9 | #17191B |
+| `--card` | #F4F3EF | #252421 | #EFF1F4 | #1E2123 |
+| `--popover` | #FFFFFF | #2A2926 | #FFFFFF | #232629 |
+| `--foreground` | #1F1E1C | #E6E3DD | #101214 | #DFE1E3 |
+| `--muted-foreground` | #6E6C66 | #A8A49C | #5F6368 | #A3A6A9 |
+| `--faint` | #A19E97 | #77746D | #8C9094 | #75787C |
+| `--brand` | #2B6CB0 | #7DB3E8 | #1A68B3 | #6CB4F0 |
+| `--done` | #2E7350 | #6CC59A | #1B7A50 | #4CC38A |
+| `--destructive` | #B42E34 | #FF6B6B | #C8343A | #FF6467 |
+| `--warn` | #B7791F | #E0B062 | #B7791F | #E0B062 |
+| `--warn-text` | #925F17 | #E0B062 | #8A5A12 | #E0B062 |
+| `--control-off` | #8F8C85 | #8A867E | #868A8E | #8A8D91 |
+| `--code` | #F1EFEA | #141311 | #F3F5F6 | #0D0E10 |
+| `--muted` (hover) | rgba(31,30,28,.05) | rgba(255,255,255,.045) | rgba(0,0,0,.045) | rgba(255,255,255,.045) |
+| `--accent` (active) | rgba(31,30,28,.085) | rgba(255,255,255,.08) | rgba(0,0,0,.07) | rgba(255,255,255,.08) |
+| `--border` | rgba(31,30,28,.09) | rgba(255,255,255,.07) | rgba(0,0,0,.08) | rgba(255,255,255,.07) |
+
+Also present in every palette and mode: `--popover-foreground` (the same as
+`--foreground`), `--card-foreground`, `--primary`, `--secondary`, `--input`,
+`--ring`, `--brand-soft`, `--brand-halo`, `--add-bg`, `--del-bg`, `--selection`,
+`--pop-shadow`, `--scrim` and the `--syntax-*` set. `--pop-shadow` and `--scrim`
+are shared by every palette rather than set in each. Softer dark (below) lifts
+the dark surfaces a step in both palettes. The terminal follows the theme
+(spec §7.5): `--terminal` and its `--terminal-*` colours are light in a light
+window (#FCFDFE Cool, #FBFAF7 Warm) and dark in a dark one (#0F1113 Cool,
+#161615 Warm); its ⋯ menu's **Always dark** keeps it dark. Its text and
+colours hold 4.5:1 on its background, and xterm lifts any colour a program
+picks to 4.5:1.
+
+**Contrast rules.**
+
+1. Readable text (`--foreground`, `--muted-foreground`, `--brand`, `--done`,
+   `--destructive`, `--warn-text`) is at least 4.5:1 on `--background`, `--card`,
+   `--sidebar` and `--popover`. A test in `clients/desktop` checks every
+   palette and mode.
+2. `--faint` is for placeholders and decorative glyphs only. It is not held to
+   4.5:1. Never use it for text people must read.
+3. `--control-off`, the graphic of an off switch or an unchecked box, is at
+   least 3:1 on `--background` and `--card`. Warm light's `--card` is a step
+   lighter than its sidebar, and Cool light's `--control-off` is #868A8E, so
+   both hold 3:1.
+4. `--warn` is for fills and marks. Amber text uses `--warn-text`.
+5. Warm `--done` is #2E7350, not the mockup's #3F8F5A (3.8:1 on the Warm page).
+   The text rule wins over the mockup.
+
+**Color meaning.**
+
+1. `--brand` means selected or primary. It also carries links, mentions and
+   focus.
+2. Amber (`--warn`, `--warn-text`) means risk, and only warnings use it.
+3. `--done` and `--destructive` carry status, as in the mobile mapping above.
+4. **Exception: Auto mode stays brand blue** in the composer chip and its
+   banner. The user chose to keep today's composer as it is.
+5. The sidebar stays uncolored. Nothing else is chromatic.
+
+**Switching.** A theme or palette switch suppresses transitions for one frame,
+so surfaces change together instead of fading one by one. The saved palette is
+painted before the app loads.
+
+**Settings › Appearance** (this computer only, applied to the window root):
+Palette (Warm / Cool), Reduce motion and the options listed under "Screens
+carried over" below. Text size is the existing Zoom setting.
+
+### Spacing
+
+1. A 4px base. Steps: 2, 4, 8, 12, 16, 24, 32, 48. No arbitrary px values.
+2. Fixed heights: bar 44, toolbar 36, input and button 32, list row 28, menu
+   item and sidebar row 32, chip 24.
+
+### Type
+
+1. Inter and JetBrains Mono, bundled with `@fontsource-variable`; the same
+   two-voices rule as mobile (which uses Geist).
+2. Scale: 11 / 12 / 13 / 14 / 16 / 18 / 20 / 24, as the tokens `2xs`, `xs`,
+   `ui`, `sm` (and `body`), `base`, `lg`, `xl`, `2xl`. No `text-[Npx]`.
+3. Roles: body 14/22, UI 13/18, metadata 12, section caps 11/600, dialog
+   title 18/600, empty-state title 20/600. Dense controls use unitless
+   line-heights.
+4. Mono is for code, paths, commands, hashes and branches. Model names use the
+   UI face everywhere: the composer chip and the model picker's rows (13/500).
+   This supersedes spec §5.2's "and model names in the composer chip and model
+   picker" (user decision, P18).
+
+### Radius
+
+Use the role tokens (`styles.css`): `rounded-chip` 4, `rounded-control` 8 (also
+rows), `rounded-popover` 10, `rounded-card` 12, `rounded-dialog` 16,
+`rounded-composer` 18, `rounded-bubble` 16 (the user bubble) and `rounded-pip` 18
+(the browser's picture-in-picture). Siblings share a
+radius. No `rounded-[Npx]`.
+
+`rounded-sm` (6px), `rounded-md` (8px), `rounded-lg` (10px) and `rounded-xl`
+(14px) are legacy aliases, as are `rounded-xs` (4px) and `rounded-2xl` (16px).
+They are not Tailwind's sizes. New code uses the role tokens.
+
+### Depth
+
+Three levels:
+
+1. **Flat**: a border only.
+2. **Raised**: popover, menu, composer (`--pop-shadow`).
+3. **Overlay**: dialog and drawer, over a scrim (`--scrim`).
+
+### Motion
+
+| Surface | Enter | Exit |
+| --- | --- | --- |
+| Tooltip | 150ms opacity + .97 | 100ms |
+| Frequent menus (model picker, slash, ⌘K, row ⋯, account) | **none** | 120–150ms opacity, scale .99 toward the trigger |
+| Occasional popovers | 180ms from the trigger origin, .97 | 130ms |
+| Dialog | 250ms .98 → 1 | 150ms → .99 |
+| Drawer | 300ms translateX `cubic-bezier(0.2,0,0,1)` | 200ms |
+| Disclosure | 200ms | 200ms |
+| Color / state | 120–150ms | — |
+| Browser picture-in-picture | **none** | 150ms opacity, scale .97 toward the corner |
+
+The table is built as `animate-tooltip-in` / `-out`, `animate-menu-out`,
+`animate-popover-in` / `-out`, `animate-dialog-in` / `-out` and
+`animate-drawer-in` / `-out` and `animate-pip-out` (`styles.css`, with `--ease-drawer`). A scale starts
+from `--origin`, which a popover sets from its trigger side. A surface not built on the shared
+`Popover` uses `presence-menu` when it is a frequent menu (no enter, the menu exit) and
+`presence-pop` when it is an occasional popover (180ms .97 in, 130ms out, from its own `origin-*`).
+
+1. Every popover goes through `usePresence`, so its exit plays.
+2. A press scales to .96. Tailwind's `scale-*` writes the `scale` property, so a
+   pressable names `scale` in its transition (`transform` would never animate it).
+3. Name the transitioned properties. Never use `transition-all`.
+4. Reduced motion means opacity only: the surface animations above, the presence
+   utilities and the transcript arrivals keep their length but only fade, and so
+   does an opacity cross-fade (`transition-opacity`); the global rule makes every
+   other animation and transition instant. It follows the
+   system setting, and Settings › Appearance › **Reduce motion** ("Stops
+   animations in Zwiim even when the system allows them.") turns it on
+   regardless.
+5. A docked panel's width snaps while its contents cross-fade over 150ms.
+   Drawers slide. The terminal folds to its tab strip over 200ms.
+6. A drag-resize follows the pointer with no animation.
+7. Transcript arrivals (messages, tool rows, thinking) rise 12px and fade in
+   over 320ms. Streaming text has no caret; under it, the working mark with
+   "Working" and the elapsed time says it is still arriving.
+8. The working mark is a 3×3 dot grid; a three-dot snake walks its edge
+   clockwise, 1.2s loop. A running tool row has no spinner: its verb shimmers
+   until it finishes. The same mark stands in for a session tab's icon while it
+   works, and for a sidebar worktree's (or repository's) icon while any
+   session in it works. There is no breathing dot there.
+
+### Shared controls
+
+Shared controls live in `components/ui/`:
+
+1. `popover.tsx` (`Popover`), `menu.tsx` (`Menu` with `MenuItem`).
+2. `tooltip.tsx` (`Tooltip`), replacing `title` on icon buttons.
+3. `input.tsx`, `textarea.tsx`, `select.tsx`, `switch.tsx` (role=switch) and
+   `segmented.tsx` (`SegmentedControl`, a radiogroup with a roving tabindex and
+   arrow keys).
+4. `SettingsRow` is the existing `SettingRow` in `settings/rows.tsx`.
+5. `empty-state.tsx` (`EmptyState`): icon, title, body, actions.
+6. `panel-toolbar.tsx` (`PanelToolbar`): 36px.
+7. `dialog.tsx` (`Dialog`, `DialogHeader`): one header, with the close button
+   always top-right; the title labels the dialog.
+8. `kbd.tsx` (`Kbd`): a shortcut in the platform's keys. `MenuItem` uses it.
+
+`Badge` and `Button` sit beside them.
+
+Each control carries the focus ring and an accessible name. Keep row classes
+scoped per surface, so one surface's `.row` never styles another's.
+
+### Shell and widths
+
+1. **Frame.** Sidebar 240 (200 to 360). Center tabs on a 44px bar. Conversation
+   max width 720, centered. Right panel 360 (300 to 720), with its tabs on the
+   same 44px line. The terminal docks at the bottom of the right panel.
+2. **Widths.** The center keeps at least 480px. A docked panel that
+   would break that becomes an overlay drawer.
+
+   | Window | Sidebar | Right panel |
+   | --- | --- | --- |
+   | ≥ 1440 | docked | docked |
+   | 1100–1439 | docked | docked if the chat keeps ≥ 560, else drawer |
+   | 860–1099 | rail, expands as overlay | drawer |
+   | < 860 | overlay from ☰ | overlay |
+
+3. **Sidebar** (mockup v24). Its 44px header has the 18px Z mark, "Zwiim" at
+   14/600, a 6px `done` dot while the host is live (any other state gets its
+   own line under the header), Search (⌘K) and Hide; no hairline under it.
+   Then New session (⌘N, in the worktree shown; from the overlay drawer it also
+   closes the drawer), the Workspaces caption with
+   +, and the tree: a repository row (medium, its branch in mono 11px) with
+   its worktrees under it, indented, no rail, each in the UI face with a status
+   dot (a ring when idle) and its session count in `faint` 12px. Sessions stay
+   as center tabs.
+4. The sidebar's foot sits under a hairline: the Updates card, Automations,
+   Settings (⌘,) and the account, which names the host it shows ("Local · this
+   Mac"). The collapsed rail keeps Show, New session and Search at its top, and Settings and the account at
+   its foot (update dot on its corner), which opens the same menu, rightward.
+5. Center tabs are 28px pills, the one shown filled (`accent`) and medium. The
+   right panel's tabs are 13px words 16px apart, the one shown medium over a
+   2px underline, the Diff count in a small badge.
+
+### Shortcuts
+
+Mac only. One registry (`lib/shortcuts.ts`) feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
+accelerators and tooltip hints, and all of them run a command through its one `runCommand`. Focus wins on a clash: the terminal's
+⌘K clears, a browser page keeps ⌘T, ⌘W and ⌘P, and ⌘E edits in the file viewer
+and dictates in a text field. Over a focused browser page the page keeps its
+own keys (⌘L, ⌘T, ⌘W, ⌘R, ⌘F, ⌘P, ⌘[ and ⌘]) and all typing; every other app
+shortcut (⌘B, ⌘⇧E, ⌘⇧R, ⌘1…) reaches the app and never the page.
+
+1. ⌘K palette, ⌘P file, ⌘/ sheet
+2. ⌘N new session, ⌘T new chat, ⌘W close tab, ⌘⇧T reopen
+3. ⌘1–9 go to tab, ⌃Tab / ⌃⇧Tab, ⌘⌥↓ / ↑ worktree
+4. ⌘J jump to what needs you
+5. ⌘B sidebar, ⌘⌥B right panel
+6. ⌘⇧E Files, ⌘⇧R review, ⌘⇧G Git, ⌘⇧B Browser, ⌃` terminal
+7. ⌘⇧A agents, ⌘. model picker, ⇧Tab mode, ⌘⇧L task list
+8. Effort moves from ⌘⇧/ to ⌘⇧. (⌘? is the macOS Help search)
+9. Esc stops the agent when the composer has focus and no approval card is open
+10. ⌘U attach, ⌘E dictate
+
+The whole map is built, with ⌘⇧↵ steer or queue, ⌘, settings, ⌘= ⌘- ⌘0 zoom, ⌘F in Settings and
+⌘⌥F find in the preview besides.
+
+**⌘K palette.** One box (640 wide, 64px under the window's top, `max-w-palette`) over actions,
+chats, worktrees, files and settings rows; each row shows its shortcut as a `Kbd`. It opens at
+once and only its close fades (`Dialog instant`). Filter chips All / Actions / Chats / Files /
+Worktrees / Settings sit under the box; Tab and ⇧Tab move between them and ⌫ on an empty box goes
+back to All. Empty under All it shows "Suggested in <worktree>" (what needs you ⌘J, changes to
+review ⌘⇧R) and Recent chats. ⌘P is the same box on Files (`files.find`, at most 50); ⌘↵ adds the
+file to the chat. Agent and model, and Switch worktree, open in place as a chip in the box; ⌫ and
+Esc go back. When nothing matches it offers "Ask <agent> in <worktree>" (↵) and "Start a new
+session with this task" (⌘↵). The results are a listbox driven by `aria-activedescendant`, with
+the count said politely. While it is open it holds the app's other shortcuts.
+
+**⌘/ sheet.** Every shortcut in the registry, 1040 wide (`max-w-sheet`): a header with the title,
+a search field and the close button, then three columns of sections (Anywhere and Sessions and
+worktrees; Composer and Diff; Panels and Terminal). Each row is the label, its focus note in small
+muted type ("In the terminal", "In the page: closes its tab") and its keys as `Kbd`. A footer says
+that shortcuts follow focus. ⌘/ toggles it and it takes the palette's place.
+
+**Menu bar (macOS).** The app menu (About, Open settings ⌘,, Services, Hide, Quit), the system's
+Edit menu (undo, redo, cut, copy, paste, select all: text fields need it), then File, View (ending
+with the system's Enter Full Screen), Go,
+Agent, Window (the system's minimize and zoom; no Close Window, ⌘W closes a tab) and Help. The
+items, labels and accelerators come from the registry (`MENU_BAR`), each is on only while
+something on screen runs its command, and a click runs it through `runCommand`. Keys stay the
+keyboard's: the web view sees a key first, and the dispatcher marks every registry key it takes as
+handled, also one its focus rules hold back, so the menu never runs it in the key's place. A menu
+event for a command that just ran from its key is dropped as a last guard. A key with no ⌘, ⌃ or ⌥ (Esc for
+Stop the agent) carries no native accelerator: AppKit would hand it to the menu before the page. No in-window menu elsewhere.
+
+### Focus
+
+One ring everywhere: `:focus-visible` draws a 2px outline in `--ring` (`brand`
+at 55%), offset 2px. Each palette sets its own `--ring`. Disabled buttons keep
+their tooltip.
+
+### Screens carried over
+
+These describe the screens as they are today. Later revamp plans rewrite them;
+where one disagrees with the sections above, the sections above win.
 - Desktop's composer carries the same context ring beside send (R8.15). Hover
   shows the window and last turn's tokens; a click pins them until Escape or a
   click elsewhere. Same rule as the phone: only reported figures, a missing one
@@ -862,30 +1118,92 @@ glyph, a title, one line, one action.
   keeps its Auto note with **Ask first again**. Keys: In the session
   composer `⌘.` opens and closes the panel; in it `↑↓` move, `→` or `↵` open a side list, `←` or Escape step
   back, `⌃1`-`⌃9` pick a quick row, `⌘D` stars a model, `⌘[` and `⌘]` switch
-  agent. `⌘⇧/` cycles effort and `⇧Tab` cycles mode. The New Worktree dialog
+  agent. `⌘⇧.` cycles effort and `⇧Tab` cycles mode. The New Worktree dialog
   has the chip but none of these three keys. Mid-turn the chip is disabled with
   the reason "Options change between turns", and a shortcut press shows the same
   message as an error line above the composer. The phone says Auto too, but
   still asks first.
-- Desktop folds three or more consecutive tool calls and sub-agent cards into
-  one row, as the phone does: a layers icon, `n tool calls`, `m sub-agents` or
-  `n tool calls, m sub-agents` (shimmering while a call or a sub-agent runs) and
-  `n failed` in `destructive`, failed sub-agents counted with failed calls. It
-  opens to its own rows behind a left rule, as a sub-agent card does, and a
-  history run stays open as it was left. A blank text between calls does not
-  split a run; a reply, a thought or an image does. While a turn runs, a run
-  its history ends with folds on with the live reply's first calls as one row,
-  which keeps the history row's place and open state, and stays one row once
-  the turn ends until the history has it. A call or sub-agent card opened in
-  a live reply, that one or a new turn's, stays open once the history has it,
-  folded or not. A
-  sub-agent whose launch is not in the reply shows last and folds with a run it
-  follows, as on the phone.
-- Desktop opens an agent's image from one place: the compact chip (image icon
-  and name, no thumbnail) on the tool row that read it; click opens the picture
-  in the preview panel. A workspace image linked in the agent's text shows
+- Desktop folds each turn's work (spec §6.3): everything from the user's
+  message to the answer (thinking, tool calls, sub-agents and the messages
+  between them) sits under one line, `10 tool calls · 2 messages` or `12 tool
+  calls · 3 agents · 3 messages` (zero parts dropped, singular for one;
+  `Thinking` when that is all there is), with a chevron. Folded, the line
+  adds each kind's icon with its count past one, and the counts in words for
+  a screen reader. A reply the agent records as several turns (Claude Code
+  writes one per message) folds as one. What follows the turn's last step is
+  its answer, shown under the line. The running turn stays open, as does a
+  turn whose sub-agent still works in the background; when it finishes it
+  folds (and a finished one starts folded) unless Settings › General ›
+  **Finished turns start folded** is off. A click toggles one turn, and that
+  choice holds for the turn, running or finished; ⌥-click folds or opens
+  every turn already finished, and never a running one. A turn's fold, rows
+  and sub-agents keep their open state while the session is open, and a turn
+  opened live stays as it was once the history has it. While a turn the
+  history holds is still running, the live reply's work up to its last step
+  folds with it there; its answer streams in the live turn. The fold opens
+  and closes over 200ms inside the row the transcript measures.
+- Desktop's tool rows (spec §6.3): the kind's icon (a + on hover, a − while
+  open, swapped at once, never faded), what the call did in plain words ("Read a.rs", "Run cargo", "Ask
+  deepwiki"), then the raw path or command in a grey mono chip (`rounded-chip`,
+  cut to fit, whole in a tooltip) only when it says more than the words, an
+  edit's `+n −n`, an image's thumbnail. The words are built once
+  (`lib/tools.ts` `toolWords`), from the tool's name and input in the history
+  and from the agent's title and kind live, so a reopened chat reads as it did
+  live. Every row starts closed and opens in place over 200ms: a thought in
+  full, a read's first lines with its line count and Open file, a command with
+  its output, a search's `file:line` matches, an edit's hunk with Open in Diff,
+  an image's picture and size, a page's address and excerpt, a connector's
+  Sent and Got back. Thinking rows show a brain and the thought's first line
+  in a soft chip.
+- Desktop's sub-agents (spec §6.4) are rows in the same list, for the agent's
+  own sub-agents and for Zwiim's `delegate_to_agent`: a robot (or the
+  delegated agent's logo), `Agent · Sonnet 5.5` (or the agent's name), the
+  task in the chip, then `tools · tokens · time` on the right. Two or more side
+  by side carry an "N agents in parallel" caption. Running, the name shimmers
+  (only where motion is allowed), the working mark and a live clock show, and
+  a `Now: …` line under the row says its latest step, folded or not. Open, it
+  shows "What it was asked" behind its own toggle, its rows under a guide line
+  (its own sub-agents nest the same way) and, once it is over, "Its answer" in
+  a box. Failed reads `failed` in `destructive`; stopped reads a muted
+  `interrupted`. A background sub-agent keeps its running row after the turn.
+- An answered approval leaves a one-line receipt at the end of the live chat
+  (spec §6.5): a `done` check or a `destructive` cross, what was decided
+  ("Allowed:", "Always allowed:", "Denied:", "Answered:", "Approved the plan"),
+  what it was about (the command or the connector's tool in a mono chip) and
+  the time. It is never saved: a reload, or the next message's turn, shows
+  none.
+- The approval card docks above the composer, in its column (spec §6.5),
+  scrolling inside itself past 60% of the window. Its answers are numbered:
+  1–9 pick one, ↑↓ move between them, Enter picks the focused one (a
+  question's Enter answers it), Esc denies (declines a question, backs out
+  of abandoning a plan). Keys typed in a box (the composer steering) and keys
+  from another panel are never taken.
+- The composer's connectors control is an icon only: the plug, with the count
+  of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
+  top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the
+  count, so the badge is never the only sign.
+- The plug opens the Connectors dialog (spec §7.7, mockup v29), 900 wide on
+  the shared `Dialog`. On the left, on `sidebar`: "Connectors", a search box
+  with + beside it, then "In {root} · n" and "Other workspaces · n", each
+  connector a 32px tile with its initial and a status dot on the corner, its
+  name and a line (tools and what they take, or what is wrong in its tone),
+  and at the foot where keys are kept. On the right, a 64px header (a 40px
+  tile, the name, the address in mono and the status), Check again, ⋯ (a
+  `Menu`: Activity, Check again, Disconnect…) and close; then the tabs
+  Overview, Tools (with its count) and Activity, underlined like the panel's.
+  Overview groups Access (Enabled `Switch`, Allowed in `SegmentedControl`)
+  and Connection (the key, masked, with Replace; the addresses it reaches;
+  the server's address); a refused key gets an amber banner with the field.
+  Tools has the search, the heavy count, the limit meter and select, then the
+  Read / Write / Destructive groups (Allow all read on Read), each row a
+  chevron, the name, its tags, the description, `~estimate` and Off / Ask /
+  Allow. Activity lists the last 50 calls. Disconnect… asks in a strip under
+  the header, focus on Cancel. With none, the right side is the empty state
+  "Give your agents more reach" with **Add connector**.
+- An image a tool row read shows as its thumbnail; opened, the picture opens
+  the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra
-  images) gets the same chip.
+  images) gets the compact chip (image icon and name).
 - Desktop shows what the Host downloads (an agent's adapter, the browser
   engine, a Host update, which brings `gh`) the same way everywhere: one row
   per download right above the composer, its width, `card` with a `border`
@@ -897,46 +1215,116 @@ glyph, a title, one line, one action.
   cancel. Every later download (a new agent, `gh`) joins this row, not a
   screen of its own.
 - Desktop's **Browser** view (Globe) is the fourth view beside Files, Diff
-  and Git. Its tab strip matches the terminals' (the selected tab `accent`,
-  a close X on each); the person's own tabs read `Mine · ` in `mut` before
-  their title, after the chat's tabs. Under it, an address bar: back,
-  forward, reload (stop while loading) as ghost icon buttons, the URL in mono
-  12 in an input, and "Open in my browser" (ExternalLink). The page fills the
+  and Git (spec §7.4.1, mockup v24). Its chrome is two 40px rows. The tab
+  row: the chat's agent tabs, a 16px divider, then the person's own; each
+  28px tab (`rounded-control`, `accent` when selected) has a 16px mark (the
+  site's letter on `foreground` 80%, a 12px badge for whose it is: a bot for
+  the agent's, a person for yours; a `brand` spinner round it while it
+  loads), the title in `xs`, a 6px `warn` dot when its page asks something,
+  and a close X shown on hover and on the selected tab; then + (New tab, ⌘T)
+  and, at the end, ⤢ to widen. The address row: Back, Forward and Reload
+  (Stop while loading) as ghost icon buttons, the address (28px, `accent`,
+  `rounded-control`) with the shield at its start (sign-ins and site access,
+  one popover: saved sign-ins with a switch each, "Agent may open" Any site /
+  Only listed with the list, and Browser settings), the site in weight and
+  the rest `faint` at rest, the whole URL to edit when focused, and a
+  "iPhone · 393" chip while previewed; then Pick (`brand-soft` while
+  picking) and ⋯: Find in page (⌘F), Zoom − 100% + (the page laid out
+  narrower and drawn denser, per tab, for the window's life), Reload when
+  files change (a switch), Preview as Desktop / iPhone / Android / iPad,
+  Record as playbook (your own tab), Save as PDF (⌘P) and Open in my
+  browser. The page fills the
   rest, drawn as large as fits and centred. Notices sit in the middle in
   `mut` `ui`: no tabs (Globe, "No tabs open.", `secondary` **New tab**),
   starting ("Starting the browser… The first start downloads it, which can
   take a minute."), could not start (`destructive` line, the Host's message,
   **Try again**), crashed and asleep (**Reload**, **Load it again**). The
   page takes the one focus ring when focused. Hidden or collapsed, the view
-  streams nothing.
-- Desktop's PR banner (V2.3) sits above the Files / Diff / Git views: PR icon,
-  mono `#12` and the title (opens the PR), a `done` **Merge** button (tooltip
-  names the method, or GitHub's reason when disabled), then the status and check
-  counts, which expand inline into the checks (each opens its run). Merged or
-  closed, the button gives way to `Merged` / `Closed`
-  after the `#12` and title. Desktop merges on
-  one click without a confirm: the button sits where the pointer already is
-  and the Host still refuses a head that moved. While GitHub waits on checks or
-  review (protocol 22), **Auto-merge** (`done`) takes Merge's place, one click
-  too: GitHub merges it by itself once its requirements are met, Mac asleep or
-  not; its tooltip names the method and that pushes before then are merged too.
-  On, the reason line reads "Merges when checks pass" (or "when GitHub's
-  requirements are met" once no check runs) and a `secondary` **Cancel
-  auto-merge** (X) replaces the button. A PR that became mergeable meanwhile is
-  merged at once. Settings → Git → **Auto-merge** (this computer only, on by
-  default) turning it off leaves plain Merge; a Cancel auto-merge still shows
-  for one turned on elsewhere. Once merged, in a worktree
-  whose Host serves it (V2.4), a small `brand` **Continue** (GitBranchPlus)
-  follows `Merged`; its tooltip reads "New branch from origin/main, where #12
-  landed. Sessions and terminals stay here." One click, no confirm, a spinner
-  while the Host works; the banner then goes. The Host's refusal reads in
-  `destructive` under it, in the phone's words. Beside it, in any worktree, a
-  `secondary` **Archive** (Archive icon) puts the worktree away instead: one
-  click, a spinner, then what became of the branch in `mut`. Uncommitted
-  changes turn the line under it into "2 uncommitted changes will be lost."
-  · **Cancel** (focused) · **Discard and archive** (`destructive`); running
-  agents or terminals read in `destructive` ("1 agent running — stop it to
-  archive."). Nothing archives on merge by itself; the user picks.
+  streams nothing. Under a chat's own tab, once its agent has a step, the
+  steps strip runs along the bottom (spec §7.4): a header with ▶ / ❚❚ (a
+  24px round `primary` button), "5 steps" and a `brand` "Live" dot, or "Step
+  3 of 5" and "Back to live", then one card per step, oldest on the left: a
+  98×60 picture (`rounded-chip`, a `border` ring) and a two-line `2xs`
+  caption, the newest spinning while the agent works. The selected card is
+  `brand-soft` with a `brand` ring and stays in view; the row scrolls
+  sideways with no scrollbar and is one tab stop, the arrows moving the
+  selection. ▶ replays the steps over the page at 1.1s a step, a 2px
+  `brand` progress line along the strip's top; a card shows its moment with
+  a "Replay · 0:09" badge (time since the first step). A replay covers the
+  page and the page takes no input under it; acting on the page (a browser
+  shortcut, the address bar, history) or leaving the chat's tab returns to
+  live first.
+- Desktop's Browser opens itself when the chat's agent opens a **new** tab
+  while it works (spec §7.4; never on a navigation): a closed docked panel
+  opens on the Browser at that tab, an open one switches to it. A person busy
+  in the panel (focus in a file editor, focus in a field or terminal of the
+  panel, or a press or key in the panel in the last 4s, `BUSY_MS`) keeps
+  their tab; the Browser tab gets a 6px `brand` dot
+  (ringed in `sidebar`) until it is shown. A drawer never opens by itself.
+  Settings › Browser › "When an agent opens a page": Show it / Show it small /
+  Don't, on this computer.
+- Desktop's browser **picture-in-picture** (spec §7.4.5, mockup v37): when
+  the chat's agent opens a tab or works in one of its tabs while the Browser
+  tab is not on screen (and the setting is not Don't), the agent's tab shows in a phone-shaped card fixed 16px from the window's
+  bottom-right corner: 216×374, `rounded-pip`, `popover` with a `border` ring
+  and `--pop-shadow`, under popovers (z-20). It zooms to where the agent
+  acts (the Host's `browser.agent.action` point; 432 page px across the
+  card), gliding there over 300ms (`ease-drawer`, none under reduced motion);
+  a page just loaded fits the card's width from its top. On it: the agent
+  badge top-left (its icon and name on `foreground` 70%), a `brand` ring
+  where the agent acts, and a 28×20 page map bottom-right with the part in
+  view outlined in `brand`; no caption. Hover or focus shows ↗ Open in
+  Browser, – Shrink and × Hide for this tab (28px buttons on `foreground`
+  70%); × leaves "Hidden for this tab. The Browser tab still shows it." in
+  the corner for 2.2s. Shrunk it is a 32px pill: the agent's icon, "**Claude Code** is
+  browsing github.com". A page waiting on the person rings it in `brand`
+  (2px) with a `brand-soft` bar, "Needs you: sign in to github.com" and
+  **Open**. It hides while the Browser tab is on screen and returns on
+  leaving it while the agent works; it follows the agent to its other tabs.
+  When the agent closes the tab or the turn ends, the last frame stays 5s
+  with a "Done" chip. It opens at once and fades toward the corner over
+  150ms, streaming nothing while it fades. It belongs to its chat: another
+  chat on screen never shows it. It only watches: no input reaches the page from it, and it streams
+  only while it shows as a card, at the size the Browser tab last showed
+  pages, so the page never reflows.
+- Desktop's **Git** tab (spec §7.3) is a commit graph, 28px rows drawn a
+  window at a time: each row's band of lanes (`--lane-1` brand, `--lane-2`
+  violet, `--lane-3` teal, `--lane-4` muted, in turn; merges a ringed dot),
+  ref pills (the checked-out and local branches tinted with their lane,
+  remote branches and tags outlined, each with its icon and a spoken kind, so
+  color is never the only cue), the subject, a `brand` ↑ when not pushed, the
+  author when widened, the short hash in mono and the age (`5h`). The toolbar
+  has the branch, `↑n`, Refresh and widen; under it "History" and All
+  branches / the branch. Uncommitted changes are a dashed row on top that
+  opens the commit sheet, a commit's row its detail sheet (message, author,
+  age, parents as links, refs, files changed; a file opens in the Diff tab's
+  review with "A commit from the Git tab" as its scope, Copy hash); sheets slide up from the bottom over the list
+  (300ms in, 200ms out) and Esc returns focus to the list. The list is one tab
+  stop: arrows, Page Up/Down, Home, End and Enter. A Host without
+  `git.log_graph` gets the rows without lanes, pills or the scope control.
+- Desktop's **Merge card** (spec §7.6) replaces the PR banner: a `card` with
+  a 12px radius above the panel tabs, 8px in from the panel's edges. Header:
+  the PR icon, `#101` in `faint` and the title (opens the PR), and a chevron
+  that folds the checks open (each opens its run). Under it, the state's
+  line, a segmented checks bar (`done` passed, `brand` running, `destructive`
+  failed) with `3/5`, and one main button: **Auto-merge** while checks run
+  (GitHub merges it later, Mac asleep or not), the method's own words
+  (`done`, "Squash and merge", the other methods in the menu beside it) once
+  GitHub would merge, **Merge anyway** (`destructive` outline) after a failed
+  check GitHub doesn't require, or past a required check or review where the
+  Host's `can_bypass` says GitHub lets this user (`gh pr merge --admin`). It
+  asks first in a dialog with focus on Cancel. Zwiim never blocks a merge
+  GitHub would allow, and never offers one it would refuse: there, a disabled
+  Merge carries GitHub's reason. **Cancel** while auto-merge is on. Conflicts turn the card amber (`warn` 7% fill, 35% ring):
+  the files fold open from the line, **Resolve with agent** (merge the base
+  in; the menu beside it rebases instead), then "Resolving conflicts…" with
+  **Stop**. Merged turns it `merged` violet: "Merged into main · 5 min ago",
+  **Archive** and **Continue on new branch** (`merged` fill), with the inline
+  "2 uncommitted changes will be lost." confirm (Cancel focused). GitHub CLI
+  signed out reads as the sign-in state with **Sign in to GitHub**. While the
+  panel is closed, a pill at the end of the center tab bar keeps the state in
+  view, "#101 · Ready" (or `3/5`, Failed, Auto, Conflicts, Fixing, Merged),
+  and opens the panel. `--merged` is the lanes' violet.
 - Desktop's sidebar (UI refresh, design-shotgun A) stays uncolored. A
   **Workspaces** header folds the whole list and carries `+` to add a folder; a
   chevron on a repository folds its worktrees, and a folded repository still
@@ -1007,8 +1395,31 @@ glyph, a title, one line, one action.
 - Desktop's connection line follows the host-dot rule: connected is a `done`
   dot and a muted label, no pill; connecting / reconnecting a breathing neutral
   dot and the content dims; only a failure (not authorized, error) is a red badge.
-- Desktop's empty terminal dock sits on the panel surface (the `code` black is
-  for a running terminal) with a **New terminal** button. A workspace whose
+- Desktop's terminal dock (spec §7.5, mockup v12) sits at the foot of the right
+  panel. With no terminal it is a 36px bar on the panel surface: "Terminal"
+  and a **New terminal** button. Folded, the bar lists each terminal: a 6px
+  dot (`done` running, `destructive` exited with a code other than 0, `faint`
+  ended), its name and, for a failure, `exit N` in `destructive`. Open, the
+  bar holds the tabs (an 8px dot, the name, `exit N`, × that stops a running
+  one after an inline "Stop zsh?" or closes an ended one; double-click
+  renames), +, Run / Stop as icons and ⋯ (Clear, Copy all output, Rename…,
+  Run setup again, Preview URLs…, Open as a tab, Stop this terminal). The
+  body is a `card`-radius box inset 8px; offline it starts with "Offline ·
+  terminals keep running on the Host", and an ended terminal ends with a bar:
+  `Exit N` (on `destructive` at 5%) or Done, with Run again for a script.
+  Open as a tab moves the terminals to a center tab ("Terminal", after the
+  files); the dock then says so with **Bring it back here**. Inside, the Run
+  terminal starts with a "Dev server localhost:5173" strip (the Host's
+  `workspace.previews`, a `done` dot, the address in mono `done`, **Open in
+  browser**). ⌘-click opens an `http(s)` address in the Zwiim browser and a
+  `path:line` inside the worktree in the file viewer, with a hint over the
+  link; nothing else is a link. ⌘F opens a find bar over the top-right corner
+  (count, previous, next, Esc), ⌘K clears. A selection offers Copy and
+  **Add to chat** (`brand`) where the pointer let go, and a failed terminal's
+  bar offers **Ask agent to fix**: both hand the chat on screen, else the
+  worktree's newest, a chip whose text (at most the last 80 lines, 8 KB)
+  shows on hover before it is sent. The ⋯ menu adds Find, Always dark and
+  Text size (− 12 +, the Appearance setting). A workspace whose
   folder is gone says so in Files ("This folder is no longer on the host") with
   the way back, instead of the host's red "Directory not found".
 - Desktop's slash menu (composer, `/name` opening the message) is named in the
@@ -1020,7 +1431,7 @@ glyph, a title, one line, one action.
   a terminal icon and "Embedded terminal". A `/name` no listed command starts
   with gets one more row after the matches: a terminal icon, "Run `/name` in
   the embedded terminal" and the agent's name, muted. Both open a card over the
-  composer (`card`, `2xl` radius, `code` black body, `h-72`) with the agent's
+  composer (`card`, `2xl` radius, `terminal` body, `h-72`) with the agent's
   CLI already running the command and focus inside it; the header says
   "Complete `/name` below, then click Done", or "`/name` has finished" once the
   CLI exits. **Done** ends the CLI and closes the card. A new command replaces
@@ -1037,21 +1448,28 @@ glyph, a title, one line, one action.
   General → **Attach long pastes as a file** (on by default, offered when the
   host takes attachments) turns it off. A paste with files attaches the files.
 - Desktop Settings → Appearance (this computer only, applied to the window root):
-  1. **Softer dark theme** (off): with dark on, surfaces lift (`background`
+  1. **Palette** (Warm / Cool, Warm by default): two preview cards. See
+     "Palettes and tokens".
+  2. **Reduce motion** (off): stops animation even when the system allows
+     motion. Every duration becomes instant, and the surface animations
+     (tooltip, menu, popover, dialog, drawer) change opacity only, with no
+     scale or slide. See "Motion".
+  3. **Softer dark theme** (off): with dark on, Cool surfaces lift (`background`
      #1c1f22, `card` #25282b, `sidebar` #212427) and text dims (`foreground`
-     #c3c7ca, `muted-foreground` #979b9f), about 9.7:1 instead of 12.6:1.
-  2. **Color vision** (Default / Red-green / Blue-yellow) remaps only `done`,
+     #c3c7ca, `muted-foreground` #979b9f), about 9.7:1 instead of 12.6:1. Warm
+     lifts the same way (`background` #232220, `card` #2c2b28).
+  4. **Color vision** (Default / Red-green / Blue-yellow) remaps only `done`,
      `destructive` and the diff add/del tints. Red-green: done teal (#0b6e5a light,
-     #5ccfb0 dark), failed orange (#b25e00 / #f39c3d), chosen by simulating
+     #5ccfb0 dark), failed orange (#9e5400 / #f39c3d), chosen by simulating
      protan/deutan vision (42–59 apart vs 10–26 for green/red). The orange is the
-     one sanctioned exception to "no amber": in this mode it means failed, and
-     needs-you stays the accent. Blue-yellow: done lime (#6b7a00 / #b8e05a) so it
+     one sanctioned exception to "amber means risk only": in this mode it means
+     failed, and needs-you stays the accent. Blue-yellow: done lime (#5f6c00 / #b8e05a) so it
      leaves the blue accent; red stays.
-  3. **Code ligatures** (on): off sets `calt`/`liga` 0 on code, kbd, pre and
+  5. **Code ligatures** (on): off sets `calt`/`liga` 0 on code, kbd, pre and
      `.font-mono`. The terminal (xterm) never draws ligatures.
-  4. **Markdown files** (Default / Book): Book sets a markdown file's preview as a
+  6. **Markdown files** (Default / Book): Book sets a markdown file's preview as a
      page (40rem measure, serif, 1.0625rem/1.75, hyphenated). Chat is unchanged.
-  5. **Code theme** (Zwiim / GitHub / One / Catppuccin / Vitesse / Solarized /
+  7. **Code theme** (Zwiim / GitHub / One / Catppuccin / Vitesse / Solarized /
      Rosé Pine): syntax colors for transcript code blocks, the file viewer and
      diffs. Each theme has a light and a dark variant and follows the window's
      theme. The background stays `code`, and diff tints stay `add-bg`/`del-bg`.
@@ -1124,3 +1542,4 @@ glyph, a title, one line, one action.
 | 2026-11-17 | Model picks the agent; recent & favorites; effort remembered per model (design-shotgun, prototype) | Found in design-shotgun and a prototype (`docs/design/composer-prototype.html`). One panel lists every agent's models, so one pick sets agent and model, and each model keeps the effort last used with it. |
 | 2026-11-17 | Agent icons are the one place colored tiles are allowed (user call) | User call. Agents must be told apart at a glance in the chip and the strip. The glyphs are Zwiim's own, not vendor logos. |
 | 2026-11-17 | Mobile session redesign: one-row header, desktop-like composer, one-page Agent & model sheet with sliding Effort and Mode switches | The two-row header repeated the open tab's title and kept a red Stop agent on screen; both move to `⋯`. Stop for the turn moves onto send, as on Desktop. The picker's pages became one page a thumb can work. User-approved exception: Effort's highlight heats from blue through violet and pink to fire orange (with glow, shine and edge sparks) so a higher level reads as more; those colours appear only inside that switch and never carry status. "Unattended" reads "Auto", as on Desktop |
+| 2026-11-29 | Desktop revamp: Warm default palette, desktop sections rewritten from the revamp spec | Warm (paper-and-ink neutrals, Cool kept as today's Tide) becomes the default, picked in Settings › Appearance. Contrast rules decide values over the mockup: Warm `done` is #2E7350 and Warm light `card` is a step lighter than the sidebar. Amber means risk only; Auto mode stays brand blue by the user's choice. `## Desktop alignment` became `## Desktop`, so later revamp plans cite one source |

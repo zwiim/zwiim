@@ -1,13 +1,13 @@
 import { Button } from "@/components/ui/button";
-import { useOpenSettings } from "@/settings/open";
+import { useOpenAgents } from "@/panels/agents/open";
 
 /**
  * The agent refused the turn until it is signed in again. Signing in happens
- * in settings, so the card opens them at the agents; where no settings are
- * offered it only says why the turn stopped.
+ * in the Agents library, so the card opens it; where none is offered it only
+ * says why the turn stopped.
  */
-export function SignInNeededCard({ message }: { message: string }) {
-  const openSettings = useOpenSettings();
+export function SignInNeededCard({ message, agent }: { message: string; agent?: string }) {
+  const openAgents = useOpenAgents();
   return (
     <div
       // `surface` card with the 3pt `err` rule on its leading edge.
@@ -16,15 +16,10 @@ export function SignInNeededCard({ message }: { message: string }) {
       role="alert"
     >
       <p className="text-sm">{message}</p>
-      {openSettings && (
+      {openAgents && (
         <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-foreground"
-            onClick={() => openSettings({ tab: "agents" })}
-          >
-            Open settings →
+          <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => openAgents(agent)}>
+            Sign in →
           </Button>
         </div>
       )}

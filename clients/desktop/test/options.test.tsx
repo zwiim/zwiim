@@ -9,9 +9,10 @@ import {
   type SessionSnapshot,
 } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
-import { rememberAgentChoices } from "@/lib/prefs";
+import { agentChoices, rememberAgentChoices } from "@/lib/prefs";
 import { UnattendedBanner } from "@/panels/OptionsBar";
-import { newSessionOptions, SessionPanel } from "@/panels/SessionPanel";
+import { newSessionOptions, SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
+import { hint, shortcut } from "@/lib/shortcuts";
 import { FakeTransport, tick } from "./fakes";
 
 afterEach(cleanup);
@@ -58,19 +59,18 @@ const snapshot = (options: SessionOptions, status = "connected"): SessionSnapsho
 
 const chip = () => screen.getByRole("button", { name: /^(Ask|Auto|Plan) mode, / }) as HTMLButtonElement;
 const composerBox = () => screen.getByTestId("composer").querySelector("textarea")!;
-const dialog = () => screen.getByRole("dialog", { name: "Agent options" });
+const dialog = () => screen.getByRole("dialog", { name: "Agent, model and mode" });
 
-/** Opens the picker and returns the side-list entry for `item` under `row`. */
-function pick(row: "Mode" | "Effort", item: string) {
-  if (!screen.queryByRole("dialog", { name: "Agent options" })) fireEvent.click(chip());
-  fireEvent.click(within(dialog()).getByRole("button", { name: new RegExp(`^${row}: `) }));
-  return screen.queryByRole("menuitemradio", { name: new RegExp(`^${item}$`) });
+/** Opens the picker and returns the Mode or Thinking radio for `item`. */
+function pick(row: "Mode" | "Thinking", item: string) {
+  if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
+  return within(within(dialog()).getByRole("radiogroup", { name: row })).queryByRole("radio", { name: item });
 }
 
 /** Opens the picker and returns the model row whose name starts with `name`. */
 function model(name: string) {
-  if (!screen.queryByRole("dialog", { name: "Agent options" })) fireEvent.click(chip());
-  return within(screen.getByRole("listbox", { name: "Models" })).getAllByRole("option", { name: new RegExp(`^${name}`) }).at(-1)!;
+  if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
+  return within(screen.getByRole("listbox", { name: /models$/ })).getAllByRole("option", { name: new RegExp(`^${name}`) }).at(-1)!;
 }
 
 describe("unattended banner", () => {
@@ -217,7 +217,7 @@ describe("new session options", () => {
   });
   const claude = () => ({ agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", options: opts() });
 
-  async function newSession(agents: object[]) {
+  async function newSession(agents: object[], newChat: NewChatSeed | null = null) {
     const t = new FakeTransport();
     t.handlers["agent.list"] = () => agents;
     t.handlers["session.start"] = () => ({ session_id: "s1" });
@@ -227,12 +227,26 @@ describe("new session options", () => {
     await tick();
     render(
       <HostProvider value={controller}>
-        <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />
+        <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} newChat={newChat} />
       </HostProvider>,
     );
     await tick();
     return { t, controller };
   }
+
+  it("starts a new chat the picker asked for with that agent and its picks", async () => {
+    const { t, controller } = await newSession([claude(), codex()], {
+      agent: "codex",
+      request: { model: "gpt-5.5-mini", effort: "high", mode: "normal" },
+    });
+    expect(chip().getAttribute("aria-label")).toBe("Ask mode, Codex, GPT-5.5 mini, High effort");
+    // Applied as a pick is: remembered for Codex too.
+    expect(agentChoices("codex")).toEqual({ model: "gpt-5.5-mini", effort: "high" });
+    const params = await send(t);
+    expect(params.agent).toBe("codex");
+    expect(params.options).toEqual({ model: "gpt-5.5-mini", effort: "high" });
+    controller.dispose();
+  });
 
   async function send(t: FakeTransport) {
     const box = screen.getByPlaceholderText(/^Describe the task/);
@@ -247,8 +261,8 @@ describe("new session options", () => {
     rememberAgentChoices("codex", { model: "gpt-5.5-mini", effort: "low" });
     const { t, controller } = await newSession([claude(), codex()]);
     fireEvent.click(chip());
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
-    fireEvent.click(model("GPT-5\\.5,"));
+    fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
+    fireEvent.click(model("GPT-5\\.5$"));
     expect(chip().getAttribute("aria-label")).toBe("Auto mode, Codex, GPT-5.5, Medium effort");
     const params = await send(t);
     expect(params.agent).toBe("codex");
@@ -267,7 +281,7 @@ describe("new session options", () => {
       effort_by_model: { sonnet: efforts("medium"), opus: efforts("high") },
     };
     const { t, controller } = await newSession([agent]);
-    fireEvent.click(pick("Effort", "Max")!);
+    fireEvent.click(pick("Thinking", "Max")!);
     expect(chip().getAttribute("aria-label")).toContain("Max effort");
     fireEvent.click(model("Opus"));
     expect(chip().getAttribute("aria-label")).toBe("Auto mode, Claude Code, Opus, High effort");
@@ -279,9 +293,9 @@ describe("new session options", () => {
   it("starts an agent the host has not learned yet with the host's defaults", async () => {
     const { t, controller } = await newSession([claude(), codex(null)]);
     fireEvent.click(chip());
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
-    expect(within(screen.getByRole("listbox", { name: "Models" })).getByText("Learning its models…")).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("listbox", { name: "Models" })).getByRole("option"));
+    fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
+    expect(within(screen.getByRole("listbox", { name: /models$/ })).getByText("Learning its models…")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("listbox", { name: /models$/ })).getByRole("option"));
     const params = await send(t);
     expect(params.agent).toBe("codex");
     expect(params.options).toBeUndefined();
@@ -292,11 +306,11 @@ describe("new session options", () => {
     const gone = { ...codex(null), available: false, reason: "not_installed" };
     const { t, controller } = await newSession([claude(), gone]);
     fireEvent.click(chip());
-    fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
-    const list = within(screen.getByRole("listbox", { name: "Models" }));
+    fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
+    const list = within(screen.getByRole("listbox", { name: /models$/ }));
     expect(list.getByText(/not installed/)).toBeTruthy();
     expect(list.queryAllByRole("option")).toEqual([]);
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search models" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search models, agents and settings" }), { key: "Enter" });
     fireEvent.keyDown(dialog(), { key: "Escape" });
     expect((await send(t)).agent).toBe("claude_code");
     controller.dispose();
@@ -307,8 +321,8 @@ describe("new session options", () => {
     const box = screen.getByPlaceholderText(/^Describe the task/);
     fireEvent.keyDown(box, { key: ".", ctrlKey: true });
     expect(dialog()).toBeTruthy();
-    fireEvent.keyDown(within(dialog()).getByRole("combobox", { name: "Search models" }), { key: ".", ctrlKey: true });
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    fireEvent.keyDown(within(dialog()).getByRole("combobox", { name: "Search models, agents and settings" }), { key: ".", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     expect(document.activeElement).toBe(chip());
     controller.dispose();
   });
@@ -316,7 +330,7 @@ describe("new session options", () => {
   it("cycles effort and mode from the composer in a new session", async () => {
     const { controller } = await newSession([claude()]);
     const box = screen.getByPlaceholderText(/^Describe the task/);
-    fireEvent.keyDown(box, { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(box, { key: ">", code: "Period", ctrlKey: true, shiftKey: true });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
     expect(chip().getAttribute("aria-label")).toBe("Ask mode, Claude Code, Sonnet, High effort");
     controller.dispose();
@@ -350,7 +364,7 @@ describe("open session options", () => {
     expect(chip().getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByTestId("composer").textContent).toContain("between turns");
     fireEvent.click(chip());
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
     await frame({ type: "event", event: { session_id: "s1", seq: 3, type: "agent.status", payload: { status: "connected" } } });
     expect(chip().getAttribute("aria-disabled")).toBeNull();
@@ -361,7 +375,21 @@ describe("open session options", () => {
     controller.dispose();
   });
 
-  it("opens the picker with Command . and cycles effort and mode with Command Shift / and Shift Tab", async () => {
+  it("keeps focus on the stop confirm from the Stop button, and hands it back to the composer", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await open(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts(), "prompting") });
+    // A click on Stop disables it while the confirm shows: focus goes to the confirm's Stop, where Esc reaches it.
+    fireEvent.click(screen.getByLabelText("Stop agent"));
+    const confirm = screen.getByTestId("confirm-cancel");
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Keep going" }));
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(document.activeElement).toBe(within(screen.getByTestId("composer")).getByRole("textbox"));
+    controller.dispose();
+  });
+
+  it("opens the picker with Command . and cycles effort and mode with Command Shift . and Shift Tab", async () => {
     const t = new FakeTransport();
     t.handlers["session.set_options"] = (p) => ({
       session_id: "s1",
@@ -373,7 +401,7 @@ describe("open session options", () => {
     fireEvent.keyDown(box, { key: ".", ctrlKey: true });
     expect(dialog()).toBeTruthy();
     fireEvent.keyDown(dialog(), { key: "Escape" });
-    fireEvent.keyDown(box, { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(box, { key: ">", code: "Period", ctrlKey: true, shiftKey: true });
     await tick();
     expect(t.calls.filter((c) => c.op === "session.set_options").at(-1)!.params).toEqual({ session_id: "s1", effort: "high" });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
@@ -382,12 +410,31 @@ describe("open session options", () => {
     controller.dispose();
   });
 
+  it("no longer cycles effort with Command Shift /", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await open(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts()) });
+    fireEvent.keyDown(composerBox(), { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    await tick();
+    expect(t.calls.some((c) => c.op === "session.set_options")).toBe(false);
+    controller.dispose();
+  });
+
+  it("reads every composer combo from the registry", () => {
+    expect(shortcut("model-picker").combo).toBe("Mod+.");
+    expect(shortcut("cycle-mode").combo).toBe("Shift+Tab");
+    expect(shortcut("cycle-effort").combo).toBe("Mod+Shift+.");
+    expect(shortcut("stop-agent").combo).toBe("Escape");
+    expect(shortcut("attach").combo).toBe("Mod+U");
+    expect(hint("cycle-effort")).toMatch(/\.$/);
+  });
+
   it("refuses the cycling keys mid-turn", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await open(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts(), "prompting") });
     const box = composerBox();
-    fireEvent.keyDown(box, { key: "?", code: "Slash", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(box, { key: ">", code: "Period", ctrlKey: true, shiftKey: true });
     expect(screen.getByTestId("options-error").textContent).toBe("Options change between turns");
     // The message goes when the turn ends.
     await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
@@ -396,7 +443,7 @@ describe("open session options", () => {
     await frame({ type: "snapshot", epoch: "e", event_seq: 4, snapshot: snapshot(opts(), "prompting") });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
     fireEvent.keyDown(box, { key: ".", ctrlKey: true });
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     expect(t.calls.some((c) => c.op === "session.set_options")).toBe(false);
     controller.dispose();
   });
@@ -408,7 +455,7 @@ describe("open session options", () => {
     fireEvent.click(chip());
     expect(dialog()).toBeTruthy();
     await frame({ type: "snapshot", epoch: "e", event_seq: 2, snapshot: snapshot(opts(), "prompting") });
-    expect(screen.queryByRole("dialog", { name: "Agent options" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Agent, model and mode" })).toBeNull();
     expect(document.activeElement).toBe(chip());
     expect(t.calls.some((c) => c.op === "session.set_options")).toBe(false);
     controller.dispose();
@@ -460,8 +507,8 @@ describe("open session options", () => {
       t.handlers["session.set_agent"] = () => ({ session_id: "s1", options: codexOptions() });
       const { controller } = await fork(t);
       fireEvent.click(chip());
-      fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
-      fireEvent.click(model("GPT-5\\.5,"));
+      fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
+      fireEvent.click(model("GPT-5\\.5$"));
       await tick();
       expect(t.calls.find((c) => c.op === "session.set_agent")!.params).toEqual({
         session_id: "s1",
@@ -476,9 +523,177 @@ describe("open session options", () => {
       const said = { turn_id: "t1", role: "user", blocks: [{ type: "text", text: "go on" }], timestamp: "", completed_at: null, duration_ms: null, model: null, usage: null };
       const { controller } = await fork(t, [said]);
       fireEvent.click(chip());
-      fireEvent.click(within(dialog()).getByRole("tab", { name: /^Codex/ }));
-      expect(model("GPT-5\\.5,").getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
+      expect(model("GPT-5\\.5$").getAttribute("aria-disabled")).toBe("true");
       controller.dispose();
     });
+  });
+});
+
+describe("Esc stops the agent", () => {
+  async function running(request = false) {
+    const t = new FakeTransport();
+    t.handlers["session.cancel"] = () => ({});
+    const client = new HostClient({ transport: t });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={controller}>
+        <SessionPanel workspaceId="w1" sessionId="s1" onSessionStarted={() => {}} />
+      </HostProvider>,
+    );
+    await tick();
+    const base = snapshot(opts(), "prompting");
+    await act(async () =>
+      t.frame({
+        subscription_id: "sub-1",
+        session_id: "s1",
+        type: "snapshot",
+        epoch: "e",
+        event_seq: 1,
+        snapshot: request
+          ? { ...base, pending_request: { kind: "plan_approval", request_id: "p1", plan_markdown: "1. do it" } }
+          : base,
+      } as never),
+    );
+    return { t, controller };
+  }
+  const cancels = (t: FakeTransport) => t.calls.filter((c) => c.op === "session.cancel");
+
+  it("asks to stop a running turn, and stops on the button", async () => {
+    const { t, controller } = await running();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    expect(cancels(t)).toHaveLength(0);
+    fireEvent.click(screen.getByText("Stop"));
+    await tick();
+    expect(cancels(t)).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("dismisses the confirm on a second Esc, from the box or the confirm", async () => {
+    const { t, controller } = await running();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    fireEvent.keyDown(screen.getByText("Keep going"), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    await tick();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("puts focus on Stop when Esc asks, so Enter confirms", async () => {
+    const { t, controller } = await running();
+    const box = composerBox();
+    box.focus();
+    fireEvent.keyDown(box, { key: "Escape" });
+    const stop = screen.getByRole("button", { name: "Stop" });
+    expect(document.activeElement).toBe(stop);
+    // Enter on a focused button clicks it.
+    fireEvent.click(stop);
+    await tick();
+    expect(cancels(t)).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("gives focus back to the box when Esc on the confirm takes it back", async () => {
+    const { controller } = await running();
+    const box = composerBox();
+    box.focus();
+    fireEvent.keyDown(box, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(document.activeElement).toBe(box);
+    controller.dispose();
+  });
+
+  it("keeps the confirm while the stop is under way, Esc from the box included", async () => {
+    const { t, controller } = await running();
+    t.handlers["session.cancel"] = () => new Promise(() => {});
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await tick();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("leaves Esc alone while an approval card is open", async () => {
+    const { t, controller } = await running(true);
+    expect(screen.getByText(/do it/)).toBeTruthy();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("does nothing with no turn running", async () => {
+    const t = new FakeTransport();
+    const client = new HostClient({ transport: t });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={controller}>
+        <SessionPanel workspaceId="w1" sessionId="s1" onSessionStarted={() => {}} />
+      </HostProvider>,
+    );
+    await tick();
+    await act(async () =>
+      t.frame({ subscription_id: "sub-1", session_id: "s1", type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts()) } as never),
+    );
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    controller.dispose();
+  });
+
+  it("leaves Esc to an open slash list, and the turn keeps running", async () => {
+    const { t, controller } = await running();
+    await act(async () =>
+      t.frame({
+        subscription_id: "sub-1",
+        session_id: "s1",
+        type: "event",
+        event: {
+          session_id: "s1",
+          seq: 2,
+          type: "session.commands",
+          payload: { commands: [{ name: "review", description: "Review", hint: null }] },
+        },
+      } as never),
+    );
+    fireEvent.change(composerBox(), { target: { value: "/" } });
+    expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    // The list is gone, so the next Esc asks to stop.
+    fireEvent.keyDown(composerBox(), { key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("leaves Esc to anything that already handled it", async () => {
+    const { t, controller } = await running();
+    const box = composerBox();
+    const claim = (e: Event) => e.preventDefault();
+    box.addEventListener("keydown", claim);
+    fireEvent.keyDown(box, { key: "Escape" });
+    box.removeEventListener("keydown", claim);
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    expect(cancels(t)).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("does not stop from a key pressed elsewhere in the composer", async () => {
+    const { controller } = await running();
+    fireEvent.keyDown(screen.getByLabelText("Stop agent"), { key: "Escape" });
+    expect(screen.queryByTestId("confirm-cancel")).toBeNull();
+    controller.dispose();
   });
 });

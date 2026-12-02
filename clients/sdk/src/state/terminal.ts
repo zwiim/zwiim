@@ -27,7 +27,8 @@ export type TerminalOutput =
   | { kind: "reset"; data: string }
   /** Write `data` after what is on screen. */
   | { kind: "append"; data: string }
-  | { kind: "exit" }
+  /** The process ended; `exitCode` null when a signal ended it or it is unknown. */
+  | { kind: "exit"; exitCode: number | null }
   /** Output was lost: fetch a fresh snapshot. */
   | { kind: "resync" };
 
@@ -53,7 +54,7 @@ export function applyTerminalSnapshot(
     // Gone on the host: keep what is on screen, just mark it ended.
     return {
       cursor: { seq: cursor.seq, synced: true, pending: [], overflowed: false, alive: false },
-      outputs: cursor.alive ? [{ kind: "exit" }] : [],
+      outputs: cursor.alive ? [{ kind: "exit", exitCode: null }] : [],
     };
   }
   if (cursor.overflowed) {
@@ -75,7 +76,8 @@ export function applyTerminalEvent(cursor: TerminalCursor, ev: TerminalEvent): T
   if (ev.type === "terminal.exit") {
     return {
       cursor: { ...cursor, alive: false },
-      outputs: cursor.alive ? [{ kind: "exit" }] : [],
+      // Once: a repeated exit never changes the code.
+      outputs: cursor.alive ? [{ kind: "exit", exitCode: ev.payload.exit_code ?? null }] : [],
     };
   }
   if (!cursor.synced) {

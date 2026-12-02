@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -50,6 +50,7 @@ import {
   type WorktreeRemoved,
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { clipBox } from "@/components/ui/popover";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   endZone,
@@ -63,13 +64,16 @@ import {
 } from "@/lib/layout-moves";
 import { rememberSidebarFolds, sidebarFolds, type SidebarFolds } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
+import { useShortcut } from "@/lib/shortcuts";
 import { WorkingMark } from "@/components/WorkingMark";
 import { cn } from "@/lib/utils";
 import { useOpenSettings } from "@/settings/open";
 import { focusMenu, moveMenuFocus } from "./ControlCenter";
 import { GithubCloneDialog, GithubMark, ProgressBar, cloneErrorLine } from "./GithubCloneDialog";
 import { GithubSignIn, useGithubSignInOffered } from "./Github";
+import { ArchiveWorktree } from "./ArchiveWorktree";
 import { NewWorktree } from "./NewWorktree";
+import { worktreeStatus, type WorktreeState } from "./worktree-status";
 import { PublishDialog, type PublishSubject } from "./PublishDialog";
 
 export interface SidebarProps {
@@ -82,8 +86,14 @@ export interface SidebarProps {
   remote: boolean;
   /** A read-only root session's Continue to a new worktree; each `nonce` is taken once, then `onContinued`. */
   continueRequest?: ContinueRequest | null;
+  /** The main area's Add repository (or first run's card): each new `n` runs its flow once. */
+  addRequest?: AddRequest;
   onContinued?(): void;
 }
+
+/** Add a project as the sidebar's + does: pick a folder, clone from GitHub, or a folder already known. */
+export type AddKind = { kind: "pick" } | { kind: "clone" } | { kind: "path"; path: string };
+export type AddRequest = AddKind & { n: number };
 
 /** One Continue click: the root to continue, and a number no earlier click used. */
 export interface ContinueRequest {
@@ -106,6 +116,15 @@ export function baseLabel(w: WorkspaceInfo): string | null {
 const HOVER_ACTION =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
 
+/**
+ * Before a chosen item runs, focus goes back to the menu's button: a dialog the item opens returns focus there
+ * on close, where the item itself, gone with the menu, would leave it nowhere.
+ */
+export function backToTrigger(e: React.MouseEvent, root: HTMLElement | null) {
+  if ((e.target as Element).closest('[role="menuitem"]'))
+    root?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true });
+}
+
 /** The `+` menu's items, as the account menu's. */
 const MENU_ITEM =
   "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-ui transition-colors disabled:opacity-50";
@@ -120,6 +139,32 @@ export function busyMessage(d: WorkspaceBusyDetails, verb = "archive"): string {
   ].filter(Boolean);
   const one = d.live_sessions + d.terminals === 1;
   return `${parts.join(", ") || "Work is still running"} — stop ${one ? "it" : "them"} to ${verb}.`;
+}
+
+/**
+ * The workspaces a click on their row selects, top to bottom as the sidebar
+ * shows them: folded groups and repositories hide theirs, archived worktrees
+ * are history. On a current Host a root's click opens a worktree instead, so
+ * it is not one of them.
+ */
+export function visibleWorkspaceOrder(
+  entries: readonly SidebarEntry[],
+  folds: SidebarFolds,
+  publishable: boolean,
+): string[] {
+  if (folds.workspaces) return [];
+  const order: string[] = [];
+  const add = (node: WorkspaceNode) => {
+    const w = node.workspace;
+    if (w.removed) return;
+    if (w.parent_workspace_id !== null || !publishable) order.push(w.workspace_id);
+    if (!folds.repositories.includes(w.workspace_id)) node.worktrees.forEach(add);
+  };
+  for (const entry of entries) {
+    if (entry.kind === "repo") add(entry.node);
+    else if (!folds.groups.includes(entry.group.group_id)) entry.repos.forEach(add);
+  }
+  return order;
 }
 
 export function Sidebar(props: SidebarProps) {
@@ -141,6 +186,13 @@ export function Sidebar(props: SidebarProps) {
   );
   // The root whose click is reading it or preparing its worktree.
   const [opening, setOpening] = useState<string | null>(null);
+  // A worktree the New worktree dialog just made: its row flashes in once.
+  const [fresh, setFresh] = useState<string | null>(null);
+  useEffect(() => {
+    if (fresh === null) return;
+    const t = window.setTimeout(() => setFresh(null), FRESH_MS);
+    return () => window.clearTimeout(t);
+  }, [fresh]);
   // One inspect or dialog at a time, from + or a root's click.
   const busy = adding || opening !== null || publishing !== null;
   const [folds, setFolds] = useState(sidebarFolds);
@@ -157,6 +209,12 @@ export function Sidebar(props: SidebarProps) {
   const menuRoot = useRef<HTMLDivElement>(null);
   const menuList = useRef<HTMLDivElement>(null);
   const menuPresence = usePresence(menu);
+  // Its width, as far as the sidebar's left edge: in a narrow sidebar the sidebar would cut off its icons.
+  const [menuRoom, setMenuRoom] = useState<number>();
+  useLayoutEffect(() => {
+    const node = menuRoot.current;
+    if (menu && node) setMenuRoom(node.getBoundingClientRect().right - clipBox(node).left - 4);
+  }, [menu]);
   // Not part of `busy`: a clone's `{ workspace_id }` opens its root while the dialog is still open.
   const [github, setGithub] = useState(false);
   // Failed clones this window put away; the Host expires them on its own.
@@ -218,6 +276,17 @@ export function Sidebar(props: SidebarProps) {
     props.onSelectWorkspace((last.worktree_id ?? last.workspace_id)!);
     setGithub(false);
   }, [clones, started]);
+
+  /** ⌘⌥↓ / ⌘⌥↑: the next or previous workspace in the list as shown, wrapping. */
+  function step(by: 1 | -1) {
+    const order = visibleWorkspaceOrder(moves.entries, folds, publishable);
+    if (order.length === 0) return;
+    const at = props.workspaceId === null ? -1 : order.indexOf(props.workspaceId);
+    const next = at === -1 ? (by === 1 ? 0 : order.length - 1) : (at + by + order.length) % order.length;
+    if (order[next] !== props.workspaceId) props.onSelectWorkspace(order[next]!);
+  }
+  useShortcut("next-worktree", () => step(1));
+  useShortcut("prev-worktree", () => step(-1));
 
   function fold(next: SidebarFolds) {
     setFolds(next);
@@ -354,6 +423,33 @@ export function Sidebar(props: SidebarProps) {
     if (root) void newWorktree(root.workspace_id);
   }, [request?.nonce]);
 
+  // The main area's Add repository, as the + does; each click runs once, as with Continue.
+  const addTaken = useRef(props.addRequest?.n ?? 0);
+  useEffect(() => {
+    const request = props.addRequest;
+    if (!request || request.n === addTaken.current) return;
+    addTaken.current = request.n;
+    if (request.kind === "pick") void addWorkspace();
+    else if (request.kind === "path") void addPath(request.path);
+    else {
+      setError(null);
+      setGithub(true);
+    }
+  }, [props.addRequest]);
+
+  /** A folder already known (a recent project): added as a picked one is. */
+  async function addPath(path: string) {
+    setError(null);
+    setLarge(null);
+    setAdding(true);
+    try {
+      if (publishable) await addPicked(path);
+      else await add(path, false);
+    } finally {
+      setAdding(false);
+    }
+  }
+
   /**
    * Adds the folder as a local Git repository, with no GitHub repository
    * (its first commit included), then opens its first worktree: roots are
@@ -417,13 +513,15 @@ export function Sidebar(props: SidebarProps) {
     opening,
     onOpenRoot: openRoot,
     onNewWorktree: (id: string) => void newWorktree(id),
+    fresh,
+    onFresh: setFresh,
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
       <div className="flex items-center pr-1">
         <button
-          className="text-muted-foreground hover:text-foreground text-2xs flex items-center gap-1 rounded-sm px-2 font-semibold tracking-wide uppercase transition-colors"
+          className="text-faint hover:text-foreground text-2xs flex h-6 items-center gap-1 rounded-sm px-2 font-semibold tracking-wide uppercase transition-colors"
           aria-expanded={!folds.workspaces}
           onClick={() => fold({ ...folds, workspaces: !folds.workspaces })}
         >
@@ -446,11 +544,13 @@ export function Sidebar(props: SidebarProps) {
           {menuPresence.mounted && (
             <div
               ref={menuList}
-              className="bg-card text-card-foreground ring-border presence-pop shadow-pop absolute top-full right-0 z-40 mt-1 w-52 origin-top-right rounded-xl p-1.5 ring-1 outline-none"
+              className="bg-card text-card-foreground ring-border presence-menu shadow-pop absolute top-full right-0 z-40 mt-1 w-52 rounded-xl p-1.5 ring-1 outline-none"
+              style={{ "--origin": "top right", maxWidth: menuRoom } as CSSProperties}
               role="menu"
               tabIndex={-1}
               aria-label="Add"
               data-state={menuPresence.state}
+              onClickCapture={(e) => backToTrigger(e, menuRoot.current)}
               aria-hidden={!menu || undefined}
               inert={!menu}
               onKeyDown={moveMenuFocus}
@@ -498,7 +598,11 @@ export function Sidebar(props: SidebarProps) {
           )}
         </div>
       </div>
-      {error && <p className="text-destructive px-2 text-xs">{error}</p>}
+      {error && (
+        <p className="text-destructive px-2 text-xs" role="alert">
+          {error}
+        </p>
+      )}
       {note && (
         <p
           className={cn("flex items-start gap-1 px-2 text-xs", note.alert ? "text-destructive" : "text-muted-foreground")}
@@ -1064,7 +1168,21 @@ type RowProps = SidebarProps & {
   onNewWorktree(rootId: string): void;
   /** A current Host: a root is selected only read-only, through its earlier-sessions row. */
   publishable: boolean;
+  /** The worktree just made from the New worktree dialog, whose row flashes in. */
+  fresh: string | null;
+  onFresh(id: string): void;
 };
+
+/** A worktree's dot by its most urgent session (DESIGN.md): brand is "needs you"; working breathes, neutral. */
+const STATUS_DOT: Record<WorktreeState, string> = {
+  needs_you: "bg-brand",
+  failed: "bg-destructive",
+  working: "bg-muted-foreground motion-safe:animate-breathe",
+  idle: "border-faint border",
+};
+
+/** How long a new worktree's row keeps its flash (the animation's own length, and a little more). */
+const FRESH_MS = 2000;
 
 function WorkspaceRow(props: RowProps) {
   const online = useOnline();
@@ -1087,6 +1205,11 @@ function WorkspaceRow(props: RowProps) {
   const base = baseLabel(w);
   const preparing = props.opening === w.workspace_id;
   const conflicts = useHost((s) => conflictView(s, w.workspace_id)?.line ?? null);
+  // A worktree's dot: its most urgent session, and how many it has (primitives, so a token re-renders nothing).
+  const sessions = props.node.sessions;
+  const dot = useHost((s) => worktreeStatus(sessions, s.sessions).state);
+  const dotLabel = useHost((s) => worktreeStatus(sessions, s.sessions).label);
+  const sessionCount = sessions?.length ?? 0;
   const { moves } = props;
   const standalone = isRoot && w.kind === "worktree";
   const source: LayoutRef = { kind: isRoot ? "workspace" : "worktree", id: w.workspace_id, standalone };
@@ -1105,6 +1228,8 @@ function WorkspaceRow(props: RowProps) {
         className={cn(
           "group hover:bg-sidebar-accent relative flex items-center rounded-md pr-1 transition-colors",
           (selected || holdsSelected) && "bg-sidebar-accent",
+          // A new worktree flashes in: a glow that settles, or only a fade with reduced motion.
+          props.fresh === w.workspace_id && "motion-safe:animate-line-flash motion-reduce:animate-fade-in",
           movable && moves.canDrag && "cursor-grab",
         )}
         {...(!w.removed && moves.dragProps(source, label))}
@@ -1127,7 +1252,7 @@ function WorkspaceRow(props: RowProps) {
           className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && "pl-2")}
           aria-current={selected || undefined}
           data-row={w.workspace_id}
-          title={base ?? undefined}
+          title={base ? `${label} · ${base}` : label}
           onClick={() => (isRoot ? props.onOpenRoot(w.workspace_id) : props.onSelectWorkspace(w.workspace_id))}
         >
           {working > 0 ? (
@@ -1135,9 +1260,7 @@ function WorkspaceRow(props: RowProps) {
             <WorkingMark className={isRoot ? "size-4" : undefined} />
           ) : isRoot && !w.is_git_repo ? (
             <Folder className="text-muted-foreground size-4 shrink-0" aria-label="Folder, not a Git repository" />
-          ) : isRoot ? (
-            <FolderGit2 className="text-muted-foreground size-4 shrink-0" />
-          ) : (
+          ) : isRoot ? null : (
             <GitBranch className="text-muted-foreground size-3.5 shrink-0" />
           )}
           <span
@@ -1145,7 +1268,7 @@ function WorkspaceRow(props: RowProps) {
               "truncate",
               // The name keeps its room; the branch beside it gives way first.
               isRoot && w.branch ? "max-w-[70%] shrink-0" : "min-w-0",
-              isRoot ? "font-medium" : "font-mono text-xs",
+              (isRoot || selected) && "font-medium",
               w.removed && "text-muted-foreground line-through",
             )}
           >
@@ -1162,11 +1285,20 @@ function WorkspaceRow(props: RowProps) {
                 <title>{conflicts}</title>
               </GitMerge>
             )}
-            {working > 0 && (
-              <span className="sr-only">{working} working</span>
-            )}
+            {isRoot && working > 0 && <span className="sr-only">{working} working</span>}
           </span>
         </button>
+        {!isRoot && !w.removed && sessionCount > 0 && (
+          <span
+            className="text-faint flex shrink-0 items-center gap-1 pr-1 text-xs tabular-nums"
+            role="img"
+            aria-label={dotLabel}
+            title={dotLabel}
+          >
+            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[dot])} />
+            <span aria-hidden>{sessionCount}</span>
+          </span>
+        )}
         {isRoot && w.is_git_repo && (
           <Button
             className={HOVER_ACTION}
@@ -1224,6 +1356,7 @@ function WorkspaceRow(props: RowProps) {
           onClose={() => setCreating(false)}
           onCreated={(id) => {
             props.onFold(w.workspace_id, false);
+            props.onFresh(id);
             props.onSelectWorkspace(id);
           }}
           onStarted={props.onSessionStarted}
@@ -1237,14 +1370,14 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {removing && !isRoot && (
-        <RemoveWorktree
+        <ArchiveWorktree
           workspace={w}
           onClose={() => setRemoving(false)}
           onRemoved={(r) => props.onNote(removalNote(r))}
         />
       )}
       {nested && !folded && (
-        <div className="border-sidebar-border animate-fade-in ml-[27px] flex flex-col gap-px border-l py-0.5 pl-1.5">
+        <div className="animate-fade-in flex flex-col gap-px py-0.5 pl-3">
           {worktrees
             .filter((n) => !n.workspace.removed)
             .map((n) => (
@@ -1316,106 +1449,6 @@ function branchOutcome(r: WorktreeRemoved): string | null {
   return null;
 }
 
-/**
- * Removal as the host decides it: a plain request first; the host answers
- * `workspace_busy` (nothing to confirm — stop the work) or `workspace_dirty`
- * (confirm the loss, then force). Force never bypasses the busy guard. The
- * host's Git settings decide whether the branch goes too; the host deletes it
- * only when no work is lost, and says why it kept it otherwise.
- */
-function RemoveWorktree({
-  workspace,
-  onClose,
-  onRemoved,
-}: {
-  workspace: WorkspaceInfo;
-  onClose(): void;
-  onRemoved(removed: WorktreeRemoved): void;
-}) {
-  const controller = useController();
-  const online = useOnline();
-  const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
-  const [phase, setPhase] = useState<RemovePhase>({ kind: "confirm" });
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Whether the host deletes the branch too; unknown reads as kept.
-  const [deletes, setDeletes] = useState(false);
-  const branch = worktreeLabel(workspace);
-
-  useEffect(() => {
-    if (!gitSettings) return;
-    let live = true;
-    controller.client.request("settings.get", {}).then(
-      (s) => live && setDeletes(s.values["git.delete_branch_on_remove"] === true),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [controller, gitSettings]);
-
-  const fate = deletes ? (
-    <>
-      Branch <span className="font-mono">{branch}</span> is deleted if its pull request merged or every commit is
-      pushed, and kept otherwise.
-    </>
-  ) : (
-    <>
-      Branch <span className="font-mono">{branch}</span> will be kept.
-    </>
-  );
-
-  async function remove(force: boolean) {
-    setPending(true);
-    setError(null);
-    try {
-      const removed = await controller.removeWorktree(workspace.workspace_id, { force });
-      onRemoved(removed);
-      onClose();
-    } catch (e) {
-      const busy = busyDetails(e);
-      const dirty = dirtyDetails(e);
-      if (busy) setPhase({ kind: "busy", message: busyMessage(busy) });
-      else if (dirty) setPhase({ kind: "dirty", changes: dirty.changes });
-      else setError(errorMessage(e));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <div className="bg-card animate-pop-in my-1 ml-2 flex flex-col gap-2 rounded-lg p-2.5 text-xs shadow-sm" role="alertdialog">
-      {phase.kind === "confirm" && (
-        <p>
-          Archive worktree <span className="font-mono">{branch}</span>? {fate}
-        </p>
-      )}
-      {phase.kind === "dirty" && (
-        <p>
-          {plural(phase.changes, "uncommitted change", "uncommitted changes")} will be lost. {fate}
-        </p>
-      )}
-      {phase.kind === "busy" && <p className="text-destructive">{phase.message}</p>}
-      {error && <p className="text-destructive">{error}</p>}
-      <div className="flex justify-end gap-1.5">
-        {/* Focus lands on the safe choice (DESIGN.md: never on the destructive one). */}
-        <Button size="xs" variant="ghost" autoFocus onClick={onClose}>
-          Cancel
-        </Button>
-        {phase.kind === "dirty" ? (
-          <Button size="xs" variant="destructive" disabled={pending || !online} onClick={() => remove(true)}>
-            Discard and archive
-          </Button>
-        ) : (
-          <Button size="xs" variant="destructive" disabled={pending || !online} onClick={() => remove(false)}>
-            {phase.kind === "busy" ? "Try again" : "Archive"}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 /** A row's `⋯`, drawn over the page so the scrolling list never clips it. */
 function RowMenu(props: {
   label: string;
@@ -1462,8 +1495,10 @@ function RowMenu(props: {
     ? {
         left: anchor.right,
         ...(up ? { bottom: window.innerHeight - anchor.top + 4 } : { top: anchor.bottom + 4 }),
-        transform: "translateX(-100%)",
-        transformOrigin: up ? "bottom right" : "top right",
+        // `translate`, not `transform`: the exit's keyframes animate `transform` and would drop the shift.
+        translate: "-100% 0",
+        // The exit scales toward the ⋯ (DESIGN.md "Motion"): the keyframes read `--origin`.
+        ...({ "--origin": up ? "bottom right" : "top right" } as CSSProperties),
       }
     : undefined;
 
@@ -1488,7 +1523,7 @@ function RowMenu(props: {
         createPortal(
           <div
             ref={list}
-            className="bg-card text-card-foreground ring-border presence-pop shadow-pop fixed z-50 w-52 rounded-xl p-1.5 ring-1 outline-none"
+            className="bg-card text-card-foreground ring-border presence-menu shadow-pop fixed z-50 w-52 rounded-xl p-1.5 ring-1 outline-none"
             style={style}
             role="menu"
             tabIndex={-1}
@@ -1497,6 +1532,7 @@ function RowMenu(props: {
             aria-hidden={!open || undefined}
             inert={!open}
             onKeyDown={moveMenuFocus}
+            onClickCapture={(e) => backToTrigger(e, root.current)}
           >
             {props.children}
           </div>,
@@ -1585,7 +1621,8 @@ function RepositoryMenu(props: {
                         )
                       }
                     >
-                      <span className="min-w-0 truncate pl-[26px]">{g.name}</span>
+                      <span aria-hidden className="size-4 shrink-0" />
+                      <span className="min-w-0 truncate">{g.name}</span>
                     </button>
                   ))}
                 </div>
@@ -1599,7 +1636,8 @@ function RepositoryMenu(props: {
                     })
                   }
                 >
-                  <span className="pl-[26px]">No group</span>
+                  <span aria-hidden className="size-4 shrink-0" />
+                  <span>No group</span>
                 </button>
                 <button
                   className={MENU_ITEM}

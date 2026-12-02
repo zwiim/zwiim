@@ -21,6 +21,7 @@ use crate::commands::folders::{self as folder_commands, FileTreeNode};
 use crate::commands::terminal::prepare_credential_env;
 use crate::db::entities::conversation::ConversationStatus;
 use crate::db::service::folder_service;
+use crate::file_search;
 use crate::git_harness::{self, GitCaller, GitHost, MergeMethod, PrAutoMerged, PrMerged};
 use crate::harness::ResolveStrategy;
 use crate::models::agent::AgentType;
@@ -32,7 +33,7 @@ use crate::web::auth::{ConnectionPath, Principal};
 use crate::workspace::resolve::{self, ResolveStarted};
 use crate::workspace::{self, WorkspaceInfo, WorktreeRemoved};
 use crate::workspace_browse::{self, BrowseEntry, BrowseListing};
-use crate::workspace_diff::{self, WorkspaceDiff};
+use crate::workspace_diff::{self, DiffOptions, DiffScope, WorkspaceDiff};
 
 type ZResult<T> = Result<Json<T>, ZwiimError>;
 
@@ -46,6 +47,7 @@ fn ok() -> ZResult<Value> {
 fn terminal_err(e: TerminalError) -> ZwiimError {
     match e {
         TerminalError::NotFound(_) => ZwiimError::not_found("Terminal not found"),
+        TerminalError::InvalidTitle(why) => ZwiimError::invalid_input(why),
         other => {
             tracing::warn!(error = %other, "[zwiim] terminal error translated to `internal`");
             ZwiimError::internal()
@@ -242,6 +244,19 @@ pub async fn host_folders(Extension(state): Extension<Arc<AppState>>) -> ZResult
         "worktrees": state.worktrees_dir.to_string_lossy(),
         "repositories": state.repos_dir.to_string_lossy(),
     })))
+}
+
+/// `host.recent_projects`: folders this Mac's agents worked in lately, from
+/// their own history, that still exist. The operator's alone, so the list
+/// never leaves the Mac (see the router).
+pub async fn host_recent_projects(Extension(state): Extension<Arc<AppState>>) -> ZResult<Value> {
+    let worktrees = state.worktrees_dir.clone();
+    let projects = tokio::task::spawn_blocking(move || {
+        crate::recent_projects::scan(&crate::recent_projects::Sources::system(), &worktrees)
+    })
+    .await
+    .map_err(|_| ZwiimError::internal())?;
+    Ok(Json(json!({ "projects": projects })))
 }
 
 /// `host.diagnostics`: what support needs to know about this Host — its
@@ -620,18 +635,35 @@ pub struct AgentSummary {
     /// The Host's defaults this agent offers, already current in `options`
     /// and `effort_by_model`; a field is `null` where none applies.
     pub defaults: crate::settings::AgentDefaults,
+    /// Added on this Host (`agent.add_from_registry`, `agent.save_custom`)
+    /// rather than shipped with Zwiim.
+    pub custom: bool,
+    /// For an added agent, where it came from: `registry` or `manual`.
+    pub source: Option<&'static str>,
+    /// For an added agent, what it runs; `null` for the others.
+    pub definition: Option<super::agents::CustomDefinition>,
 }
 
 /// The host's agents and whether each can be used. Detection only: nothing is
-/// installed.
-pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<Vec<AgentSummary>> {
+/// installed. A paired device is not told what an added agent runs (its
+/// command and arguments may name home paths or carry tokens): `definition`
+/// is null for it.
+pub async fn agent_list(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<crate::web::auth::Principal>>,
+) -> ZResult<Vec<AgentSummary>> {
+    let device = matches!(
+        principal,
+        Some(Extension(crate::web::auth::Principal::Device(_)))
+    );
     use crate::acp::error::AcpError;
     let settings =
         crate::db::service::agent_setting_service::list_map_by_agent_type(&state.db.conn)
             .await
             .map_err(db_error)?;
     let default_agent = crate::settings::default_agent(&state.db.conn).await;
-    let agents = crate::acp::registry::builtin_acp_agents();
+    let mut agents = crate::acp::registry::builtin_acp_agents();
+    agents.extend(crate::acp::custom_registry::all());
     let checks = futures::future::join_all(
         agents
             .iter()
@@ -685,6 +717,8 @@ pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<V
         if reason.is_none() && managed.is_some() && options.is_none() {
             crate::session_options::learn_in_background(state.clone(), agent);
         }
+        let (source, definition) = super::agents::custom_fields(agent);
+        let definition = definition.filter(|_| !device);
         out.push(AgentSummary {
             agent,
             name: crate::acp::registry::get_agent_meta(agent).name.to_string(),
@@ -702,6 +736,9 @@ pub async fn agent_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<V
             commands,
             default: default_agent == Some(agent),
             defaults,
+            custom: agent.custom_id().is_some(),
+            source,
+            definition,
         });
     }
     Ok(Json(out))
@@ -721,20 +758,75 @@ pub async fn agent_setup(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(params): ZJson<AgentSetupParams>,
 ) -> ZResult<crate::adapters::AdapterStatus> {
-    let Some(adapter) = crate::adapters::ManagedAdapter::for_agent(params.agent) else {
-        return Err(ZwiimError::invalid_request(
-            "only Claude Code and Codex are set up by the host",
-        ));
-    };
+    let adapter = managed_adapter(params.agent)?;
     crate::adapters::setup_in_background(adapter);
+    Ok(Json(adapter_status(&state, params.agent, adapter).await))
+}
+
+/// `agent.cancel_setup`: stop a running `agent.setup` download. What it
+/// fetched is discarded and an installed version stays. Answers with the
+/// adapter's state; a cancel with nothing running changes nothing.
+pub async fn agent_cancel_setup(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(params): ZJson<AgentSetupParams>,
+) -> ZResult<crate::adapters::AdapterStatus> {
+    let adapter = managed_adapter(params.agent)?;
+    crate::adapters::cancel_setup(adapter);
+    Ok(Json(adapter_status(&state, params.agent, adapter).await))
+}
+
+/// `agent.remove_download`: delete Zwiim's copy of a host-managed adapter.
+/// Its running sessions end once it is gone (they keep the files they have
+/// open until then); its chats and sign-in stay, and `agent.setup` downloads
+/// it again. Refused while it is being set up.
+pub async fn agent_remove_download(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(params): ZJson<AgentSetupParams>,
+) -> ZResult<crate::adapters::AdapterStatus> {
+    let adapter = managed_adapter(params.agent)?;
+    if crate::adapters::setting_up(adapter) {
+        return Err(ZwiimError::invalid_request(
+            "It is downloading. Cancel the download first.",
+        ));
+    }
+    match crate::adapters::remove_download(adapter).await {
+        // Only once the copy is gone: a removal that fails ends nothing.
+        Ok(_) => {
+            state
+                .connection_manager
+                .disconnect_by_agent_type(params.agent)
+                .await;
+        }
+        Err(crate::adapters::RemoveError::SettingUp) => {
+            return Err(ZwiimError::invalid_request(
+                "It is downloading. Cancel the download first.",
+            ))
+        }
+        Err(e) => {
+            tracing::warn!("[adapters] couldn't remove {}: {e}", adapter.id());
+            return Err(ZwiimError::internal());
+        }
+    }
+    Ok(Json(adapter_status(&state, params.agent, adapter).await))
+}
+
+fn managed_adapter(agent: AgentType) -> Result<crate::adapters::ManagedAdapter, ZwiimError> {
+    crate::adapters::ManagedAdapter::for_agent(agent)
+        .ok_or_else(|| ZwiimError::invalid_request("this agent is not set up by the host"))
+}
+
+async fn adapter_status(
+    state: &AppState,
+    agent: AgentType,
+    adapter: crate::adapters::ManagedAdapter,
+) -> crate::adapters::AdapterStatus {
     let setting =
-        crate::db::service::agent_setting_service::get_by_agent_type(&state.db.conn, params.agent)
+        crate::db::service::agent_setting_service::get_by_agent_type(&state.db.conn, agent)
             .await
             .ok()
             .flatten();
-    let env =
-        crate::commands::acp::build_runtime_env_from_setting(params.agent, setting.as_ref(), None);
-    Ok(Json(crate::adapters::status(adapter, &env)))
+    let env = crate::commands::acp::build_runtime_env_from_setting(agent, setting.as_ref(), None);
+    crate::adapters::status(adapter, &env)
 }
 
 // ─── agent sign-in ───────────────────────────────────────────────────────
@@ -1152,34 +1244,78 @@ pub struct WorktreeCreateParams {
     /// A branch from `git.branches` to start from; the root's HEAD when absent.
     #[serde(default)]
     pub base: Option<String>,
+    /// Start from open pull request `from_pr`'s branch instead (never with
+    /// `base`).
+    #[serde(default)]
+    pub from_pr: Option<u64>,
+    /// Run the repository's setup script in the new worktree; on when absent.
+    #[serde(default)]
+    pub run_setup: Option<bool>,
+}
+
+/// A new worktree, and how fetching its base went.
+#[derive(Serialize)]
+pub struct WorktreeCreated {
+    #[serde(flatten)]
+    pub info: WorkspaceInfo,
+    pub fetch: workspace::BaseFetch,
 }
 
 pub async fn workspace_create_worktree(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<WorktreeCreateParams>,
-) -> ZResult<WorkspaceInfo> {
+) -> ZResult<WorktreeCreated> {
+    let base = match (p.from_pr, p.base) {
+        (Some(_), Some(_)) => {
+            return Err(ZwiimError::invalid_input(
+                "Start from a branch or a pull request, not both",
+            ))
+        }
+        (Some(number), None) => {
+            let root = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+            if root.parent_id.is_some() {
+                return Err(ZwiimError::invalid_input(
+                    "Worktrees can only be created from a root workspace",
+                ));
+            }
+            let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
+            let mut host = GitHost::new(&state.db.conn, &state.data_dir);
+            host.gh = state.gh.as_deref();
+            let head = git_harness::pr_head(&host, &caller, number).await?;
+            // The pull request's branch is fetched from `origin`.
+            if !workspace::is_remote(&root.path, "origin").await {
+                return Err(ZwiimError::invalid_input(format!(
+                    "Pull request #{number}'s branch is fetched from the origin remote, and this repository has none"
+                )));
+            }
+            Some(format!("origin/{head}"))
+        }
+        (None, base) => base,
+    };
     let prefix =
         crate::settings::branch_prefix(&state.db.conn, state.gh.as_deref(), &gh_cwd()).await;
-    let info = workspace::create_worktree(
+    let (info, fetch) = workspace::create_worktree_fetched(
         &state.db,
         &state.emitter,
         &state.worktrees_dir,
         &p.workspace_id,
-        p.base.as_deref(),
+        base.as_deref(),
         prefix.as_deref(),
     )
     .await?;
     // The repository's setup script starts in its own terminal; neither the
     // reply nor an agent started there waits for it.
-    workspace::scripts::setup_new_worktree(
-        &state.db.conn,
-        &state.terminal_manager,
-        &state.emitter,
-        &info.workspace_id,
-        prepare_credential_env(&state.data_dir),
-    )
-    .await;
-    Ok(Json(info))
+    if p.run_setup.unwrap_or(true) {
+        workspace::scripts::setup_new_worktree(
+            &state.db.conn,
+            &state.terminal_manager,
+            &state.emitter,
+            &info.workspace_id,
+            prepare_credential_env(&state.data_dir),
+        )
+        .await;
+    }
+    Ok(Json(WorktreeCreated { info, fetch }))
 }
 
 #[derive(Deserialize)]
@@ -1227,6 +1363,14 @@ pub struct WorktreeRemoveParams {
     /// Discard uncommitted changes. Never overrides the running-work guard.
     #[serde(default)]
     pub force: bool,
+    /// Also delete the branch, where no work would be lost; the
+    /// `git.delete_branch_on_remove` setting decides when absent.
+    #[serde(default)]
+    pub delete_branch: Option<bool>,
+    /// With `force`: the uncommitted files the person saw. Any other change
+    /// is refused with `workspace_dirty` instead of discarded.
+    #[serde(default)]
+    pub discard: Option<Vec<String>>,
 }
 
 pub async fn workspace_remove_worktree(
@@ -1235,17 +1379,20 @@ pub async fn workspace_remove_worktree(
 ) -> ZResult<WorktreeRemoved> {
     let mut host = GitHost::new(&state.db.conn, &state.data_dir);
     host.gh = state.gh.as_deref();
-    let delete_branch = crate::settings::delete_branch_on_remove(&state.db.conn)
-        .await
-        .then_some(&host);
+    let delete = match p.delete_branch {
+        Some(delete) => delete,
+        None => crate::settings::delete_branch_on_remove(&state.db.conn).await,
+    };
+    let delete_branch = delete.then_some(&host);
     Ok(Json(
-        workspace::remove_worktree(
+        workspace::remove_worktree_discarding(
             &state.db,
             &state.emitter,
             &state.connection_manager,
             &state.terminal_manager,
             &p.workspace_id,
             p.force,
+            p.discard.as_deref(),
             delete_branch,
         )
         .await?,
@@ -1447,6 +1594,13 @@ pub struct TreeParams {
     pub path: Option<String>,
     #[serde(default)]
     pub max_depth: Option<usize>,
+    /// List what `.gitignore` (or `.ignore`, `.git/info/exclude`) names, marked
+    /// `ignored`. Absent, as from a caller older than revision 53: listed, unmarked.
+    #[serde(default)]
+    pub include_ignored: Option<bool>,
+    /// List dotfiles. Absent: listed.
+    #[serde(default)]
+    pub include_hidden: Option<bool>,
 }
 
 /// Re-root node paths returned for a subdirectory walk onto the workspace.
@@ -1465,7 +1619,7 @@ fn prefix_tree(nodes: &mut [FileTreeNode], prefix: &str) {
 pub async fn workspace_tree(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<TreeParams>,
-) -> ZResult<Vec<FileTreeNode>> {
+) -> ZResult<Vec<file_search::TreeEntry>> {
     let root = workspace::resolve(&state.db.conn, &p.workspace_id)
         .await?
         .path;
@@ -1486,6 +1640,19 @@ pub async fn workspace_tree(
     if let Some(rel) = sub {
         prefix_tree(&mut tree, rel);
     }
+    // A caller that asks for no rules gets every entry, as before revision 53.
+    if p.include_ignored.is_none() && p.include_hidden.is_none() {
+        return Ok(Json(file_search::unfiltered(tree)));
+    }
+    let rules = file_search::Rules {
+        include_ignored: p.include_ignored.unwrap_or(true),
+        include_hidden: p.include_hidden.unwrap_or(true),
+    };
+    let root = std::path::PathBuf::from(root);
+    let depth = p.max_depth;
+    let tree = tokio::task::spawn_blocking(move || file_search::filter_tree(&root, &dir, tree, rules, depth))
+        .await
+        .map_err(|_| ZwiimError::internal())?;
     Ok(Json(tree))
 }
 
@@ -1691,6 +1858,162 @@ pub async fn files_create(
     Ok(Json(json!({ "path": path })))
 }
 
+/// A Git repository's own files, which no file operation may touch.
+fn refuse_git_dir(path: &str) -> Result<(), ZwiimError> {
+    if std::path::Path::new(path)
+        .components()
+        // Any case: APFS and NTFS take `.GIT` for `.git`.
+        .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+    {
+        return Err(ZwiimError::invalid_input("Git's own files can't be changed here"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileRenameParams {
+    pub workspace_id: String,
+    pub path: String,
+    /// The new name, in the same folder.
+    pub new_name: String,
+}
+
+/// Rename a file or folder in place; a link is renamed, never what it points at.
+pub async fn files_rename(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileRenameParams>,
+) -> ZResult<Value> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    refuse_git_dir(&p.path)?;
+    refuse_git_dir(&p.new_name)?;
+    let path = folder_commands::rename_file_tree_entry(root, p.path, p.new_name).await?;
+    Ok(Json(json!({ "path": path.replace('\\', "/") })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileDeleteParams {
+    pub workspace_id: String,
+    pub path: String,
+}
+
+/// Delete a file, or a folder with what it holds; a link is removed, never
+/// what it points at.
+pub async fn files_delete(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileDeleteParams>,
+) -> ZResult<Value> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    refuse_git_dir(&p.path)?;
+    folder_commands::delete_file_tree_entry(root, p.path).await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileFindParams {
+    pub workspace_id: String,
+    pub query: String,
+    /// Folder to look in; the whole workspace when absent.
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub include_ignored: bool,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// A newer call with the same id stops this one.
+    #[serde(default)]
+    pub query_id: Option<String>,
+}
+
+/// Files by name, for the Files filter and quick open.
+pub async fn files_find(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileFindParams>,
+) -> ZResult<file_search::FindResult> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    if p.query.trim().is_empty() {
+        return Err(ZwiimError::invalid_input("Look for something"));
+    }
+    let (root, dir) = file_search::scope_dir(std::path::Path::new(&root), p.path.as_deref())?;
+    let rules = file_search::Rules {
+        include_ignored: p.include_ignored,
+        include_hidden: p.include_hidden,
+    };
+    let limit = p.limit.unwrap_or(file_search::FIND_LIMIT).clamp(1, file_search::RESULT_LIMIT_MAX);
+    let run = file_search::Run::start(p.query_id.map(|id| format!("files.find:{}:{id}", p.workspace_id)));
+    let stop = run.stop_flag();
+    let found = tokio::task::spawn_blocking(move || file_search::find(&root, &dir, &p.query, rules, limit, stop))
+        .await
+        .map_err(|_| ZwiimError::internal())?;
+    drop(run);
+    Ok(Json(found))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileSearchParams {
+    pub workspace_id: String,
+    pub query: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `query` is a regular expression.
+    #[serde(default)]
+    pub regex: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    #[serde(default)]
+    pub include_ignored: bool,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub query_id: Option<String>,
+}
+
+/// Lines in the workspace's text files that match.
+pub async fn files_search(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<FileSearchParams>,
+) -> ZResult<file_search::SearchResult> {
+    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
+        .await?
+        .path;
+    let re = file_search::pattern(
+        &p.query,
+        file_search::Matching {
+            regex: p.regex,
+            case_sensitive: p.case_sensitive,
+            whole_word: p.whole_word,
+        },
+    )?;
+    let (root, dir) = file_search::scope_dir(std::path::Path::new(&root), p.path.as_deref())?;
+    let rules = file_search::Rules {
+        include_ignored: p.include_ignored,
+        include_hidden: p.include_hidden,
+    };
+    let limit = p.limit.unwrap_or(file_search::SEARCH_LIMIT).clamp(1, file_search::RESULT_LIMIT_MAX);
+    let run = file_search::Run::start(p.query_id.map(|id| format!("files.search:{}:{id}", p.workspace_id)));
+    let stop = run.stop_flag();
+    let found = tokio::task::spawn_blocking(move || file_search::search(&root, &dir, &re, rules, limit, stop))
+        .await
+        .map_err(|_| ZwiimError::internal())?;
+    drop(run);
+    Ok(Json(found))
+}
+
 // ─── git ─────────────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -1817,6 +2140,22 @@ pub struct GitDiffParams {
     /// Workspace-relative path of one changed file: return its patch too.
     #[serde(default)]
     pub file: Option<String>,
+    /// What to compare (`git.diff_scopes`); the workspace's base by default.
+    #[serde(default)]
+    pub scope: DiffScope,
+    /// With `scope: "commit"` (`git.log_graph`): a hash `git.log` listed.
+    #[serde(default)]
+    pub commit: Option<String>,
+    #[serde(default)]
+    pub renames: bool,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+    /// With `file`: every line of it in the patch.
+    #[serde(default)]
+    pub whole_file: bool,
+    /// With `file`: an image's bytes before and after.
+    #[serde(default)]
+    pub images: bool,
 }
 
 pub async fn git_diff(
@@ -1824,8 +2163,16 @@ pub async fn git_diff(
     ZJson(p): ZJson<GitDiffParams>,
 ) -> ZResult<WorkspaceDiff> {
     let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let opts = DiffOptions {
+        scope: p.scope,
+        commit: p.commit,
+        renames: p.renames,
+        ignore_whitespace: p.ignore_whitespace,
+        whole_file: p.whole_file,
+        images: p.images,
+    };
     Ok(Json(
-        workspace_diff::diff(&folder, p.file.as_deref()).await?,
+        workspace_diff::diff_with(&folder, p.file.as_deref(), &opts).await?,
     ))
 }
 
@@ -1852,6 +2199,47 @@ pub async fn git_pr(
     ))
 }
 
+/// The repository's open pull requests a new worktree can start from.
+pub async fn git_prs(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<WorkspaceParams>,
+) -> ZResult<Value> {
+    workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
+    let mut host = GitHost::new(&state.db.conn, &state.data_dir);
+    host.gh = state.gh.as_deref();
+    let prs = git_harness::open_prs(&host, &caller).await?;
+    Ok(Json(json!({ "pull_requests": prs })))
+}
+
+/// Push the worktree's branch to its remote, setting the upstream where it
+/// isn't that branch yet. Never forces.
+pub async fn git_push(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<WorkspaceParams>,
+) -> ZResult<Value> {
+    let row = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    if row.parent_id.is_none() {
+        return Err(ZwiimError::invalid_input(
+            "Only a worktree's branch is pushed here, not the repository folder's",
+        ));
+    }
+    let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
+    let mut host = GitHost::new(&state.db.conn, &state.data_dir);
+    host.gh = state.gh.as_deref();
+    let pushed =
+        match git_harness::execute(&host, &caller, git_harness::GitOp::Push { remote: None })
+            .await?
+        {
+            git_harness::GitOutcome::Push(pushed) => pushed,
+            _ => return Err(ZwiimError::internal()),
+        };
+    state.host_feed.nudge_pr(&p.workspace_id);
+    Ok(Json(
+        json!({ "remote": pushed.remote, "branch": pushed.branch }),
+    ))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitPrMergeParams {
@@ -1863,10 +2251,15 @@ pub struct GitPrMergeParams {
     /// Defaults to the repository's preferred method.
     #[serde(default)]
     pub method: Option<MergeMethod>,
+    /// Merge one held only by required checks or review with the user's
+    /// admin rights (`gh pr merge --admin`). Offered where the pull request
+    /// says `can_bypass`.
+    #[serde(default)]
+    pub admin: bool,
 }
 
-/// Merge the workspace's pull request now. Never queues an automatic merge,
-/// bypasses branch protection or deletes the branch.
+/// Merge the workspace's pull request now. Never queues an automatic merge
+/// or deletes the branch; bypasses branch protection only with `admin`.
 pub async fn git_pr_merge(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -1875,7 +2268,7 @@ pub async fn git_pr_merge(
     workspace::resolve(&state.db.conn, &p.workspace_id).await?;
     let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
     let host = GitHost::new(&state.db.conn, &state.data_dir);
-    let result = git_harness::merge_pr(&host, &caller, p.number, &p.head_sha, p.method).await;
+    let result = git_harness::merge_pr(&host, &caller, p.number, &p.head_sha, p.method, p.admin).await;
     let by = match principal.as_deref() {
         Some(Principal::Device(id)) => id.as_str(),
         Some(Principal::Host) => "host",
@@ -1885,6 +2278,7 @@ pub async fn git_pr_merge(
         workspace_id = %p.workspace_id,
         number = p.number,
         by,
+        admin = p.admin,
         outcome = result.as_ref().err().map_or("merged", |e| e.code.as_str()),
         "[git] pull request merge"
     );
@@ -2331,6 +2725,24 @@ pub async fn terminal_kill(
     ok()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalRenameParams {
+    pub terminal_id: String,
+    pub title: String,
+}
+
+pub async fn terminal_rename(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<TerminalRenameParams>,
+) -> ZResult<Value> {
+    let title = state
+        .terminal_manager
+        .rename(&p.terminal_id, &p.title, &state.emitter)
+        .map_err(terminal_err)?;
+    Ok(Json(json!({ "title": title })))
+}
+
 pub async fn terminal_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<Value> {
     let workspaces = workspace::list(&state.db.conn).await?;
     let terminals = state
@@ -2741,6 +3153,9 @@ pub struct SessionSummary {
     /// Prompts queued behind the running turn; absent when none are.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub follow_ups: Vec<crate::follow_ups::Queued>,
+    /// What its live agent waits on the person for; absent when nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attention: Option<session::Attention>,
 }
 
 impl From<session::SessionInfo> for SessionSummary {
@@ -2755,6 +3170,7 @@ impl From<session::SessionInfo> for SessionSummary {
             created_at: s.created_at,
             updated_at: s.updated_at,
             follow_ups: s.follow_ups,
+            attention: s.attention,
         }
     }
 }

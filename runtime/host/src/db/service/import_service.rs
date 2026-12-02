@@ -504,6 +504,7 @@ async fn import_one(
         session_id: NotSet,
         unreachable_turn: Set(None),
         follow_ups: Set(None),
+        instructions_delivered: Set(None),
     };
     conv.insert(conn).await?;
     Ok(ImportOutcome::Imported)
@@ -954,6 +955,7 @@ mod tests {
             session_id: NotSet,
             unreachable_turn: Set(None),
             follow_ups: Set(None),
+            instructions_delivered: Set(None),
         }
         .insert(&db.conn)
         .await
@@ -1244,6 +1246,7 @@ mod tests {
             session_id: NotSet,
             unreachable_turn: Set(None),
             follow_ups: Set(None),
+            instructions_delivered: Set(None),
         }
         .insert(&db.conn)
         .await

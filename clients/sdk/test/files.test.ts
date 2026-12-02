@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeBase64, hasFileRanges, RANGE_BYTES, readChunks, readFile, readRange, type FileReader } from "../src";
+import { decodeBase64, hasFileRanges, listFolder, RANGE_BYTES, readChunks, readFile, readRange, type FileReader } from "../src";
 
 const b64 = (bytes: Uint8Array) => {
   let bin = "";
@@ -27,6 +27,35 @@ function fakeHost(file: Uint8Array, ranges = true) {
 }
 
 const pattern = (n: number) => Uint8Array.from({ length: n }, (_, i) => i % 251);
+
+describe("folder listings", () => {
+  it("asks for ignored and hidden files only from a Host that filters", async () => {
+    const list = async (capabilities: string[], path: string, rules?: { ignored?: boolean; hidden?: boolean }) => {
+      const calls: any[] = [];
+      const client = {
+        state: { compat: { status: "compatible", capabilities } },
+        request: async (op: string, params: any) => {
+          calls.push({ op, params });
+          return [];
+        },
+      } as unknown as FileReader;
+      await listFolder(client, "w1", path, rules);
+      return calls[0];
+    };
+    expect(await list(["workspace.tree_filter"], "src", { ignored: true })).toEqual({
+      op: "workspace.tree",
+      params: { workspace_id: "w1", path: "src", max_depth: 1, include_ignored: true, include_hidden: false },
+    });
+    expect((await list(["workspace.tree_filter"], "")).params).toEqual({
+      workspace_id: "w1",
+      max_depth: 1,
+      include_ignored: false,
+      include_hidden: false,
+    });
+    // An older Host refuses fields it doesn't know.
+    expect((await list([], "src", { ignored: true, hidden: true })).params).toEqual({ workspace_id: "w1", path: "src", max_depth: 1 });
+  });
+});
 
 describe("file reads", () => {
   it("asks for the hidden-file guard only from a Host that offers it", async () => {

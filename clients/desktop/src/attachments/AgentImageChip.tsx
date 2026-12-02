@@ -10,12 +10,22 @@ const CHIP = "bg-muted inline-flex h-7 max-w-56 min-w-0 items-center gap-1.5 rou
  * preview, which shows the picture. `compact` fits it in a tool call's row.
  * Spans and buttons only: it sits inside Markdown paragraphs.
  */
-export function AgentImageChip({ path, name, compact }: { path: string; name?: string; compact?: boolean }) {
+export function AgentImageChip({
+  path,
+  name,
+  compact,
+  className,
+}: {
+  path: string;
+  name?: string;
+  compact?: boolean;
+  className?: string;
+}) {
   const links = useContext(FileLinksContext);
   const label = name ?? path.split("/").pop() ?? path;
   const { icon: Icon, color } = fileIcon(path);
   return (
-    <span className={cn("inline-flex", compact && "min-w-0")} data-testid="agent-image">
+    <span className={cn("inline-flex", compact && "min-w-0", className)} data-testid="agent-image">
       <button
         type="button"
         className={cn(

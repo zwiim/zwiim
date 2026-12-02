@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
 import { Workbench } from "@/App";
@@ -13,23 +13,36 @@ import {
 } from "@/lib/appearance";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
+import { prefersReducedMotion } from "@/lib/motion";
 import { platform } from "@/lib/platform";
 import {
   codeLigatures,
   colorVision,
   fonts,
   markdownStyle,
+  palette,
+  reduceMotion,
   rememberCodeLigatures,
   rememberColorVision,
   rememberFonts,
+  rememberPalette,
+  rememberReduceMotion,
   rememberSoftDark,
   rememberWelcomed,
   rememberZoom,
   softDark,
   zoom,
 } from "@/lib/prefs";
+import { applyTheme } from "@/lib/theme";
+import boot from "../public/theme-boot.js?raw";
 import { FakeTransport, tick } from "./fakes";
-import { openSettings } from "./ui";
+import { on, openSettings } from "./ui";
+
+// Vitest hands CSS imports back empty, so read the file; the package has no Node types.
+declare const process: { cwd(): string };
+const node = (m: string): Promise<any> => import(/* @vite-ignore */ m);
+const [fs, path] = await Promise.all(["node:fs", "node:path"].map(node));
+const styles: string = fs.readFileSync(path.join(process.cwd(), "src", "styles.css"), "utf8");
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -37,8 +50,9 @@ beforeEach(() => {
   rememberWelcomed();
   const root = document.documentElement;
   root.style.removeProperty("--font-mono");
-  root.classList.remove("no-code-ligatures", "soft-dark");
+  root.classList.remove("no-code-ligatures", "soft-dark", "reduce-motion", "switching-theme", "dark");
   root.removeAttribute("data-color-vision");
+  root.removeAttribute("data-palette");
 });
 
 function bridge(extra: Partial<NativeBridge> = {}): NativeBridge {
@@ -158,6 +172,93 @@ describe("appearance preferences", () => {
     expect(root.hasAttribute("data-color-vision")).toBe(false);
     stop();
   });
+
+  it("starts Warm, keeps only known palettes, and remembers Reduce motion", () => {
+    expect(palette()).toBe("warm");
+    rememberPalette("cool");
+    expect(palette()).toBe("cool");
+    window.localStorage.setItem("zwiim.desktop.palette", JSON.stringify("neon"));
+    expect(palette()).toBe("warm");
+    expect(reduceMotion()).toBe(false);
+    rememberReduceMotion(true);
+    expect(reduceMotion()).toBe(true);
+  });
+
+  it("marks the window with the palette and Reduce motion at once, and follows changes", () => {
+    const root = document.documentElement;
+    const stop = watchAppearance(bridge());
+    expect(root.getAttribute("data-palette")).toBe("warm");
+    expect(root.classList.contains("reduce-motion")).toBe(false);
+    rememberPalette("cool");
+    rememberReduceMotion(true);
+    expect(root.getAttribute("data-palette")).toBe("cool");
+    expect(root.classList.contains("reduce-motion")).toBe(true);
+    rememberReduceMotion(false);
+    expect(root.classList.contains("reduce-motion")).toBe(false);
+    stop();
+  });
+
+  describe("without transitions", () => {
+    const root = document.documentElement;
+    let frames: FrameRequestCallback[];
+    beforeEach(() => {
+      frames = [];
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("suppresses transitions for one frame while the theme switches", () => {
+      applyTheme("dark");
+      expect(root.classList.contains("dark")).toBe(true);
+      expect(root.classList.contains("switching-theme")).toBe(true);
+      frames.forEach((cb) => cb(0));
+      expect(root.classList.contains("switching-theme")).toBe(false);
+    });
+
+    it("suppresses transitions for one frame while the palette switches, but not at start", () => {
+      const stop = watchAppearance(bridge());
+      expect(root.classList.contains("switching-theme")).toBe(false);
+      rememberPalette("cool");
+      expect(root.classList.contains("switching-theme")).toBe(true);
+      frames.forEach((cb) => cb(0));
+      expect(root.classList.contains("switching-theme")).toBe(false);
+      stop();
+    });
+  });
+
+  it("paints the saved palette, softer dark and Reduce motion before the app loads", () => {
+    const root = document.documentElement;
+    const run = () => {
+      root.removeAttribute("data-palette");
+      root.classList.remove("reduce-motion", "soft-dark");
+      new Function(boot)();
+    };
+    run();
+    expect(root.getAttribute("data-palette")).toBe("warm");
+    expect(root.classList.contains("reduce-motion")).toBe(false);
+    expect(root.classList.contains("soft-dark")).toBe(false);
+    rememberPalette("cool");
+    rememberReduceMotion(true);
+    rememberSoftDark(true);
+    run();
+    expect(root.getAttribute("data-palette")).toBe("cool");
+    expect(root.classList.contains("reduce-motion")).toBe(true);
+    expect(root.classList.contains("soft-dark")).toBe(true);
+    window.localStorage.setItem("zwiim.desktop.palette", "{not json");
+    run();
+    expect(root.getAttribute("data-palette")).toBe("warm");
+  });
+
+  it("makes Tailwind's motion-reduce and motion-safe variants follow the Reduce motion class", () => {
+    expect(styles).toMatch(/@custom-variant motion-reduce \{[^]*?:root\.reduce-motion/);
+    expect(styles).toMatch(/@custom-variant motion-safe \{[^]*?:root:not\(\.reduce-motion\)/);
+  });
+
+  it("counts the Reduce motion setting as reduced motion", () => {
+    expect(prefersReducedMotion()).toBe(false);
+    rememberReduceMotion(true);
+    expect(prefersReducedMotion()).toBe(true);
+  });
 });
 
 describe("Appearance settings", () => {
@@ -166,9 +267,13 @@ describe("Appearance settings", () => {
     const dialog = openSettings("Appearance");
     fireEvent.click(dialog.getByRole("button", { name: "Larger zoom" }));
     expect(zoom()).toBe(1.1);
-    expect(dialog.getByTitle("Reset zoom").textContent).toBe("110%");
-    fireEvent.click(dialog.getByTitle("Reset zoom"));
+    expect(dialog.getByRole("spinbutton", { name: "Zoom" }).textContent).toBe("110%");
+    // Reset is its own button; Space on the value resets nothing.
+    fireEvent.keyDown(dialog.getByRole("spinbutton", { name: "Zoom" }), { key: " " });
+    expect(zoom()).toBe(1.1);
+    fireEvent.click(dialog.getByRole("button", { name: "Reset zoom" }));
     expect(zoom()).toBe(1);
+    expect((dialog.getByRole("button", { name: "Reset zoom" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.keyDown(window, { key: "-", ...mod });
     fireEvent.keyDown(window, { key: "-", ...mod });
@@ -236,7 +341,7 @@ describe("Appearance settings", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Larger terminal text size" }));
     expect(fonts().terminalSize).toBe(13);
     expect(dialog.getByText("13px")).toBeTruthy();
-    fireEvent.click(dialog.getByText("13px"));
+    fireEvent.click(dialog.getByRole("button", { name: "Reset terminal text size" }));
     expect(fonts().terminalSize).toBe(12);
     c.dispose();
   });
@@ -287,10 +392,53 @@ describe("Appearance settings", () => {
 
     const preview = () => within(dialog.getByTestId("markdown-style-preview")).getByTestId("markdown");
     expect(preview().className).not.toContain("markdown-book");
-    fireEvent.change(dialog.getByRole("combobox", { name: "Markdown files" }), { target: { value: "book" } });
+    fireEvent.click(within(dialog.getByRole("radiogroup", { name: "Markdown files" })).getByRole("radio", { name: "Book" }));
     expect(markdownStyle()).toBe("book");
     await tick();
     expect(preview().className).toContain("markdown-book");
     c.dispose();
+  });
+  it("picks the palette from preview cards, with arrows, and applies it", async () => {
+    const stop = watchAppearance(bridge());
+    const c = await mount(bridge());
+    const dialog = openSettings("Appearance");
+    const group = dialog.getByRole("radiogroup", { name: "Palette" });
+    const card = (name: string) => within(group).getByRole("radio", { name });
+    expect(card("Warm").getAttribute("aria-checked")).toBe("true");
+    expect(card("Cool").getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(card("Cool"));
+    expect(palette()).toBe("cool");
+    expect(document.documentElement.getAttribute("data-palette")).toBe("cool");
+    expect(card("Cool").getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(card("Cool"), { key: "ArrowLeft" });
+    expect(document.documentElement.getAttribute("data-palette")).toBe("warm");
+    fireEvent.keyDown(card("Warm"), { key: "ArrowRight" });
+    expect(document.documentElement.getAttribute("data-palette")).toBe("cool");
+    c.dispose();
+    stop();
+  });
+
+  it("draws each palette card in the colors of the window's current mode", async () => {
+    const c = await mount(bridge());
+    const dialog = openSettings("Appearance");
+    const warm = () => dialog.getByRole("radio", { name: "Warm" }).querySelector<HTMLElement>("[data-swatch]")!;
+    expect(warm().style.backgroundColor).toBe("rgb(250, 249, 246)");
+    act(() => document.documentElement.classList.add("dark"));
+    await tick();
+    expect(warm().style.backgroundColor).toBe("rgb(28, 27, 25)");
+    c.dispose();
+  });
+
+  it("turns Reduce motion on and off", async () => {
+    const stop = watchAppearance(bridge());
+    const c = await mount(bridge());
+    const dialog = openSettings("Appearance");
+    fireEvent.click(dialog.getByRole("switch", { name: "Reduce motion" }));
+    expect(reduceMotion()).toBe(true);
+    expect(document.documentElement.classList.contains("reduce-motion")).toBe(true);
+    fireEvent.click(dialog.getByRole("switch", { name: "Reduce motion" }));
+    expect(document.documentElement.classList.contains("reduce-motion")).toBe(false);
+    c.dispose();
+    stop();
   });
 });

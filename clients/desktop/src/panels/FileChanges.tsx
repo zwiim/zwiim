@@ -1,13 +1,14 @@
-// A whole file with its changes marked, as the diff tab shows it: unchanged
+// A whole file with its changes marked, as the file viewer's Changes shows it: unchanged
 // stretches folded behind bars, in one column or old beside new.
 
-import { Fragment, useMemo } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { fileSegments, revealStep, type FileLine } from "@zwiim/sdk";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
 import type { DiffLayout } from "@/lib/prefs";
 import { splitRows } from "@/lib/split";
 import { cn } from "@/lib/utils";
+import { wordHighlights, type Range } from "./diff/word-diff";
 
 // Line tints are theme tokens (`--add-bg`/`--del-bg`), tuned for light and dark.
 const TINT: Record<FileLine["kind"], string> = {
@@ -21,6 +22,13 @@ const SIGN_COLOR: Record<FileLine["kind"], string> = {
   del: "text-destructive",
   ctx: "",
 };
+const WORD: Record<FileLine["kind"], string> = { add: "bg-done/25", del: "bg-destructive/25", ctx: "" };
+
+/** What a line shows beyond its text: its colors and changed words. */
+interface LineExtras {
+  colors: Map<FileLine, ThemedToken[]>;
+  words: Map<FileLine, Range[]> | null;
+}
 
 export function FileChanges({
   path,
@@ -28,6 +36,7 @@ export function FileChanges({
   layout,
   opened,
   onReveal,
+  words = false,
 }: {
   /** The file's path, which names its language. */
   path?: string;
@@ -36,9 +45,15 @@ export function FileChanges({
   /** Lines revealed per fold, keyed by the fold's first line. */
   opened: Readonly<Record<number, number>>;
   onReveal(at: number, more: number): void;
+  /** Mark the words that changed between a removed line and the added one in its place. */
+  words?: boolean;
 }) {
-  const segments = fileSegments(lines, opened);
-  const colors = useLineColors(lines, path ? languageFor(path) : null);
+  const segments = useMemo(() => fileSegments(lines, opened), [lines, opened]);
+  // Only the lines drawn are colored and word-marked: a big file costs what it shows.
+  const visible = useMemo(() => segments.flatMap((s) => (s.kind === "lines" ? lines.slice(s.from, s.to) : [])), [segments, lines]);
+  const colors = useLineColors(visible, path ? languageFor(path) : null);
+  const marks = useMemo(() => (words ? wordHighlights(visible) : null), [words, visible]);
+  const extras: LineExtras = { colors, words: marks };
   const columns = layout === "split" ? 6 : 4;
   return (
     <table className="w-full table-fixed border-collapse font-mono text-xs leading-5" data-testid="file-changes">
@@ -82,8 +97,8 @@ export function FileChanges({
             <Fragment key={`lines-${s.from}`}>
               {splitRows(lines.slice(s.from, s.to)).map((r, i) => (
                 <tr key={i} className="align-top">
-                  <SplitHalf line={r.left} side="old" colors={colors} />
-                  <SplitHalf line={r.right} side="new" colors={colors} />
+                  <SplitHalf line={r.left} side="old" extras={extras} />
+                  <SplitHalf line={r.right} side="new" extras={extras} />
                 </tr>
               ))}
             </Fragment>
@@ -94,7 +109,7 @@ export function FileChanges({
                   <Gutter n={l.old} kind={l.kind} />
                   <Gutter n={l.new} kind={l.kind} />
                   <td className={cn("text-center select-none", SIGN_COLOR[l.kind])}>{SIGN[l.kind]}</td>
-                  <Text text={l.text} tokens={colors.get(l)} />
+                  <Text line={l} extras={extras} />
                 </tr>
               ))}
             </Fragment>
@@ -106,11 +121,7 @@ export function FileChanges({
 }
 
 function Gutter({ n, kind }: { n: number | null; kind: FileLine["kind"] }) {
-  return (
-    <td className={cn("text-muted-foreground pr-2 text-right tabular-nums select-none", TINT[kind])}>
-      {n ?? ""}
-    </td>
-  );
+  return <td className={cn("text-muted-foreground pr-2 text-right tabular-nums select-none", TINT[kind])}>{n ?? ""}</td>;
 }
 
 /**
@@ -136,22 +147,48 @@ function useLineColors(lines: readonly FileLine[], lang: string | null): Map<Fil
   }, [oldLines, newLines, oldTokens, newTokens]);
 }
 
-function Text({ text, tokens }: { text: string; tokens?: ThemedToken[] }) {
+/** A line's text, colored, with its changed words marked. */
+function LineText({ line, extras }: { line: FileLine; extras: LineExtras }) {
+  const tokens = extras.colors.get(line);
+  const ranges = extras.words?.get(line);
+  if (!line.text) return " ";
+  if (!ranges) return tokens ? <TokenLine tokens={tokens} /> : line.text;
+  const pieces: { content: string; style?: unknown }[] = tokens ?? [{ content: line.text }];
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const p of pieces) {
+    const end = at + p.content.length;
+    const cuts = [at, ...ranges.flat().filter((c) => c > at && c < end), end];
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const [from, to] = [cuts[k]!, cuts[k + 1]!];
+      const marked = ranges.some(([a, b]) => from >= a && to <= b);
+      out.push(
+        <span
+          key={`${from}`}
+          className={cn("tok", marked && cn("rounded-xs", WORD[line.kind]))}
+          style={p.style as React.CSSProperties | undefined}
+        >
+          {p.content.slice(from - at, to - at)}
+        </span>,
+      );
+    }
+    at = end;
+  }
+  return out;
+}
+
+const textClass = "break-all whitespace-pre-wrap";
+
+function Text({ line, extras }: { line: FileLine; extras: LineExtras }) {
   return (
-    <td className="pr-4 break-all whitespace-pre-wrap">{text && tokens ? <TokenLine tokens={tokens} /> : text || " "}</td>
+    <td className={cn("pr-4", textClass)}>
+      <LineText line={line} extras={extras} />
+    </td>
   );
 }
 
 /** One side of a split row; a side with no line is a faint blank. */
-function SplitHalf({
-  line,
-  side,
-  colors,
-}: {
-  line: FileLine | null;
-  side: "old" | "new";
-  colors: Map<FileLine, ThemedToken[]>;
-}) {
+function SplitHalf({ line, side, extras }: { line: FileLine | null; side: "old" | "new"; extras: LineExtras }) {
   const edge = side === "new" && "border-l";
   if (!line) return <td colSpan={3} className={cn("bg-muted", edge)} />;
   return (
@@ -160,8 +197,8 @@ function SplitHalf({
         {side === "old" ? line.old : line.new}
       </td>
       <td className={cn("text-center select-none", TINT[line.kind], SIGN_COLOR[line.kind])}>{SIGN[line.kind]}</td>
-      <td className={cn("pr-4 break-all whitespace-pre-wrap", TINT[line.kind])}>
-        {line.text && colors.get(line) ? <TokenLine tokens={colors.get(line)!} /> : line.text || " "}
+      <td className={cn("pr-4", textClass, TINT[line.kind])}>
+        <LineText line={line} extras={extras} />
       </td>
     </>
   );

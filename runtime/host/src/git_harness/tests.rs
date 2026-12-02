@@ -1662,7 +1662,77 @@ async fn merge_with(fx: &Fixture, gh: &Path, head: &str) -> Result<PrMerged, Git
         gh: Some(gh),
         ..fx.host()
     };
-    merge_pr(&host, &fx.caller, 5, head, None).await
+    merge_pr(&host, &fx.caller, 5, head, None, false).await
+}
+
+async fn admin_merge(fx: &Fixture, gh: &Path) -> Result<PrMerged, GitError> {
+    let host = GitHost {
+        gh: Some(gh),
+        ..fx.host()
+    };
+    merge_pr(&host, &fx.caller, 5, "h1", None, true).await
+}
+
+#[tokio::test]
+async fn an_admin_merge_asks_gh_for_admin_only_when_asked_and_only_past_checks() {
+    let fx = workspace(true).await;
+    let blocked = pr_state_json(5, "OPEN", "BLOCKED", "h1", false);
+    let merged = pr_state_json(5, "MERGED", "UNKNOWN", "h1", false);
+
+    // Held by required checks: admin merges past them, with --admin.
+    let (gh, calls) = merge_gh(&fx, &blocked, &merged);
+    let done = admin_merge(&fx, &gh).await.unwrap();
+    assert_eq!(done.method, MergeMethod::Merge);
+    let log = std::fs::read_to_string(&calls).unwrap();
+    let merge: Vec<&str> = log.lines().filter(|l| l.starts_with("pr merge")).collect();
+    assert_eq!(merge.len(), 1, "{log}");
+    assert!(
+        merge[0].starts_with("pr merge 5 --merge --admin --match-head-commit h1 |"),
+        "{log}"
+    );
+
+    // A merge GitHub would do anyway never carries --admin.
+    let clean = pr_state_json(5, "OPEN", "CLEAN", "h1", false);
+    let (gh, calls) = merge_gh(&fx, &clean, &merged);
+    admin_merge(&fx, &gh).await.unwrap();
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert!(
+        log.contains("pr merge 5 --merge --match-head-commit h1"),
+        "{log}"
+    );
+    assert!(!log.contains("--admin"), "{log}");
+
+    // Conflicts, a stale base, a draft or a settled one: refused before gh runs.
+    for (status, state) in [
+        ("DIRTY", "OPEN"),
+        ("BEHIND", "OPEN"),
+        ("DRAFT", "OPEN"),
+        ("CLEAN", "MERGED"),
+    ] {
+        let view = pr_state_json(5, state, status, "h1", false);
+        let (gh, calls) = merge_gh(&fx, &view, &view);
+        let err = admin_merge(&fx, &gh).await.unwrap_err();
+        assert_eq!(err.code, GitErrorCode::NotMergeable, "{status} {state}");
+        let log = std::fs::read_to_string(&calls).unwrap();
+        assert!(!log.contains("pr merge"), "{log}");
+    }
+
+    // GitHub refusing the admin merge comes back as its words.
+    let flag = fx.tmp.path().join("never");
+    let _ = std::fs::remove_file(fx.tmp.path().join("gh-calls"));
+    let (gh, _) = fake_gh(
+        fx.tmp.path(),
+        &format!(
+            r#"
+"pr view"*) echo '{blocked}' ;;
+"repo view"*) echo '{REPO_JSON}' ;;
+"pr merge"*) echo 'GraphQL: Required status check "ci" is failing' >&2; touch '{flag}'; exit 1 ;;"#,
+            flag = flag.display(),
+        ),
+    );
+    let err = admin_merge(&fx, &gh).await.unwrap_err();
+    assert!(flag.exists());
+    assert!(!err.message.is_empty());
 }
 
 #[tokio::test]
@@ -1983,6 +2053,126 @@ async fn pr_state_follows_the_branch_and_no_pr_is_none() {
     assert_eq!(
         pr_state(&host, &fx.caller, "--web").await.unwrap_err().code,
         GitErrorCode::InvalidInput
+    );
+}
+
+/// A fake `gh` for the bypass check: an open pull request held by required
+/// checks, and `extra` cases for `repo view --json viewerPermission…` and
+/// `api …`.
+fn bypass_gh(fx: &Fixture, extra: &str) -> PathBuf {
+    let _ = std::fs::remove_file(fx.tmp.path().join("gh-calls"));
+    fake_gh(
+        fx.tmp.path(),
+        &format!(
+            r#"
+"pr view"*) echo '{blocked}' ;;
+{extra}
+"repo view"*) echo '{REPO_JSON}' ;;
+*) echo "unexpected: $*" >&2; exit 1 ;;"#,
+            blocked = pr_state_json(9, "OPEN", "BLOCKED", "h", false),
+        ),
+    )
+    .0
+}
+
+/// `can_bypass` of an open pull request held by required checks, with
+/// `extra` answering the bypass check. A fresh repository root each time:
+/// answers are cached per root.
+async fn bypass_of(extra: &str) -> bool {
+    let fx = workspace(true).await;
+    let gh = bypass_gh(&fx, extra);
+    let host = GitHost {
+        gh: Some(&gh),
+        ..fx.host()
+    };
+    pr_state(&host, &fx.caller, "feat")
+        .await
+        .unwrap()
+        .unwrap()
+        .merge
+        .can_bypass
+}
+
+#[tokio::test]
+async fn the_bypass_check_asks_again_for_another_gh_account() {
+    let fx = workspace(true).await;
+    let login = fx.tmp.path().join("login");
+    std::fs::write(&login, "admin-user").unwrap();
+    let extra = format!(
+        r#""config get -h github.com user"*) cat '{login}' ;;
+"repo view"*viewerPermission*) if [ "$(cat '{login}')" = admin-user ]; then echo '{{"viewerPermission":"ADMIN","nameWithOwner":"o/r"}}'; else echo '{{"viewerPermission":"WRITE","nameWithOwner":"o/r"}}'; fi ;;
+"api repos/o/r/branches/main/protection"*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
+"api repos/o/r/rules/branches/main"*) echo '[]' ;;"#,
+        login = login.display(),
+    );
+    let gh = bypass_gh(&fx, &extra);
+    let host = GitHost {
+        gh: Some(&gh),
+        ..fx.host()
+    };
+    let ask = || async {
+        pr_state(&host, &fx.caller, "feat")
+            .await
+            .unwrap()
+            .unwrap()
+            .merge
+            .can_bypass
+    };
+    assert!(ask().await);
+    std::fs::write(&login, "writer").unwrap();
+    assert!(
+        !ask().await,
+        "a cached yes belongs to the account that earned it"
+    );
+}
+
+#[tokio::test]
+async fn the_bypass_check_says_yes_only_when_github_does() {
+    let admin = r#""repo view"*viewerPermission*) echo '{"viewerPermission":"ADMIN","nameWithOwner":"o/r"}' ;;"#;
+
+    // An admin, protection that doesn't include admins, a ruleset they may bypass.
+    assert!(
+        bypass_of(&format!(
+            r#"{admin}
+"api repos/o/r/branches/main/protection"*) echo '{{"enforce_admins":{{"enabled":false}}}}' ;;
+"api repos/o/r/rules/branches/main"*) echo '[{{"type":"required_status_checks","ruleset_id":4}}]' ;;
+"api repos/o/r/rulesets/4"*) echo '{{"current_user_can_bypass":"always"}}' ;;"#
+        ))
+        .await
+    );
+    // gh failing anywhere is a no.
+    assert!(!bypass_of(r#""repo view"*viewerPermission*) echo 'HTTP 502' >&2; exit 1 ;;"#).await);
+    assert!(
+        !bypass_of(&format!(
+            r#"{admin}
+"api"*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;"#
+        ))
+        .await
+    );
+    // Write access only.
+    assert!(
+        !bypass_of(
+            r#""repo view"*viewerPermission*) echo '{"viewerPermission":"WRITE","nameWithOwner":"o/r"}' ;;"#
+        )
+        .await
+    );
+    // Protection that includes administrators.
+    assert!(
+        !bypass_of(&format!(
+            r#"{admin}
+"api repos/o/r/branches/main/protection"*) echo '{{"enforce_admins":{{"enabled":true}}}}' ;;"#
+        ))
+        .await
+    );
+    // A ruleset this user may not bypass.
+    assert!(
+        !bypass_of(&format!(
+            r#"{admin}
+"api repos/o/r/branches/main/protection"*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
+"api repos/o/r/rules/branches/main"*) echo '[{{"type":"pull_request","ruleset_id":7}}]' ;;
+"api repos/o/r/rulesets/7"*) echo '{{"current_user_can_bypass":"never"}}' ;;"#
+        ))
+        .await
     );
 }
 
@@ -2646,4 +2836,101 @@ fn the_harness_knows_nothing_about_agent_integrations() {
             assert!(!code.contains(banned), "{name} mentions {banned}");
         }
     }
+}
+
+fn listed_pr(number: u64, state: &str, head: &str, fork: bool, updated_at: &str) -> String {
+    json!({
+        "number": number,
+        "title": format!("PR {number}"),
+        "headRefName": head,
+        "state": state,
+        "isDraft": false,
+        "isCrossRepository": fork,
+        "updatedAt": updated_at,
+        "author": { "login": "octo" },
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_worktree_starts_only_from_an_open_pull_request_on_this_remote() {
+    let fx = workspace(true).await;
+    let (gh, calls) = fake_gh(
+        fx.tmp.path(),
+        &format!(
+            r#"
+"pr view 7 "*) echo '{open}' ;;
+"pr view 8 "*) echo '{merged}' ;;
+"pr view 9 "*) echo '{closed}' ;;
+"pr view 10 "*) echo '{fork}' ;;
+"pr view 11 "*) echo '{bad}' ;;
+"pr view 12 "*) echo 'no pull requests found for branch "12"' >&2; exit 1 ;;
+*) echo "unexpected: $*" >&2; exit 1 ;;"#,
+            open = listed_pr(7, "OPEN", "feature/login", false, "2026-11-30T10:00:00Z"),
+            merged = listed_pr(8, "MERGED", "old", false, "2026-11-30T10:00:00Z"),
+            closed = listed_pr(9, "CLOSED", "gone", false, "2026-11-30T10:00:00Z"),
+            fork = listed_pr(10, "OPEN", "patch-1", true, "2026-11-30T10:00:00Z"),
+            bad = listed_pr(11, "OPEN", "--upload-pack=x", false, "2026-11-30T10:00:00Z"),
+        ),
+    );
+    let host = GitHost {
+        gh: Some(&gh),
+        ..fx.host()
+    };
+
+    assert_eq!(
+        pr_head(&host, &fx.caller, 7).await.unwrap(),
+        "feature/login"
+    );
+    // The number reaches gh as its own argument, never inside a flag.
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert!(log.contains("pr view 7 --json "), "{log}");
+
+    for (number, why) in [
+        (8, "already merged"),
+        (9, "is closed"),
+        (10, "comes from a fork"),
+        (11, "has no branch to start from"),
+    ] {
+        let err = pr_head(&host, &fx.caller, number).await.unwrap_err();
+        assert_eq!(err.code, GitErrorCode::InvalidInput, "#{number}");
+        assert!(err.message.contains(why), "#{number}: {}", err.message);
+        assert!(
+            err.message.contains(&format!("#{number}")),
+            "{}",
+            err.message
+        );
+    }
+    let err = pr_head(&host, &fx.caller, 12).await.unwrap_err();
+    assert_eq!(err.code, GitErrorCode::NotFound);
+    assert!(err.message.contains("#12"), "{}", err.message);
+}
+
+#[tokio::test]
+async fn open_pull_requests_list_newest_first() {
+    let fx = workspace(true).await;
+    let list = format!(
+        "[{},{}]",
+        listed_pr(3, "OPEN", "older", false, "2026-11-01T10:00:00Z"),
+        listed_pr(4, "OPEN", "newer", true, "2026-11-30T10:00:00Z"),
+    );
+    let (gh, calls) = fake_gh(
+        fx.tmp.path(),
+        &format!(
+            r#"
+"pr list"*) echo '{list}' ;;
+*) echo "unexpected: $*" >&2; exit 1 ;;"#
+        ),
+    );
+    let host = GitHost {
+        gh: Some(&gh),
+        ..fx.host()
+    };
+    let prs = open_prs(&host, &fx.caller).await.unwrap();
+    assert_eq!(prs.iter().map(|p| p.number).collect::<Vec<_>>(), vec![4, 3]);
+    assert!(prs[0].fork);
+    assert_eq!(prs[0].head, "newer");
+    assert_eq!(prs[0].author.as_deref(), Some("octo"));
+    let log = std::fs::read_to_string(&calls).unwrap();
+    assert!(log.contains("pr list --state open --limit 50"), "{log}");
 }

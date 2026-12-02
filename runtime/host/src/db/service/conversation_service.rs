@@ -124,6 +124,7 @@ async fn create_inner(
         session_id: NotSet,
         unreachable_turn: Set(None),
         follow_ups: Set(None),
+        instructions_delivered: Set(None),
     };
     Ok(model.insert(conn).await?)
 }
@@ -667,6 +668,42 @@ pub async fn follow_ups(
         .unwrap_or_default())
 }
 
+/// Zwiim-owned: which session-instructions block `conversation_id`'s agent
+/// session holds (`<block digest> <agent session id>`), or NULL for none known.
+/// Only that column is written: delivery is not activity, so `updated_at`
+/// stays put.
+pub async fn set_instructions_delivered(
+    conn: &DatabaseConnection,
+    conversation_id: i32,
+    record: Option<&str>,
+) -> Result<(), DbError> {
+    use sea_orm::sea_query::Expr;
+    conversation::Entity::update_many()
+        .col_expr(
+            conversation::Column::InstructionsDelivered,
+            Expr::value(record.map(str::to_string)),
+        )
+        .filter(conversation::Column::Id.eq(conversation_id))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+/// Zwiim-owned: the block `conversation_id`'s agent session holds, as
+/// [`set_instructions_delivered`] saved it.
+pub async fn instructions_delivered(
+    conn: &DatabaseConnection,
+    conversation_id: i32,
+) -> Result<Option<String>, DbError> {
+    Ok(conversation::Entity::find_by_id(conversation_id)
+        .select_only()
+        .column(conversation::Column::InstructionsDelivered)
+        .into_tuple::<Option<String>>()
+        .one(conn)
+        .await?
+        .flatten())
+}
+
 /// Bind an agent session id (`external_id`) to a conversation row WITHOUT ever
 /// orphaning the session it was previously bound to.
 ///
@@ -1076,6 +1113,7 @@ impl CarriedOverRow {
             session_id: NotSet,
             unreachable_turn: Set(None),
             follow_ups: Set(None),
+            instructions_delivered: Set(None),
         }
     }
 }
@@ -1577,6 +1615,32 @@ mod tests {
         .await
         .expect("child");
         (parent.id, child.id)
+    }
+
+    #[tokio::test]
+    async fn the_delivered_instructions_record_round_trips() {
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/zwiim-instructions-delivered").await;
+        let row = create(&db.conn, folder, AgentType::Gemini, None, None)
+            .await
+            .unwrap();
+        assert_eq!(instructions_delivered(&db.conn, row.id).await.unwrap(), None);
+        set_instructions_delivered(&db.conn, row.id, Some("0123456789ab s-1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            instructions_delivered(&db.conn, row.id).await.unwrap().as_deref(),
+            Some("0123456789ab s-1")
+        );
+        let updated_at = conversation::Entity::find_by_id(row.id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .updated_at;
+        assert_eq!(updated_at, row.updated_at, "delivery is not activity");
+        set_instructions_delivered(&db.conn, row.id, None).await.unwrap();
+        assert_eq!(instructions_delivered(&db.conn, row.id).await.unwrap(), None);
     }
 
     #[tokio::test]

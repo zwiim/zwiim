@@ -6,7 +6,9 @@
 
 import { createContext } from "react";
 import type { ByteChannel, LanDial, LanDiscover } from "@zwiim/sdk";
+import type { MenuBarSpec } from "@/lib/shortcuts";
 import type { VoicePrefs } from "@/lib/prefs";
+import { platform } from "@/lib/platform";
 
 export interface DiscoveredHost {
   host_id: string;
@@ -111,6 +113,8 @@ export interface DesktopUpdates {
 export interface NativeBridge {
   discover(): Promise<DiscoveredHost | null>;
   startHost(): Promise<void>;
+  /** Only in the desktop app: the end of the Host's log, scrubbed, readable when the Host won't start. */
+  hostStartupLog?(): Promise<string>;
   /** Absolute directory chosen by the user, or null when cancelled. */
   pickFolder(): Promise<string | null>;
   /** Absolute file chosen by the user, or null when cancelled; absent where the app cannot show a picker. */
@@ -139,6 +143,25 @@ export interface NativeBridge {
   fonts?: InstalledFonts;
   /** Only in the desktop app: showing a folder of this computer. */
   folders?: FolderReveal;
+  /** Only in the desktop app on macOS: the menu bar. */
+  menu?: MenuBar;
+  /** Only in the desktop app on macOS: `zwiim://pair` links opened from elsewhere, and sharing one. */
+  pairLinks?: PairLinks;
+}
+
+/** Pairing links the system hands this app, and the share sheet for one. */
+export interface PairLinks {
+  /** Calls `onLink` with each link opened from now on, after those that arrived before. */
+  listen(onLink: (link: string) => void): Promise<void>;
+  /** The system share sheet (AirDrop, Messages, Mail…) for `link`, beside `anchor` (page pixels). */
+  share(link: string, anchor: { x: number; y: number; width: number; height: number }): Promise<void>;
+}
+
+/** The native menu bar, built from the shortcut registry; a click names the command it runs. */
+export interface MenuBar {
+  set(spec: MenuBarSpec, onClick: (id: string) => void): Promise<void>;
+  /** Turns items on or off by command id. */
+  enable(enabled: Record<string, boolean>): Promise<void>;
 }
 
 export interface VoiceModel {
@@ -292,6 +315,10 @@ export function tauriBridge(): NativeBridge {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("start_host");
     },
+    async hostStartupLog() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string>("host_startup_log");
+    },
     async pickFolder() {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const picked = await open({ directory: true, multiple: false });
@@ -423,6 +450,43 @@ export function tauriBridge(): NativeBridge {
         await invoke("reveal_folder", { path });
       },
     },
+    // Mac only: macOS hands the app `zwiim://` links and has the share sheet.
+    ...(platform() === "macos"
+      ? {
+          pairLinks: {
+            async listen(onLink: (link: string) => void) {
+              // On a channel, as the menu's clicks: core event commands stay disabled.
+              const { Channel, invoke } = await import("@tauri-apps/api/core");
+              const links = new Channel<string>();
+              links.onmessage = onLink;
+              const waiting = await invoke<string[]>("pair_links_listen", { onLink: links });
+              waiting.forEach(onLink);
+            },
+            async share(link: string, anchor: { x: number; y: number; width: number; height: number }) {
+              const { invoke } = await import("@tauri-apps/api/core");
+              await invoke("share_pair_link", { link, anchor });
+            },
+          } satisfies PairLinks,
+        }
+      : {}),
+    // Mac only (spec §2 goal 6): elsewhere no in-window menu.
+    ...(platform() === "macos"
+      ? {
+          menu: {
+            async set(spec: MenuBarSpec, onClick: (id: string) => void) {
+              // Clicks come back on a channel: core event commands stay disabled, as for voice.
+              const { Channel, invoke } = await import("@tauri-apps/api/core");
+              const clicks = new Channel<string>();
+              clicks.onmessage = onClick;
+              await invoke("app_menu_set", { spec, onClick: clicks });
+            },
+            async enable(enabled: Record<string, boolean>) {
+              const { invoke } = await import("@tauri-apps/api/core");
+              await invoke("app_menu_enable", { enabled });
+            },
+          } satisfies MenuBar,
+        }
+      : {}),
     remote: {
       async cloudRequest(method, path) {
         const { invoke } = await import("@tauri-apps/api/core");

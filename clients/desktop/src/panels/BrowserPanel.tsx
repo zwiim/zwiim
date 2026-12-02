@@ -8,26 +8,9 @@
 // list, a date picker, and find in page.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, File, Folder, Globe, MousePointer2 } from "lucide-react";
 import {
-  ArrowLeft,
-  ArrowRight,
-  ChevronLeft,
-  CircleDot,
-  ExternalLink,
-  File,
-  Folder,
-  Globe,
-  Maximize2,
-  Minimize2,
-  MousePointer2,
-  Plus,
-  Printer,
-  RefreshCcwDot,
-  RotateCw,
-  SquareDashedMousePointer,
-  X,
-} from "lucide-react";
-import {
+  isSessionWorking,
   personalTabs,
   sessionTabs,
   tabAgentAction,
@@ -39,7 +22,6 @@ import {
   type BrowserAgentAction,
   type BrowserEngine,
   type BrowserMenu,
-  type BrowserPreviewId,
   type BrowserScreenFrame,
   type BrowserStream,
   type BrowserTab,
@@ -47,20 +29,17 @@ import {
   type BrowserUiAnswer,
   type BrowserUiRequest,
   type FileTreeNode,
-  type SearchEngine,
 } from "@zwiim/sdk";
 import { readBase64 } from "@/attachments/usePendingAttachments";
 import { Button } from "@/components/ui/button";
-import { openLink, isOpenableLink } from "@/lib/bridge";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
-  addressUrl,
   browserShortcut,
   buttonOf,
   fitFrame,
   fromPage,
   keyInput,
   modifiersOf,
-  searchEngineOf,
   toPage,
   type BrowserShortcut,
   type Fit,
@@ -69,13 +48,13 @@ import { draggedFile, type DraggedFile } from "@/lib/file-drag";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { handToChat } from "@/lib/page-handoff";
 import { isModKey } from "@/lib/platform";
+import { appTakesFromPage } from "@/lib/shortcuts";
 import { DatePicker, FindBar, isPick, PageMenu, SelectPicker, type MenuAction, type PickRequest } from "@/panels/BrowserPageUi";
 import { RecordingBar, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
-import { BrowserLogin } from "@/panels/BrowserLogin";
-import { BrowserSites } from "@/panels/BrowserSites";
-import { BrowserSteps } from "@/panels/BrowserSteps";
-import { BrowserPreview } from "@/panels/BrowserPreview";
+import { BrowserAddressRow, BrowserTabStrip, tabLabel } from "@/panels/BrowserChrome";
+import { BrowserShield } from "@/panels/BrowserShield";
+import { BrowserStepsStrip, StepReplay, useBrowserSteps, useReplay } from "@/panels/BrowserStepsStrip";
 import { cn } from "@/lib/utils";
 
 const CLOSE =
@@ -85,11 +64,14 @@ const CLOSE =
 const RESIZE_SETTLE_MS = 150;
 /** Before a stream that ended on its own is opened again. */
 const REOPEN_MS = 1000;
+/** Each tab's zoom other than 100%, for the window's life (the ⋯ menu's Zoom). */
+const tabZooms = new Map<string, number>();
 
 export function BrowserPanel({
   workspaceId,
   sessionId,
   active,
+  reveal = null,
   wide = false,
   onWide,
 }: {
@@ -99,6 +81,8 @@ export function BrowserPanel({
   sessionId: string | null;
   /** On screen; a hidden panel streams nothing. */
   active: boolean;
+  /** A tab to select; a new `n` selects it again. */
+  reveal?: { tabId: string; n: number } | null;
   /** Filling the window beside a narrow chat. */
   wide?: boolean;
   /** Expand over the chat, or shrink back. */
@@ -114,12 +98,34 @@ export function BrowserPanel({
   const [finding, setFinding] = useState(false);
   // The tab an element pick is armed in, and its last ended pick's seq then.
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
+  // Each tab's zoom, as the page is drawn here; it lasts while the window does.
+  const [zooms, setZooms] = useState<ReadonlyMap<string, number>>(() => new Map(tabZooms));
+  const zoomOf = (id: string) => zooms.get(id) ?? 1;
+  const setZoom = (id: string, zoom: number) => {
+    if (zoom === 1) tabZooms.delete(id);
+    else tabZooms.set(id, zoom);
+    setZooms(new Map(tabZooms));
+  };
   const address = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const recording = useRecording();
+  // What the session's agent did, along the bottom; a replay draws over the page.
+  const { steps, more, older } = useBrowserSteps(sessionId, active);
+  const replay = useReplay(steps, sessionId);
+  const working = useHost((s) => {
+    const summary = sessionId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId) : undefined;
+    return summary ? isSessionWorking(summary, s.sessions[summary.session_id]) : false;
+  });
 
   useEffect(() => {
     if (active) controller.watchBrowser();
   }, [active, controller]);
+
+  const revealN = reveal?.n ?? 0;
+  useEffect(() => {
+    if (reveal) setSelected(reveal.tabId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealN]);
 
   // A recording just begun shows its tab.
   const recordingTab = recording?.tabId ?? null;
@@ -185,7 +191,13 @@ export function BrowserPanel({
     void find("", false);
   };
 
+  // Acting on the page (its keys, the address bar, history, a new tab) shows the live page first.
+  const toLive = () => {
+    if (replay.view !== null) replay.live();
+  };
+
   async function run(step: () => Promise<unknown>) {
+    toLive();
     setError(null);
     setSaved(null);
     try {
@@ -238,6 +250,7 @@ export function BrowserPanel({
 
   function shortcut(s: BrowserShortcut) {
     if (!online) return;
+    toLive();
     switch (s) {
       case "address":
         address.current?.focus();
@@ -276,8 +289,17 @@ export function BrowserPanel({
     });
 
   const unavailable = unavailableReason(browser.status, online);
+  // The strip shows under the session's own tabs, once its agent has a step.
+  const stepsShown = !!sessionId && !unavailable && tab?.owner.kind === "session" && steps.length > 0;
+  const replaying = stepsShown && replay.view !== null ? replay.view : null;
+  // Off a session's tab (a tab of one's own, say), a replay ends: back there, the page is live.
+  useEffect(() => {
+    if (!stepsShown) replay.live();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepsShown]);
   return (
     <div
+      ref={root}
       className="flex h-full min-h-0 flex-col"
       onKeyDown={(e) => {
         const s = browserShortcut(e);
@@ -287,82 +309,47 @@ export function BrowserPanel({
         shortcut(s);
       }}
     >
-      <div className="flex h-9 shrink-0 items-center border-b pr-2">
-        <div className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2" role="tablist" aria-label="Browser tabs">
-          {tabs.map((t) => (
-            <div
-              key={t.tab_id}
-              className={cn(
-                "flex max-w-44 shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs transition-colors",
-                tab?.tab_id === t.tab_id ? "bg-accent font-medium" : "hover:bg-muted",
-              )}
-            >
-              <button
-                role="tab"
-                className="min-w-0 truncate"
-                aria-selected={tab?.tab_id === t.tab_id}
-                title={t.url}
-                onClick={() => setSelected(t.tab_id)}
-              >
-                {t.owner.kind === "personal" && <span className="text-muted-foreground">Mine · </span>}
-                {tabLabel(t)}
-              </button>
-              {tab?.tab_id !== t.tab_id && tabUiRequests(browser, t.tab_id).length > 0 && (
-                <span className="bg-brand size-1.5 shrink-0 rounded-full" title="This page is asking something" />
-              )}
-              <button
-                className={CLOSE}
-                title="Close tab"
-                aria-label={`Close ${tabLabel(t)}`}
-                disabled={!online}
-                onClick={() => void run(() => controller.closeBrowserTab(t.tab_id))}
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          ))}
-          <Button size="icon-sm" variant="ghost" title="New tab" disabled={!online || !!unavailable} onClick={() => void newTab()}>
-            <Plus />
-          </Button>
-        </div>
-        {sessionId && !unavailable && <BrowserSteps key={`steps:${sessionId}`} sessionId={sessionId} disabled={!online} />}
-        {sessionId && !unavailable && <BrowserLogin key={`login:${sessionId}`} sessionId={sessionId} disabled={!online} />}
-        {sessionId && !unavailable && <BrowserSites key={`sites:${sessionId}`} sessionId={sessionId} disabled={!online} />}
-        {onWide && (
-          <Button
-            size="icon-sm"
-            variant={wide ? "secondary" : "ghost"}
-            title={wide ? "Shrink the browser" : "Expand the browser beside the chat"}
-            aria-pressed={wide}
-            onClick={onWide}
-          >
-            {wide ? <Minimize2 /> : <Maximize2 />}
-          </Button>
-        )}
-      </div>
+      <BrowserTabStrip
+        tabs={tabs}
+        selected={tab?.tab_id ?? null}
+        asking={(id) => tabUiRequests(browser, id).length > 0}
+        disabled={!online}
+        canOpen={online && !unavailable}
+        wide={wide}
+        onSelect={setSelected}
+        onClose={(id) => void run(() => controller.closeBrowserTab(id))}
+        onNew={() => void newTab()}
+        onWide={onWide}
+      />
       {tab && (
-        <AddressBar
+        <BrowserAddressRow
           key={tab.tab_id}
           tab={tab}
           inputRef={address}
           disabled={!online}
+          shield={sessionId && !unavailable ? <BrowserShield key={`shield:${sessionId}`} sessionId={sessionId} disabled={!online} /> : null}
           onGo={(url) => run(() => controller.navigateBrowserTab(tab.tab_id, url))}
           onStep={(action) => run(() => controller.browserTabHistory(tab.tab_id, action))}
-          onPrint={() => void print(tab)}
           // Only a chat takes what is picked.
           onPick={sessionId ? () => void togglePick(tab) : null}
           picking={picking?.tabId === tab.tab_id}
-          onReloadOnSave={
-            tab.owner.kind === "session" && tab.reload_on_save !== undefined
-              ? () => void run(() => controller.setBrowserReloadOnSave(tab.tab_id, !tab.reload_on_save))
-              : null
-          }
-          onPreview={(preview) => void run(() => controller.setBrowserPreview(tab.tab_id, preview))}
-          onRecord={
-            AUTOMATIONS_SHOWN && recording && !recording.tabId && tab.owner.kind === "personal"
-              ? () => void recording.start(tab.tab_id)
-              : null
-          }
+          menu={{
+            find: () => {
+              toLive();
+              setFinding(true);
+            },
+            zoom: { value: zoomOf(tab.tab_id), set: (z) => setZoom(tab.tab_id, z) },
+            reloadOnSave:
+              tab.owner.kind === "session" && tab.reload_on_save !== undefined
+                ? () => void run(() => controller.setBrowserReloadOnSave(tab.tab_id, !tab.reload_on_save))
+                : null,
+            preview: (preview) => void run(() => controller.setBrowserPreview(tab.tab_id, preview)),
+            record:
+              AUTOMATIONS_SHOWN && recording && !recording.tabId && tab.owner.kind === "personal"
+                ? () => void recording.start(tab.tab_id)
+                : null,
+            print: () => void print(tab),
+          }}
         />
       )}
       {tab && <RecordingBar tabId={tab.tab_id} />}
@@ -371,7 +358,11 @@ export function BrowserPanel({
           Click an element on the page to add it to your next message. Esc cancels.
         </p>
       )}
-      {error && <p className="text-destructive border-b px-3 py-1.5 text-xs">{error}</p>}
+      {error && (
+        <p className="text-destructive border-b px-3 py-1.5 text-xs" role="alert">
+          {error}
+        </p>
+      )}
       {saved && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
           {saved}
@@ -382,13 +373,17 @@ export function BrowserPanel({
           <Notice>{unavailable}</Notice>
         ) : !tab ? (
           browser.status === "live" ? (
-            <Notice>
-              <Globe className="text-muted-foreground size-5" />
-              <span>No tabs open.</span>
-              <Button size="xs" variant="secondary" disabled={!online} onClick={() => void newTab()}>
-                New tab
-              </Button>
-            </Notice>
+            <div className="absolute inset-0 flex items-center justify-center">
+              <EmptyState
+                icon={<Globe />}
+                title="No page open"
+                actions={
+                  <Button size="sm" variant="secondary" disabled={!online} onClick={() => void newTab()}>
+                    New tab
+                  </Button>
+                }
+              />
+            </div>
           ) : null
         ) : (
           <>
@@ -396,6 +391,9 @@ export function BrowserPanel({
               <BrowserView
                 key={tab.tab_id}
                 tab={tab}
+                zoom={zoomOf(tab.tab_id)}
+                // A replay draws over the page; nothing reaches the page meanwhile.
+                inert={replaying !== null}
                 agent={tabAgentAction(browser, tab.tab_id)}
                 menu={tabMenu(browser, tab.tab_id)}
                 pick={tabUiRequests(browser, tab.tab_id).find(isPick)}
@@ -414,6 +412,7 @@ export function BrowserPanel({
                 }}
               />
             )}
+            {replaying !== null && sessionId && <StepReplay sessionId={sessionId} steps={steps} seq={replaying} />}
             {finding && <FindBar key={tab.tab_id} find={find} onClose={stopFinding} />}
             <EngineNotice
               engine={browser.engine}
@@ -427,6 +426,7 @@ export function BrowserPanel({
               .map((r) => (
                 <PageRequest
                   key={r.request_id}
+                  panel={root}
                   request={r}
                   workspaceId={workspaceId}
                   disabled={!online}
@@ -436,6 +436,10 @@ export function BrowserPanel({
           </>
         )}
       </div>
+      {/* Hidden, the strip fetches no pictures. */}
+      {stepsShown && active && sessionId && (
+        <BrowserStepsStrip sessionId={sessionId} steps={steps} more={more} onOlder={older} working={working} replay={replay} />
+      )}
     </div>
   );
 }
@@ -444,16 +448,6 @@ function unavailableReason(status: "off" | "loading" | "live" | "refused", onlin
   if (status === "refused") return "The browser is only available on the host's own computer for now.";
   if (status === "off" && online) return "This host has no browser yet. Update Zwiim on the host to use it.";
   return null;
-}
-
-function tabLabel(t: BrowserTab): string {
-  if (t.title) return t.title;
-  if (t.url === "about:blank") return "New tab";
-  try {
-    return new URL(t.url).host || t.url;
-  } catch {
-    return t.url;
-  }
 }
 
 function Notice({ children }: { children: React.ReactNode }) {
@@ -520,26 +514,40 @@ type ChooserRequest = Extract<BrowserUiRequest, { kind: "file_chooser" }>;
 type SiteRequest = Extract<BrowserUiRequest, { kind: "site" }>;
 
 /** What a tab waits on, over the tab: the first answer from any client wins. */
+/**
+ * Focus is the browser's to move: nothing has it, or it is in the panel. A
+ * page an agent opened while the person types elsewhere (the composer) must
+ * not take their keys, or their typing would land in a site's sign-in.
+ */
+function focusIsOurs(panel: HTMLElement | null): boolean {
+  const at = document.activeElement;
+  return !at || at === document.body || (!!panel && panel.contains(at));
+}
+
 function PageRequest({
+  panel,
   request,
   workspaceId,
   disabled,
   onAnswer,
 }: {
+  panel: React.RefObject<HTMLDivElement | null>;
   request: BrowserUiRequest;
   workspaceId: string;
   disabled: boolean;
   onAnswer: Answer;
 }) {
+  // Asked once, as it appears.
+  const [focus] = useState(() => focusIsOurs(panel.current));
   switch (request.kind) {
     case "dialog":
-      return <PageDialog request={request} disabled={disabled} onAnswer={onAnswer} />;
+      return <PageDialog request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     case "auth":
-      return <SignIn request={request} disabled={disabled} onAnswer={onAnswer} />;
+      return <SignIn request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     case "file_chooser":
       return <FileChooser request={request} workspaceId={workspaceId} disabled={disabled} onAnswer={onAnswer} />;
     case "site":
-      return <SiteQuestion request={request} disabled={disabled} onAnswer={onAnswer} />;
+      return <SiteQuestion request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     // Drawn by the view, where the element is.
     case "select":
     case "date":
@@ -602,7 +610,10 @@ function Sheet({
 const FIELD = "border-border bg-input/30 text-ui h-8 rounded-md border px-2 outline-none focus-visible:ring-2";
 
 /** A page's `alert`, `confirm`, `prompt` or leave-page question. */
-function PageDialog({ request, disabled, onAnswer }: { request: DialogRequest; disabled: boolean; onAnswer: Answer }) {
+/** `focus`: the box may take the focus as it appears (`focusIsOurs`). */
+type Focus = { focus: boolean };
+
+function PageDialog({ request, focus, disabled, onAnswer }: { request: DialogRequest; disabled: boolean; onAnswer: Answer } & Focus) {
   const [text, setText] = useState(request.default_text ?? "");
   const { busy, send } = useAnswer(disabled, onAnswer);
   const leaving = request.dialog === "beforeunload";
@@ -618,14 +629,14 @@ function PageDialog({ request, disabled, onAnswer }: { request: DialogRequest; d
       <p className="text-ui max-h-48 overflow-y-auto break-words whitespace-pre-wrap">
         {leaving ? "Changes you made may not be saved." : request.message}
       </p>
-      {prompt && <input autoFocus className={FIELD} aria-label="Answer" value={text} onChange={(e) => setText(e.target.value)} />}
+      {prompt && <input autoFocus={focus} className={FIELD} aria-label="Answer" value={text} onChange={(e) => setText(e.target.value)} />}
       <div className="flex justify-end gap-2">
         {request.dialog !== "alert" && (
           <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => answer(false)}>
             {leaving ? "Stay" : "Cancel"}
           </Button>
         )}
-        <Button type="submit" size="sm" autoFocus={!prompt} disabled={busy}>
+        <Button type="submit" size="sm" autoFocus={focus && !prompt} disabled={busy}>
           {leaving ? "Leave" : "OK"}
         </Button>
       </div>
@@ -634,7 +645,7 @@ function PageDialog({ request, disabled, onAnswer }: { request: DialogRequest; d
 }
 
 /** The agent's page wants a site nobody allowed for the session; the page waits. */
-function SiteQuestion({ request, disabled, onAnswer }: { request: SiteRequest; disabled: boolean; onAnswer: Answer }) {
+function SiteQuestion({ request, focus, disabled, onAnswer }: { request: SiteRequest; disabled: boolean; onAnswer: Answer } & Focus) {
   const { busy, send } = useAnswer(disabled, onAnswer);
   const deny = () => void send({ kind: "site", allow: false });
   const site = request.site.replace(/:(80|443)$/, "");
@@ -658,7 +669,7 @@ function SiteQuestion({ request, disabled, onAnswer }: { request: SiteRequest; d
         >
           Always allow
         </Button>
-        <Button type="submit" size="sm" autoFocus disabled={busy}>
+        <Button type="submit" size="sm" autoFocus={focus} disabled={busy}>
           Allow
         </Button>
       </div>
@@ -667,7 +678,7 @@ function SiteQuestion({ request, disabled, onAnswer }: { request: SiteRequest; d
 }
 
 /** A site (or a proxy) asks for a username and password. They go to the Host's browser and nowhere else. */
-function SignIn({ request, disabled, onAnswer }: { request: AuthRequest; disabled: boolean; onAnswer: Answer }) {
+function SignIn({ request, focus, disabled, onAnswer }: { request: AuthRequest; disabled: boolean; onAnswer: Answer } & Focus) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const { busy, send } = useAnswer(disabled, onAnswer);
@@ -683,7 +694,7 @@ function SignIn({ request, disabled, onAnswer }: { request: AuthRequest; disable
         {request.origin} asks for a username and password{request.realm ? ` for “${request.realm}”` : ""}.
       </p>
       <input
-        autoFocus
+        autoFocus={focus}
         className={FIELD}
         aria-label="Username"
         placeholder="Username"
@@ -821,149 +832,6 @@ function pageHost(url: string): string {
   }
 }
 
-function AddressBar({
-  tab,
-  inputRef,
-  disabled,
-  onGo,
-  onStep,
-  onPrint,
-  onPick,
-  picking,
-  onReloadOnSave,
-  onPreview,
-  onRecord,
-}: {
-  tab: BrowserTab;
-  inputRef: React.RefObject<HTMLInputElement | null>;
-  disabled: boolean;
-  onGo(url: string): Promise<unknown>;
-  onStep(action: "back" | "forward" | "reload" | "stop"): Promise<unknown>;
-  onPrint(): void;
-  /** Pick an element for the chat; null without a chat. */
-  onPick: (() => void) | null;
-  picking: boolean;
-  /** Turn reload on save on or off; null for a tab without a worktree, or an older Host. */
-  onReloadOnSave: (() => void) | null;
-  onPreview(preview: BrowserPreviewId | null): void;
-  /** Record what the person does here as a playbook; null for a chat's tab or while one records. */
-  onRecord: (() => void) | null;
-}) {
-  const controller = useController();
-  // What the person is typing; the tab's own URL whenever they are not.
-  const [draft, setDraft] = useState<string | null>(null);
-  // The Host's search engine, read again each time the bar is focused so a
-  // change in Settings applies to the next search.
-  const [engine, setEngine] = useState<SearchEngine>("google");
-  const readEngine = useCallback(() => {
-    controller.client.request("settings.get", {}).then(
-      (s) => setEngine(searchEngineOf(s.values["browser.search_engine"])),
-      () => {},
-    );
-  }, [controller]);
-  useEffect(readEngine, [readEngine]);
-  return (
-    <form
-      className="flex h-9 shrink-0 items-center gap-1 border-b px-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const url = addressUrl(draft ?? tab.url, engine);
-        if (!url) return;
-        setDraft(null);
-        inputRef.current?.blur();
-        void onGo(url);
-      }}
-    >
-      <Button type="button" size="icon-sm" variant="ghost" title="Back" disabled={disabled} onClick={() => void onStep("back")}>
-        <ArrowLeft />
-      </Button>
-      <Button type="button" size="icon-sm" variant="ghost" title="Forward" disabled={disabled} onClick={() => void onStep("forward")}>
-        <ArrowRight />
-      </Button>
-      {tab.loading ? (
-        <Button type="button" size="icon-sm" variant="ghost" title="Stop" disabled={disabled} onClick={() => void onStep("stop")}>
-          <X />
-        </Button>
-      ) : (
-        <Button type="button" size="icon-sm" variant="ghost" title="Reload" disabled={disabled} onClick={() => void onStep("reload")}>
-          <RotateCw />
-        </Button>
-      )}
-      <input
-        ref={inputRef}
-        className="bg-input/30 border-border focus-visible:ring-ring/50 h-7 min-w-0 flex-1 rounded-md border px-2 font-mono text-xs outline-none focus-visible:ring-2"
-        aria-label="Address"
-        spellCheck={false}
-        autoComplete="off"
-        disabled={disabled}
-        value={draft ?? (tab.url === "about:blank" ? "" : tab.url)}
-        placeholder="Search or enter an address"
-        onChange={(e) => setDraft(e.target.value)}
-        onFocus={(e) => {
-          e.target.select();
-          readEngine();
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          setDraft(null);
-          e.currentTarget.blur();
-        }}
-        onBlur={() => setDraft((d) => (d === null || d.trim() === "" ? null : d))}
-      />
-      <Button
-        type="button"
-        size="icon-sm"
-        variant={picking ? "secondary" : "ghost"}
-        title={onPick ? (picking ? "Stop picking" : "Pick an element for the chat") : "Open a chat to pick an element for it"}
-        aria-pressed={picking}
-        disabled={disabled || !onPick}
-        onClick={() => onPick?.()}
-      >
-        <SquareDashedMousePointer />
-      </Button>
-      {onRecord && (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          title="Record what you do here as a playbook"
-          disabled={disabled}
-          onClick={onRecord}
-        >
-          <CircleDot />
-        </Button>
-      )}
-      {onReloadOnSave && (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant={tab.reload_on_save ? "secondary" : "ghost"}
-          title={tab.reload_on_save ? "Reloading when files change: turn off" : "Reload when files in this chat's worktree change"}
-          aria-pressed={!!tab.reload_on_save}
-          disabled={disabled}
-          onClick={onReloadOnSave}
-        >
-          <RefreshCcwDot />
-        </Button>
-      )}
-      <BrowserPreview tab={tab} disabled={disabled} onChoose={onPreview} />
-      <Button type="button" size="icon-sm" variant="ghost" title="Save as PDF" disabled={disabled} onClick={onPrint}>
-        <Printer />
-      </Button>
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="ghost"
-        title="Open in my browser"
-        disabled={!isOpenableLink(tab.url)}
-        onClick={() => void openLink(tab.url)}
-      >
-        <ExternalLink />
-      </Button>
-    </form>
-  );
-}
-
 /** Room left round a previewed device, for its outline. */
 const PREVIEW_MARGIN = 16;
 const shrink = (box: { width: number; height: number }) => ({
@@ -972,25 +840,39 @@ const shrink = (box: { width: number; height: number }) => ({
 });
 const inset = (f: Fit): Fit => ({ ...f, x: f.x + PREVIEW_MARGIN, y: f.y + PREVIEW_MARGIN });
 
-/** The viewport the Host's tab takes for a box this size. */
-function viewportOf(box: { width: number; height: number }) {
+/**
+ * The viewport the Host's tab takes for a box this size. Zoomed, the page is
+ * laid out `zoom` times narrower and drawn `zoom` times denser, as a
+ * browser's zoom does: the frame still fills the box, sharp.
+ */
+export function viewportOf(box: { width: number; height: number }, zoom = 1) {
   return {
-    width: Math.min(8192, Math.max(100, Math.round(box.width))),
-    height: Math.min(8192, Math.max(100, Math.round(box.height))),
-    scale: Math.min(4, Math.max(0.5, window.devicePixelRatio || 1)),
+    width: Math.min(8192, Math.max(100, Math.round(box.width / zoom))),
+    height: Math.min(8192, Math.max(100, Math.round(box.height / zoom))),
+    scale: Math.min(4, Math.max(0.5, (window.devicePixelRatio || 1) * zoom)),
   };
 }
 
 /**
+ * The size the panel last showed a page at. The Host keeps one size per tab,
+ * so the picture-in-picture opens its stream at this size and the page never
+ * reflows between the two.
+ */
+let shownViewport: ReturnType<typeof viewportOf> | null = null;
+export const lastBrowserViewport = () => shownViewport;
+
+/**
  * The selected tab, streamed. The canvas takes the page's pointer and keys;
- * the panel's shortcuts pass through to the panel.
+ * the panel's shortcuts pass through to the panel, and the app's to the app.
  */
 export function BrowserView({
   tab,
+  zoom = 1,
   agent,
   menu,
   pick,
   disabled = false,
+  inert = false,
   onShortcut,
   onDropFiles,
   onDropPath,
@@ -998,6 +880,8 @@ export function BrowserView({
   onMenu,
 }: {
   tab: BrowserTab;
+  /** How large the page is drawn: 1 is 100%. */
+  zoom?: number;
   /** The agent's latest action on this tab, shown as a ghost cursor. */
   agent?: { action: BrowserAgentAction; seq: number };
   /** The page's latest context menu; shown when a new one arrives. */
@@ -1005,6 +889,8 @@ export function BrowserView({
   /** A select's list or a date picker the page waits on. */
   pick?: PickRequest;
   disabled?: boolean;
+  /** Out of reach: no pointer, keys or focus reach the page (a replay is over it). */
+  inert?: boolean;
   onShortcut(s: BrowserShortcut): void;
   /** Files dropped on the page, at a point in its CSS pixels. */
   onDropFiles?(at: { x: number; y: number }, files: File[]): void;
@@ -1028,6 +914,8 @@ export function BrowserView({
   const [attempt, setAttempt] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const [painted, setPainted] = useState(false);
+  const zoomed = useRef(zoom);
+  zoomed.current = zoom;
   // Only a menu asked for while this view is up.
   const firstMenu = useRef(menu?.seq);
   const [menuShown, setMenuShown] = useState<number | null>(null);
@@ -1090,7 +978,8 @@ export function BrowserView({
 
     void (async () => {
       try {
-        const id = await controller.openBrowserView(tab.tab_id, viewportOf({ width: el.clientWidth, height: el.clientHeight }));
+        shownViewport = viewportOf({ width: el.clientWidth, height: el.clientHeight }, zoomed.current);
+        const id = await controller.openBrowserView(tab.tab_id, shownViewport);
         if (gone) {
           void controller.closeBrowserView(id).catch(() => {});
           return;
@@ -1114,7 +1003,8 @@ export function BrowserView({
     const resized = new ResizeObserver(() => {
       if (settle) clearTimeout(settle);
       settle = setTimeout(() => {
-        stream.current?.send({ type: "viewport", ...viewportOf({ width: el.clientWidth, height: el.clientHeight }) });
+        shownViewport = viewportOf({ width: el.clientWidth, height: el.clientHeight }, zoomed.current);
+        stream.current?.send({ type: "viewport", ...shownViewport });
       }, RESIZE_SETTLE_MS);
     });
     resized.observe(el);
@@ -1129,6 +1019,19 @@ export function BrowserView({
       if (streamId) void controller.closeBrowserView(streamId).catch(() => {});
     };
   }, [controller, tab.tab_id, attempt]);
+
+  // A new zoom lays the page out again at once.
+  const firstZoom = useRef(true);
+  useEffect(() => {
+    if (firstZoom.current) {
+      firstZoom.current = false;
+      return;
+    }
+    const el = box.current;
+    if (!el) return;
+    shownViewport = viewportOf({ width: el.clientWidth, height: el.clientHeight }, zoom);
+    stream.current?.send({ type: "viewport", ...shownViewport });
+  }, [zoom]);
 
   // Moves are sent at most once per animation frame (design 7.6), and so is
   // scrolling: a trackpad's many wheel events in a frame go as one, their
@@ -1178,6 +1081,7 @@ export function BrowserView({
     <div
       ref={box}
       className="bg-background absolute inset-0"
+      inert={inert}
       onDragOver={(e) => {
         if (disabled) return;
         const fromPanel = !!draggedFile() && !!onDropPath && !e.dataTransfer.types.includes("Files");
@@ -1260,13 +1164,15 @@ export function BrowserView({
             onShortcut(s);
             return;
           }
+          // The app's own shortcuts (⌘B, ⌘⇧E, ⌘1…) go on to the app; the page never sees them.
+          if (appTakesFromPage(e)) return;
           // Paste arrives as the paste event's text, not as the key.
           if (isModKey(e) && e.key.toLowerCase() === "v") return;
           e.preventDefault();
           send(keyInput(e, "down"));
         }}
         onKeyUp={(e) => {
-          if (browserShortcut(e) || (isModKey(e) && e.key.toLowerCase() === "v")) return;
+          if (browserShortcut(e) || appTakesFromPage(e) || (isModKey(e) && e.key.toLowerCase() === "v")) return;
           e.preventDefault();
           send(keyInput(e, "up"));
         }}
@@ -1280,7 +1186,7 @@ export function BrowserView({
         <div
           aria-hidden
           data-testid="preview-outline"
-          className="ring-border pointer-events-none absolute rounded-[20px] ring-[6px]"
+          className="ring-border pointer-events-none absolute rounded-composer ring-[6px]"
           style={{ left: frameBox.x, top: frameBox.y, width: frameBox.width, height: frameBox.height }}
         />
       )}

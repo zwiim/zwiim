@@ -8,6 +8,7 @@ import { createHostStore, type HostStore } from "../state/store";
 import type { TerminalOutput } from "../state/terminal";
 import { backgroundMovedHistory, historyCovers, type SessionFrame, type SessionView } from "../state/session";
 import type {
+  AdapterStatus,
   AgentSummary,
   AgentType,
   BrowserEngine,
@@ -33,25 +34,31 @@ import type {
   PrMerged,
   PrState,
   PublishTarget,
+  RecentProject,
+  RegistryList,
   RepositoryScript,
   ResolveStarted,
   ResolveStrategy,
   NewConnector,
   PlaybookDraft,
   RunResolveChoice,
+  SaveCustomAgent,
   SessionEvent,
   SessionOptions,
   SessionRevertResult,
   WorkspaceDiff,
+  DiffRequest,
   WorkspaceGroup,
   WorkspaceInfo,
   WorkspaceInspection,
   WorkspaceLayout,
   WorkspaceRemoved,
+  WorktreeCreated,
   WorktreeRemoved,
 } from "../types/protocol";
 import { SCRIPT_TERMINAL_TITLES } from "../types/protocol";
 import type { HostClient } from "./host-client";
+import { hasCapability } from "./compat";
 
 /** Waits before re-reading a transcript that does not yet hold a finished turn. */
 const HISTORY_SETTLE_DELAYS_MS = [250, 500, 1000, 2000];
@@ -130,6 +137,9 @@ export class HostController {
   private readonly openSessions = new Set<string>();
   private readonly historyInFlight = new Set<string>();
   private readonly historyDirty = new Set<string>();
+  /** The `agent.list` read in flight, and whether the Host said the list moved since it began. */
+  private agentsRead: Promise<AgentSummary[]> | null = null;
+  private agentsDirty = false;
   /** Sessions being or already deleted; their transcript and options are not re-read. */
   private readonly deleted = new Set<string>();
   /**
@@ -166,6 +176,16 @@ export class HostController {
         if (update.type === "event" && update.event.type === "session.changed") {
           void this.loadHistory(update.event.payload.session.session_id);
         }
+        // An adapter's setup or health moved on the Host, or the feed started
+        // over (connect, or missed events) and may have skipped such a move:
+        // agents are not in the snapshot. Reads coalesce in `refreshAgents`; a
+        // failed one is retried on the next event or snapshot.
+        if (
+          update.type === "snapshot" ||
+          (update.type === "event" && update.event.type === "agent.list_changed")
+        ) {
+          void this.refreshAgents().catch(() => {});
+        }
       },
       session: (session_id, frame) => {
         this.store.dispatch({ type: "session_frame", session_id, frame });
@@ -176,9 +196,9 @@ export class HostController {
       },
       terminal: (terminal_id, out) => {
         if (out.kind === "exit") {
-          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: false } });
+          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: false, exitCode: out.exitCode } });
         } else if (out.kind === "reset") {
-          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: true } });
+          this.store.dispatch({ type: "terminal", terminal_id, patch: { alive: true, exitCode: null } });
         }
         for (const l of [...this.terminalListeners]) l(terminal_id, out);
       },
@@ -194,14 +214,13 @@ export class HostController {
   // ─── lists ─────────────────────────────────────────────────────────────
 
   /**
-   * Lists arrive with the feed snapshot; agents and open sessions' options
-   * are re-read, and so is a transcript that may have moved on. A session
-   * that is re-attaching with a current transcript is not: its replay or
-   * snapshot says whether the history changed while the client was away.
+   * Lists arrive with the feed snapshot, and agents are re-read with it; open
+   * sessions' options are re-read, and so is a transcript that may have moved
+   * on. A session that is re-attaching with a current transcript is not: its
+   * replay or snapshot says whether the history changed while the client was away.
    */
   private async refreshAll(): Promise<void> {
     await Promise.allSettled([
-      this.refreshAgents(),
       ...[...this.openSessions].flatMap((sid) => [
         ...(this.historyMayBeBehind(sid) ? [this.loadHistory(sid)] : []),
         this.loadOptions(sid),
@@ -220,11 +239,91 @@ export class HostController {
     return view.attach !== "live" && view.attach !== "attaching";
   }
 
-  /** Which agents this host can run. Detection only; nothing is installed. */
-  async refreshAgents(): Promise<AgentSummary[]> {
-    const agents = await this.client.request("agent.list", {});
-    this.store.dispatch({ type: "agents", agents });
-    return agents;
+  /**
+   * Which agents this host can run, and how far each one's setup is. Detection
+   * only; nothing is installed. Calls made while a read is in flight share it
+   * and cause one more read after it, so a burst costs at most two.
+   */
+  refreshAgents(): Promise<AgentSummary[]> {
+    if (this.agentsRead) {
+      this.agentsDirty = true;
+      return this.agentsRead;
+    }
+    const read = (async () => {
+      try {
+        let agents: AgentSummary[];
+        do {
+          this.agentsDirty = false;
+          agents = await this.client.request("agent.list", {});
+          this.store.dispatch({ type: "agents", agents });
+        } while (this.agentsDirty);
+        return agents;
+      } finally {
+        this.agentsRead = null;
+      }
+    })();
+    this.agentsRead = read;
+    return read;
+  }
+
+  /**
+   * Start downloading and installing `agent`'s adapter. Returns at once; the
+   * list follows the progress. A failed re-read is left to the feed.
+   */
+  async setupAgent(agent: AgentType): Promise<AdapterStatus> {
+    const status = await this.client.request("agent.setup", { agent });
+    await this.refreshAgents().catch(() => {});
+    return status;
+  }
+
+  /** Stop `agent`'s download; the list follows. */
+  async cancelAgentSetup(agent: AgentType): Promise<AdapterStatus> {
+    const status = await this.client.request("agent.cancel_setup", { agent });
+    await this.refreshAgents().catch(() => {});
+    return status;
+  }
+
+  /** Delete Zwiim's copy of `agent`; `setupAgent` downloads it again. */
+  async removeAgentDownload(agent: AgentType): Promise<AdapterStatus> {
+    const status = await this.client.request("agent.remove_download", { agent });
+    await this.refreshAgents().catch(() => {});
+    return status;
+  }
+
+  /**
+   * The ACP registry's agents, as the Host fetched it (Zwiim's own left out).
+   * `refresh` fetches again even when the Host's copy is fresh.
+   */
+  agentRegistry(refresh = false): Promise<RegistryList> {
+    return this.client.request("agent.registry", refresh ? { refresh: true } : {});
+  }
+
+  /** Add a registry agent; the agent list follows. */
+  async addAgentFromRegistry(registry_id: string): Promise<AgentType> {
+    const { agent } = await this.client.request("agent.add_from_registry", { registry_id });
+    await this.refreshAgents().catch(() => {});
+    return agent;
+  }
+
+  /**
+   * Add an agent that runs the person's own command, or change an added one.
+   * Environment values go to the Host's keychain once; send null to keep one.
+   */
+  async saveCustomAgent(agent: SaveCustomAgent): Promise<AgentType> {
+    const saved = await this.client.request("agent.save_custom", agent);
+    await this.refreshAgents().catch(() => {});
+    return saved.agent;
+  }
+
+  /** Remove an added agent; its chats stay. */
+  async removeCustomAgent(id: string): Promise<void> {
+    await this.client.request("agent.remove_custom", { id });
+    await this.refreshAgents().catch(() => {});
+  }
+
+  /** Folders the Host's agents worked in lately (the Host's own Mac only). */
+  async recentProjects(): Promise<RecentProject[]> {
+    return (await this.client.request("host.recent_projects", {})).projects;
   }
 
   /**
@@ -344,18 +443,26 @@ export class HostController {
 
   /**
    * Create a worktree of a root workspace, starting from branch `base` (one
-   * of `git.branches`) or else the root's HEAD; the host picks branch and path.
+   * of `git.branches`), open pull request `from_pr`, or else the root's HEAD;
+   * the host picks branch and path. `run_setup: false` skips the setup
+   * script. The reply's `fetch` says how bringing the base up to date went.
    */
-  async createWorktree(root_workspace_id: string, opts: { base?: string } = {}): Promise<WorkspaceInfo> {
-    const workspace = await this.client.request("workspace.create_worktree", {
+  async createWorktree(
+    root_workspace_id: string,
+    opts: { base?: string; from_pr?: number; run_setup?: boolean } = {},
+  ): Promise<WorktreeCreated> {
+    const created = await this.client.request("workspace.create_worktree", {
       workspace_id: root_workspace_id,
       ...(opts.base ? { base: opts.base } : {}),
+      ...(opts.from_pr !== undefined ? { from_pr: opts.from_pr } : {}),
+      ...(opts.run_setup === false ? { run_setup: false } : {}),
     });
+    const { fetch: _fetch, ...workspace } = created;
     this.store.dispatch({ type: "workspace_added", workspace });
     if (!(workspace.workspace_id in this.store.getState().sessionsByWorkspace)) {
       this.store.dispatch({ type: "sessions", workspace_id: workspace.workspace_id, sessions: [] });
     }
-    return workspace;
+    return created;
   }
 
   /**
@@ -364,10 +471,15 @@ export class HostController {
    * it kills the worktree's terminals itself. The host feed then updates the tree: a removed worktree
    * that keeps sessions stays listed as `removed`.
    */
-  async removeWorktree(workspace_id: string, opts: { force?: boolean } = {}): Promise<WorktreeRemoved> {
+  async removeWorktree(
+    workspace_id: string,
+    opts: { force?: boolean; delete_branch?: boolean; discard?: string[] } = {},
+  ): Promise<WorktreeRemoved> {
     const removed = await this.client.request("workspace.remove_worktree", {
       workspace_id,
       ...(opts.force ? { force: true } : {}),
+      ...(opts.delete_branch !== undefined ? { delete_branch: opts.delete_branch } : {}),
+      ...(opts.force && opts.discard ? { discard: opts.discard } : {}),
     });
     return removed;
   }
@@ -522,17 +634,33 @@ export class HostController {
   }
 
   /** The workspace's read-only diff; with `file`, that file's patch too. */
-  async loadDiff(workspace_id: string, file?: string): Promise<WorkspaceDiff> {
-    return this.client.request("git.diff", file === undefined ? { workspace_id } : { workspace_id, file });
+  /**
+   * The workspace's diff; with `file`, its patch too. `options` go only to a
+   * Host with `git.diff_scopes`: an older one refuses them, and shows its
+   * one diff.
+   */
+  async loadDiff(workspace_id: string, file?: string, options: DiffRequest = {}): Promise<WorkspaceDiff> {
+    const asked = hasCapability(this.client.state.compat, "git.diff_scopes")
+      ? Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined && v !== false))
+      : {};
+    return this.client.request("git.diff", { workspace_id, ...(file === undefined ? {} : { file }), ...asked });
   }
 
   /**
    * Merge the workspace's pull request now, pinned to the head the user saw.
    * Never retried. The feed's `workspace.pr_changed` brings the merged state.
+   * `admin` merges past required checks or review, and is sent only where
+   * the Host said the user can (`merge.can_bypass`).
    */
-  async mergePr(workspace_id: string, pr: PrState, method?: MergeMethod): Promise<PrMerged> {
-    const params = { workspace_id, number: pr.number, head_sha: pr.head_sha };
-    return this.client.request("git.pr_merge", method === undefined ? params : { ...params, method });
+  async mergePr(workspace_id: string, pr: PrState, method?: MergeMethod, admin = false): Promise<PrMerged> {
+    const params = {
+      workspace_id,
+      number: pr.number,
+      head_sha: pr.head_sha,
+      ...(method === undefined ? {} : { method }),
+      ...(admin && pr.merge?.can_bypass ? { admin: true } : {}),
+    };
+    return this.client.request("git.pr_merge", params);
   }
 
   /**

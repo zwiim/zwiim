@@ -1,49 +1,50 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronUp,
-  FileDiff,
   FileText,
-  GitBranch,
-  Globe,
   Loader2,
+  Menu,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Plus,
+  Search,
+  Settings,
+  SquareTerminal,
   WifiOff,
   X,
 } from "lucide-react";
 import {
   hasCapability,
-  isSessionWorking,
+  isClientError,
   openTarget,
   type ConnectionMode,
   type ConnectionPath,
+  type DiffRequest,
   type HostController,
   type SessionSummary,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog } from "@/components/ui/dialog";
+import { useDrawer } from "@/components/ui/drawer";
 import { useAccount } from "@/lib/account";
+import { useAppMenu } from "@/lib/app-menu";
 import { stepZoom } from "@/lib/appearance";
 import { useTurnAlerts } from "@/lib/attention";
 import { bootHost, type BootOptions, type BootPhase } from "@/lib/boot";
-import { VoiceContext, type NativeBridge } from "@/lib/bridge";
+import { openLink, VoiceContext, type NativeBridge } from "@/lib/bridge";
 import { draggedFile } from "@/lib/file-drag";
+import { sessionState, STATE_DOT } from "@/lib/session-state";
 import { errorMessage, HostProvider, useController, useHost, useOnline } from "@/lib/host-context";
-import { isModKey } from "@/lib/platform";
 import {
   connectionMode,
   hostChoice,
   lastSelection,
   panelLayout,
-  PANEL_MAX,
-  PANEL_MIN,
   rememberConnectionMode,
   rememberHostChoice,
   rememberPanel,
@@ -52,36 +53,56 @@ import {
   rememberWelcomed,
   rememberZoom,
   sidebarLayout,
-  SIDEBAR_MAX,
-  SIDEBAR_MIN,
   TERMINAL_MAX,
   TERMINAL_MIN,
   welcomed,
   zoom,
   type HostChoice,
+  type PanelLayout,
+  type SidebarLayout,
 } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
-import { Welcome } from "@/panels/Account";
+import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
+import { needingYou, nextNeedingYou } from "@/lib/jump";
+import { hint, runCommand, shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
+import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
 import { AutomationsRow } from "@/panels/automations/AutomationsRow";
 import { AutomationsView } from "@/panels/automations/AutomationsView";
 import { RecordingProvider, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
+import { planCount } from "@/panels/tasks/plan";
+import { ProgressRing } from "@/panels/tasks/ProgressRing";
 import { ControlCenter } from "@/panels/ControlCenter";
-import { BrowserPanel } from "@/panels/BrowserPanel";
-import { DiffPanel, DiffView, type DiffCount } from "@/panels/DiffPanel";
+import { BrowserPanel, lastBrowserViewport, viewportOf } from "@/panels/BrowserPanel";
+import { useBrowserAutoOpen } from "@/panels/browser-auto-open";
+import { BrowserPipLayer } from "@/panels/BrowserPip";
+import { DiffPanel, type DiffCount, type DiffFocus } from "@/panels/DiffPanel";
 import { FilesPanel, FileView } from "@/panels/FilesPanel";
+import { movedPath } from "@/panels/files/tree";
+import { fileBlock, handToChat, type PageBlock } from "@/lib/page-handoff";
 import { GitPanel } from "@/panels/GitPanel";
 import { HostPathDialog, HostPicker, PairDialog, type PairTarget } from "@/panels/Hosts";
-import { PrBanner } from "@/panels/PrBanner";
-import { SessionPanel } from "@/panels/SessionPanel";
-import { WorkingMark } from "@/components/WorkingMark";
+import { MergeCard } from "@/panels/merge/MergeCard";
+import { PrPill } from "@/panels/merge/PrPill";
+import { CommandPalette, type PaletteRequest } from "@/panels/palette/CommandPalette";
+import { ShortcutSheet } from "@/panels/palette/ShortcutSheet";
+import type { Scope } from "@/panels/palette/providers";
+import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { SettingsDialog } from "@/panels/Settings";
 import { OpenSettingsContext, type SettingsTarget } from "@/settings/open";
-import { Sidebar, type ContinueRequest } from "@/panels/Sidebar";
-import { TerminalPanel } from "@/panels/TerminalPanel";
+import { AgentsLibrary } from "@/panels/agents/AgentsLibrary";
+import { Splash, SplashOver } from "@/panels/launch/Splash";
+import { FirstRun } from "@/panels/launch/FirstRun";
+import { ConnectionStrip, useConnectionStrip } from "@/panels/launch/ConnectionStrip";
+import { BootFailure, RemoteOffline } from "@/panels/launch/Failures";
+import { Home } from "@/panels/launch/Home";
+import { OpenAgentsContext } from "@/panels/agents/open";
+import { Sidebar, type AddKind, type AddRequest, type ContinueRequest } from "@/panels/Sidebar";
+import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/TerminalPanel";
+import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
 
@@ -125,6 +146,28 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   const [path, setPath] = useState<ConnectionPath | null>(null);
   /** The pairing dialog, when open. */
   const [pairing, setPairing] = useState<PairTarget | null>(null);
+  /** The pairing dialog is pairing (a new link then waits its turn: it is dropped). */
+  const pairingBusy = useRef(false);
+  /** The remote Mac can't be reached: its screen covers the workbench, which is inert meanwhile. */
+  const [unreachable, setUnreachable] = useState(false);
+  /** Why the window showed this Mac instead of the remote one chosen (never silently, spec §9.2.7). */
+  const [notice, setNotice] = useState<string | null>(null);
+  /** The splash, shown once as the window opens (spec §9.2.1); a later host switch shows the plain wait. */
+  const [splash, setSplash] = useState(true);
+  // The macOS menu bar, from the shortcut registry; its items follow what the workbench runs.
+  useAppMenu(bridge.menu);
+  // A `zwiim://pair` link opened on this Mac (also the one that launched the app, or one that
+  // arrives while it starts): the pairing dialog shows what it pairs with, and pairs only when asked.
+  useEffect(() => {
+    void bridge.pairLinks
+      ?.listen((link) => {
+        // A pairing already under way finishes first; the link is dropped.
+        if (pairingBusy.current) return;
+        setSplash(false);
+        setPairing({ link });
+      })
+      .catch(() => {});
+  }, [bridge]);
 
   /**
    * Show another host. The current connection is closed and its state
@@ -134,6 +177,7 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
   shown.current = choice;
   const choose = useCallback((next: HostChoice) => {
     if (sameChoice(shown.current, next)) return;
+    setSplash(false);
     rememberHostChoice(next);
     setBoot({ phase: "discovering" });
     setChoice(next);
@@ -166,8 +210,15 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
         controller = c;
         if (disposed) c?.dispose();
       },
-      () => {
-        if (!disposed) choose(LOCAL);
+      (e: unknown) => {
+        if (disposed) return;
+        // It can never be reached from here (not paired any more, or no way to in this build).
+        setNotice(
+          isClientError(e, "device_refused")
+            ? "The Mac this window showed is no longer paired with this computer. Showing this Mac instead."
+            : `The Mac this window showed can't be reached from here (${errorMessage(e)}). Showing this Mac instead.`,
+        );
+        choose(LOCAL);
       },
     );
     // Closing the window (or switching hosts) only drops this connection;
@@ -180,8 +231,11 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 
   const pairDialog = pairing && (
     <PairDialog
+      // A newer link starts the dialog over with it (the first may have expired).
+      key={pairing.link ?? pairing.hostId ?? "pair"}
       bridge={bridge}
       target={pairing}
+      onPending={(busy) => (pairingBusy.current = busy)}
       onClose={() => setPairing(null)}
       onPaired={(host) => {
         setPairing(null);
@@ -196,18 +250,15 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3" data-testid="boot">
         {boot.phase === "failed" ? (
-          <>
-            <p className="font-medium">Could not reach the Zwiim host</p>
-            <p className="text-muted-foreground max-w-md text-center text-xs">{boot.message}</p>
-            <Button size="sm" variant="outline" onClick={() => setAttempt((a) => a + 1)}>
-              Try again
-            </Button>
+          <BootFailure message={boot.message} bridge={bridge} onRetry={() => setAttempt((a) => a + 1)}>
             {bridge.remote && (
               <div className="w-64">
                 <HostPicker bridge={bridge} mode={mode} choice={choice} onChoose={choose} onPair={setPairing} />
               </div>
             )}
-          </>
+          </BootFailure>
+        ) : splash ? (
+          <Splash line={boot.phase === "starting" ? "Starting Zwiim on this Mac" : "Finding your agents"} />
         ) : (
           <>
             <Loader2 className="text-muted-foreground size-5 animate-spin" />
@@ -227,13 +278,21 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 
   return (
     <HostProvider value={boot.controller} key={choiceKey(choice)}>
+      <div className="contents" inert={unreachable && choice.kind === "remote"}>
       <Workbench
         bridge={bridge}
         choice={choice}
         onChoose={choose}
         onPair={setPairing}
         link={{ mode, path, onMode: chooseMode }}
+        notice={notice}
+        onDismissNotice={() => setNotice(null)}
       />
+      </div>
+      {choice.kind === "remote" && (
+        <RemoteOffline bridge={bridge} hostId={choice.hostId} onLocal={() => choose(LOCAL)} onShown={setUnreachable} />
+      )}
+      {splash && <SplashOver onDone={() => setSplash(false)} />}
       {pairDialog}
     </HostProvider>
   );
@@ -241,21 +300,28 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 
 type Tab = "files" | "diff" | "git" | "browser";
 
-const TABS: { id: Tab; label: string; icon: typeof FileText }[] = [
-  { id: "files", label: "Files", icon: FileText },
-  { id: "diff", label: "Diff", icon: FileDiff },
-  { id: "git", label: "Git", icon: GitBranch },
-  { id: "browser", label: "Browser", icon: Globe },
+const TABS: { id: Tab; label: string }[] = [
+  { id: "files", label: "Files" },
+  { id: "diff", label: "Diff" },
+  { id: "git", label: "Git" },
+  { id: "browser", label: "Browser" },
 ];
 
-/** A file opened beside the conversation: its changes, or its contents. */
+/**
+ * A file opened beside the conversation. Its changes show in the panel's Diff
+ * tab, never here. `id` stays when the file is renamed, so its tab (and any
+ * typing not yet saved) moves with it.
+ */
 interface OpenDoc {
-  kind: "diff" | "file";
+  id: string;
   workspaceId: string;
   path: string;
+  /** The comparison its changes come from: the Diff list's scope (a commit, the last commit, uncommitted or the
+      branch) and whitespace choice. The last ask wins, so a file opened from two scopes never shows a stale one. */
+  diff?: DiffRequest;
 }
 
-const docKey = (d: OpenDoc) => `${d.kind}:${d.workspaceId}:${d.path}`;
+const docKey = (d: OpenDoc) => d.id;
 
 export function Workbench({
   bridge,
@@ -263,8 +329,13 @@ export function Workbench({
   onChoose,
   onPair,
   link,
+  notice = null,
+  onDismissNotice,
 }: {
   bridge: NativeBridge;
+  /** Said once over the middle, until dismissed: why this host is the one shown. */
+  notice?: string | null;
+  onDismissNotice?(): void;
   /** The host shown; this computer's unless one was chosen. */
   choice?: HostChoice;
   onChoose?(choice: HostChoice): void;
@@ -281,6 +352,9 @@ export function Workbench({
   const refusedCode = useHost((s) => (s.connection.status === "live" ? null : (s.connection.error?.code ?? null)));
   /** Where settings are open; null when they are closed. */
   const [settings, setSettings] = useState<SettingsTarget | null>(null);
+  /** Where the Agents library is open (the agent it shows first); null when it is closed. */
+  const [agentsLibrary, setAgentsLibrary] = useState<{ agent?: string } | null>(null);
+  const openAgents = useCallback((agent?: string) => setAgentsLibrary({ agent }), []);
   const updates = useUpdates(bridge, remote);
   useTurnAlerts(bridge);
   /** A remote host's folder path being asked for, and where the answer goes. */
@@ -288,13 +362,66 @@ export function Workbench({
   const [askFile, setAskFile] = useState<((path: string | null) => void) | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  /** A new chat the model picker asked for, with the agent and options it starts with. */
+  const [newChat, setNewChat] = useState<(NewChatSeed & { workspaceId: string }) | null>(null);
   /** What the middle shows: the workspace's sessions and files, or the Automations canvas. */
   const [pane, setPane] = useState<"workspace" | "automations">("workspace");
   const automations = useHost((s) => AUTOMATIONS_SHOWN && hasCapability(s.connection.compat, "playbooks"));
   // The browser widened over the chat (Expand): the chat narrows to a column
   // and the sidebar folds, until the person shrinks it again.
   const [browserWide, setBrowserWide] = useState(false);
+  // The side columns' layouts (client preferences) live here, where the window's width picks how each shows.
+  const [sideLayout, setSideLayout] = useState(sidebarLayout);
+  const [panelSize, setPanelSize] = useState(panelLayout);
+  useEffect(() => rememberSidebar(sideLayout), [sideLayout]);
+  useEffect(() => rememberPanel(panelSize), [panelSize]);
+  const windowWidth = useWindowWidth();
+  const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
+  const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
+  // Docked, a drag stops at the room beside the center: the panel never shows wider than that.
+  const panelMax = Math.max(PANEL.min, Math.min(PANEL.max, panelRoom(windowWidth, sidebarTakes)));
+  // And a sidebar drag stops where a docked panel would lose the room it needs, rather than flipping it to a drawer.
+  const sidebarMax =
+    mode.panel === "docked"
+      ? Math.max(SIDEBAR.min, Math.min(SIDEBAR.max, sideLayout.width + panelRoom(windowWidth, sideLayout.width) - PANEL.min))
+      : SIDEBAR.max;
+  /** The sidebar or the panel open as a drawer (in the modes that have one); one at a time. */
+  const [sideDrawer, setSideDrawer] = useState(false);
+  const [panelDrawer, setPanelDrawer] = useState(false);
+  function openSideDrawer(open: boolean) {
+    setSideDrawer(open);
+    if (open) setPanelDrawer(false);
+  }
+  function openPanelDrawer(open: boolean) {
+    setPanelDrawer(open);
+    if (open) setSideDrawer(false);
+  }
+  /** The workspace's center, where focus goes once a pick in the sidebar's drawer is done with it. */
+  const center = useRef<HTMLElement>(null);
+  // Read through a ref: a worktree created after an await is picked from an older render.
+  const sideDrawerOpen = useRef(false);
+  sideDrawerOpen.current = sideDrawer;
+  /** A worktree or session picked in the sidebar's drawer: the drawer closes and focus goes on to the center. */
+  function leaveSideDrawer() {
+    if (!sideDrawerOpen.current) return;
+    center.current?.focus();
+    setSideDrawer(false);
+  }
+  // Crossing a breakpoint closes any open drawer; the drawer gives focus back as it goes.
+  const modeKey = `${mode.sidebar}/${mode.panel}`;
+  const [shownMode, setShownMode] = useState(modeKey);
+  if (shownMode !== modeKey) {
+    setShownMode(modeKey);
+    setSideDrawer(false);
+    setPanelDrawer(false);
+  }
   const [docs, setDocs] = useState<OpenDoc[]>([]);
+  /** A path to show in the Files list (a viewer's breadcrumb); numbered so each click runs once. */
+  const [reveal, setReveal] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
+  /** A file whose changes the panel's review shows (a link in the chat); a new `n` shows it again. */
+  const [showChange, setShowChange] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
+  /** The panel's Diff tab asked for, open (the palette's review suggestion); a new `n` shows it again. */
+  const [showReview, setShowReview] = useState<{ workspaceId: string; n: number } | null>(null);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   /** Open files with typing not yet saved; closing one asks first. */
@@ -311,6 +438,12 @@ export function Workbench({
   }, []);
   /** Slash commands running in an agent's CLI, over each workspace's composer. */
   const agentTerminals = useAgentTerminalsState();
+  /** Worktrees whose terminals show as a center tab instead of the dock. */
+  const [terminalTabs, setTerminalTabs] = useState<ReadonlySet<string>>(() => new Set());
+  /** A browser tab to bring forward in the panel (a terminal's link); a new `n` shows it again. */
+  const [browserAsk, setBrowserAsk] = useState<{ workspaceId: string; tabId: string; n: number } | null>(null);
+  /** Each workspace's file tabs closed here, newest last (at most 10), for ⌘⇧T. */
+  const closedDocs = useRef<Record<string, OpenDoc[]>>({});
   /** Each workspace's session last shown here (null: a new one), to return to it. */
   const lastSession = useRef<Record<string, string | null>>({});
   const restored = useRef(false);
@@ -321,68 +454,116 @@ export function Workbench({
     if (remote && !direct) onChoose?.(LOCAL);
   }, [remote, direct, onChoose]);
   const account = useAccount(bridge, { remote, onSignedOut });
+  const startHost = useMemo(() => (remote ? undefined : () => bridge.startHost()), [remote, bridge]);
   const remoteHostId = choice.kind === "remote" ? choice.hostId : null;
 
   // ⌘, opens settings, as in any Mac app; Mod with = - 0 zooms the window where it can.
   const zoomable = !!bridge.zoom;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        setSettings((t) => t ?? { tab: "general" });
-        return;
-      }
-      if (!zoomable || !isModKey(e) || e.altKey) return;
-      const next =
-        e.key === "=" || e.key === "+"
-          ? stepZoom(zoom(), 1)
-          : e.key === "-" || e.key === "_"
-            ? stepZoom(zoom(), -1)
-            : e.key === "0"
-              ? 1
-              : null;
-      if (next === null) return;
-      e.preventDefault();
-      rememberZoom(next);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoomable]);
+  useShortcut("settings", () => setSettings((t) => t ?? { tab: "general" }));
+  useShortcut("zoom-in", () => rememberZoom(stepZoom(zoom(), 1)), zoomable);
+  useShortcut("zoom-out", () => rememberZoom(stepZoom(zoom(), -1)), zoomable);
+  useShortcut("zoom-reset", () => rememberZoom(1), zoomable);
+  // ⌘⇧A: the Agents library.
+  useShortcut("agents", () => setAgentsLibrary((open) => open ?? {}));
 
   // The host no longer trusts this device (revoked): its pairing is void.
   useEffect(() => {
     if (remoteHostId && refusedCode === "device_refused") void bridge.remote?.forgetHost(remoteHostId);
   }, [bridge, remoteHostId, refusedCode]);
-  const [showWelcome, setShowWelcome] = useState(() => !welcomed());
-  // First run only: once any account has signed in, signing out means local mode.
+  /**
+   * First launch's checklist (spec §9.2.2), in the middle until Start working or Skip. Decided once the
+   * workspaces are read: a Mac that already has projects (from before the checklist) never sees it.
+   */
+  const [firstRun, setFirstRun] = useState<boolean | null>(() => (remote || welcomed() ? false : null));
   useEffect(() => {
-    if (account.account) setShowWelcome(false);
-  }, [account.account]);
+    if (firstRun !== null || workspaces === null) return;
+    const fresh = workspaces.length === 0;
+    if (!fresh) rememberWelcomed();
+    setFirstRun(fresh);
+  }, [firstRun, workspaces]);
   const workspace = workspaces?.find((w) => w.workspace_id === workspaceId) ?? null;
   // A removed worktree has no checkout: only its sessions' history remains.
   const removed = workspace?.removed ?? false;
   // On a current Host the repository folder's own sessions are read-only history too (§5.3, D8).
   const readOnlyRoot = publishable && workspace?.parent_workspace_id === null;
   const readOnly = removed || readOnlyRoot;
+  // Nothing open: the task composer starts in a repository's new worktree (a Host with worktrees only).
+  const homeRepo = publishable
+    ? (workspaces?.find((w) => w.parent_workspace_id === null && w.is_git_repo && !w.removed) ?? null)
+    : null;
   // On the way back to the host the content stays, dimmed (DESIGN.md "Reconnecting").
   const status = useHost((s) => s.connection.status);
   const reconnecting = status === "reconnecting" || status === "connecting" || status === "handshaking";
   /** A read-only root's Continue, until the sidebar takes it; numbered so each click runs once. */
   const [continueRequest, setContinueRequest] = useState<ContinueRequest | null>(null);
+  // The empty state's Add repository and first run's project card: the sidebar runs its own add flow once per click.
+  const [addRequest, setAddRequest] = useState<AddRequest | undefined>(undefined);
+  const requestAdd = (r: AddKind) => {
+    setAddRequest((last) => ({ ...r, n: (last?.n ?? 0) + 1 }));
+    // The sidebar shows its errors and confirm, so it must be in view.
+    setRevealAdd(true);
+  };
+  const [revealAdd, setRevealAdd] = useState(false);
+  useEffect(() => {
+    if (revealAdd) setRevealAdd(false);
+  }, [revealAdd]);
+  const online = useOnline();
   const continues = useRef(0);
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
   const current = shownDocs.find((d) => docKey(d) === activeDoc) ?? null;
+  const terminalTab = !!workspaceId && !readOnly && terminalTabs.has(workspaceId);
+  /** The center shows the worktree's terminals. */
+  const showingTerminal = terminalTab && activeDoc === TERMINAL_TAB;
+  const terminalActions = useMemo<TerminalActions>(
+    () => ({
+      openUrl: (text) => {
+        const url = webAddress(text);
+        if (!url || !workspaceId) return;
+        const shownIn = workspaceId;
+        if (!hasCapability(controller.store.getState().connection.compat, "browser")) {
+          // No browser on that Host: this computer's own, only where its `localhost` is the Host's.
+          if (!remote) void openLink(url).catch(() => {});
+          return;
+        }
+        controller.openBrowserTab({ kind: "personal" }, url).then(
+          (tab) => setBrowserAsk((a) => ({ workspaceId: shownIn, tabId: tab.tab_id, n: (a?.n ?? 0) + 1 })),
+          () => {},
+        );
+      },
+      openFile: (id, path) => openDoc({ workspaceId: id, path }),
+      addToChat: (id, block) => addToChat(id, block),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [controller, workspaceId, sessionId, docs, remote],
+  );
+
+  /** Show the worktree's terminals in the center, or put them back in the dock. */
+  function placeTerminal(id: string, place: TerminalPlace) {
+    setTerminalTabs((all) => {
+      if (all.has(id) === (place === "tab")) return all;
+      const next = new Set(all);
+      if (place === "tab") next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (place === "tab") setActiveDoc(TERMINAL_TAB);
+    else if (activeDoc === TERMINAL_TAB) setActiveDoc(null);
+  }
 
   function selectSession(id: string | null) {
     setPane("workspace");
     setSessionId(id);
     setActiveDoc(null);
+    setNewChat(null);
   }
 
   /** Show a workspace at the session last shown in it, else its newest one. */
   function selectWorkspace(id: string) {
+    leaveSideDrawer();
     setPane("workspace");
     if (id === workspaceId) return;
+    // A new chat the picker asked for belongs to the worktree it was asked in, once.
+    setNewChat(null);
     const sessions = controller.store.getState().sessionsByWorkspace[id] ?? [];
     const last = lastSession.current[id];
     // A removed worktree or read-only root cannot start a new session, so it opens at its newest.
@@ -394,18 +575,57 @@ export function Workbench({
     setActiveDoc(null);
   }
 
-  function openDoc(doc: OpenDoc) {
-    setDocs((all) => (all.some((d) => docKey(d) === docKey(doc)) ? all : [...all, doc]));
-    setActiveDoc(docKey(doc));
+  /** Show the file's tab, opening one if it has none here (with `id`, the tab closed last). */
+  function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
+    const open = docs.find((d) => d.workspaceId === doc.workspaceId && d.path === doc.path);
+    if (open) {
+      if (doc.diff) setDocs((all) => all.map((d) => (d === open ? { ...d, diff: doc.diff } : d)));
+      return setActiveDoc(docKey(open));
+    }
+    const next: OpenDoc = { ...doc, id: doc.id ?? crypto.randomUUID() };
+    setDocs((all) => [...all, next]);
+    setActiveDoc(docKey(next));
+  }
+
+  /** The chat a file goes to: the one on screen, else the newest in the worktree. */
+  function chatFor(id: string): string | null {
+    if (id === workspaceId && sessionId) return sessionId;
+    return controller.store.getState().sessionsByWorkspace[id]?.[0]?.session_id ?? null;
+  }
+
+  /** Hand `block` to the worktree's chat, and show that chat. */
+  function addToChat(id: string, block: Omit<PageBlock, "id">) {
+    const chat = chatFor(id);
+    if (!chat) return;
+    handToChat(chat, block);
+    selectSession(chat);
+  }
+
+  /** A file or folder was renamed: its open tabs, and those of what it holds, follow it. */
+  function moveDocs(id: string, from: string, to: string) {
+    const moved = (d: OpenDoc) => (d.workspaceId === id ? movedPath(d.path, from, to) : null);
+    // The id stays: the tab, and its unsaved typing, follow the new path.
+    setDocs((all) =>
+      all.map((d) => {
+        const path = moved(d);
+        return path === null ? d : { ...d, path };
+      }),
+    );
   }
 
   function closeDoc(key: string) {
+    if (key === TERMINAL_TAB) return workspaceId && placeTerminal(workspaceId, "dock");
     if (unsaved.has(key)) setClosing(key);
     else dropDoc(key);
   }
 
   function dropDoc(key: string) {
     markUnsaved(key, false);
+    const doc = docs.find((d) => docKey(d) === key);
+    if (doc) {
+      const stack = (closedDocs.current[doc.workspaceId] ?? []).filter((d) => docKey(d) !== key);
+      closedDocs.current[doc.workspaceId] = [...stack, doc].slice(-10);
+    }
     const at = shownDocs.findIndex((d) => docKey(d) === key);
     setDocs((all) => all.filter((d) => docKey(d) !== key));
     if (activeDoc === key) {
@@ -413,6 +633,62 @@ export function Workbench({
       setActiveDoc(next ? docKey(next) : null);
     }
   }
+
+  /** The ⌘K palette, and the scope it opened at; null while closed. */
+  const [palette, setPalette] = useState<PaletteRequest | null>(null);
+  const paletteOpens = useRef(0);
+  /** ⌘K toggles the palette; ⌘P opens it on Files, or closes it there. */
+  const togglePalette = (scope: Scope) => {
+    setSheet(false);
+    setPalette((p) => (p && (scope === "all" || p.scope === scope) ? null : { scope, n: ++paletteOpens.current }));
+  };
+  useShortcut("palette", () => togglePalette("all"));
+  useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace");
+  /** The ⌘/ sheet of every shortcut; it takes the palette's place. */
+  const [sheet, setSheet] = useState(false);
+  useShortcut("shortcut-sheet", () => {
+    setPalette(null);
+    setSheet((s) => !s);
+  });
+  const seeds = useRef(0);
+
+  /** "Ask <agent>" in the palette: the text goes to the worktree's chat, as its composer would send it, and that chat shows. */
+  async function ask(text: string) {
+    const chat = workspace ? chatFor(workspace.workspace_id) : null;
+    if (!chat) return;
+    const params = { session_id: chat, blocks: [{ type: "text" as const, text }], client_message_id: crypto.randomUUID() };
+    if (hasCapability(controller.store.getState().connection.compat, "session.follow_ups")) await controller.sendFollowUp(params);
+    else await controller.sendMessage(params);
+    selectSession(chat);
+  }
+
+  /** ⌘J: the next chat that waits on the person, this worktree's first, after the one on screen. */
+  const shownChat = pane === "workspace" && activeDoc === null ? sessionId : null;
+  const anyWaiting = useHost((s) =>
+    Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")),
+  );
+  useShortcut(
+    "jump",
+    () => {
+      const state = controller.store.getState();
+      const next = nextNeedingYou(needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId), shownChat);
+      if (!next) return;
+      setWorkspaceId(next.workspaceId);
+      selectSession(next.sessionId);
+    },
+    anyWaiting,
+  );
+
+  /** ⌘⇧T: the file tab last closed in this workspace opens again, if files open here. */
+  useShortcut(
+    "reopen-tab",
+    () => {
+      const stack = closedDocs.current[workspaceId!] ?? [];
+      const doc = stack.pop();
+      if (doc) openDoc(doc);
+    },
+    !!workspace && !readOnly && pane === "workspace",
+  );
 
   useEffect(() => {
     if (!workspaces || !hostId) return;
@@ -456,31 +732,87 @@ export function Workbench({
     if (hostId && restored.current) rememberSelection(hostId, { workspaceId, sessionId });
   }, [hostId, workspaceId, sessionId]);
 
+  // Under 860 the sidebar has no rail: a ☰ at the start of the center's bar opens it.
+  const menu = mode.sidebar === "overlay" && (
+    <Button
+      className="text-muted-foreground my-auto shrink-0"
+      size="icon-sm"
+      variant="ghost"
+      title={`Show sidebar (${hint("toggle-sidebar")})`}
+      aria-label="Show sidebar"
+      onClick={() => openSideDrawer(true)}
+    >
+      <Menu />
+    </Button>
+  );
+
+  // One strip under the tabs when the link to the Host is really gone (spec §9.2.5).
+  const stripModel = useConnectionStrip(remote, startHost);
+  const strip = (
+    <>
+      {notice && (
+        <div className="bg-brand-soft text-ui flex min-h-10 shrink-0 items-center gap-2.5 border-b px-4 py-1.5" role="status" data-testid="host-notice">
+          <span className="min-w-0 flex-1">{notice}</span>
+          <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={onDismissNotice}>
+            <X />
+          </Button>
+        </div>
+      )}
+      <ConnectionStrip model={stripModel} />
+    </>
+  );
+
+  /** New session in the worktree shown, as ⌘N; from the overlay sidebar, the drawer goes so the composer shows. */
+  function newSession() {
+    leaveSideDrawer();
+    selectSession(null);
+  }
+
   const view = (
     <div className="relative flex h-full">
-      {showWelcome && account.status?.available && !account.account && (
-        <Welcome
-          state={account}
-          onLocal={() => {
-            rememberWelcomed();
-            setShowWelcome(false);
-          }}
-        />
-      )}
       <SidebarFrame
+        layout={sideLayout}
+        onLayout={setSideLayout}
+        maxWidth={sidebarMax}
+        mode={mode.sidebar}
+        drawer={sideDrawer}
+        onDrawer={openSideDrawer}
         // A Continue shows the sidebar, where its dialog or "Preparing workspace…" appears.
-        reveal={continueRequest !== null}
+        reveal={continueRequest !== null || revealAdd}
         folded={browserWide && !!workspace && !readOnly}
         onUnfold={() => setBrowserWide(false)}
+        railTop={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            title={`New session (${hint("new-session")})`}
+            aria-label="New session"
+            disabled={!workspace || readOnly}
+            onClick={newSession}
+          >
+            <Plus />
+          </Button>
+        }
         rail={
-          <ControlCenter
-            compact
-            account={account}
-            remote={remote}
-            updateHint={updates.hint}
-            onSettings={(tab) => setSettings({ tab })}
-            onCheckUpdates={updates.check}
-          />
+          <>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              title={`Settings (${hint("settings")})`}
+              aria-label="Settings"
+              onClick={() => setSettings({ tab: "general" })}
+            >
+              <Settings />
+            </Button>
+            <ControlCenter
+              compact
+              account={account}
+              remote={remote}
+              updateHint={updates.hint}
+              onSettings={(tab) => setSettings({ tab })}
+              onCheckUpdates={updates.check}
+            />
+          </>
         }
         footer={
           <>
@@ -490,20 +822,48 @@ export function Workbench({
               remote={remote}
               onSeeChanges={() => setSettings({ tab: "about" })}
             />
-            <div className="border-sidebar-border -mx-1.5 border-t px-1.5 pt-2">
-              <ControlCenter
-                account={account}
-                remote={remote}
-                updateHint={updates.hint}
-                onSettings={(tab) => setSettings({ tab })}
-                onCheckUpdates={updates.check}
+            {automations && (
+              <AutomationsRow
+                active={pane === "automations"}
+                onOpen={() => {
+                  setSideDrawer(false);
+                  setPane("automations");
+                }}
               />
-            </div>
+            )}
+            <button
+              className="hover:bg-sidebar-accent text-ui flex items-center gap-2 rounded-md px-2 py-1.5 text-left font-medium transition-colors"
+              onClick={() => setSettings({ tab: "general" })}
+            >
+              <Settings className="text-muted-foreground size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Settings</span>
+              <Kbd keys={shortcut("settings").combo} />
+            </button>
+            <ControlCenter
+              account={account}
+              remote={remote}
+              updateHint={updates.hint}
+              onSettings={(tab) => setSettings({ tab })}
+              onCheckUpdates={updates.check}
+            />
           </>
         }
       >
-        <div className="flex flex-col gap-2 px-1">
-          <span className="text-[15px] font-semibold tracking-tight">Zwiim</span>
+        <Button
+          variant="outline"
+          className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
+          size="sm"
+          disabled={!workspace || readOnly}
+          title={!workspace ? "Choose a worktree first" : readOnly ? "This worktree's sessions are read-only" : undefined}
+          onClick={newSession}
+        >
+          <Plus className="text-muted-foreground" />
+          New session
+          <span className="ml-auto">
+            <Kbd keys={shortcut("new-session").combo} />
+          </span>
+        </Button>
+        <div className="flex flex-col gap-2 px-1 empty:hidden">
           {bridge.remote && onChoose && (
             <HostPicker
               bridge={bridge}
@@ -530,6 +890,7 @@ export function Workbench({
           workspaceId={workspaceId}
           onSelectWorkspace={selectWorkspace}
           onSessionStarted={(wid, id) => {
+            leaveSideDrawer();
             setWorkspaceId(wid);
             selectSession(id);
           }}
@@ -538,9 +899,9 @@ export function Workbench({
           }
           remote={remote}
           continueRequest={continueRequest}
+          addRequest={addRequest}
           onContinued={() => setContinueRequest(null)}
         />
-        {automations && <AutomationsRow active={pane === "automations"} onOpen={() => setPane("automations")} />}
       </SidebarFrame>
       {settings && (
         <SettingsDialog
@@ -555,6 +916,45 @@ export function Workbench({
           onClose={() => setSettings(null)}
         />
       )}
+      {agentsLibrary && (
+        <AgentsLibrary initial={agentsLibrary.agent} remote={remote} onClose={() => setAgentsLibrary(null)} />
+      )}
+      {palette && (
+        <CommandPalette
+          request={palette}
+          workspace={workspace && !readOnly ? workspace : null}
+          sessionId={pane === "workspace" ? sessionId : null}
+          shownChat={shownChat}
+          askChat={workspace && !readOnly ? chatFor(workspace.workspace_id) : null}
+          settings={{ bridge, remote, account, link: remote ? link : undefined, updateHint: updates.hint, workspaceId }}
+          onClose={() => setPalette(null)}
+          onOpenChat={(wid, id) => {
+            setWorkspaceId(wid);
+            selectSession(id);
+          }}
+          onOpenWorktree={selectWorkspace}
+          onOpenFile={(path) => workspace && openDoc({ workspaceId: workspace.workspace_id, path })}
+          onAddFile={
+            workspace && chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined
+          }
+          onOpenSetting={setSettings}
+          onOpenReview={
+            workspace && !readOnly && workspace.is_git_repo
+              ? () => setShowReview((r) => ({ workspaceId: workspace.workspace_id, n: (r?.n ?? 0) + 1 }))
+              : undefined
+          }
+          onAsk={ask}
+          onNewSession={
+            workspace && !readOnly
+              ? (text) => {
+                  selectSession(null);
+                  setNewChat({ workspaceId: workspace.workspace_id, text, n: ++seeds.current });
+                }
+              : undefined
+          }
+        />
+      )}
+      {sheet && <ShortcutSheet onClose={() => setSheet(false)} />}
       {closing && (
         <UnsavedDialog
           name={docs.find((d) => docKey(d) === closing)?.path ?? closing}
@@ -583,8 +983,8 @@ export function Workbench({
         />
       )}
       {pane === "automations" && (
-        <main className="flex min-w-0 flex-1 flex-col">
-          <OfflineBanner />
+        <main className="flex min-w-0 flex-1 flex-col outline-none" tabIndex={-1} data-shell-center="">
+          {strip}
           <AutomationsView
             onChat={() => setPane("workspace")}
             pickFile={() =>
@@ -596,9 +996,28 @@ export function Workbench({
         </main>
       )}
       {/* Hidden, not unmounted, behind the canvas: open files keep typing not yet saved. */}
-      <main className={cn("flex min-w-0 flex-1 flex-col", pane === "automations" && "hidden")}>
-        <OfflineBanner />
-        {workspaceId ? (
+      <main
+        ref={center}
+        className={cn("flex min-w-0 flex-1 flex-col outline-none", pane === "automations" && "hidden")}
+        // Where focus goes when a drawer closes and what opened it is gone.
+        tabIndex={-1}
+        data-shell-center={pane === "automations" ? undefined : ""}
+      >
+        {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
+        {(!workspaceId || firstRun) && pane === "workspace" && strip}
+        {firstRun ? (
+          <FirstRun
+            account={account}
+            project={workspace && !readOnly ? workspace : null}
+            onOpenFolder={() => requestAdd({ kind: "pick" })}
+            onClone={() => requestAdd({ kind: "clone" })}
+            onOpenRecent={(path) => requestAdd({ kind: "path", path })}
+            onDone={() => {
+              rememberWelcomed();
+              setFirstRun(false);
+            }}
+          />
+        ) : workspaceId ? (
           <>
             {removed && (
               <p
@@ -619,34 +1038,45 @@ export function Workbench({
               sessionId={sessionId}
               removed={readOnly}
               docs={shownDocs}
-              active={current && docKey(current)}
+              active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
+              terminal={terminalTab}
               onSelectSession={selectSession}
               onSelectDoc={setActiveDoc}
               onCloseDoc={closeDoc}
+              leading={menu}
+              trailing={
+                workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
+                  <PrPill
+                    workspaceId={workspace.workspace_id}
+                    sessionId={sessionId}
+                    onOpen={() =>
+                      mode.panel === "docked"
+                        ? setPanelSize((l) => ({ ...l, collapsed: false }))
+                        : openPanelDrawer(true)
+                    }
+                  />
+                ) : null
+              }
+              // Behind the Automations canvas the tabs are out of view: their keys are left alone.
+              shortcuts={pane === "workspace"}
             />
+            {pane === "workspace" && strip}
             <div
               className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
             >
-              <TabPane active={current === null}>
+              <TabPane active={current === null && !showingTerminal}>
                 {/* A removed worktree has no files to open, nor does a read-only root. */}
                 <FileLinksContext.Provider
                   value={
                     workspace && !readOnly
                       ? {
                           workspace,
-                          open: (path) =>
-                            openDoc({
-                              kind: "file",
-                              workspaceId: workspace.workspace_id,
-                              path,
-                            }),
-                          // A plain folder has no changes to mark: the file opens as it is.
+                          open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
+                          // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
                           openDiff: (path) =>
-                            openDoc({
-                              kind: workspace.is_git_repo ? "diff" : "file",
-                              workspaceId: workspace.workspace_id,
-                              path,
-                            }),
+                            workspace.is_git_repo
+                              ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
+                              : openDoc({ workspaceId: workspace.workspace_id, path }),
                         }
                       : null
                   }
@@ -655,11 +1085,19 @@ export function Workbench({
                     <SessionPanel
                       workspaceId={workspaceId}
                       sessionId={sessionId}
-                      onSessionStarted={setSessionId}
+                      onSessionStarted={(id) => {
+                        setNewChat(null);
+                        setSessionId(id);
+                      }}
                 onOpenSession={(wid, id) => {
                   setWorkspaceId(wid);
                   selectSession(id);
                 }}
+                      onNewChat={(agent, request) => {
+                        selectSession(null);
+                        setNewChat({ workspaceId, agent, request });
+                      }}
+                      newChat={newChat?.workspaceId === workspaceId ? newChat : null}
                       onContinue={
                         readOnlyRoot
                           ? () =>
@@ -681,29 +1119,66 @@ export function Workbench({
                 const onDirty = (dirty: boolean) => markUnsaved(key, dirty);
                 return (
                   <TabPane key={key} active={current === d}>
-                    {d.kind === "diff" ? (
-                      <DiffView workspace={own} path={d.path} active={current === d} onDirty={onDirty} />
-                    ) : (
-                      <FileView workspaceId={d.workspaceId} path={d.path} active={current === d} onDirty={onDirty} />
-                    )}
+                    <FileView
+                      workspaceId={d.workspaceId}
+                      path={d.path}
+                      changesFrom={d.diff}
+                      active={current === d}
+                      onDirty={onDirty}
+                      onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
+                      onAddToChat={
+                        chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
+                      }
+                    />
                   </TabPane>
                 );
               })}
+              {terminalTab && workspaceId && (
+                <TabPane active={showingTerminal}>
+                  <TerminalPanel
+                    key={workspaceId}
+                    workspaceId={workspaceId}
+                    hidden={agentTerminals.ids}
+                    remote={remote}
+                    place="tab"
+                    onPlace={(place) => placeTerminal(workspaceId, place)}
+                  />
+                </TabPane>
+              )}
             </div>
           </>
+        ) : homeRepo ? (
+          <Home
+            rootId={homeRepo.workspace_id}
+            onCreated={selectWorkspace}
+            onStarted={(wid, id) => {
+              setWorkspaceId(wid);
+              selectSession(id);
+            }}
+            onOpenChat={(wid, id) => {
+              setWorkspaceId(wid);
+              selectSession(id);
+            }}
+          />
         ) : (
-          <div className="m-auto flex flex-col items-center gap-1.5 text-center">
-            {publishable && workspaces?.some((w) => w.parent_workspace_id === null) ? (
-              <>
-                <p className="text-lg font-semibold tracking-tight">No worktree open</p>
-                <p className="text-muted-foreground">Pick a repository to open a worktree.</p>
-              </>
-            ) : (
-              <>
-                <p className="text-lg font-semibold tracking-tight">No workspace yet</p>
-                <p className="text-muted-foreground">Add a project folder from the sidebar to get started.</p>
-              </>
-            )}
+          <div className="m-auto">
+            <EmptyState
+              title={
+                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                  ? "No worktree open"
+                  : "No workspace yet"
+              }
+              body={
+                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                  ? "Pick a repository to open one."
+                  : "Add a project folder to get started."
+              }
+              actions={
+                <Button size="sm" variant="secondary" disabled={!online} onClick={() => requestAdd({ kind: "pick" })}>
+                  Add repository
+                </Button>
+              }
+            />
           </div>
         )}
       </main>
@@ -713,11 +1188,28 @@ export function Workbench({
             workspace={workspace}
             sessionId={sessionId}
             hiddenTerminals={agentTerminals.ids}
+            terminalInTab={terminalTabs.has(workspace.workspace_id)}
+            onPlaceTerminal={(place) => placeTerminal(workspace.workspace_id, place)}
+            browserTab={browserAsk?.workspaceId === workspace.workspace_id ? browserAsk : null}
             showing={current}
             remote={remote}
-            onOpen={(kind, path) => openDoc({ kind, workspaceId: workspace.workspace_id, path })}
+            onOpen={(path, diff) => openDoc({ workspaceId: workspace.workspace_id, path, diff })}
+            onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
+            onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
+            reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
+            showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
+            showReview={showReview?.workspaceId === workspace.workspace_id ? showReview : null}
             wide={browserWide}
             onWide={setBrowserWide}
+            layout={panelSize}
+            onLayout={setPanelSize}
+            maxWidth={panelMax}
+            panelWidth={mode.panelWidth}
+            mode={mode.panel}
+            // Kept shut behind the canvas: a drawer there would open on nothing; its keys wait too.
+            drawer={panelDrawer && pane === "workspace"}
+            shortcuts={pane === "workspace"}
+            onDrawer={openPanelDrawer}
           />
         </div>
       )}
@@ -726,13 +1218,15 @@ export function Workbench({
   return (
     <VoiceContext.Provider value={bridge.voice}>
       <OpenSettingsContext.Provider value={setSettings}>
+        <OpenAgentsContext.Provider value={openAgents}>
         <RecordingProvider
           canShowBrowser={!!workspace && !readOnly}
           onShowBrowser={() => setPane("workspace")}
           onReview={() => setPane("automations")}
         >
-          {view}
+          <TerminalActionsContext.Provider value={terminalActions}>{view}</TerminalActionsContext.Provider>
         </RecordingProvider>
+        </OpenAgentsContext.Provider>
       </OpenSettingsContext.Provider>
     </VoiceContext.Provider>
   );
@@ -740,10 +1234,24 @@ export function Workbench({
 
 const NO_SESSIONS: SessionSummary[] = [];
 
+/** The center tab of a worktree's terminals, beside its files' (whose keys are uuids). */
+const TERMINAL_TAB = "terminal";
+
+/** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
+const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
+
+/** A center tab (mockup v24 `.tab`): a 28px pill, filled and medium when it is the one shown. */
 const tabClass = (selected: boolean) =>
   cn(
-    "group -mb-px flex max-w-56 shrink-0 items-center gap-1.5 border-b-2 px-3 text-ui transition-colors",
-    selected ? "border-foreground text-foreground" : "text-muted-foreground hover:text-foreground border-transparent",
+    "group flex h-7 max-w-56 shrink-0 items-center gap-2 rounded-control px-2.5 text-ui transition-colors",
+    selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+  );
+
+/** A center tab's ×: 16px, shown on hover and on the tab that is shown. */
+const tabClose = (selected: boolean) =>
+  cn(
+    "hover:bg-muted -mr-1 rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
+    selected && "opacity-100",
   );
 
 /**
@@ -759,16 +1267,28 @@ function CenterTabs({
   onSelectSession,
   onSelectDoc,
   onCloseDoc,
+  terminal = false,
+  leading,
+  trailing,
+  shortcuts,
 }: {
   workspaceId: string;
   sessionId: string | null;
   removed: boolean;
   docs: OpenDoc[];
+  /** The worktree's terminals show as a tab (key `TERMINAL_TAB`), after the files. */
+  terminal?: boolean;
   /** The open file showing; null when a session shows. */
   active: string | null;
   onSelectSession(id: string | null): void;
   onSelectDoc(key: string): void;
   onCloseDoc(key: string): void;
+  /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
+  leading?: React.ReactNode;
+  /** After the tabs, at the end of the bar: the pull request's pill while the panel is closed. */
+  trailing?: React.ReactNode;
+  /** The tabs' shortcuts run (they are on screen). */
+  shortcuts: boolean;
 }) {
   const listed = useHost((s) => s.sessionsByWorkspace[workspaceId] ?? NO_SESSIONS);
   // The host lists newest first; tabs open left to right.
@@ -778,11 +1298,42 @@ function CenterTabs({
     session: SessionSummary;
     anchor: DOMRect;
   } | null>(null);
+  // The shown tab scrolls into view: a shortcut or a new session can pick one past the strip's edge.
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active, sessionId]);
   // The confirm stays mounted through its exit, showing the session it asked about.
   const confirm = usePresence(deleting !== null);
   const lastDeleting = useRef(deleting);
   if (deleting) lastDeleting.current = deleting;
   const confirming = deleting ?? lastDeleting.current;
+
+  // The tabs left to right, as the shortcuts count them: sessions, the new one, then files.
+  const order: { show(): void; active: boolean }[] = [
+    ...sessions.map((s) => ({
+      show: () => onSelectSession(s.session_id),
+      active: active === null && sessionId === s.session_id,
+    })),
+    ...(drafting ? [{ show: () => onSelectSession(null), active: active === null }] : []),
+    ...docs.map((d) => ({ show: () => onSelectDoc(docKey(d)), active: active === docKey(d) })),
+    ...(terminal ? [{ show: () => onSelectDoc(TERMINAL_TAB), active: active === TERMINAL_TAB }] : []),
+  ];
+  const at = order.findIndex((t) => t.active);
+  const cycle = (by: 1 | -1) => {
+    if (order.length === 0) return;
+    order[at === -1 ? (by === 1 ? 0 : order.length - 1) : (at + by + order.length) % order.length]!.show();
+  };
+  // A fixed list, so the hooks run in the same order every render.
+  for (const [i, id] of TAB_SHORTCUTS.entries()) {
+    useShortcut(id, () => order[i === 8 ? order.length - 1 : i]?.show(), shortcuts);
+  }
+  useShortcut("next-tab", () => cycle(1), shortcuts);
+  useShortcut("prev-tab", () => cycle(-1), shortcuts);
+  useShortcut("new-session", () => onSelectSession(null), shortcuts && !removed);
+  useShortcut("new-chat", () => onSelectSession(null), shortcuts && !removed);
+  // A session's × deletes it, so ⌘W closes only a file (or puts the terminals back); off otherwise, as its menu item is.
+  useShortcut("close-tab", () => active && onCloseDoc(active), shortcuts && !!active);
 
   /** After a delete, the tab beside the deleted one shows (or a new session). */
   function deleted(id: string) {
@@ -794,7 +1345,8 @@ function CenterTabs({
 
   return (
     <>
-      <nav className="flex h-11 shrink-0 items-stretch overflow-x-auto border-b px-2" aria-label="Open tabs">
+      <nav ref={strip} className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2" aria-label="Open tabs">
+        {leading}
         {sessions.map((s) => (
           <SessionTab
             key={s.session_id}
@@ -819,38 +1371,34 @@ function CenterTabs({
             className="text-muted-foreground my-auto shrink-0"
             size="icon-sm"
             variant="ghost"
-            title="New session"
+            title={`New session (${hint("new-session")})`}
             aria-label="New session"
             onClick={() => onSelectSession(null)}
           >
             <Plus />
           </Button>
         )}
-        {docs.length > 0 && <span className="bg-border mx-1.5 my-3 w-px shrink-0" aria-hidden />}
+        {(docs.length > 0 || terminal) && <span className="bg-border mx-1.5 h-4 w-px shrink-0" aria-hidden />}
         {docs.map((d) => {
           const key = docKey(d);
           const name = d.path.split("/").pop() || d.path;
-          const Icon = d.kind === "diff" ? FileDiff : FileText;
           return (
             <div
               key={key}
               className={tabClass(active === key)}
-              title={d.kind === "diff" ? `Changes in ${d.path}` : d.path}
+              title={d.path}
               onAuxClick={(e) => e.button === 1 && onCloseDoc(key)}
             >
               <button
-                className="flex min-w-0 items-center gap-1.5"
+                className="flex min-w-0 items-center gap-2"
                 aria-current={active === key ? "page" : undefined}
                 onClick={() => onSelectDoc(key)}
               >
-                <Icon className="size-3.5 shrink-0" />
+                <FileText className="size-3.5 shrink-0" />
                 <span className="truncate">{name}</span>
               </button>
               <button
-                className={cn(
-                  "hover:bg-muted rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-                  active === key && "opacity-100",
-                )}
+                className={tabClose(active === key)}
                 aria-label={`Close ${name}`}
                 title="Close"
                 onClick={() => onCloseDoc(key)}
@@ -860,6 +1408,32 @@ function CenterTabs({
             </div>
           );
         })}
+        {terminal && (
+          <div className={tabClass(active === TERMINAL_TAB)}>
+            <button
+              className="flex min-w-0 items-center gap-2"
+              aria-current={active === TERMINAL_TAB ? "page" : undefined}
+              onClick={() => onSelectDoc(TERMINAL_TAB)}
+            >
+              <SquareTerminal className="size-3.5 shrink-0" />
+              <span className="truncate">Terminal</span>
+            </button>
+            <button
+              className={tabClose(active === TERMINAL_TAB)}
+              aria-label="Back to the panel"
+              title="Back to the panel"
+              onClick={() => onCloseDoc(TERMINAL_TAB)}
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        )}
+        {trailing && (
+          <>
+            <span className="flex-1" />
+            {trailing}
+          </>
+        )}
       </nav>
       {confirm.mounted && confirming && (
         <DeleteSession
@@ -875,7 +1449,7 @@ function CenterTabs({
   );
 }
 
-/** A session's tab: its title, a dot while its agent works, and delete. */
+/** A session's tab: a dot for its state (working, needs you, failed), its title, and delete. */
 function SessionTab({
   session,
   selected,
@@ -888,23 +1462,36 @@ function SessionTab({
   onDelete(anchor: DOMRect): void;
 }) {
   const view = useHost((s) => s.sessions[session.session_id]);
-  const working = isSessionWorking(session, view);
+  const progress = useHost((s) => hasCapability(s.connection.compat, "agent.progress"));
+  const state = sessionState(session, view);
+  const dot = STATE_DOT[state];
   const label = session.title || "Untitled session";
+  // While the agent works through a plan: its ring and tasks left of the total, as the Tasks button shows.
+  const count = progress && state === "working" ? planCount(view) : null;
+  const tasks = count && !count.done && !count.stopped ? count : null;
+  const said = tasks ? `${state}, ${tasks.left} of ${tasks.total} tasks left` : state;
   return (
-    <div className={tabClass(selected)} title={working ? `${label} · working` : (session.title ?? undefined)}>
+    <div className={tabClass(selected)} title={dot ? `${label} · ${said}` : (session.title ?? undefined)}>
       <button
-        className="flex min-w-0 items-center gap-1.5"
+        className="flex min-w-0 items-center gap-2"
+        aria-label={dot ? `${label}, ${said}` : undefined}
         aria-current={selected ? "page" : undefined}
         onClick={onSelect}
       >
-        {working ? <WorkingMark /> : <MessageSquare className="size-3.5 shrink-0" />}
+        {tasks ? (
+          <ProgressRing done={tasks.total - tasks.left} total={tasks.total} className="text-muted-foreground size-3" />
+        ) : (
+          dot && <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />
+        )}
         <span className="truncate">{label}</span>
+        {tasks && (
+          <span className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums" data-testid="tab-tasks">
+            {`${tasks.left}/${tasks.total}`}
+          </span>
+        )}
       </button>
       <button
-        className={cn(
-          "hover:bg-muted rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-          selected && "opacity-100",
-        )}
+        className={tabClose(selected)}
         aria-label={`Delete ${label}`}
         title="Delete session"
         onClick={(e) => onDelete(e.currentTarget.getBoundingClientRect())}
@@ -938,6 +1525,17 @@ function DeleteSession({
   const [error, setError] = useState<string | null>(null);
 
   const open = state === "open";
+  // What opened it (the tab's ×), read before Cancel takes focus.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  // Closed, focus goes back to the ×; after a delete, to the tab now shown. Left on the closing popup, it falls to
+  // nothing.
+  useEffect(() => {
+    if (open) return;
+    const back = opener?.isConnected
+      ? opener
+      : document.querySelector<HTMLElement>('nav[aria-label="Open tabs"] [aria-current="page"]');
+    back?.focus({ preventScroll: true });
+  }, [open, opener]);
 
   useEffect(() => {
     if (!open) return;
@@ -971,6 +1569,15 @@ function DeleteSession({
         data-state={state}
         aria-hidden={!open || undefined}
         inert={!open}
+        // Tab stays on its two buttons, never into the chat behind it.
+        onKeyDown={(e) => {
+          if (e.key !== "Tab") return;
+          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+          const edge = e.shiftKey ? buttons[0] : buttons[buttons.length - 1];
+          if (buttons.length && document.activeElement !== edge) return;
+          e.preventDefault();
+          (e.shiftKey ? buttons[buttons.length - 1] : buttons[0])?.focus();
+        }}
         style={{
           top: anchor.bottom + 6,
           left: Math.max(8, Math.min(anchor.right - 288, window.innerWidth - 296)),
@@ -997,34 +1604,78 @@ function DeleteSession({
 
 /**
  * The workspace beside the conversation: files, changes and history above,
- * its terminals below. Resizable and collapsible; the layout is a client
- * preference.
+ * its terminals below. Docked, it is resizable and collapsible (the layout is a
+ * client preference); in a narrower window the same contents open as a drawer
+ * from a rail, and the stored collapse does not apply.
  */
 function WorkspacePanel({
   workspace,
   sessionId,
   hiddenTerminals,
+  terminalInTab = false,
+  onPlaceTerminal,
+  browserTab = null,
   showing,
   remote,
   onOpen,
+  onAddToChat,
+  onMoved,
+  reveal: revealAt,
+  showChange = null,
+  showReview = null,
   wide,
   onWide,
+  layout,
+  onLayout: setLayout,
+  maxWidth,
+  panelWidth,
+  mode,
+  drawer,
+  onDrawer,
+  shortcuts,
 }: {
   workspace: WorkspaceInfo;
   /** The chat on screen, which resolves the branch's conflicts. */
   sessionId: string | null;
   /** Terminals shown over the composer, left out of the dock. */
   hiddenTerminals: ReadonlySet<string>;
+  /** The worktree's terminals show as a center tab; the dock says so. */
+  terminalInTab?: boolean;
+  onPlaceTerminal?(place: TerminalPlace): void;
+  /** A browser tab to bring forward; a new `n` shows it again. */
+  browserTab?: { tabId: string; n: number } | null;
   /** The file showing in the middle, to mark it in its list. */
   showing: OpenDoc | null;
   /** The host is on another computer, so its `localhost` is not this one's. */
   remote: boolean;
-  onOpen(kind: OpenDoc["kind"], path: string): void;
+  /** Open a file; from the Diff list, with the comparison its changes come from. */
+  onOpen(path: string, diff?: DiffRequest): void;
+  /** Hand a file to the worktree's chat; absent while it has none. */
+  onAddToChat?(path: string): void;
+  onMoved(from: string, to: string): void;
+  /** A path to show in Files; a new `n` shows it again. */
+  reveal: { path: string; n: number } | null;
+  /** A file to review in Diff; a new `n` shows it again. */
+  showChange?: { path: string; n: number } | null;
+  /** The Diff tab to show, open; a new `n` shows it again. */
+  showReview?: { n: number } | null;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
+  layout: PanelLayout;
+  onLayout: React.Dispatch<React.SetStateAction<PanelLayout>>;
+  /** The widest a resize takes it while it docks. */
+  maxWidth: number;
+  /** The width it shows at (`shellMode`): docked, the stored width or the room left, whichever is less. */
+  panelWidth: number;
+  /** Docked beside the center, or a drawer over it (`shellMode`). */
+  mode: PanelMode;
+  /** The drawer is open (drawer modes). */
+  drawer: boolean;
+  onDrawer(open: boolean): void;
+  /** The panel's shortcuts run (it is on screen, not behind the Automations canvas). */
+  shortcuts: boolean;
 }) {
-  const [layout, setLayout] = useState(panelLayout);
   const [tab, setTab] = useState<Tab>("files");
   // Views mount on first visit and then stay mounted, so switching tabs
   // keeps each one's state (open files, selected diff, scroll).
@@ -1032,252 +1683,417 @@ function WorkspacePanel({
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set(["files", "diff"]));
   const [changes, setChanges] = useState<DiffCount | null>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
-  // Width follows the pointer directly while dragging; it animates only on collapse.
-  const [resizing, setResizing] = useState(false);
   const split = useRef<HTMLDivElement>(null);
   const splitting = useRef(false);
-  // Height follows the pointer directly while dragging; it animates only on collapse.
+  // Height follows the pointer directly while dragging; otherwise it animates.
   const [splitDrag, setSplitDrag] = useState(false);
   const workspaceId = workspace.workspace_id;
+  // The dock is only its bar until this worktree has a terminal to show.
+  const hasTerminal = useHost((s) =>
+    Object.values(s.terminals).some((t) => t.workspace_id === workspaceId && !hiddenTerminals.has(t.terminal_id)),
+  );
+  const terminalBar = layout.terminalCollapsed || !hasTerminal || terminalInTab;
 
-  useEffect(() => rememberPanel(layout), [layout]);
+  const docked = mode === "docked";
+  // Collapsed, the docked panel snaps to a rail and its contents fade out but stay
+  // mounted, so open files and terminals survive. A closed drawer keeps them mounted too.
+  const collapsed = layout.collapsed;
+  /** Its contents are in view: docked and not collapsed, or the drawer open. */
+  const shown = docked ? !collapsed : drawer;
+  function setShown(open: boolean) {
+    if (!docked) return onDrawer(open);
+    setLayout((l) => (l.collapsed === !open ? l : { ...l, collapsed: !open }));
+  }
+  const latestSetShown = useRef(setShown);
+  latestSetShown.current = setShown;
+
+  // A breadcrumb brings Files forward, open, at its path.
+  const revealN = revealAt?.n ?? 0;
+  useEffect(() => {
+    if (!revealN) return;
+    setTab("files");
+    latestSetShown.current(true);
+  }, [revealN]);
+
+  // An agent's new page brings the browser forward on its tab, unless the person is busy here (spec 7.4.4).
+  const panelBox = useRef<HTMLDivElement>(null);
+  const [browserReveal, setBrowserReveal] = useState<{ tabId: string; n: number } | null>(null);
+  const showBrowserTab = (tabId: string) => {
+    setBrowserReveal((r) => ({ tabId, n: (r?.n ?? 0) + 1 }));
+    setTab("browser");
+    latestSetShown.current(true);
+  };
+  const autoOpen = useBrowserAutoOpen({
+    workspaceId,
+    sessionId,
+    panel: panelBox,
+    shown,
+    onBrowser: tab === "browser",
+    docked,
+    onShow: showBrowserTab,
+  });
+
+  // A terminal's link brings the browser forward on its tab.
+  const browserTabN = browserTab?.n ?? 0;
+  useEffect(() => {
+    if (browserTab) showBrowserTab(browserTab.tabId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [browserTabN]);
 
   // A recording brings the browser forward, open.
   const showBrowser = useRecording()?.showBrowser ?? 0;
   useEffect(() => {
     if (!showBrowser) return;
     setTab("browser");
-    setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
+    latestSetShown.current(true);
   }, [showBrowser]);
 
   useEffect(() => {
     setVisited((v) => (v.has(tab) ? v : new Set([...v, tab])));
   }, [tab]);
 
-  // Collapsed, the panel narrows to a rail (sliding like the sidebar) and stays
-  // mounted, so open files and terminals survive.
-  const collapsed = layout.collapsed;
-  // Wide holds only for the browser, open.
-  const expanded = wide && tab === "browser" && !collapsed;
+  // The Diff tab's review, or its list.
+  const [reviewing, setReviewing] = useState(false);
+  // A file asked for from the chat, or a commit's file from the Git tab: the review opens at it.
+  const [diffFocus, setDiffFocus] = useState<DiffFocus | null>(null);
+  const reviewChange = (path: string, commit?: string) => {
+    setDiffFocus((f) => ({ path, commit, n: (f?.n ?? 0) + 1 }));
+    setTab("diff");
+    latestSetShown.current(true);
+    setReviewing(true);
+    if (docked) onWide(true);
+  };
+  const showReviewN = showReview?.n ?? 0;
+  useEffect(() => {
+    if (!showReviewN) return;
+    setTab("diff");
+    latestSetShown.current(true);
+  }, [showReviewN]);
+  const showChangeN = showChange?.n ?? 0;
+  useEffect(() => {
+    if (!showChangeN || !showChange) return;
+    reviewChange(showChange.path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showChangeN]);
+
+  // Wide holds only for the browser, the review and the Git graph, open and docked.
+  const expanded = docked && wide && (tab === "browser" || tab === "git" || (tab === "diff" && reviewing)) && !collapsed;
   useEffect(() => {
     if (wide && !expanded) onWide(false);
   }, [wide, expanded, onWide]);
-  const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : layout.width;
-  return (
-    <aside
-      className={cn(
-        "bg-sidebar border-sidebar-border relative shrink-0 border-l",
-        !resizing && "ease-std transition-[width] duration-200",
-      )}
-      style={{ width }}
+  // Docked, the review needs the wide panel: narrowed, collapsed or left, the panel goes back to the list.
+  useEffect(() => {
+    if (docked && reviewing && !expanded) setReviewing(false);
+  }, [docked, reviewing, expanded]);
+  const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : panelWidth;
+
+  useShortcut("toggle-panel", () => setShown(!shown), shortcuts);
+  /** A view's shortcut opens it; pressed again while it shows, the panel collapses (or its drawer closes). */
+  const showView = (t: Tab) => {
+    if (shown && tab === t) return setShown(false);
+    setTab(t);
+    setShown(true);
+  };
+  useShortcut("show-files", () => showView("files"), shortcuts);
+  useShortcut("show-review", () => showView("diff"), shortcuts);
+  useShortcut("show-git", () => showView("git"), shortcuts);
+  useShortcut("show-browser", () => showView("browser"), shortcuts);
+  // A hidden panel opens with its terminal showing; an open one folds or unfolds it.
+  // With no terminal there is nothing to fold: the shortcut leads to New terminal instead, and the layout stays.
+  const [newTerminal, setNewTerminal] = useState(0);
+  const dock = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (newTerminal) dock.current?.querySelector<HTMLElement>("[data-new-terminal]")?.focus();
+  }, [newTerminal]);
+  useShortcut("toggle-terminal", () => {
+    // Shown as a center tab: the key brings it forward there.
+    if (terminalInTab) return onPlaceTerminal?.("tab");
+    if (!hasTerminal) {
+      setShown(true);
+      return setNewTerminal((n) => n + 1);
+    }
+    if (shown) return setLayout((l) => ({ ...l, terminalCollapsed: !l.terminalCollapsed }));
+    setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l));
+    setShown(true);
+  }, shortcuts);
+  // Docked and collapsed, the contents stay mounted but out of reach under the rail.
+  const tucked = docked && collapsed;
+  const reveal = (
+    <Button
+      className="animate-fade-in absolute top-1.5 left-1.5"
+      size="icon-sm"
+      variant="ghost"
+      title={`Show panel (${hint("toggle-panel")})`}
+      aria-label="Show panel"
+      onClick={() => setShown(true)}
     >
-      <div className="absolute inset-0 overflow-hidden">
-        <div
-          className={cn("flex h-full flex-col transition-opacity duration-200", collapsed && "opacity-0")}
-          style={{ width: expanded ? "100%" : layout.width - 1 }}
-          aria-hidden={collapsed}
-          inert={collapsed}
-          data-testid="workspace-panel"
-        >
-          <PrBanner workspaceId={workspaceId} sessionId={sessionId} />
-          <nav className="flex h-11 shrink-0 items-center gap-1 border-b px-2" aria-label="Views">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                className={cn(
-                  "focus-visible:ring-ring/50 text-ui flex h-7 items-center gap-1.5 rounded-md px-2.5 transition-colors outline-none focus-visible:ring-2",
-                  tab === t.id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-                aria-current={tab === t.id ? "page" : undefined}
-                title={t.id === "diff" && changes ? changedFiles(changes) : undefined}
-                onClick={() => setTab(t.id)}
-                // A file dragged from Files opens the browser on the way to a page.
-                onDragEnter={() => t.id === "browser" && draggedFile() && setTab("browser")}
-              >
-                <t.icon className="size-3.5" />
-                {t.label}
-                {t.id === "diff" && changes && (
-                  <span className="text-muted-foreground text-xs tabular-nums" aria-hidden data-testid="diff-count">
-                    {changes.count}
-                    {changes.truncated && "+"}
-                  </span>
-                )}
-              </button>
-            ))}
-            <Button
-              className="ml-auto"
-              size="icon-sm"
-              variant="ghost"
-              title="Hide panel"
-              onClick={() => setLayout((l) => ({ ...l, collapsed: true }))}
-            >
-              <PanelRightClose />
-            </Button>
-          </nav>
-          <div ref={split} className="flex min-h-0 flex-1 flex-col">
-            <div className="relative min-h-0 flex-1">
-              <TabPane active={tab === "files"}>
-                <FilesPanel
-                  workspaceId={workspaceId}
-                  selected={showing?.kind === "file" ? showing.path : null}
-                  onOpen={(path) => onOpen("file", path)}
-                />
-              </TabPane>
-              {visited.has("diff") && (
-                <TabPane active={tab === "diff"}>
-                  <DiffPanel
-                    workspace={workspace}
-                    selected={showing?.kind === "diff" ? showing.path : null}
-                    onOpen={(path) => onOpen("diff", path)}
-                    onCount={setChanges}
-                    active={tab === "diff"}
-                  />
-                </TabPane>
-              )}
-              {visited.has("git") && (
-                <TabPane active={tab === "git"}>
-                  <GitPanel workspace={workspace} />
-                </TabPane>
-              )}
-              {visited.has("browser") && (
-                <TabPane active={tab === "browser"}>
-                  <BrowserPanel
-                    workspaceId={workspaceId}
-                    sessionId={sessionId}
-                    active={tab === "browser" && !collapsed}
-                    wide={expanded}
-                    onWide={() => onWide(!expanded)}
-                  />
-                </TabPane>
-              )}
-            </div>
-            {layout.terminalCollapsed ? (
-              <div className="shrink-0 border-t" />
-            ) : (
-              <div
-                className="hover:bg-sidebar-border focus-visible:bg-sidebar-border h-1 shrink-0 cursor-row-resize border-t transition-colors"
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label="Resize terminal"
-                aria-valuenow={Math.round(layout.terminal * 100)}
-                aria-valuemin={Math.round(TERMINAL_MIN * 100)}
-                aria-valuemax={Math.round(TERMINAL_MAX * 100)}
-                tabIndex={0}
-                title="Drag to resize"
-                onKeyDown={(e) => {
-                  const step = e.key === "ArrowUp" ? 0.05 : e.key === "ArrowDown" ? -0.05 : 0;
-                  if (!step) return;
-                  e.preventDefault();
-                  setLayout((l) => ({
-                    ...l,
-                    terminal: Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, l.terminal + step)),
-                  }));
-                }}
-                onPointerDown={(e) => {
-                  splitting.current = true;
-                  setSplitDrag(true);
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                }}
-                onPointerMove={(e) => {
-                  const box = split.current?.getBoundingClientRect();
-                  if (!splitting.current || !box || box.height === 0) return;
-                  const terminal = Math.min(
-                    TERMINAL_MAX,
-                    Math.max(TERMINAL_MIN, (box.bottom - e.clientY) / box.height),
-                  );
-                  setLayout((l) => ({ ...l, terminal }));
-                }}
-                onPointerUp={() => {
-                  splitting.current = false;
-                  setSplitDrag(false);
-                }}
-              />
-            )}
-            <section
-              className={cn(
-                "min-h-0 shrink-0 overflow-hidden",
-                !splitDrag && "ease-std transition-[height] duration-200",
-              )}
-              // Both heights inline (the tab strip's 2.25rem, or a share of the split) so the change animates.
-              style={{
-                height: layout.terminalCollapsed ? "2.25rem" : `${layout.terminal * 100}%`,
-              }}
-              aria-label="Terminal"
-            >
-              <TerminalPanel
-                workspaceId={workspaceId}
-                hidden={hiddenTerminals}
-                remote={remote}
-                onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
-                leading={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    title={layout.terminalCollapsed ? "Show terminal" : "Hide terminal"}
-                    onClick={() =>
-                      setLayout((l) => ({
-                        ...l,
-                        terminalCollapsed: !l.terminalCollapsed,
-                      }))
-                    }
-                  >
-                    {layout.terminalCollapsed ? <ChevronUp /> : <ChevronDown />}
-                  </Button>
-                }
-              />
-            </section>
-          </div>
-        </div>
+      <PanelRightOpen />
+    </Button>
+  );
+  const sheet = useDrawer({
+    open: drawer,
+    enabled: !docked,
+    side: "right",
+    width: layout.width,
+    label: "Workspace panel",
+    onClose: () => onDrawer(false),
+  });
+  const contents = (
+    <div
+      ref={panelBox}
+      className={cn("flex h-full flex-col transition-opacity duration-150 ease-out", tucked && "opacity-0")}
+      style={docked ? { width: expanded ? "100%" : panelWidth - 1 } : undefined}
+      aria-hidden={tucked}
+      inert={tucked}
+      data-testid="workspace-panel"
+    >
+      {/* The branch's pull request, above the tabs; when the panel is closed, its pill in the tab bar stands in. */}
+      <div className="shrink-0 px-2 pt-2 empty:hidden">
+        <MergeCard workspaceId={workspaceId} sessionId={sessionId} />
       </div>
-      {expanded ? null : collapsed ? (
+      {/* Mockup v24 `.ptabs`: words on the 44px line, the one shown medium over a 2px underline. */}
+      <nav className="flex h-11 shrink-0 items-stretch gap-4 border-b px-3.5" aria-label="Views">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            className={cn(
+              "focus-visible:ring-ring/50 text-ui relative flex items-center gap-1.5 rounded-sm transition-colors outline-none focus-visible:ring-2",
+              tab === t.id
+                ? "text-foreground after:bg-foreground font-medium after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+            aria-current={tab === t.id ? "page" : undefined}
+            title={t.id === "diff" && changes ? changedFiles(changes) : undefined}
+            onClick={() => setTab(t.id)}
+            // A file dragged from Files opens the browser on the way to a page.
+            onDragEnter={() => t.id === "browser" && draggedFile() && setTab("browser")}
+          >
+            {t.label}
+            {t.id === "diff" && changes && (
+              <span
+                className="bg-accent text-muted-foreground text-2xs rounded-full px-1.5 font-normal tabular-nums"
+                aria-hidden
+                data-testid="diff-count"
+              >
+                {changes.count}
+                {changes.truncated && "+"}
+              </span>
+            )}
+            {t.id === "browser" && autoOpen.dot && (
+              <span className="bg-brand ring-background absolute top-3 -right-2 size-1.5 rounded-full ring-2" data-testid="browser-dot">
+                <span className="sr-only">, an agent opened a page</span>
+              </span>
+            )}
+          </button>
+        ))}
         <Button
-          className="animate-fade-in absolute top-1.5 left-1.5"
+          className="-mr-1.5 ml-auto self-center"
           size="icon-sm"
           variant="ghost"
-          title="Show panel"
-          onClick={() => setLayout((l) => ({ ...l, collapsed: false }))}
+          title={`Hide panel (${hint("toggle-panel")})`}
+          aria-label="Hide panel"
+          onClick={() => setShown(false)}
         >
-          <PanelRightOpen />
+          <PanelRightClose />
         </Button>
-      ) : (
-        <div
-          className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -left-1 z-10 h-full w-2 cursor-col-resize transition-colors"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize panel"
-          aria-valuenow={layout.width}
-          aria-valuemin={PANEL_MIN}
-          aria-valuemax={PANEL_MAX}
-          tabIndex={0}
-          title="Drag to resize"
-          onKeyDown={(e) => {
-            // The panel sits on the right: Left widens it.
-            const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
-            if (!step) return;
-            e.preventDefault();
-            setLayout((l) => ({
-              ...l,
-              width: Math.min(PANEL_MAX, Math.max(PANEL_MIN, l.width + step)),
-            }));
+      </nav>
+      <div ref={split} className="flex min-h-0 flex-1 flex-col">
+        <div className="relative min-h-0 flex-1">
+          <TabPane active={tab === "files"}>
+            <FilesPanel
+              workspaceId={workspaceId}
+              isGitRepo={workspace.is_git_repo}
+              selected={showing?.path ?? null}
+              onOpen={onOpen}
+              onAddToChat={onAddToChat}
+              onMoved={onMoved}
+              reveal={revealAt}
+              active={tab === "files" && shown}
+            />
+          </TabPane>
+          {visited.has("diff") && (
+            <TabPane active={tab === "diff"}>
+              <DiffPanel
+                workspace={workspace}
+                onCount={setChanges}
+                active={tab === "diff"}
+                review={reviewing}
+                onReview={(on) => {
+                  setReviewing(on);
+                  // The review takes the room beside a narrow chat; the list gives it back.
+                  if (docked) onWide(on);
+                }}
+                focus={diffFocus}
+                onOpenFile={onOpen}
+                onMissing={(path) => {
+                  // No changes to review: the file opens as it is.
+                  setReviewing(false);
+                  onOpen(path);
+                }}
+              />
+            </TabPane>
+          )}
+          {visited.has("git") && (
+            <TabPane active={tab === "git"}>
+              <GitPanel
+                workspace={workspace}
+                wide={expanded}
+                onWide={docked ? onWide : undefined}
+                onOpenDiff={reviewChange}
+              />
+            </TabPane>
+          )}
+          {visited.has("browser") && (
+            <TabPane active={tab === "browser"}>
+              <BrowserPanel
+                workspaceId={workspaceId}
+                sessionId={sessionId}
+                active={tab === "browser" && shown}
+                reveal={browserReveal}
+                wide={expanded}
+                // A drawer has no room to widen into.
+                onWide={docked ? () => onWide(!expanded) : undefined}
+              />
+            </TabPane>
+          )}
+        </div>
+        {terminalBar ? (
+          <div className="shrink-0 border-t" />
+        ) : (
+          <div
+            className="hover:bg-sidebar-border focus-visible:bg-sidebar-border h-1 shrink-0 cursor-row-resize border-t transition-colors"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize terminal"
+            aria-valuenow={Math.round(layout.terminal * 100)}
+            aria-valuemin={Math.round(TERMINAL_MIN * 100)}
+            aria-valuemax={Math.round(TERMINAL_MAX * 100)}
+            tabIndex={0}
+            title="Drag to resize"
+            onKeyDown={(e) => {
+              const step = e.key === "ArrowUp" ? 0.05 : e.key === "ArrowDown" ? -0.05 : 0;
+              if (!step) return;
+              e.preventDefault();
+              setLayout((l) => ({
+                ...l,
+                terminal: Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, l.terminal + step)),
+              }));
+            }}
+            onPointerDown={(e) => {
+              splitting.current = true;
+              setSplitDrag(true);
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const box = split.current?.getBoundingClientRect();
+              if (!splitting.current || !box || box.height === 0) return;
+              const terminal = Math.min(
+                TERMINAL_MAX,
+                Math.max(TERMINAL_MIN, (box.bottom - e.clientY) / box.height),
+              );
+              setLayout((l) => ({ ...l, terminal }));
+            }}
+            onPointerUp={() => {
+              splitting.current = false;
+              setSplitDrag(false);
+            }}
+          />
+        )}
+        <section
+          ref={dock}
+          // Not clipped: a folded dock's menu opens upward over the views. The panel clips the body itself.
+          className={cn("min-h-0 shrink-0", !splitDrag && "ease-std transition-[height] duration-200")}
+          // Both heights inline (the tab strip's 2.25rem, or a share of the split) so the change animates.
+          style={{
+            height: terminalBar ? "2.25rem" : `${layout.terminal * 100}%`,
           }}
-          onPointerDown={(e) => {
-            drag.current = { x: e.clientX, width: layout.width };
-            setResizing(true);
-            e.currentTarget.setPointerCapture(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d) return;
-            const width = Math.min(PANEL_MAX, Math.max(PANEL_MIN, d.width - (e.clientX - d.x)));
-            setLayout((l) => ({ ...l, width }));
-          }}
-          onPointerUp={() => {
-            drag.current = null;
-            setResizing(false);
-          }}
-        />
+          aria-label="Terminal"
+        >
+          {terminalInTab ? (
+            <TerminalElsewhere onBack={() => onPlaceTerminal?.("dock")} />
+          ) : (
+            <TerminalPanel
+              workspaceId={workspaceId}
+              hidden={hiddenTerminals}
+              remote={remote}
+              bar={terminalBar}
+              onStarted={() => setLayout((l) => (l.terminalCollapsed ? { ...l, terminalCollapsed: false } : l))}
+              onFold={(folded) => setLayout((l) => ({ ...l, terminalCollapsed: folded }))}
+              place="dock"
+              onPlace={onPlaceTerminal}
+            />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+  // Docked or a drawer, the column is one element in one place, so its contents never remount.
+  return (
+    <>
+      <BrowserPipLayer
+        pip={autoOpen.pip}
+        note={autoOpen.note}
+        // The size the Browser tab would show the page at, so it never reflows.
+        viewport={() => lastBrowserViewport() ?? viewportOf({ width: panelWidth, height: window.innerHeight - 200 })}
+        onOpen={showBrowserTab}
+        onShrink={autoOpen.shrink}
+        onGrow={autoOpen.grow}
+        onHide={autoOpen.hide}
+      />
+      {!docked && (
+        <aside className="bg-sidebar border-sidebar-border relative shrink-0 border-l" style={{ width: RAIL }}>
+          {reveal}
+        </aside>
       )}
-    </aside>
+      {sheet.scrim}
+      <aside
+        ref={sheet.ref}
+        {...sheet.props}
+        className={cn("bg-sidebar border-sidebar-border", docked ? "relative shrink-0 border-l" : sheet.props.className)}
+        style={docked ? { width } : sheet.props.style}
+      >
+        <div className="absolute inset-0 overflow-hidden">{contents}</div>
+        {!docked || expanded ? null : collapsed ? (
+          reveal
+        ) : (
+          <div
+            className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -left-1 z-10 h-full w-2 cursor-col-resize transition-colors"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize panel"
+            aria-valuenow={panelWidth}
+            aria-valuemin={PANEL.min}
+            aria-valuemax={maxWidth}
+            tabIndex={0}
+            title="Drag to resize"
+            onKeyDown={(e) => {
+              // The panel sits on the right: Left widens it.
+              const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
+              if (!step) return;
+              e.preventDefault();
+              setLayout((l) => ({
+                ...l,
+                // From the width it shows: a stored width wider than the room steps from the room.
+                width: Math.min(maxWidth, Math.max(PANEL.min, panelWidth + step)),
+              }));
+            }}
+            onPointerDown={(e) => {
+              drag.current = { x: e.clientX, width: panelWidth };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (!d) return;
+              const width = Math.min(maxWidth, Math.max(PANEL.min, d.width - (e.clientX - d.x)));
+              setLayout((l) => ({ ...l, width }));
+            }}
+            onPointerUp={() => {
+              drag.current = null;
+            }}
+          />
+        )}
+      </aside>
+    </>
   );
 }
 
@@ -1327,19 +2143,49 @@ const RAIL = 41;
 /** The chat column beside an expanded browser. */
 const WIDE_CHAT = 400;
 
-/** Resizable, collapsible sidebar; its layout is a client preference. */
+/** The sidebar header's dot: there while the host is live; any other state has its own line below. */
+function LiveDot() {
+  const live = useHost((s) => s.connection.status === "live");
+  if (!live) return null;
+  return <span className="bg-done -ml-0.5 size-1.5 shrink-0 rounded-full" role="img" aria-label="Connected" title="Connected" />;
+}
+
+/**
+ * The sidebar. Docked, it is resizable and collapsible (its layout is a client
+ * preference). In a narrower window it is a rail, or no column at all and a ☰
+ * in the center's bar, and opens as a drawer from the left; the stored
+ * collapse does not apply there.
+ */
 function SidebarFrame({
+  layout,
+  onLayout: setLayout,
+  maxWidth,
+  mode,
+  drawer,
+  onDrawer,
   children,
   footer,
   rail,
+  railTop,
   reveal = false,
   folded = false,
   onUnfold,
 }: {
+  layout: SidebarLayout;
+  onLayout: React.Dispatch<React.SetStateAction<SidebarLayout>>;
+  /** The widest a resize takes it. */
+  maxWidth: number;
+  /** Docked, a rail, or no column (`shellMode`). */
+  mode: SideMode;
+  /** The drawer is open (rail and overlay modes). */
+  drawer: boolean;
+  onDrawer(open: boolean): void;
   children: React.ReactNode;
   footer: React.ReactNode;
   /** The collapsed rail's foot (account and settings). */
   rail: React.ReactNode;
+  /** The collapsed rail's buttons under Show (mockup v24 `.rail`: New session). */
+  railTop?: React.ReactNode;
   /** Show a collapsed sidebar, for work that happens there. */
   reveal?: boolean;
   /** Shown as a rail for now, its own layout kept (the expanded browser). */
@@ -1347,144 +2193,175 @@ function SidebarFrame({
   /** Showing it again ends what folded it. */
   onUnfold?(): void;
 }) {
-  const [layout, setLayout] = useState(sidebarLayout);
   const drag = useRef<{ x: number; width: number } | null>(null);
-  // Width follows the pointer directly while dragging; it animates only on collapse.
-  const [resizing, setResizing] = useState(false);
 
-  useEffect(() => rememberSidebar(layout), [layout]);
-  useEffect(() => {
-    if (reveal) setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
-  }, [reveal]);
-
+  const docked = mode === "docked";
   const collapsed = layout.collapsed || folded;
-  // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives.
-  return (
-    <aside
-      className={cn(
-        "bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r",
-        !resizing && "ease-std transition-[width] duration-200",
-      )}
-      style={{ width: collapsed ? RAIL : layout.width }}
-    >
-      <div className="absolute inset-0 overflow-hidden">
-        <div
-          className={cn(
-            "relative flex h-full flex-col gap-5 px-2.5 py-3 transition-opacity duration-200",
-            collapsed && "opacity-0",
-          )}
-          style={{ width: layout.width - 1 }}
-          aria-hidden={collapsed || undefined}
-          inert={collapsed}
-          data-testid="sidebar"
-        >
-          <Button
-            className="absolute top-2.5 right-2"
-            size="icon-sm"
-            variant="ghost"
-            title="Hide sidebar"
-            onClick={() => setLayout((l) => ({ ...l, collapsed: true }))}
-          >
-            <PanelLeftClose />
-          </Button>
-          {children}
-          <div className="-mx-2.5 -mb-1 flex flex-col px-1.5">{footer}</div>
-        </div>
-      </div>
-      {collapsed ? (
-        <>
-          <Button
-            className="animate-fade-in absolute top-1.5 left-1.5"
-            size="icon-sm"
-            variant="ghost"
-            title="Show sidebar"
-            onClick={() => {
-              if (folded) onUnfold?.();
-              setLayout((l) => ({ ...l, collapsed: false }));
-            }}
-          >
-            <PanelLeftOpen />
-          </Button>
-          <div className="animate-fade-in absolute bottom-2 left-1.5">{rail}</div>
-        </>
-      ) : (
-        <div
-          className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize transition-colors"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          aria-valuenow={layout.width}
-          aria-valuemin={SIDEBAR_MIN}
-          aria-valuemax={SIDEBAR_MAX}
-          tabIndex={0}
-          title="Drag to resize"
-          onKeyDown={(e) => {
-            const step = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
-            if (!step) return;
-            e.preventDefault();
-            setLayout((l) => ({
-              ...l,
-              width: Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, l.width + step)),
-            }));
-          }}
-          onPointerDown={(e) => {
-            drag.current = { x: e.clientX, width: layout.width };
-            setResizing(true);
-            e.currentTarget.setPointerCapture(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            if (!d) return;
-            const width = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, d.width + e.clientX - d.x));
-            setLayout((l) => ({ ...l, width }));
-          }}
-          onPointerUp={() => {
-            drag.current = null;
-            setResizing(false);
-          }}
-        />
-      )}
-    </aside>
-  );
-}
+  function show() {
+    if (!docked) return onDrawer(true);
+    if (folded) onUnfold?.();
+    setLayout((l) => ({ ...l, collapsed: false }));
+  }
+  function hide() {
+    if (!docked) return onDrawer(false);
+    setLayout((l) => ({ ...l, collapsed: true }));
+  }
+  const latestReveal = useRef(() => {});
+  latestReveal.current = () => {
+    if (!docked) return onDrawer(true);
+    setLayout((l) => (l.collapsed ? { ...l, collapsed: false } : l));
+  };
+  useEffect(() => {
+    if (reveal) latestReveal.current();
+  }, [reveal]);
+  useShortcut("toggle-sidebar", () => ((docked ? collapsed : !drawer) ? show() : hide()));
 
-/** While the host is unreachable nothing can change; say so once, up top, quietly. */
-function OfflineBanner() {
-  const status = useHost((s) => s.connection.status);
-  const offline = status !== "live";
-  const { mounted, state } = usePresence(offline, 200);
-  // Leaving, the banner keeps saying what it said.
-  const last = useRef(status);
-  if (offline) last.current = status;
-  if (!mounted) return null;
-  const shown = last.current;
-  const text =
-    shown === "incompatible"
-      ? "An update is required before this app can use the host. Changes are disabled."
-      : shown === "unauthenticated"
-        ? "This app is not authorized by the host. Changes are disabled."
-        : shown === "error"
-          ? "Not connected to the host. Changes are disabled."
-          : "Reconnecting to the host… Changes are disabled until it is back.";
-  const failed = shown === "incompatible" || shown === "unauthenticated" || shown === "error";
-  return (
-    <div className="collapsible shrink-0" data-state={state}>
-      <div>
-        <div
-          className="text-muted-foreground animate-fade-in flex items-center gap-2 border-b px-4 py-1.5 text-xs"
-          role="status"
-          data-testid="offline-banner"
+  // Docked and collapsed, the contents stay mounted but out of reach under the rail.
+  const tucked = docked && collapsed;
+  const sheet = useDrawer({
+    open: drawer,
+    enabled: !docked,
+    side: "left",
+    width: SIDEBAR.initial,
+    label: "Sidebar",
+    onClose: () => onDrawer(false),
+  });
+  const contents = (
+    <div
+      className={cn("relative flex h-full flex-col transition-opacity duration-150 ease-out", tucked && "opacity-0")}
+      style={docked ? { width: layout.width - 1 } : undefined}
+      aria-hidden={tucked || undefined}
+      inert={tucked}
+      data-testid="sidebar"
+    >
+      {/* On the tab bars' 44px line (mockup v24 `.sbar`): the mark, the name, a dot while the host is live, search and hide. */}
+      <div className="flex h-11 shrink-0 items-center gap-2 pr-2 pl-3.5" data-testid="sidebar-header">
+        <span
+          className="bg-foreground text-background text-2xs grid size-4.5 shrink-0 place-items-center rounded-sm font-bold"
+          aria-hidden
         >
-          {failed ? (
-            <WifiOff className="size-3.5" />
-          ) : (
-            <span className="grid size-3.5 place-items-center">
-              <span className="bg-muted-foreground animate-breathe size-2 rounded-full" />
-            </span>
-          )}
-          {text}
+          Z
+        </span>
+        <span className="text-sm font-semibold">Zwiim</span>
+        <LiveDot />
+        <span className="flex-1" />
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Search (${hint("palette")})`}
+          aria-label="Search"
+          onClick={() => runCommand("palette")}
+        >
+          <Search />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Hide sidebar (${hint("toggle-sidebar")})`}
+          aria-label="Hide sidebar"
+          onClick={hide}
+        >
+          <PanelLeftClose />
+        </Button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-2.5 pt-1">
+        {children}
+        {/* The foot (mockup v24 `.sfoot`): the updates card, then the rows and the account, under a hairline. */}
+        <div className="border-sidebar-border -mx-2.5 mt-auto flex shrink-0 flex-col gap-px border-t px-2 pt-1.5 pb-2">
+          {footer}
         </div>
       </div>
     </div>
+  );
+  // The collapsed or narrow window's rail: show, and the account at its foot.
+  const railed = (
+    <>
+      <div className="animate-fade-in absolute inset-x-0 top-1.5 flex flex-col items-center gap-1.5">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Show sidebar (${hint("toggle-sidebar")})`}
+          aria-label="Show sidebar"
+          onClick={show}
+        >
+          <PanelLeftOpen />
+        </Button>
+        {railTop}
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          title={`Search (${hint("palette")})`}
+          aria-label="Search"
+          onClick={() => runCommand("palette")}
+        >
+          <Search />
+        </Button>
+      </div>
+      {/* Its fade makes it a layer of its own: over the center, so the account menu opening into it stays on top. */}
+      <div className="animate-fade-in absolute inset-x-0 bottom-2 z-30 flex flex-col items-center gap-1.5">{rail}</div>
+    </>
+  );
+  // Collapsed, the sidebar narrows to a rail and stays mounted, so its state survives. Docked
+  // or a drawer, the column is one element in one place, so its contents never remount.
+  return (
+    <>
+      {mode === "rail" && (
+        <aside
+          className="bg-sidebar text-sidebar-foreground border-sidebar-border relative shrink-0 border-r"
+          style={{ width: RAIL }}
+        >
+          {railed}
+        </aside>
+      )}
+      {sheet.scrim}
+      <aside
+        ref={sheet.ref}
+        {...sheet.props}
+        className={cn(
+          "bg-sidebar text-sidebar-foreground border-sidebar-border",
+          docked ? "relative shrink-0 border-r" : sheet.props.className,
+        )}
+        style={docked ? { width: collapsed ? RAIL : layout.width } : sheet.props.style}
+      >
+        <div className="absolute inset-0 overflow-hidden">{contents}</div>
+        {!docked ? null : collapsed ? (
+          railed
+        ) : (
+          <div
+            className="hover:bg-sidebar-border focus-visible:bg-sidebar-border absolute top-0 -right-1 z-10 h-full w-2 cursor-col-resize transition-colors"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuenow={layout.width}
+            aria-valuemin={SIDEBAR.min}
+            aria-valuemax={maxWidth}
+            tabIndex={0}
+            title="Drag to resize"
+            onKeyDown={(e) => {
+              const step = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
+              if (!step) return;
+              e.preventDefault();
+              setLayout((l) => ({
+                ...l,
+                width: Math.min(maxWidth, Math.max(SIDEBAR.min, l.width + step)),
+              }));
+            }}
+            onPointerDown={(e) => {
+              drag.current = { x: e.clientX, width: layout.width };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const d = drag.current;
+              if (!d) return;
+              const width = Math.min(maxWidth, Math.max(SIDEBAR.min, d.width + e.clientX - d.x));
+              setLayout((l) => ({ ...l, width }));
+            }}
+            onPointerUp={() => {
+              drag.current = null;
+            }}
+          />
+        )}
+      </aside>
+    </>
   );
 }

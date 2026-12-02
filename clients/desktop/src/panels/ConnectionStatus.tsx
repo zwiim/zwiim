@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { HOST_NOT_RUNNING } from "@/lib/boot";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { SegmentedRow } from "@/settings/rows";
 
 const LABELS: Record<string, string> = {
   disconnected: "Disconnected",
@@ -91,6 +92,8 @@ export function ConnectionStatus({
 
   // An update is required: the sidebar's update card says which and offers it.
   if (conn.status === "incompatible") return null;
+  // Healthy is not news (DESIGN.md): the dot beside the sidebar's name says it. A remote host's path still shows.
+  if (conn.status === "live" && !pathLabel) return null;
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="connection-status">
@@ -194,29 +197,18 @@ export function ConnectionStatus({
   );
 }
 
-/** How a remote host is reached, one option per row with what it means. */
+/**
+ * Devices › Connection, for a window on a remote Mac: how this computer
+ * reaches it. Kept by this app, so it saves at once.
+ */
 export function ConnectionModeChooser({ link }: { link: RemoteLink }) {
+  const current = MODES.find((m) => m.mode === link.mode) ?? MODES[0]!;
   return (
-    <fieldset className="flex flex-col gap-1" aria-label="Connection mode">
-      {MODES.map((m) => (
-        <label
-          key={m.mode}
-          className="hover:bg-muted has-checked:bg-muted flex cursor-pointer items-start gap-2.5 rounded-md px-2.5 py-2 transition-colors"
-        >
-          <input
-            className="accent-brand mt-0.5"
-            type="radio"
-            name="connection-mode"
-            value={m.mode}
-            checked={link.mode === m.mode}
-            onChange={() => link.onMode(m.mode)}
-          />
-          <span className="flex flex-col gap-0.5">
-            <span className="text-ui font-medium">{m.label}</span>
-            <span className="text-muted-foreground text-xs">{m.detail}</span>
-          </span>
-        </label>
-      ))}
-    </fieldset>
+    <SegmentedRow
+      setting={{ id: "connection-mode", title: "Connection", description: current.detail }}
+      value={link.mode}
+      options={MODES.map((m) => ({ value: m.mode, label: m.label }))}
+      onChange={(mode) => link.onMode(mode)}
+    />
   );
 }

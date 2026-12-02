@@ -6,7 +6,7 @@ import { SessionPanel } from "@/panels/SessionPanel";
 import { SignInNeededCard } from "@/panels/SignInNeededCard";
 import { LiveTurnView } from "@/panels/Transcript";
 import { UnreachableCard } from "@/panels/UnreachableCard";
-import { OpenSettingsContext } from "@/settings/open";
+import { OpenAgentsContext } from "@/panels/agents/open";
 
 import { FakeTransport, hostHello, tick } from "./fakes";
 
@@ -290,20 +290,20 @@ describe("SessionPanel sign-in-needed error", () => {
     const c = await mountPanel(t, { message: "Claude Code needs you to sign in", code: "turn_failed_auth_required" });
     expect(screen.getByTestId("sign-in-needed-card").textContent).toContain("Claude Code needs you to sign in");
     expect(screen.queryByTestId("unreachable-card")).toBeNull();
-    // No settings dialog above the panel here, so no way to open one.
-    expect(screen.queryByRole("button", { name: "Open settings →" })).toBeNull();
+    // No Agents library above the panel here, so no way to open it.
+    expect(screen.queryByRole("button", { name: "Sign in →" })).toBeNull();
     c.dispose();
   });
 
-  it("opens settings at the agents", () => {
+  it("opens the Agents library at the agent", () => {
     const open = vi.fn();
     render(
-      <OpenSettingsContext.Provider value={open}>
-        <SignInNeededCard message="sign in" />
-      </OpenSettingsContext.Provider>,
+      <OpenAgentsContext.Provider value={open}>
+        <SignInNeededCard message="sign in" agent="codex" />
+      </OpenAgentsContext.Provider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Open settings →" }));
-    expect(open).toHaveBeenCalledWith({ tab: "agents" });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in →" }));
+    expect(open).toHaveBeenCalledWith("codex");
   });
 });
 

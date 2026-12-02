@@ -39,7 +39,11 @@ use crate::web::event_bridge::{emit_with_state, EventEmitter};
 /// the same as absent on purpose so an explicit clear cannot wipe the row
 /// back to Untitled. Whitespace-only strings are ignored for the same reason.
 pub(crate) fn native_title_from_session_info(title: Option<&str>) -> Option<String> {
-    let t = title?.trim();
+    // An agent that titles a session after its first message took the Host's
+    // frames along with it (`harness::cut_title_at_frames`).
+    let mut title = title?.to_string();
+    crate::harness::cut_title_at_frames(&mut title);
+    let t = title.trim();
     if t.is_empty() {
         None
     } else {
@@ -207,6 +211,23 @@ mod tests {
             native_title_from_session_info(Some("  Fix login flow  ")).as_deref(),
             Some("Fix login flow")
         );
+    }
+
+    /// CodeBuddy titles a session after its first message, which carried the
+    /// instructions block: the title keeps the user's words only.
+    #[test]
+    fn a_title_taken_from_the_first_message_drops_the_instructions() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let sent = format!("Fix login flow\n\n{block}");
+        let capped: String = sent.chars().take(40).collect();
+        for title in [sent.as_str(), capped.as_str()] {
+            assert_eq!(
+                native_title_from_session_info(Some(title)).as_deref(),
+                Some("Fix login flow"),
+                "{title:?}"
+            );
+        }
+        assert_eq!(native_title_from_session_info(Some(&block)), None);
     }
 
     #[test]

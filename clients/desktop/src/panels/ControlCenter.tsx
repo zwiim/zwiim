@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   Check,
   ChevronsUpDown,
@@ -12,6 +12,7 @@ import {
   Smartphone,
   X,
 } from "lucide-react";
+import { focusMenu, moveMenuFocus } from "@/components/ui/menu";
 import type { AccountState } from "@/lib/account";
 import { errorMessage } from "@/lib/host-context";
 import { formatShortcut } from "@/lib/platform";
@@ -20,35 +21,11 @@ import { cn } from "@/lib/utils";
 import { Avatar } from "@/panels/Account";
 import type { SettingsTab } from "@/panels/Settings";
 
+// Moved to the shared Menu; re-exported so the panels that import them from here keep working.
+export { focusMenu, moveMenuFocus } from "@/components/ui/menu";
+
 const itemClass =
   "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-ui transition-colors disabled:opacity-50";
-
-/** Arrow Up/Down, Home and End move focus between a menu's enabled items (the ARIA menu pattern). */
-export function moveMenuFocus(e: ReactKeyboardEvent<HTMLElement>) {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
-  if (items.length === 0) return;
-  e.preventDefault();
-  const i = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    e.key === "Home"
-      ? 0
-      : e.key === "End"
-        ? items.length - 1
-        : e.key === "ArrowDown"
-          ? (i + 1) % items.length
-          : (i <= 0 ? items.length : i) - 1;
-  items[next].focus();
-}
-
-// Whether the last click came from a pointer: pressing Enter or Space on a button clicks it with detail 0.
-let clickedByPointer = false;
-window.addEventListener("click", (e) => (clickedByPointer = e.detail > 0), true);
-
-/** Focus for a menu that just opened: its first item from the keyboard; from a pointer, the menu, so no item wears the keyboard ring. */
-export function focusMenu(menu: HTMLElement | null) {
-  (clickedByPointer ? menu : menu?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)'))?.focus();
-}
 
 /**
  * The sidebar's footer: who is signed in, and a menu up from it to settings,
@@ -108,6 +85,9 @@ export function ControlCenter({
   }, [open]);
 
   const go = (tab: SettingsTab) => {
+    // Focus to the account button first: Settings returns it there on close, where the item, gone with the menu,
+    // would leave it nowhere.
+    trigger.current?.focus({ preventScroll: true });
     setOpen(false);
     onSettings(tab);
   };
@@ -131,11 +111,13 @@ export function ControlCenter({
         <div
           ref={menu}
           className={cn(
-            "bg-card text-card-foreground ring-border presence-pop shadow-pop absolute z-30 flex flex-col gap-px rounded-xl p-1.5 ring-1 outline-none",
+            "bg-card text-card-foreground ring-border presence-menu shadow-pop absolute z-30 flex flex-col gap-px rounded-xl p-1.5 ring-1 outline-none",
             compact
-              ? "bottom-0 left-full ml-2.5 w-64 origin-bottom-left"
-              : "right-0 bottom-full left-0 mb-1.5 origin-bottom",
+              ? "bottom-0 left-full ml-2.5 w-64"
+              : "right-0 bottom-full left-0 mb-1.5",
           )}
+          // The exit scales toward the account (DESIGN.md "Motion"): the keyframes read `--origin`.
+          style={{ "--origin": compact ? "bottom left" : "bottom center" } as CSSProperties}
           role="menu"
           tabIndex={-1}
           aria-label="Account and settings"
@@ -253,10 +235,13 @@ export function ControlCenter({
           <Avatar email={email} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-ui truncate font-medium">{name}</span>
-            {pending && (
+            {pending ? (
               <span className="text-muted-foreground text-2xs flex items-center gap-1">
                 <Loader2 className="size-3 animate-spin" /> Finish signing in in your browser…
               </span>
+            ) : (
+              // Which host this window shows (mockup v24 `.acct`).
+              <span className="text-faint text-2xs truncate">{remote ? "Remote host" : "Local · this Mac"}</span>
             )}
           </span>
           {account.ownership.kind === "mismatch" && (

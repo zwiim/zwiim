@@ -1,45 +1,109 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
-import { Check, ChevronDown, ChevronRight, Search, Zap } from "lucide-react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
+import { ChevronDown, Search, Zap } from "lucide-react";
 import type { AgentSummary, ChoiceOption, OptionsRequest, SessionMode, SessionOptions } from "@zwiim/sdk";
-import { AgentIcon, agentBrand } from "@/components/AgentIcon";
-import { rememberModelEffort, rememberModelFast, rememberRecentModel, toggleFavoriteModel } from "@/lib/prefs";
+import { AgentIcon } from "@/components/AgentIcon";
+import { Button } from "@/components/ui/button";
+import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
+import { hint as shortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { searchTarget } from "./model-picker-state";
-import { AgentStrip, buildSections, ModelList, type Entry } from "./ModelPickerList";
-import { MODE_HINT, MODE_ICON, MODE_LABEL } from "./OptionsBar";
-
-type Side = "effort" | "mode";
+import { useOpenAgents } from "@/panels/agents/open";
+import { AgentChips } from "./ModelPickerAgents";
+import { buildSections, ModelList, type Entry } from "./ModelPickerList";
+import { PickerSettings } from "./ModelPickerSettings";
+import { newChatFor, thinkingFor, type Draft } from "./model-picker-state";
+import { MODE_ICON, MODE_LABEL } from "./OptionsBar";
 
 /** The label of the current value, or the raw value the agent holds when it no longer lists it. */
 function currentLabel(option: ChoiceOption): string {
   return option.values.find((v) => v.value === option.current)?.label ?? (option.current || "Default");
 }
 
-/** Moves focus to the next or previous of `items`, wrapping. */
-function rove(items: HTMLElement[], down: boolean) {
-  const at = items.findIndex((el) => el === document.activeElement);
-  const n = items.length;
-  if (n) items[(at + (down ? 1 : n - 1) + (at < 0 && !down ? 1 : 0)) % n]?.focus();
-}
-
-const kbd = "text-muted-foreground rounded border px-1 font-mono text-[11px] leading-4";
 const ring = "focus-visible:ring-ring/50 outline-none focus-visible:ring-2";
 
-const PANEL_WIDTH = 440;
-/** The panel and its side list (220px) with the gap between them. */
-const PANEL_WITH_SIDE = PANEL_WIDTH + 6 + 220;
+const PANEL_WIDTH = 500;
+/** The close (DESIGN.md "Motion"): a 150ms fade and scale to .99 toward the chip. It opens at once. */
+const EXIT_MS = 150;
+/** How long typing pauses before the result count is announced. */
+const COUNT_DELAY_MS = 300;
 
-/** Whether the panel hangs from the chip's right edge: the left-aligned one would run past the window. */
-export function alignsEnd(chip: { left: number; right: number }, viewport: number): boolean {
-  return chip.left + PANEL_WITH_SIDE > viewport && chip.right > viewport - chip.left;
+/** Space kept between the chip and the panel, and between the panel and the window's edge. */
+const GAP = 8;
+const EDGE = 8;
+/** Room above the chip that is enough to open upward, as the composer does, even with more below. */
+const ROOM = 320;
+
+/** Inside a dialog, the tallest the panel grows: about eight models with search and settings. */
+const DIALOG_MAX = 420;
+/** The least room in a dialog that still shows search, settings and about three models. */
+const DIALOG_MIN = 300;
+
+/**
+ * Where the panel opens against the chip (viewport coordinates): above it, as from the composer, unless
+ * the room there is short and there is more below (a chip high on screen); never taller than the
+ * room on that side, so search and settings stay on screen and the list scrolls inside. Given a
+ * `bound` (a dialog's body, under its header), the room is the dialog's, not the window's, so the
+ * panel never leaves the dialog or covers its header; a dialog too short to show any models (an
+ * empty New worktree) lends the window's room instead.
+ */
+export function panelPlace(
+  chip: { top: number; bottom: number },
+  viewport: number,
+  bound?: { top: number; bottom?: number },
+): { up: boolean; maxHeight: number } {
+  const room = (b?: { top: number; bottom?: number }) => ({
+    above: b ? chip.top - b.top - GAP : chip.top - GAP - EDGE,
+    below: b ? (b.bottom ?? viewport) - chip.bottom - GAP : viewport - chip.bottom - GAP - EDGE,
+  });
+  let { above, below } = room(bound);
+  if (bound && Math.max(above, below) < DIALOG_MIN) ({ above, below } = room());
+  const up = above >= ROOM || above >= below;
+  const most = bound ? DIALOG_MAX : Math.min(640, viewport - 160);
+  return { up, maxHeight: Math.max(0, Math.min(most, up ? above : below)) };
+}
+
+/** The room a chip inside a dialog may use: the dialog's box under its header (`data-dialog-header`). */
+export function dialogBound(chip: HTMLElement): { top: number; bottom: number } | undefined {
+  const dialog = chip.closest<HTMLElement>('[aria-modal="true"]');
+  if (!dialog) return undefined;
+  const box = dialog.getBoundingClientRect();
+  const header = dialog.querySelector<HTMLElement>("[data-dialog-header]")?.getBoundingClientRect();
+  return { top: header ? header.bottom : box.top, bottom: box.bottom };
+}
+
+/** Whether the panel hangs from the chip's right edge: the left-aligned one would run past `right` (the column's
+ *  or the window's edge), and there is more room to the left of the chip's right edge, back to `left`. */
+export function alignsEnd(chip: { left: number; right: number }, right: number, left = 0): boolean {
+  return chip.left + PANEL_WIDTH > right && chip.right - left > right - chip.left;
+}
+
+/**
+ * The edges the panel stays within: the chat column's, so it never runs under the panel beside it (which paints
+ * over it), or the window's where the chip is in no column (a dialog).
+ */
+export function panelBounds(chip: HTMLElement): { left: number; right: number } {
+  const column = chip.closest<HTMLElement>("[data-shell-center]");
+  if (!column || chip.closest('[aria-modal="true"]')) return { left: 0, right: window.innerWidth };
+  const box = column.getBoundingClientRect();
+  return { left: box.left, right: box.right };
+}
+
+/** The controls in `root` that Tab reaches, in order. */
+function tabbable(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return [...root.querySelectorAll<HTMLElement>("input, button, [tabindex]")].filter(
+    (el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled,
+  );
 }
 
 /**
  * The composer's agent, model, effort, fast mode and mode, as one chip that
- * opens a panel: search, a strip of agents, their models, Effort and Mode side
- * lists and a Fast switch. Another agent's model starts that agent in a new
- * session, or moves a fork that has not run yet.
+ * opens a panel: a search over every agent's models and the chat's settings,
+ * a row of agent chips, the browsed agent's models, and under a divider
+ * Thinking, Fast and Mode. While another agent is browsed, the settings are
+ * the ones a chat with it would start with. Picking its model starts that
+ * agent (`onAgent`) in a session that has not run, or, in one that has, asks
+ * in place and then opens a new chat with it (`onNewChat`); this one stays.
  */
 export function ModelPicker({
   agents,
@@ -51,6 +115,8 @@ export function ModelPicker({
   disabledReason,
   onChange,
   onAgent,
+  onNewChat,
+  contextSize = null,
   handle,
 }: {
   agents: AgentSummary[];
@@ -62,31 +128,40 @@ export function ModelPicker({
   disabled: boolean;
   disabledReason?: string | null;
   onChange(request: OptionsRequest): void;
+  /** Before the session has run: moves it to another agent. */
   onAgent?(agent: string, request: OptionsRequest): void;
+  /** Once it has run: opens a new chat with another agent, started with `request`. */
+  onNewChat?(agent: string, request: OptionsRequest): void;
+  /** The context window of the model in use, in tokens, as the agent reported it. */
+  contextSize?: number | null;
   /** Lets the composer open and close the panel from its keys. */
   handle?: Ref<{ toggle(): void }>;
 }) {
   const hint = disabled && disabledReason ? disabledReason : undefined;
   const { mode, model, effort } = options;
   const fast = options.fast ?? null;
-  const fastEl = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [alignEnd, setAlignEnd] = useState(false);
-  const [side, setSide] = useState<Side | null>(null);
+  /** Narrower than its 500px where its column is (null: the full width). */
+  const [maxWidth, setMaxWidth] = useState<number | null>(null);
+  const [place, setPlace] = useState<{ up: boolean; maxHeight: number } | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
   const [act, setAct] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<string[]>([]);
+  /** What was set while viewing another agent, for a chat with it. */
+  const [draft, setDraft] = useState<Draft>({});
+  /** A model of another agent was picked: ask before the new chat. */
+  const [asking, setAsking] = useState(false);
+  /** The highlight ring shows only once the arrows have moved it. */
+  const [keyed, setKeyed] = useState(false);
   const [, setFavorites] = useState(0);
   const root = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
   const searchEl = useRef<HTMLInputElement>(null);
-  const tabEls = useRef<Record<string, HTMLButtonElement | null>>({});
-  const rowEls = useRef<Partial<Record<Side, HTMLElement | null>>>({});
-  const sideEl = useRef<HTMLDivElement>(null);
-  const focusSide = useRef(false);
-  const focusTab = useRef(false);
-  const panel = usePresence(open);
+  const chipEls = useRef<Record<string, HTMLButtonElement | null>>({});
+  const openAgents = useOpenAgents();
+  const panel = usePresence(open, EXIT_MS);
   const id = useId();
   const listId = `${id}-list`;
 
@@ -95,48 +170,91 @@ export function ModelPicker({
   const browsable: AgentSummary[] = own
     ? agents.map((a) => (a.agent === agent ? { ...a, options } : a))
     : [
-        { agent, name: agent, available: true, reason: null, support: "supported", adapter: null, options, effort_by_model: {}, commands: null },
+        { agent, name: name ?? agent, available: true, reason: null, support: "supported", adapter: null, options, effort_by_model: {}, commands: null },
         ...agents,
       ];
   const browsed = browsable.find((a) => a.agent === view) ?? browsable.find((a) => a.agent === agent)!;
+  const current = browsable.find((a) => a.agent === agent)!;
   const agentName = own?.name ?? name ?? agent;
-  const canSwitch = !started && !!onAgent;
-  const sections = buildSections(browsable, browsed, query, expanded.includes(browsed.agent), agent, canSwitch, id);
-  const entries = [...(sections.quick ?? []), ...sections.models];
+  const canSwitch = started ? !!onNewChat : !!onAgent;
+  const searching = !!query.trim();
+  const sections = buildSections(browsable, browsed, query, agent, canSwitch, id, options);
+  const entries = sections.groups ? sections.groups.flatMap((g) => g.entries) : sections.models;
   const nav = entries.filter((e) => !e.blocked);
-  const isSelected = (e: Entry) => e.agent === agent && e.model != null && e.model === model?.current;
-  // When the highlighted row disappears (a star moved it), stay on the same model, else the same place.
-  const actAt = useRef(0);
-  const gone = act && !nav.some((e) => e.id === act);
+  const isSelected = (e: Entry) =>
+    e.setting
+      ? e.setting.kind === "mode"
+        ? mode?.current === e.setting.value
+        : e.setting.kind === "effort"
+          ? effort?.current === e.setting.value
+          : !!fast
+      : asking
+        ? e.agent === browsed.agent && e.model === (draft.model ?? null)
+        : e.agent === agent && e.model != null && e.model === model?.current;
+  // The highlight stays on its row (a star moves the row, not the highlight); it starts on the model in use.
   const activeId =
-    (act && !gone ? act : null) ??
-    (gone ? nav.find((e) => e.id === act.replace("-q:", "-m:"))?.id : null) ??
-    (gone ? nav[Math.min(actAt.current, nav.length - 1)]?.id : null) ??
-    (query.trim() ? null : nav.find((e) => e.kind === "model" && isSelected(e))?.id) ??
+    (act && nav.some((e) => e.id === act) ? act : null) ??
+    (searching ? null : nav.find((e) => e.kind === "model" && isSelected(e))?.id) ??
     nav[0]?.id ??
     null;
   const active = nav.find((e) => e.id === activeId);
-  actAt.current = Math.max(0, nav.findIndex((e) => e.id === activeId));
+  // Viewing another agent, the settings are a new chat's with it.
+  const other = !searching && browsed.agent !== agent && browsed.available && canSwitch;
+  const newChat = other ? newChatFor(browsed, draft) : null;
+  const count = searching ? (entries.length ? `${entries.length} result${entries.length === 1 ? "" : "s"}` : "No match") : "";
+  // The count waits for typing to pause, so a screen reader is not read every keystroke's.
+  const [counted, setCounted] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setCounted(count), COUNT_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [count]);
+  const status = asking
+    ? `Starts a new chat with ${browsed.name}. This one stays. Press Enter to start.`
+    : counted === count
+      ? count
+      : "";
 
-  const effortOff = !effort || effort.values.length === 0;
-  const modeOff = !mode || mode.available.length === 0;
+  function reset() {
+    setQuery("");
+    setAct(null);
+    setDraft({});
+    setAsking(false);
+    setKeyed(false);
+  }
 
   function close(refocus = false) {
     setOpen(false);
-    setSide(null);
-    setQuery("");
+    reset();
     if (refocus) chip.current?.focus();
   }
 
   function openPanel() {
     if (disabled) return;
     setView(agent);
-    setAct(null);
-    setExpanded([]);
-    const rect = chip.current?.getBoundingClientRect();
-    setAlignEnd(!!rect && alignsEnd(rect, window.innerWidth));
+    reset();
+    measure();
     setOpen(true);
   }
+
+  function measure() {
+    const el = chip.current;
+    const rect = el?.getBoundingClientRect();
+    const bounds = el ? panelBounds(el) : { left: 0, right: window.innerWidth };
+    const end = !!rect && alignsEnd(rect, bounds.right, bounds.left);
+    setAlignEnd(end);
+    // 8px short of the edge it grows toward; an unmeasured chip (no size) keeps the full width.
+    const room = rect && rect.width > 0 ? (end ? rect.right - bounds.left : bounds.right - rect.left) - 8 : null;
+    setMaxWidth(room !== null && room < PANEL_WIDTH ? room : null);
+    // A chip not laid out yet (no size) keeps the default: above, by the stylesheet's height.
+    setPlace(el && rect && rect.height > 0 ? panelPlace(rect, window.innerHeight, dialogBound(el)) : null);
+  }
+
+  // A window resized while the panel is open takes the panel's room with it.
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [open]);
 
   useImperativeHandle(handle, () => ({ toggle: () => (open ? close(true) : openPanel()) }));
 
@@ -158,61 +276,52 @@ export function ModelPicker({
     if (open) searchEl.current?.focus();
   }, [open]);
 
-  useEffect(() => {
-    const tab = tabEls.current[view];
-    if (focusTab.current) tab?.focus();
-    focusTab.current = false;
-    tab?.scrollIntoView?.({ block: "nearest" });
-  }, [view, open]);
-
-  function focusIntoSide() {
-    const el = sideEl.current;
-    (el?.querySelector<HTMLElement>('[aria-checked="true"]') ?? el?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
-  }
-
-  useEffect(() => {
-    if (side && focusSide.current) focusIntoSide();
-  }, [side]);
-
-  function openSide(key: Side, focus: boolean) {
-    if (key === "effort" ? effortOff : modeOff) return;
-    if (side === key) {
-      if (focus) focusIntoSide();
-      return;
-    }
-    focusSide.current = focus;
-    setSide(key);
-  }
-
-  function closeSide() {
-    const key = side;
-    setSide(null);
-    if (key) rowEls.current[key]?.focus();
-  }
-
   function browse(next: string) {
     setView(next);
     setAct(null);
+    setDraft({});
+    setAsking(false);
   }
 
-  function step(by: 1 | -1) {
-    const i = browsable.findIndex((a) => a.agent === browsed.agent);
-    browse(browsable[(i + by + browsable.length) % browsable.length].agent);
+  /** Takes the question back; the agent shown and what was set for it stay. */
+  function cancelNewChat() {
+    setAsking(false);
+    searchEl.current?.focus();
+  }
+
+  function startNewChat() {
+    const next = newChatFor(browsed, draft);
+    close(true);
+    onNewChat?.(browsed.agent, next.request);
   }
 
   function pick(e: Entry) {
     if (e.blocked) return;
-    if (e.kind === "more") return setExpanded((x) => [...x, e.agent]);
+    // A setting found by search changes in place; the panel stays.
+    if (e.setting) {
+      const { kind, value } = e.setting;
+      if (kind === "fast") return toggleFast();
+      return kind === "effort" ? pickEffort(value) : pickMode(value as SessionMode);
+    }
     if (e.agent !== agent) {
+      const owner = browsable.find((a) => a.agent === e.agent)!;
+      // What was set while viewing that agent carries into its chat.
+      const kept: Draft = { ...(owner.agent === browsed.agent && !searching ? draft : {}), model: e.model ?? undefined };
+      if (started) {
+        // Ask in place; nothing changes until Start.
+        setView(owner.agent);
+        setQuery("");
+        setDraft(kept);
+        setAct(e.id);
+        setAsking(true);
+        searchEl.current?.focus();
+        return;
+      }
       close(true);
-      if (e.model) rememberRecentModel({ agent: e.agent, model: e.model }, e.effort);
-      const request: OptionsRequest = e.model ? { model: e.model, ...(e.effort ? { effort: e.effort } : {}) } : {};
-      if (e.model && e.fast != null) request.fast = e.fast;
-      return onAgent?.(e.agent, request);
+      return onAgent?.(e.agent, newChatFor(owner, kept).request);
     }
     if (!e.model) return close(true);
     close(true);
-    rememberRecentModel({ agent, model: e.model }, e.effort);
     const request: OptionsRequest = {};
     if (e.model !== model?.current) request.model = e.model;
     if (e.send && (request.model || e.send !== effort?.current)) request.effort = e.send;
@@ -237,70 +346,48 @@ export function ModelPicker({
     onChange({ fast: !fast });
   }
 
-  function pickSide(key: Side, value: string) {
-    if (key === "effort") {
-      if (model) rememberModelEffort({ agent, model: model.current }, value);
-      if (value !== effort?.current) onChange({ effort: value });
-    } else if (value !== mode?.current) {
-      onChange({ mode: value as SessionMode });
-    }
-    closeSide();
+  function pickEffort(value: string) {
+    if (model) rememberModelEffort({ agent, model: model.current }, value);
+    if (value !== effort?.current) onChange({ effort: value });
+  }
+
+  function pickMode(value: SessionMode) {
+    if (value !== mode?.current) onChange({ mode: value });
   }
 
   function onPanelKey(e: KeyboardEvent<HTMLDivElement>) {
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === "Tab") {
+      // Tab goes round the panel's controls and stays in it.
       e.preventDefault();
-      if (side) return closeSide();
-      const order = ([
-        searchEl.current,
-        tabEls.current[browsed.agent],
-        !effortOff && rowEls.current.effort,
-        !modeOff && rowEls.current.mode,
-        fastEl.current,
-      ] as (HTMLElement | null | false | undefined)[]).filter((el): el is HTMLElement => !!el);
+      const order = tabbable(dialog.current);
       const at = order.findIndex((el) => el === document.activeElement);
       order[(at + (e.shiftKey ? -1 : 1) + order.length) % order.length]?.focus();
       return;
-    }
-    if (side && sideEl.current?.contains(e.target as Node)) return;
-    if (mod && (e.key === "[" || e.key === "]")) {
-      e.preventDefault();
-      return step(e.key === "]" ? 1 : -1);
     }
     if (mod && e.key.toLowerCase() === "d") {
       e.preventDefault();
       if (active) star(active);
       return;
     }
-    if (e.ctrlKey && /^[1-9]$/.test(e.key)) {
-      e.preventDefault();
-      const row = sections.quick?.[Number(e.key) - 1];
-      if (row) pick(row);
-      return;
-    }
     if (e.target !== searchEl.current) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      setKeyed(true);
       const at = nav.findIndex((x) => x.id === activeId);
       const next = nav[(at + (e.key === "ArrowDown" ? 1 : -1) + nav.length) % nav.length];
       if (next) setAct(next.id);
+      // While asking, the highlighted model is the one the new chat starts with.
+      if (asking && next?.kind === "model" && next.model) setDraft((d) => ({ ...d, model: next.model! }));
       document.getElementById(next?.id ?? "")?.scrollIntoView?.({ block: "nearest" });
     } else if (e.key === "Enter") {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
-      if (active) pick(active);
+      if (asking) startNewChat();
+      else if (active) pick(active);
     }
   }
 
-  function onTabKey(e: KeyboardEvent<HTMLButtonElement>) {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    focusTab.current = true;
-    step(e.key === "ArrowDown" ? 1 : -1);
-  }
-
-  const brand = agentBrand(browsed.agent, browsed.name);
   const unattended = mode?.current === "unattended";
   const ModeIcon = mode ? MODE_ICON[mode.current] : null;
   const chipLabel = [
@@ -313,41 +400,6 @@ export function ModelPicker({
     .filter(Boolean)
     .join(", ");
 
-  const optionRow = (key: Side, label: string, value: string, off: boolean) => (
-    <button
-      ref={(el) => {
-        rowEls.current[key] = el;
-      }}
-      type="button"
-      aria-label={`${label}: ${value}`}
-      aria-haspopup="menu"
-      aria-expanded={side === key}
-      aria-disabled={off || undefined}
-      tabIndex={off ? -1 : 0}
-      onClick={() => openSide(key, true)}
-      onPointerEnter={() => openSide(key, false)}
-      onKeyDown={(e) => {
-        if (e.key !== "ArrowRight") return;
-        e.preventDefault();
-        openSide(key, true);
-      }}
-      className={cn(
-        ring,
-        "flex h-[38px] w-full items-center gap-2.5 border-t px-3 text-left text-ui focus-visible:ring-inset",
-        off ? "text-faint cursor-default" : "hover:bg-muted",
-        side === key && "bg-muted",
-      )}
-    >
-      {label}
-      <span className={cn("ml-auto flex items-center gap-1.5 font-mono text-xs", off ? "text-faint" : "text-muted-foreground")}>
-        {value}
-        {!off && <ChevronRight aria-hidden className="text-faint size-[13px]" />}
-      </span>
-    </button>
-  );
-
-  const sideItem = "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2 rounded-lg px-2.5 py-[7px] text-left outline-none";
-
   return (
     <div
       ref={root}
@@ -357,7 +409,12 @@ export function ModelPicker({
         if (e.key !== "Escape" || !open) return;
         e.preventDefault();
         e.stopPropagation();
-        if (side) closeSide();
+        // Esc clears the search, then takes back a new-chat question, then closes.
+        if (query) {
+          setQuery("");
+          setAct(null);
+          searchEl.current?.focus();
+        } else if (asking) cancelNewChat();
         else close(true);
       }}
     >
@@ -368,202 +425,160 @@ export function ModelPicker({
         aria-expanded={open}
         aria-disabled={disabled || undefined}
         aria-label={chipLabel}
-        title={hint ?? "Agent, model, effort and mode (⌘.)"}
+        title={hint ?? `Agent, model, effort and mode (${shortcutHint("model-picker")})`}
         onClick={() => (open ? close() : openPanel())}
         className={cn(
           ring,
-          "flex h-7 max-w-full min-w-0 items-center gap-[7px] rounded-lg pr-2 pl-1 text-xs transition-colors duration-120",
+          // Clipped to its own box: in a narrow composer it never draws over the buttons beside it.
+          "flex h-7 max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg pr-2 pl-1 text-xs transition-colors duration-120",
           disabled ? "cursor-default opacity-55" : "hover:bg-secondary",
           open && "bg-secondary",
         )}
       >
+        {/* Short of room, the mode's word and the effort give way before the model's name (the mode keeps its
+            icon); the chip's label and title still say all of it. */}
         {mode && ModeIcon && (
           <span
             className={cn(
-              "flex h-[22px] shrink-0 items-center gap-[5px] rounded-md px-[7px] text-[11px] font-medium",
+              "flex h-[22px] min-w-[27px] shrink-[4] items-center gap-1 rounded-md px-2 text-2xs font-medium",
               unattended ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground",
             )}
           >
-            <ModeIcon aria-hidden className="size-[11px]" />
-            {MODE_LABEL[mode.current]}
+            <ModeIcon aria-hidden className="size-[11px] shrink-0" />
+            <span className="truncate">{MODE_LABEL[mode.current]}</span>
           </span>
         )}
         <AgentIcon agent={agent} name={agentName} size={18} />
-        {model && <span className="truncate font-mono">{currentLabel(model)}</span>}
-        {effort && <span className="text-muted-foreground shrink-0">{currentLabel(effort)}</span>}
+        {model && <span className="min-w-0 truncate">{currentLabel(model)}</span>}
+        {effort && <span className="text-muted-foreground min-w-0 shrink-[4] truncate">{currentLabel(effort)}</span>}
         {fast && <Zap aria-hidden className="text-brand size-3 shrink-0 fill-current" />}
         <ChevronDown aria-hidden className="text-faint size-[13px] shrink-0" />
       </button>
       {hint && <span className="sr-only">{hint}</span>}
       {panel.mounted && (
         <div
-          className={cn("absolute bottom-full z-20 mb-2 flex items-end gap-1.5", alignEnd ? "right-0 flex-row-reverse" : "left-0")}
+          className={cn("absolute z-20", place?.up === false ? "top-full mt-2" : "bottom-full mb-2", alignEnd ? "right-0" : "left-0")}
           aria-hidden={!open || undefined}
           inert={!open}
         >
           <div
+            ref={dialog}
             role="dialog"
-            aria-label="Agent options"
+            aria-label="Agent, model and mode"
             data-state={panel.state}
-            onKeyDown={onPanelKey}
-            className={cn(
-              "bg-popover text-popover-foreground presence-pop shadow-pop flex w-[440px] flex-col overflow-hidden rounded-xl border",
-              alignEnd ? "origin-bottom-right" : "origin-bottom-left",
-            )}
             data-align={alignEnd ? "end" : "start"}
+            onKeyDown={onPanelKey}
+            onPointerMove={() => keyed && setKeyed(false)}
+            style={
+              {
+                "--origin": `${place?.up === false ? "top" : "bottom"} ${alignEnd ? "right" : "left"}`,
+                ...(place && { maxHeight: place.maxHeight }),
+                ...(maxWidth !== null && { maxWidth }),
+              } as CSSProperties
+            }
+            className={cn(
+              "bg-popover text-popover-foreground shadow-pop flex max-h-[min(640px,100vh-160px)] w-[500px] flex-col overflow-hidden rounded-card border",
+              !open && "animate-menu-out pointer-events-none [animation-duration:150ms]",
+            )}
           >
-            <div className="text-faint flex h-[42px] items-center gap-2 border-b px-3">
-              <Search aria-hidden className="size-[15px] shrink-0" />
+            <div className="text-muted-foreground flex h-[42px] shrink-0 items-center gap-2 border-b pr-3.5 pl-5">
+              <Search aria-hidden className="size-4 shrink-0" />
               <input
                 ref={searchEl}
                 role="combobox"
-                aria-label="Search models"
+                aria-label="Search models, agents and settings"
                 aria-expanded
                 aria-controls={listId}
+                aria-autocomplete="list"
                 aria-activedescendant={activeId ?? undefined}
                 autoComplete="off"
-                placeholder={`Search ${brand.short} models`}
+                spellCheck={false}
+                placeholder="Search"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
-                  browse(searchTarget(browsable, browsed.agent, e.target.value));
+                  setAct(null);
+                  setAsking(false);
                 }}
-                className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent outline-none"
+                className="text-foreground placeholder:text-faint text-sm min-w-0 flex-1 bg-transparent outline-none"
               />
             </div>
-            <div
-              className="flex h-[300px] min-h-0"
-              onPointerEnter={() => {
-                if (side && !sideEl.current?.contains(document.activeElement)) setSide(null);
-              }}
-            >
-              <AgentStrip
-                agents={browsable}
-                view={browsed.agent}
-                inUse={agent}
-                query={query}
-                listId={listId}
-                tabEls={tabEls}
-                onSelect={(a) => {
-                  browse(a);
-                  searchEl.current?.focus();
-                }}
-                onKeyDown={onTabKey}
-              />
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2">
+              {!searching && (
+                <AgentChips
+                  agents={browsable}
+                  view={browsed.agent}
+                  inUse={agent}
+                  chipEls={chipEls}
+                  onSelect={(a) => {
+                    browse(a);
+                    searchEl.current?.focus();
+                  }}
+                  onManage={
+                    openAgents
+                      ? () => {
+                          close();
+                          openAgents();
+                        }
+                      : undefined
+                  }
+                />
+              )}
               <ModelList
                 sections={sections}
                 listId={listId}
-                view={browsed.agent}
+                query={query}
                 activeId={activeId}
+                keyed={keyed}
+                contextSize={contextSize}
+                inUse={{ agent, model: model?.current ?? null }}
                 isSelected={isSelected}
                 onHover={(e) => setAct(e.id)}
                 onPick={pick}
                 onStar={star}
               />
             </div>
-            {optionRow("effort", "Effort", effortOff ? "not offered" : currentLabel(effort!), effortOff)}
-            {optionRow("mode", "Mode", mode ? MODE_LABEL[mode.current] : "not offered", modeOff)}
-            {fast != null && (
-              <button
-                ref={fastEl}
-                type="button"
-                role="switch"
-                aria-checked={fast}
-                aria-label="Fast"
-                aria-description="2x speed, more usage"
-                onClick={toggleFast}
-                onPointerEnter={() => side && setSide(null)}
-                className={cn(ring, "hover:bg-muted flex h-[38px] w-full items-center gap-2.5 border-t px-3 text-left text-ui focus-visible:ring-inset")}
+            {newChat ? (
+              <PickerSettings
+                agentName={browsed.name}
+                thinking={newChat.thinking}
+                effort={newChat.effort}
+                fast={newChat.fast}
+                mode={newChat.mode}
+                onEffort={(v) => setDraft((d) => ({ ...d, effort: v }))}
+                onFast={(on) => setDraft((d) => ({ ...d, fast: on }))}
+                onMode={(m) => setDraft((d) => ({ ...d, mode: m }))}
               >
-                Fast
-                <span className="text-muted-foreground text-xs">2x speed · more usage</span>
-                <span
-                  aria-hidden
-                  className={cn(
-                    "ml-auto flex h-4 w-7 items-center rounded-full p-0.5 transition-colors duration-120",
-                    fast ? "bg-brand justify-end" : "bg-secondary justify-start",
-                  )}
-                >
-                  <span className="bg-background size-3 rounded-full" />
-                </span>
-              </button>
+                {asking && (
+                  <div className="bg-card text-muted-foreground mt-1.5 flex items-center gap-2 rounded-popover py-1.5 pr-2 pl-3 text-xs">
+                    <p className="min-w-0 flex-1">
+                      <span className="text-foreground font-medium">Starts a new chat with {browsed.name}.</span> This one stays.
+                    </p>
+                    <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={cancelNewChat}>
+                      Cancel
+                    </Button>
+                    <Button size="xs" onClick={startNewChat}>
+                      Start <span aria-hidden>↵</span>
+                    </Button>
+                  </div>
+                )}
+              </PickerSettings>
+            ) : (
+              <PickerSettings
+                agentName={agentName}
+                thinking={thinkingFor(current, agentName, model && { value: model.current, label: currentLabel(model) }, effort)}
+                effort={effort?.current ?? null}
+                fast={fast}
+                mode={mode}
+                onEffort={pickEffort}
+                onFast={toggleFast}
+                onMode={pickMode}
+              />
             )}
-            <div className="text-muted-foreground flex items-center gap-3 border-t bg-black/10 px-3 py-2 text-xs">
-              {[
-                ["↑↓", "move"],
-                ["→", "open"],
-                ["↵", "pick"],
-                ["⌘[ ]", "agent"],
-                ["⌘D", "favorite"],
-              ].map(([k, label]) => (
-                <span key={k} className="flex items-center gap-[5px]">
-                  <kbd className={kbd}>{k}</kbd>
-                  {label}
-                </span>
-              ))}
-              <kbd className={cn(kbd, "ml-auto")}>esc</kbd>
+            <div role="status" aria-live="polite" className="sr-only">
+              {open ? status : ""}
             </div>
           </div>
-          {open && side && (
-            <div
-              ref={sideEl}
-              role="menu"
-              aria-label={side === "effort" ? "Effort" : "Mode"}
-              className="bg-popover text-popover-foreground shadow-pop w-[220px] rounded-xl border p-1.5"
-              // Its foot sits by its row: the footer is 33px, a row 38px.
-              style={{ marginBottom: (side === "effort" ? 65 : 27) + (fast != null ? 38 : 0) }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  rove([...(sideEl.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])], e.key === "ArrowDown");
-                } else if (e.key === "Escape" || e.key === "ArrowLeft") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeSide();
-                }
-              }}
-            >
-              <div className="text-muted-foreground px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-[.06em] uppercase">
-                {side === "effort" ? `Effort · ${model ? currentLabel(model) : ""}` : `Mode · ${agentBrand(agent, agentName).short}`}
-              </div>
-              {side === "effort" &&
-                effort?.values.map((v) => (
-                  <button
-                    key={v.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={effort.current === v.value}
-                    aria-label={v.label}
-                    title={v.description ?? undefined}
-                    className={cn(sideItem, "text-ui")}
-                    onClick={() => pickSide("effort", v.value)}
-                  >
-                    <span className="flex-1">{v.label}</span>
-                    {effort.current === v.value && <Check aria-hidden className="text-brand size-4" />}
-                  </button>
-                ))}
-              {side === "mode" &&
-                mode?.available.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={mode.current === m}
-                    aria-label={MODE_LABEL[m]}
-                    title={m === mode.current && mode.label ? `${MODE_HINT[m]} (${mode.label})` : undefined}
-                    className={sideItem}
-                    onClick={() => pickSide("mode", m)}
-                  >
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className={cn("text-ui", m === "unattended" && "text-brand")}>{MODE_LABEL[m]}</span>
-                      <span className="text-muted-foreground text-xs">{MODE_HINT[m]}</span>
-                    </span>
-                    {mode.current === m && <Check aria-hidden className="text-brand size-4 shrink-0" />}
-                  </button>
-                ))}
-            </div>
-          )}
         </div>
       )}
     </div>

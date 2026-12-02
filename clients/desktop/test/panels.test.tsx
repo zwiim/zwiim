@@ -1,12 +1,13 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
+import { CLIENT_CAPABILITIES, HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { DiffPanel, numberPatch } from "@/panels/DiffPanel";
 import { fileIconId, folderIconId } from "@/lib/file-icons";
 import { fileIcon, FilesPanel, FileView } from "@/panels/FilesPanel";
 import { GitPanel, relativeTime, statusLabel } from "@/panels/GitPanel";
-import { FakeTransport, tick } from "./fakes";
+import { LaneBand, laneColor, MAX_LANES } from "@/panels/git/lanes";
+import { FakeTransport, hostHello, tick } from "./fakes";
 
 afterEach(cleanup);
 
@@ -51,7 +52,7 @@ describe("git panel", () => {
     expect(relativeTime("not a date", now)).toBe("not a date");
   });
 
-  it("commits the checked files with a message, then refreshes", async () => {
+  it("commits the checked files from the uncommitted row's sheet, then refreshes", async () => {
     const t = new FakeTransport();
     let status = [
       { status: "M", file: "a.txt" },
@@ -59,29 +60,49 @@ describe("git panel", () => {
     ];
     t.handlers["git.status"] = () => status;
     t.handlers["git.log"] = () =>
-      log([{ hash: "abc1234", full_hash: "abc".padEnd(40, "0"), author: "t", date: "2026-09-24T00:00:00Z", message: "init\n\nbody", files: [], pushed: false }]);
+      log([{ hash: "abc1234", full_hash: "abc".padEnd(40, "0"), author: "t", date: "2026-09-24T00:00:00Z", message: "init\n\nbody", files: [], pushed: false, parents: [], refs: [] }]);
     t.handlers["git.commit"] = (p) => {
       status = [{ status: "??", file: "b.txt" }];
       return { committed_files: p.files.length };
     };
     await mount(t, <GitPanel workspace={W1} />);
-    expect(screen.getByText("Modified")).toBeTruthy();
-    expect(screen.getByText("Untracked")).toBeTruthy();
     expect(screen.getByText("init")).toBeTruthy();
-    expect(screen.getByText("local")).toBeTruthy();
+    expect(screen.getByRole("option", { name: /^init, t, abc1234, not pushed/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 2 files" }));
+    const sheet = screen.getByRole("dialog", { name: "Commit changes" });
+    expect(within(sheet).getByText("Modified")).toBeTruthy();
+    expect(within(sheet).getByText("Untracked")).toBeTruthy();
 
-    const commit = () => screen.getByRole("button", { name: /^Commit/ });
+    const commit = () => within(sheet).getByRole("button", { name: /^Commit/ });
     expect((commit() as HTMLButtonElement).disabled).toBe(true); // no message yet
-    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "  fix a  " } });
+    fireEvent.change(within(sheet).getByLabelText("Commit message"), { target: { value: "  fix a  " } });
     // Leave b.txt out.
-    fireEvent.click(screen.getAllByRole("checkbox")[2]!);
+    fireEvent.click(within(sheet).getAllByRole("checkbox")[2]!);
     expect(commit().textContent).toContain("Commit 1 file");
     fireEvent.click(commit());
     await tick();
     expect(t.calls.find((c) => c.op === "git.commit")!.params).toEqual({ workspace_id: "w1", message: "fix a", files: ["a.txt"] });
     expect(screen.getByTestId("git-notice").textContent).toBe("Committed 1 file.");
-    expect(screen.queryByText("Modified")).toBeNull();
+    expect(screen.getByRole("option", { name: "Uncommitted changes, 1 file" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
     expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("commits with ⌘↵ and keeps a draft when the sheet closes", async () => {
+    const t = new FakeTransport();
+    t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+    t.handlers["git.log"] = () => log();
+    t.handlers["git.commit"] = (p) => ({ committed_files: p.files.length });
+    await mount(t, <GitPanel workspace={W1} />);
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "draft" } });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Commit changes" }), { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("listbox", { name: "Commits" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("draft");
+    fireEvent.keyDown(screen.getByLabelText("Commit message"), { key: "Enter", metaKey: true });
+    await tick();
+    expect(t.calls.find((c) => c.op === "git.commit")!.params).toEqual({ workspace_id: "w1", message: "draft", files: ["a.txt"] });
   });
 
   it("does not retry a commit whose outcome is unknown, and shows the repo as it is", async () => {
@@ -92,6 +113,7 @@ describe("git panel", () => {
       throw new ZwiimClientError("unknown_outcome", "lost");
     };
     await mount(t, <GitPanel workspace={W1} />);
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
     fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "x" } });
     const statusCalls = t.calls.filter((c) => c.op === "git.status").length;
     fireEvent.click(screen.getByRole("button", { name: /^Commit/ }));
@@ -106,11 +128,245 @@ describe("git panel", () => {
     t.handlers["git.status"] = () => [];
     t.handlers["git.log"] = () => log();
     await mount(t, <GitPanel workspace={W1} />);
-    expect(screen.getByText("Working tree clean")).toBeTruthy();
+    expect(screen.getByText("No commits yet")).toBeTruthy();
     const before = t.calls.filter((c) => c.op === "git.status").length;
     await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
     await tick();
     expect(t.calls.filter((c) => c.op === "git.status").length).toBe(before + 1);
+  });
+
+  it("draws the graph with lanes and refs, every branch or the current one", async () => {
+    const t = new FakeTransport();
+    const sha = (c: string) => c.repeat(40);
+    const entry = (c: string, message: string, parents: string[], refs: object[] = [], pushed: boolean | null = true) => ({
+      hash: c.repeat(7),
+      full_hash: sha(c),
+      author: "Ashish",
+      date: "2026-09-24T00:00:00Z",
+      message,
+      files: [],
+      pushed,
+      parents: parents.map(sha),
+      refs,
+    });
+    t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+    t.handlers["git.log"] = (p) =>
+      log(
+        p.all_branches
+          ? [
+              entry("a", "Merge pull request #101", ["b", "c"], [{ name: "main", kind: "head" }], false),
+              entry("c", "Cover recovery", ["b"], [{ name: "pune", kind: "local" }]),
+              entry("b", "Root", [], [{ name: "origin/main", kind: "remote" }, { name: "v1", kind: "tag" }]),
+            ]
+          : [entry("a", "Merge pull request #101", ["b", "c"], [{ name: "main", kind: "head" }], false)],
+      );
+    await mount(t, <GitPanel workspace={W1} />);
+    expect(t.calls.find((c) => c.op === "git.log")!.params).toEqual({
+      workspace_id: "w1",
+      limit: 200,
+      all_branches: true,
+      with_files: false,
+    });
+    const list = screen.getByRole("listbox", { name: "Commits" });
+    const rows = within(list).getAllByRole("option");
+    expect(rows.map((r) => r.getAttribute("aria-label")!.split(",")[0])).toEqual([
+      "Uncommitted changes",
+      "Merge pull request #101",
+      "Cover recovery",
+      "Root",
+    ]);
+    // Each row draws its own band of lanes; the pills carry the names, not just the color.
+    expect(rows[1]!.querySelector("svg")).toBeTruthy();
+    expect(within(rows[1]!).getByText("main")).toBeTruthy();
+    expect(within(rows[1]!).getByText("Checked out:")).toBeTruthy();
+    expect(within(rows[3]!).getByText("Remote branch:")).toBeTruthy();
+    expect(within(rows[3]!).getByText("Tag:")).toBeTruthy();
+    expect(within(rows[1]!).getByText("↑")).toBeTruthy();
+    expect(within(rows[2]!).queryByText("↑")).toBeNull();
+    expect(screen.getByLabelText("1 not pushed")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("radio", { name: "main" }));
+    await tick();
+    expect(t.calls.filter((c) => c.op === "git.log").at(-1)!.params).toMatchObject({ all_branches: false });
+    expect(within(list).getAllByRole("option")).toHaveLength(2);
+  });
+
+  it("pages through a long history with no repeats and no gaps, and ends cleanly", async () => {
+    const t = new FakeTransport();
+    const TOTAL = 450;
+    const sha = (n: number) => n.toString(16).padStart(40, "0");
+    // Newest first, in a straight line: commit n's parent is n + 1.
+    const history = Array.from({ length: TOTAL }, (_, n) => ({
+      hash: sha(n).slice(-7),
+      full_hash: sha(n),
+      author: "Ashish",
+      date: "2026-09-24T00:00:00Z",
+      message: `Commit ${n}`,
+      files: [],
+      pushed: true,
+      parents: n + 1 < TOTAL ? [sha(n + 1)] : [],
+      refs: [],
+    }));
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = (p) => {
+      const skip = p.skip ?? 0;
+      return log(history.slice(skip, skip + (p.limit ?? 100)));
+    };
+    await mount(t, <GitPanel workspace={W1} />);
+    const list = screen.getByRole("listbox", { name: "Commits" });
+    const shown = () => within(list).queryAllByRole("option").map((r) => r.getAttribute("aria-label")!.split(",")[0]!);
+    // Scroll on from where the list is to its end, a screenful at a time, noting rows as they come into view.
+    const seen: string[] = [];
+    const scrollToEnd = () => {
+      for (let top = list.scrollTop; top <= TOTAL * 28; top += 28 * 20) {
+        list.scrollTop = top;
+        fireEvent.scroll(list);
+        for (const label of shown()) if (!seen.includes(label)) seen.push(label);
+      }
+      // Rest at the bottom, the last row in view.
+      list.scrollTop = (seen.length - 1) * 28;
+      fireEvent.scroll(list);
+    };
+    // "Show older commits", pressed as a person does: focus lands in the list first.
+    const showOlder = async () => {
+      const more = screen.getByRole("button", { name: "Show older commits" });
+      const at = list.scrollTop;
+      more.focus();
+      fireEvent.keyDown(more, { key: "Enter" });
+      fireEvent.click(more);
+      await tick();
+      // The view stays where the person was, and no commit opened.
+      expect(list.scrollTop).toBe(at);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // The next row down is the next older commit.
+      expect(shown().at(-1)).not.toBe(seen.at(-1));
+    };
+    scrollToEnd();
+    expect(seen).toEqual(history.slice(0, 200).map((c) => c.message));
+    await showOlder();
+    scrollToEnd();
+    expect(seen).toEqual(history.slice(0, 400).map((c) => c.message));
+    await showOlder();
+    scrollToEnd();
+    expect(seen).toEqual(history.map((c) => c.message));
+    // Every commit is there: nothing more to ask for.
+    expect(screen.queryByRole("button", { name: "Show older commits" })).toBeNull();
+    expect(t.calls.filter((c) => c.op === "git.log").map((c) => c.params.limit)).toEqual([200, 400, 600]);
+  });
+
+  it("moves through the rows with the arrows and opens one with Enter", async () => {
+    const t = new FakeTransport();
+    t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+    t.handlers["git.log"] = () => log();
+    await mount(t, <GitPanel workspace={W1} />);
+    const list = screen.getByRole("listbox", { name: "Commits" });
+    list.focus();
+    fireEvent.keyDown(list, { key: "End" });
+    const active = list.getAttribute("aria-activedescendant")!;
+    expect(document.getElementById(active)!.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(list, { key: "Home" });
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(screen.getByRole("dialog", { name: "Commit changes" })).toBeTruthy();
+  });
+
+  it("opens a commit's details, its parent, and its files in the review", async () => {
+    const t = new FakeTransport();
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () =>
+      log([
+        { hash: "aaaaaaa", full_hash: a, author: "Claude", date: "2026-09-24T00:00:00Z", message: "Add audit line\n\nWhy it matters.", files: [], pushed: false, parents: [b], refs: [{ name: "main", kind: "head" }] },
+        { hash: "bbbbbbb", full_hash: b, author: "Ashish", date: "2026-09-23T00:00:00Z", message: "Root", files: [], pushed: true, parents: [], refs: [] },
+      ]);
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: null,
+      truncated: false,
+      commit: { sha: p.commit, subject: "x" },
+      files:
+        p.commit === a
+          ? [{ path: "src/README.md", change: "modified", additions: 2, deletions: 1, binary: false, too_large: false, untracked: false }]
+          : [{ path: "root.txt", change: "added", additions: 1, deletions: 0, binary: false, too_large: false, untracked: false }],
+    });
+    const onOpenDiff = vi.fn();
+    await mount(t, <GitPanel workspace={W1} onOpenDiff={onOpenDiff} />);
+    const list = screen.getByRole("listbox", { name: "Commits" });
+    list.focus();
+    await tick();
+    // Focus moves without scrolling: the panel's clipped box would stay shifted toward the sheet.
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    fireEvent.keyDown(list, { key: "Enter" });
+    await tick();
+    const sheet = screen.getByRole("dialog", { name: "Commit details" });
+    expect(focus.mock.contexts.at(-1)).toBe(sheet);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    expect(within(sheet).getByText("Add audit line")).toBeTruthy();
+    expect(within(sheet).getByText("Why it matters.")).toBeTruthy();
+    expect(within(sheet).getByText("not pushed")).toBeTruthy();
+    expect(t.calls.find((c) => c.op === "git.diff")!.params).toEqual({ workspace_id: "w1", scope: "commit", commit: a, renames: true });
+    expect(within(sheet).getByText("1 file changed")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: /README\.md/ }));
+    expect(onOpenDiff).toHaveBeenCalledWith("src/README.md", a);
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "Show parent bbbbbbb" }));
+    await tick();
+    expect(within(sheet).getByText("Root")).toBeTruthy();
+    expect(within(sheet).getByText("root.txt")).toBeTruthy();
+    expect(document.getElementById(list.getAttribute("aria-activedescendant")!)!.getAttribute("aria-label")).toMatch(/^Root/);
+
+    fireEvent.keyDown(sheet, { key: "Escape" });
+    expect(document.activeElement).toBe(list);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    focus.mockRestore();
+  });
+
+  it("lets a long branch name give way in the history switch, and shows it in full on hover", async () => {
+    const t = new FakeTransport();
+    const branch = "feature/a-very-long-branch-name-that-runs-past-the-panel";
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () => log([]);
+    await mount(t, <GitPanel workspace={{ ...W1, branch }} />);
+    const scope = within(screen.getByRole("radiogroup", { name: "Which history" }));
+    const current = scope.getByRole("radio", { name: branch });
+    expect(current.title).toBe(branch);
+    expect(current.className).toContain("min-w-0");
+    expect(current.querySelector(".truncate")!.textContent).toBe(branch);
+    const all = scope.getByRole("radio", { name: "All branches" });
+    expect(all.className).toContain("shrink-0");
+    expect(all.title).toBe("");
+  });
+
+  it("lists commits without lanes from a Host without the graph", async () => {
+    const t = new FakeTransport();
+    t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "git.log_graph") });
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () =>
+      log([{ hash: "abc1234", full_hash: "abc".padEnd(40, "0"), author: "t", date: "2026-09-24T00:00:00Z", message: "init", files: [], pushed: false }]);
+    await mount(t, <GitPanel workspace={W1} />);
+    expect(t.calls.find((c) => c.op === "git.log")!.params).toEqual({ workspace_id: "w1", limit: 50 });
+    expect(screen.getByText("init")).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Which history" })).toBeNull();
+    expect(screen.getByRole("listbox").querySelector("svg")).toBeNull();
+    // A commit row opens nothing there: an older Host can't show one commit.
+    const onOpenDiff = vi.fn();
+    cleanup();
+    await mount(t, <GitPanel workspace={W1} onOpenDiff={onOpenDiff} />);
+    fireEvent.click(screen.getByRole("option", { name: /^init/ }));
+    await tick();
+    expect(screen.queryByRole("dialog", { name: "Commit details" })).toBeNull();
+    expect(t.calls.some((c) => c.op === "git.diff")).toBe(false);
+  });
+});
+
+describe("the graph's lanes", () => {
+  it("marks the cut edge when a row has more lanes than fit", () => {
+    const band = (lane: number, width: number) =>
+      render(<LaneBand row={{ lane, incoming: [], outgoing: [], through: [], cut: 0, width }} width={width} merge={false} wip={false} />)
+        .container;
+    expect(band(2, 3).querySelector("[data-more-lanes]")).toBeNull();
+    const clipped = band(MAX_LANES + 2, MAX_LANES + 3).querySelector("[data-more-lanes]")!;
+    expect(clipped.getAttribute("stroke")).toBe(laneColor(MAX_LANES + 2));
+    expect(band(0, MAX_LANES + 1).querySelector("[data-more-lanes]")!.getAttribute("stroke")).toBe("var(--faint)");
   });
 });
 
@@ -121,7 +377,7 @@ describe("a plain folder (not a Git repository)", () => {
       t,
       <>
         <GitPanel workspace={PLAIN} />
-        <DiffPanel workspace={PLAIN} selected={null} onOpen={() => {}} />
+        <DiffPanel workspace={PLAIN} />
       </>,
     );
     const notes = screen.getAllByTestId("not-git-repository");
@@ -181,8 +437,21 @@ describe("files panel", () => {
     expect([...rows].map((r) => r.textContent)).toEqual(["one", "two"]);
     cleanup();
 
+    // Too large to open whole: its start, read only, from a range.
+    t.handlers["files.download"] = (p) => ({ name: "big.bin", mime_type: "text/plain", size: 60 * 1024 * 1024, offset: p.offset, data: btoa("head\nmore\n") });
     await mount(t, <FileView workspaceId="w1" path="big.bin" />);
-    expect(screen.getByTestId("file-error").textContent).toBe("File is too large to open in editor");
+    expect(screen.getByTestId("file-banner").textContent).toContain("Large file, 60.0 MB. Showing the first 2 lines, read only.");
+    expect(screen.queryByRole("button", { name: "Load all" })).toBeNull();
+    expect([...screen.getByTestId("file-content").querySelectorAll("[data-line]")].map((r) => r.textContent)).toEqual(["head", "more"]);
+    expect(screen.getByTestId("file-status").textContent).toContain("Read only");
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    cleanup();
+
+    t.handlers["files.read"] = () => {
+      throw new ZwiimClientError("permission_denied", "Permission denied", 403);
+    };
+    await mount(t, <FileView workspaceId="w1" path="big.bin" />);
+    expect(screen.getByTestId("file-error").textContent).toBe("Permission denied");
     expect(screen.queryByTestId("file-content")).toBeNull();
   });
 
@@ -198,12 +467,18 @@ describe("files panel", () => {
     });
     await mount(t, <FileView workspaceId="w1" path="README.md" />);
     await tick();
-    expect(screen.getByTestId("file-content")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    // Markdown opens as its page.
     expect(screen.getByTestId("file-markdown").querySelector("h1")?.textContent).toBe("Title");
     expect(screen.queryByTestId("file-content")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.getByTestId("file-status").textContent).toContain("2 words");
+    fireEvent.click(screen.getByRole("radio", { name: "Source" }));
     expect(screen.getByTestId("file-content")).toBeTruthy();
+    expect(screen.queryByTestId("file-markdown")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Split" }));
+    expect(screen.getByTestId("file-content")).toBeTruthy();
+    expect(screen.getByTestId("file-markdown")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Preview" }));
+    expect(screen.queryByTestId("file-content")).toBeNull();
   });
 
   it("shows an empty workspace and a folder that failed to list", async () => {

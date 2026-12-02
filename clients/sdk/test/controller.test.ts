@@ -50,6 +50,27 @@ describe("HostController", () => {
     }
   });
 
+  it("keeps an ended terminal's exit code, and none from an older Host", async () => {
+    const t = setup();
+    t.transport.handlers["terminal.snapshot"] = (p: { terminal_id: string }) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const exit = (terminal_id: string, payload: { exit_code?: number | null }) =>
+      t.transport.channel.frame({ type: "terminal", event: { terminal_id, seq: 0, type: "terminal.exit", payload } });
+    for (const id of ["ok", "bad", "old"]) t.controller.attachTerminal(id);
+    await flush();
+    exit("ok", { exit_code: 0 });
+    exit("bad", { exit_code: 2 });
+    exit("old", {});
+    // Replayed: the first code stands.
+    exit("bad", { exit_code: null });
+    const meta = t.store.getState().terminals;
+    expect([meta.ok?.exitCode, meta.bad?.exitCode, meta.old?.exitCode]).toEqual([0, 2, null]);
+    expect(meta.bad?.alive).toBe(false);
+  });
+
   it.each(["inprogress", "in_progress"])("keeps one tool status in a loaded transcript (%s)", async (wire) => {
     const t = setup();
     t.transport.handlers["session.history"] = () => ({
@@ -796,6 +817,18 @@ describe("HostController", () => {
     });
     await t.controller.mergePr("a", pr, "rebase");
     expect(t.transport.requests.at(-1)?.params).toMatchObject({ method: "rebase" });
+    // Admin goes only where the Host said the user can bypass.
+    await t.controller.mergePr("a", pr, undefined, true);
+    expect(t.transport.requests.at(-1)?.params).not.toHaveProperty("admin");
+    const bypassable = { ...pr, merge: { can_bypass: true } } as PrState;
+    await t.controller.mergePr("a", bypassable, "squash", true);
+    expect(t.transport.requests.at(-1)?.params).toEqual({
+      workspace_id: "a",
+      number: 7,
+      head_sha: "abc123",
+      method: "squash",
+      admin: true,
+    });
     await t.controller.refreshPr("a");
     expect(t.transport.requests.at(-1)).toMatchObject({ op: "git.pr", params: { workspace_id: "a", refresh: true } });
   });
@@ -847,6 +880,100 @@ describe("HostController", () => {
       op: "workspace.create_folder",
       params: { path: ["Projects"], name: "new app" },
     });
+  });
+
+  it("re-reads agents when the Host says the list changed", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const reads = t.transport.count("agent.list");
+    t.transport.feedEvent("agent.list_changed", {});
+    await flush();
+    expect(t.transport.count("agent.list")).toBe(reads + 1);
+  });
+
+  it("reads agents at most twice for a burst of list changes", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const reads = t.transport.count("agent.list");
+    for (let i = 0; i < 5; i++) t.transport.feedEvent("agent.list_changed", {});
+    await flush();
+    expect(t.transport.count("agent.list")).toBeLessThanOrEqual(reads + 2);
+    expect(t.transport.count("agent.list")).toBeGreaterThan(reads);
+  });
+
+  it("re-reads agents with the fresh snapshot after a feed gap", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    const reads = t.transport.count("agent.list");
+    // A skipped seq: the client starts over from a snapshot, in which agents are not.
+    t.transport.feedSeq++;
+    t.transport.feedEvent("agent.list_changed", {});
+    await flush();
+    expect(t.transport.channel.sent.filter((m) => m.op === "host.subscribe")).toHaveLength(2);
+    expect(t.transport.count("agent.list")).toBe(reads + 1);
+  });
+
+  it("reads agents once on connect", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    expect(t.transport.count("agent.list")).toBe(1);
+  });
+
+  it("setupAgent returns the Host's answer when the re-read fails", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    t.transport.handlers["agent.setup"] = () => ({
+      version: null,
+      locked_version: "1.0.0",
+      installed: false,
+      healthy: null,
+      authenticated: false,
+      usable: false,
+      setup: { state: "installing" },
+      source: null,
+    });
+    t.transport.handlers["agent.list"] = () => {
+      throw new Error("list failed");
+    };
+    const status = await t.controller.setupAgent("codex");
+    expect(status.setup.state).toBe("installing");
+  });
+
+  it("setupAgent asks the Host and re-reads agents", async () => {
+    const t = setup();
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    t.transport.handlers["agent.setup"] = () => ({
+      version: null,
+      locked_version: "1.0.0",
+      installed: false,
+      healthy: null,
+      authenticated: false,
+      usable: false,
+      setup: { state: "installing" },
+      source: null,
+    });
+    const reads = t.transport.count("agent.list");
+    const status = await t.controller.setupAgent("codex");
+    expect(status.setup.state).toBe("installing");
+    expect(t.transport.count("agent.list")).toBe(reads + 1);
   });
 });
 

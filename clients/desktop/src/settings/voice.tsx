@@ -3,13 +3,12 @@ import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VoiceBridge, VoiceEvents, VoiceModel } from "@/lib/bridge";
 import { errorMessage } from "@/lib/host-context";
-import { formatShortcut } from "@/lib/platform";
+import { hint } from "@/lib/shortcuts";
 import { rememberVoice, voice, type VoicePrefs } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
-import { cn } from "@/lib/utils";
-import { ControlSelect } from "@/panels/OptionsBar";
+import { Input } from "@/components/ui/input";
 import type { SettingDef, SettingMeta } from "@/settings/registry";
-import { SettingRow, ToggleRow } from "@/settings/rows";
+import { SegmentedRow, SelectRow, SettingRow, SwitchRow, useSaved } from "@/settings/rows";
 
 const MODES = {
   auto: "Tap to start or stop. Hold for more than 400 ms to talk until you release.",
@@ -34,34 +33,39 @@ const LANGUAGES = [
 export const VOICE_SETTINGS: SettingDef[] = [
   {
     id: "voice-enabled",
+    group: "Dictation",
     title: "Dictation",
-    description: `Talk into the composer with ${formatShortcut("Mod+E")}. Speech is recognized on this computer.`,
+    description: `Talk into the composer with ${hint("dictate")}. Speech is recognized on this computer.`,
   },
-  { id: "voice-mode", title: "Mode" },
+  { id: "voice-mode", group: "Dictation", title: "Mode" },
+  { id: "voice-language", group: "Dictation", title: "Language" },
+  { id: "voice-input", group: "Dictation", title: "Microphone" },
+  { id: "voice-silence", group: "Dictation", title: "Stop after silence" },
   {
     id: "voice-model",
+    group: "Speech model",
     title: "Speech model",
     description: "Download a model once, then dictate offline. Audio and text stay on this computer.",
   },
-  { id: "voice-language", title: "Language" },
-  { id: "voice-input", title: "Input" },
-  { id: "voice-silence", title: "Stop after silence" },
   {
     id: "voice-fillers",
+    group: "Words",
     title: "Remove filler words",
     description: "Leave out um, uh, erm and hmm.",
   },
   {
     id: "voice-vocabulary",
+    group: "Words",
     title: "Vocabulary",
     description: "Use Heard as for words that are often misheard, or leave it blank to fix the casing.",
   },
   {
     id: "voice-gpu",
+    group: "Performance",
     title: "Use GPU",
     description: "Turn off if dictation freezes your computer.",
   },
-  { id: "voice-loaded", title: "Keep model loaded" },
+  { id: "voice-loaded", group: "Performance", title: "Keep model loaded" },
 ].map((s) => ({
   ...s,
   tab: "voice",
@@ -69,10 +73,6 @@ export const VOICE_SETTINGS: SettingDef[] = [
   available: (ctx) => !!ctx.bridge.voice,
   render: (ctx, setting) => ctx.bridge.voice && <VoiceSetting bridge={ctx.bridge.voice} setting={setting} />,
 }));
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return <h3 className="text-muted-foreground pt-3 text-2xs font-semibold uppercase tracking-wide">{children}</h3>;
-}
 
 export function VoiceSetting({ bridge, setting }: { bridge: VoiceBridge; setting: SettingMeta }) {
   usePref(() => JSON.stringify(voice()));
@@ -100,59 +100,37 @@ export function VoiceSetting({ bridge, setting }: { bridge: VoiceBridge; setting
     description?: string,
     disabled?: boolean,
   ) => (
-    <SettingRow
-      setting={{ ...setting, description: description ?? setting.description }}
-      below={
-        error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )
-      }
-    >
-      <ControlSelect
-        label={setting.title}
-        value={String(current[key])}
-        options={options}
-        disabled={disabled}
-        onChange={(value) => {
-          const next = key === "silenceSecs" || key === "keepLoadedSecs" ? Number(value) : value;
-          rememberVoice({ [key]: next });
-          if (key === "keepLoadedSecs") {
-            setError(null);
-            void bridge.unloadAfter(Number(value)).catch((e) => setError(errorMessage(e)));
-          }
-        }}
-      />
-    </SettingRow>
+    <SelectRow
+      setting={setting}
+      description={description}
+      value={String(current[key])}
+      options={options}
+      disabled={disabled}
+      error={error}
+      onChange={(value) => {
+        const next = key === "silenceSecs" || key === "keepLoadedSecs" ? Number(value) : value;
+        rememberVoice({ [key]: next });
+        if (key === "keepLoadedSecs") return bridge.unloadAfter(Number(value));
+      }}
+    />
   );
   switch (setting.id) {
     case "voice-enabled":
       return (
-        <ToggleRow setting={setting} checked={current.enabled} onChange={(enabled) => rememberVoice({ enabled })} />
+        <SwitchRow setting={setting} checked={current.enabled} onChange={(enabled) => rememberVoice({ enabled })} />
       );
     case "voice-mode":
       return (
-        <SettingRow setting={{ ...setting, description: MODES[current.mode] }}>
-          <div className="bg-muted flex gap-0.5 rounded-lg p-0.5" role="radiogroup" aria-label="Mode">
-            {(["auto", "hold", "toggle"] as const).map((mode) => (
-              <button
-                key={mode}
-                role="radio"
-                aria-checked={current.mode === mode}
-                className={cn(
-                  "text-ui rounded-md px-2.5 py-1 transition-colors",
-                  current.mode === mode
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={() => rememberVoice({ mode })}
-              >
-                {mode[0]!.toUpperCase() + mode.slice(1)}
-              </button>
-            ))}
-          </div>
-        </SettingRow>
+        <SegmentedRow
+          setting={setting}
+          description={MODES[current.mode]}
+          value={current.mode}
+          options={(["auto", "hold", "toggle"] as const).map((mode) => ({
+            value: mode,
+            label: mode[0]!.toUpperCase() + mode.slice(1),
+          }))}
+          onChange={(mode) => rememberVoice({ mode })}
+        />
       );
     case "voice-model":
       return <VoiceModels bridge={bridge} setting={setting} selected={current.model} />;
@@ -166,15 +144,10 @@ export function VoiceSetting({ bridge, setting }: { bridge: VoiceBridge; setting
         current.model.startsWith("parakeet"),
       );
     case "voice-input":
-      return (
-        <>
-          <Heading>Microphone</Heading>
-          {select("input", [
-            { value: "", label: "System default" },
-            ...inputs.map((name) => ({ value: name, label: name })),
-          ])}
-        </>
-      );
+      return select("input", [
+        { value: "", label: "System default" },
+        ...inputs.map((name) => ({ value: name, label: name })),
+      ]);
     case "voice-silence":
       return select("silenceSecs", [
         { value: "0", label: "Never" },
@@ -184,24 +157,16 @@ export function VoiceSetting({ bridge, setting }: { bridge: VoiceBridge; setting
       ]);
     case "voice-fillers":
       return (
-        <>
-          <Heading>Words</Heading>
-          <ToggleRow
-            setting={setting}
-            checked={current.removeFillers}
-            onChange={(removeFillers) => rememberVoice({ removeFillers })}
-          />
-        </>
+        <SwitchRow
+          setting={setting}
+          checked={current.removeFillers}
+          onChange={(removeFillers) => rememberVoice({ removeFillers })}
+        />
       );
     case "voice-vocabulary":
       return <Vocabulary setting={setting} vocabulary={current.vocabulary} />;
     case "voice-gpu":
-      return (
-        <>
-          <Heading>Advanced</Heading>
-          <ToggleRow setting={setting} checked={current.gpu} onChange={(gpu) => rememberVoice({ gpu })} />
-        </>
-      );
+      return <SwitchRow setting={setting} checked={current.gpu} onChange={(gpu) => rememberVoice({ gpu })} />;
     case "voice-loaded":
       return select("keepLoadedSecs", [
         { value: "0", label: "Unload right away" },
@@ -357,13 +322,12 @@ function VoiceModels({ bridge, setting, selected }: { bridge: VoiceBridge; setti
           )}
         </>
       }
-    >
-      {null}
-    </SettingRow>
+    />
   );
 }
 
 function Vocabulary({ setting, vocabulary }: { setting: SettingMeta; vocabulary: VoicePrefs["vocabulary"] }) {
+  const saved = useSaved();
   const [word, setWord] = useState("");
   const [heardAs, setHeardAs] = useState("");
   return (
@@ -379,25 +343,26 @@ function Vocabulary({ setting, vocabulary }: { setting: SettingMeta; vocabulary:
               rememberVoice({
                 vocabulary: [...vocabulary, { word: word.trim(), heardAs: heardAs.trim() }],
               });
+              saved();
               setWord("");
               setHeardAs("");
             }}
           >
-            <input
-              className="bg-muted min-w-0 flex-1 rounded-md border px-2 py-1.5"
+            <Input
+              className="flex-1"
               aria-label="Word"
               placeholder="Word"
               value={word}
               onChange={(e) => setWord(e.target.value)}
             />
-            <input
-              className="bg-muted min-w-0 flex-1 rounded-md border px-2 py-1.5"
+            <Input
+              className="flex-1"
               aria-label="Heard as (optional)"
               placeholder="Heard as (optional)"
               value={heardAs}
               onChange={(e) => setHeardAs(e.target.value)}
             />
-            <Button type="submit" size="xs" variant="outline" disabled={!word.trim()}>
+            <Button type="submit" size="sm" variant="outline" disabled={!word.trim()}>
               Add
             </Button>
           </form>
@@ -413,11 +378,12 @@ function Vocabulary({ setting, vocabulary }: { setting: SettingMeta; vocabulary:
                     size="icon-sm"
                     variant="ghost"
                     aria-label={`Remove ${v.word}`}
-                    onClick={() =>
+                    onClick={() => {
                       rememberVoice({
                         vocabulary: vocabulary.filter((_, i) => i !== index),
-                      })
-                    }
+                      });
+                      saved();
+                    }}
                   >
                     <Trash2 />
                   </Button>
@@ -429,8 +395,6 @@ function Vocabulary({ setting, vocabulary }: { setting: SettingMeta; vocabulary:
           )}
         </>
       }
-    >
-      {null}
-    </SettingRow>
+    />
   );
 }

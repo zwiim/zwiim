@@ -1,3 +1,8 @@
 /* External, not inline: the bundled CSP nonces inline styles, which would then block xterm's injected <style>. */
+/* The page colors of src/styles.css, so the window is the right one before the bundle paints. */
 html { background: #ffffff; }
 html.dark { background: #121416; color-scheme: dark; }
+html.dark.soft-dark { background: #1c1f22; }
+html[data-palette="warm"] { background: #faf9f6; }
+html.dark[data-palette="warm"] { background: #1c1b19; }
+html.dark.soft-dark[data-palette="warm"] { background: #232220; }

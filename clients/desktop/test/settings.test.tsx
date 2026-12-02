@@ -1,13 +1,16 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
+import type { AccountState } from "@/lib/account";
+import { SettingsDialog } from "@/panels/Settings";
 import { Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { deviceNoun } from "@/lib/platform";
 import { rememberWelcomed, theme } from "@/lib/prefs";
+import { SETTINGS, TABS } from "@/settings/registry";
 import { FakeTransport, tick } from "./fakes";
-import { closeMenu, openMenu, openSettings } from "./ui";
+import { closeMenu, on, openMenu, openSettings } from "./ui";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -66,7 +69,7 @@ describe("control center", () => {
     const c = await mount();
     fireEvent.click(openMenu().getByText("About & updates"));
     expect(screen.queryByRole("menu")).toBeNull();
-    expect(section()).toBe("About & updates");
+    expect(section()).toBe("About");
     expect(screen.getByTestId("about-desktop")).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
@@ -85,6 +88,26 @@ describe("control center", () => {
     const dialog = openSettings("Devices");
     expect(section()).toBe("Devices");
     expect(dialog.queryByText("Connection")).toBeNull();
+    c.dispose();
+  });
+
+  it("puts a hint dot on About in settings while an update is ready", async () => {
+    const t = new FakeTransport();
+    t.handlers["host.update.status"] = () => ({ restart_required: true });
+    const c = await mount(t);
+    const dialog = openSettings("General");
+    const about = within(dialog.getByRole("navigation", { name: "Settings sections" })).getByRole("button", { name: /^About/ });
+    expect(within(about).getByTestId("settings-hint-about")).toBeTruthy();
+    expect(about.textContent).toContain("Update available");
+    c.dispose();
+  });
+
+  it("says Local mode on Account while signed out", async () => {
+    const c = await mount();
+    const dialog = openSettings("Account");
+    await tick();
+    expect(dialog.getByText("Local mode")).toBeTruthy();
+    expect(dialog.getByText(/Not signed in\. Everything works on this computer/)).toBeTruthy();
     c.dispose();
   });
 
@@ -140,11 +163,15 @@ describe("searching settings", () => {
     fireEvent.keyDown(dialog.getByRole("navigation", { name: "Settings sections" }), { key: "f", ctrlKey: true });
     expect(document.activeElement).toBe(search());
     fireEvent.change(search(), { target: { value: "light" } });
-    expect(results()[0]).toBe("ThemeAppearance");
+    expect(results()[0]).toBe("ThemeAppearance · Look");
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(section()).toBe("Appearance");
     expect(search().value).toBe("");
-    expect(document.querySelector('[data-setting-id="theme"]')!.hasAttribute("data-flash")).toBe(true);
+    const row = document.querySelector('[data-setting-id="theme"]')!;
+    expect(row.hasAttribute("data-flash")).toBe(true);
+    // Focus lands on the row's control: the chosen theme.
+    expect(row.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.getAttribute("role")).toBe("radio");
     c.dispose();
   });
 
@@ -168,8 +195,36 @@ describe("searching settings", () => {
     const c = await mount();
     openSettings("General");
     fireEvent.change(search(), { target: { value: "codex" } });
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Agents" }));
-    expect(section()).toBe("Agents");
+    fireEvent.mouseDown(screen.getByRole("option", { name: "Agents & models" }));
+    expect(section()).toBe("Agents & models");
+    c.dispose();
+  });
+
+  it("finds a row a page draws itself, and lands on it in its new page", async () => {
+    const c = await mount();
+    openSettings("General");
+    fireEvent.change(search(), { target: { value: "diagnostics" } });
+    expect(results()).toContain("DiagnosticsVersions and the host's state, for a bug report. No keys or chat text.Advanced");
+    fireEvent.keyDown(search(), { key: "Enter" });
+    await tick();
+    expect(section()).toBe("Advanced");
+    expect(document.querySelector('[data-setting-id="diagnostics"]')!.hasAttribute("data-flash")).toBe(true);
+    c.dispose();
+  });
+
+  it("moves through the pages with the arrow keys", async () => {
+    const c = await mount();
+    const dialog = openSettings("General");
+    const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+    const general = nav.getByRole("button", { name: "General" });
+    general.focus();
+    fireEvent.keyDown(general, { key: "ArrowDown" });
+    expect(section()).toBe("Appearance");
+    expect(document.activeElement).toBe(nav.getByRole("button", { name: "Appearance" }));
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(section()).toBe("About");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(section()).toBe("General");
     c.dispose();
   });
 
@@ -191,6 +246,245 @@ describe("searching settings", () => {
     fireEvent.keyDown(search(), { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
     c.dispose();
+  });
+});
+
+describe("saving", () => {
+  const saved = () => screen.getByTestId("settings-saved").textContent;
+
+  it("says Saved after a change, never for what a page loads", async () => {
+    const c = await mount();
+    const dialog = openSettings("General");
+    await tick();
+    expect(saved()).toBe("");
+    fireEvent.click(dialog.getByRole("switch", { name: "Always show context usage" }));
+    expect(saved()).toBe("Saved");
+    fireEvent.click(within(dialog.getByRole("navigation", { name: "Settings sections" })).getByText("Appearance"));
+    await tick();
+    c.dispose();
+  });
+
+  it("steps the terminal text size with the arrow keys on its value", async () => {
+    const c = await mount();
+    const dialog = openSettings("Appearance");
+    const size = dialog.getByRole("spinbutton", { name: "Terminal text size" });
+    expect(size.getAttribute("aria-valuetext")).toBe("12px");
+    fireEvent.keyDown(size, { key: "ArrowUp" });
+    expect(dialog.getByRole("spinbutton", { name: "Terminal text size" }).getAttribute("aria-valuetext")).toBe("13px");
+    fireEvent.keyDown(size, { key: "ArrowLeft" });
+    fireEvent.keyDown(size, { key: "ArrowDown" });
+    expect(dialog.getByRole("spinbutton", { name: "Terminal text size" }).getAttribute("aria-valuenow")).toBe("11");
+    fireEvent.keyDown(size, { key: "Home" });
+    expect(dialog.getByRole("spinbutton", { name: "Terminal text size" }).getAttribute("aria-valuenow")).toBe("9");
+    expect(saved()).toBe("Saved");
+    c.dispose();
+  });
+
+  it("has no checkboxes and no Save buttons", async () => {
+    const c = await mount();
+    const nav = within(openSettings("General").getByRole("navigation", { name: "Settings sections" }));
+    for (const page of ["General", "Appearance", "Account", "Agents & models", "Devices", "Advanced", "About"]) {
+      fireEvent.click(nav.getByText(page));
+      await tick();
+      const dialog = screen.getByRole("dialog", { name: "Settings" });
+      expect(dialog.querySelector('input[type="checkbox"]'), page).toBeNull();
+      expect(within(dialog).queryByRole("button", { name: "Save" }), page).toBeNull();
+    }
+    c.dispose();
+  });
+});
+
+describe("device browser access", () => {
+  it("says under the device why a change was refused", async () => {
+    const t = new FakeTransport();
+    t.handlers["device.list"] = () => ({
+      devices: [
+        {
+          device_id: "p1",
+          device_name: "Phone",
+          status: "trusted",
+          browser_access: "view",
+          paired_at: null,
+          last_seen_at: null,
+          revoked_at: null,
+        },
+      ],
+    });
+    t.handlers["device.update"] = () => {
+      throw new Error("Not allowed");
+    };
+    t.handlers["lan.status"] = () => {
+      throw new Error("no lan");
+    };
+    t.handlers["cloud.status"] = () => {
+      throw new Error("no cloud");
+    };
+    const c = await mount(t);
+    const dialog = openSettings("Devices");
+    await tick();
+    fireEvent.change(dialog.getByRole("combobox", { name: "What Phone may do with this Mac's browser" }), {
+      target: { value: "control" },
+    });
+    await tick();
+    expect(within(screen.getByTestId("device-p1")).getByRole("alert").textContent).toBe("Not allowed");
+    c.dispose();
+  });
+});
+
+describe("every row is searchable", () => {
+  it("declares in the registry each row every page draws", async () => {
+    const t = new FakeTransport();
+    const repo = {
+      workspace_id: "w1",
+      name: "zwiim",
+      alias: null,
+      kind: "root",
+      parent_workspace_id: null,
+      is_git_repo: true,
+      branch: "main",
+      base_branch: null,
+      base_commit: null,
+      removed: false,
+      display_path: "~/zwiim",
+    };
+    t.handlers["workspace.list"] = () => [repo];
+    t.handlers["settings.get"] = () => ({
+      values: { "git.branch_prefix": "custom", "browser.search_engine": null, "terminal.scrollback": null },
+    });
+    t.handlers["repository.settings.get"] = () => ({ values: { env: { A: "1" } } });
+    t.handlers["host.instructions"] = () => ({ host: { general: null, resolve_conflicts: null }, workspaces: {} });
+    t.handlers["host.folders"] = () => ({ worktrees: "/w", repositories: "/r", data: "/d" });
+    t.handlers["device.list"] = () => ({ devices: [] });
+    t.handlers["lan.status"] = () => ({ enabled: false, listening: false, port: null, last_error: null });
+    t.handlers["cloud.status"] = () => ({ enrolled: false, connection: "not_enrolled", cloud_url: null, last_error: null });
+    t.handlers["browser.downloads.location"] = () => ({ root: null });
+    t.handlers["github.auth_status"] = () => ({ state: "signed_out" });
+    t.handlers["agent.auth_status"] = () => [];
+    t.handlers["host.keep_awake.status"] = () => status();
+    const c = await mount(t);
+    const dialog = openSettings("General");
+    const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+    const pages = nav.getAllByRole("button").map((b) => b.textContent!);
+    expect(pages.length).toBeGreaterThan(8);
+    const drawn: string[] = [];
+    for (const page of pages) {
+      fireEvent.click(nav.getByRole("button", { name: page }));
+      await tick();
+      const tab = TABS.find((x) => x.label === page)!;
+      const declared = new Set(SETTINGS.filter((x) => x.tab === tab.id).map((x) => x.id));
+      for (const el of screen.getByRole("dialog", { name: "Settings" }).querySelectorAll("[data-setting-id]")) {
+        const id = el.getAttribute("data-setting-id")!;
+        drawn.push(id);
+        expect(declared.has(id), `${page} draws "${id}"`).toBe(true);
+      }
+    }
+    for (const id of ["branch-prefix", "push-sets-upstream", "env", "preview-urls", "diagnostics", "terminal-scrollback"]) {
+      expect(drawn).toContain(id);
+    }
+    c.dispose();
+  });
+});
+
+describe("agent sign-in links", () => {
+  it("marks Manage agents… from a search for an API key", async () => {
+    const t = new FakeTransport();
+    t.handlers["agent.auth_status"] = () => [];
+    const c = await mount(t);
+    const dialog = openSettings("General");
+    fireEvent.change(dialog.getByRole("textbox", { name: "Search settings" }), { target: { value: "api key" } });
+    expect(screen.getAllByRole("option")[0]!.textContent).toContain("Sign in to an agent");
+    fireEvent.keyDown(dialog.getByRole("textbox", { name: "Search settings" }), { key: "Enter" });
+    await tick();
+    expect(dialog.getByRole("button", { name: /^Manage agents/ })).toBeTruthy();
+    const area = document.querySelector('[data-setting-id="agent-sign-in"]')!;
+    expect(area.hasAttribute("data-flash")).toBe(true);
+    c.dispose();
+  });
+});
+
+describe("Mac offline", () => {
+  it("keeps a remote Mac's connection choice usable while it is out of reach", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    try {
+      const t = new FakeTransport();
+      const client = new HostClient({ transport: t, random: () => 0.5 });
+      const controller = new HostController(client);
+      client.start();
+      await tick();
+      const onMode = vi.fn();
+      const account = {
+        status: { available: false },
+        account: null,
+        ownership: { kind: "local" },
+        pending: false,
+        error: null,
+      } as unknown as AccountState;
+      render(
+        <HostProvider value={controller}>
+          <SettingsDialog
+            bridge={bridge()}
+            remote
+            account={account}
+            link={{ mode: "auto", path: "relay", onMode }}
+            updateHint={false}
+            target={{ tab: "devices" }}
+            onTarget={() => {}}
+            onClose={() => {}}
+          />
+        </HostProvider>,
+      );
+      await tick();
+      await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+      await tick();
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      expect(screen.getByTestId("settings-devices").querySelector("[inert]")).toBeNull();
+      fireEvent.click(screen.getByRole("radio", { name: "Local only" }));
+      expect(onMode).toHaveBeenCalledWith("local");
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("greys out the pages that need the Mac with a strip, and brings them back on reconnect", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    try {
+      const t = new FakeTransport();
+      t.handlers["host.folders"] = () => ({ worktrees: "/w", repositories: "/r", data: "/d" });
+      t.handlers["settings.get"] = () => ({ values: {} });
+      t.handlers["host.diagnostics"] = () => {
+        throw new Error("not now");
+      };
+      const c = await mount(t);
+      const dialog = openSettings("Advanced");
+      await tick();
+      const nav = within(dialog.getByRole("navigation", { name: "Settings sections" }));
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      const reads = () => t.calls.filter((x) => x.op === "host.folders").length;
+      const before = reads();
+      await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+      await tick();
+      expect(screen.getByTestId("settings-offline").textContent).toContain("This Mac isn't reachable");
+      expect(screen.getByTestId("settings-advanced").querySelector("[inert]")).toBeTruthy();
+      // A page of this app's own stays as it is, and so does About.
+      fireEvent.click(nav.getByText("Appearance"));
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      fireEvent.click(nav.getByText("About"));
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      fireEvent.click(nav.getByText("Advanced"));
+      expect(screen.getByTestId("settings-offline")).toBeTruthy();
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await tick();
+      expect(screen.queryByTestId("settings-offline")).toBeNull();
+      expect(screen.getByTestId("settings-advanced").querySelector("[inert]")).toBeNull();
+      // Read again without a reload.
+      expect(reads()).toBeGreaterThan(before + 1);
+      c.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -234,7 +528,7 @@ function status(over: Partial<Reach> = {}): Reach {
 }
 
 describe("keeping the Mac reachable", () => {
-  it("offers the reachability mode in General and sends only what changed", async () => {
+  it("offers the reachability mode in Devices and sends only what changed", async () => {
     const t = new FakeTransport();
     let current = status();
     t.handlers["host.keep_awake.status"] = () => current;
@@ -243,16 +537,16 @@ describe("keeping the Mac reachable", () => {
       return current;
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     const group = dialog.getByRole("radiogroup", { name: KEEP_REACHABLE });
     expect(group).toBeTruthy();
-    expect(dialog.getByRole("radio", { name: "Always (recommended)" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(dialog.getByRole("radio", { name: "Only while agents work" }));
+    expect(dialog.getByRole("radio", { name: "Always" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(dialog.getByRole("radio", { name: "While agents work" }));
     await tick();
-    expect(dialog.getByRole("radio", { name: "Only while agents work" }).getAttribute("aria-checked")).toBe("true");
+    expect(dialog.getByRole("radio", { name: "While agents work" }).getAttribute("aria-checked")).toBe("true");
     const battery = screen.getByTestId("keep-awake-battery") as HTMLInputElement;
-    expect(battery.checked).toBe(false);
+    expect(on(battery)).toBe(false);
     fireEvent.click(battery);
     await tick();
     fireEvent.click(dialog.getByRole("radio", { name: "Never" }));
@@ -300,7 +594,7 @@ describe("keeping the Mac reachable", () => {
       const t = new FakeTransport();
       t.handlers["host.keep_awake.status"] = () => status(over);
       const c = await mount(t);
-      openSettings("General");
+      openSettings("Devices");
       await tick();
       expect(screen.getByTestId("keep-awake-status").textContent).toContain(text);
       c.dispose();
@@ -310,7 +604,7 @@ describe("keeping the Mac reachable", () => {
     t.handlers["host.keep_awake.status"] = () =>
       status({ warnings: ["lid_close_will_sleep", "on_battery_will_drain"] });
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     expect(dialog.getByText("Closing the lid will still sleep this Mac")).toBeTruthy();
     expect(dialog.getByText("Running on battery: this drains it")).toBeTruthy();
@@ -325,11 +619,11 @@ describe("keeping the Mac reachable", () => {
       throw new Error("nope");
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     fireEvent.click(dialog.getByRole("radio", { name: "Never" }));
     await tick();
-    expect(dialog.getByRole("alert")).toBeTruthy();
+    expect(dialog.getAllByRole("alert").some((a) => a.textContent?.includes("nope"))).toBe(true);
     c.dispose();
   });
 
@@ -337,7 +631,7 @@ describe("keeping the Mac reachable", () => {
     const t = new FakeTransport();
     t.handlers["host.keep_awake.status"] = () => status({ active: true });
     const c = await mount(t);
-    openSettings("General");
+    openSettings("Devices");
     await tick();
     expect(screen.getByTestId("keep-awake-status").textContent).toContain("Reachable: holding awake");
     await t.feedEvent("host.keep_awake_changed", status({ active: false, blocked_by: "on_battery" }));
@@ -355,7 +649,7 @@ describe("keeping the Mac reachable", () => {
       return current;
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     fireEvent.click(dialog.getByRole("radio", { name: "Never" }));
     await tick();
@@ -369,7 +663,7 @@ describe("keeping the Mac reachable", () => {
     const t = new FakeTransport();
     t.handlers["host.keep_awake.status"] = () => status({ supported: false });
     const c = await mount(t);
-    openSettings("General");
+    openSettings("Devices");
     await tick();
     expect(screen.queryByRole("radiogroup", { name: KEEP_REACHABLE })).toBeNull();
     c.dispose();
@@ -384,7 +678,7 @@ describe("staying awake with the lid closed", () => {
       const t = new FakeTransport();
       t.handlers["host.keep_awake.status"] = () => lid(support);
       const c = await mount(t);
-      openSettings("General");
+      openSettings("Devices");
       await tick();
       expect(screen.getByTestId("keep-awake-status")).toBeTruthy();
       expect(screen.queryByTestId("keep-awake-lid")).toBeNull();
@@ -403,16 +697,16 @@ describe("staying awake with the lid closed", () => {
       return current;
     };
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     const row = screen.getByTestId("keep-awake-lid");
-    const box = dialog.getByRole("checkbox", { name: "Stay awake with the lid closed" }) as HTMLInputElement;
-    expect(box.checked).toBe(false);
+    const box = dialog.getByRole("switch", { name: "Stay awake with the lid closed" }) as HTMLInputElement;
+    expect(on(box)).toBe(false);
     expect(row.textContent).toContain("Don't put the Mac in a bag while this is on.");
     fireEvent.click(box);
     await tick();
     expect(t.calls.filter((x) => x.op === "host.keep_awake.set").map((x) => x.params)).toEqual([{ lid_closed: true }]);
-    expect((dialog.getByRole("checkbox", { name: "Stay awake with the lid closed" }) as HTMLInputElement).checked).toBe(
+    expect(on(dialog.getByRole("switch", { name: "Stay awake with the lid closed" }))).toBe(
       true,
     );
     c.dispose();
@@ -423,10 +717,10 @@ describe("staying awake with the lid closed", () => {
     t.handlers["host.keep_awake.status"] = () => lid("needs_setup");
     const setup = vi.fn(async () => "requires_approval" as const);
     const c = await mount(t, { ...bridge(), lidHelper: { setup } });
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     expect(screen.getByTestId("keep-awake-lid")).toBeTruthy();
-    expect(dialog.queryByRole("checkbox", { name: "Stay awake with the lid closed" })).toBeNull();
+    expect(dialog.queryByRole("switch", { name: "Stay awake with the lid closed" })).toBeNull();
     const reads = () => t.calls.filter((x) => x.op === "host.keep_awake.status").length;
     const before = reads();
     fireEvent.click(dialog.getByRole("button", { name: "Set up" }));
@@ -444,7 +738,7 @@ describe("staying awake with the lid closed", () => {
     const t = new FakeTransport();
     t.handlers["host.keep_awake.status"] = () => lid("needs_setup");
     const c = await mount(t);
-    const dialog = openSettings("General");
+    const dialog = openSettings("Devices");
     await tick();
     expect(dialog.queryByRole("button", { name: "Set up" })).toBeNull();
     c.dispose();

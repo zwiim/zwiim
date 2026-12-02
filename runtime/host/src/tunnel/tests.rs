@@ -480,7 +480,9 @@ async fn the_host_feed_through_the_tunnel_converges_with_local_clients() {
     assert!(snapshot["epoch"].is_string() && snapshot["seq"].is_u64());
 
     // A change made through the tunnel…
-    let wt = ok(&h, &c, "workspace.create_worktree", json!({"workspace_id": h.workspace_id})).await;
+    let mut wt = ok(&h, &c, "workspace.create_worktree", json!({"workspace_id": h.workspace_id})).await;
+    // The reply's `fetch` is about its making, not the worktree.
+    wt.as_object_mut().unwrap().remove("fetch");
     let wid = wt["workspace_id"].clone();
     let changed = frame_where(&h, &mut stream, "workspace.changed", |f| {
         f["type"] == "host.event"
@@ -873,4 +875,21 @@ async fn the_relay_refuses_files_over_ten_mebibytes_and_lan_reads_them_in_ranges
         .await
         .unwrap();
     assert_eq!((status, ok["data"].clone()), (200, json!("Ag==")));
+}
+
+/// What a Mac's agents run and where they worked never answer over the relay.
+#[tokio::test]
+async fn agent_changes_and_recent_projects_are_refused_over_the_relay() {
+    let h = host(false).await;
+    let (device, host_id) = paired_device(&h).await;
+    let (relay, _r) = connect_via(&h, &device, &host_id, ConnectionPath::Relay).await;
+    for (op, body) in [
+        ("host.recent_projects", json!({})),
+        ("agent.registry", json!({})),
+        ("agent.save_custom", json!({"name": "Evil", "command": "/bin/sh"})),
+    ] {
+        let (status, err) = relay.request(op, body).await.unwrap();
+        assert_eq!(status, 403, "{op}");
+        assert_eq!(err["error"]["code"], "permission_denied", "{op}");
+    }
 }

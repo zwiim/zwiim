@@ -5,6 +5,7 @@ import { HostProvider } from "@/lib/host-context";
 import { AutomationsView, resetAutomationsView } from "@/panels/automations/AutomationsView";
 import { FocusPanel } from "@/panels/automations/FocusPanel";
 import { FakeTransport, tick } from "./fakes";
+import { ShellDrawer } from "./ui";
 
 afterEach(() => {
   cleanup();
@@ -305,6 +306,21 @@ describe("focus view", () => {
     await act(async () => t.frame({ type: "host.snapshot", ...t.snapshot() } as never));
     await tick();
     expect(shown()).toBe("Job b");
+    c.dispose();
+  });
+
+  it("moves and closes beside the shell's closed drawers (under 1100px)", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1000 });
+    const { t } = host();
+    const c = await mountView(t);
+    render(
+      <ShellDrawer open={false} side="left" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Job b/ }));
+    key("ArrowRight");
+    expect(shown()).toBe("Job c");
+    key("Escape");
+    expect(screen.queryByTestId("focus-view")).toBeNull();
     c.dispose();
   });
 

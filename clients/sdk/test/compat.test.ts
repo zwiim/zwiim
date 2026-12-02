@@ -107,8 +107,50 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 59 and cancels or removes an agent's download", () => {
+    expect(CLIENT_REVISION).toBe(59);
+    expect(CLIENT_CAPABILITIES).toContain("agent.manage_download");
+  });
+
+  it("speaks revision 58 and keeps an Agents library", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(58);
+    expect(CLIENT_CAPABILITIES).toContain("agent.custom");
+    expect(CLIENT_CAPABILITIES).toContain("host.recent_projects");
+  });
+
+  it("speaks revision 57 and starts worktrees from a pull request, setup optional", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(57);
+    expect(CLIENT_CAPABILITIES).toContain("workspace.worktree_options");
+  });
+
+  it("speaks revision 56 and renames terminals, whose exit carries its code", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(56);
+    expect(CLIENT_CAPABILITIES).toContain("terminal.rename");
+  });
+
+  it("speaks revision 55 and draws the Git graph from parents and refs", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(55);
+    expect(CLIENT_CAPABILITIES).toContain("git.log_graph");
+  });
+
+  it("speaks revision 54 and asks for diff scopes, renames, whitespace, whole files and images", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(54);
+    expect(CLIENT_CAPABILITIES).toContain("git.diff_scopes");
+  });
+
+  it("speaks revision 53 and filters, finds, searches, renames and deletes files", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(53);
+    for (const cap of ["workspace.tree_filter", "files.find", "files.search", "files.rename", "files.delete"]) {
+      expect(CLIENT_CAPABILITIES).toContain(cap);
+    }
+  });
+
+  it("speaks revision 52 and re-reads agents when their setup moves", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(52);
+  });
+
   it("speaks revision 51 and turns a whole connector on and off", () => {
-    expect(CLIENT_REVISION).toBe(51);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(51);
   });
 
   it("speaks revision 49 and answers a connector's approvals", () => {

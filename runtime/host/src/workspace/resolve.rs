@@ -366,7 +366,7 @@ mod tests {
 
     /// The prompt `next` composes into with `notices` appended.
     fn next_with(notices: &[String]) -> String {
-        let composed = crate::harness::compose_turn(text("next"), notices);
+        let composed = crate::harness::compose_turn(text("next"), None, notices);
         let PromptInputBlock::Text { text } = &composed[0] else {
             unreachable!()
         };
@@ -965,6 +965,7 @@ mod tests {
                 methods: Vec::new(),
                 auto: None,
                 auto_available: false,
+                can_bypass: false,
             },
         };
         let on_github = |state, status| conflicts_on_github(Some(&pr(state, status)));

@@ -26,8 +26,20 @@ export function isModKey(e: { metaKey: boolean; ctrlKey: boolean }, p: Platform 
   return p === "macos" ? e.metaKey : e.ctrlKey;
 }
 
-const MAC_KEYS: Record<string, string> = { Mod: "⌘", Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Enter: "↵" };
-const OTHER_KEYS: Record<string, string> = { Mod: "Ctrl" };
+const MAC_KEYS: Record<string, string> = {
+  Mod: "⌘",
+  Ctrl: "⌃",
+  Alt: "⌥",
+  Shift: "⇧",
+  Enter: "↵",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  Escape: "Esc",
+  Backspace: "⌫",
+};
+const OTHER_KEYS: Record<string, string> = { Mod: "Ctrl", Escape: "Esc" };
 
 /**
  * A shortcut written `Mod+Shift+F` as this platform shows it: `⌘⇧F` on a Mac,

@@ -7,11 +7,9 @@ import { playChime } from "@/lib/chime";
 import {
   alwaysShowContext,
   autoConvertLongText,
-  expandToolCalls,
   followUpMode,
   rememberAlwaysShowContext,
   rememberAutoConvertLongText,
-  rememberExpandToolCalls,
   rememberFollowUpMode,
   rememberSendKey,
   rememberTurnAlerts,
@@ -22,84 +20,47 @@ import {
 } from "@/lib/prefs";
 import { sendShortcut } from "@/lib/send-key";
 import { usePref } from "@/lib/use-pref";
-import { cn } from "@/lib/utils";
 import type { SettingMeta } from "@/settings/registry";
-import { SettingRow, ToggleRow } from "@/settings/rows";
+import { SegmentedRow, SwitchRow } from "@/settings/rows";
 
 const SEND_KEYS: SendKey[] = ["enter", "mod_enter"];
 
 export function SendKeySetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(sendKey);
   return (
-    <SettingRow setting={setting}>
-      <div className="bg-muted flex gap-0.5 rounded-lg p-0.5" role="radiogroup" aria-label={setting.title}>
-        {SEND_KEYS.map((key) => (
-          <button
-            key={key}
-            className={cn(
-              "text-ui rounded-md px-2.5 py-1 transition-colors",
-              current === key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-            )}
-            role="radio"
-            aria-checked={current === key}
-            onClick={() => rememberSendKey(key)}
-          >
-            {sendShortcut(key)}
-          </button>
-        ))}
-      </div>
-    </SettingRow>
+    <SegmentedRow
+      setting={setting}
+      value={current}
+      options={SEND_KEYS.map((key) => ({ value: key, label: sendShortcut(key) }))}
+      onChange={rememberSendKey}
+    />
   );
 }
 
-const FOLLOW_UP_MODES: { mode: FollowUpMode; label: string }[] = [
-  { mode: "queue", label: "Queues" },
-  { mode: "steer", label: "Steers" },
+const FOLLOW_UP_MODES: { value: FollowUpMode; label: string }[] = [
+  { value: "queue", label: "Queues" },
+  { value: "steer", label: "Steers" },
 ];
 
 export function FollowUpModeSetting({ setting }: { setting: SettingMeta }) {
   const current = usePref(followUpMode);
-  return (
-    <SettingRow setting={setting}>
-      <div className="bg-muted flex gap-0.5 rounded-lg p-0.5" role="radiogroup" aria-label={setting.title}>
-        {FOLLOW_UP_MODES.map(({ mode, label }) => (
-          <button
-            key={mode}
-            className={cn(
-              "text-ui rounded-md px-2.5 py-1 transition-colors",
-              current === mode ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-            )}
-            role="radio"
-            aria-checked={current === mode}
-            onClick={() => rememberFollowUpMode(mode)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </SettingRow>
-  );
+  return <SegmentedRow setting={setting} value={current} options={FOLLOW_UP_MODES} onChange={rememberFollowUpMode} />;
 }
 
 export function LongPasteToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(autoConvertLongText);
-  return <ToggleRow setting={setting} testId="long-paste" checked={on} onChange={rememberAutoConvertLongText} />;
-}
-
-export function ExpandToolCallsToggle({ setting }: { setting: SettingMeta }) {
-  const on = usePref(expandToolCalls);
-  return <ToggleRow setting={setting} testId="expand-tool-calls" checked={on} onChange={rememberExpandToolCalls} />;
+  return <SwitchRow setting={setting} testId="long-paste" checked={on} onChange={rememberAutoConvertLongText} />;
 }
 
 export function AlwaysShowContextToggle({ setting }: { setting: SettingMeta }) {
   const on = usePref(alwaysShowContext);
-  return <ToggleRow setting={setting} testId="always-show-context" checked={on} onChange={rememberAlwaysShowContext} />;
+  return <SwitchRow setting={setting} testId="always-show-context" checked={on} onChange={rememberAlwaysShowContext} />;
 }
 
 export function TurnNotifyToggle({ setting }: { setting: SettingMeta }) {
   const notify = usePref(() => turnAlerts().notify);
   return (
-    <ToggleRow
+    <SwitchRow
       setting={setting}
       testId="turn-notify"
       checked={notify}
@@ -111,7 +72,7 @@ export function TurnNotifyToggle({ setting }: { setting: SettingMeta }) {
 export function TurnSoundToggle({ setting }: { setting: SettingMeta }) {
   const sound = usePref(() => turnAlerts().sound);
   return (
-    <ToggleRow
+    <SwitchRow
       setting={setting}
       testId="turn-sound"
       checked={sound}

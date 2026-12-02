@@ -1,16 +1,14 @@
-// The Advanced tab: how much terminal output the host keeps, whether a plain
-// `git push` from a worktree sets its upstream, and where the host keeps
-// worktrees and repositories. Agents run through the host, so there is no binary to point at here.
+// The Advanced page: how much terminal output the host keeps, and where the
+// host keeps worktrees and repositories. Agents run through the host, so there
+// is no binary to point at here.
 
-import { useCallback, useEffect, useState } from "react";
-import { DEFAULT_SCROLLBACK_BYTES, type HostFolders, type HostSettings } from "@zwiim/sdk";
+import { useEffect, useState } from "react";
+import { DEFAULT_SCROLLBACK_BYTES, type HostFolders } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import type { NativeBridge } from "@/lib/bridge";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
-import { ControlSelect } from "@/panels/OptionsBar";
-import { SettingRow, ToggleRow } from "@/settings/rows";
-
-type Values = HostSettings["values"];
+import { LoadError, useHostSettings } from "@/settings/host-settings";
+import { FieldError, SelectRow, SettingGroup } from "@/settings/rows";
 
 /** The select's value for the host's default; the host keeps it as unset. */
 const DEFAULT = "";
@@ -23,43 +21,22 @@ const AMOUNTS = [256 * 1024, 4 * MIB, 16 * MIB];
 export function AdvancedSettings({ bridge, remote }: { bridge: NativeBridge; remote: boolean }) {
   const controller = useController();
   const online = useOnline();
-  const [values, setValues] = useState<Values | null>(null);
+  const { values, error, update } = useHostSettings();
   const [folders, setFolders] = useState<HostFolders | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
 
   useEffect(() => {
-    controller.client.request("settings.get", {}).then(
-      (s) => setValues(s.values),
-      (e) => setError(errorMessage(e)),
-    );
-    controller.client.request("host.folders", {}).then(setFolders, (e) => setError(errorMessage(e)));
+    controller.client.request("host.folders", {}).then(setFolders, (e) => setFolderError(errorMessage(e)));
   }, [controller]);
-
-  const update = useCallback(
-    (patch: Values) => {
-      setError(null);
-      controller.client
-        .request("settings.update", { values: patch })
-        .then((s) => setValues(s.values))
-        .catch((e) => setError(errorMessage(e)));
-    },
-    [controller],
-  );
 
   // Showing a folder needs this computer's file manager, so only for a host on it.
   const reveal = remote ? undefined : bridge.folders;
   const show = (path: string) => {
-    setError(null);
-    reveal?.reveal(path).catch((e) => setError(errorMessage(e)));
+    setFolderError(null);
+    reveal?.reveal(path).catch((e) => setFolderError(errorMessage(e)));
   };
 
-  if (!values) {
-    return error ? (
-      <p className="text-destructive" role="alert">
-        {error}
-      </p>
-    ) : null;
-  }
+  if (!values) return <LoadError error={error} />;
   const kept = values["terminal.scrollback"];
   // An amount set elsewhere stays shown as chosen.
   const amounts =
@@ -67,53 +44,38 @@ export function AdvancedSettings({ bridge, remote }: { bridge: NativeBridge; rem
 
   return (
     <>
-      <p className="text-muted-foreground">
-        How the host runs terminals and Git for every device. Agents run through the host, so they need no setup here.
-      </p>
-      <SettingRow
+      <SettingGroup title="Terminal" />
+      <SelectRow
         setting={{
           id: "terminal-scrollback",
           title: "Terminal output to keep",
           description: "Per terminal. What a reopened terminal or another device scrolls back through.",
         }}
-      >
-        <ControlSelect
-          label="Terminal output to keep"
-          value={typeof kept === "number" ? String(kept) : DEFAULT}
-          disabled={!online}
-          onChange={(v) => update({ "terminal.scrollback": v === DEFAULT ? null : Number(v) })}
-          options={[
-            { value: DEFAULT, label: `${size(DEFAULT_SCROLLBACK_BYTES)} (default)` },
-            ...amounts.map((n) => ({ value: String(n), label: size(n) })),
-          ]}
-        />
-      </SettingRow>
-      <ToggleRow
-        setting={{
-          id: "push-sets-upstream",
-          title: "Set upstream on plain git push",
-          description:
-            "A worktree's first git push, from a terminal, script or agent, creates its branch on the remote and tracks it.",
-        }}
-        testId="push-sets-upstream"
-        checked={values["git.push_sets_upstream"] !== false}
+        value={typeof kept === "number" ? String(kept) : DEFAULT}
         disabled={!online}
-        onChange={(on) => update({ "git.push_sets_upstream": on ? null : false })}
+        onChange={(v) => update({ "terminal.scrollback": v === DEFAULT ? null : Number(v) })}
+        options={[
+          { value: DEFAULT, label: `${size(DEFAULT_SCROLLBACK_BYTES)} (default)` },
+          ...amounts.map((n) => ({ value: String(n), label: size(n) })),
+        ]}
       />
+      {(folders || folderError) && <SettingGroup title="Folders" />}
       {folders && (
-        <section className="flex flex-col gap-2" data-setting-id="host-folders">
-          <span className="text-ui">Folders</span>
+        <section className="flex flex-col" data-setting-id="host-folders" tabIndex={-1}>
+          <span className="sr-only">Folders</span>
           {(
             [
               ["Worktrees", folders.worktrees],
               ["Repositories", folders.repositories],
             ] as const
           ).map(([label, path]) => (
-            <div key={label} className="flex items-center gap-3 border-b pb-2">
-              <span className="text-muted-foreground w-24 shrink-0">{label}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-xs" title={path}>
-                {path}
-              </span>
+            <div key={label} className="flex items-center gap-4 border-b py-3 last:border-b-0">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-ui">{label}</span>
+                <span className="text-muted-foreground truncate font-mono text-xs" title={path}>
+                  {path}
+                </span>
+              </div>
               {reveal && (
                 <Button size="xs" variant="outline" onClick={() => show(path)}>
                   Show
@@ -123,11 +85,7 @@ export function AdvancedSettings({ bridge, remote }: { bridge: NativeBridge; rem
           ))}
         </section>
       )}
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <FieldError error={folderError} />
     </>
   );
 }

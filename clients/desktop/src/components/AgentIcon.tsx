@@ -46,10 +46,10 @@ const GLYPHS: Record<string, { strokeWidth?: number; fill?: boolean; body: React
 };
 
 /** The agent's brand tile: its glyph, or the first letter of its name when it has none. */
-export function AgentIcon({ agent, name, size = 26 }: { agent: string; name: string; size?: 18 | 26 }) {
+export function AgentIcon({ agent, name, size = 26 }: { agent: string; name: string; size?: 16 | 18 | 26 }) {
   const brand = agentBrand(agent, name);
   const glyph = Object.hasOwn(GLYPHS, agent) ? GLYPHS[agent] : undefined;
-  const px = size === 26 ? 16 : 12;
+  const px = size === 26 ? 16 : size === 18 ? 12 : 10;
   return (
     <span
       aria-hidden="true"
@@ -57,11 +57,11 @@ export function AgentIcon({ agent, name, size = 26 }: { agent: string; name: str
       style={{
         width: size,
         height: size,
-        borderRadius: size === 26 ? 7 : 5,
+        borderRadius: size === 26 ? 7 : size === 18 ? 5 : 4,
         background: brand.tile,
         color: brand.ink,
         boxShadow: "inset 0 0 0 1px rgba(255,255,255,.08)",
-        fontSize: size === 26 ? 13 : 10,
+        fontSize: size === 26 ? 13 : size === 18 ? 10 : 9,
       }}
     >
       {glyph ? (

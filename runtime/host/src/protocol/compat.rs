@@ -400,8 +400,9 @@ use serde::{Deserialize, Serialize};
 /// `browser.timeline_mb` (1 to 1000; unset is 50) and
 /// `browser.timeline_days` (1 to 90; unset is 7): how much of each
 /// session's recording the Host keeps. Host only for now.
-/// `browser.tab.open` is refused with `too_many_tabs` past a session's tab
-/// cap or 30 tabs in all, and with `browser_memory_full` (its message says
+/// `browser.tab.open` is refused with `too_many_tabs` past its owner's tab
+/// cap (a session's, or 30 for the person's own tabs; never a count of every
+/// session's tabs), and with `browser_memory_full` (its message says
 /// which sessions hold the most) while the browser is at its memory budget.
 /// `settings` also gains `browser.session_tabs` (an integer from 1 to 30;
 /// unset is 20): the most tabs one session holds, those its pages open
@@ -689,7 +690,125 @@ use serde::{Deserialize, Serialize};
 /// keeps its key, tools and grants, but agents are shown none of its tools
 /// and its calls are refused with nothing sent. Older clients see the field
 /// as unknown and can't turn a connector off.
-pub const PROTOCOL_REVISION: u32 = 51;
+///
+/// 52 (agent list feed): the Host feed publishes `agent.list_changed`
+/// (payload `{}`) whenever a host-managed adapter's setup or health changes;
+/// clients re-read `agent.list`. Older clients ignore it.
+///
+/// 53 (Files panel): `workspace.tree` takes `include_ignored` and
+/// `include_hidden` (`workspace.tree_filter`). `false` leaves out what
+/// `.gitignore` (or `.ignore`, `.git/info/exclude`) names, or dotfiles; `true`
+/// lists them, ignored entries marked `ignored: true`. A flag that is absent
+/// lists them as before, and with neither nothing is marked, so older callers
+/// see every entry. `files.find {workspace_id, query, path?,
+/// include_ignored?, include_hidden?, limit?, query_id?}` returns `{files
+/// [{name, path}], truncated}`, files whose name or path holds the query.
+/// `files.search {workspace_id, query, path?, regex?, case_sensitive?,
+/// whole_word?, include_ignored?, include_hidden?, limit?, query_id?}` returns
+/// `{matches [{path, line, text, start, end}], truncated}`, `start`/`end` in
+/// UTF-16 units of `text`. Both are capped (200 results unless `limit` asks,
+/// 1,000 at most) and stop after 3 seconds; search skips links, binary files
+/// and files over 1 MB. A newer call with the same `query_id` stops the older,
+/// which returns what it had with `truncated`. `files.rename {workspace_id,
+/// path, new_name}` returns `{path}`; `files.delete {workspace_id, path}`
+/// returns `{}`. Neither follows a link out of the workspace nor touches
+/// `.git` (in any letter case), and a rename never replaces an entry. A `path` outside the workspace is refused by all four. Older Hosts
+/// refuse the tree's new fields, so a client sends them only to a Host that
+/// offers `workspace.tree_filter`.
+///
+/// 54 (Diff review): `git.diff` takes `scope` (`base`, the default and the
+/// diff as it was; `uncommitted`, the working tree against `HEAD`;
+/// `last_commit`, `HEAD` against its parent, with `commit {sha, subject}` in
+/// the answer), `renames` (a move is one file, `change: "renamed"` with
+/// `old_path`), `ignore_whitespace`, and with `file`, `whole_file` (the patch
+/// holds every line; `whole_file: true` in the answer when it fit) and
+/// `images` (an image's `images {before, after}`, base64, null where a side
+/// is missing or over 8 MB). The client still never names a commit or a ref.
+/// Older Hosts refuse the new fields, so a client sends them only to a Host
+/// that offers `git.diff_scopes`; without `renames` nothing is `renamed`.
+///
+/// 55 (Git graph): `git.log` rows carry `parents` (full hashes, first parent
+/// first) and `refs` (`{name, kind}`, `kind` one of `head` for the checked-out
+/// branch or a detached `HEAD`, `local`, `remote`, `tag`), and `git.log`
+/// takes `all_branches` (every branch, remote branch and tag, never Zwiim's
+/// own refs; the current branch when absent, as before) and `with_files`
+/// (`false` leaves each row's `files` empty). A detached head's commits read
+/// `pushed` against every remote branch. `git.log_graph`. Also: the pull
+/// request's `merge.can_bypass`, true only while it waits on nothing but
+/// required checks or review and GitHub says the user may bypass every rule
+/// on its base (admin or maintainer, protection not enforced on admins, each
+/// ruleset bypassable); false when unknown. `git.pr_merge` takes `admin`,
+/// which merges such a pull request with `gh pr merge --admin`; a client
+/// sends it only where `can_bypass` is true, so older Hosts never see it.
+/// And `git.diff` takes `scope: "commit"` with `commit`, a full hash
+/// `git.log` listed (40 or 64 hex digits, never a short hash or a ref): what
+/// that commit changed against its first parent, with `commit {sha, subject}`
+/// in the answer.
+///
+/// 56 (Terminal dock): `terminal.exit` carries `exit_code`, the code the
+/// terminal's process exited with, or null when a signal ended it (a kill) or
+/// the code is unknown; older Hosts send `{}`. `terminal.rename
+/// {terminal_id, title}` returns `{title}`, the title trimmed, 1 to 64
+/// characters on one line; a script's terminal (`Setup`, `Run`) keeps its
+/// title and no other takes one of those (`invalid_input`). The new title
+/// reaches clients as `terminal.changed`. `terminal.rename`.
+///
+/// 57 (Worktrees): `workspace.create_worktree` takes `run_setup` (false skips
+/// the repository's setup script; on when absent) and `from_pr`, an open pull
+/// request's number to start from its branch (`origin/<head>`, fetched first;
+/// never with `base`). A merged, closed or fork pull request is refused with
+/// `invalid_input` and a sentence that says which. The reply carries `fetch`
+/// beside the workspace: `{status: "fetched", branch}`, `{status: "failed",
+/// branch, message}` (the worktree started from the local copy) or
+/// `{status: "skipped"}`. `git.branches` carries `committed_at`, each listed
+/// branch's last commit time. `git.prs {workspace_id}` returns
+/// `{pull_requests: [{number, title, head, author, draft, fork, updated_at}]}`,
+/// the open ones, most recently updated first. `git.push {workspace_id}`
+/// pushes the branch (never forced) and returns `{remote, branch}`.
+/// `workspace.remove_worktree` takes `delete_branch`, over the setting, and
+/// `discard`: with `force`, the uncommitted files the person saw; any other
+/// change is refused with `workspace_dirty` instead of discarded. A
+/// session summary carries `attention`, `needs_you` or `failed`, while its
+/// live agent waits on the person or its last turn failed; absent otherwise.
+/// `workspace.worktree_options`.
+///
+/// 58 (Agents library): `agent.list` rows carry `custom` (added on this Host
+/// rather than shipped), `source` (`registry` or `manual` for an added agent,
+/// else null) and `definition` (an added agent's `{description, command,
+/// args, env, supports_mcp}`, `env` its variables' names only; else null);
+/// added agents are listed after the shipped ones. `agent.registry
+/// {refresh?}` returns `{agents: [{registry_id, name, description, version,
+/// authors, website, repository, license, added, runs_here}], fetched_at,
+/// stale}`: the ACP registry as the Host fetched it (kept 10 minutes; the
+/// client never fetches it), without the agents Zwiim ships; when a fetch
+/// fails the last list kept answers with `stale` saying why, and with none
+/// kept it is `registry_unavailable`. `agent.add_from_registry
+/// {registry_id}`, `agent.save_custom {id?, name, command?, args?, env?,
+/// supports_mcp?}` and `agent.remove_custom {id}` add, change and remove
+/// them; the first two return `{agent}`. `save_custom` without `id` adds an
+/// agent (its id starting `my-`, never a registry id) that runs `command` (a
+/// name on PATH or a full path) with `args`;
+/// `env` names every variable the agent keeps, each with its new value or
+/// null to keep the stored one, values going to the keychain and never
+/// coming back (`keychain_unavailable` when it won't open); a registry
+/// agent's `command` and `args` are the registry's (`invalid_input`). Removal
+/// deletes the values and ends the agent's running sessions; its chats stay.
+/// The host feed's `agent.list_changed` follows each change.
+/// `host.recent_projects` returns `{projects: [{path, name, last_used_at,
+/// agents}]}`: folders Claude Code and Codex worked in, from their own
+/// history, that still exist, newest first, at most 20. All five need local
+/// authority (`permission_denied` for a paired device), so the paths never
+/// leave the Mac. `agent.custom`, `host.recent_projects`.
+///
+/// 59 (agent downloads): `agent.cancel_setup {agent}` stops a running
+/// `agent.setup` download, discarding what it fetched and keeping any
+/// installed version; `agent.remove_download {agent}` deletes Zwiim's copy
+/// of a host-managed adapter and ends its running sessions, its chats and
+/// sign-in kept (`invalid_request` while it downloads). Both answer with the
+/// adapter's state, like `agent.setup`, and need local authority. A paired
+/// device's `agent.list` carries no added agent's `definition` (null).
+/// `agent.manage_download`.
+pub const PROTOCOL_REVISION: u32 = 59;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -759,6 +878,18 @@ pub const CAPABILITIES: &[&str] = &[
     "session.fast",
     "git.discard",
     "playbooks",
+    "workspace.tree_filter",
+    "files.find",
+    "files.search",
+    "files.rename",
+    "files.delete",
+    "git.diff_scopes",
+    "git.log_graph",
+    "terminal.rename",
+    "workspace.worktree_options",
+    "agent.custom",
+    "host.recent_projects",
+    "agent.manage_download",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -990,6 +1121,57 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_library_is_revision_58() {
+        assert!(PROTOCOL_REVISION >= 58);
+        assert!(CAPABILITIES.contains(&"agent.custom"));
+        assert!(CAPABILITIES.contains(&"host.recent_projects"));
+    }
+
+    #[test]
+    fn agent_download_control_is_revision_59() {
+        assert!(PROTOCOL_REVISION >= 59);
+        assert!(CAPABILITIES.contains(&"agent.manage_download"));
+    }
+
+    #[test]
+    fn worktree_options_are_revision_57() {
+        assert!(PROTOCOL_REVISION >= 57);
+        assert!(CAPABILITIES.contains(&"workspace.worktree_options"));
+    }
+
+    #[test]
+    fn terminal_exit_codes_and_rename_are_revision_56() {
+        assert!(PROTOCOL_REVISION >= 56);
+        assert!(CAPABILITIES.contains(&"terminal.rename"));
+    }
+
+    #[test]
+    fn the_log_graph_is_revision_55() {
+        assert!(PROTOCOL_REVISION >= 55);
+        assert!(CAPABILITIES.contains(&"git.log_graph"));
+    }
+
+    #[test]
+    fn diff_scopes_are_revision_54() {
+        assert!(PROTOCOL_REVISION >= 54);
+        assert!(CAPABILITIES.contains(&"git.diff_scopes"));
+    }
+
+    #[test]
+    fn the_files_panel_ops_are_revision_53() {
+        assert!(PROTOCOL_REVISION >= 53);
+        for cap in [
+            "workspace.tree_filter",
+            "files.find",
+            "files.search",
+            "files.rename",
+            "files.delete",
+        ] {
+            assert!(CAPABILITIES.contains(&cap), "{cap}");
+        }
+    }
+
+    #[test]
     fn grants_are_revision_47() {
         assert!(PROTOCOL_REVISION >= 47);
     }
@@ -1011,7 +1193,13 @@ mod tests {
 
     #[test]
     fn connector_switches_are_revision_51() {
-        assert_eq!(PROTOCOL_REVISION, 51);
+        assert!(PROTOCOL_REVISION >= 51);
+    }
+
+    #[test]
+    fn the_agent_list_feed_is_a_revision() {
+        // `agent.list_changed`.
+        const _: () = assert!(PROTOCOL_REVISION >= 52);
     }
 
     #[test]

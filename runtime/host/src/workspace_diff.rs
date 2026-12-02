@@ -1,6 +1,7 @@
 //! Zwiim-owned read-only workspace diff (`git.diff`).
 //!
-//! One combined view of everything that differs from the workspace's base:
+//! By default, one combined view of everything that differs from the
+//! workspace's base ([`DiffScope::Base`]):
 //! - a worktree is compared against where it forked from its base branch, so
 //!   its committed, staged and unstaged changes all show, and leaves out what
 //!   the base branch already has: once its pull request lands, the diff is
@@ -8,13 +9,18 @@
 //! - a root workspace (or a worktree with no recorded base) is compared
 //!   against its own `HEAD`: its uncommitted changes.
 //!
+//! [`DiffScope::Uncommitted`] compares the working tree against `HEAD`,
+//! [`DiffScope::LastCommit`] the newest commit against its parent, and
+//! [`DiffScope::Commit`] one commit `git.log` listed against its first parent.
+//!
 //! Untracked files show as added; ignored files never show. Binary and
 //! oversized files are listed without content. Symlinks are never followed.
 
 use std::collections::HashSet;
 use std::path::Path;
 
-use serde::Serialize;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::{Deserialize, Serialize};
 
 use crate::app_error::AppCommandError;
 use crate::db::entities::folder;
@@ -27,6 +33,13 @@ pub const MAX_PATCH_BYTES: usize = 512 * 1024;
 pub const MAX_PATCH_LINES: u64 = 20_000;
 /// An untracked file larger than this is listed without content.
 pub const MAX_UNTRACKED_BYTES: u64 = 1024 * 1024;
+/// An image side larger than this is left out of [`DiffImages`].
+pub const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+/// Context lines asked for a whole-file patch: more than any patch under
+/// [`MAX_PATCH_BYTES`] can hold.
+const WHOLE_CONTEXT: &str = "-U1000000";
+/// Files whose before and after `images` returns.
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"];
 
 /// git's well-known empty tree, the base of a repository with no commits.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -37,12 +50,17 @@ pub enum ChangeKind {
     Added,
     Modified,
     Deleted,
+    /// Moved from `old_path`, maybe edited too. Only with `renames`.
+    Renamed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiffFile {
     /// Workspace-relative path.
     pub path: String,
+    /// A renamed file's path before the move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
     pub change: ChangeKind,
     /// Changed line counts; `None` for binary or oversized files.
     pub additions: Option<u64>,
@@ -53,17 +71,91 @@ pub struct DiffFile {
     pub untracked: bool,
 }
 
+/// What `git.diff` compares.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffScope {
+    /// Everything that differs from the workspace's base (module docs).
+    #[default]
+    Base,
+    /// What is not in a commit yet: the working tree against `HEAD`.
+    Uncommitted,
+    /// What the newest commit changed, against its first parent.
+    LastCommit,
+    /// What [`DiffOptions::commit`] changed, against its first parent.
+    Commit,
+}
+
+/// How `git.diff` compares; the default is the diff as it always was.
+#[derive(Debug, Clone, Default)]
+pub struct DiffOptions {
+    pub scope: DiffScope,
+    /// With [`DiffScope::Commit`]: the commit's full hash, as `git.log`
+    /// reported it. Never a short hash, a ref or a range.
+    pub commit: Option<String>,
+    /// Report a moved file once, as renamed from its old path.
+    pub renames: bool,
+    /// Leave out changes that only add, remove or change whitespace.
+    pub ignore_whitespace: bool,
+    /// With a file: its patch holds every line of it, not just context.
+    pub whole_file: bool,
+    /// With an image file: its bytes before and after.
+    pub images: bool,
+}
+
+/// An image file's two sides, base64; `None` where the side does not exist
+/// or is over [`MAX_IMAGE_BYTES`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiffImages {
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// The commit a [`DiffScope::LastCommit`] or [`DiffScope::Commit`] diff shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiffCommit {
+    pub sha: String,
+    pub subject: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceDiff {
     /// The commit the workspace is compared against; `None` before the
-    /// repository's first commit.
+    /// repository's first commit (or, for the last commit, when it has no
+    /// parent).
     pub base_commit: Option<String>,
+    /// With [`DiffScope::LastCommit`] or [`DiffScope::Commit`]: the commit shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<DiffCommit>,
     pub files: Vec<DiffFile>,
     /// More than [`MAX_FILES`] files changed; the rest are not listed.
     pub truncated: bool,
     /// With `file`: its unified diff, or `None` when binary or oversized.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch: Option<Option<String>>,
+    /// With `file` and `whole_file`: the patch holds the whole file. False
+    /// when a whole-file patch would be too large, so it has the usual context.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_file: bool,
+    /// With `file` and `images`, for an image file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<DiffImages>,
+}
+
+/// What a diff compares: `from` against `to`, or the working tree.
+struct Range {
+    /// A commit, or [`EMPTY_TREE`].
+    from: String,
+    /// A commit; `None` for the working tree, untracked files included.
+    to: Option<String>,
+}
+
+impl Range {
+    fn revs(&self) -> Vec<&str> {
+        let mut revs = vec![self.from.as_str()];
+        revs.extend(self.to.as_deref());
+        revs
+    }
 }
 
 fn git(dir: &str) -> tokio::process::Command {
@@ -125,6 +217,15 @@ async fn base_tip(row: &folder::Model) -> Option<String> {
     }
 }
 
+/// `HEAD`'s commit; `None` before the first commit.
+async fn head_of(dir: &str) -> Result<Option<String>, AppCommandError> {
+    let head = run(dir, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    Ok(head
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&head.stdout).trim().to_string()))
+}
+
 /// The commit (or empty tree) workspace `row` is compared against: for a
 /// worktree, the newest commit `HEAD` shares with its recorded base or its
 /// base branch, so a branch cut or updated from a newer base compares
@@ -141,11 +242,7 @@ async fn base_of(
         let out = stdout_ok(&row.path, "merge-base", &args).await?;
         return Ok(Some(String::from_utf8_lossy(&out).trim().to_string()));
     }
-    let head = run(&row.path, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
-    Ok(head
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&head.stdout).trim().to_string()))
+    head_of(&row.path).await
 }
 
 /// Split NUL-terminated git output into UTF-8 fields.
@@ -155,49 +252,74 @@ fn fields(out: &[u8]) -> impl Iterator<Item = String> + '_ {
         .map(|f| String::from_utf8_lossy(f).into_owned())
 }
 
-async fn tracked(dir: &str, base: &str) -> Result<Vec<DiffFile>, AppCommandError> {
-    const OPTS: [&str; 4] = [
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-renames",
-    ];
+/// The flags every `git diff` here runs with.
+fn diff_flags(opts: &DiffOptions) -> Vec<&'static str> {
+    let mut flags = vec!["--no-color", "--no-ext-diff", "--no-textconv"];
+    flags.push(if opts.renames { "-M" } else { "--no-renames" });
+    if opts.ignore_whitespace {
+        flags.push("--ignore-all-space");
+    }
+    flags
+}
+
+async fn tracked(
+    dir: &str,
+    range: &Range,
+    opts: &DiffOptions,
+) -> Result<Vec<DiffFile>, AppCommandError> {
+    let flags = diff_flags(opts);
     let mut args = vec!["diff"];
-    args.extend(OPTS);
-    args.extend(["--name-status", "-z", base]);
+    args.extend(&flags);
+    args.extend(["--name-status", "-z"]);
+    args.extend(range.revs());
     let status = stdout_ok(dir, "diff", &args).await?;
     let mut args = vec!["diff"];
-    args.extend(OPTS);
-    args.extend(["--numstat", "-z", base]);
+    args.extend(&flags);
+    args.extend(["--numstat", "-z"]);
+    args.extend(range.revs());
     let numstat = stdout_ok(dir, "diff", &args).await?;
 
-    // numstat -z: "<add>\t<del>\t<path>\0"; binary files report "-\t-".
+    // numstat -z: "<add>\t<del>\t<path>\0", or for a rename
+    // "<add>\t<del>\t\0<old>\0<new>\0"; binary files report "-\t-".
     let mut counts = std::collections::HashMap::new();
-    for record in fields(&numstat) {
+    let mut it = fields(&numstat);
+    while let Some(record) = it.next() {
         let mut parts = record.splitn(3, '\t');
         let (Some(a), Some(d), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
             continue;
         };
-        counts.insert(
-            path.to_string(),
-            (a.parse::<u64>().ok(), d.parse::<u64>().ok()),
-        );
+        let path = if path.is_empty() {
+            let _old = it.next();
+            match it.next() {
+                Some(new) => new,
+                None => break,
+            }
+        } else {
+            path.to_string()
+        };
+        counts.insert(path, (a.parse::<u64>().ok(), d.parse::<u64>().ok()));
     }
 
-    // name-status -z: "<letter>\0<path>\0" pairs.
+    // name-status -z: "<letter>\0<path>\0", or "R<score>\0<old>\0<new>\0".
     let mut files = Vec::new();
     let mut it = fields(&status);
-    while let (Some(letter), Some(path)) = (it.next(), it.next()) {
+    while let Some(letter) = it.next() {
+        let renamed = letter.starts_with('R');
+        let old_path = if renamed { it.next() } else { None };
+        let Some(path) = it.next() else { break };
         let change = match letter.chars().next() {
             Some('A') => ChangeKind::Added,
             Some('D') => ChangeKind::Deleted,
+            Some('R') => ChangeKind::Renamed,
             _ => ChangeKind::Modified,
         };
-        let (additions, deletions) = counts.get(&path).copied().unwrap_or((None, None));
+        // Left out of numstat: only whitespace changed, and that is ignored.
+        let (additions, deletions) = counts.get(&path).copied().unwrap_or((Some(0), Some(0)));
         let binary = additions.is_none() && deletions.is_none();
         let too_large = additions.unwrap_or(0) + deletions.unwrap_or(0) > MAX_PATCH_LINES;
         files.push(DiffFile {
             path,
+            old_path,
             change,
             additions: additions.filter(|_| !too_large),
             deletions: deletions.filter(|_| !too_large),
@@ -248,6 +370,7 @@ async fn unlanded(dir: &str, tip: &str) -> Result<Option<HashSet<String>>, AppCo
 fn untracked_file(dir: &Path, rel: String) -> DiffFile {
     let mut file = DiffFile {
         path: rel,
+        old_path: None,
         change: ChangeKind::Added,
         additions: None,
         deletions: Some(0),
@@ -306,13 +429,17 @@ async fn untracked(dir: &str) -> Result<Vec<DiffFile>, AppCommandError> {
 }
 
 /// The unified diff of one listed file, or `None` when it is too large.
+/// `whole`: every line of the file as context.
 async fn patch_of(
     dir: &str,
-    base: &str,
+    range: &Range,
     file: &DiffFile,
+    opts: &DiffOptions,
+    whole: bool,
 ) -> Result<Option<String>, AppCommandError> {
     let out = if file.untracked {
         // `--no-index` exits 1 when the files differ, which they always do.
+        // Every line of a new file is in its patch already.
         run(
             dir,
             &[
@@ -329,22 +456,22 @@ async fn patch_of(
         .await?
         .stdout
     } else {
-        let spec = format!(":(literal){}", file.path);
-        stdout_ok(
-            dir,
-            "diff",
-            &[
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-renames",
-                base,
-                "--",
-                &spec,
-            ],
-        )
-        .await?
+        // A rename is only found with both of its paths.
+        let specs: Vec<String> = file
+            .old_path
+            .iter()
+            .chain([&file.path])
+            .map(|p| format!(":(literal){p}"))
+            .collect();
+        let mut args = vec!["diff"];
+        args.extend(diff_flags(opts));
+        if whole {
+            args.push(WHOLE_CONTEXT);
+        }
+        args.extend(range.revs());
+        args.push("--");
+        args.extend(specs.iter().map(String::as_str));
+        stdout_ok(dir, "diff", &args).await?
     };
     if out.len() > MAX_PATCH_BYTES {
         return Ok(None);
@@ -352,26 +479,151 @@ async fn patch_of(
     Ok(Some(String::from_utf8_lossy(&out).into_owned()))
 }
 
-/// The diff of workspace `row`; with `file`, only that file and its patch.
+fn is_image(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// File `path` as commit `rev` has it, base64, when it is a blob no larger
+/// than [`MAX_IMAGE_BYTES`].
+async fn blob_of(dir: &str, rev: &str, path: &str) -> Option<String> {
+    if rev == EMPTY_TREE {
+        return None;
+    }
+    let spec = format!("{rev}:./{path}");
+    let size = run(dir, &["cat-file", "-s", &spec]).await.ok()?;
+    let size: u64 = String::from_utf8_lossy(&size.stdout).trim().parse().ok()?;
+    if size > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let out = run(dir, &["cat-file", "blob", &spec]).await.ok()?;
+    out.status.success().then(|| STANDARD.encode(out.stdout))
+}
+
+/// Working-tree file `rel`, base64, when it is a plain file (never a link)
+/// no larger than [`MAX_IMAGE_BYTES`].
+fn working_image(dir: &str, rel: &str) -> Option<String> {
+    let full = Path::new(dir).join(rel);
+    let meta = std::fs::symlink_metadata(&full).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    std::fs::read(&full).ok().map(|b| STANDARD.encode(b))
+}
+
+async fn images_of(dir: &str, range: &Range, file: &DiffFile) -> DiffImages {
+    let before = if file.change == ChangeKind::Added {
+        None
+    } else {
+        let old = file.old_path.as_deref().unwrap_or(&file.path);
+        blob_of(dir, &range.from, old).await
+    };
+    let after = match (file.change, range.to.as_deref()) {
+        (ChangeKind::Deleted, _) => None,
+        (_, Some(to)) => blob_of(dir, to, &file.path).await,
+        (_, None) => {
+            let (dir, rel) = (dir.to_string(), file.path.clone());
+            tokio::task::spawn_blocking(move || working_image(&dir, &rel))
+                .await
+                .ok()
+                .flatten()
+        }
+    };
+    DiffImages { before, after }
+}
+
+/// The commit a [`DiffScope::Commit`] diff shows: only a full object id (40
+/// or 64 hex digits, as `git.log` reports it) naming a commit, never a short
+/// hash (which can read as a branch, or probe for objects), a ref, a range or
+/// an option.
+async fn commit_hash(dir: &str, asked: Option<&str>) -> Result<String, AppCommandError> {
+    let Some(hash) =
+        asked.filter(|h| matches!(h.len(), 40 | 64) && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    else {
+        return Err(AppCommandError::invalid_input(
+            "A commit diff needs the commit's full hash",
+        ));
+    };
+    commit_of(dir, hash)
+        .await
+        // The id itself, not a ref that happens to be named like one.
+        .filter(|sha| sha.eq_ignore_ascii_case(hash))
+        .ok_or_else(|| AppCommandError::not_found("No such commit"))
+}
+
+/// The last commit: its id and subject.
+async fn commit_info(dir: &str, sha: &str) -> Result<DiffCommit, AppCommandError> {
+    let out = stdout_ok(dir, "log", &["log", "-1", "--format=%s", sha]).await?;
+    Ok(DiffCommit {
+        sha: sha.to_string(),
+        subject: String::from_utf8_lossy(&out).trim().to_string(),
+    })
+}
+
+/// The diff of workspace `row`, as it always was; with `file`, only that
+/// file and its patch.
 pub async fn diff(
     row: &folder::Model,
     file: Option<&str>,
 ) -> Result<WorkspaceDiff, AppCommandError> {
-    crate::git_repo::ensure_git_repo(&row.path)?;
-    let tip = base_tip(row).await;
-    let base_commit = base_of(row, tip.as_deref()).await?;
-    let base = base_commit.as_deref().unwrap_or(EMPTY_TREE);
+    diff_with(row, file, &DiffOptions::default()).await
+}
 
-    let mut files = tracked(&row.path, base).await?;
+/// The diff of workspace `row` as `opts` asks; with `file`, only that file
+/// and its patch.
+pub async fn diff_with(
+    row: &folder::Model,
+    file: Option<&str>,
+    opts: &DiffOptions,
+) -> Result<WorkspaceDiff, AppCommandError> {
+    crate::git_repo::ensure_git_repo(&row.path)?;
+    let dir = row.path.as_str();
+    let mut commit = None;
+    let mut tip = None;
+    let (base_commit, to) = match opts.scope {
+        DiffScope::Base => {
+            tip = base_tip(row).await;
+            (base_of(row, tip.as_deref()).await?, None)
+        }
+        DiffScope::Uncommitted => (head_of(dir).await?, None),
+        DiffScope::LastCommit => match head_of(dir).await? {
+            Some(head) => {
+                commit = Some(commit_info(dir, &head).await?);
+                (commit_of(dir, &format!("{head}^")).await, Some(head))
+            }
+            // No commit yet: nothing to show.
+            None => (None, Some(EMPTY_TREE.to_string())),
+        },
+        DiffScope::Commit => {
+            let sha = commit_hash(dir, opts.commit.as_deref()).await?;
+            commit = Some(commit_info(dir, &sha).await?);
+            (commit_of(dir, &format!("{sha}^")).await, Some(sha))
+        }
+    };
+    let range = Range {
+        from: base_commit
+            .clone()
+            .unwrap_or_else(|| EMPTY_TREE.to_string()),
+        to,
+    };
+
+    let mut files = tracked(dir, &range, opts).await?;
     if let Some(tip) = tip.as_deref() {
         // A base branch not fetched past `base` cannot have landed anything.
-        if has_ancestor(&row.path, tip, base).await {
-            if let Some(unlanded) = unlanded(&row.path, tip).await? {
-                files.retain(|f| unlanded.contains(&f.path));
+        if has_ancestor(dir, tip, &range.from).await {
+            if let Some(unlanded) = unlanded(dir, tip).await? {
+                files.retain(|f| {
+                    unlanded.contains(&f.path)
+                        || f.old_path.as_ref().is_some_and(|o| unlanded.contains(o))
+                });
             }
         }
     }
-    files.extend(untracked(&row.path).await?);
+    if range.to.is_none() {
+        files.extend(untracked(dir).await?);
+    }
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
     let Some(wanted) = file else {
@@ -379,18 +631,29 @@ pub async fn diff(
         files.truncate(MAX_FILES);
         return Ok(WorkspaceDiff {
             base_commit,
+            commit,
             files,
             truncated,
             patch: None,
+            whole_file: false,
+            images: None,
         });
     };
     let Some(mut entry) = files.into_iter().find(|f| f.path == wanted) else {
         return Err(AppCommandError::not_found("File has no changes"));
     };
+    let mut whole_file = false;
     let patch = if entry.binary || entry.too_large {
         None
     } else {
-        let patch = patch_of(&row.path, base, &entry).await?;
+        let mut patch = None;
+        if opts.whole_file {
+            patch = patch_of(dir, &range, &entry, opts, true).await?;
+            whole_file = patch.is_some();
+        }
+        if patch.is_none() {
+            patch = patch_of(dir, &range, &entry, opts, false).await?;
+        }
         if patch.is_none() {
             entry.too_large = true;
             entry.additions = None;
@@ -398,11 +661,19 @@ pub async fn diff(
         }
         patch
     };
+    let images = if opts.images && is_image(&entry.path) {
+        Some(images_of(dir, &range, &entry).await)
+    } else {
+        None
+    };
     Ok(WorkspaceDiff {
         base_commit,
+        commit,
         files: vec![entry],
         truncated: false,
         patch: Some(patch),
+        whole_file,
+        images,
     })
 }
 
@@ -731,3 +1002,6 @@ mod tests {
         assert!(!patch.contains("TOP-SECRET"), "{patch}");
     }
 }
+
+#[cfg(test)]
+mod scope_tests;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { SquareTerminal } from "lucide-react";
 import { CLI_SCREEN_COMMANDS, matchCommands, slashQuery, type SessionCommand, type SlashQuery } from "@zwiim/sdk";
 import { usePresence } from "@/lib/presence";
@@ -193,9 +193,11 @@ export function useSlashMenu({
       aria-hidden={!open || undefined}
       inert={!open}
       className={cn(
-        "bg-popover text-popover-foreground presence-pop shadow-pop absolute left-0 z-30 max-h-64 w-full overflow-y-auto rounded-xl border p-1",
-        below ? "top-full mt-1 origin-top" : "bottom-full mb-2 origin-bottom",
+        "bg-popover text-popover-foreground presence-menu shadow-pop absolute left-0 z-30 max-h-64 w-full overflow-y-auto rounded-xl border p-1",
+        below ? "top-full mt-1" : "bottom-full mb-2",
       )}
+      // The exit scales toward the composer (DESIGN.md "Motion"): the keyframes read `--origin`.
+      style={{ "--origin": below ? "top center" : "bottom center" } as CSSProperties}
     >
       {rows}
     </ul>

@@ -2,7 +2,18 @@
 // colors: this device's choices, applied to the window whenever they change.
 
 import type { FontFamily, InstalledFonts, NativeBridge } from "@/lib/bridge";
-import { codeLigatures, colorVision, fonts, onPrefsChange, softDark, zoom, ZOOM_LEVELS } from "@/lib/prefs";
+import { withoutTransitions } from "@/lib/motion";
+import {
+  codeLigatures,
+  colorVision,
+  fonts,
+  onPrefsChange,
+  palette,
+  reduceMotion,
+  softDark,
+  zoom,
+  ZOOM_LEVELS,
+} from "@/lib/prefs";
 
 /** The app's own monospace fonts, as `--font-mono` lists them (styles.css). */
 export const MONO_FONTS = '"JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace';
@@ -11,10 +22,6 @@ export const MONO_FONTS = '"JetBrains Mono Variable", ui-monospace, "SF Mono", M
 export function monoFonts(name: string): string {
   return name ? `"${name}", ${MONO_FONTS}` : MONO_FONTS;
 }
-
-/** The terminal's colours, the `--terminal` token (styles.css): dark in both themes. */
-export const TERMINAL_BG = "#0d0e10";
-export const TERMINAL_FG = "#d5d8db";
 
 /** The fonts a terminal draws in: its own choice, else code's. */
 export function terminalFonts(): string {
@@ -84,14 +91,25 @@ export function stepZoom(current: number, by: -1 | 1): number {
 
 /**
  * Applies the remembered zoom, code font, ligatures and colors now, and again
- * whenever they change; returns the stop. The colors are a class and an
- * attribute on the root, which styles.css reads.
+ * whenever they change; returns the stop. The colors and Reduce motion are
+ * classes and attributes on the root, which styles.css reads.
  */
 export function watchAppearance(bridge: NativeBridge): () => void {
   let zoomed = 1;
   let code = "";
+  let shown: string | null = null;
   const apply = () => {
     const root = document.documentElement;
+    root.classList.toggle("reduce-motion", reduceMotion());
+    const p = palette();
+    if (p !== shown) {
+      const first = shown === null;
+      shown = p;
+      const set = () => root.setAttribute("data-palette", p);
+      // The first mark is the window's start: nothing is on screen to animate.
+      if (first) set();
+      else withoutTransitions(set);
+    }
     root.classList.toggle("no-code-ligatures", !codeLigatures());
     root.classList.toggle("soft-dark", softDark());
     const vision = colorVision();

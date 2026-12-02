@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { DESKTOP_CLIENT } from "@/lib/app-info";
 import type { DesktopUpdateStatus, NativeBridge } from "@/lib/bridge";
 import { errorMessage, updateRequiredMessage, useController, useHost } from "@/lib/host-context";
-import { readyTarget, restartIntoUpdate, UpdateChoices } from "@/panels/UpdateCard";
-import { hostPreparedFor, isUnified, restartNow, useRestartPhase } from "@/panels/update-flow";
+import { readyTarget, restartIntoUpdate, stopsText, UpdateChoices } from "@/panels/UpdateCard";
+import { expectHostRestart, hostPreparedFor, isUnified, restartNow, useRestartPhase } from "@/panels/update-flow";
+import { SwitchRow } from "@/settings/rows";
 
 /** While the pane is open, how often the host's update state is read. */
 const POLL_MS = 3000;
@@ -67,16 +68,22 @@ export function AboutUpdates({ bridge, remote }: { bridge: NativeBridge; remote:
 
   return (
     <>
-      {status && isUnified(status, remote) ? (
-        <ZwiimSection bridge={bridge} host={status} refresh={read} />
-      ) : (
-        <>
-          <DesktopSection bridge={bridge} remote={remote} />
-          <HostSection remote={remote} status={status} setStatus={setStatus} />
-        </>
-      )}
+      {/* One card: this app and its host update together, or each says where it stands. */}
+      <section
+        className="bg-card flex flex-col gap-3 rounded-card border p-4 text-xs"
+        data-setting-id="updates"
+        tabIndex={-1}
+      >
+        {status && isUnified(status, remote) ? (
+          <ZwiimSection bridge={bridge} host={status} refresh={read} />
+        ) : (
+          <>
+            <DesktopSection bridge={bridge} remote={remote} />
+            <HostSection remote={remote} status={status} setStatus={setStatus} />
+          </>
+        )}
+      </section>
       <BetaUpdatesToggle bridge={bridge} remote={remote} />
-      <DiagnosticsSection bridge={bridge} />
     </>
   );
 }
@@ -114,9 +121,9 @@ function DesktopSection({ bridge, remote }: { bridge: NativeBridge; remote: bool
 
   const a = status?.activity;
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-desktop">
+    <section className="flex flex-col gap-1.5" data-testid="about-desktop">
       <div className="flex items-center gap-2">
-        <span className="font-medium">Zwiim Desktop</span>
+        <span className="text-ui font-medium">Zwiim Desktop</span>
         <span className="text-muted-foreground font-mono">{status?.version ?? DESKTOP_CLIENT.version}</span>
       </div>
       {!updates ? null : !status ? null : !status.supported ? (
@@ -133,10 +140,16 @@ function DesktopSection({ bridge, remote }: { bridge: NativeBridge; remote: bool
               {a?.state === "ready" && `Version ${a.version} is installed. Restarting finishes it for this app and its host.`}
               {a?.state === "failed" && <span className="text-destructive">{a.message}</span>}
             </span>
-            {(a?.state === "idle" || a?.state === "up_to_date" || a?.state === "failed") && (
-              <Button size="xs" variant="outline" disabled={pending !== null} onClick={() => run("check", () => updates.check())}>
-                {pending === "check" && <Loader2 className="animate-spin" />}
-                Check for updates
+            {/* The update button is always there: busy while it checks or downloads. */}
+            {a?.state !== "available" && a?.state !== "ready" && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={pending !== null || a?.state === "checking" || a?.state === "downloading"}
+                onClick={() => run("check", () => updates.check())}
+              >
+                {(pending === "check" || a?.state === "checking") && <Loader2 className="animate-spin" />}
+                {a?.state === "downloading" ? "Downloading…" : "Check for updates"}
               </Button>
             )}
             {a?.state === "available" && (
@@ -148,7 +161,7 @@ function DesktopSection({ bridge, remote }: { bridge: NativeBridge; remote: bool
             {a?.state === "ready" && (
               <Button size="xs" variant="brand" disabled={pending !== null} onClick={() => run("restart", () => restartIntoUpdate(controller, updates, remote))}>
                 {pending === "restart" && <Loader2 className="animate-spin" />}
-                Restart Zwiim
+                Restart to update
               </Button>
             )}
           </div>
@@ -240,9 +253,9 @@ function ZwiimSection({
         : null;
   const hostNotes = host.available?.notes;
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-zwiim">
+    <section className="flex flex-col gap-1.5" data-testid="about-zwiim">
       <div className="flex items-center gap-2">
-        <span className="font-medium">Zwiim</span>
+        <span className="text-ui font-medium">Zwiim</span>
         <span className="text-muted-foreground font-mono" data-testid="about-versions">
           {desktopVersion === host.version ? desktopVersion : `Desktop ${desktopVersion} · Host ${host.version}`}
         </span>
@@ -290,10 +303,16 @@ function ZwiimSection({
                 `Downloading ${a.version}… ${mb(a.downloaded)}${a.total ? ` of ${mb(a.total)}` : ""}`}
               {a?.state === "failed" && "Couldn't reach the update server. Check your connection and try again."}
             </span>
-            {(a?.state === "idle" || a?.state === "up_to_date" || a?.state === "failed") && (
-              <Button size="xs" variant="outline" disabled={pending !== null} onClick={() => run("check", () => updates.check())}>
-                {pending === "check" && <Loader2 className="animate-spin" />}
-                Check for updates
+            {/* The update button is always there: busy while it checks or downloads. */}
+            {a?.state !== "available" && a?.state !== "ready" && (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={pending !== null || a?.state === "checking" || a?.state === "downloading"}
+                onClick={() => run("check", () => updates.check())}
+              >
+                {(pending === "check" || a?.state === "checking") && <Loader2 className="animate-spin" />}
+                {a?.state === "downloading" ? "Downloading…" : "Check for updates"}
               </Button>
             )}
             {a?.state === "available" && (
@@ -310,7 +329,11 @@ function ZwiimSection({
         </>
       )}
       {target ? (
-        <UpdateChoices target={target} blockers={host.blockers ?? null} />
+        <UpdateChoices
+          target={target}
+          blockers={host.blockers ?? null}
+          detail={`Zwiim ${target.version} is ready. This app and its host update together. ${stopsText(host.blockers ?? null)} Sessions and workspaces are kept.`}
+        />
       ) : (
         ready && (
           <div className="flex flex-col gap-1.5">
@@ -325,7 +348,7 @@ function ZwiimSection({
                 onClick={() => run("restart", () => restartNow(controller, readyTarget(host, updates!, ready.version)))}
               >
                 {pending === "restart" && <Loader2 className="animate-spin" />}
-                Restart Zwiim
+                Restart to update
               </Button>
             </div>
           </div>
@@ -379,6 +402,7 @@ function HostSection({
     });
   const apply = (mode: "when_idle" | "now") =>
     run(`apply:${mode}`, async () => {
+      expectHostRestart();
       setApplied(await controller.client.request("host.update.apply", { mode }));
     });
 
@@ -386,9 +410,9 @@ function HostSection({
   const last = s?.last_result;
   const failed = s?.activity.state === "failed" ? s.activity : null;
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-host">
+    <section className="flex flex-col gap-1.5 border-t pt-3" data-testid="about-host">
       <div className="flex items-center gap-2">
-        <span className="font-medium">{remote ? "Host" : "Host on this computer"}</span>
+        <span className="text-ui font-medium">{remote ? "Host" : "Host on this computer"}</span>
         <span className="text-muted-foreground font-mono">{hello?.version ?? "—"}</span>
       </div>
       <dl className="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
@@ -503,7 +527,6 @@ function BetaUpdatesToggle({ bridge, remote }: { bridge: NativeBridge; remote: b
   const hostCan = useHost((s) => !remote && (s.host?.capabilities ?? []).includes("host.update.channel"));
   const [channel, setChannel] = useState<DesktopUpdateStatus["channel"] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!updates) return;
@@ -525,41 +548,30 @@ function BetaUpdatesToggle({ bridge, remote }: { bridge: NativeBridge; remote: b
   if (!updates || channel === null) return null;
   const set = async (next: DesktopUpdateStatus["channel"]) => {
     setBusy(true);
-    setError(null);
     try {
       if (hostCan) await controller.client.request("host.update.set_channel", { channel: next });
       setChannel((await updates.setChannel(next)).channel);
       void updates.check().catch(() => {});
       if (hostCan) void controller.client.request("host.update.check", {}).catch(() => {});
-    } catch (e) {
-      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <section className="flex flex-col gap-1 rounded-md border p-3">
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          data-testid="beta-updates"
-          checked={channel === "beta"}
-          disabled={busy}
-          onChange={(e) => void set(e.target.checked ? "beta" : "stable")}
-        />
-        <span className="font-medium">Get beta updates</span>
-      </label>
-      <p className="text-muted-foreground">
-        New features before everyone else, with rough edges.{" "}
-        {remote ? "Applies to this app; the host keeps its own setting." : "Applies to this app and its host."}{" "}
-        Turning it off keeps the version you have until a newer stable one ships.
-      </p>
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
+    <SwitchRow
+      setting={{
+        id: "beta-updates",
+        title: "Get beta updates",
+        description:
+          "New features a week or two early, with rough edges. " +
+          (remote ? "Applies to this app; the host keeps its own setting. " : "Applies to this app and its host. ") +
+          "Turning it off keeps the version you have until a newer stable one ships.",
+      }}
+      testId="beta-updates"
+      checked={channel === "beta"}
+      disabled={busy}
+      onChange={(on) => set(on ? "beta" : "stable")}
+    />
   );
 }
 
@@ -581,7 +593,7 @@ function adapterText(a: HostDiagnostics["adapters"][string]): string {
  * adapters, update and migration state; it never includes secrets) and this
  * app's version. Copied as JSON.
  */
-function DiagnosticsSection({ bridge }: { bridge: NativeBridge }) {
+export function DiagnosticsSection({ bridge }: { bridge: NativeBridge }) {
   const controller = useController();
   const [d, setD] = useState<HostDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -608,9 +620,19 @@ function DiagnosticsSection({ bridge }: { bridge: NativeBridge }) {
   };
 
   return (
-    <section className="flex flex-col gap-1.5 rounded-md border p-3" data-testid="about-diagnostics">
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 font-medium">Diagnostics</span>
+    <section
+      className="flex flex-col gap-2 py-3"
+      data-testid="about-diagnostics"
+      data-setting-id="diagnostics"
+      tabIndex={-1}
+    >
+      <div className="flex items-center gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-ui">Diagnostics</span>
+          <span className="text-muted-foreground text-xs">
+            Versions and the host&apos;s state, for a bug report. No keys or chat text.
+          </span>
+        </div>
         {d ? (
           <Button size="xs" variant="outline" onClick={() => void copy()}>
             {copied ? "Copied" : "Copy"}

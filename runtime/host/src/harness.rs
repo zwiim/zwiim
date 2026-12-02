@@ -1,7 +1,10 @@
 //! The Agent Harness: what Zwiim tells an agent. Provider-neutral. How each
 //! agent receives it is provider delivery's job, in the agent connection
 //! (`acp::connection`): Claude through its session requests' system prompt,
-//! Codex through its developer instructions.
+//! Codex through its developer instructions, OpenCode through an instructions
+//! file in its config. Every other
+//! agent, a custom one too, gets them as a framed block on the first turn of
+//! each agent session ([`instructions_block`]), which history readers strip.
 //!
 //! Every agent connection, whoever opens it (a Zwiim session, Desktop, a
 //! delegated child) and however its session opens (new, load, resume, fork),
@@ -75,12 +78,14 @@ pub struct HarnessInput {
     pub preferences: UserPreferences,
     /// The agent has Zwiim's browser tools (design 10.2).
     pub browser: bool,
+    /// The agent has Zwiim's tools (`zwiim-mcp`): false for an agent that
+    /// takes no MCP servers, which is told to use `git` and `gh` instead.
+    pub tools: bool,
 }
 
-/// What an agent with Zwiim's browser tools is told about them, whichever
-/// way it is told: in its session instructions, or by the tool server when
-/// it connects (`zwiim-mcp`'s `instructions`), for agents that take no
-/// session instructions.
+/// What an agent with Zwiim's browser tools is told about them, both in its
+/// session instructions and by the tool server when it connects
+/// (`zwiim-mcp`'s `instructions`).
 pub const BROWSER_LINES: [&str; 3] = [
     "For anything you would use a web browser for (checking a dev server or a page you changed, testing a flow, reading a site), use Zwiim's built-in browser through the `browser_*` tools from zwiim-mcp. Start with `browser_list_tabs` or `browser_open_tab`.",
     "The user watches those tabs live in Zwiim's Browser panel and can use them with you.",
@@ -105,6 +110,7 @@ pub async fn gather(cwd: &Path, user: InstructionTexts) -> HarnessInput {
         user,
         preferences: UserPreferences::default(),
         browser: false,
+        tools: true,
     }
 }
 
@@ -202,19 +208,56 @@ fn digest(text: &str) -> String {
 const NOTICE_SEPARATOR: char = '\u{1e}';
 const NOTICE_TAG: &str = "[zwiim-notice]";
 
-/// Stage 3: the user's turn as the agent receives it. Host notices queued for
-/// the session ride on the turn's last text block, or on a new one when the
-/// turn has none. Without notices the turn passes through unchanged.
+/// Opens Zwiim's session instructions in a turn, with the digest of the
+/// block's body: `[zwiim-instructions <digest>]`. [`INSTRUCTIONS_CLOSE`]
+/// closes them.
+const INSTRUCTIONS_OPEN: &str = "[zwiim-instructions ";
+const INSTRUCTIONS_CLOSE: &str = "[/zwiim-instructions]";
+
+/// What the block tells the agent before the instructions themselves.
+const INSTRUCTIONS_LEAD: &str = "Zwiim's instructions for this session, sent with the user's \
+     message. The user does not see this block.";
+
+/// Zwiim's session instructions `text` as the block an agent with no channel
+/// of its own for them receives with its first turn: one frame, opened by
+/// `[zwiim-instructions <digest>]` and closed by `[/zwiim-instructions]`, each
+/// marker on the reserved separator. The digest is of the body between them.
+pub fn instructions_block(text: &str) -> String {
+    let text = text.replace(NOTICE_SEPARATOR, "");
+    let body = format!("{INSTRUCTIONS_LEAD}\n\n{}", text.trim_end());
+    format!(
+        "{NOTICE_SEPARATOR}{INSTRUCTIONS_OPEN}{}]\n{body}\n{INSTRUCTIONS_CLOSE}{NOTICE_SEPARATOR}",
+        digest(&body)
+    )
+}
+
+/// A short digest of an instructions block, for the Host's record of which
+/// agent session already holds it.
+pub fn block_digest(block: &str) -> String {
+    digest(block)
+}
+
+/// Stage 3: the user's turn as the agent receives it. The session's
+/// instructions block ([`instructions_block`]), when the session still owes
+/// it, then the Host notices queued for the session, ride on the turn's last
+/// text block, or on a new one when the turn has none. With neither, the turn
+/// passes through unchanged.
 pub fn compose_turn(
     mut blocks: Vec<PromptInputBlock>,
+    instructions: Option<&str>,
     notices: &[String],
 ) -> Vec<PromptInputBlock> {
-    if notices.is_empty() {
+    if notices.is_empty() && instructions.is_none() {
         return blocks;
     }
-    let framed = notices
-        .iter()
-        .map(|text| format!("{NOTICE_SEPARATOR}{NOTICE_TAG}\n{text}{NOTICE_SEPARATOR}"))
+    let framed = instructions
+        .map(str::to_string)
+        .into_iter()
+        .chain(
+            notices
+                .iter()
+                .map(|text| format!("{NOTICE_SEPARATOR}{NOTICE_TAG}\n{text}{NOTICE_SEPARATOR}")),
+        )
         .collect::<Vec<_>>()
         .join("\n\n");
     let last_text = blocks.iter_mut().rev().find_map(|block| match block {
@@ -242,14 +285,16 @@ pub fn takes_notices(blocks: &[PromptInputBlock]) -> bool {
     !first_text.is_some_and(|text| text.trim_start().starts_with('/'))
 }
 
-/// Remove every notice, and the whitespace before it, from `text` as an agent
-/// recorded it. True if one was removed.
+/// Remove every notice and the instructions block ([`instructions_block`]),
+/// and the whitespace before each, from `text` as an agent recorded it. True
+/// if one was removed.
 pub fn strip_notices(text: &mut String) -> bool {
+    let instructions = strip_instructions(text);
     if !text.contains(NOTICE_SEPARATOR) {
-        return false;
+        return instructions;
     }
     let open = format!("{NOTICE_SEPARATOR}{NOTICE_TAG}");
-    let mut removed = false;
+    let mut removed = instructions;
     while let Some(start) = text.find(&open) {
         let body = start + open.len();
         let Some(len) = text[body..].find(NOTICE_SEPARATOR) else {
@@ -262,6 +307,104 @@ pub fn strip_notices(text: &mut String) -> bool {
     }
     removed
 }
+
+/// Remove every instructions block the Host sent from `text`, by its exact
+/// markers. A block still on its reserved separators is the Host's, since the
+/// separator is scrubbed from every prompt at ingress. An agent that replaced
+/// the separators (Antigravity turns each into a space) leaves the markers
+/// alone, so that block goes only when its body still matches the digest its
+/// opening marker carries: a user's own text that reads like a frame stays.
+fn strip_instructions(text: &mut String) -> bool {
+    let close = format!("\n{INSTRUCTIONS_CLOSE}");
+    let mut removed = false;
+    let mut from = 0;
+    while let Some(found) = text[from..].find(INSTRUCTIONS_OPEN) {
+        let start = from + found;
+        let header = start + INSTRUCTIONS_OPEN.len();
+        from = header;
+        let Some(digest_len) = text[header..].find("]\n") else {
+            break;
+        };
+        let body = header + digest_len + 2;
+        let Some(body_len) = text[body..].find(&close) else {
+            break;
+        };
+        let mut end = body + body_len + close.len();
+        let opened = text[..start].ends_with(NOTICE_SEPARATOR);
+        let closed = text[end..].starts_with(NOTICE_SEPARATOR);
+        if !(opened && closed)
+            && digest(&text[body..body + body_len]) != text[header..header + digest_len]
+        {
+            continue;
+        }
+        let mut begin = start;
+        if opened {
+            begin -= NOTICE_SEPARATOR.len_utf8();
+        }
+        if closed {
+            end += NOTICE_SEPARATOR.len_utf8();
+        }
+        let begin = text[..begin].trim_end().len();
+        text.replace_range(begin..end, "");
+        from = begin;
+        removed = true;
+    }
+    removed
+}
+
+/// Cut a title that an agent or a parser took from a turn's text, and capped,
+/// at the first Host frame left in it: the separator that opens a notice or
+/// the instructions block, the instructions' opening marker with its digest
+/// where the agent dropped the separators, or the start of that marker the
+/// cap cut in half.
+/// Whole frames are stripped first, so text after one stays.
+pub fn cut_title_at_frames(title: &mut String) {
+    strip_notices(title);
+    let marker = INSTRUCTIONS_OPEN.trim_end();
+    let capped = title.trim_end_matches('.');
+    let halved = (SHORTEST_MARKER_FRAGMENT..marker.len())
+        .rev()
+        .find(|&length| capped.ends_with(&marker[..length]))
+        .map(|length| capped.len() - length);
+    let cut = [
+        title.find(NOTICE_SEPARATOR),
+        find_marker_with_digest(title),
+        halved,
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    if let Some(cut) = cut {
+        title.truncate(cut);
+        title.truncate(title.trim_end().len());
+    }
+}
+
+/// Where the instructions' opening marker starts in `title` followed by what
+/// it opens with: a digest and `]`, or the start of a digest a cap cut off.
+/// The bare marker in a user's own words is not one.
+fn find_marker_with_digest(title: &str) -> Option<usize> {
+    let marker = INSTRUCTIONS_OPEN.trim_end();
+    let digest_len = 12;
+    title.match_indices(marker).map(|(at, _)| at).find(|&at| {
+        let rest = &title[at + marker.len()..];
+        let Some(after_space) = rest.strip_prefix(' ') else {
+            // The cap fell right after the marker.
+            return rest.trim_end_matches('.').is_empty();
+        };
+        let hex = after_space
+            .bytes()
+            .take_while(u8::is_ascii_hexdigit)
+            .count();
+        let tail = &after_space[hex..];
+        (hex == digest_len && tail.starts_with(']'))
+            || (hex <= digest_len && tail.trim_end_matches('.').is_empty())
+    })
+}
+
+/// The shortest start of the instructions' opening marker taken for one a cap
+/// cut in half: `[zwiim-`. A shorter one could be anyone's text.
+const SHORTEST_MARKER_FRAGMENT: usize = "[zwiim-".len();
 
 /// What an agent is told on every turn while it is in a plan mode it does not
 /// enforce (see [`crate::session_options::in_unenforced_plan`]). A user
@@ -528,6 +671,7 @@ mod tests {
             preferences: UserPreferences::default(),
             user: Default::default(),
             browser: false,
+            tools: true,
         }
     }
 
@@ -597,8 +741,156 @@ mod tests {
                 uri: None,
             },
         ];
-        assert_eq!(compose_turn(blocks.clone(), &[]), blocks);
-        assert!(compose_turn(Vec::new(), &[]).is_empty());
+        assert_eq!(compose_turn(blocks.clone(), None, &[]), blocks);
+        assert!(compose_turn(Vec::new(), None, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_instructions_block_is_one_frame_with_its_digest() {
+        let block = instructions_block("Be kind.\u{1e}\n\n");
+        let body = format!("{INSTRUCTIONS_LEAD}\n\nBe kind.");
+        assert_eq!(
+            block,
+            format!(
+                "\u{1e}[zwiim-instructions {}]\n{body}\n[/zwiim-instructions]\u{1e}",
+                digest(&body)
+            )
+        );
+        assert_eq!(
+            block.matches('\u{1e}').count(),
+            2,
+            "the user's separators go"
+        );
+    }
+
+    fn sent_with(text: &str, block: &str) -> String {
+        let sent = compose_turn(
+            vec![PromptInputBlock::Text { text: text.into() }],
+            Some(block),
+            &["n".into()],
+        );
+        let [PromptInputBlock::Text { text }] = &sent[..] else {
+            panic!("one text block: {sent:?}");
+        };
+        text.clone()
+    }
+
+    #[test]
+    fn the_instructions_block_strips_back_out() {
+        let block = instructions_block("Be kind.\n\nWork here.");
+        let mut text = sent_with("fix it", &block);
+        assert!(strip_notices(&mut text));
+        assert_eq!(text, "fix it");
+
+        // Twice in one record, as a resumed session's history can hold it.
+        let mut twice = format!("{}\n\n{}", sent_with("a", &block), sent_with("b", &block));
+        assert!(strip_notices(&mut twice));
+        assert_eq!(twice, "a\n\nb");
+
+        // An agent that turned the separators into spaces (Antigravity).
+        let mut spaced = sent_with("fix it", &block).replace('\u{1e}', " ");
+        assert!(strip_notices(&mut spaced));
+        // The notice, with no marker of its own to go by, is left.
+        assert_eq!(spaced.trim_end(), "fix it \n\n [zwiim-notice]\nn");
+    }
+
+    #[test]
+    fn a_users_text_that_reads_like_the_block_stays() {
+        let block = instructions_block("Be kind.");
+        let unframed = block.replace('\u{1e}', "");
+        // The frame typed or edited by the user: none was the Host's.
+        for text in [
+            unframed.replace("Be kind.", "Be cruel."),
+            format!("{}\n", unframed.replace("[/zwiim-instructions]", "")),
+            "[zwiim-instructions 0123456789ab]\nhello\n[/zwiim-instructions]".to_string(),
+            "[zwiim-instructions] what is this".to_string(),
+            "Start with [zwiim-instructions abc]\nthen\n[/zwiim-instructions]".to_string(),
+        ] {
+            let mut kept = text.clone();
+            assert!(!strip_notices(&mut kept), "{text:?}");
+            assert_eq!(kept, text);
+        }
+    }
+
+    #[test]
+    fn a_title_is_cut_at_the_first_frame() {
+        let block = instructions_block("Be kind.");
+        for (title, want) in [
+            (sent_with("fix it", &block), "fix it"),
+            (
+                truncate_title(&sent_with("fix the login page", &block)),
+                "fix the login page",
+            ),
+            (
+                truncate_title(&sent_with("fix it", &block).replace('\u{1e}', " ")),
+                "fix it",
+            ),
+            ("fix it  [zwiim-instru...".to_string(), "fix it"),
+            ("fix it  [zwiim-instructions 1a2b...".to_string(), "fix it"),
+            ("fix it  [zwiim-instructions".to_string(), "fix it"),
+            // The user's own words, the bare marker among them, stay.
+            (
+                "notes on [zwiim-instructions] syntax".to_string(),
+                "notes on [zwiim-instructions] syntax",
+            ),
+            (
+                "what does [zwiim-instructions abc] mean".to_string(),
+                "what does [zwiim-instructions abc] mean",
+            ),
+            (
+                "[zwiim-instructions xyz...".to_string(),
+                "[zwiim-instructions xyz...",
+            ),
+            ("fix it  [zwiim-...".to_string(), "fix it"),
+            ("fix it [zwi...".to_string(), "fix it [zwi..."),
+            ("plain".to_string(), "plain"),
+        ] {
+            let mut cut = title.clone();
+            cut_title_at_frames(&mut cut);
+            assert_eq!(cut, want, "{title:?}");
+        }
+    }
+
+    /// A title capped at 40 characters, as a parser caps one.
+    fn truncate_title(text: &str) -> String {
+        let capped: String = text.chars().take(40).collect();
+        format!("{capped}...")
+    }
+
+    #[test]
+    fn the_instructions_ride_on_the_turn_ahead_of_the_notices() {
+        let block = instructions_block("Be kind.");
+        let sent = compose_turn(
+            vec![PromptInputBlock::Text {
+                text: "fix it".into(),
+            }],
+            Some(&block),
+            &["n".into()],
+        );
+        let [PromptInputBlock::Text { text }] = &sent[..] else {
+            panic!("one text block: {sent:?}");
+        };
+        assert_eq!(
+            text,
+            &format!("fix it\n\n{block}\n\n\u{1e}[zwiim-notice]\nn\u{1e}")
+        );
+
+        // No text block to ride on: the block becomes its own.
+        let image = PromptInputBlock::Image {
+            data: "AAAA".into(),
+            mime_type: "image/png".into(),
+            uri: None,
+        };
+        let sent = compose_turn(vec![image.clone()], Some(&block), &[]);
+        assert_eq!(
+            sent,
+            [
+                image,
+                PromptInputBlock::Text {
+                    text: block.clone()
+                }
+            ]
+        );
     }
 
     #[test]
@@ -613,7 +905,7 @@ mod tests {
             "zwiim/old",
             "0123456789ab",
         );
-        let sent = compose_turn(blocks.clone(), std::slice::from_ref(&notice));
+        let sent = compose_turn(blocks.clone(), None, std::slice::from_ref(&notice));
         assert_eq!(sent.len(), 1);
         let PromptInputBlock::Text { text } = &sent[0] else {
             panic!("a text block");
@@ -624,7 +916,7 @@ mod tests {
         assert_eq!(back.trim_end(), "fix it");
         let mut plain = "fix it".to_string();
         assert!(!strip_notices(&mut plain));
-        assert_eq!(compose_turn(blocks.clone(), &[]), blocks);
+        assert_eq!(compose_turn(blocks.clone(), None, &[]), blocks);
 
         // No text block to ride on: the notice becomes its own.
         let image = vec![PromptInputBlock::Image {
@@ -632,7 +924,7 @@ mod tests {
             mime_type: "image/png".into(),
             uri: None,
         }];
-        let sent = compose_turn(image.clone(), &["n".into(), "m".into()]);
+        let sent = compose_turn(image.clone(), None, &["n".into(), "m".into()]);
         assert_eq!(sent[..1], image[..]);
         let PromptInputBlock::Text { text } = &sent[1] else {
             panic!("a text block");

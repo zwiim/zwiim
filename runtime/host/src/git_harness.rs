@@ -27,6 +27,7 @@
 //! depend on it; it never depends on them.
 
 mod account;
+mod bypass;
 pub mod checkpoint;
 mod clone;
 mod conflicts;
@@ -59,6 +60,7 @@ pub use conflicts::{
 };
 pub use error::{GitError, GitErrorCode};
 pub use gh_auth::{GithubAuth, GithubAuthState, GithubSignIn};
+pub use github::OpenPr;
 pub use op::{
     AutoMergeOutcome, BranchOutcome, CommitOutcome, FetchOutcome, GitOp, GitOpKind, GitOutcome,
     MergeMethod, PrAutoMerged, PrCheck, PrComment, PrComments, PrCreated, PrMerged, PrReview,
@@ -212,15 +214,54 @@ pub async fn pr_state(
     result
 }
 
+/// The open pull requests of the caller's repository a new worktree can
+/// start from, most recently updated first.
+pub async fn open_prs(host: &GitHost<'_>, caller: &GitCaller) -> Result<Vec<OpenPr>, GitError> {
+    let started = Instant::now();
+    let result = async {
+        let row = resolve_workspace(host.db, &caller.workspace_id).await?;
+        crate::git_repo::ensure_git_repo(&row.path).map_err(GitError::from_app)?;
+        github::open_prs(host, &row.path, OPEN_PRS_LIMIT).await
+    }
+    .await;
+    log_result("pr_list", caller, started, result.as_ref().err());
+    result
+}
+
+/// How many open pull requests [`open_prs`] lists.
+const OPEN_PRS_LIMIT: u32 = 50;
+
+/// The head branch of open pull request `number` in the caller's repository,
+/// for a new worktree to start from. A merged, closed or fork pull request is
+/// refused with a sentence that says so.
+pub async fn pr_head(
+    host: &GitHost<'_>,
+    caller: &GitCaller,
+    number: u64,
+) -> Result<String, GitError> {
+    let started = Instant::now();
+    let result = async {
+        let row = resolve_workspace(host.db, &caller.workspace_id).await?;
+        crate::git_repo::ensure_git_repo(&row.path).map_err(GitError::from_app)?;
+        github::pr_head(host, &row.path, number).await
+    }
+    .await;
+    log_result("pr_head", caller, started, result.as_ref().err());
+    result
+}
+
 /// Merge pull request `number` for the user, but only if its head is still
 /// `head_sha` — the commit they saw — and GitHub would merge it now. `method`
-/// defaults to the repository's preferred one.
+/// defaults to the repository's preferred one. `admin` merges one held only
+/// by required checks or review with the user's admin rights
+/// (`gh pr merge --admin`); GitHub refuses it if they don't have them.
 pub async fn merge_pr(
     host: &GitHost<'_>,
     caller: &GitCaller,
     number: u64,
     head_sha: &str,
     method: Option<MergeMethod>,
+    admin: bool,
 ) -> Result<PrMerged, GitError> {
     let started = Instant::now();
     let result = async {
@@ -232,7 +273,7 @@ pub async fn merge_pr(
         }
         let row = resolve_workspace(host.db, &caller.workspace_id).await?;
         crate::git_repo::ensure_git_repo(&row.path).map_err(GitError::from_app)?;
-        github::pr_merge(host, &row.path, Some(number), method, Some(head_sha)).await
+        github::pr_merge(host, &row.path, Some(number), method, Some(head_sha), admin).await
     }
     .await;
     log_result("pr_merge", caller, started, result.as_ref().err());
@@ -322,7 +363,7 @@ async fn run_op(host: &GitHost<'_>, caller: &GitCaller, op: GitOp) -> Result<Git
             .await
             .map(GitOutcome::PrComments),
         GitOp::PrMerge { number, method } => {
-            github::pr_merge(host, root, number, Some(method), None)
+            github::pr_merge(host, root, number, Some(method), None, false)
                 .await
                 .map(GitOutcome::PrMerge)
         }

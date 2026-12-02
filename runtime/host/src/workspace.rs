@@ -10,7 +10,7 @@
 //! listable and readable under the same `workspace_id`, but nothing may run in
 //! it again — resolving it for work fails with `workspace_removed`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -785,19 +785,39 @@ async fn branch_commit(repo: &str, base: &str) -> Result<String, AppCommandError
 /// How long a new worktree waits for its base branch to be brought up to date.
 const BASE_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// What became of bringing a new worktree's base up to date before it
+/// started (`workspace.create_worktree`'s `fetch`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BaseFetch {
+    /// A local base, or no remote to ask: nothing was fetched.
+    Skipped,
+    /// Remote-tracking branch `branch` is the remote's latest.
+    Fetched { branch: String },
+    /// The remote couldn't be asked; the worktree starts from the copy of
+    /// `branch` already here. `message` says why, never with git's own text
+    /// (it can carry the remote's URL).
+    Failed { branch: String, message: String },
+}
+
 /// Bring remote-tracking branch `base` (`origin/main`) up to date before a
-/// worktree starts from it, so the worktree starts from the remote's latest.
-/// Best effort: offline, a refused sign-in or a slow remote leaves the local
-/// copy as it was. A local branch is left alone.
-async fn refresh_remote_base(repo: &str, base: &str) {
+/// worktree starts from it, so the worktree starts from the remote's latest;
+/// one not fetched yet (a pull request's branch) is fetched. Offline, a
+/// refused sign-in or a slow remote leaves the local copy as it was, and the
+/// answer says so. A local branch, or a name whose first part is no remote,
+/// is left alone, as is a name Git wouldn't take for a branch.
+async fn refresh_remote_base(repo: &str, base: &str) -> BaseFetch {
     let Some((remote, branch)) = base.split_once('/') else {
-        return;
+        return BaseFetch::Skipped;
     };
-    if remote.starts_with('-')
+    if remote.is_empty()
+        || remote.starts_with('-')
+        || branch.starts_with('-')
+        || !is_branch_name(repo, branch).await
         || branch_exists(repo, &format!("refs/heads/{base}")).await
-        || !branch_exists(repo, &format!("refs/remotes/{base}")).await
+        || !is_remote(repo, remote).await
     {
-        return;
+        return BaseFetch::Skipped;
     }
     let mut cmd = crate::process::tokio_command("git");
     cmd.args([
@@ -814,20 +834,54 @@ async fn refresh_remote_base(repo: &str, base: &str) {
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
         cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
+    let failed = |message: String| BaseFetch::Failed {
+        branch: base.to_string(),
+        message,
+    };
     // Only the outcome is logged: git's message can carry the remote URL.
     match tokio::time::timeout(BASE_FETCH_TIMEOUT, cmd.output()).await {
-        Ok(Ok(out)) if out.status.success() => {}
-        Ok(Ok(out)) => tracing::warn!(
-            "[worktree] fetching {base} failed ({}); starting from the local copy",
-            out.status
-        ),
+        Ok(Ok(out)) if out.status.success() => BaseFetch::Fetched {
+            branch: base.to_string(),
+        },
+        Ok(Ok(out)) => {
+            tracing::warn!(
+                "[worktree] fetching {base} failed ({}); starting from the local copy",
+                out.status
+            );
+            failed(format!("Couldn't fetch {base} from {remote}"))
+        }
         Ok(Err(e)) => {
-            tracing::warn!("[worktree] fetching {base} failed ({e}); starting from the local copy")
+            tracing::warn!("[worktree] fetching {base} failed ({e}); starting from the local copy");
+            failed(format!("Couldn't fetch {base} from {remote}"))
         }
         Err(_) => {
-            tracing::warn!("[worktree] fetching {base} timed out; starting from the local copy")
+            tracing::warn!("[worktree] fetching {base} timed out; starting from the local copy");
+            failed(format!("Fetching {base} from {remote} timed out"))
         }
     }
+}
+
+/// Whether Git takes `name` as a branch name (`refs/heads/<name>`).
+async fn is_branch_name(repo: &str, name: &str) -> bool {
+    crate::process::tokio_command("git")
+        .arg("check-ref-format")
+        .arg(format!("refs/heads/{name}"))
+        .current_dir(repo)
+        .output()
+        .await
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Whether `name` is one of `repo`'s remotes.
+pub(crate) async fn is_remote(repo: &str, name: &str) -> bool {
+    crate::process::tokio_command("git")
+        .arg("config")
+        .arg("--get")
+        .arg(format!("remote.{name}.url"))
+        .current_dir(repo)
+        .output()
+        .await
+        .is_ok_and(|o| o.status.success())
 }
 
 async fn branch_exists(repo: &str, reference: &str) -> bool {
@@ -906,10 +960,21 @@ pub struct WorktreeBases {
     pub local: Vec<String>,
     pub remote: Vec<String>,
     pub default: Option<String>,
+    /// When each listed branch's last commit was made (RFC 3339, UTC), for
+    /// listing them by recency; a branch git can't date is left out.
+    pub committed_at: BTreeMap<String, String>,
 }
 
 pub async fn worktree_bases(repo: &str) -> Result<WorktreeBases, AppCommandError> {
-    let list = folders::git_list_all_branches(repo.to_string()).await?;
+    let (list, committed_at) = tokio::join!(
+        folders::git_list_all_branches(repo.to_string()),
+        branch_commit_times(repo)
+    );
+    let list = list?;
+    let committed_at = committed_at
+        .into_iter()
+        .filter(|(name, _)| list.local.contains(name) || list.remote.contains(name))
+        .collect();
     let default = match origin_default_branch(repo).await {
         Some(b) => Some(b),
         None => folders::resolve_git_head(repo)
@@ -921,39 +986,83 @@ pub async fn worktree_bases(repo: &str) -> Result<WorktreeBases, AppCommandError
         local: list.local,
         remote: list.remote,
         default,
+        committed_at,
     })
 }
 
-/// The commit and branch a worktree from `base` starts at; see
-/// [`create_worktree`].
+/// Each local and remote-tracking branch's last commit time, by the short
+/// name `git branch` lists it under. Empty when git can't say.
+async fn branch_commit_times(repo: &str) -> BTreeMap<String, String> {
+    let out = crate::process::tokio_command("git")
+        .args([
+            "for-each-ref",
+            "--format=%(refname:short)%09%(committerdate:unix)",
+            "refs/heads",
+            "refs/remotes",
+        ])
+        .current_dir(repo)
+        .output()
+        .await;
+    let Ok(out) = out
+        .map_err(drop)
+        .and_then(|o| o.status.success().then_some(o).ok_or(()))
+    else {
+        return BTreeMap::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (name, secs) = line.split_once('\t')?;
+            let at = chrono::DateTime::from_timestamp(secs.trim().parse().ok()?, 0)?;
+            Some((
+                name.to_string(),
+                at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            ))
+        })
+        .collect()
+}
+
+/// The commit and branch a worktree from `base` starts at, and how fetching
+/// it went; see [`create_worktree`]. A base that is only on the remote and
+/// could not be fetched is refused with why.
 async fn branch_start(
     repo: &str,
     base: Option<&str>,
-) -> Result<(String, Option<String>), AppCommandError> {
-    Ok(match base {
+) -> Result<(String, Option<String>, BaseFetch), AppCommandError> {
+    let from = |base: String, fetch: BaseFetch| async move {
+        match branch_commit(repo, &base).await {
+            Ok(commit) => Ok((commit, Some(base), fetch)),
+            Err(e) => Err(match fetch {
+                BaseFetch::Failed { message, .. } => {
+                    AppCommandError::invalid_input(message).with_detail(base)
+                }
+                _ => e,
+            }),
+        }
+    };
+    match base {
         Some(base) => {
-            refresh_remote_base(repo, base).await;
-            (branch_commit(repo, base).await?, Some(base.to_string()))
+            let fetch = refresh_remote_base(repo, base).await;
+            from(base.to_string(), fetch).await
         }
         None => match origin_default_branch(repo).await {
             Some(default) => {
-                refresh_remote_base(repo, &default).await;
-                (branch_commit(repo, &default).await?, Some(default))
+                let fetch = refresh_remote_base(repo, &default).await;
+                from(default, fetch).await
             }
-            None if has_origin(repo).await => {
-                return Err(AppCommandError::invalid_input(
-                    "The origin remote has no default branch here; fetch origin or choose a branch to start from",
-                ));
-            }
-            None => (
+            None if has_origin(repo).await => Err(AppCommandError::invalid_input(
+                "The origin remote has no default branch here; fetch origin or choose a branch to start from",
+            )),
+            None => Ok((
                 head_commit(repo).await?,
                 folders::resolve_git_head(repo)
                     .await
                     .ok()
                     .and_then(|h| h.branch),
-            ),
+                BaseFetch::Skipped,
+            )),
         },
-    })
+    }
 }
 
 /// Names [`create_worktree`] and [`continue_after_merge`] try before giving up.
@@ -983,6 +1092,26 @@ pub async fn create_worktree(
     prefix: Option<&str>,
 ) -> Result<WorkspaceInfo, AppCommandError> {
     create_worktree_at(
+        db,
+        emitter,
+        worktrees_dir,
+        root_workspace_id,
+        WorktreeStart::Branch(base),
+        prefix,
+    )
+    .await
+}
+
+/// [`create_worktree`], also saying how fetching its base went.
+pub async fn create_worktree_fetched(
+    db: &AppDatabase,
+    emitter: &EventEmitter,
+    worktrees_dir: &Path,
+    root_workspace_id: &str,
+    base: Option<&str>,
+    prefix: Option<&str>,
+) -> Result<(WorkspaceInfo, BaseFetch), AppCommandError> {
+    create_worktree_from(
         db,
         emitter,
         worktrees_dir,
@@ -1040,6 +1169,20 @@ pub(crate) async fn create_worktree_at(
     start: WorktreeStart<'_>,
     prefix: Option<&str>,
 ) -> Result<WorkspaceInfo, AppCommandError> {
+    create_worktree_from(db, emitter, worktrees_dir, root_workspace_id, start, prefix)
+        .await
+        .map(|(info, _)| info)
+}
+
+/// [`create_worktree_at`], also saying how fetching its base went.
+async fn create_worktree_from(
+    db: &AppDatabase,
+    emitter: &EventEmitter,
+    worktrees_dir: &Path,
+    root_workspace_id: &str,
+    start: WorktreeStart<'_>,
+    prefix: Option<&str>,
+) -> Result<(WorkspaceInfo, BaseFetch), AppCommandError> {
     let root = resolve(&db.conn, root_workspace_id).await?;
     if root.parent_id.is_some() {
         return Err(AppCommandError::invalid_input(
@@ -1048,9 +1191,11 @@ pub(crate) async fn create_worktree_at(
         .with_detail(root_workspace_id.to_string()));
     }
     crate::git_repo::ensure_git_repo(&root.path)?;
+    let mut fetch = BaseFetch::Skipped;
     let (start_commit, base_commit, base_branch, checkpoint) = match start {
         WorktreeStart::Branch(base) => {
-            let (commit, branch) = branch_start(&root.path, base).await?;
+            let (commit, branch, fetched) = branch_start(&root.path, base).await?;
+            fetch = fetched;
             (commit.clone(), commit, branch, None)
         }
         WorktreeStart::Fork {
@@ -1149,7 +1294,7 @@ pub(crate) async fn create_worktree_at(
         }
     };
     folders::emit_folder_upsert(emitter, detail);
-    info(&db.conn, row).await
+    Ok((info(&db.conn, row).await?, fetch))
 }
 
 /// Remove managed worktree workspace `workspace_id`.
@@ -1173,6 +1318,34 @@ pub async fn remove_worktree(
     terminals: &TerminalManager,
     workspace_id: &str,
     force: bool,
+    delete_branch: Option<&GitHost<'_>>,
+) -> Result<WorktreeRemoved, ZwiimError> {
+    remove_worktree_discarding(
+        db,
+        emitter,
+        connections,
+        terminals,
+        workspace_id,
+        force,
+        None,
+        delete_branch,
+    )
+    .await
+}
+
+/// [`remove_worktree`], discarding only the uncommitted files the person
+/// was shown: with `force` and `discard`, any other change (one made since
+/// they were listed), or a listed file no longer changed, is refused with
+/// `workspace_dirty` rather than thrown away.
+#[allow(clippy::too_many_arguments)]
+pub async fn remove_worktree_discarding(
+    db: &AppDatabase,
+    emitter: &EventEmitter,
+    connections: &ConnectionManager,
+    terminals: &TerminalManager,
+    workspace_id: &str,
+    force: bool,
+    discard: Option<&[String]>,
     delete_branch: Option<&GitHost<'_>>,
 ) -> Result<WorktreeRemoved, ZwiimError> {
     let wt = resolve(&db.conn, workspace_id).await?;
@@ -1220,10 +1393,19 @@ pub async fn remove_worktree(
         ));
     }
 
-    if !force && path.exists() {
-        let changes = folders::git_status(wt.path.clone(), None).await?.len();
-        if changes > 0 {
-            return Err(ZwiimError::workspace_dirty(changes));
+    if path.exists() && (!force || discard.is_some()) {
+        let changed = folders::git_status(wt.path.clone(), None).await?;
+        let refused = match discard.filter(|_| force) {
+            None => !changed.is_empty(),
+            Some(listed) => {
+                let listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
+                let now: HashSet<&str> = changed.iter().map(|c| c.file.as_str()).collect();
+                // Nothing changed is nothing lost.
+                !now.is_empty() && listed != now
+            }
+        };
+        if refused {
+            return Err(ZwiimError::workspace_dirty(changed.len()));
         }
     }
 
@@ -2256,6 +2438,11 @@ mod tests {
         assert!(bases.local.contains(&"main".to_string()));
         assert!(bases.local.contains(&"feature".to_string()));
         assert_eq!(bases.default.as_deref(), Some("main"));
+        // Each branch carries its last commit's time, for recency.
+        for name in ["main", "feature"] {
+            let at = bases.committed_at.get(name).expect(name);
+            assert!(chrono::DateTime::parse_from_rfc3339(at).is_ok(), "{at}");
+        }
 
         let wt = create("feature").await.expect("create from feature");
         assert_eq!(wt.base_branch.as_deref(), Some("feature"));
@@ -2278,6 +2465,25 @@ mod tests {
         for bad in ["nope", "HEAD~1", "--output=/tmp/x", "main^{tree}", ""] {
             let err = create(bad).await.expect_err(bad);
             assert!(matches!(err.code, AppErrorCode::InvalidInput), "{bad}");
+        }
+        // A remote branch Git wouldn't take as a name is never fetched.
+        for bad in ["origin/a..b", "origin/x.lock", "origin/a b"] {
+            let err = create_worktree_fetched(
+                &db,
+                &EventEmitter::Noop,
+                &worktrees,
+                &root_wid,
+                Some(bad),
+                None,
+            )
+            .await
+            .expect_err(bad);
+            assert!(matches!(err.code, AppErrorCode::InvalidInput), "{bad}");
+            assert!(
+                !err.message.starts_with("Couldn't fetch"),
+                "{bad}: {}",
+                err.message
+            );
         }
     }
 
@@ -2376,7 +2582,33 @@ mod tests {
         let wt = create(Some("origin/main")).await.expect("origin/main");
         assert_eq!(wt.base_commit.as_deref(), Some(newer.as_str()));
 
-        // Unreachable origin: the local copy is used.
+        // The reply says what was fetched.
+        let fetched = |base: Option<&'static str>| {
+            create_worktree_fetched(&db, &EventEmitter::Noop, &worktrees, &root_wid, base, None)
+        };
+        let (_, fetch) = fetched(Some("origin/main")).await.unwrap();
+        assert_eq!(
+            fetch,
+            BaseFetch::Fetched {
+                branch: "origin/main".into()
+            }
+        );
+        let (_, fetch) = fetched(Some("main")).await.unwrap();
+        assert_eq!(fetch, BaseFetch::Skipped);
+
+        // A branch pushed elsewhere and never fetched here (a pull
+        // request's) is fetched, then started from.
+        let tip = git(r, &["--git-dir", origin, "rev-parse", "main"]);
+        let pr = git(r, &["commit-tree", "HEAD^{tree}", "-p", &tip, "-m", "pr"]);
+        git(
+            r,
+            &["push", "-q", origin, &format!("{pr}:refs/heads/pr-branch")],
+        );
+        let (wt, fetch) = fetched(Some("origin/pr-branch")).await.unwrap();
+        assert_eq!(wt.base_commit.as_deref(), Some(pr.as_str()));
+        assert!(matches!(fetch, BaseFetch::Fetched { .. }));
+
+        // Unreachable origin: the local copy is used, and the reply says so.
         git(
             r,
             &["remote", "set-url", "origin", "/nonexistent/origin.git"],
@@ -2384,6 +2616,31 @@ mod tests {
         push_elsewhere("not reachable");
         let wt = create(None).await.expect("offline");
         assert_eq!(wt.base_commit.as_deref(), Some(newer.as_str()));
+        let (wt, fetch) = fetched(None).await.expect("offline");
+        assert_eq!(wt.base_commit.as_deref(), Some(newer.as_str()));
+        match fetch {
+            BaseFetch::Failed { branch, message } => {
+                assert_eq!(branch, "origin/main");
+                assert_eq!(message, "Couldn't fetch origin/main from origin");
+                assert!(!message.contains("nonexistent"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // A branch only on the unreachable remote is refused with why, and
+        // nothing is left behind.
+        let before = git(r, &["worktree", "list", "--porcelain"]);
+        let branches = git(r, &["branch", "--list"]);
+        let err = fetched(Some("origin/never-fetched"))
+            .await
+            .expect_err("unfetchable");
+        assert!(matches!(err.code, AppErrorCode::InvalidInput));
+        assert_eq!(
+            err.message,
+            "Couldn't fetch origin/never-fetched from origin"
+        );
+        assert_eq!(git(r, &["worktree", "list", "--porcelain"]), before);
+        assert_eq!(git(r, &["branch", "--list"]), branches);
     }
 
     #[tokio::test]
@@ -3386,6 +3643,54 @@ mod tests {
         crate::repository_settings::update(&db.conn, workspace_id, &values)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn forced_removal_discards_only_the_files_listed() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let agents = ConnectionManager::new();
+        let terminals = TerminalManager::new();
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let path = Path::new(&wt.path);
+        std::fs::write(path.join("seen"), "").unwrap();
+        let remove = |discard: Vec<String>| {
+            let (db, emitter, agents, terminals, id) =
+                (&db, &emitter, &agents, &terminals, wt.workspace_id.clone());
+            async move {
+                remove_worktree_discarding(
+                    db,
+                    emitter,
+                    agents,
+                    terminals,
+                    &id,
+                    true,
+                    Some(&discard),
+                    None,
+                )
+                .await
+            }
+        };
+
+        // A change made after the list was read is refused, never discarded.
+        std::fs::write(path.join("made-since"), "").unwrap();
+        let err = remove(vec!["seen".into()]).await.unwrap_err();
+        assert_eq!(err.code, "workspace_dirty");
+        assert!(path.join("made-since").exists());
+
+        // So is a listed file that is no longer the only change.
+        std::fs::remove_file(path.join("made-since")).unwrap();
+        let err = remove(vec!["seen".into(), "gone".into()])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "workspace_dirty");
+
+        // Exactly what was shown: discarded and removed.
+        remove(vec!["seen".into()]).await.expect("removed");
+        assert!(!path.exists());
     }
 
     #[cfg(unix)]

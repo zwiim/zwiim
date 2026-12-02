@@ -1,26 +1,57 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   hasCapability,
   instructionCounter,
   instructionsErrorText,
-  instructionsFit,
   instructionTooLong,
   type InstructionTexts,
   type InstructionsChange,
   type UserInstructions,
 } from "@zwiim/sdk";
-import { Button } from "@/components/ui/button";
-import { errorMessage, useController, useHost } from "@/lib/host-context";
+import { Textarea } from "@/components/ui/textarea";
+import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { FieldError, SettingGroup, useDraft } from "@/settings/rows";
 
 export function useInstructionsOffered(): boolean {
   return useHost((s) => hasCapability(s.connection.compat, "host.instructions"));
 }
 
 /**
- * The user's instructions for their agents: Host-wide, and for the selected
- * workspace's repository, which its worktrees share.
+ * The Instructions page: what the user tells their agents, for every
+ * repository (the Host-wide texts, then how agents open pull requests and
+ * name branches, which `prompts` draws) and for the selected workspace's
+ * repository, which its worktrees share. Every field saves itself.
  */
-export function InstructionsSettings({ workspaceId }: { workspaceId: string | null }) {
+export function InstructionsPage({
+  workspaceId,
+  instructions,
+  prompts,
+}: {
+  workspaceId: string | null;
+  /** The Host keeps the user's instructions (`host.instructions`). */
+  instructions: boolean;
+  /** The pull request and branch prompts, when the Host keeps them. */
+  prompts?: ReactNode;
+}) {
+  return (
+    <>
+      <p className="text-muted-foreground text-xs">
+        Zwiim adds these to what it tells your agents. New chats use changes right away; open ones after a few idle
+        minutes.
+      </p>
+      {instructions ? (
+        <InstructionsSettings workspaceId={workspaceId} prompts={prompts} />
+      ) : (
+        <>
+          <SettingGroup title="Every repository" />
+          {prompts}
+        </>
+      )}
+    </>
+  );
+}
+
+function InstructionsSettings({ workspaceId, prompts }: { workspaceId: string | null; prompts?: ReactNode }) {
   const controller = useController();
   const workspaces = useHost((s) => s.workspaces);
   const [value, setValue] = useState<UserInstructions | null>(null);
@@ -41,36 +72,37 @@ export function InstructionsSettings({ workspaceId }: { workspaceId: string | nu
   const rootId = selected ? (selected.parent_workspace_id ?? selected.workspace_id) : null;
   const root = workspaces?.find((w) => w.workspace_id === rootId && !w.removed) ?? null;
 
-  if (loadError) {
-    return (
-      <p className="text-destructive" role="alert">
-        {loadError}
-      </p>
-    );
-  }
-  if (!value) return <p className="text-muted-foreground">Loading…</p>;
-
   const save = async (change: InstructionsChange) => {
-    setValue(await controller.client.request("host.instructions.set", change));
+    try {
+      setValue(await controller.client.request("host.instructions.set", change));
+    } catch (e) {
+      throw new Error(instructionsErrorText(e) ?? errorMessage(e));
+    }
   };
   const none: InstructionTexts = { general: null, resolve_conflicts: null };
   return (
     <>
-      <p className="text-muted-foreground">Added to what Zwiim tells your agents.</p>
-      <ScopeEditor
-        key={`host:${JSON.stringify(value.host)}`}
-        title="Every workspace"
-        saved={value.host}
-        onSave={(texts) => save({ scope: "host", ...texts })}
-      />
-      {root && (
-        <ScopeEditor
-          key={`${root.workspace_id}:${JSON.stringify(value.workspaces[root.workspace_id] ?? none)}`}
-          title={root.alias ?? root.name}
-          note="Its worktrees use these too."
-          saved={value.workspaces[root.workspace_id] ?? none}
-          onSave={(texts) => save({ scope: "workspace", workspace_id: root.workspace_id, ...texts })}
-        />
+      <SettingGroup title="Every repository" />
+      {value ? (
+        <ScopeFields idPrefix="instructions" saved={value.host} onSave={(texts) => save({ scope: "host", ...texts })} />
+      ) : loadError ? (
+        <FieldError error={loadError} />
+      ) : (
+        <p className="text-muted-foreground text-xs">Loading…</p>
+      )}
+      {prompts}
+      {value && root && (
+        <>
+          <SettingGroup title={`${root.alias ?? root.name} only`} />
+          <p className="text-muted-foreground text-xs">Added after the ones above. Its worktrees use these too.</p>
+          {/* Keyed so another repository starts from its own texts. */}
+          <ScopeFields
+            key={root.workspace_id}
+            idPrefix="instructions-repo"
+            saved={value.workspaces[root.workspace_id] ?? none}
+            onSave={(texts) => save({ scope: "workspace", workspace_id: root.workspace_id, ...texts })}
+          />
+        </>
       )}
     </>
   );
@@ -78,80 +110,104 @@ export function InstructionsSettings({ workspaceId }: { workspaceId: string | nu
 
 type Drafts = { [K in keyof InstructionTexts]: string };
 
-const FIELDS: { key: keyof InstructionTexts; label: string; placeholder: string }[] = [
-  { key: "general", label: "Instructions for every session", placeholder: "Run the tests before you finish." },
-  { key: "resolve_conflicts", label: "When resolving conflicts", placeholder: "Keep our lockfile; regenerate it after." },
+const FIELDS: { key: keyof InstructionTexts; id: string; label: string; placeholder: string }[] = [
+  { key: "general", id: "general", label: "For every chat", placeholder: "Run the tests before you finish." },
+  {
+    key: "resolve_conflicts",
+    id: "conflicts",
+    label: "When resolving conflicts",
+    placeholder: "Keep our lockfile; regenerate it after.",
+  },
 ];
 
-function ScopeEditor({
-  title,
-  note,
+/**
+ * One scope's texts. The Host takes both at once, so a field that saves
+ * sends what the other holds too (its own text, unless that is too long).
+ */
+function ScopeFields({
+  idPrefix,
   saved,
   onSave,
 }: {
-  title: string;
-  note?: string;
+  idPrefix: string;
   saved: InstructionTexts;
   onSave(texts: Drafts): Promise<void>;
 }) {
-  const titleId = useId();
-  const initial: Drafts = { general: saved.general ?? "", resolve_conflicts: saved.resolve_conflicts ?? "" };
-  const [drafts, setDrafts] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const changed = FIELDS.some((f) => drafts[f.key] !== initial[f.key]);
-  const fits = instructionsFit(drafts);
-
-  const submit = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave(drafts);
-    } catch (e) {
-      setError(instructionsErrorText(e) ?? errorMessage(e));
-      setSaving(false);
+  // What each field holds now, once typed in; an untouched field sends what the Host keeps.
+  const latest = useRef<Partial<Drafts>>({});
+  const kept: Drafts = { general: saved.general ?? "", resolve_conflicts: saved.resolve_conflicts ?? "" };
+  const keptRef = useRef(kept);
+  keptRef.current = kept;
+  const send = (key: keyof InstructionTexts, draft: string) => {
+    latest.current[key] = draft;
+    if (instructionTooLong(draft) || draft === keptRef.current[key]) return undefined;
+    const texts = { ...keptRef.current };
+    for (const f of FIELDS) {
+      const other = latest.current[f.key] ?? keptRef.current[f.key];
+      texts[f.key] = instructionTooLong(other) ? keptRef.current[f.key] : other;
     }
+    return onSave(texts);
   };
-
   return (
-    <section className="flex flex-col gap-2 rounded-md border p-3" aria-labelledby={titleId}>
-      <span id={titleId} className="font-medium">
-        {title}
-      </span>
-      {note && <p className="text-muted-foreground">{note}</p>}
-      {FIELDS.map((f) => {
-        const tooLong = instructionTooLong(drafts[f.key]);
-        return (
-          <div key={f.key} className="flex flex-col gap-1">
-            <span className="text-muted-foreground">{f.label}</span>
-            <textarea
-              className="bg-background min-h-16 rounded-md border px-2 py-1.5 text-xs"
-              aria-label={f.label}
-              placeholder={f.placeholder}
-              value={drafts[f.key]}
-              onChange={(e) => setDrafts({ ...drafts, [f.key]: e.target.value })}
-              disabled={saving}
-            />
-            <div className="flex items-baseline gap-2 text-2xs">
-              {tooLong && <span className="text-destructive">{tooLong}</span>}
-              <span className={`${tooLong ? "text-destructive" : "text-muted-foreground"} ml-auto`}>
-                {instructionCounter(drafts[f.key])}
-              </span>
-            </div>
-          </div>
-        );
-      })}
-      {error && (
-        <p className="text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="flex items-center gap-2">
-        <span className="text-muted-foreground flex-1">Applies to new sessions, and to open ones after a few idle minutes.</span>
-        <Button size="sm" disabled={!changed || !fits || saving} onClick={() => void submit()}>
-          Save
-        </Button>
+    <>
+      {FIELDS.map((f) => (
+        <InstructionField
+          key={f.key}
+          id={`${idPrefix}-${f.id}`}
+          label={f.label}
+          placeholder={f.placeholder}
+          saved={kept[f.key]}
+          onType={(draft) => (latest.current[f.key] = draft)}
+          commit={(draft) => send(f.key, draft)}
+        />
+      ))}
+    </>
+  );
+}
+
+function InstructionField({
+  id,
+  label,
+  placeholder,
+  saved,
+  onType,
+  commit,
+}: {
+  id: string;
+  label: string;
+  placeholder: string;
+  saved: string;
+  onType(draft: string): void;
+  commit(draft: string): Promise<void> | undefined;
+}) {
+  const online = useOnline();
+  const draft = useDraft(saved, commit, undefined, { disabled: !online });
+  const tooLong = instructionTooLong(draft.value);
+  return (
+    <section className="flex flex-col gap-1.5 border-b py-3 last:border-b-0" data-setting-id={id} tabIndex={-1}>
+      <div className="flex items-baseline gap-2">
+        <label htmlFor={id} className="text-ui flex-1">
+          {label}
+        </label>
+        <span className={`${tooLong ? "text-destructive" : "text-muted-foreground"} text-2xs tabular-nums`}>
+          {instructionCounter(draft.value)}
+        </span>
       </div>
+      <Textarea
+        id={id}
+        rows={3}
+        placeholder={placeholder}
+        value={draft.value}
+        disabled={!online}
+        invalid={!!tooLong || !!draft.error}
+        onChange={(e) => {
+          onType(e.target.value);
+          draft.onChange(e.target.value);
+        }}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
+      />
+      <FieldError error={tooLong || draft.error} />
     </section>
   );
 }

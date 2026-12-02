@@ -31,6 +31,9 @@
 //! not part of the snapshot; a client that missed some lists them with
 //! `connector.executions`.
 //!
+//! Adapter setup and health come from the adapter watch: any move publishes
+//! `agent.list_changed`, with no payload, for clients to re-read `agent.list`.
+//!
 //! `epoch` names this feed's generation (one per host process) and `seq` is
 //! contiguous within it. There is no replay: a subscriber that falls behind
 //! gets a fresh snapshot instead.
@@ -316,6 +319,7 @@ async fn start(
     let clones_rx = state.clones.subscribe();
     let mut keep_awake_rx = state.keep_awake.subscribe();
     let mut downloads_rx = state.downloads.subscribe();
+    let mut adapters_rx = crate::adapters::changes();
     let mut approvals_rx = state.playbook_changes.subscribe();
     let executions_rx = state.connectors().await.subscribe_executions();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
@@ -349,6 +353,7 @@ async fn start(
     task.projection.clones = task.clones.list();
     task.projection.keep_awake = keep_awake_rx.borrow_and_update().clone();
     downloads_rx.borrow_and_update();
+    adapters_rx.borrow_and_update();
     task.projection.downloads = task.downloads.list();
     approvals_rx.borrow_and_update();
     task.projection.approvals = read_approvals(&task.db).await;
@@ -385,6 +390,7 @@ async fn start(
         clones_rx,
         keep_awake_rx,
         downloads_rx,
+        adapters_rx,
         approvals_rx,
         executions_rx,
     ));
@@ -623,6 +629,7 @@ impl FeedTask {
         mut clones_rx: tokio::sync::watch::Receiver<u64>,
         mut keep_awake_rx: tokio::sync::watch::Receiver<Option<KeepAwakeStatus>>,
         mut downloads_rx: tokio::sync::watch::Receiver<u64>,
+        mut adapters_rx: tokio::sync::watch::Receiver<u64>,
         mut approvals_rx: tokio::sync::watch::Receiver<u64>,
         mut executions_rx: broadcast::Receiver<Execution>,
     ) {
@@ -669,6 +676,17 @@ impl FeedTask {
                     Ok(()) => {
                         downloads_rx.borrow_and_update();
                         self.apply_downloads(&shared);
+                        continue;
+                    }
+                    Err(_) => return,
+                },
+                r = adapters_rx.changed() => match r {
+                    Ok(()) => {
+                        adapters_rx.borrow_and_update();
+                        self.publish(
+                            &shared,
+                            vec![("agent.list_changed", serde_json::json!({}))],
+                        );
                         continue;
                     }
                     Err(_) => return,
@@ -767,7 +785,8 @@ impl FeedTask {
             }
             channel
                 if channel.starts_with(TERMINAL_EXIT_PREFIX)
-                    || channel.starts_with(crate::terminal::manager::TERMINAL_SPAWNED_PREFIX) =>
+                    || channel.starts_with(crate::terminal::manager::TERMINAL_SPAWNED_PREFIX)
+                    || channel.starts_with(crate::terminal::manager::TERMINAL_RENAMED_PREFIX) =>
             {
                 stale.terminals = true
             }
@@ -1417,6 +1436,20 @@ fn note_bus(env: &EventEnvelope, stale: &mut Stale) {
             stale.departed.push(env.connection_id.clone());
         }
         AcpEvent::ConversationLinked { .. } => stale.sessions = true,
+        // A session's `attention`: what it waits on the person for, and a
+        // failure until the next prompt. Never on streamed output.
+        AcpEvent::PermissionRequest { .. }
+        | AcpEvent::PermissionResolved { .. }
+        | AcpEvent::QuestionRequest { .. }
+        | AcpEvent::QuestionResolved { .. }
+        | AcpEvent::PlanApprovalRequest { .. }
+        | AcpEvent::PlanApprovalResolved { .. }
+        | AcpEvent::ConnectorApprovalRequest { .. }
+        | AcpEvent::ConnectorApprovalQueued { .. }
+        | AcpEvent::ConnectorApprovalResolved { .. }
+        | AcpEvent::Error { .. }
+        | AcpEvent::SessionFailure { .. }
+        | AcpEvent::TurnUnreachable { .. } => stale.sessions = true,
         AcpEvent::TurnComplete { .. } => stale.turns.push(env.connection_id.clone()),
         _ => {}
     }
@@ -2113,6 +2146,59 @@ mod tests {
         f.state.connection_manager.disconnect(CONN).await.unwrap();
         feed.until("detached", session_is(sid.clone(), |s| s["live"] == false))
             .await;
+    }
+
+    #[tokio::test]
+    async fn attention_follows_a_permission_request_and_its_answer() {
+        let f = fixture().await;
+        let (conv, sid) = f.new_session(f.folder_id).await;
+        let (_, mut feed) = f.subscribe().await;
+        let _rx = f
+            .state
+            .connection_manager
+            .insert_test_connection_live(
+                CONN,
+                AgentType::ClaudeCode,
+                Some(f.root.clone().into()),
+                f.state.emitter.clone(),
+            )
+            .await;
+        let st = f.state.connection_manager.get_state(CONN).await.unwrap();
+        st.write().await.conversation_id = Some(conv);
+        f.emit(AcpEvent::StatusChanged {
+            status: ConnectionStatus::Connected,
+        })
+        .await;
+        feed.until(
+            "attached",
+            session_is(sid.clone(), |s| {
+                s["live"] == true && s.get("attention").is_none()
+            }),
+        )
+        .await;
+
+        f.emit(AcpEvent::PermissionRequest {
+            request_id: "perm-1".into(),
+            tool_call: json!({"toolCallId": "tc-1", "title": "Run ls"}),
+            options: vec![],
+            queued: 0,
+        })
+        .await;
+        feed.until(
+            "needs you",
+            session_is(sid.clone(), |s| s["attention"] == "needs_you"),
+        )
+        .await;
+
+        f.emit(AcpEvent::PermissionResolved {
+            request_id: "perm-1".into(),
+        })
+        .await;
+        feed.until(
+            "answered",
+            session_is(sid.clone(), |s| s.get("attention").is_none()),
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -2954,6 +3040,23 @@ esac
             again.iter().all(|e| e.kind != "host.keep_awake_changed"),
             "{again:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_adapter_setup_change_tells_clients_to_reread_agents() {
+        let f = fixture().await;
+        let (_snapshot, mut feed) = f.subscribe().await;
+        crate::adapters::announce_change();
+        // At least one: the counter is process-wide, so a parallel adapter
+        // test can bump it too.
+        let changed: Vec<_> = feed
+            .drain(500)
+            .await
+            .into_iter()
+            .filter(|e| e.kind == "agent.list_changed")
+            .collect();
+        assert!(!changed.is_empty(), "{changed:?}");
+        assert_eq!(changed[0].payload, serde_json::json!({}));
     }
 
     #[tokio::test]

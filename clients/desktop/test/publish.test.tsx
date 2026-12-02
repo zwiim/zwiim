@@ -954,6 +954,9 @@ describe("PublishDialog watching an add that outlasts the timeout", () => {
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.queryByLabelText("Repository name")).toBeNull();
       cleanup();
+      // The closed dialog's exit copy (added a microtask later) goes with it.
+      await act(async () => {});
+      document.querySelectorAll("[data-dialog-ghost]").forEach((g) => g.remove());
       vi.useRealTimers();
     }
     await mount(slowHost(), { remote: true });
@@ -1204,6 +1207,9 @@ describe("PublishDialog watching an add that outlasts the timeout", () => {
     await mount(t);
     await createAndTimeOut();
     cleanup();
+    // The dialog's 150ms exit copy plays out first.
+    await act(async () => {});
+    await act(async () => void vi.advanceTimersByTime(200));
     await nextPoll();
     expect(inspects(t)).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);

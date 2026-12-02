@@ -4,6 +4,23 @@
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
 @custom-variant dark (&:is(.dark *));
+/* Tailwind's motion variants also follow Zwiim's own Reduce motion setting (the `reduce-motion`
+   class on <html>), not only the system's. */
+@custom-variant motion-reduce {
+  @media (prefers-reduced-motion: reduce) {
+    @slot;
+  }
+  &:where(:root.reduce-motion *) {
+    @slot;
+  }
+}
+@custom-variant motion-safe {
+  @media (prefers-reduced-motion: no-preference) {
+    &:where(:root:not(.reduce-motion) *) {
+      @slot;
+    }
+  }
+}
 
 /* Theme tokens: variable names adapted from the upstream web UI's `src/app/globals.css`
    (Apache-2.0; see NOTICE); values are Zwiim's Tide palette
@@ -21,6 +38,7 @@
   --card: #eff1f4;
   --card-foreground: #101214;
   --popover: #ffffff;
+  --popover-foreground: #101214;
   --primary: #101214;
   --primary-foreground: #ffffff;
   --secondary: #eceef1;
@@ -31,6 +49,11 @@
   --accent: rgba(0, 0, 0, 0.07);
   --accent-foreground: #101214;
   --destructive: #c8343a;
+  /* Amber is risk and warnings only: `warn` for fills and marks, `warn-text` for readable text. */
+  --warn: #b7791f;
+  --warn-text: #8a5a12;
+  /* An off switch or unchecked box: a graphic that stays 3:1 on page and card. */
+  --control-off: #868a8e;
   --border: rgba(0, 0, 0, 0.08);
   --input: rgba(0, 0, 0, 0.12);
   --ring: color-mix(in srgb, #1a68b3 55%, transparent);
@@ -49,10 +72,14 @@
   --add-bg: rgba(31, 138, 91, 0.1);
   --del-bg: rgba(217, 59, 59, 0.09);
   --pop-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 10px 28px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(0, 0, 0, 0.05);
+  /* Git graph lanes, cycled by lane; the Zwiim code theme's violet and teal. Merged is the violet. */
+  --lane-1: var(--brand);
+  --lane-2: #6e46c2;
+  --lane-3: #11766a;
+  --lane-4: var(--muted-foreground);
+  --merged: var(--lane-2);
   --scrim: rgba(10, 12, 14, 0.24);
   --selection: rgba(26, 104, 179, 0.2);
-  /* The terminal is dark in both themes. */
-  --terminal: #0d0e10;
   /* Zwiim code theme (Settings → Appearance → Code theme): the accent, teal and violet on graphite. */
   --syntax-foreground: #101214;
   --syntax-token-comment: #767a7e;
@@ -84,6 +111,7 @@
   --card: #1e2123;
   --card-foreground: #dfe1e3;
   --popover: #232629;
+  --popover-foreground: #dfe1e3;
   --primary: #edeff0;
   --primary-foreground: #121416;
   --secondary: #282a2d;
@@ -94,6 +122,9 @@
   --accent: rgba(255, 255, 255, 0.08);
   --accent-foreground: #dfe1e3;
   --destructive: #ff6467;
+  --warn: #e0b062;
+  --warn-text: #e0b062;
+  --control-off: #8a8d91;
   --border: rgba(255, 255, 255, 0.07);
   --input: rgba(255, 255, 255, 0.1);
   --ring: color-mix(in srgb, #6cb4f0 55%, transparent);
@@ -110,6 +141,8 @@
   --done-foreground: #0b2a1b;
   --add-bg: rgba(76, 195, 138, 0.11);
   --del-bg: rgba(255, 100, 103, 0.11);
+  --lane-2: #c4a7f0;
+  --lane-3: #8fcfc4;
   --pop-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.07), 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
   --scrim: rgba(0, 0, 0, 0.5);
@@ -140,6 +173,7 @@
   --card: #25282b;
   --card-foreground: #c3c7ca;
   --popover: #2a2d30;
+  --popover-foreground: #c3c7ca;
   --primary: #d0d3d6;
   --primary-foreground: #1c1f22;
   --secondary: #2f3235;
@@ -152,6 +186,183 @@
   --code: #171a1c;
 }
 /*
+ * Warm palette (Settings → Appearance → Palette): paper-and-ink neutrals with the
+ * same blue accent. Applied with `data-palette="warm"` on <html>, beside `.dark`
+ * and `.soft-dark`; Cool has no block of its own (it is the base). The terminal stays
+ * dark in both.
+ */
+:root[data-palette="warm"] {
+  --background: #faf9f6;
+  --foreground: #1f1e1c;
+  --prose: #34322f;
+  --prose-strong: #121110;
+  /* A step lighter than the sidebar so `control-off` holds 3:1 on a card. */
+  --card: #f4f3ef;
+  --card-foreground: #1f1e1c;
+  --popover: #ffffff;
+  --popover-foreground: #1f1e1c;
+  --primary: #1f1e1c;
+  --primary-foreground: #ffffff;
+  --secondary: #f0eee9;
+  --secondary-foreground: #1f1e1c;
+  --muted: rgba(31, 30, 28, 0.05);
+  --muted-foreground: #6e6c66;
+  --faint: #a19e97;
+  --accent: rgba(31, 30, 28, 0.085);
+  --accent-foreground: #1f1e1c;
+  --destructive: #b42e34;
+  /* Spec `ok` #3F8F5A is 3.8:1 on this page; `done` is darkened to 5.4:1. */
+  --done: #2e7350;
+  --warn: #b7791f;
+  --warn-text: #925f17;
+  --control-off: #8f8c85;
+  --border: rgba(31, 30, 28, 0.09);
+  --input: rgba(31, 30, 28, 0.13);
+  --ring: color-mix(in srgb, #2b6cb0 55%, transparent);
+  --sidebar: #f2f1ec;
+  --sidebar-foreground: #1f1e1c;
+  --sidebar-accent: rgba(31, 30, 28, 0.06);
+  --sidebar-border: rgba(31, 30, 28, 0.08);
+  --code: #f1efea;
+  --brand: #2b6cb0;
+  --brand-foreground: #ffffff;
+  --brand-soft: rgba(43, 108, 176, 0.09);
+  --brand-halo: rgba(43, 108, 176, 0.18);
+  --add-bg: rgba(46, 115, 80, 0.1);
+  --del-bg: rgba(180, 46, 52, 0.09);
+  --selection: rgba(43, 108, 176, 0.2);
+  --syntax-foreground: #1f1e1c;
+  --syntax-token-comment: #77746d;
+  --syntax-token-keyword: #2b6cb0;
+  --syntax-token-function: #121110;
+  --syntax-token-parameter: #34322f;
+  --syntax-token-punctuation: #6e6c66;
+  --syntax-token-link: #2b6cb0;
+  --syntax-token-changed: #2b6cb0;
+}
+/* Warm dark: the same paper tones turned to charcoal, each layer a clear step apart.
+   It sets every token Warm light sets, since Warm light's selector outranks `.dark`. */
+:root.dark[data-palette="warm"] {
+  --background: #1c1b19;
+  --foreground: #e6e3dd;
+  --prose: #cfcbc4;
+  --prose-strong: #efede8;
+  --card: #252421;
+  --card-foreground: #e6e3dd;
+  --popover: #2a2926;
+  --popover-foreground: #e6e3dd;
+  --primary: #f0eee9;
+  --primary-foreground: #1c1b19;
+  --secondary: #2e2d2a;
+  --secondary-foreground: #e6e3dd;
+  --muted: rgba(255, 255, 255, 0.045);
+  --muted-foreground: #a8a49c;
+  --faint: #77746d;
+  --accent: rgba(255, 255, 255, 0.08);
+  --accent-foreground: #e6e3dd;
+  --destructive: #ff6b6b;
+  --done: #6cc59a;
+  --warn: #e0b062;
+  --warn-text: #e0b062;
+  --control-off: #8a867e;
+  --border: rgba(255, 255, 255, 0.07);
+  --input: rgba(255, 255, 255, 0.1);
+  --ring: color-mix(in srgb, #7db3e8 55%, transparent);
+  --sidebar: #171614;
+  --sidebar-foreground: #e6e3dd;
+  --sidebar-accent: rgba(255, 255, 255, 0.06);
+  --sidebar-border: rgba(255, 255, 255, 0.06);
+  --code: #141311;
+  --brand: #7db3e8;
+  --brand-foreground: #071a2b;
+  --brand-soft: rgba(125, 179, 232, 0.12);
+  --brand-halo: rgba(125, 179, 232, 0.22);
+  --add-bg: rgba(108, 197, 154, 0.11);
+  --del-bg: rgba(255, 107, 107, 0.11);
+  --selection: rgba(125, 179, 232, 0.3);
+  --syntax-foreground: #dad7d0;
+  --syntax-token-comment: #77746d;
+  --syntax-token-keyword: #7db3e8;
+  --syntax-token-function: #efede8;
+  --syntax-token-parameter: #cfcbc4;
+  --syntax-token-punctuation: #a8a49c;
+  --syntax-token-link: #7db3e8;
+  --syntax-token-changed: #7db3e8;
+}
+/* Warm softer dark: surfaces lifted a step and the text dimmed, as in Cool. */
+:root.dark.soft-dark[data-palette="warm"] {
+  --background: #232220;
+  --foreground: #c9c6bf;
+  --prose: #b9b6af;
+  --prose-strong: #d6d3cc;
+  --card: #2c2b28;
+  --card-foreground: #c9c6bf;
+  --popover: #31302d;
+  --popover-foreground: #c9c6bf;
+  --primary: #d6d3cc;
+  --primary-foreground: #232220;
+  --secondary: #363532;
+  --secondary-foreground: #c9c6bf;
+  --muted-foreground: #9e9a93;
+  --faint: #726f68;
+  --accent-foreground: #c9c6bf;
+  --sidebar: #282724;
+  --sidebar-foreground: #c9c6bf;
+  --code: #1a1917;
+}
+/*
+ * The terminal follows the theme (spec §7.5): xterm reads these off its box,
+ * so a theme switch re-colors it in place. "Always dark" puts `.terminal-dark`
+ * on the box. `--terminal-match` and `--terminal-match-active` are #RRGGBB,
+ * as xterm's find marks need.
+ */
+:root {
+  --terminal: #fcfdfe;
+  --terminal-foreground: #101214;
+  --terminal-dim: #8c9094;
+  --terminal-black: #2b2a27;
+  --terminal-red: #c2453d;
+  --terminal-green: #2f7d4a;
+  --terminal-yellow: #9a6a12;
+  --terminal-blue: #1a68b3;
+  --terminal-magenta: #8250df;
+  --terminal-cyan: #11766a;
+  --terminal-white: #5f6368;
+  --terminal-selection: rgba(26, 104, 179, 0.16);
+  --terminal-match: #f3dc9a;
+  --terminal-match-active: #e7b850;
+}
+:root[data-palette="warm"]:not(.dark) {
+  --terminal: #fbfaf7;
+  --terminal-foreground: #2b2a27;
+  --terminal-dim: #8e8b84;
+  --terminal-blue: #2b6cb0;
+  --terminal-white: #6e6c66;
+  --terminal-selection: rgba(43, 108, 176, 0.16);
+}
+.dark,
+.terminal-dark {
+  --terminal: #0f1113;
+  --terminal-foreground: #dfe1e3;
+  --terminal-dim: #7e7b74;
+  --terminal-black: #3a3935;
+  --terminal-red: #f07b72;
+  --terminal-green: #7cc791;
+  --terminal-yellow: #e3b55a;
+  --terminal-blue: #7fb3ee;
+  --terminal-magenta: #c29bf5;
+  --terminal-cyan: #8fcfc4;
+  --terminal-white: #e4e1da;
+  --terminal-selection: rgba(127, 179, 238, 0.22);
+  --terminal-match: #6b5420;
+  --terminal-match-active: #a07a2c;
+}
+:root.dark[data-palette="warm"],
+:root[data-palette="warm"] .terminal-dark {
+  --terminal: #161615;
+  --terminal-foreground: #e4e1da;
+}
+/*
  * Colors for color vision differences (Settings → Appearance). Each pair was
  * picked by simulating the vision it serves, so done, failed and the accent
  * stay apart where the usual green and red would merge.
@@ -159,9 +370,9 @@
  */
 :root[data-color-vision="red_green"] {
   --done: #0b6e5a;
-  --destructive: #b25e00;
+  --destructive: #9e5400;
   --add-bg: rgba(11, 110, 90, 0.1);
-  --del-bg: rgba(178, 94, 0, 0.1);
+  --del-bg: rgba(158, 84, 0, 0.1);
 }
 :root.dark[data-color-vision="red_green"] {
   --done: #5ccfb0;
@@ -172,8 +383,8 @@
 }
 /* Blue-yellow (tritanopia): red already reads; done moves to lime, away from the accent's blue. */
 :root[data-color-vision="blue_yellow"] {
-  --done: #6b7a00;
-  --add-bg: rgba(107, 122, 0, 0.1);
+  --done: #5f6c00;
+  --add-bg: rgba(95, 108, 0, 0.1);
 }
 :root.dark[data-color-vision="blue_yellow"] {
   --done: #b8e05a;
@@ -212,27 +423,239 @@
   --text-2xl--line-height: 30px;
   --text-2xl--letter-spacing: -0.024em;
 
+  /* The conversation's column (DESIGN.md "Shell and widths"): `max-w-chat`. */
+  --container-chat: 720px;
+  /* The ⌘K palette and the ⌘/ sheet (spec 5.5, mockup v24). */
+  --container-palette: 640px;
+  --container-sheet: 1040px;
+
   /* Motion (DESIGN.md "Motion"): state 120ms, enter 180ms out-curve, exit 130ms in-curve. */
   --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
-  --ease-rise: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-drawer: cubic-bezier(0.2, 0, 0, 1);
   --default-transition-duration: 120ms;
   --default-transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 
   --animate-enter: enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
   /* Transcript arrivals: up from below and settle into place. */
   --animate-rise: rise 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  --animate-pop-in: pop-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
-  --animate-pop-out: pop-out 130ms cubic-bezier(0.7, 0, 0.84, 0) both;
+  /* An occasional popover that is not the shared Popover (`presence-pop`): the table's 180ms .97 in,
+     130ms fade out, scaled from its own `origin-*`. */
+  --animate-pop-in: pop-in 180ms var(--ease-out) both;
+  --animate-pop-out: pop-out 130ms var(--ease-out) both;
   --animate-fade-in: fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
   --animate-fade-out: fade-out 130ms cubic-bezier(0.7, 0, 0.84, 0) both;
+  /* The surface motion table (DESIGN.md "Motion"). A scale starts from `--origin` (a popover sets
+     it from its trigger side). Frequent menus have no enter, only an exit. Reduced motion
+     swaps each for an opacity-only fade (see the end of this file). */
+  --animate-tooltip-in: tooltip-in 150ms var(--ease-out) both;
+  --animate-tooltip-out: tooltip-out 100ms var(--ease-out) both;
+  --animate-menu-out: menu-out 130ms var(--ease-out) both;
+  --animate-popover-in: popover-in 180ms var(--ease-out) both;
+  --animate-popover-out: popover-out 130ms var(--ease-out) both;
+  --animate-tick-in: tick-in 300ms var(--ease-out) both;
+  --animate-dialog-in: dialog-in 250ms var(--ease-out) both;
+  --animate-dialog-out: dialog-out 150ms var(--ease-out) both;
+  --animate-drawer-in: drawer-in 300ms var(--ease-drawer) both;
+  --animate-drawer-out: drawer-out 200ms var(--ease-drawer) both;
+  /* The sidebar's drawer comes from the left edge. */
+  --animate-drawer-left-in: drawer-left-in 300ms var(--ease-drawer) both;
+  --animate-drawer-left-out: drawer-left-out 200ms var(--ease-drawer) both;
+  --animate-sheet-in: sheet-in 300ms var(--ease-drawer) both;
+  --animate-sheet-out: sheet-out 200ms var(--ease-drawer) both;
+  /* The browser's picture-in-picture opens at once and fades toward its corner (spec 7.4.5). */
+  --animate-pip-out: pip-out 150ms var(--ease-out) both;
   --animate-breathe: breathe 1.6s ease-in-out infinite;
-  --animate-blink: blink 1s step-end infinite;
-  --animate-attention: attention 240ms cubic-bezier(0.23, 1, 0.32, 1);
   --animate-shimmer: shimmer 1.6s ease-in-out infinite;
   /* The working mark: four dots light one after another, clockwise. */
   --animate-snake-dot: snake-dot 1.2s steps(1) infinite;
+  /* A line the agent just changed glows once (motion-safe only). */
+  --animate-line-flash: line-flash 1600ms ease-out both;
+  /* The splash (spec 9.2): the Z draws itself, then its ring and each agent's dot come in
+     (motion-safe only; reduced motion fades the splash alone). */
+  --animate-splash-draw: splash-draw 600ms var(--ease-drawer) 200ms both;
+  --animate-splash-ring: splash-ring 300ms var(--ease-out) 450ms both;
+  --animate-splash-dot: splash-dot 260ms var(--ease-out) both;
+  --animate-splash-out: splash-out 280ms var(--ease-out) both;
+  @keyframes splash-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+  }
+  @keyframes splash-ring {
+    from {
+      opacity: 0;
+      transform: scale(0.9);
+    }
+  }
+  @keyframes splash-dot {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+  }
+  @keyframes splash-out {
+    to {
+      opacity: 0;
+      transform: scale(1.02);
+    }
+  }
+  @keyframes line-flash {
+    from {
+      background-color: var(--brand-halo);
+    }
+    to {
+      background-color: transparent;
+    }
+  }
+  @keyframes pip-out {
+    to {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+  }
+  @keyframes tooltip-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes tooltip-out {
+    from {
+      opacity: 1;
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes menu-out {
+    from {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.99);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes popover-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes popover-out {
+    from {
+      opacity: 1;
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform-origin: var(--origin, center);
+    }
+  }
+  /* A finished task's ✓ comes in where its circle was. */
+  @keyframes tick-in {
+    from {
+      opacity: 0;
+      transform: scale(0.25);
+      filter: blur(4px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+      filter: blur(0);
+    }
+  }
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: scale(0.98);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes dialog-out {
+    from {
+      opacity: 1;
+      transform: scale(1);
+      transform-origin: var(--origin, center);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.99);
+      transform-origin: var(--origin, center);
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  @keyframes drawer-out {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes sheet-in {
+    from {
+      transform: translateY(100%);
+    }
+    to {
+      transform: translateY(0);
+    }
+  }
+  @keyframes sheet-out {
+    from {
+      transform: translateY(0);
+    }
+    to {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes drawer-left-in {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+  @keyframes drawer-left-out {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-100%);
+    }
+  }
   @keyframes enter {
     from {
       opacity: 0;
@@ -248,13 +671,12 @@
   @keyframes pop-in {
     from {
       opacity: 0;
-      transform: translateY(-4px) scale(0.98);
+      transform: scale(0.97);
     }
   }
   @keyframes pop-out {
     to {
       opacity: 0;
-      transform: translateY(-2px) scale(0.98);
     }
   }
   @keyframes fade-in {
@@ -275,17 +697,6 @@
     }
     50% {
       opacity: 0.55;
-    }
-  }
-  @keyframes blink {
-    50% {
-      opacity: 0;
-    }
-  }
-  /* "Needs you" arriving: one pop, never a loop. */
-  @keyframes attention {
-    50% {
-      transform: scale(1.5);
     }
   }
   @keyframes snake-dot {
@@ -332,6 +743,10 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-warn: var(--warn);
+  --color-warn-text: var(--warn-text);
+  --color-control-off: var(--control-off);
+  --color-popover-foreground: var(--popover-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -341,12 +756,14 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-code: var(--code);
   --color-terminal: var(--terminal);
+  --color-terminal-foreground: var(--terminal-foreground);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-soft: var(--brand-soft);
   --color-brand-halo: var(--brand-halo);
   --color-done: var(--done);
   --color-done-foreground: var(--done-foreground);
+  --color-merged: var(--merged);
   --color-add: var(--add-bg);
   --color-del: var(--del-bg);
   --color-scrim: var(--scrim);
@@ -357,6 +774,16 @@
   --radius-lg: 10px;
   --radius-xl: 14px;
   --radius-2xl: 16px;
+  /* Named by role (DESIGN.md "Desktop"). */
+  --radius-chip: 4px;
+  --radius-control: 8px;
+  --radius-popover: 10px;
+  --radius-card: 12px;
+  --radius-dialog: 16px;
+  --radius-composer: 18px;
+  --radius-bubble: 16px;
+  /* The browser's phone-shaped picture-in-picture (spec 7.4.5). */
+  --radius-pip: 18px;
 }
 
 @layer base {
@@ -443,6 +870,13 @@
     pointer-events: none;
   }
 }
+/* A frequent menu not built on the shared Menu (DESIGN.md "Motion"): no enter, the 130ms exit. */
+@utility presence-menu {
+  &[data-state="closed"] {
+    animation: var(--animate-menu-out);
+    pointer-events: none;
+  }
+}
 @utility presence-fade {
   animation: var(--animate-fade-in);
   &[data-state="closed"] {
@@ -456,8 +890,8 @@
   display: grid;
   grid-template-rows: 1fr;
   transition:
-    grid-template-rows 200ms var(--ease-std),
-    opacity 160ms var(--ease-std);
+    grid-template-rows 200ms var(--ease-out),
+    opacity 160ms var(--ease-out);
   & > * {
     min-height: 0;
     overflow: hidden;
@@ -468,16 +902,128 @@
   }
 }
 
-/* Reduce Motion: nothing moves or loops; state changes stay as instant cross-fades. */
+/* Reduce Motion: nothing moves or loops. The surfaces in the motion table, the presence utilities
+   and the arrivals keep their length but only fade (their tokens swap to fade-in / fade-out below),
+   and an opacity cross-fade (`transition-opacity`) keeps its length; every other animation and
+   transition is instant. The system's setting and Zwiim's own (the reduce-motion class) do the same. */
 @media (prefers-reduced-motion: reduce) {
-  *,
+  :not(
+      [class*="animate-fade"],
+      [class*="animate-tooltip"],
+      [class*="animate-menu-out"],
+      [class*="animate-popover"],
+      [class*="animate-dialog"],
+      [class*="animate-drawer"],
+      [class*="animate-sheet"],
+      [class*="animate-pip"],
+      [class*="animate-splash-out"],
+      [class*="animate-tick"],
+      [class*="animate-pop-"],
+      [class*="animate-enter"],
+      [class*="animate-rise"],
+      [class*="presence-"]
+    ),
   ::before,
   ::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
+  }
+  :not([class*="transition-opacity"]),
+  ::before,
+  ::after {
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
+  /* A disclosure fades; its height snaps. */
+  .collapsible {
+    transition-property: opacity !important;
+    transition-duration: 160ms !important;
+  }
+  /* Reduced motion: the surfaces above only fade (opacity, no scale or slide). */
+  :root {
+    --animate-tooltip-in: fade-in 150ms var(--ease-out) both;
+    --animate-tooltip-out: fade-out 100ms var(--ease-out) both;
+    --animate-menu-out: fade-out 130ms var(--ease-out) both;
+    --animate-popover-in: fade-in 180ms var(--ease-out) both;
+    --animate-popover-out: fade-out 130ms var(--ease-out) both;
+    --animate-tick-in: fade-in 300ms var(--ease-out) both;
+    --animate-dialog-in: fade-in 250ms var(--ease-out) both;
+    --animate-dialog-out: fade-out 150ms var(--ease-out) both;
+    --animate-drawer-in: fade-in 300ms var(--ease-drawer) both;
+    --animate-drawer-out: fade-out 200ms var(--ease-drawer) both;
+    --animate-drawer-left-in: fade-in 300ms var(--ease-drawer) both;
+    --animate-drawer-left-out: fade-out 200ms var(--ease-drawer) both;
+    --animate-sheet-in: fade-in 300ms var(--ease-drawer) both;
+    --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
+    --animate-pip-out: fade-out 150ms var(--ease-out) both;
+    --animate-splash-out: fade-out 280ms var(--ease-out) both;
+    --animate-pop-in: fade-in 180ms var(--ease-out) both;
+    --animate-pop-out: fade-out 130ms var(--ease-out) both;
+    --animate-enter: fade-in 280ms var(--ease-out) both;
+    --animate-rise: fade-in 320ms var(--ease-out) both;
+  }
+}
+:root.reduce-motion
+  :not(
+    [class*="animate-fade"],
+    [class*="animate-tooltip"],
+    [class*="animate-menu-out"],
+    [class*="animate-popover"],
+    [class*="animate-dialog"],
+    [class*="animate-drawer"],
+    [class*="animate-sheet"],
+    [class*="animate-pip"],
+    [class*="animate-splash-out"],
+    [class*="animate-tick"],
+    [class*="animate-pop-"],
+    [class*="animate-enter"],
+    [class*="animate-rise"],
+    [class*="presence-"]
+  ),
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+}
+:root.reduce-motion :not([class*="transition-opacity"]),
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
+  transition-duration: 1ms !important;
+  scroll-behavior: auto !important;
+}
+/* A disclosure fades; its height snaps. */
+:root.reduce-motion .collapsible {
+  transition-property: opacity !important;
+  transition-duration: 160ms !important;
+}
+/* Reduced motion: the surfaces above only fade (opacity, no scale or slide). */
+:root.reduce-motion {
+  --animate-tooltip-in: fade-in 150ms var(--ease-out) both;
+  --animate-tooltip-out: fade-out 100ms var(--ease-out) both;
+  --animate-menu-out: fade-out 130ms var(--ease-out) both;
+  --animate-popover-in: fade-in 180ms var(--ease-out) both;
+  --animate-popover-out: fade-out 130ms var(--ease-out) both;
+  --animate-tick-in: fade-in 300ms var(--ease-out) both;
+  --animate-dialog-in: fade-in 250ms var(--ease-out) both;
+  --animate-dialog-out: fade-out 150ms var(--ease-out) both;
+  --animate-drawer-in: fade-in 300ms var(--ease-drawer) both;
+  --animate-drawer-out: fade-out 200ms var(--ease-drawer) both;
+  --animate-drawer-left-in: fade-in 300ms var(--ease-drawer) both;
+  --animate-drawer-left-out: fade-out 200ms var(--ease-drawer) both;
+  --animate-sheet-in: fade-in 300ms var(--ease-drawer) both;
+  --animate-sheet-out: fade-out 200ms var(--ease-drawer) both;
+  --animate-pip-out: fade-out 150ms var(--ease-out) both;
+  --animate-splash-out: fade-out 280ms var(--ease-out) both;
+  --animate-pop-in: fade-in 180ms var(--ease-out) both;
+  --animate-pop-out: fade-out 130ms var(--ease-out) both;
+  --animate-enter: fade-in 280ms var(--ease-out) both;
+  --animate-rise: fade-in 320ms var(--ease-out) both;
+}
+/* A theme or palette switch lands at once: transitions are off for the one frame it takes. */
+:root.switching-theme *,
+:root.switching-theme *::before,
+:root.switching-theme *::after {
+  transition: none !important;
 }
 /*
  * Book markdown (Settings → Appearance): a markdown file's preview set as a

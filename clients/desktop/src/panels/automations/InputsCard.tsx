@@ -6,7 +6,7 @@ import { errorMessage, useController } from "@/lib/host-context";
 const IN_USE = "A step still uses this file. Remove that step or replace the file.";
 const CHECK = "Shows it worked";
 const field =
-  "border-border bg-input/30 text-ui focus-visible:ring-ring min-w-0 flex-1 rounded-[10px] border px-2 py-1 outline-none focus-visible:ring-2";
+  "border-border bg-input/30 text-ui focus-visible:ring-ring min-w-0 flex-1 rounded-popover border px-2 py-1 outline-none focus-visible:ring-2";
 
 /** `240 KB`, `3.1 MB`. */
 function sizeText(bytes: number): string {

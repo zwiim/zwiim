@@ -9,7 +9,7 @@
 import { ZwiimClientError } from "../client/errors";
 import type { KeyPairingInvitation } from "../types/protocol";
 import { isValidHostId, relayCloseError, type CloudClient } from "./cloud";
-import { decodeKey } from "./keys";
+import { decodeKey, encodeKey } from "./keys";
 import { connectTunnel } from "./tunnel";
 
 const FIELDS = ["v", "host_id", "host_static_pubkey", "code", "expires_at"];
@@ -24,12 +24,51 @@ export function isValidDeviceId(deviceId: string): boolean {
   return deviceId.length > 0 && deviceId.length <= MAX_DEVICE_ID_LEN && /^[A-Za-z0-9_-]+$/.test(deviceId);
 }
 
+/** How a pairing link starts: `zwiim://pair?invite=<the invitation's JSON, base64url>`. */
+export const PAIRING_LINK_PREFIX = "zwiim://pair?invite=";
+/** Longer than any invitation's link; a longer one is refused unread. */
+const MAX_LINK_LEN = 2048;
+
 /**
- * Read a host's pairing QR payload (its JSON text). Throws `pairing_invalid`
- * for anything that is not exactly a v2 invitation, and `pairing_expired`
- * once its code has expired.
+ * The pairing link for another computer: today's v2 invitation, exactly as the
+ * QR carries it, wrapped so a click opens Zwiim. Nothing is added or left out,
+ * so trust is the QR's: the pinned host key and the one-time code.
+ */
+export function pairingLink(invitation: KeyPairingInvitation): string {
+  return PAIRING_LINK_PREFIX + encodeKey(new TextEncoder().encode(JSON.stringify(invitation)));
+}
+
+/** Whether `text` is meant as a pairing link (well formed or not). */
+export function isPairingLink(text: string): boolean {
+  return /^zwiim:\/\/pair\b/i.test(text.trim());
+}
+
+/** The invitation's JSON inside a pairing link; throws `pairing_invalid` for a damaged one. */
+function linkPayload(text: string): string {
+  const link = text.trim();
+  const damaged = () => invalid("This pairing link is damaged. Copy it again from the host.");
+  if (link.length > MAX_LINK_LEN || !link.startsWith(PAIRING_LINK_PREFIX)) throw damaged();
+  const encoded = link.slice(PAIRING_LINK_PREFIX.length);
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded)) throw damaged();
+  try {
+    const padded = encoded.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((encoded.length + 3) % 4);
+    const binary = atob(padded);
+    // An invitation is printable ASCII (JSON of ids, base64url and a timestamp), so its
+    // bytes are its text: no TextDecoder, which React Native's engine may lack.
+    if (!/^[\x20-\x7e]*$/.test(binary)) throw damaged();
+    return binary;
+  } catch {
+    throw damaged();
+  }
+}
+
+/**
+ * Read a host's pairing invitation: the QR's JSON text, or a pairing link
+ * that wraps it. Throws `pairing_invalid` for anything that is not exactly a
+ * v2 invitation, and `pairing_expired` once its code has expired.
  */
 export function parsePairingInvitation(text: string, now: number = Date.now()): KeyPairingInvitation {
+  if (isPairingLink(text)) text = linkPayload(text);
   let raw: unknown;
   try {
     raw = JSON.parse(text.trim());

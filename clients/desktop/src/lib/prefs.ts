@@ -3,6 +3,7 @@
 // workspace or session the host no longer lists is simply ignored.
 
 import type { ConnectionMode } from "@zwiim/sdk";
+import { PANEL, SIDEBAR } from "./shell";
 
 const PREFIX = "zwiim.desktop.";
 
@@ -70,10 +71,6 @@ export function rememberSidebarFolds(folds: SidebarFolds): void {
   write("folds", folds);
 }
 
-export const SIDEBAR_MIN = 200;
-export const SIDEBAR_MAX = 480;
-const SIDEBAR_DEFAULT = 256;
-
 export interface SidebarLayout {
   width: number;
   collapsed: boolean;
@@ -81,9 +78,10 @@ export interface SidebarLayout {
 
 export function sidebarLayout(): SidebarLayout {
   const v = read<Partial<SidebarLayout>>("sidebar", {});
-  const width = typeof v.width === "number" ? v.width : SIDEBAR_DEFAULT;
+  const width = typeof v.width === "number" ? v.width : SIDEBAR.initial;
+  // A width stored under older, wider ranges clamps into today's.
   return {
-    width: Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)),
+    width: Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, width)),
     collapsed: v.collapsed === true,
   };
 }
@@ -92,9 +90,6 @@ export function rememberSidebar(layout: SidebarLayout): void {
   write("sidebar", layout);
 }
 
-export const PANEL_MIN = 300;
-export const PANEL_MAX = 720;
-const PANEL_DEFAULT = 400;
 export const TERMINAL_MIN = 0.2;
 export const TERMINAL_MAX = 0.8;
 const TERMINAL_DEFAULT = 0.4;
@@ -109,10 +104,10 @@ export interface PanelLayout {
 
 export function panelLayout(): PanelLayout {
   const v = read<Partial<PanelLayout>>("panel", {});
-  const width = typeof v.width === "number" ? v.width : PANEL_DEFAULT;
+  const width = typeof v.width === "number" ? v.width : PANEL.initial;
   const terminal = typeof v.terminal === "number" ? v.terminal : TERMINAL_DEFAULT;
   return {
-    width: Math.min(PANEL_MAX, Math.max(PANEL_MIN, width)),
+    width: Math.min(PANEL.max, Math.max(PANEL.min, width)),
     collapsed: v.collapsed === true,
     terminal: Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, terminal)),
     terminalCollapsed: v.terminalCollapsed === true,
@@ -150,8 +145,6 @@ export interface ModelRef {
   model: string;
 }
 
-const MAX_RECENT_MODELS = 5;
-
 function modelRefs<T extends ModelRef>(key: string, pick: (v: Partial<T>) => T | null): T[] {
   const v = read<unknown>(key, []);
   return Array.isArray(v) ? v.flatMap((e) => (e && typeof e === "object" ? (pick(e as Partial<T>) ?? []) : [])) : [];
@@ -175,18 +168,6 @@ export function toggleFavoriteModel(ref: ModelRef): boolean {
   const on = !all.some((f) => sameModel(f, ref));
   write("models.favorites", on ? [...all, { agent: ref.agent, model: ref.model }] : all.filter((f) => !sameModel(f, ref)));
   return on;
-}
-
-export function recentModels(): (ModelRef & { effort: string | null })[] {
-  return modelRefs<ModelRef & { effort: string | null }>("models.recent", (v) => {
-    const ref = refOf(v);
-    return ref && { ...ref, effort: typeof v.effort === "string" ? v.effort : null };
-  });
-}
-
-export function rememberRecentModel(ref: ModelRef, effort: string | null): void {
-  const rest = recentModels().filter((r) => !sameModel(r, ref));
-  write("models.recent", [{ agent: ref.agent, model: ref.model, effort }, ...rest].slice(0, MAX_RECENT_MODELS));
 }
 
 /** The effort last chosen on a model; effort belongs to the model. */
@@ -305,6 +286,15 @@ export function rememberFonts(patch: Partial<Fonts>): void {
   write("fonts", { ...fonts(), ...patch });
 }
 
+/** The terminal stays dark whatever the window's theme ("Always dark" in its ⋯ menu). */
+export function terminalDark(): boolean {
+  return read<unknown>("terminal_dark", false) === true;
+}
+
+export function rememberTerminalDark(on: boolean): void {
+  write("terminal_dark", on);
+}
+
 /** Whether code draws a font's ligatures, `!=` and `=>` as one glyph each. */
 export function codeLigatures(): boolean {
   return read<unknown>("code_ligatures", true) !== false;
@@ -312,6 +302,26 @@ export function codeLigatures(): boolean {
 
 export function rememberCodeLigatures(on: boolean): void {
   write("code_ligatures", on);
+}
+
+/** The window's color set: warm neutrals, or the cooler greys. */
+export type Palette = "warm" | "cool";
+
+export function palette(): Palette {
+  return read<unknown>("palette", "warm") === "cool" ? "cool" : "warm";
+}
+
+export function rememberPalette(value: Palette): void {
+  write("palette", value);
+}
+
+/** Whether Zwiim stops its own animations even when the system allows them. */
+export function reduceMotion(): boolean {
+  return read<unknown>("reduce_motion", false) === true;
+}
+
+export function rememberReduceMotion(on: boolean): void {
+  write("reduce_motion", on);
 }
 
 /** Whether the dark theme draws with less contrast: lifted greys, dimmer text. */
@@ -371,6 +381,33 @@ export function rememberDiffLayout(value: DiffLayout): void {
   write("diff_layout", value);
 }
 
+/** The Diff tab leaves out changes that only touch whitespace. */
+export function diffHideWhitespace(): boolean {
+  return read<unknown>("diff_hide_whitespace", false) === true;
+}
+
+export function rememberDiffHideWhitespace(on: boolean): void {
+  write("diff_hide_whitespace", on);
+}
+
+/** The Files list shows what `.gitignore` names. */
+export function filesIgnored(): boolean {
+  return read<unknown>("files_ignored", false) === true;
+}
+
+export function rememberFilesIgnored(on: boolean): void {
+  write("files_ignored", on);
+}
+
+/** The Files list shows dotfiles. */
+export function filesHidden(): boolean {
+  return read<unknown>("files_hidden", false) === true;
+}
+
+export function rememberFilesHidden(on: boolean): void {
+  write("files_hidden", on);
+}
+
 /** Which key sends a message: Enter (Shift+Enter for a new line), or Mod+Enter (Enter for a new line). */
 export type SendKey = "enter" | "mod_enter";
 
@@ -411,13 +448,17 @@ export function rememberAlwaysShowContext(on: boolean): void {
   write("always_show_context", on);
 }
 
-/** Whether a reply shows every tool call on its own row and its thinking open, folding nothing. */
-export function expandToolCalls(): boolean {
-  return read<unknown>("expand_tool_calls", false) === true;
+/**
+ * Whether a finished turn's work (its thinking, tool calls and the messages
+ * between them) starts folded under its one line. On unless turned off;
+ * someone who had every tool call shown keeps their turns open.
+ */
+export function foldFinishedTurns(): boolean {
+  return read<unknown>("fold_finished_turns", read<unknown>("expand_tool_calls", false) !== true) !== false;
 }
 
-export function rememberExpandToolCalls(on: boolean): void {
-  write("expand_tool_calls", on);
+export function rememberFoldFinishedTurns(on: boolean): void {
+  write("fold_finished_turns", on);
 }
 
 /** Whether a pull request waiting on checks offers Auto-merge. Off leaves plain Merge. */
@@ -484,4 +525,16 @@ export function voice(): VoicePrefs {
 
 export function rememberVoice(patch: Partial<VoicePrefs>): void {
   write("voice", { ...voice(), ...patch });
+}
+
+/** What happens when an agent opens a page (spec 7.4): show it in the Browser tab, show it small, or neither. */
+export type BrowserAutoOpen = "show" | "small" | "off";
+
+export function browserAutoOpen(): BrowserAutoOpen {
+  const v = read<unknown>("browser_auto_open", "show");
+  return v === "small" || v === "off" ? v : "show";
+}
+
+export function rememberBrowserAutoOpen(value: BrowserAutoOpen): void {
+  write("browser_auto_open", value);
 }

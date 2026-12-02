@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_CAPABILITIES,
   clockTime,
@@ -15,12 +15,15 @@ import {
 } from "@zwiim/sdk";
 import { FileLinksContext, linkText, Markdown, workspaceFile, type FileLinks } from "@/components/Markdown";
 import { errorMessage, HostProvider } from "@/lib/host-context";
-import { rememberExpandToolCalls } from "@/lib/prefs";
+import { rememberFoldFinishedTurns } from "@/lib/prefs";
 import { dropForkedDraft, forkedDraft } from "@/panels/forkedDraft";
 import { RequestCard } from "@/panels/RequestCard";
+import { rowGap } from "@/panels/Transcript";
 import { SessionPanel } from "@/panels/SessionPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
+// Most tests read a turn's rows: its fold starts open. The fold's own tests turn this back on.
+beforeEach(() => rememberFoldFinishedTurns(false));
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
@@ -66,7 +69,50 @@ async function openSession(t: FakeTransport, links?: FileLinks, onOpenSession?: 
   return { controller, frame };
 }
 
+describe("rowGap", () => {
+  it("starts a turn 24px down, spaces blocks 16px, and packs tool and thinking rows at 2px", () => {
+    expect(rowGap("prose", "user")).toBe("mt-6");
+    expect(rowGap("tool", "user")).toBe("mt-6");
+    expect(rowGap("user", "prose")).toBe("mt-4");
+    expect(rowGap("prose", "tool")).toBe("mt-4");
+    expect(rowGap("tool", "prose")).toBe("mt-4");
+    expect(rowGap("tool", "tool")).toBe("mt-0.5");
+    expect(rowGap("thought", "tool")).toBe("mt-0.5");
+    expect(rowGap("tool", "thought")).toBe("mt-0.5");
+    expect(rowGap(null, "prose")).toBe("");
+  });
+});
+
 describe("transcript", () => {
+  it("spaces a reply's rows by kind and a turn's start more", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t0", "user", [{ type: "text", text: "go" }]),
+        turn("t1", "assistant", [
+          { type: "text", text: "First" },
+          { type: "tool_call", tool_call_id: "c1", title: "Read", input_preview: "a.txt", status: "completed" },
+          { type: "tool_call", tool_call_id: "c2", title: "Read", input_preview: "b.txt", status: "completed" },
+          { type: "text", text: "Then" },
+        ]),
+        turn("t2", "user", [{ type: "text", text: "again" }]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const rows = [...screen.getByTestId("history").querySelectorAll(":scope > [data-index]")];
+    expect(rows.map((r) => /\bpt-\S+/.exec(r.className)?.[0] ?? "")).toEqual(["", "pt-4", "pt-6"]);
+    // The reply: its fold line, then its answer 16px below.
+    const reply = rows[1]!.querySelector(":scope > div")!;
+    const kids = [...reply.children];
+    expect(kids.map((k) => k.getAttribute("data-testid") ?? k.textContent)).toEqual(["turn-fold", "markdown"]);
+    expect(kids.map((k) => /\bmt-\S+/.exec(k.className)?.[0] ?? "")).toEqual(["", "mt-4"]);
+    // Inside the fold, a message sits 8px clear of the steps, the steps 2px apart.
+    const inside = [...screen.getByTestId("turn-fold").querySelector(".collapsible > div > div")!.children];
+    expect(inside.map((k) => /\bmt-\S+/.exec(k.className)?.[0] ?? "")).toEqual(["", "mt-2", "mt-0.5"]);
+    controller.dispose();
+  });
+
   it("renders markdown and code blocks, never raw HTML", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
@@ -125,6 +171,10 @@ describe("transcript", () => {
     expect(row.getAttribute("aria-expanded")).toBe("true");
     expect(calls[0]!.textContent).toContain("main.rs");
     expect(calls[1]!.getAttribute("data-status")).toBe("failed");
+    expect(calls[1]!.textContent).toContain("failed");
+    // What a row opens to mounts only once it is open.
+    expect(screen.queryByText("no such file")).toBeNull();
+    fireEvent.click(within(calls[1]!).getByRole("button"));
     // The result is shown with its call, not again on its own.
     expect(screen.getAllByText("no such file")).toHaveLength(1);
     controller.dispose();
@@ -153,6 +203,40 @@ describe("transcript", () => {
     controller.dispose();
   });
 
+  it("shows why an attach failed, as an alert", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "error", error: { code: "session_gone", message: "That session is gone.", status: 404 } });
+    expect(screen.getByRole("alert").textContent).toContain("That session is gone.");
+    controller.dispose();
+  });
+
+  describe("status announcements", () => {
+    const said = () => screen.getByTestId("session-announcement").textContent;
+    it("says Done when a working turn ends", async () => {
+      const t = new FakeTransport();
+      const { controller, frame } = await openSession(t);
+      await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+      expect(said()).toBe("");
+      await frame({ type: "snapshot", epoch: "e", event_seq: 2, snapshot: snapshot({ status: "connected" }) });
+      expect(said()).toBe("Done");
+      controller.dispose();
+    });
+
+    it("says nothing for a session that opens already waiting or failed", async () => {
+      const t = new FakeTransport();
+      const { controller, frame } = await openSession(t);
+      await frame({
+        type: "snapshot",
+        epoch: "e",
+        event_seq: 1,
+        snapshot: snapshot({ last_error: { code: "turn_failed", message: "boom" } as never }),
+      });
+      expect(said()).toBe("");
+      controller.dispose();
+    });
+  });
+
   it("shows live tool calls as they run and finish, with edits as a diff", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);
@@ -163,7 +247,7 @@ describe("transcript", () => {
     });
     expect(screen.getByTestId("tool-call").textContent).toContain("running");
     // The verb in the title reads once, the file as what it works on.
-    expect(screen.getByTestId("tool-call").textContent).toBe("Edita.txtrunning");
+    expect(screen.getByTestId("tool-call").textContent).toBe("Edit a.txtrunning");
     await frame({
       type: "event",
       event: { session_id: "s1", seq: 3, type: "agent.tool_call_update", payload: { tool_call_id: "k", title: null, status: "completed", content: "--- a.txt\n+++ a.txt\n-old\n+new\n" } },
@@ -171,10 +255,10 @@ describe("transcript", () => {
     const call = screen.getByTestId("tool-call");
     expect(call.textContent).toContain("done");
     expect(within(call).getByTestId("diff-counts").textContent).toBe("+1−1");
-    // Nothing opens inside the transcript; the file shows its change in a card over it.
+    // The change opens in place, under its row.
     expect(call.querySelector("[data-kind]")).toBeNull();
-    fireEvent.click(within(call).getByRole("button", { name: "a.txt" }));
-    const lines = [...screen.getByTestId("hover-card").querySelectorAll("[data-kind]")].map((d) => [d.getAttribute("data-kind"), d.textContent]);
+    fireEvent.click(within(call).getByRole("button"));
+    const lines = [...call.querySelectorAll("[data-kind]")].map((d) => [d.getAttribute("data-kind"), d.textContent]);
     expect(lines).toEqual([
       ["del", "-old"],
       ["add", "+new"],
@@ -319,63 +403,65 @@ describe("transcript", () => {
     });
     const { controller } = await openSession(t);
     const [edit, write] = screen.getAllByTestId("tool-call");
-    // Only the file opens the change; the row itself opens nothing.
-    const file = within(edit!).getByRole("button");
-    expect(file.textContent).toBe("app.ts");
-    expect(file.getAttribute("title")).toBe("/w/src/app.ts");
+    // The row reads the file by its name; its path sits in the chip.
+    const row = within(edit!).getByRole("button");
+    expect(within(row).getByTestId("row-words").textContent).toBe("Edit app.ts");
+    expect(row.querySelector("code")?.textContent).toBe("/w/src/app.ts");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+1−1");
-    expect(file.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(file);
-    expect(file.getAttribute("aria-expanded")).toBe("true");
-    const diff = within(screen.getByTestId("hover-card")).getByTestId("diff");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    // The hunk opens in place, under the row.
+    const diff = within(edit!).getByTestId("diff");
     expect(diff.textContent).toContain("/w/src/app.ts");
     expect([...diff.querySelectorAll("[data-kind]")].map((d) => d.textContent)).toEqual(["99a", "10-b", "10+c"]);
     expect(edit!.textContent).not.toContain("old_string");
     // Without a diff from the agent, the change is read from the input.
     expect(within(write!).getByTestId("diff-counts").textContent).toBe("+2−0");
-    fireEvent.click(file);
-    expect(screen.queryByTestId("hover-card")).toBeNull();
     fireEvent.click(within(write!).getByRole("button"));
-    expect([...screen.getByTestId("hover-card").querySelectorAll("[data-kind]")].map((d) => d.textContent)).toEqual(["+x", "+y"]);
+    expect([...write!.querySelectorAll("[data-kind]")].map((d) => d.textContent)).toEqual(["+x", "+y"]);
     expect(write!.textContent).not.toContain("File created");
     controller.dispose();
   });
 
-  it("shows an edit's change while the pointer rests on its file", async () => {
+  it("shows a row's raw target whole in a tooltip, and its icon as + to open and − to close", async () => {
     const t = new FakeTransport();
+    const path = "/w/a/very/deep/folder/that/goes/on/and/on/a.ts";
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
       turns: [
         turn("t1", "assistant", [
-          { type: "tool_call", tool_call_id: "c1", title: "Edit", input_preview: JSON.stringify({ file_path: "/w/a.ts", old_string: "a", new_string: "b" }), status: null },
+          { type: "tool_call", tool_call_id: "c1", title: "Edit", input_preview: JSON.stringify({ file_path: path, old_string: "a", new_string: "b" }), status: null },
         ]),
       ],
     });
     const { controller } = await openSession(t);
     const call = screen.getByTestId("tool-call");
-    const file = within(call).getByRole("button", { name: "a.ts" });
+    const row = within(call).getByRole("button");
+    const chip = row.querySelector("code")!;
+    expect(chip.className).toContain("truncate");
+    expect(chip.className).toContain("rounded-chip");
     vi.useFakeTimers();
     try {
-      // The rest of the row does nothing.
-      fireEvent.mouseEnter(within(call).getByText("Edit"));
-      act(() => void vi.advanceTimersByTime(200));
-      expect(screen.queryByTestId("hover-card")).toBeNull();
-      fireEvent.mouseEnter(file);
-      expect(screen.queryByTestId("hover-card")).toBeNull();
-      act(() => void vi.advanceTimersByTime(200));
-      const card = screen.getByTestId("hover-card");
-      expect(card.getAttribute("role")).toBe("tooltip");
-      // The pointer can move from the file into the card.
-      fireEvent.mouseLeave(file);
-      fireEvent.mouseEnter(card);
-      act(() => void vi.advanceTimersByTime(200));
-      expect(screen.getByTestId("hover-card")).toBeTruthy();
-      fireEvent.mouseLeave(card);
-      act(() => void vi.advanceTimersByTime(200));
-      expect(screen.queryByTestId("hover-card")).toBeNull();
+      fireEvent.pointerEnter(chip.parentElement!);
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByRole("tooltip").textContent).toBe(path);
     } finally {
       vi.useRealTimers();
     }
+    // A long target is cut to fit; the verb stays whole.
+    const words = within(row).getByTestId("row-words");
+    expect(words.className).toContain("min-w-0");
+    expect(words.lastElementChild!.className).toContain("truncate");
+    expect(words.lastElementChild!.textContent).toBe("a.ts");
+    // Closed, the + shows on hover and on keyboard focus; open, the − stays.
+    const [plus, minus] = [row.querySelector(".lucide-plus")!, row.querySelector(".lucide-minus")!];
+    expect(plus.getAttribute("class")).toContain("group-hover/row:opacity-100");
+    expect(plus.getAttribute("class")).toContain("group-focus-visible/row:opacity-100");
+    expect(minus.getAttribute("class")).toContain("opacity-0");
+    fireEvent.click(row);
+    expect(row.querySelector(".lucide-minus")!.getAttribute("class")).toContain("opacity-100");
+    expect(row.querySelector(".lucide-plus")!.getAttribute("class")).not.toContain("group-hover/row:opacity-100");
     controller.dispose();
   });
 
@@ -394,6 +480,10 @@ describe("transcript", () => {
     const [full, empty] = screen.getAllByTestId("thought");
     const row = within(full!).getByRole("button");
     expect(within(full!).getByTestId("thought-preview").textContent).toBe("Planning the fix");
+    // The preview gives way before "Thinking" does, and the words never spill under it.
+    expect(within(full!).getByTestId("thought-preview").parentElement!.className).toContain("shrink-[999]");
+    expect(within(full!).getByTestId("row-words").className).toContain("overflow-hidden");
+    expect(row.querySelector(".lucide-brain")).toBeTruthy();
     fireEvent.click(row);
     expect(row.getAttribute("aria-expanded")).toBe("true");
     expect(within(full!).queryByTestId("thought-preview")).toBeNull();
@@ -465,22 +555,19 @@ describe("transcript", () => {
     expect([...run!.querySelectorAll("pre")].map((p) => p.textContent)).toEqual(["$ cd src && ls\nwc -l a.rs", "a.rs"]);
 
     // A patch reads as its files and their changes.
-    expect(edit!.textContent).toContain("Edit");
     const files = within(edit!).getByRole("button");
-    expect(files.textContent).toBe("2 files");
-    expect(files.getAttribute("title")).toBe("/w/src/app.ts\n/w/src/new.ts");
+    expect(within(files).getByTestId("row-words").textContent).toBe("Edit 2 files");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+3−1");
     fireEvent.click(files);
-    const diffs = within(screen.getByTestId("hover-card")).getAllByTestId("diff");
+    const diffs = within(edit!).getAllByTestId("diff");
     expect(diffs.map((d) => [...d.querySelectorAll("[data-kind]")].map((l) => l.textContent))).toEqual([
       ["a", "-b", "+c"],
       ["+x", "+y"],
     ]);
     expect(edit!.textContent).not.toContain("*** Begin Patch");
-    fireEvent.click(files);
 
-    expect(write!.textContent).toContain("Write");
-    expect(within(write!).getByRole("button").textContent).toBe("b.md");
+    expect(within(write!).getByTestId("row-words").textContent).toBe("Write b.md");
+    expect(write!.querySelector("code")?.textContent).toBe("/w/b.md");
     expect(row(input!)).toContain("Input|npm run dev");
     expect(row(ask!)).toContain("Ask|Which mode?");
     expect(row(script!)).toContain("Script|const a = 1;");
@@ -512,18 +599,20 @@ describe("transcript", () => {
     // The Host titles Zwiim's own Git tools in words, whatever the agent called them.
     await call(10, "k8", "Create pull request", "other", "Opened #12 · https://github.com/o/r/pull/12");
     const [run, edit, read, search, list, mcp, quoted, pr] = screen.getAllByTestId("tool-call");
-    expect(pr!.textContent).toBe("Create pull requestrunningOpened #12 · https://github.com/o/r/pull/12");
+    expect(pr!.textContent).toBe("Create pull requestrunning");
+    fireEvent.click(within(pr!).getByRole("button"));
+    expect(pr!.textContent).toContain("Opened #12 · https://github.com/o/r/pull/12");
     fireEvent.click(within(run!).getByRole("button"));
     expect([...run!.querySelectorAll("pre")].map((p) => p.textContent)).toEqual(["$ ls -la && cat notes.txt", "notes.txt\nalpha"]);
     expect(edit!.textContent).toContain("Edit");
     expect(edit!.textContent).not.toContain("Editing files");
-    expect(within(edit!).getByRole("button").textContent).toBe("2 files");
+    expect(within(edit!).getByTestId("row-words").textContent).toBe("Edit 2 files");
     expect(within(edit!).getByTestId("diff-counts").textContent).toBe("+2−1");
-    expect(read!.textContent).toBe("Reada.tsrunning");
-    expect(read!.querySelector("code")?.getAttribute("title")).toBe("src/a.ts");
+    expect(read!.textContent).toBe("Read a.tssrc/a.tsrunning");
+    expect(read!.querySelector("code")?.textContent).toBe("src/a.ts");
     expect(search!.textContent).toBe("Search'todo' in srcrunning");
-    expect(list!.textContent).toBe("Listsrcrunning");
-    expect(mcp!.textContent).toBe("session_infozwiimrunning");
+    expect(list!.textContent).toBe("List filessrcrunning");
+    expect(mcp!.textContent).toBe("Ask zwiimsession_inforunning");
     // `zsh -lc "…"`: the script, not the shell word.
     expect(quoted!.querySelector("code")?.textContent).toBe(`sed -n '1,9p' a.jsx && echo "hi"`);
     controller.dispose();
@@ -581,7 +670,12 @@ describe("transcript", () => {
     // Positioned, so nothing absolutely placed inside (screen-reader labels)
     // escapes it and scrolls the whole window.
     expect(el.className).toContain("relative");
-    fireEvent.click(screen.getByText("Jump to latest"));
+    // In the composer's top gutter, over no text.
+    const button = screen.getByRole("button", { name: "Jump to latest" });
+    expect(el.contains(button)).toBe(false);
+    expect(el.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button.className).not.toMatch(/\babsolute\b/);
+    fireEvent.click(button);
     // It glides down rather than jumping.
     expect(el.scrollTop).toBe(100);
     await vi.waitFor(() => expect(el.scrollTop).toBe(700), { timeout: 3000 });
@@ -812,72 +906,193 @@ describe("reset to a message", () => {
   });
 });
 
-describe("tool runs", () => {
+describe("turn folds", () => {
   const call = (id: string, title: string, input: string) =>
     ({ type: "tool_call", tool_call_id: id, title, input_preview: input, status: null }) as const;
   const result = (id: string, is_error = false) =>
     ({ type: "tool_result", tool_call_id: id, output_preview: "out", is_error }) as const;
+  const line = (fold: HTMLElement) => fold.querySelector<HTMLButtonElement>(":scope button")!;
+  beforeEach(() => rememberFoldFinishedTurns(true));
 
-  it("folds three or more tool calls in a row into one row that opens to list them", async () => {
+  it("folds a finished turn's work under one line, its answer after it", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
       turns: [
+        turn("u1", "user", [{ type: "text", text: "go" }]),
         turn("t1", "assistant", [
-          call("c1", "Read", "a.ts"),
+          { type: "text", text: "Looking first." },
+          { type: "thought", text: "Planning" },
+          call("c1", "Read", JSON.stringify({ file_path: "a.ts" })),
           result("c1"),
-          call("c2", "Read", "b.ts"),
+          call("c2", "Bash", JSON.stringify({ command: "cargo test" })),
           result("c2", true),
           { type: "text", text: " " },
-          call("c3", "Read", "c.ts"),
-          result("c3"),
-          { type: "text", text: "Looked around." },
-          call("c4", "Read", "d.ts"),
-          call("c5", "Read", "e.ts"),
+          { type: "text", text: "Lock added." },
+          call("c3", "Edit", JSON.stringify({ file_path: "a.ts", old_string: "a", new_string: "b" })),
+          call("c4", "Bash", JSON.stringify({ command: "cargo clippy" })),
+          { type: "text", text: "All done." },
         ]),
       ],
     });
     const { controller } = await openSession(t);
-    // A blank text does not split the run; a reply does, and two in a row stay as they are.
-    const run = screen.getByTestId("tool-run");
-    const row = within(run).getAllByRole("button")[0]!;
-    expect(row.textContent).toBe("3 tool calls 1 failed");
-    expect(within(run).getAllByTestId("tool-call")).toHaveLength(3);
-    expect(screen.getAllByTestId("tool-call")).toHaveLength(5);
-    expect(row.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(row);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
+    const fold = screen.getByTestId("turn-fold");
+    const button = line(fold);
+    // A blank text is no message; the answer after the last step is not in the fold.
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("4 tool calls · 2 messages");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    // The line's outdent sits on its wrapper, not the button: pulled out by its own margin, the button
+    // was wider than the wrapper sized to it and its words were cut ("1 a…").
+    expect(button.className).not.toMatch(/(^|\s)-mx-2(\s|$)/);
+    expect(button.parentElement!.className).toMatch(/(^|\s)-mx-2(\s|$)/);
+    // Folded: each kind's icon, its count past one, and the counts in words for a screen reader.
+    const kinds = within(fold).getByTestId("fold-kinds");
+    expect(kinds.querySelector(".lucide-file-text")).toBeTruthy();
+    expect(kinds.querySelector(".lucide-file-pen")).toBeTruthy();
+    expect(kinds.querySelector(".lucide-terminal")!.parentElement!.textContent).toBe("2, 2 commands");
+    expect(button.textContent).toContain("1 file read");
+    expect(button.textContent).toContain("1 file edited");
+    // Nothing it holds is mounted; the answer shows.
+    expect(screen.queryAllByTestId("tool-call")).toHaveLength(0);
+    expect(screen.queryByText("Looking first.")).toBeNull();
+    expect(screen.getByText("All done.")).toBeTruthy();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).queryByTestId("fold-kinds")).toBeNull();
+    expect(within(fold).getAllByTestId("tool-call")).toHaveLength(4);
+    expect(within(fold).getByTestId("thought")).toBeTruthy();
+    expect(within(fold).getByText("Lock added.")).toBeTruthy();
+    expect(within(fold).queryByText("All done.")).toBeNull();
+    // No card around it: the steps and messages sit right in the fold.
+    expect(within(fold).getAllByTestId("tool-call")[0]!.parentElement!.className).toContain("flex-col");
     controller.dispose();
   });
 
-  it("folds nothing and opens thinking where every tool call shows", async () => {
-    rememberExpandToolCalls(true);
+  it("folds a reply recorded as several turns under one line, its answer after it", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
       turns: [
-        turn("t1", "assistant", [
-          { type: "thought", text: "Planning the fix" },
-          call("c1", "Read", "a.ts"),
-          call("c2", "Read", "b.ts"),
-          call("c3", "Read", "c.ts"),
+        turn("u1", "user", [{ type: "text", text: "news?" }]),
+        turn("a1", "assistant", [{ type: "thought", text: "Find a search tool" }]),
+        turn("a2", "assistant", [call("c1", "ToolSearch", JSON.stringify({ query: "select:WebSearch" })), result("c1")]),
+        turn("a3", "assistant", [{ type: "text", text: "Searching now." }]),
+        turn("a4", "assistant", [
+          { type: "tool_call", tool_call_id: "s1", title: "Task", input_preview: null, status: "completed", subagent: { description: "Dig", blocks: [{ type: "text", text: "dug" }] } },
         ]),
+        turn("a5", "assistant", [{ type: "thought", text: "Summarise" }, call("c2", "WebSearch", JSON.stringify({ query: "tech news" })), result("c2")]),
+        turn("a6", "assistant", [{ type: "text", text: "Here is the news." }]),
+        turn("u2", "user", [{ type: "text", text: "thanks" }]),
+        turn("a7", "assistant", [{ type: "text", text: "Any time." }]),
       ],
     });
     const { controller } = await openSession(t);
-    expect(screen.queryByTestId("tool-run")).toBeNull();
-    expect(screen.getAllByTestId("tool-call")).toHaveLength(3);
-    const thought = within(screen.getByTestId("thought")).getByRole("button");
-    expect(thought.getAttribute("aria-expanded")).toBe("true");
-    // Closed by hand, it stays closed; folding comes back when the setting goes off.
-    fireEvent.click(thought);
-    expect(thought.getAttribute("aria-expanded")).toBe("false");
-    act(() => rememberExpandToolCalls(false));
-    expect(screen.getByTestId("tool-run")).toBeTruthy();
+    const fold = screen.getByTestId("turn-fold");
+    expect(screen.getAllByTestId("turn-fold")).toEqual([fold]);
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls · 1 agent · 1 message");
+    expect(line(fold).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Here is the news.")).toBeTruthy();
+    fireEvent.click(line(fold));
+    expect(within(fold).getAllByTestId("thought")).toHaveLength(2);
+    expect(within(fold).getAllByTestId("tool-call")).toHaveLength(2);
+    expect(within(fold).getByTestId("subagent-card")).toBeTruthy();
+    expect(within(fold).getByText("Searching now.")).toBeTruthy();
+    expect(within(fold).queryByText("Here is the news.")).toBeNull();
     controller.dispose();
   });
 
-  it("folds a live run as it grows, its count shimmering while one runs", async () => {
+  it("keeps a reply recorded as several turns in one fold while it runs, and folds it when it ends", async () => {
+    const t = new FakeTransport();
+    const user = turn("u1", "user", [{ type: "text", text: "go" }]);
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [user, turn("a1", "assistant", [{ type: "thought", text: "Plan" }]), turn("a2", "assistant", [call("c1", "Read", "a.ts"), result("c1")])],
+    });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame({
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "agent.tool_call", payload: { tool_call_id: "c2", title: "Read b.ts", kind: "read", status: "in_progress", content: null } },
+    });
+    const fold = () => screen.getByTestId("turn-fold");
+    expect(screen.getAllByTestId("turn-fold")).toHaveLength(1);
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold()).getAllByTestId("tool-call")).toHaveLength(2);
+    expect(within(fold()).getByTestId("thought")).toBeTruthy();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        user,
+        turn("a1", "assistant", [{ type: "thought", text: "Plan" }]),
+        turn("a2", "assistant", [call("c1", "Read", "a.ts"), result("c1")]),
+        turn("a3", "assistant", [call("c2", "Read", "b.ts"), result("c2")]),
+        turn("a4", "assistant", [{ type: "text", text: "Both read." }]),
+      ],
+    });
+    await frame({ type: "event", event: { session_id: "s1", seq: 3, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
+    await act(() => tick());
+    expect(screen.getAllByTestId("turn-fold")).toHaveLength(1);
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("false");
+    expect(within(fold()).getByTestId("fold-text").textContent).toBe("2 tool calls");
+    expect(screen.getByText("Both read.")).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("starts finished turns open when the setting is off, and folds them when it comes back on", async () => {
+    rememberFoldFinishedTurns(false);
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [turn("t1", "assistant", [call("c1", "Read", "a.ts"), { type: "text", text: "ok" }])],
+    });
+    const { controller } = await openSession(t);
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByTestId("tool-call")).toHaveLength(1);
+    act(() => rememberFoldFinishedTurns(true));
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    controller.dispose();
+  });
+
+  it("has no fold line for a reply with nothing but its answer", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [turn("t1", "assistant", [{ type: "text", text: "Just words." }])],
+    });
+    const { controller } = await openSession(t);
+    expect(screen.queryByTestId("turn-fold")).toBeNull();
+    expect(screen.getByText("Just words.")).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("folds or opens every turn with ⌥-click, until one is toggled on its own", async () => {
+    const t = new FakeTransport();
+    const work = (id: string) => [call(`${id}a`, "Read", "a.ts"), { type: "text", text: `answer ${id}` }] as HistoryTurn["blocks"];
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("u1", "user", [{ type: "text", text: "one" }]),
+        turn("t1", "assistant", work("1")),
+        turn("u2", "user", [{ type: "text", text: "two" }]),
+        turn("t2", "assistant", work("2")),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const expanded = () => screen.getAllByTestId("turn-fold").map((f) => line(f).getAttribute("aria-expanded"));
+    expect(expanded()).toEqual(["false", "false"]);
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    expect(expanded()).toEqual(["true", "true"]);
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[1]!));
+    expect(expanded()).toEqual(["true", "false"]);
+    // ⌥ on a folded line opens them all; on an open one, folds them all.
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[1]!), { altKey: true });
+    expect(expanded()).toEqual(["true", "true"]);
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    expect(expanded()).toEqual(["false", "false"]);
+    controller.dispose();
+  });
+
+  it("keeps the running turn open as it grows, and folds it once it ends, its answer still shown", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
@@ -886,23 +1101,95 @@ describe("tool runs", () => {
         type: "event",
         event: { session_id: "s1", seq, type: "agent.tool_call", payload: { tool_call_id: id, title: `Read ${id}.ts`, kind: "read", status: "in_progress", content: null } },
       });
-    await start(2, "a");
-    await start(3, "b");
-    expect(screen.queryByTestId("tool-run")).toBeNull();
-    await start(4, "c");
-    const run = screen.getByTestId("tool-run");
-    expect(run.textContent).toContain("3 tool calls");
-    expect(within(run).getByText("3 tool calls").className).toContain("animate-shimmer");
-    for (const [seq, id] of [[5, "a"], [6, "b"], [7, "c"]] as const)
-      await frame({
-        type: "event",
-        event: { session_id: "s1", seq, type: "agent.tool_call_update", payload: { tool_call_id: id, title: null, status: "completed", content: null } },
-      });
-    expect(within(screen.getByTestId("tool-run")).getByText("3 tool calls").className).not.toContain("animate-shimmer");
+    await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.user_message", payload: { message_id: "m1", blocks: [{ type: "text", text: "go" }] } } });
+    await start(3, "a");
+    await start(4, "b");
+    const fold = screen.getByTestId("turn-fold");
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls");
+    // A running row's words shimmer.
+    expect(within(fold).getAllByTestId("row-words")[0]!.className).toContain("animate-shimmer");
+    await frame({ type: "event", event: { session_id: "s1", seq: 5, type: "agent.message_delta", payload: { text: "Done reading." } } });
+    // The turn ends and the history catches up: its work folds, its answer stays.
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("h1", "user", [{ type: "text", text: "go" }]),
+        turn("h2", "assistant", [
+          { type: "tool_call", tool_call_id: "a", title: "Read", input_preview: JSON.stringify({ file_path: "a.ts" }), status: "completed" },
+          { type: "tool_call", tool_call_id: "b", title: "Read", input_preview: JSON.stringify({ file_path: "b.ts" }), status: "completed" },
+          { type: "text", text: "Done reading." },
+        ]),
+      ],
+    });
+    await frame({ type: "event", event: { session_id: "s1", seq: 6, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
+    await act(() => tick());
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getAllByTestId("turn-fold")).toHaveLength(1);
+    expect(screen.getByText("Done reading.")).toBeTruthy();
+    controller.dispose();
+    cleanup();
+    // Reopened, it is a finished turn like any other: folded.
+    const again = await openSession(t);
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    again.controller.dispose();
+  });
+
+  it("folds only the turns already finished at ⌥-click; a turn that starts later, or still runs, stays open while it runs", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("u1", "user", [{ type: "text", text: "one" }]),
+        turn("t1", "assistant", [call("c1", "Read", "a.ts"), { type: "text", text: "answer one" }]),
+      ],
+    });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "connected" }) });
+    fireEvent.click(line(screen.getByTestId("turn-fold")));
+    fireEvent.click(line(screen.getByTestId("turn-fold")), { altKey: true });
+    expect(line(screen.getByTestId("turn-fold")).getAttribute("aria-expanded")).toBe("false");
+    // A new turn runs: open while it runs, folded once it ends.
+    await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.user_message", payload: { message_id: "m2", blocks: [{ type: "text", text: "two" }] } } });
+    await frame({ type: "snapshot", epoch: "e", event_seq: 3, snapshot: snapshot({ status: "prompting", pending_user_message: { message_id: "m2", blocks: [{ type: "text", text: "two" }] } }) });
+    await frame({ type: "event", event: { session_id: "s1", seq: 4, type: "agent.tool_call", payload: { tool_call_id: "c9", title: "Read b.ts", kind: "read", status: "completed", content: null } } });
+    const live = () => within(screen.getByTestId("live-turn")).getByTestId("turn-fold");
+    expect(line(live()).getAttribute("aria-expanded")).toBe("true");
+    // ⌥-click while it runs: the finished turn opens and folds again; the running one stays open.
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    fireEvent.click(line(screen.getAllByTestId("turn-fold")[0]!), { altKey: true });
+    expect(line(screen.getAllByTestId("turn-fold")[0]!).getAttribute("aria-expanded")).toBe("false");
+    expect(line(live()).getAttribute("aria-expanded")).toBe("true");
+    await frame({ type: "event", event: { session_id: "s1", seq: 5, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } } });
+    expect(line(live()).getAttribute("aria-expanded")).toBe("false");
     controller.dispose();
   });
 
-  it("folds sub-agents in with the tool calls, a failed one counted with the failed calls", async () => {
+  it("keeps a finished turn open while a sub-agent in it still runs in the background", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          { type: "tool_call", tool_call_id: "a1", title: "Task", input_preview: null, status: "completed", subagent: { description: "Review", blocks: [] } },
+          { type: "tool_result", tool_call_id: "a1", output_preview: "launched", is_error: false, background: null },
+          { type: "text", text: "Started a review." },
+        ]),
+      ],
+    });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "connected" }) });
+    await frame({
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "session.background", payload: { outstanding: 1, tasks: [{ task_id: "b1", label: "Review", state: "running", tool_call_id: "a1" }], waiting_since: null } },
+    });
+    const fold = screen.getByTestId("turn-fold");
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).getByTestId("subagent-card").getAttribute("data-status")).toBe("in_progress");
+    controller.dispose();
+  });
+
+  it("counts sub-agents as agents on the line", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
@@ -924,62 +1211,20 @@ describe("tool runs", () => {
       ],
     });
     const { controller } = await openSession(t);
-    const run = screen.getByTestId("tool-run");
-    const row = within(run).getAllByRole("button")[0]!;
-    expect(row.textContent).toBe("2 tool calls, 1 sub-agent 2 failed");
-    fireEvent.click(row);
+    const fold = screen.getByTestId("turn-fold");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls · 1 agent");
+    expect(within(fold).getByTestId("fold-kinds").querySelector(".lucide-bot")).toBeTruthy();
+    fireEvent.click(line(fold));
     // The card inside the fold still opens to what its sub-agent did.
-    const card = within(run).getByTestId("subagent-card");
+    const card = within(fold).getByTestId("subagent-card");
     fireEvent.click(card.querySelector<HTMLButtonElement>(":scope > button")!);
     expect(within(card).getByTestId("subagent-body").textContent).toContain("dug in");
+    // A sub-agent's own rows have no fold line of their own.
+    expect(within(card).queryByTestId("turn-fold")).toBeNull();
     controller.dispose();
   });
 
-  it("keeps a live fold shimmering while a sub-agent in it runs, its clock ticking", async () => {
-    const t = new FakeTransport();
-    const { controller, frame } = await openSession(t);
-    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
-    const ev = (seq: number, type: string, payload: object) =>
-      frame({ type: "event", event: { session_id: "s1", seq, type, payload } });
-    const tool = (id: string) => ({
-      tool_call_id: id,
-      title: `Read ${id}.ts`,
-      kind: "read",
-      status: "in_progress",
-      content: null,
-    });
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-10-24T10:00:30Z"));
-      await ev(2, "agent.tool_call", tool("a"));
-      await ev(3, "agent.tool_call", tool("b"));
-      await ev(4, "agent.tool_call", {
-        ...tool("fold1"),
-        title: "Agent",
-        kind: "other",
-        subagent: { description: "Survey", started_at: "2026-10-24T10:00:00.000Z" },
-      });
-      for (const [seq, id] of [
-        [5, "a"],
-        [6, "b"],
-      ] as const)
-        await ev(seq, "agent.tool_call_update", { tool_call_id: id, title: null, status: "completed", content: null });
-      const run = screen.getByTestId("tool-run");
-      const label = within(run).getByText("2 tool calls, 1 sub-agent");
-      expect(label.className).toContain("animate-shimmer");
-      const card = within(run).getByTestId("subagent-card");
-      expect(within(card).getByTestId("subagent-elapsed").textContent).toBe("30s");
-      act(() => void vi.advanceTimersByTime(2000));
-      expect(within(card).getByTestId("subagent-elapsed").textContent).toBe("32s");
-      await ev(7, "agent.tool_call_update", { tool_call_id: "fold1", title: null, status: "completed", content: null });
-      expect(within(run).getByText("2 tool calls, 1 sub-agent").className).not.toContain("animate-shimmer");
-    } finally {
-      vi.useRealTimers();
-    }
-    controller.dispose();
-  });
-
-  it("carries the running turn's run from the history on into the live turn, as one fold", async () => {
+  it("carries the running turn on from the history into one fold, kept open once the history has it", async () => {
     const t = new FakeTransport();
     const user = turn("u1", "user", [{ type: "text", text: "go" }]);
     const before = [call("c1", "Read", "a.ts"), result("c1"), call("c2", "Read", "b.ts"), result("c2")];
@@ -990,7 +1235,6 @@ describe("tool runs", () => {
     const { controller, frame } = await openSession(t);
     // Reopened mid-turn: the history holds the turn the agent is still running.
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
-    expect(screen.queryByTestId("tool-run")).toBeNull();
     const start = (seq: number, id: string) =>
       frame({
         type: "event",
@@ -1002,22 +1246,18 @@ describe("tool runs", () => {
         },
       });
     await start(2, "c3");
-    const run = screen.getByTestId("tool-run");
-    expect(within(screen.getByTestId("history")).getByTestId("tool-run")).toBe(run);
-    expect(within(run).getByText("3 tool calls").className).toContain("animate-shimmer");
-    expect(within(run).getAllByTestId("tool-call")).toHaveLength(3);
+    const fold = screen.getByTestId("turn-fold");
+    expect(within(screen.getByTestId("history")).getByTestId("turn-fold")).toBe(fold);
+    expect(line(fold).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold).getAllByTestId("tool-call")).toHaveLength(3);
     expect(within(screen.getByTestId("live-turn")).queryAllByTestId("tool-call")).toHaveLength(0);
-    const row = within(run).getAllByRole("button")[0]!;
-    fireEvent.click(row);
-
-    // It grows in place: the same row, still open.
-    await start(3, "c4");
-    expect(screen.getByTestId("tool-run")).toBe(run);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    expect(row.textContent).toBe("4 tool calls");
-
-    // The turn ends and the history catches up: the fold is where it was, still open.
-    const after = [...before, call("c3", "Read", "c3.ts"), result("c3"), call("c4", "Read", "c4.ts"), result("c4")];
+    // Its answer streams after it in the live turn.
+    await frame({ type: "event", event: { session_id: "s1", seq: 3, type: "agent.message_delta", payload: { text: "Read them." } } });
+    expect(within(screen.getByTestId("live-turn")).getByText("Read them.")).toBeTruthy();
+    // Chosen open, it stays open once the turn ends and the history catches up.
+    fireEvent.click(line(fold));
+    fireEvent.click(line(fold));
+    const after = [...before, call("c3", "Read", "c3.ts"), result("c3"), { type: "text" as const, text: "Read them." }];
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
       turns: [user, turn("a1", "assistant", after)],
@@ -1027,14 +1267,14 @@ describe("tool runs", () => {
       event: { session_id: "s1", seq: 4, type: "agent.turn_complete", payload: { stop_reason: "end_turn" } },
     });
     await act(() => tick());
-    const runs = screen.getAllByTestId("tool-run");
-    expect(runs).toHaveLength(1);
-    expect(within(runs[0]!).getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("true");
-    expect(within(runs[0]!).getAllByTestId("tool-call")).toHaveLength(4);
+    const folds = screen.getAllByTestId("turn-fold");
+    expect(folds).toHaveLength(1);
+    expect(line(folds[0]!).getAttribute("aria-expanded")).toBe("true");
+    expect(within(folds[0]!).getAllByTestId("tool-call")).toHaveLength(3);
     controller.dispose();
   });
 
-  it("does not carry a finished turn's run into the next one", async () => {
+  it("does not carry a finished turn's work into the next one", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
@@ -1063,8 +1303,7 @@ describe("tool runs", () => {
         payload: { tool_call_id: "c3", title: "Read c.ts", kind: "read", status: "in_progress", content: null },
       },
     });
-    expect(screen.queryByTestId("tool-run")).toBeNull();
-    expect(within(screen.getByTestId("history")).getAllByTestId("tool-call")).toHaveLength(2);
+    expect(screen.getAllByTestId("turn-fold")).toHaveLength(2);
     expect(within(screen.getByTestId("live-turn")).getAllByTestId("tool-call")).toHaveLength(1);
     controller.dispose();
   });
@@ -1101,18 +1340,14 @@ describe("tool runs", () => {
   }
   const expanded = (el: HTMLElement) => within(el).getAllByRole("button")[0]!.getAttribute("aria-expanded");
 
-  it("keeps a call opened live open as it folds and once the history has it", async () => {
+  it("keeps a call opened live open once the history has it", async () => {
     const t = new FakeTransport();
     const before = [call("c1", "Read", "a.ts"), result("c1")];
     const { controller, start, history, finish } = await runningTurn(t, before);
     await start(2, "c2");
-    fireEvent.click(within(screen.getAllByTestId("tool-call")[1]!).getAllByRole("button")[0]!);
-
-    // A third call folds the run: the call is still open inside it.
     await start(3, "c3");
-    const run = screen.getByTestId("tool-run");
-    fireEvent.click(within(run).getAllByRole("button")[0]!);
-    expect(within(run).getAllByTestId("tool-call").map(expanded)).toEqual(["false", "true", "false"]);
+    fireEvent.click(within(screen.getAllByTestId("tool-call")[1]!).getAllByRole("button")[0]!);
+    expect(screen.getAllByTestId("tool-call").map(expanded)).toEqual(["false", "true", "false"]);
 
     t.handlers["session.history"] = history([
       ...before,
@@ -1123,19 +1358,20 @@ describe("tool runs", () => {
     ]);
     await finish(4);
     await act(() => tick());
-    const calls = within(screen.getByTestId("tool-run")).getAllByTestId("tool-call");
-    expect(calls.map(expanded)).toEqual(["false", "true", "false"]);
+    // Finished, the turn folds; opened again, the call is as it was left.
+    const fold = screen.getByTestId("turn-fold");
+    expect(line(fold).getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(line(fold));
+    expect(within(fold).getAllByTestId("tool-call").map(expanded)).toEqual(["false", "true", "false"]);
     controller.dispose();
   });
 
-  it("keeps the run carried on into a finished turn as one fold until the history has the turn", async () => {
+  it("keeps the turn carried on into a finished turn as one fold until the history has the turn", async () => {
     const t = new FakeTransport();
     const before = [call("c1", "Read", "a.ts"), result("c1"), call("c2", "Read", "b.ts"), result("c2")];
     const { controller, start, history, finish } = await runningTurn(t, before);
     await start(2, "c3");
-    const run = screen.getByTestId("tool-run");
-    const row = within(run).getAllByRole("button")[0]!;
-    fireEvent.click(row);
+    const fold = screen.getByTestId("turn-fold");
 
     // The turn ends; the history is slow to come back.
     let reload: () => void = () => {};
@@ -1143,18 +1379,43 @@ describe("tool runs", () => {
     t.handlers["session.history"] = (p) => new Promise((done) => (reload = () => done(slow(p))));
     await finish(3);
     await act(() => tick());
-    expect(screen.getAllByTestId("tool-run")).toEqual([run]);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    expect(within(run).getAllByTestId("tool-call")).toHaveLength(3);
+    expect(screen.getAllByTestId("turn-fold")).toEqual([fold]);
+    // Finished, it folds, holding all three calls.
+    expect(line(fold).getAttribute("aria-expanded")).toBe("false");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("3 tool calls");
     for (const live of screen.queryAllByTestId("live-turn"))
       expect(within(live).queryAllByTestId("tool-call")).toHaveLength(0);
 
     await act(async () => reload());
     await act(() => tick());
-    const runs = screen.getAllByTestId("tool-run");
-    expect(runs).toHaveLength(1);
-    expect(expanded(runs[0]!)).toBe("true");
-    expect(within(runs[0]!).getAllByTestId("tool-call")).toHaveLength(3);
+    const folds = screen.getAllByTestId("turn-fold");
+    expect(folds).toHaveLength(1);
+    expect(line(folds[0]!).getAttribute("aria-expanded")).toBe("false");
+    expect(within(folds[0]!).getByTestId("fold-text").textContent).toBe("3 tool calls");
+    controller.dispose();
+  });
+
+  it("keeps the reader's toggle for the turn: folded while it runs stays folded, opened once it ends stays open", async () => {
+    const t = new FakeTransport();
+    const before = [call("c1", "Read", "a.ts"), result("c1")];
+    const { controller, start, history, finish } = await runningTurn(t, before);
+    await start(2, "c2");
+    const fold = () => screen.getByTestId("turn-fold");
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(line(fold()));
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("false");
+    await start(3, "c3");
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("false");
+    const after = [...before, call("c2", "Read", "c2.ts"), result("c2"), call("c3", "Read", "c3.ts"), result("c3"), { type: "text" as const, text: "Read all." }];
+    t.handlers["session.history"] = history(after);
+    await finish(4);
+    await act(() => tick());
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("false");
+    // Opened after it ended, it stays open; its answer is below it, not in it.
+    fireEvent.click(line(fold()));
+    expect(line(fold()).getAttribute("aria-expanded")).toBe("true");
+    expect(within(fold()).queryByText("Read all.")).toBeNull();
+    expect(screen.getByText("Read all.")).toBeTruthy();
     controller.dispose();
   });
 });
@@ -1180,7 +1441,7 @@ describe("changed files", () => {
   const at = (t: HistoryTurn, timestamp: string, completed_at: string | null = null): HistoryTurn => ({ ...t, timestamp, completed_at });
   const history = (turns: HistoryTurn[]) => (p: { session_id: string }) => ({ session_id: p.session_id, turns });
 
-  it("opens an edited file whole from its chip; a file outside the workspace stays inert", async () => {
+  it("opens an edited workspace file in the Diff from its open row; a file outside the workspace offers nothing", async () => {
     const t = new FakeTransport();
     t.handlers["session.history"] = history([
       turn("t1", "assistant", [
@@ -1192,20 +1453,18 @@ describe("changed files", () => {
     const l = links();
     const { controller } = await openSession(t, l);
     const [inside, outside, several] = screen.getAllByTestId("tool-call");
-    fireEvent.click(within(inside!).getByRole("button", { name: "a.ts" }));
+    fireEvent.click(within(inside!).getAllByRole("button")[0]!);
+    fireEvent.click(within(inside!).getByRole("button", { name: "Open in Diff" }));
     expect(l.openDiff).toHaveBeenCalledWith("src/a.ts");
-    expect(screen.queryByTestId("hover-card")).toBeNull();
 
-    // Outside the workspace the chip only shows the change.
-    fireEvent.click(within(outside!).getByRole("button", { name: "hosts" }));
-    expect(l.openDiff).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("hover-card")).toBeTruthy();
-    fireEvent.click(within(outside!).getByRole("button", { name: "hosts" }));
+    // Outside the workspace the row only shows the change.
+    fireEvent.click(within(outside!).getAllByRole("button")[0]!);
+    expect(within(outside!).getByTestId("diff")).toBeTruthy();
+    expect(within(outside!).queryByRole("button", { name: "Open in Diff" })).toBeNull();
 
-    // Several files: the chip shows them all, and each one opens.
-    fireEvent.click(within(several!).getByRole("button", { name: /2 files/ }));
-    fireEvent.click(within(screen.getByTestId("hover-card")).getByRole("button", { name: /src\/c\.ts/ }));
-    expect(l.openDiff).toHaveBeenLastCalledWith("src/c.ts");
+    // Several files: the row shows them all.
+    fireEvent.click(within(several!).getAllByRole("button")[0]!);
+    expect(within(several!).getAllByTestId("diff")).toHaveLength(2);
     controller.dispose();
   });
 
@@ -1285,6 +1544,33 @@ describe("changed files", () => {
       controller.dispose();
     });
 
+    it("opens the options below the icon when the transcript's top edge would cut them off", async () => {
+      const t = new FakeTransport();
+      t.handlers["session.history"] = forkable();
+      const { controller } = await openSession(t);
+      const [first] = screen.getAllByTestId("turn-footer");
+      const icon = within(first!).getByRole("button", { name: "Fork" });
+      const rect = (top: number) => ({ top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON() {} });
+      const scroller = icon.closest<HTMLElement>("[class*='overflow-y-auto']") ?? document.body;
+      scroller.style.overflowY = "auto";
+      const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+      const top = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return rect(this === scroller ? 100 : 400) as DOMRect;
+      });
+      fireEvent.click(icon);
+      const menu = within(first!).getByRole("button", { name: "Fork to new tab" }).parentElement!;
+      expect(menu.className).toContain("bottom-full");
+      fireEvent.click(icon);
+      top.mockImplementation(function (this: Element) {
+        return rect(this === scroller ? 100 : 130) as DOMRect;
+      });
+      fireEvent.click(icon);
+      expect(within(first!).getByRole("button", { name: "Fork to new tab" }).parentElement!.className).toContain("top-full");
+      height.mockRestore();
+      top.mockRestore();
+      controller.dispose();
+    });
+
     it("keeps the options behind the fork icon until it is clicked, whatever the mouse does", async () => {
       const t = new FakeTransport();
       t.handlers["session.history"] = forkable();
@@ -1361,6 +1647,25 @@ describe("changed files", () => {
       });
       expect(t.calls.at(-1)?.params).toEqual({ session_id: "s1", turn_id: "a1", target: "new_worktree" });
       expect(open).toHaveBeenCalledWith("w2", "s2");
+      controller.dispose();
+    });
+
+    it("forks a reply recorded as several turns from its last", async () => {
+      const t = new FakeTransport();
+      t.handlers["session.history"] = history([
+        at(turn("u1", "user", [{ type: "text", text: "go" }]), "2026-10-06T06:32:00Z"),
+        at(turn("a1", "assistant", [{ type: "thought", text: "hm" }]), "", ""),
+        { ...at(turn("a2", "assistant", [{ type: "text", text: "ok" }]), "", ""), fork_targets: ["new_worktree"] },
+      ]);
+      t.handlers["session.fork"] = () => ({ session_id: "s2", workspace_id: "w2" });
+      const { controller } = await openSession(t, undefined, vi.fn());
+      const footers = screen.getAllByTestId("turn-footer");
+      expect(footers).toHaveLength(1);
+      const option = forkOption(footers[0]!, "Fork to new worktree");
+      await act(async () => {
+        fireEvent.click(option);
+      });
+      expect(t.calls.at(-1)?.params).toEqual({ session_id: "s1", turn_id: "a2", target: "new_worktree" });
       controller.dispose();
     });
 
@@ -1514,6 +1819,29 @@ describe("changed files", () => {
       controller.dispose();
     });
 
+    it("shows a terminal excerpt whole, scrollable, before it is sent", async () => {
+      const t = new FakeTransport();
+      t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: [] });
+      const { controller } = await openSession(t);
+      const { handToChat } = await import("@/lib/page-handoff");
+      const text = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join("\n");
+      await act(async () => handToChat("s1", { kind: "terminal", label: "Setup · exit 1", text }));
+      expect(screen.queryByTestId("terminal-block-text")).toBeNull();
+      const name = screen.getByRole("button", { name: "Setup · exit 1" });
+      expect(name.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(name);
+      const preview = screen.getByTestId("terminal-block-text");
+      // Every line, not a clipped few: it scrolls, and takes focus to be read with the keyboard.
+      expect(preview.textContent).toBe(text);
+      expect(preview.className).toContain("overflow-auto");
+      expect(preview.tabIndex).toBe(0);
+      expect(name.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(preview, { key: "Escape" });
+      expect(screen.queryByTestId("terminal-block-text")).toBeNull();
+      expect(document.activeElement).toBe(name);
+      controller.dispose();
+    });
+
     it("names a source that isn't listed in plain text", async () => {
       const t = new FakeTransport();
       t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: [], forked_from: { session_id: "s0", title: null } });
@@ -1537,9 +1865,9 @@ describe("changed files", () => {
     controller.dispose();
   });
 
-  it("shows a read image in the card's row: its file chip is the image and opens it", async () => {
+  it("shows a read image as a thumbnail on its row, and opens to the picture and its size", async () => {
     const t = new FakeTransport();
-    t.handlers["files.download"] = (p) => ({ name: p.path.split("/").pop(), mime_type: "image/png", size: 1, offset: 0, data: "AA==" });
+    t.handlers["files.download"] = (p) => ({ name: p.path.split("/").pop(), mime_type: "image/png", size: 4, offset: 0, data: "AAAAAA==" });
     t.handlers["session.history"] = history([
       turn("t1", "assistant", [
         { type: "tool_call", tool_call_id: "r1", title: "Read", input_preview: JSON.stringify({ file_path: "/tmp/shot.png" }), status: "completed" },
@@ -1547,32 +1875,37 @@ describe("changed files", () => {
         { type: "agent_image", name: "cd.png", mime_type: "image/png", path: ".zwiim/images/cd.png", revised_prompt: "a cat" },
       ]),
     ]);
+    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shot");
     const l = links();
     const { controller } = await openSession(t, l);
     const card = screen.getByTestId("tool-call");
-    expect(card.textContent).toContain("Read image");
-    // One chip in the row, named for the file the agent read; nothing under it.
-    expect(within(card).getAllByTestId("agent-image")).toHaveLength(1);
-    expect(card.querySelector("button button")).toBeNull();
-    // The row's chip shows the image icon, not a thumbnail, and fetches nothing.
-    expect(card.querySelector("img:not([aria-hidden])")).toBeNull();
-    expect(t.calls.some((c) => c.op === "files.download" && c.params.path === ".zwiim/images/ab.png")).toBe(false);
-    // The message's image is a chip too.
-    expect(screen.getAllByTestId("agent-image")).toHaveLength(2);
-    expect(screen.getAllByTestId("agent-image")[1]!.textContent).toContain("cd.png");
-    fireEvent.click(within(card).getByRole("button", { name: "Open shot.png" }));
+    expect(within(card).getByTestId("row-words").textContent).toBe("View shot.png");
+    expect(within(card).getByTestId("row-thumbnail")).toBeTruthy();
+    await act(() => tick());
+    expect(t.calls.some((c) => c.op === "files.download" && c.params.path === ".zwiim/images/ab.png")).toBe(true);
+    // The message's image is a chip.
+    expect(screen.getAllByTestId("agent-image")).toHaveLength(1);
+    expect(screen.getByTestId("agent-image").textContent).toContain("cd.png");
+    fireEvent.click(within(card).getAllByRole("button")[0]!);
+    await act(() => tick());
+    expect(card.textContent).toContain("4 B");
+    fireEvent.click(within(card).getByRole("button", { name: "Open ab.png" }));
     expect(l.open).toHaveBeenCalledWith(".zwiim/images/ab.png");
+    created.mockRestore();
     controller.dispose();
   });
 
-  it("shows a live tool call's images", async () => {
+  it("shows a live tool call's image on its row", async () => {
     const t = new FakeTransport();
     t.handlers["files.download"] = (p) => ({ name: p.path.split("/").pop(), mime_type: "image/png", size: 1, offset: 0, data: "AA==" });
     const l = links();
     const { controller, frame } = await openSession(t, l);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
     await frame({ type: "event", event: { session_id: "s1", seq: 2, type: "agent.tool_call", payload: { tool_call_id: "g1", title: "Generate image", kind: "other", status: "completed", content: null, images: [{ name: "ef.png", mime_type: "image/png", path: ".zwiim/images/ef.png" }] } } });
-    expect(screen.getByTestId("agent-image").textContent).toContain("ef.png");
+    const call = screen.getByTestId("tool-call");
+    expect(within(call).getByTestId("row-thumbnail")).toBeTruthy();
+    fireEvent.click(within(call).getAllByRole("button")[0]!);
+    expect(within(call).getByRole("button", { name: "Open ef.png" })).toBeTruthy();
     controller.dispose();
   });
 
@@ -1592,17 +1925,88 @@ describe("changed files", () => {
     ]);
     const l = links();
     const { controller } = await openSession(t, l);
-    const [pdf, html, ts] = screen.getAllByTestId("tool-call");
-    fireEvent.click(within(pdf!).getByRole("button", { name: "report.pdf" }));
-    fireEvent.click(within(html!).getByRole("button", { name: "page.html" }));
-    fireEvent.click(within(ts!).getByRole("button", { name: "a.ts" }));
-    expect(l.open.mock.calls).toEqual([["out/report.pdf"], ["out/page.html"]]);
-    expect(l.openDiff.mock.calls).toEqual([["src/a.ts"]]);
-    // The turn footer chips split the same way.
+    // The turn footer chips open a page in the preview and code in the diff.
     const files = screen.getAllByTestId("turn-file");
     fireEvent.click(files[0]!);
-    expect(l.open).toHaveBeenLastCalledWith("out/report.pdf");
+    fireEvent.click(files[1]!);
+    fireEvent.click(screen.getByRole("button", { name: /\+1 more/ }));
+    fireEvent.click(screen.getAllByTestId("turn-file")[2]!);
+    expect(l.open.mock.calls).toEqual([["out/report.pdf"], ["out/page.html"]]);
+    expect(l.openDiff.mock.calls).toEqual([["src/a.ts"]]);
     controller.dispose();
+  });
+
+  it("opens each kind of row to what it did: a file's first lines, matches, a page, a connector's exchange", async () => {
+    const t = new FakeTransport();
+    const file = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n");
+    t.handlers["session.history"] = history([
+      turn("t1", "assistant", [
+        { type: "tool_call", tool_call_id: "r1", title: "Read", input_preview: JSON.stringify({ file_path: "/Users/me/zwiim/worktrees/zwiim/a9b70af5/README.md" }), status: null },
+        { type: "tool_result", tool_call_id: "r1", output_preview: file, is_error: false },
+        { type: "tool_call", tool_call_id: "s1", title: "Grep", input_preview: JSON.stringify({ pattern: "PTY_LOCK" }), status: null },
+        { type: "tool_result", tool_call_id: "s1", output_preview: "terminal/tests.rs:7:static PTY_LOCK\nterminal/tests.rs:41:let _g = PTY_LOCK.lock();", is_error: false },
+        { type: "tool_call", tool_call_id: "w1", title: "WebFetch", input_preview: JSON.stringify({ url: "https://example.com/registry", prompt: "list" }), status: null },
+        { type: "tool_result", tool_call_id: "w1", output_preview: "42 agents listed.", is_error: false },
+        { type: "tool_call", tool_call_id: "m1", title: "mcp__deepwiki__read_wiki_structure", input_preview: JSON.stringify({ repoName: "zwiim/zwiim" }), status: null },
+        { type: "tool_result", tool_call_id: "m1", output_preview: "1. Overview", is_error: false },
+      ]),
+    ]);
+    const l = links();
+    const { controller } = await openSession(t, l);
+    const [read, search, web, connector] = screen.getAllByTestId("tool-call");
+    const open = (el: HTMLElement) => fireEvent.click(within(el).getAllByRole("button")[0]!);
+
+    expect(within(read!).getByTestId("row-words").textContent).toBe("Read README.md");
+    open(read!);
+    expect(read!.querySelector("pre")?.textContent).toBe(file.split("\n").slice(0, 8).join("\n"));
+    expect(read!.textContent).toContain("12 lines");
+    fireEvent.click(within(read!).getByRole("button", { name: "Open file" }));
+    expect(l.openDiff).toHaveBeenCalledWith("README.md");
+
+    expect(within(search!).getByTestId("row-words").textContent).toBe("Search");
+    expect(search!.querySelector("code")?.textContent).toBe("PTY_LOCK");
+    open(search!);
+    expect(search!.textContent).toContain("terminal/tests.rs:41");
+    expect(search!.textContent).toContain("2 matches");
+
+    expect(within(web!).getByTestId("row-words").textContent).toBe("Fetch example.com");
+    open(web!);
+    expect(web!.textContent).toContain("https://example.com/registry");
+    expect(web!.textContent).toContain("42 agents listed.");
+
+    expect(within(connector!).getByTestId("row-words").textContent).toBe("Ask deepwiki");
+    expect(connector!.querySelector(".lucide-plug")).toBeTruthy();
+    open(connector!);
+    expect(connector!.textContent).toContain("Sent");
+    expect(connector!.textContent).toContain('repoName: zwiim/zwiim');
+    expect(connector!.textContent).toContain("Got back1. Overview");
+    controller.dispose();
+  });
+
+  it("reads a call the same words live as once the history has it", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame({
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "agent.tool_call", payload: { tool_call_id: "k1", title: "`cd app && cargo test`", kind: "execute", status: "completed", content: null } },
+    });
+    const live = screen.getByTestId("tool-call");
+    const said = (el: HTMLElement) => [within(el).getByTestId("row-words").textContent, el.querySelector("code")?.textContent];
+    const words = said(live);
+    expect(words).toEqual(["Run cargo", "cd app && cargo test"]);
+    controller.dispose();
+    cleanup();
+
+    const h = new FakeTransport();
+    h.handlers["session.history"] = history([
+      turn("t1", "assistant", [
+        { type: "tool_call", tool_call_id: "k1", title: "Bash", input_preview: JSON.stringify({ command: "cd app && cargo test", description: "Run the tests" }), status: "completed" },
+      ]),
+    ]);
+    const again = await openSession(h);
+    expect(said(screen.getByTestId("tool-call"))).toEqual(words);
+    again.controller.dispose();
   });
 
   it("shows a live message image inline", async () => {
@@ -1649,7 +2053,7 @@ describe("sub-agent cards", () => {
     const { controller } = await twoSubagents();
     const [first, second] = cards();
     expect(cards()).toHaveLength(2);
-    expect(within(first!).getByTestId("subagent-name").textContent).toBe("Agent • Sonnet 5.5");
+    expect(within(first!).getByTestId("subagent-name").textContent).toBe("Agent · Sonnet 5.5");
     expect(within(first!).getByTestId("subagent-description").textContent).toBe("Map client add-workspace code");
     expect(within(first!).getByTestId("subagent-tools").textContent).toBe("1 tool");
     expect(within(second!).getByTestId("subagent-description").textContent).toBe("Review the diff");
@@ -1670,8 +2074,8 @@ describe("sub-agent cards", () => {
     fireEvent.click(row(first!));
     expect(row(first!).getAttribute("aria-expanded")).toBe("true");
     const body = within(first!).getByTestId("subagent-body");
-    // The prompt stays folded until asked for.
-    const toggle = within(body).getByRole("button", { name: "Prompt" });
+    // What it was asked stays folded until asked for.
+    const toggle = within(body).getByRole("button", { name: "What it was asked" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(within(body).queryByTestId("subagent-prompt")).toBeNull();
     fireEvent.click(toggle);
@@ -1679,10 +2083,13 @@ describe("sub-agent cards", () => {
     // Drawn as the transcript draws a reply.
     expect(within(body).getByTestId("thought").textContent).toContain("child plans");
     expect(within(body).getAllByTestId("markdown").map((m) => m.textContent)).toContain("child found it");
-    expect(within(body).getByTestId("tool-call").textContent).toBe("Reada.tsdone");
-    // Shutting it unmounts what it did again.
+    expect(within(body).getByTestId("tool-call").textContent).toBe("Read a.tssrc/a.tsdone");
+    // Its rows sit under a guide line; still running, it has no answer yet.
+    expect(within(body).getByTestId("subagent-rows").className).toContain("border-l");
+    expect(within(body).queryByTestId("subagent-answer")).toBeNull();
+    // Shutting it unmounts what it did again, once it has eased shut.
     fireEvent.click(row(first!));
-    expect(within(first!).queryByTestId("subagent-body")).toBeNull();
+    await vi.waitFor(() => expect(within(first!).queryByTestId("subagent-body")).toBeNull());
     controller.dispose();
   });
 
@@ -1807,12 +2214,12 @@ describe("sub-agent cards", () => {
     });
     const [card] = cards();
     expect(cards()).toHaveLength(1);
-    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent • Sonnet 5.5");
+    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent · Sonnet 5.5");
     expect(within(card!).getByTestId("subagent-tools").textContent).toBe("1 tool");
     expect(screen.queryByText("child found it")).toBeNull();
     fireEvent.click(row(card!));
     expect(within(card!).getByTestId("markdown").textContent).toBe("child found it");
-    expect(within(card!).getByTestId("tool-call").textContent).toBe("Reada.tsdone");
+    expect(within(card!).getByTestId("tool-call").textContent).toBe("Read a.tssrc/a.tsdone");
     controller.dispose();
   });
 
@@ -1850,7 +2257,7 @@ describe("sub-agent cards", () => {
     const [card] = cards();
     expect(cards()).toHaveLength(1);
     expect(card!.getAttribute("data-status")).toBe("completed");
-    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent • Opus 4.1");
+    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Agent · Opus 4.1");
     expect(within(card!).getByTestId("subagent-duration").textContent).toBe("42s");
     expect(within(card!).getByTestId("subagent-tools").textContent).toBe("2 tools");
     expect(within(card!).getByTestId("subagent-tokens").textContent).toBe("75k tokens");
@@ -1991,7 +2398,7 @@ describe("sub-agent cards", () => {
     controller.dispose();
   });
 
-  it("folds a sub-agent whose launch is not in the reply with the run it follows", async () => {
+  it("folds a sub-agent whose launch is not in the reply with the turn's work", async () => {
     const t = new FakeTransport();
     const { controller, frame } = await openSession(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
@@ -2014,10 +2421,10 @@ describe("sub-agent cards", () => {
       }),
     );
     await frame(event(4, "agent.subagent_message_delta", { parent_id: "x9", text: "orphan says" }));
-    const run = screen.getByTestId("tool-run");
-    expect(within(run).getAllByRole("button")[0]!.textContent).toContain("2 tool calls, 1 sub-agent");
-    fireEvent.click(within(run).getAllByRole("button")[0]!);
-    expect(within(run).getAllByTestId("subagent-card")).toHaveLength(1);
+    // It folds with the turn's work, counted as an agent.
+    const fold = screen.getByTestId("turn-fold");
+    expect(within(fold).getByTestId("fold-text").textContent).toBe("2 tool calls · 1 agent");
+    expect(within(fold).getAllByTestId("subagent-card")).toHaveLength(1);
     controller.dispose();
   });
 
@@ -2128,6 +2535,39 @@ describe("sub-agent cards", () => {
     controller.dispose();
   });
 
+  it("keeps a thought opened live open once the history has the turn", async () => {
+    const t = new FakeTransport();
+    const before = [turn("u1", "user", [{ type: "text", text: "go" }]), turn("a1", "assistant", [{ type: "text", text: "Done." }])];
+    t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: before });
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "connected" }) });
+    await frame(event(2, "agent.user_message", { message_id: "m2", blocks: [{ type: "text", text: "think" }] }));
+    await frame(event(3, "agent.thought_delta", { text: "first thought" }));
+    await frame(event(4, "agent.tool_call", { tool_call_id: "c1", title: "Read a.ts", kind: "read", status: "completed", content: null }));
+    await frame(event(5, "agent.thought_delta", { text: "second thought" }));
+    const thoughts = () => screen.getAllByTestId("thought").map((th) => within(th).getByRole("button").getAttribute("aria-expanded"));
+    fireEvent.click(within(screen.getAllByTestId("thought")[1]!).getByRole("button"));
+    expect(thoughts()).toEqual(["false", "true"]);
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        ...before,
+        turn("u2", "user", [{ type: "text", text: "think" }]),
+        turn("a2", "assistant", [
+          { type: "thought", text: "first thought" },
+          { type: "tool_call", tool_call_id: "c1", title: "Read", input_preview: '{"file_path":"a.ts"}', status: "completed" },
+          { type: "thought", text: "second thought" },
+          { type: "text", text: "ok" },
+        ]),
+      ],
+    });
+    await frame(event(6, "agent.turn_complete", { stop_reason: "end_turn" }));
+    await act(() => tick());
+    expect(screen.queryAllByTestId("live-turn").flatMap((l) => within(l).queryAllByTestId("thought"))).toHaveLength(0);
+    expect(thoughts()).toEqual(["false", "true"]);
+    controller.dispose();
+  });
+
   it("keeps what a new turn opened open when the turn ended while away", async () => {
     const { t, controller, frame, call, after } = await openNewTurn();
     // Back after the turn ended: the snapshot has no live turn, and the
@@ -2205,6 +2645,179 @@ describe("sub-agent cards", () => {
     expect(body.lastElementChild).toBe(within(body).getByTestId("subagent-images"));
     expect(within(body).getByTestId("agent-image").textContent).toContain("plot.png");
     expect(screen.queryByText("the launch's own text")).toBeNull();
+    controller.dispose();
+  });
+
+  it("shows a running sub-agent's name shimmering, its clock, and what it does now even while folded", async () => {
+    const { controller, frame } = await twoSubagents();
+    const [first, second] = cards();
+    expect(within(first!).getByTestId("subagent-name").parentElement!.className).toContain("motion-safe:animate-shimmer");
+    expect(within(first!).getByTestId("subagent-elapsed")).toBeTruthy();
+    // Folded, it still says what it is doing: its latest step in words.
+    expect(row(first!).getAttribute("aria-expanded")).toBe("false");
+    expect(within(first!).getByTestId("subagent-now").textContent).toBe("Now: Read a.ts");
+    // Nothing done yet: nothing to say.
+    expect(within(second!).queryByTestId("subagent-now")).toBeNull();
+    await frame(event(8, "agent.subagent_message_delta", { parent_id: "a2", text: "Looking at the diff" }));
+    expect(within(cards()[1]!).getByTestId("subagent-now").textContent).toBe("Now: Looking at the diff");
+    await frame(event(9, "agent.tool_call_update", { tool_call_id: "a1", title: null, status: "completed", content: null }));
+    expect(within(cards()[0]!).queryByTestId("subagent-now")).toBeNull();
+    expect(within(cards()[0]!).getByTestId("subagent-name").parentElement!.className).not.toContain("animate-shimmer");
+    controller.dispose();
+  });
+
+  it("says what a sub-agent does now: a call still running first, else its last line without the markdown", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame(event(2, "agent.tool_call", launch("a1", { description: "Survey" })));
+    await frame(event(3, "agent.tool_call", { tool_call_id: "r1", title: "Read src/a.ts", kind: "read", status: "in_progress", content: null, parent_id: "a1" }));
+    await frame(event(4, "agent.subagent_message_delta", { parent_id: "a1", text: "Notes:\n```ts\nconst a = 1;\n```\n- [x] **Checked** the `lib`" }));
+    const now = () => within(cards()[0]!).getByTestId("subagent-now").textContent;
+    expect(now()).toBe("Now: Read a.ts");
+    await frame(event(5, "agent.tool_call_update", { tool_call_id: "r1", title: null, status: "completed", content: null }));
+    expect(now()).toBe("Now: Checked the lib");
+    controller.dispose();
+  });
+
+  it("captions sub-agents side by side as running in parallel", async () => {
+    const { controller } = await twoSubagents();
+    expect(screen.getByTestId("parallel-caption").textContent).toBe("2 agents in parallel");
+    expect(within(screen.getByTestId("turn-fold")).getByTestId("fold-text").textContent).toBe("2 agents · 1 message");
+    controller.dispose();
+  });
+
+  it("opens a finished sub-agent to its rows and its answer in a box of its own", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          {
+            type: "tool_call",
+            tool_call_id: "a1",
+            title: "Task",
+            input_preview: null,
+            status: "completed",
+            subagent: {
+              description: "Map the Host modules",
+              blocks: [
+                { type: "text", text: "Reading first." },
+                { type: "tool_call", tool_call_id: "b1", title: "Read", input_preview: JSON.stringify({ file_path: "lib.rs" }), status: "completed" },
+                { type: "text", text: "Host has 14 modules." },
+              ],
+            },
+          },
+          { type: "tool_result", tool_call_id: "a1", output_preview: "Host has 14 modules.", is_error: false },
+          { type: "text", text: "Done." },
+        ]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const [card] = cards();
+    fireEvent.click(row(card!));
+    const rows = within(card!).getByTestId("subagent-rows");
+    expect(within(rows).getByText("Reading first.")).toBeTruthy();
+    expect(within(rows).getByTestId("tool-call")).toBeTruthy();
+    const answer = within(card!).getByTestId("subagent-answer");
+    expect(answer.textContent).toBe("Its answerHost has 14 modules.");
+    // Said once, in the box.
+    expect(within(card!).getAllByText("Host has 14 modules.")).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("shows a delegation to another agent as a sub-agent row, with its logo, task and answer", async () => {
+    const t = new FakeTransport();
+    const delegate = (id: string, task: string) => ({
+      type: "tool_call" as const,
+      tool_call_id: id,
+      title: "mcp__zwiim-mcp__delegate_to_agent",
+      input_preview: JSON.stringify({ agent_type: "codex", task }),
+      status: "completed" as const,
+    });
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          delegate("d1", "Review the protocol bump\nCheck compat.rs against the SDK."),
+          { type: "tool_result", tool_call_id: "d1", output_preview: "The bump is fine.", is_error: false },
+          delegate("d2", "Run the tests"),
+          { type: "tool_result", tool_call_id: "d2", output_preview: "Delegation successful. task_id=t9", is_error: false },
+          { type: "text", text: "Both handed off." },
+        ]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const [review, tests] = cards();
+    expect(screen.queryAllByTestId("tool-call")).toHaveLength(0);
+    expect(within(review!).getByTestId("subagent-name").textContent).toBe("Codex");
+    expect(within(review!).getByTestId("subagent-description").textContent).toBe("Review the protocol bump");
+    expect(within(screen.getByTestId("turn-fold")).getByTestId("fold-text").textContent).toBe("2 agents");
+    fireEvent.click(row(review!));
+    fireEvent.click(within(review!).getByRole("button", { name: "What it was asked" }));
+    expect(within(review!).getByTestId("subagent-prompt").textContent).toBe("Review the protocol bump\nCheck compat.rs against the SDK.");
+    expect(within(review!).getByTestId("subagent-answer").textContent).toBe("Its answerThe bump is fine.");
+    // A delegation that only says it started has no answer yet.
+    fireEvent.click(row(tests!));
+    expect(within(tests!).queryByTestId("subagent-answer")).toBeNull();
+    controller.dispose();
+  });
+
+  it("reads a delegation that only started as running in the background, until a status check reports on it", async () => {
+    const t = new FakeTransport();
+    const delegate = (id: string, task: string) => ({
+      type: "tool_call" as const,
+      tool_call_id: id,
+      title: "mcp__zwiim-mcp__delegate_to_agent",
+      input_preview: JSON.stringify({ agent_type: "codex", task }),
+      status: "completed" as const,
+    });
+    const report = JSON.stringify({ tasks: [{ task_id: "t9", status: "completed", text: "All 40 tests pass." }] });
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        turn("t1", "assistant", [
+          delegate("d1", "Run the tests"),
+          { type: "tool_result", tool_call_id: "d1", output_preview: "Delegation successful. task_id=t9 (running in background)", is_error: false },
+          delegate("d2", "Lint it"),
+          { type: "tool_result", tool_call_id: "d2", output_preview: "Delegation successful. task_id=t10", is_error: false },
+          { type: "tool_call", tool_call_id: "s1", title: "mcp__zwiim-mcp__get_delegation_status", input_preview: JSON.stringify({ task_ids: ["t9"] }), status: "completed" },
+          { type: "tool_result", tool_call_id: "s1", output_preview: report, is_error: false },
+          { type: "text", text: "Tests done." },
+        ]),
+      ],
+    });
+    const { controller } = await openSession(t);
+    const [tests, lint] = cards();
+    // The status check that reported on it gives its answer and how it ended.
+    expect(tests!.getAttribute("data-status")).toBe("completed");
+    fireEvent.click(row(tests!));
+    expect(within(tests!).getByTestId("subagent-answer").textContent).toBe("Its answerAll 40 tests pass.");
+    // No report: it was only started, so it reads as running in the background, never done.
+    expect(lint!.getAttribute("data-status")).toBe("");
+    expect(within(lint!).getByTestId("subagent-note").textContent).toBe("running in background");
+    expect(lint!.textContent).not.toContain("done");
+    controller.dispose();
+  });
+
+  it("shows a running delegation live as a running sub-agent", async () => {
+    const t = new FakeTransport();
+    const { controller, frame } = await openSession(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+    await frame(
+      event(2, "agent.tool_call", {
+        tool_call_id: "d1",
+        title: "mcp__zwiim-mcp__delegate_to_agent",
+        kind: "other",
+        status: "in_progress",
+        content: null,
+        input: JSON.stringify({ agent_type: "gemini", task: "Summarise the clients" }),
+      }),
+    );
+    const [card] = cards();
+    expect(card!.getAttribute("data-status")).toBe("in_progress");
+    expect(within(card!).getByTestId("subagent-name").textContent).toBe("Gemini");
+    expect(within(card!).getByTestId("subagent-elapsed")).toBeTruthy();
     controller.dispose();
   });
 

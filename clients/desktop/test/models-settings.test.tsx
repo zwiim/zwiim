@@ -77,26 +77,33 @@ describe("models settings", () => {
   it("shows the host's defaults and saves a change there", async () => {
     const t = host({ "defaults.claude_code.model": "opus", "defaults.claude_code.effort": "low" });
     const c = await mount(t);
-    const dialog = openSettings("Models");
+    const dialog = openSettings("Agents & models");
     await tick();
     expect((dialog.getByLabelText("Claude Code model") as HTMLSelectElement).value).toBe("opus");
     expect((dialog.getByLabelText("Claude Code effort") as HTMLSelectElement).value).toBe("low");
     // Codex cannot run on this host: nothing to choose from.
     expect(dialog.getByText("Set up Codex to choose")).toBeTruthy();
 
-    fireEvent.change(dialog.getByLabelText("Default mode"), { target: { value: "plan" } });
+    const mode = within(dialog.getByRole("radiogroup", { name: "Mode" }));
+    expect(mode.getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(mode.getByRole("radio", { name: "Plan" }));
     await tick();
     expect(updates(t)).toEqual([{ "defaults.mode": "plan" }]);
-    expect((dialog.getByLabelText("Default mode") as HTMLSelectElement).value).toBe("plan");
+    expect(mode.getByRole("radio", { name: "Plan" }).getAttribute("aria-checked")).toBe("true");
+    // Auto is the host's default, so choosing it keeps the mode unset.
+    fireEvent.click(mode.getByRole("radio", { name: "Auto" }));
+    await tick();
+    expect(updates(t).at(-1)).toEqual({ "defaults.mode": null });
     // New chats read the defaults from the agent list, so it is read again.
     expect(t.calls.filter((x) => x.op === "agent.list").length).toBeGreaterThan(1);
+    expect(screen.getByTestId("settings-saved").textContent).toBe("Saved");
     c.dispose();
   });
 
   it("clears the effort when the chosen model does not offer it", async () => {
     const t = host({ "defaults.claude_code.effort": "low" });
     const c = await mount(t);
-    const dialog = openSettings("Models");
+    const dialog = openSettings("Agents & models");
     await tick();
     fireEvent.change(dialog.getByLabelText("Claude Code model"), { target: { value: "haiku" } });
     await tick();
@@ -113,7 +120,7 @@ describe("models settings", () => {
       const codexNew = { ...codex, available: true };
       t.handlers["agent.list"] = () => [claude, learned ? { ...codexNew, options: claude.options } : codexNew];
       const c = await mount(t);
-      const dialog = openSettings("Models");
+      const dialog = openSettings("Agents & models");
       await tick();
       expect(dialog.getByText("Reading Codex's models…")).toBeTruthy();
       learned = true;

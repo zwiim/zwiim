@@ -13,7 +13,7 @@ import { reduceHost, initialHostState, type HostState } from "../src/state/store
 import { buildWorkspaceTree, openTarget, selectWorkspaceTree } from "../src/state/workspaces";
 import { LocalTransport } from "../src/transport/local";
 import type { SessionSummary, WorkspaceInfo } from "../src/types/protocol";
-import { FakeTransport, flush } from "./fakes";
+import { FakeTransport, flush, hello } from "./fakes";
 
 const root: WorkspaceInfo = {
   workspace_id: "root",
@@ -192,6 +192,38 @@ describe("worktree operations", () => {
     expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "root", base: "origin/main" });
   });
 
+  it("starts a worktree from a pull request without setup, and keeps the fetch out of the store", async () => {
+    const t = setup();
+    const fetch = { status: "failed", branch: "origin/fix", message: "Couldn't fetch origin/fix from origin" } as const;
+    t.transport.handlers["workspace.create_worktree"] = () => ({ ...wt("a"), fetch });
+    const created = await t.controller.createWorktree("root", { from_pr: 12, run_setup: false });
+    expect(created.fetch).toEqual(fetch);
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "root", from_pr: 12, run_setup: false });
+    expect(t.store.getState().workspaces).toEqual([wt("a")]);
+
+    // Setup on is the Host's default: not sent.
+    await t.controller.createWorktree("root", { run_setup: true });
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "root" });
+  });
+
+  it("removes a worktree deleting its branch only when asked", async () => {
+    const t = setup();
+    t.transport.handlers["workspace.remove_worktree"] = () => ({
+      workspace_id: "a",
+      parent_workspace_id: "root",
+      kept_sessions: 0,
+    });
+    await t.controller.removeWorktree("a", { delete_branch: false });
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a", delete_branch: false });
+    await t.controller.removeWorktree("a");
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a" });
+    // Only a forced removal names what it discards.
+    await t.controller.removeWorktree("a", { force: true, discard: ["x.ts"] });
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a", force: true, discard: ["x.ts"] });
+    await t.controller.removeWorktree("a", { discard: ["x.ts"] });
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a" });
+  });
+
   it("continues a worktree after its merged PR, as a mutating request, and shows the new branch at once", async () => {
     const t = setup();
     t.store.dispatch({ type: "workspaces", workspaces: [root, wt("a")] });
@@ -347,6 +379,25 @@ describe("worktree operations", () => {
       [{ workspace_id: "a" }, false],
       [{ workspace_id: "a", file: "a.txt" }, false],
     ]);
+  });
+
+  it("sends diff options only to a Host with diff scopes", async () => {
+    const t = setup();
+    t.transport.handlers["git.diff"] = () => ({ base_commit: null, files: [], truncated: false });
+    await goLive(t);
+    await t.controller.loadDiff("a", "p.png", { scope: "last_commit", renames: true, images: true, whole_file: false });
+    await t.controller.loadDiff("a", undefined, { ignore_whitespace: true, scope: undefined });
+    expect(t.transport.requests.filter((r) => r.op === "git.diff").map((r) => r.params)).toEqual([
+      { workspace_id: "a", file: "p.png", scope: "last_commit", renames: true, images: true },
+      { workspace_id: "a", ignore_whitespace: true },
+    ]);
+
+    const old = setup();
+    old.transport.handlers["host.hello"] = () => hello({ capabilities: [] });
+    old.transport.handlers["git.diff"] = () => ({ base_commit: null, files: [], truncated: false });
+    await goLive(old);
+    await old.controller.loadDiff("a", undefined, { scope: "uncommitted", renames: true });
+    expect(old.transport.requests.filter((r) => r.op === "git.diff").map((r) => r.params)).toEqual([{ workspace_id: "a" }]);
   });
 
   it("rejects a send in a removed worktree without resending or re-listing", async () => {

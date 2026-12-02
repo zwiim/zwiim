@@ -73,6 +73,24 @@ export function useRestartPhase(): RestartPhase {
   return useSyncExternalStore(subscribe, () => phase);
 }
 
+/** Zwiim itself asked this Host to restart (an update applied now or when idle). */
+let planned = false;
+
+/** The Host is about to stop because Zwiim asked it to: its stop is not a crash. */
+export function expectHostRestart() {
+  planned = true;
+}
+
+/** Whether the Host stopping now is a restart Zwiim asked for. */
+export function hostRestartExpected(): boolean {
+  return planned || phase.kind !== "idle";
+}
+
+/** The Host is back: a later stop is news again. */
+export function hostRestartSeen() {
+  planned = false;
+}
+
 export function resetRestartFlow() {
   setPhase({ kind: "idle" });
 }
@@ -82,7 +100,10 @@ async function run(controller: HostController, target: RestartTarget, applyHost:
   const back = phase;
   setPhase({ kind: "restarting", target });
   try {
-    if (applyHost) await controller.client.request("host.update.apply", { mode: "now" });
+    if (applyHost) {
+      expectHostRestart();
+      await controller.client.request("host.update.apply", { mode: "now" });
+    }
     await target.desktop?.restart();
   } catch (e) {
     setPhase(back);

@@ -125,6 +125,9 @@ pub struct AppState {
     /// The Host's connectors to outside services, made on first use (see
     /// [`AppState::connectors`]).
     pub connectors: crate::connectors::runtime::SharedConnectors,
+    /// The Agents library's registry list and keychain (see
+    /// [`AppState::agent_library`]).
+    pub agent_library: Arc<tokio::sync::OnceCell<Arc<crate::agent_library::AgentLibrary>>>,
 }
 
 pub fn default_system_op_lock() -> Arc<tokio::sync::Mutex<()>> {
@@ -195,6 +198,9 @@ pub fn build_delegation_stack(
         db: db_arc.clone(),
         path: instructions_path,
     }) as Arc<dyn crate::acp::connection::UserInstructionsLookup>;
+    let instructions_ledger = Arc::new(crate::acp::connection::DbInstructionsLedger {
+        db: db_arc.clone(),
+    }) as Arc<dyn crate::acp::connection::InstructionsLedger>;
     let status_lookup = Arc::new(DbChildStatusLookup { db: db_arc }) as Arc<dyn ChildStatusLookup>;
     let meta_writer = Arc::new(ConnectionManagerMetaWriter {
         manager: cm_arc.clone(),
@@ -245,6 +251,7 @@ pub fn build_delegation_stack(
         }) as Arc<dyn crate::acp::plan_approval::SessionPlanApprovalAccess>,
         user_instructions,
         connectors,
+        instructions_ledger,
     });
 
     (
@@ -351,6 +358,16 @@ impl AppState {
             .clone()
     }
 
+    /// The Agents library's registry list and keychain, made on first use.
+    pub async fn agent_library(&self) -> Arc<crate::agent_library::AgentLibrary> {
+        self.agent_library
+            .get_or_init(|| async {
+                Arc::new(crate::agent_library::AgentLibrary::system(&self.data_dir))
+            })
+            .await
+            .clone()
+    }
+
     /// What a clone job needs, from this Host's state.
     pub fn clone_env(&self) -> crate::workspace::clone::CloneEnv {
         crate::workspace::clone::CloneEnv {
@@ -444,6 +461,7 @@ impl AppState {
             browser: Default::default(),
             browser_streams: Default::default(),
             connectors,
+            agent_library: Default::default(),
         }
     }
 }

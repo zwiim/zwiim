@@ -432,6 +432,20 @@ async function openGithub() {
 }
 
 describe("The Workspaces + menu", () => {
+  it("stays inside a narrow sidebar", async () => {
+    const t = cloneHost();
+    await mountSidebar(t);
+    const plus = screen.getByTitle("Add");
+    const sidebar = plus.parentElement!.parentElement!;
+    sidebar.style.overflowX = "hidden";
+    const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return (this === sidebar ? new DOMRect(0, 0, 200, 600) : new DOMRect(157, 8, 28, 28)) as DOMRect;
+    });
+    fireEvent.click(plus);
+    expect(plusMenu()!.style.maxWidth).toBe("181px");
+    rects.mockRestore();
+  });
+
   it("offers Open project and Open GitHub project", async () => {
     const t = cloneHost();
     const props = await mountSidebar(t);

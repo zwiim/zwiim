@@ -42,12 +42,15 @@ afterEach(cleanup);
 const VIEW = 600;
 const ROW = 100;
 const CARD = 900;
-const GAP = 20;
+const GAP = 0;
 let below = 0;
 const isTranscript = (el: Element) => (el as HTMLElement).dataset?.testid === "transcript";
 const isRow = (el: Element) => el.hasAttribute("data-index");
+// A turn's open fold adds CARD, and an open sub-agent card in it CARD more.
 const rowHeight = (el: Element) =>
-  ROW + (el.querySelector('[data-testid="subagent-card"] > button[aria-expanded="true"]') ? CARD : 0);
+  ROW +
+  (el.querySelector('[data-testid="turn-fold"][data-open="true"]') ? CARD : 0) +
+  (el.querySelector('[data-testid="subagent-card"] > button[aria-expanded="true"]') ? CARD : 0);
 function contentHeight(el: HTMLElement) {
   const list = el.querySelector<HTMLElement>('[data-testid="history"]');
   let h = below;
@@ -61,6 +64,9 @@ function contentHeight(el: HTMLElement) {
 // What the resize observers watch, so a test can report a row's new size.
 let observed: (() => void)[] = [];
 const reportSizes = () => act(async () => observed.forEach((report) => report()));
+// Only the elements whose size moved since they were last reported, as a browser's observer does.
+let changed: (() => boolean)[] = [];
+const reportChanged = () => act(async () => void changed.forEach((report) => report()));
 const offsets = new WeakMap<Element, number>();
 const saved: [object, string, PropertyDescriptor | undefined][] = [];
 function override(proto: object, name: string, desc: PropertyDescriptor) {
@@ -70,6 +76,7 @@ function override(proto: object, name: string, desc: PropertyDescriptor) {
 beforeEach(() => {
   below = 0;
   observed = [];
+  changed = [];
   drawn.replies = 0;
   drawn.messages = 0;
   const height = (el: HTMLElement) => (isTranscript(el) ? VIEW : isRow(el) ? rowHeight(el) : 0);
@@ -91,7 +98,13 @@ beforeEach(() => {
   });
   override(HTMLElement.prototype, "scrollTop", {
     get(this: HTMLElement) {
-      return offsets.get(this) ?? 0;
+      // Content that shrank under the view pulls it back, as a browser clamps it and says so.
+      const at = offsets.get(this) ?? 0;
+      const max = isTranscript(this) ? Math.max(0, contentHeight(this) - VIEW) : 0;
+      if (at <= max) return at;
+      offsets.set(this, max);
+      queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
+      return max;
     },
     set(this: HTMLElement, v: number) {
       const max = isTranscript(this) ? Math.max(0, contentHeight(this) - VIEW) : 0;
@@ -119,7 +132,17 @@ beforeEach(() => {
           this.report([entry as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
         };
         observed.push(report);
-        queueMicrotask(report);
+        let last = -1;
+        changed.push(() => {
+          if (!el.isConnected || height(el) === last) return false;
+          last = height(el);
+          report();
+          return true;
+        });
+        queueMicrotask(() => {
+          last = height(el);
+          report();
+        });
       }
       unobserve() {}
       disconnect() {}
@@ -167,7 +190,7 @@ const snapshot = (extra: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
   ...extra,
 });
 
-async function openSession(turns: HistoryTurn[]) {
+async function openSession(turns: HistoryTurn[], status: SessionSnapshot["status"] = "prompting") {
   const t = new FakeTransport();
   t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns });
   const client = new HostClient({ transport: t });
@@ -184,14 +207,20 @@ async function openSession(turns: HistoryTurn[]) {
   let seq = 1;
   const event = (type: string, payload: object) =>
     frame({ type: "event", event: { session_id: "s1", seq: ++seq, type, payload } });
-  await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status: "prompting" }) });
+  await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ status }) });
   await settle();
   return { controller, event, el: screen.getByTestId("transcript") };
 }
 
 /** Lets scrolls, measurements and the redraws they cause run out. */
 async function settle() {
-  for (let i = 0; i < 5; i++) await tick();
+  for (let i = 0; i < 5; i++) {
+    await tick();
+    // After each layout a browser's resize observers report every watched
+    // element whose size changed (a fold that opened as its turn started
+    // running), not only the ones a test grew by hand.
+    if (i === 2) await reportChanged();
+  }
 }
 
 const mounted = () => screen.getByTestId("history").querySelectorAll(":scope > [data-index]").length;
@@ -210,11 +239,38 @@ describe("long transcript", () => {
     expect(screen.getByText("history reply 29")).toBeTruthy();
     drawn.replies = 0;
     drawn.messages = 0;
+    // The turn the history ends with goes on: its answer streams after it.
     await event("agent.message_delta", { text: "streaming " });
     await event("agent.message_delta", { text: "more " });
-    await event("agent.thought_delta", { text: "thinking" });
     await settle();
     expect(screen.getByText(/streaming more/)).toBeTruthy();
+    expect(drawn).toEqual({ replies: 0, messages: 0 });
+    // A new turn, thinking and all.
+    await event("agent.user_message", { message_id: "m1", blocks: [{ type: "text", text: "next" }] });
+    await settle();
+    drawn.replies = 0;
+    drawn.messages = 0;
+    await event("agent.thought_delta", { text: "thinking" });
+    await event("agent.message_delta", { text: "new answer " });
+    await event("agent.message_delta", { text: "goes on" });
+    await settle();
+    expect(screen.getByText(/new answer goes on/)).toBeTruthy();
+    expect(drawn).toEqual({ replies: 0, messages: 0 });
+    controller.dispose();
+  });
+
+  it("redraws no history turn as the answer streams after a step the history row carries", async () => {
+    const { controller, event } = await openSession(conversation(30));
+    // The turn the history ends with goes on with a call: it folds there, in that row.
+    await event("agent.tool_call", { tool_call_id: "k1", title: "Read a.txt", kind: "read", status: "completed", content: null });
+    await settle();
+    expect(screen.getByTestId("history").querySelectorAll('[data-testid="tool-call"]')).toHaveLength(1);
+    drawn.replies = 0;
+    drawn.messages = 0;
+    await event("agent.message_delta", { text: "streaming " });
+    await event("agent.message_delta", { text: "the answer" });
+    await settle();
+    expect(screen.getByText(/streaming the answer/)).toBeTruthy();
     expect(drawn).toEqual({ replies: 0, messages: 0 });
     controller.dispose();
   });
@@ -275,7 +331,7 @@ describe("long transcript", () => {
     controller.dispose();
   });
 
-  it("leaves the view where it is when the reader opens a card at the end, and follows the live turn after", async () => {
+  it("leaves the view where it is when the reader opens a card in the turn the agent is still running, and follows it after", async () => {
     const card = (i: number): HistoryTurn["blocks"] =>
       i === 199
         ? [
@@ -292,6 +348,54 @@ describe("long transcript", () => {
     const { controller, event, el } = await openSession(conversation(200, card));
     // Opened at the end, with the rows measured on the way.
     expect(el.scrollTop).toBe(end(el));
+    const at = el.scrollTop;
+    const header = screen.getByTestId("subagent-card").querySelector<HTMLButtonElement>(":scope > button")!;
+    fireEvent.pointerDown(header);
+    fireEvent.click(header);
+    await reportSizes();
+    await settle();
+    expect(screen.getByText("surveying")).toBeTruthy();
+    // The row grew by more than the view; the card's header stays where it was.
+    expect(end(el)).toBeGreaterThan(at + VIEW);
+    expect(el.scrollTop).toBe(at);
+    // Closing it moves nothing either.
+    fireEvent.pointerDown(header);
+    fireEvent.click(header);
+    await reportSizes();
+    await settle();
+    expect(el.scrollTop).toBe(at);
+
+    // The live turn growing still keeps a reader at the end there.
+    below = 150;
+    await event("agent.message_delta", { text: "new words" });
+    await vi.waitFor(() => expect(el.scrollTop).toBe(end(el)), { timeout: 3000 });
+    controller.dispose();
+  });
+
+  it("leaves the view where it is when the reader opens a card at the end, and follows the live turn after", async () => {
+    const card = (i: number): HistoryTurn["blocks"] =>
+      i === 199
+        ? [
+            {
+              type: "tool_call",
+              tool_call_id: "a1",
+              title: "Task",
+              input_preview: null,
+              status: "completed",
+              subagent: { description: "Survey the repo", blocks: [{ type: "text", text: "surveying" }] },
+            },
+          ]
+        : [];
+    // Nothing running: the last turn is finished, and its work folded.
+    const { controller, event, el } = await openSession(conversation(200, card), "connected");
+    // Opened at the end, with the rows measured on the way.
+    expect(el.scrollTop).toBe(end(el));
+    const fold = screen.getByTestId("turn-fold").querySelector("button")!;
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.pointerDown(fold);
+    fireEvent.click(fold);
+    await reportSizes();
+    await settle();
     const at = el.scrollTop;
     const header = screen.getByTestId("subagent-card").querySelector<HTMLButtonElement>(":scope > button")!;
     fireEvent.pointerDown(header);
@@ -333,15 +437,19 @@ describe("long transcript", () => {
           ]
         : [];
     const { controller, el } = await openSession(conversation(200, card));
+    const fold = () => screen.getByTestId("turn-fold").querySelector("button")!;
+    expect(fold().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(fold());
     const toggles = () => {
       const c = screen.getByTestId("subagent-card");
       return {
+        fold: fold(),
         card: c.querySelector<HTMLButtonElement>(":scope > button")!,
         tool: within(screen.getByTestId("tool-call")).getAllByRole("button")[0]!,
         thought: within(screen.getByTestId("thought")).getAllByRole("button")[0]!,
       };
     };
-    const opened = toggles();
+    const { fold: _open, ...opened } = toggles();
     for (const b of Object.values(opened)) {
       expect(b.getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(b);
@@ -353,6 +461,41 @@ describe("long transcript", () => {
     await scrollTo(el, end(el));
     for (const b of Object.values(toggles())) expect(b.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("surveying")).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("keeps the view where it is when a turn of hundreds of rows opens and folds again", async () => {
+    const calls = (i: number): HistoryTurn["blocks"] =>
+      // Not the last turn: that one the agent is still running, and it stays open.
+      i === 197
+        ? Array.from({ length: 300 }, (_, n) => ({
+            type: "tool_call" as const,
+            tool_call_id: `c${n}`,
+            title: "Read",
+            input_preview: JSON.stringify({ file_path: `src/f${n}.ts` }),
+            status: "completed" as const,
+          }))
+        : [];
+    const { controller, el } = await openSession(conversation(200, calls));
+    expect(el.scrollTop).toBe(end(el));
+    const at = el.scrollTop;
+    const line = screen.getByTestId("turn-fold").querySelector("button")!;
+    expect(line.textContent).toContain("300 tool calls");
+    // Folded, none of its rows is mounted.
+    expect(screen.queryAllByTestId("tool-call")).toHaveLength(0);
+    fireEvent.pointerDown(line);
+    fireEvent.click(line);
+    await reportSizes();
+    await settle();
+    expect(screen.getAllByTestId("tool-call")).toHaveLength(300);
+    // The row grew by more than the view; its line stays where it was.
+    expect(end(el)).toBeGreaterThan(at + VIEW);
+    expect(el.scrollTop).toBe(at);
+    fireEvent.pointerDown(line);
+    fireEvent.click(line);
+    await reportSizes();
+    await settle();
+    expect(el.scrollTop).toBe(at);
     controller.dispose();
   });
 });

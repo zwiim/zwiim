@@ -7,7 +7,7 @@ import { HostProvider } from "@/lib/host-context";
 import { rememberWelcomed } from "@/lib/prefs";
 import { scrollbackLines } from "@/panels/TerminalPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
-import { openMenu, openSettings } from "./ui";
+import { on, openMenu, openSettings, settingRow } from "./ui";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -93,13 +93,13 @@ describe("advanced settings", () => {
     c.dispose();
   });
 
-  it("sets upstream on push unless turned off", async () => {
+  it("sets upstream on push unless turned off, from Git & GitHub", async () => {
     const t = host();
     const c = await mount(t);
-    const dialog = openSettings("Advanced");
+    const dialog = openSettings("Git & GitHub");
     await tick();
     const toggle = dialog.getByTestId("push-sets-upstream") as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
+    expect(on(toggle)).toBe(true);
     fireEvent.click(toggle);
     await tick();
     fireEvent.click(dialog.getByTestId("push-sets-upstream"));
@@ -113,7 +113,7 @@ describe("advanced settings", () => {
     const c = await mount(host(), bridge({ folders: { reveal } }));
     const dialog = openSettings("Advanced");
     await tick();
-    const folders = within(dialog.getByText("Folders").closest("section")!);
+    const folders = settingRow("host-folders");
     expect(folders.getByText(FOLDERS.worktrees)).toBeTruthy();
     expect(folders.queryByText(FOLDERS.data)).toBeNull();
     expect(folders.queryByText("Data")).toBeNull();
@@ -127,7 +127,7 @@ describe("advanced settings", () => {
     const dialog = openSettings("Advanced");
     await tick();
     expect(dialog.getByText(FOLDERS.repositories)).toBeTruthy();
-    expect(dialog.queryByRole("button", { name: "Show" })).toBeNull();
+    expect(settingRow("host-folders").queryByRole("button", { name: "Show" })).toBeNull();
     c.dispose();
   });
 
@@ -139,14 +139,17 @@ describe("advanced settings", () => {
     c.dispose();
   });
 
-  it("is not offered by a host without advanced settings", async () => {
+  it("offers only diagnostics on a host without advanced settings", async () => {
     const t = host();
     t.handlers["host.hello"] = () =>
       hostHello({ capabilities: CLIENT_CAPABILITIES.filter((x) => x !== "settings.advanced") });
     const c = await mount(t);
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
-    expect(nav.queryByText("Advanced")).toBeNull();
+    fireEvent.click(nav.getByText("Advanced"));
+    await tick();
+    expect(screen.queryByLabelText("Terminal output to keep")).toBeNull();
+    expect(screen.getByTestId("about-diagnostics")).toBeTruthy();
     c.dispose();
   });
 });
@@ -188,11 +191,11 @@ describe("terminal scrollback", () => {
     const dialog = openSettings("Browser");
     await tick();
     const toggle = dialog.getByTestId("browser-agent-passwords") as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    expect(on(toggle)).toBe(false);
     expect(dialog.getByText(/only on this computer's dev servers/)).toBeTruthy();
     fireEvent.click(toggle);
     await tick();
-    expect((dialog.getByTestId("browser-agent-passwords") as HTMLInputElement).checked).toBe(true);
+    expect(on(dialog.getByTestId("browser-agent-passwords"))).toBe(true);
     fireEvent.click(dialog.getByTestId("browser-agent-passwords"));
     await tick();
     expect(updates(t)).toEqual([{ "browser.agent_passwords": true }, { "browser.agent_passwords": null }]);
@@ -205,7 +208,7 @@ describe("terminal scrollback", () => {
     const dialog = openSettings("Browser");
     await tick();
     const toggle = dialog.getByTestId("browser-agent-ask-sites") as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    expect(on(toggle)).toBe(false);
     expect(dialog.getByText(/the page waits until you allow it/)).toBeTruthy();
     fireEvent.click(toggle);
     await tick();
@@ -219,7 +222,7 @@ describe("terminal scrollback", () => {
     const dialog = openSettings("Browser");
     await tick();
     const toggle = dialog.getByTestId("browser-open-dev-servers") as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
+    expect(on(toggle)).toBe(true);
     fireEvent.click(toggle);
     await tick();
     expect(updates(t)).toEqual([{ "browser.open_dev_servers": false }]);

@@ -60,7 +60,7 @@ async function mount(t: FakeTransport) {
 }
 
 async function openGithub() {
-  const dialog = openSettings("GitHub");
+  const dialog = openSettings("Git & GitHub");
   await tick();
   return dialog;
 }
@@ -200,12 +200,12 @@ describe("Settings → GitHub", () => {
     const dialog = await openGithub();
     fireEvent.click(dialog.getByRole("button", { name: "Sign in to GitHub" }));
     await tick();
-    expect(dialog.getByRole("alert").textContent).toBe("GitHub didn't give a sign-in code. Try again.");
+    expect(within(dialog.getByTestId("github-sign-in")).getByRole("alert").textContent).toBe("GitHub didn't give a sign-in code. Try again.");
 
     t.handlers["github.sign_in"] = () => (state = CODE);
     fireEvent.click(dialog.getByRole("button", { name: "Sign in to GitHub" }));
     await tick();
-    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(within(dialog.getByTestId("github-sign-in")).queryByRole("alert")).toBeNull();
     expect(dialog.getByLabelText("Sign-in code").textContent).toBe("ABCD-1234");
     c.dispose();
   });
@@ -217,8 +217,9 @@ describe("Settings → GitHub", () => {
     const c = await mount(t);
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
-    expect(nav.queryByText("GitHub")).toBeNull();
-    expect(nav.getByText("Agents")).toBeTruthy();
+    fireEvent.click(nav.getByText("Git & GitHub"));
+    await tick();
+    expect(screen.queryByTestId("github-sign-in")).toBeNull();
     expect(statusCalls(t)).toBe(0);
     c.dispose();
   });

@@ -1,12 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, ZwiimClientError } from "@zwiim/sdk";
 import { Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberWelcomed } from "@/lib/prefs";
+import { prefixProblem } from "@/settings/git";
+import { DRAFT_SAVE_MS } from "@/settings/rows";
 import { FakeTransport, hostHello, tick } from "./fakes";
-import { openMenu, openSettings } from "./ui";
+import { on, openMenu, openSettings, settingRow } from "./ui";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -64,14 +66,14 @@ describe("git settings", () => {
   it("picks where branch names' prefix comes from and saves custom text on Enter", async () => {
     const t = host();
     const c = await mount(t);
-    const dialog = openSettings("Git");
+    const dialog = openSettings("Git & GitHub");
     await tick();
-    const prefix = dialog.getByLabelText("Branch name prefix") as HTMLSelectElement;
-    expect(prefix.value).toBe("");
+    const prefix = within(dialog.getByRole("radiogroup", { name: "Branch name prefix" }));
+    expect(prefix.getByRole("radio", { name: "None" }).getAttribute("aria-checked")).toBe("true");
     expect(dialog.getByText(/New branches look like pune\./)).toBeTruthy();
     expect(dialog.queryByLabelText("Custom prefix")).toBeNull();
 
-    fireEvent.change(prefix, { target: { value: "custom" } });
+    fireEvent.click(prefix.getByRole("radio", { name: "Custom" }));
     await tick();
     const custom = dialog.getByLabelText("Custom prefix");
     fireEvent.change(custom, { target: { value: " team/ashish " } });
@@ -83,37 +85,77 @@ describe("git settings", () => {
     expect(updates(t)).toEqual([{ "git.branch_prefix": "custom" }, { "git.branch_prefix_custom": "team/ashish" }]);
     expect(dialog.getByText(/New branches look like team\/ashish\/pune\./)).toBeTruthy();
 
-    fireEvent.change(prefix, { target: { value: "" } });
+    fireEvent.click(prefix.getByRole("radio", { name: "None" }));
     await tick();
     expect(updates(t).at(-1)).toEqual({ "git.branch_prefix": null });
     c.dispose();
   });
 
-  it("shows why the host refused a prefix", async () => {
+  it("says why git would not take a prefix before sending it, keeping what was typed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const t = host({ "git.branch_prefix": "custom" });
+      const c = await mount(t);
+      const dialog = openSettings("Git & GitHub");
+      await tick();
+      const custom = dialog.getByLabelText("Custom prefix");
+      fireEvent.change(custom, { target: { value: "my team" } });
+      // A pause mid-typing sends nothing: the client says why, under the field.
+      await act(async () => {
+        vi.advanceTimersByTime(DRAFT_SAVE_MS * 2);
+      });
+      fireEvent.blur(custom);
+      await tick();
+      expect(updates(t)).toEqual([]);
+      expect(settingRow("branch-prefix-custom").getByRole("alert").textContent).toBe(
+        "Git won't take spaces in a branch name. Try my-team.",
+      );
+      expect((dialog.getByLabelText("Custom prefix") as HTMLInputElement).value).toBe("my team");
+      fireEvent.change(custom, { target: { value: "my-team/" } });
+      fireEvent.blur(custom);
+      await tick();
+      expect(updates(t)).toEqual([{ "git.branch_prefix_custom": "my-team/" }]);
+      c.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows why the host refused a prefix under the field", async () => {
     const t = host({ "git.branch_prefix": "custom" });
+    t.handlers["settings.update"] = () => {
+      throw new ZwiimClientError("invalid_input", "Not a valid value for `git.branch_prefix_custom`", 400);
+    };
     const c = await mount(t);
-    const dialog = openSettings("Git");
+    const dialog = openSettings("Git & GitHub");
     await tick();
     const custom = dialog.getByLabelText("Custom prefix");
-    fireEvent.change(custom, { target: { value: "my team" } });
+    fireEvent.change(custom, { target: { value: "team" } });
     fireEvent.blur(custom);
     await tick();
-    expect(dialog.getByRole("alert").textContent).toContain("git.branch_prefix_custom");
+    expect(settingRow("branch-prefix-custom").getByRole("alert").textContent).toContain("git.branch_prefix_custom");
+    expect((dialog.getByLabelText("Custom prefix") as HTMLInputElement).value).toBe("team");
     c.dispose();
+  });
+
+  it("checks a prefix as the host does", () => {
+    for (const ok of ["", "team", "team/ashish", "team/ashish/", "a.b_c-d"]) expect(prefixProblem(ok), ok).toBeNull();
+    for (const bad of ["a b", "a//b", ".hidden", "x.lock", "a..b", "a@b", "/", "x".repeat(41)])
+      expect(prefixProblem(bad), bad).not.toBeNull();
   });
 
   it("turns deleting the branch on remove on and off", async () => {
     const t = host({ "git.branch_prefix": "github" });
     const c = await mount(t);
-    const dialog = openSettings("Git");
+    const dialog = openSettings("Git & GitHub");
     await tick();
     expect(dialog.getByText(/your-username\/pune/)).toBeTruthy();
     const toggle = dialog.getByTestId("delete-branch-on-remove") as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
+    expect(on(toggle)).toBe(false);
     fireEvent.click(toggle);
     await tick();
     expect(updates(t)).toEqual([{ "git.delete_branch_on_remove": true }]);
-    expect((dialog.getByTestId("delete-branch-on-remove") as HTMLInputElement).checked).toBe(true);
+    expect(on(dialog.getByTestId("delete-branch-on-remove"))).toBe(true);
     c.dispose();
   });
 
@@ -124,8 +166,10 @@ describe("git settings", () => {
     const c = await mount(t);
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
-    expect(nav.queryByText("Git")).toBeNull();
-    expect(nav.getByText("Models")).toBeTruthy();
+    // The page stays for GitHub and pushing; the branch rows are not offered.
+    fireEvent.click(nav.getByText("Git & GitHub"));
+    await tick();
+    expect(screen.queryByLabelText("Branch name prefix")).toBeNull();
     c.dispose();
   });
 });

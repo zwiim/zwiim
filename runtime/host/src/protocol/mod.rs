@@ -10,6 +10,7 @@
 //! authority (`web::auth::require_local_authority`); `device.pair` is the one
 //! unauthenticated operation, authorized by its one-time pairing code.
 
+pub mod agents;
 pub mod browser;
 pub mod compat;
 pub mod connector;
@@ -125,10 +126,22 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             post(http::host_update_set_channel),
         )
         .route("/agent.setup", post(http::agent_setup))
+        .route("/agent.cancel_setup", post(http::agent_cancel_setup))
+        .route("/agent.remove_download", post(http::agent_remove_download))
         .route("/agent.sign_in", post(http::agent_sign_in))
         .route("/agent.save_key", post(http::agent_save_key))
         .route("/agent.remove_key", post(http::agent_remove_key))
         .route("/agent.sign_out", post(http::agent_sign_out))
+        // Adding or changing an agent decides what program the Host runs.
+        .route("/agent.registry", post(agents::agent_registry))
+        .route(
+            "/agent.add_from_registry",
+            post(agents::agent_add_from_registry),
+        )
+        .route("/agent.save_custom", post(agents::agent_save_custom))
+        .route("/agent.remove_custom", post(agents::agent_remove_custom))
+        // Paths from this Mac's agent history never leave it.
+        .route("/host.recent_projects", post(http::host_recent_projects))
         // The browser's engine, site lists, downloads and local stream stay
         // with the Mac; devices reach their sessions' tabs by their browser
         // access (below).
@@ -211,6 +224,10 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/files.read", post(http::files_read))
         .route("/files.write", post(http::files_write))
         .route("/files.create", post(http::files_create))
+        .route("/files.rename", post(http::files_rename))
+        .route("/files.delete", post(http::files_delete))
+        .route("/files.find", post(http::files_find))
+        .route("/files.search", post(http::files_search))
         .route("/files.download", post(http::files_download))
         .route(
             "/attachments.upload",
@@ -219,6 +236,8 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/git.status", post(http::git_status))
         .route("/git.log", post(http::git_log))
         .route("/git.branches", post(http::git_branches))
+        .route("/git.prs", post(http::git_prs))
+        .route("/git.push", post(http::git_push))
         .route("/git.commit", post(http::git_commit))
         .route("/git.diff", post(http::git_diff))
         .route("/git.discard", post(http::git_discard))
@@ -241,6 +260,7 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/terminal.write", post(http::terminal_write))
         .route("/terminal.resize", post(http::terminal_resize))
         .route("/terminal.kill", post(http::terminal_kill))
+        .route("/terminal.rename", post(http::terminal_rename))
         .route("/terminal.list", post(http::terminal_list))
         .route("/terminal.snapshot", post(http::terminal_snapshot))
         .route("/session.start", post(http::session_start))

@@ -4,11 +4,16 @@
 
 import { useSyncExternalStore } from "react";
 
-/** One handed-over thing: `label` for its chip, `text` for the agent. */
+/**
+ * One handed-over thing: `label` for its chip, `text` for the agent. `file`:
+ * from the workspace, not a page; `terminal`: a terminal's output, shown in
+ * full on its chip before it is sent.
+ */
 export interface PageBlock {
   id: string;
   label: string;
   text: string;
+  kind?: "file" | "terminal";
 }
 
 const EMPTY: readonly PageBlock[] = [];
@@ -27,6 +32,11 @@ function set(sessionId: string, blocks: readonly PageBlock[]) {
 export function handToChat(sessionId: string, block: Omit<PageBlock, "id">): void {
   const blocks = [...(held.get(sessionId) ?? EMPTY), { ...block, id: crypto.randomUUID() }];
   set(sessionId, blocks.slice(-MAX_BLOCKS));
+}
+
+/** A workspace file, as a block for a chat's next message. */
+export function fileBlock(path: string): Omit<PageBlock, "id"> {
+  return { kind: "file", label: `@${path}`, text: `Workspace file: \`${path}\`` };
 }
 
 /** Take block `id` back out of chat `sessionId`'s next message. */

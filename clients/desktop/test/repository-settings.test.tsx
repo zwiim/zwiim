@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_CAPABILITIES,
@@ -13,6 +13,7 @@ import { checkPreviews, formatEnv, parseEnv, parsePatterns } from "@/settings/re
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberWelcomed } from "@/lib/prefs";
+import { DRAFT_SAVE_MS } from "@/settings/rows";
 import { FakeTransport, hostHello, tick } from "./fakes";
 import { openMenu, openSettings } from "./ui";
 
@@ -237,6 +238,29 @@ describe("repository settings", () => {
     c.dispose();
   });
 
+  it("never sends a half-typed variable: it saves when the field is left, not when typing pauses", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const t = host([root("w1", "zwiim")]);
+      const c = await mount(t);
+      const dialog = openSettings("Repository");
+      await tick();
+      const field = dialog.getByLabelText("Environment variables") as HTMLTextAreaElement;
+      fireEvent.change(field, { target: { value: "STRIPE_KEY=sk_te" } });
+      await act(async () => {
+        vi.advanceTimersByTime(DRAFT_SAVE_MS * 3);
+      });
+      expect(updates(t)).toEqual([]);
+      fireEvent.change(field, { target: { value: "STRIPE_KEY=sk_test_full" } });
+      fireEvent.blur(field);
+      await tick();
+      expect(updates(t)).toEqual([{ workspace_id: "w1", values: { env: { STRIPE_KEY: "sk_test_full" } } }]);
+      c.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("hides variable values until asked and saves them as .env lines", async () => {
     const t = host([root("w1", "zwiim")], { w1: { env: { API_KEY: "s3cret", API_URL: "http://localhost:4000" } } });
     const c = await mount(t);
@@ -360,7 +384,7 @@ describe("repository settings", () => {
     fireEvent.click(openMenu().getByRole("menuitem", { name: /^Settings/ }));
     const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
     expect(nav.queryByText("Repository")).toBeNull();
-    expect(nav.getByText("Prompts")).toBeTruthy();
+    expect(nav.getByText("Instructions")).toBeTruthy();
     c.dispose();
   });
 });

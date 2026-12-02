@@ -44,6 +44,9 @@ struct RegistryAgentItem {
     repository: Option<String>,
     #[serde(default)]
     license: Option<String>,
+    /// Who makes it, as the registry lists them.
+    #[serde(default)]
+    authors: Vec<String>,
     #[serde(default)]
     icon: Option<String>,
     /// The registry's `distribution` object. Deserialized straight into the
@@ -53,9 +56,27 @@ struct RegistryAgentItem {
     distribution: CustomAgentSpec,
 }
 
+/// How long one registry fetch may take. The Agents library waits on it, so a
+/// dead network has to fail in words rather than hang.
+const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 async fn fetch_registry_payload() -> Result<RegistryPayload, AppCommandError> {
-    let response = reqwest::Client::new()
-        .get(REGISTRY_URL)
+    fetch_registry_payload_from(REGISTRY_URL).await
+}
+
+async fn fetch_registry_payload_from(url: &str) -> Result<RegistryPayload, AppCommandError> {
+    parse_registry_payload(&fetch_registry_text(url).await?)
+}
+
+/// The registry document at `url`, as text, unparsed (the Agents library keeps
+/// it to fall back on).
+pub async fn fetch_registry_text(url: &str) -> Result<String, AppCommandError> {
+    let client = reqwest::Client::builder()
+        .timeout(FETCH_TIMEOUT)
+        .build()
+        .map_err(|e| AppCommandError::network(format!("failed to fetch ACP registry: {e}")))?;
+    let response = client
+        .get(url)
         .send()
         .await
         .map_err(|e| AppCommandError::network(format!("failed to fetch ACP registry: {e}")))?;
@@ -66,11 +87,14 @@ async fn fetch_registry_payload() -> Result<RegistryPayload, AppCommandError> {
         )));
     }
 
-    let text = response
+    response
         .text()
         .await
-        .map_err(|e| AppCommandError::network(format!("failed to read ACP registry response: {e}")))?;
-    serde_json::from_str::<RegistryPayload>(&text).map_err(|e| {
+        .map_err(|e| AppCommandError::network(format!("failed to read ACP registry response: {e}")))
+}
+
+fn parse_registry_payload(text: &str) -> Result<RegistryPayload, AppCommandError> {
+    serde_json::from_str::<RegistryPayload>(text).map_err(|e| {
         AppCommandError::configuration_invalid(format!("failed to parse ACP registry JSON: {e}"))
     })
 }
@@ -141,6 +165,8 @@ pub struct RegistryCatalogAgent {
     pub website: Option<String>,
     pub repository: Option<String>,
     pub license: Option<String>,
+    /// Who makes it, as the registry lists them.
+    pub authors: Vec<String>,
     /// Channels this entry publishes, in Zwiim's preference order.
     pub distribution_kinds: Vec<String>,
     /// Zwiim already ships a hand-written integration for this id.
@@ -184,6 +210,8 @@ fn kind_runs_here(kind: CustomDistributionKind, spec: &CustomAgentSpec) -> bool 
             .get(registry::current_platform())
             .is_some_and(|b| !b.archive.trim().is_empty()),
         CustomDistributionKind::Npx | CustomDistributionKind::Uvx => true,
+        // Never published by the registry (see `distribution_kinds_of`).
+        CustomDistributionKind::Command => false,
     }
 }
 
@@ -232,7 +260,22 @@ pub fn effective_kind(
 pub async fn fetch_catalog(
     installed_ids: &[String],
 ) -> Result<Vec<RegistryCatalogAgent>, AppCommandError> {
-    let payload = fetch_registry_payload().await?;
+    let mut out = fetch_catalog_from(REGISTRY_URL).await?;
+    for agent in &mut out {
+        agent.installed = installed_ids.iter().any(|id| id == &agent.registry_id);
+    }
+    Ok(out)
+}
+
+/// [`fetch_catalog`] from `url`, with every `installed` false: the Agents
+/// library caches this and marks what is added at answer time.
+pub async fn fetch_catalog_from(url: &str) -> Result<Vec<RegistryCatalogAgent>, AppCommandError> {
+    catalog_from_text(&fetch_registry_text(url).await?)
+}
+
+/// The catalog a registry document lists (see [`fetch_catalog_from`]).
+pub fn catalog_from_text(text: &str) -> Result<Vec<RegistryCatalogAgent>, AppCommandError> {
+    let payload = parse_registry_payload(text)?;
     let mut out: Vec<RegistryCatalogAgent> = payload
         .agents
         .into_iter()
@@ -244,9 +287,14 @@ pub async fn fetch_catalog(
             let supported_on_platform = kinds
                 .iter()
                 .any(|k| kind_runs_here(*k, &item.distribution));
+            let mut spec = item.distribution;
+            // The registry carries neither key; whatever it says under them
+            // must never reach a definition.
+            spec.command = None;
+            spec.env_keys.clear();
             RegistryCatalogAgent {
                 builtin: is_builtin_registry_id(&item.id),
-                installed: installed_ids.iter().any(|id| id == &item.id),
+                installed: false,
                 supported_on_platform,
                 distribution_kinds: kinds.iter().map(|k| k.as_str().to_string()).collect(),
                 registry_id: item.id,
@@ -257,7 +305,8 @@ pub async fn fetch_catalog(
                 website: item.website,
                 repository: item.repository,
                 license: item.license,
-                spec: item.distribution,
+                authors: item.authors,
+                spec,
             }
         })
         .collect();
@@ -280,7 +329,7 @@ const BUILTIN_REGISTRY_ALIASES: &[&str] = &["kimi", "qoder"];
 /// does NOT consult the custom registry (unlike `registry::from_registry_id`,
 /// which resolves registered custom ids too) — the picker needs "Zwiim ships
 /// this natively", not "Zwiim can currently launch this".
-fn is_builtin_registry_id(id: &str) -> bool {
+pub(crate) fn is_builtin_registry_id(id: &str) -> bool {
     BUILTIN_REGISTRY_ALIASES.contains(&id)
         || registry::builtin_acp_agents()
             .into_iter()
@@ -315,8 +364,9 @@ pub fn catalog_entry_to_def(
                     uvx.cmd = Some(cmd);
                 }
             }
-            // A binary entry already carries its in-archive launch path.
-            CustomDistributionKind::Binary => {}
+            // A binary entry already carries its in-archive launch path, and
+            // the registry never publishes a command.
+            CustomDistributionKind::Binary | CustomDistributionKind::Command => {}
         }
     }
 
@@ -528,6 +578,7 @@ mod tests {
             website: None,
             repository: None,
             license: Some("Apache-2.0".into()),
+            authors: vec!["Block".into()],
             distribution_kinds: distribution_kinds_of(&spec)
                 .iter()
                 .map(|k| k.as_str().to_string())

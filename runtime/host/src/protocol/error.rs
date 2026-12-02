@@ -348,6 +348,13 @@ impl ZwiimError {
         Self::new(StatusCode::BAD_GATEWAY, "cloud_unavailable", message)
     }
 
+    /// The ACP registry could not be reached (or sent a list Zwiim can't
+    /// read) and no earlier copy is kept. Only `agent.registry` and
+    /// `agent.add_from_registry` return it.
+    pub fn registry_unavailable(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, "registry_unavailable", message)
+    }
+
     pub fn unknown_operation() -> Self {
         Self::new(
             StatusCode::NOT_FOUND,

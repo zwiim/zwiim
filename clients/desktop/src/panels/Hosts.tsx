@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Check, ChevronsUpDown, Globe, Loader2, Monitor, X } from "lucide-react";
-import type { CloudHost, ConnectionMode } from "@zwiim/sdk";
+import { parsePairingInvitation, type CloudHost, type ConnectionMode } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import type { NativeBridge, PairedHost } from "@/lib/bridge";
@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 export interface PairTarget {
   hostId?: string;
   name?: string | null;
+  /** A `zwiim://pair` link that was opened: the dialog starts with it. */
+  link?: string;
 }
 
 /** A centered dialog over the window. */
@@ -90,6 +92,12 @@ async function loadHosts(bridge: NativeBridge, mode: ConnectionMode): Promise<Ho
   return list;
 }
 
+/** A host other than this computer's that the list offers: one to switch to, or one of the account's to pair with. */
+function hasElsewhere(list: HostList): boolean {
+  if (!list.cloudUrl && !list.lan) return false;
+  return [...(list.cloud ?? []), ...list.paired].some((h) => h.host_id !== list.localHostId);
+}
+
 const rowClass = (selected: boolean) =>
   cn(
     "text-ui flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
@@ -139,11 +147,25 @@ export function HostPicker({
     if (!open) return;
     let live = true;
     setList(null);
-    void loadHosts(bridge, mode).then((l) => live && setList(l));
+    void loadHosts(bridge, mode).then((l) => {
+      if (!live) return;
+      setList(l);
+      setElsewhere(hasElsewhere(l));
+    });
     return () => {
       live = false;
     };
   }, [open, bridge, mode]);
+
+  // Whether there is another host to go to: with only this computer, the picker has nothing to offer and stays hidden.
+  const [elsewhere, setElsewhere] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadHosts(bridge, mode).then((l) => live && setElsewhere(hasElsewhere(l)));
+    return () => {
+      live = false;
+    };
+  }, [bridge, mode]);
 
   const current = choice.kind === "local" ? "This computer" : (pinnedName ?? "Remote host");
   const Icon = choice.kind === "local" ? Monitor : Globe;
@@ -159,6 +181,8 @@ export function HostPicker({
   const orphans = (list?.paired ?? []).filter(
     (p) => p.host_id !== list?.localHostId && !others.some((h) => h.host_id === p.host_id),
   );
+
+  if (choice.kind === "local" && !open && !elsewhere) return null;
 
   return (
     <div className="relative" data-testid="host-picker">
@@ -281,24 +305,64 @@ export function HostPicker({
 }
 
 /**
- * Pair this computer with a host from the text of the host's pairing QR
- * (Devices → Pair a device, on the host). The code is sent to the host
- * inside the encrypted tunnel; it works once and expires in minutes.
+ * Pair this computer with a host from its pairing link (or the text of its
+ * pairing QR), from Devices → Pair a device on the host: pasted here, or a
+ * `zwiim://pair` link that was opened. The dialog says which host it pairs
+ * with before anything is sent, and a damaged or expired link says so and
+ * pairs nothing. The code goes to the host inside the encrypted tunnel; it
+ * works once and expires in minutes.
  */
 export function PairDialog({
   bridge,
   target,
+  onPending,
   onClose,
   onPaired,
 }: {
   bridge: NativeBridge;
   target: PairTarget;
+  /** Pairing is under way, or no longer. */
+  onPending?(pending: boolean): void;
   onClose(): void;
   onPaired(host: PairedHost): void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(target.link ?? "");
   const [pending, setPending] = useState(false);
+  useEffect(() => {
+    onPending?.(pending);
+    return () => onPending?.(false);
+  }, [pending, onPending]);
   const [error, setError] = useState<string | null>(null);
+  // What the text pairs with, read before anything is sent: a damaged or expired link says so, and
+  // nothing is sent for it.
+  const read = useMemo(() => {
+    if (!text.trim()) return null;
+    try {
+      return { invite: parsePairingInvitation(text) };
+    } catch (e) {
+      return { error: errorMessage(e) };
+    }
+  }, [text]);
+  // A link names no host: the account's list does, when the host is in it.
+  const hostId = read?.invite?.host_id ?? null;
+  const [listed, setListed] = useState<{ hostId: string; name: string } | null>(null);
+  useEffect(() => {
+    const remote = bridge.remote;
+    if (!hostId || target.name || !remote) return;
+    let live = true;
+    void bridge
+      .accountStatus()
+      .then((s) => (s.account && s.cloud_url ? listCloudHosts(remote, s.cloud_url) : []))
+      .then((hosts) => {
+        const found = hosts.find((h) => h.host_id === hostId);
+        if (live && found?.name) setListed({ hostId, name: found.name });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [bridge, hostId, target.name]);
+  const name = target.name ?? (listed?.hostId === hostId ? listed.name : null);
 
   async function pair() {
     const remote = bridge.remote;
@@ -310,7 +374,7 @@ export function PairDialog({
       if (!status.account) throw new Error("Sign in first: pairing reaches the host through your account");
       const host = await pairRemote(remote, status.cloud_url, text, {
         expectedHostId: target.hostId,
-        name: target.name ?? null,
+        name,
       });
       onPaired(host);
     } catch (e) {
@@ -322,28 +386,44 @@ export function PairDialog({
   return (
     <Modal label={target.hostId ? `Pair with ${hostLabel({ host_id: target.hostId, name: target.name })}` : "Pair with a host"} busy={pending} onClose={onClose}>
       <p className="text-muted-foreground">
-        On the host's computer, open Zwiim → Devices → Pair a device, and paste the pairing code shown under its QR
-        here. The code works once, for a few minutes.
+        On the Mac to pair with, open Zwiim → Settings → Devices → Pair a device, and copy its link. Open the link
+        on this computer, or paste it here. It works once, for a few minutes.
       </p>
       <textarea
         className="bg-input/30 min-h-24 w-full resize-none rounded-md border p-2 font-mono text-2xs"
-        aria-label="Pairing code"
-        placeholder='{"v":2,"host_id":…}'
-        autoFocus
+        aria-label="Pairing link"
+        placeholder="zwiim://pair?invite=…"
+        autoFocus={!target.link}
         value={text}
         disabled={pending}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setError(null);
+        }}
       />
-      {error && (
+      {read?.invite && (
+        <p className="bg-card rounded-control border px-3 py-2 text-ui" role="status" data-testid="pair-summary">
+          Pairs this computer with{" "}
+          <b className="font-medium">{hostLabel({ host_id: read.invite.host_id, name })}</b>. The link
+          works once, until {new Date(read.invite.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
+        </p>
+      )}
+      {(error ?? read?.error) && (
         <p className="text-destructive" role="alert">
-          {error}
+          {error ?? read?.error}
         </p>
       )}
       <div className="flex justify-end gap-1.5">
         <Button size="sm" variant="ghost" disabled={pending} onClick={onClose}>
           Cancel
         </Button>
-        <Button size="sm" variant="brand" disabled={pending || !text.trim()} onClick={() => void pair()}>
+        <Button
+          size="sm"
+          variant="brand"
+          autoFocus={!!target.link && !!read?.invite}
+          disabled={pending || !read?.invite}
+          onClick={() => void pair()}
+        >
           {pending && <Loader2 className="animate-spin" />}
           Pair
         </Button>

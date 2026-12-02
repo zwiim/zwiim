@@ -4,9 +4,9 @@
 // the remote host are the SDK's fakes, which speak the real Noise tunnel;
 // this computer's host is a plain fake.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { encodeKey, generateDeviceKeys, type DeviceInfo, type WorkspaceInfo } from "@zwiim/sdk";
+import { encodeKey, generateDeviceKeys, pairingLink, parsePairingInvitation, type DeviceInfo, type WorkspaceInfo } from "@zwiim/sdk";
 import { App } from "@/App";
 import type { NativeBridge, PairedHost } from "@/lib/bridge";
 import { FakeLan } from "../../sdk/test/lan-fakes";
@@ -129,13 +129,13 @@ const currentHost = () => screen.getByTestId("current-host").textContent;
 const badge = () => within(screen.getByTestId("connection-status")).getAllByText(/./)[0]!.textContent;
 
 async function openPicker() {
-  fireEvent.click(screen.getByTitle("Choose the host this window shows"));
+  fireEvent.click(await screen.findByTitle("Choose the host this window shows", {}, WAIT));
   return within(await screen.findByRole("listbox", { name: "Hosts" }));
 }
 
 async function pasteCode(text: string) {
   const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText("Pairing code"), { target: { value: text } });
+  fireEvent.change(dialog.getByLabelText("Pairing link"), { target: { value: text } });
   fireEvent.click(dialog.getByText("Pair"));
 }
 
@@ -145,14 +145,13 @@ async function pairStudio(env: World, path = RELAY) {
   fireEvent.click(await list.findByText("Studio"));
   await pasteCode(JSON.stringify(env.studio.invite()));
   await waitFor(() => expect(currentHost()).toBe("Studio"), WAIT);
-  await screen.findByText("repo-w-remote", {}, WAIT);
+  await screen.findAllByText("repo-w-remote", {}, WAIT);
   await waitFor(() => expect(badge()).toBe(path), WAIT);
 }
 
 const MODE_LABELS: Record<string, string> = { auto: "Automatic", local: "Local only", cloud: "Cloud only" };
 
-const modeOption = (mode: string) =>
-  openSettings("Connection").getByLabelText(new RegExp(`^${MODE_LABELS[mode]}`)) as HTMLInputElement;
+const modeOption = (mode: string) => openSettings("Devices").getByRole("radio", { name: MODE_LABELS[mode] });
 
 const chooseMode = (mode: string) => fireEvent.click(modeOption(mode));
 
@@ -174,8 +173,8 @@ function setup(options: { lan?: boolean } = {}) {
 describe("hosts", () => {
   it("lists the account's hosts; this computer's own is always reached locally", async () => {
     setup();
-    await screen.findByText("repo-w-local");
-    expect(currentHost()).toBe("This computer");
+    await screen.findAllByText("repo-w-local");
+    await waitFor(() => expect(currentHost()).toBe("This computer"), WAIT);
     const list = await openPicker();
     const studio = (await list.findByText("Studio")).closest("button")!;
     expect(within(studio).getByText("Pair…")).toBeTruthy();
@@ -187,15 +186,17 @@ describe("hosts", () => {
     expect(list.getAllByRole("option")).toHaveLength(3);
   });
 
-  it("asks to sign in before listing remote hosts", async () => {
+  it("lists no remote hosts, and shows no picker, before signing in", async () => {
     const env = world();
     env.token = null;
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
-    const list = await openPicker();
-    expect(await list.findByText("Sign in to reach your other hosts.")).toBeTruthy();
-    expect(list.queryByText("Studio")).toBeNull();
+    await screen.findAllByText("repo-w-local");
+    // Signed out with nothing paired, there is no other host to show: the picker stays out of the way.
+    await waitFor(() => expect(env.bridge.remote!.pairedHosts).toHaveBeenCalled(), WAIT);
+    await act(async () => {});
+    expect(screen.queryByTitle("Choose the host this window shows")).toBeNull();
+    expect(screen.queryByText("Studio")).toBeNull();
     expect(env.cloud.http).toEqual([]);
   });
 
@@ -206,7 +207,7 @@ describe("hosts", () => {
     env.pins = [{ host_id: "host-foreign", host_static_pubkey: foreign.publicKey, name: "Theirs", paired_at: 1 }];
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     const list = await openPicker();
     const row = (await list.findByText("Theirs")).closest("button")!;
     expect(row.hasAttribute("disabled")).toBe(true);
@@ -217,14 +218,14 @@ describe("hosts", () => {
 describe("pairing", () => {
   it("pairs from the QR text, pins the host's key and connects through the relay", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     expect(env.pins).toEqual([
       expect.objectContaining({ host_id: "host-studio", host_static_pubkey: env.studio.publicKey, name: "Studio" }),
     ]);
     expect(env.studio.paired.get(env.device.publicKey)).toEqual({ device_id: "desktop-test", device_name: "Test Mac" });
     // This computer's host is gone from view; nothing of it is mixed in.
-    expect(screen.queryByText("repo-w-local")).toBeNull();
+    expect(screen.queryAllByText("repo-w-local")).toHaveLength(0);
     // The device's secret is nowhere in web storage.
     const secret = encodeKey(env.device.secret);
     for (let i = 0; i < window.localStorage.length; i++) {
@@ -236,7 +237,7 @@ describe("pairing", () => {
 
   it("refuses expired, forged, mismatched and reused codes, pinning nothing", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     const other = generateDeviceKeys().publicKey;
     const cases: [string, RegExp][] = [
       [JSON.stringify(env.studio.invite(-1000)), /expired/],
@@ -267,14 +268,113 @@ describe("pairing", () => {
     expect(await screen.findByText(/refused this pairing code/, {}, WAIT)).toBeTruthy();
   });
 
+  it("pairs from a pasted zwiim:// link, saying which host first", async () => {
+    const env = setup();
+    await screen.findAllByText("repo-w-local");
+    const list = await openPicker();
+    fireEvent.click(list.getByText("Pair with a host…"));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Pairing link"), { target: { value: pairingLink(env.studio.invite()) } });
+    // The host's name comes from the account's list; trust stays the link's pinned key.
+    await waitFor(
+      () => expect(dialog.getByTestId("pair-summary").textContent).toMatch(/^Pairs this computer with Studio\. The link works once/),
+      WAIT,
+    );
+    expect(env.pins).toEqual([]);
+    fireEvent.click(dialog.getByText("Pair"));
+    await waitFor(() => expect(currentHost()).toBe("Studio"), WAIT);
+    expect(env.pins.map((p) => p.host_id)).toEqual(["host-studio"]);
+  });
+
+  it("opens a clicked link in the pairing dialog, and pairs only when asked", async () => {
+    const env = setup();
+    let opened!: (link: string) => void;
+    env.bridge.pairLinks = {
+      listen: vi.fn(async (onLink: (link: string) => void) => {
+        opened = onLink;
+      }),
+      share: vi.fn(async () => {}),
+    };
+    cleanup();
+    mount(env);
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    act(() => opened(pairingLink(env.studio.invite())));
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() => expect(dialog.getByTestId("pair-summary").textContent).toContain("Studio"), WAIT);
+    expect(env.studio.trusted.size).toBe(0);
+    fireEvent.click(dialog.getByText("Pair"));
+    await waitFor(() => expect(currentHost()).toBe("Studio"), WAIT);
+  });
+
+  it("starts over with a newer link opened while the dialog shows", async () => {
+    const env = setup();
+    let opened!: (link: string) => void;
+    env.bridge.pairLinks = {
+      listen: vi.fn(async (onLink: (link: string) => void) => {
+        opened = onLink;
+      }),
+      share: vi.fn(async () => {}),
+    };
+    cleanup();
+    mount(env);
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    const first = pairingLink(env.studio.invite(-1000));
+    const second = pairingLink(env.studio.invite());
+    act(() => opened(first));
+    const box = () => within(screen.getByRole("dialog")).getByLabelText("Pairing link") as HTMLTextAreaElement;
+    expect((await screen.findByRole("dialog")) && box().value).toBe(first);
+    act(() => opened(second));
+    expect(box().value).toBe(second);
+    expect(within(screen.getByRole("dialog")).getByTestId("pair-summary")).toBeTruthy();
+  });
+
+  it("says a damaged or expired link can't pair, and sends nothing for it", async () => {
+    const env = setup();
+    await screen.findAllByText("repo-w-local");
+    const link = pairingLink(env.studio.invite());
+    const cases: [string, RegExp][] = [
+      [link.slice(0, -6), /damaged|not a Zwiim pairing code|malformed/],
+      [pairingLink(env.studio.invite(-1000)), /expired/],
+    ];
+    for (const [text, message] of cases) {
+      const list = await openPicker();
+      fireEvent.click(list.getByText("Pair with a host…"));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("Pairing link"), { target: { value: text } });
+      expect(dialog.getByRole("alert").textContent).toMatch(message);
+      expect((dialog.getByText("Pair").closest("button") as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(dialog.getByText("Cancel"));
+    }
+    expect(env.pins).toEqual([]);
+    expect(env.studio.handshakes).toBe(0);
+  });
+
+  it("says a chosen Mac isn't reachable, over a workbench that takes no keys, and never switches by itself", async () => {
+    const env = setup();
+    await screen.findAllByText("repo-w-local");
+    await pairStudio(env);
+    cleanup();
+    env.cloud.setOnline("host-studio", false);
+    mount(env);
+    const screenOver = await screen.findByTestId("remote-offline", {}, WAIT);
+    expect(screenOver.getAttribute("aria-modal")).toBe("true");
+    expect(screenOver.textContent).toContain("Studio isn't reachable");
+    expect(screen.getByTestId("sidebar").closest("[inert]")).not.toBeNull();
+    expect(currentHost()).toBe("Studio");
+    fireEvent.click(within(screenOver).getByRole("button", { name: "Use this Mac instead" }));
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    expect(screen.queryByTestId("remote-offline")).toBeNull();
+    expect(screen.getByTestId("sidebar").closest("[inert]")).toBeNull();
+  });
+
   it("keeps the pairing and the chosen host across a restart", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     const handshakes = env.studio.handshakes;
     cleanup();
     mount(env);
-    await screen.findByText("repo-w-remote", {}, WAIT);
+    await screen.findAllByText("repo-w-remote", {}, WAIT);
     expect(currentHost()).toBe("Studio");
     expect(env.studio.paired.size).toBe(1);
     expect(env.studio.handshakes).toBeGreaterThan(handshakes);
@@ -282,20 +382,26 @@ describe("pairing", () => {
 
   it("falls back to this computer when a remembered host is no longer paired", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     cleanup();
     env.pins = [];
     mount(env);
-    await screen.findByText("repo-w-local", {}, WAIT);
-    expect(currentHost()).toBe("This computer");
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    await waitFor(() => expect(currentHost()).toBe("This computer"), WAIT);
+    // Never silently: the window says why, until dismissed.
+    expect(screen.getByTestId("host-notice").textContent).toContain(
+      "The Mac this window showed is no longer paired with this computer. Showing this Mac instead.",
+    );
+    fireEvent.click(within(screen.getByTestId("host-notice")).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("host-notice")).toBeNull();
   });
 });
 
 describe("remote host", () => {
   it("runs the same workbench through the tunnel", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     env.studio.backend.handlers["session.list"] = (p: { workspace_id: string }) =>
       p.workspace_id === "wt-remote"
         ? [{ session_id: "s1", workspace_id: "wt-remote", agent: "claude_code", title: "Fix the build", status: "idle" }]
@@ -320,23 +426,23 @@ describe("remote host", () => {
 
   it("switches hosts without restarting or mixing their state", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     const list = await openPicker();
     fireEvent.click(list.getByText("This computer"));
-    await screen.findByText("repo-w-local", {}, WAIT);
-    expect(screen.queryByText("repo-w-remote")).toBeNull();
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    expect(screen.queryAllByText("repo-w-remote")).toHaveLength(0);
     // The remote tunnel was closed with the old connection.
     await waitFor(() => expect(env.studio.live).toHaveLength(0), WAIT);
     const back = await openPicker();
     fireEvent.click(await back.findByText("Studio"));
-    await screen.findByText("repo-w-remote", {}, WAIT);
-    expect(screen.queryByText("repo-w-local")).toBeNull();
+    await screen.findAllByText("repo-w-remote", {}, WAIT);
+    expect(screen.queryAllByText("repo-w-local")).toHaveLength(0);
   });
 
   it("reconnects after a relay drop, and refreshes after a host restart", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     env.cloud.cut(1006);
     await waitFor(() => expect(badge()).not.toBe(RELAY), WAIT);
@@ -346,39 +452,42 @@ describe("remote host", () => {
     // A restart: a new epoch, and the state is read again.
     env.studio.backend.handlers["workspace.list"] = () => [ws("w-remote"), worktree("wt-remote", "w-remote"), ws("w-after")];
     env.studio.restart("e2");
-    await screen.findByText("repo-w-after", {}, { timeout: 6000 });
+    await screen.findAllByText("repo-w-after", {}, { timeout: 6000 });
     expect(sidebar().getAllByText("repo-w-remote")).toHaveLength(1);
   }, 10_000);
 
   it("shows an offline host as such and reconnects when it is back", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     env.cloud.setOnline("host-studio", false);
     await waitFor(() => expect(badge()).toBe("Host offline"), WAIT);
-    expect(screen.getByTestId("offline-banner")).toBeTruthy();
+    // A drop that lasts shows the strip under the tabs.
+    await waitFor(() => expect(screen.getByTestId("connection-strip").textContent).toContain("Reconnecting"), WAIT);
     env.cloud.setOnline("host-studio", true);
     await waitFor(() => expect(badge()).toBe(RELAY), { timeout: 8000 });
   }, 12_000);
 
   it("keeps this computer's host working while the Cloud is down", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     env.cloud.down = true;
     env.cloud.cut(1006);
     await waitFor(() => expect(badge()).toBe("Cloud unavailable"), WAIT);
     const list = await openPicker();
     fireEvent.click(list.getByText("This computer"));
-    await screen.findByText("repo-w-local", {}, WAIT);
-    await waitFor(() => expect(badge()).toBe("Connected"), WAIT);
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    // Back on this computer and healthy: the line goes, and the sidebar's dot says connected.
+    await waitFor(() => expect(screen.queryByTestId("connection-status")).toBeNull(), WAIT);
+    expect(screen.getByRole("img", { name: "Connected" })).toBeTruthy();
     // The pairing survives the outage.
     expect(env.pins).toHaveLength(1);
   });
 
   it("asks to pair again when the host revokes this device", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     env.studio.revoke(env.device.publicKey);
     await waitFor(() => expect(badge()).toBe("Device refused"), WAIT);
@@ -399,7 +508,7 @@ describe("local network", () => {
   it("connects directly when the host is on this network, without the Cloud", async () => {
     const env = setup({ lan: true });
     env.lan.advertise(env.studio);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env, LAN);
     // Pairing went through the Cloud; the connection did not.
     expect(env.cloud.openRelays).toHaveLength(0);
@@ -408,12 +517,12 @@ describe("local network", () => {
     fireEvent.click(screen.getByText("Git"));
     await waitFor(() => expect(env.studio.backend.requests.map((r) => r.op)).toContain("git.status"), WAIT);
     expect(env.cloud.relayed.length).toBe(relayed);
-    expect(modeOption("auto").checked).toBe(true);
+    expect(modeOption("auto").getAttribute("aria-checked")).toBe("true");
   });
 
   it("uses the Cloud when the host is not on this network, without showing it offline", async () => {
     const env = setup({ lan: true });
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     expect(env.lan.discoveries).toBeGreaterThan(0);
     expect(env.lan.dials).toEqual([]);
@@ -422,7 +531,7 @@ describe("local network", () => {
   it("local only never contacts the Cloud, and says when the host is not reachable", async () => {
     const env = setup({ lan: true });
     const listener = env.lan.advertise(env.studio);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env, LAN);
     const http = env.cloud.http.length;
     const relays = env.cloud.relays.length;
@@ -444,23 +553,23 @@ describe("local network", () => {
   it("cloud only never looks on the network, and the mode is kept across a restart", async () => {
     const env = setup({ lan: true });
     env.lan.advertise(env.studio);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env, LAN);
     chooseMode("cloud");
     await waitFor(() => expect(badge()).toBe(RELAY), WAIT);
     const discoveries = env.lan.discoveries;
     cleanup();
     mount(env);
-    await screen.findByText("repo-w-remote", {}, WAIT);
+    await screen.findAllByText("repo-w-remote", {}, WAIT);
     await waitFor(() => expect(badge()).toBe(RELAY), WAIT);
-    expect(modeOption("cloud").checked).toBe(true);
+    expect(modeOption("cloud").getAttribute("aria-checked")).toBe("true");
     expect(env.lan.discoveries).toBe(discoveries);
     expect(env.lan.openLinks).toHaveLength(0);
   });
 
   it("reports another key on the network as a host identity mismatch, not falling back", async () => {
     const env = setup({ lan: true });
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     cleanup();
     // Something on this network claims to be Studio, with another key.
@@ -486,12 +595,12 @@ describe("local network", () => {
     env.lan.advertise(env.studio);
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     const list = await openPicker();
     const row = (await list.findByText("Studio")).closest("button")!;
     expect(row.hasAttribute("disabled")).toBe(false);
     fireEvent.click(row);
-    await screen.findByText("repo-w-remote", {}, WAIT);
+    await screen.findAllByText("repo-w-remote", {}, WAIT);
     await waitFor(() => expect(badge()).toBe(LAN), WAIT);
     expect(env.cloud.http).toEqual([]);
     expect(env.cloud.relays).toHaveLength(0);
@@ -500,7 +609,7 @@ describe("local network", () => {
   it("signing out keeps a direct connection", async () => {
     const env = setup({ lan: true });
     env.lan.advertise(env.studio);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env, LAN);
     fireEvent.click(openMenu().getByText("Sign out"));
     await waitFor(() => expect(env.token).toBeNull(), WAIT);
@@ -524,7 +633,7 @@ describe("local network", () => {
 describe("account", () => {
   it("asks to sign in again when the session lapses, then reconnects", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     // The refresh was refused: the shell has no session any more.
     env.token = null;
@@ -537,12 +646,12 @@ describe("account", () => {
 
   it("signing out shows this computer's host and leaves every host running", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     const before = env.local.calls.length;
     fireEvent.click(openMenu().getByText("Sign out"));
-    await screen.findByText("repo-w-local", {}, WAIT);
-    expect(currentHost()).toBe("This computer");
+    await screen.findAllByText("repo-w-local", {}, WAIT);
+    await waitFor(() => expect(currentHost()).toBe("This computer"), WAIT);
     // Nothing was asked of either host but reads; the pairing is kept.
     const writes = ["host.claim", "session.cancel", "terminal.kill", "workspace.remove_worktree"];
     expect(env.studio.backend.requests.map((r) => r.op).filter((op) => writes.includes(op))).toEqual([]);
@@ -553,7 +662,7 @@ describe("account", () => {
 
   it("never claims a remote host", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     await pairStudio(env);
     await new Promise((r) => setTimeout(r, 50));
     expect(env.studio.backend.requests.map((r) => r.op)).not.toContain("host.claim");
@@ -609,9 +718,11 @@ describe("devices", () => {
   it("lists and revokes this host's devices, and shows a pairing QR with nothing reusable in it", async () => {
     const env = world();
     withDevices(env);
+    const share = vi.fn(async () => {});
+    env.bridge.pairLinks = { listen: vi.fn(async () => {}), share };
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     fireEvent.click(openMenu().getByText("Devices"));
     const dialog = within(await screen.findByRole("dialog", { name: "Settings" }));
     expect(await dialog.findByText("Phone")).toBeTruthy();
@@ -624,8 +735,26 @@ describe("devices", () => {
     fireEvent.click(dialog.getByText("Pair a device"));
     expect(await dialog.findByRole("img", { name: "Pairing QR code" })).toBeTruthy();
     const payload = JSON.parse(dialog.getByTestId("pairing-text").textContent!);
+    // Copy link puts exactly that invitation in a zwiim:// link.
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    fireEvent.click(dialog.getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const link = (writeText.mock.calls[0] as unknown as [string])[0];
+    expect(parsePairingInvitation(link)).toEqual(payload);
+    // Share hands the same link to the system's share sheet.
+    fireEvent.click(dialog.getByRole("button", { name: "Share" }));
+    await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+    expect((share.mock.calls[0] as unknown as [string])[0]).toBe(link);
     expect(Object.keys(payload).sort()).toEqual(["code", "expires_at", "host_id", "host_static_pubkey", "v"]);
     expect(dialog.getByTestId("pairing-text").textContent).not.toMatch(/https?:|\d+\.\d+\.\d+\.\d+|token/);
+    // Inline with its countdown, said politely once a minute rather than every second.
+    const announce = dialog.getByTestId("pairing-announce");
+    expect(announce.getAttribute("aria-live")).toBe("polite");
+    expect(announce.textContent).toMatch(/^Pairing code expires in (\d+ minutes|1 minute|less than 30 seconds)\.$/);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(dialog.queryByTestId("pairing-code")).toBeNull();
+    expect(dialog.getByText("Pair a device")).toBeTruthy();
   });
 
   it("sets what a device may do with this Mac's browser", async () => {
@@ -633,7 +762,7 @@ describe("devices", () => {
     withDevices(env);
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     fireEvent.click(openMenu().getByText("Devices"));
     const dialog = within(await screen.findByRole("dialog", { name: "Settings" }));
     const access = (await dialog.findByLabelText("What Phone may do with this Mac's browser")) as HTMLSelectElement;
@@ -650,7 +779,7 @@ describe("devices", () => {
     withDevices(env);
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     fireEvent.click(openMenu().getByText("Devices"));
     const dialog = within(await screen.findByRole("dialog", { name: "Settings" }));
     fireEvent.click(await dialog.findByText("Enable"));
@@ -666,7 +795,7 @@ describe("devices", () => {
     env.token = null;
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     fireEvent.click(openMenu().getByText("Sign in"));
     const enrolls = () => env.local.calls.filter((c) => c.op === "cloud.enroll").map((c) => c.params);
     await waitFor(() => expect(enrolls()).toEqual([{ cloud_url: env.cloud.origin, enrollment_token: "enroll-1" }]));
@@ -689,7 +818,7 @@ describe("devices", () => {
     env.token = null;
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     fireEvent.click(openMenu().getByText("Sign in"));
     await waitFor(() => expect(env.local.calls.some((c) => c.op === "cloud.status")).toBe(true));
     await new Promise((r) => setTimeout(r, 50));
@@ -710,7 +839,7 @@ describe("devices", () => {
     });
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     fireEvent.click(openMenu().getByText("Devices"));
     const dialog = within(await screen.findByRole("dialog", { name: "Settings" }));
     expect(await dialog.findByText(/Enabled on https:\/\/old-tunnel\.example/)).toBeTruthy();
@@ -735,15 +864,18 @@ describe("devices", () => {
     };
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     fireEvent.click(openMenu().getByText("Devices"));
     const dialog = within(await screen.findByRole("dialog", { name: "Settings" }));
     const section = within(await dialog.findByTestId("lan-access"));
-    expect(section.getByText("Off")).toBeTruthy();
-    fireEvent.click(section.getByText("Turn on"));
-    expect(await section.findByText("On · port 4100")).toBeTruthy();
-    fireEvent.click(section.getByText("Turn off"));
-    expect(await section.findByText("Off")).toBeTruthy();
+    const lanSwitch = () => section.getByRole("switch", { name: "Local network" });
+    expect(section.getByText(/Off\./)).toBeTruthy();
+    expect(lanSwitch().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(lanSwitch());
+    expect(await section.findByText(/On · port 4100\./)).toBeTruthy();
+    await waitFor(() => expect((lanSwitch() as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(lanSwitch());
+    expect(await section.findByText(/Off\./)).toBeTruthy();
     expect(env.local.calls.filter((c) => c.op === "lan.set").map((c) => c.params)).toEqual([
       { enabled: true },
       { enabled: false },
@@ -752,7 +884,7 @@ describe("devices", () => {
 
   it("is not offered for a remote host", async () => {
     const env = setup();
-    await screen.findByText("repo-w-local");
+    await screen.findAllByText("repo-w-local");
     expect(openMenu().getByText("Devices")).toBeTruthy();
     closeMenu();
     await pairStudio(env);

@@ -73,6 +73,7 @@ runtime/host/src/db/schema_guard/tests.rs
 runtime/host/src/db/service/playbook_engine_service.rs
 runtime/host/src/downloads.rs
 runtime/host/src/git_harness.rs
+runtime/host/src/git_harness/bypass.rs
 runtime/host/src/git_harness/checkpoint.rs
 runtime/host/src/git_harness/checkpoint_tests.rs
 runtime/host/src/git_harness/error.rs
@@ -184,3 +185,14 @@ runtime/host/src/acp/connector_proxies.rs
 runtime/host/src/acp/connector_proxies/tests.rs
 runtime/host/src/connectors/runtime/breaker.rs
 runtime/host/src/connectors/runtime/breaker/tests.rs
+runtime/host/src/file_search.rs
+runtime/host/src/file_search/tests.rs
+runtime/host/src/workspace_diff.rs
+runtime/host/src/workspace_diff/scope_tests.rs
+runtime/host/src/agent_library.rs
+runtime/host/src/agent_library/tests.rs
+runtime/host/src/recent_projects.rs
+runtime/host/src/recent_projects/tests.rs
+runtime/host/src/protocol/agents.rs
+runtime/host/src/protocol/tests/agents.rs
+runtime/host/src/logging/startup_log.rs

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { HostClient, HostController, ZwiimClientError } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
+import { platform } from "@/lib/platform";
 import { FileView } from "@/panels/FilesPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
@@ -18,6 +19,13 @@ const shell = vi.hoisted(() => ({ tauri: false }));
 vi.mock("@/lib/bridge", async (o) => ({ ...(await o<typeof import("@/lib/bridge")>()), isTauri: () => shell.tauri }));
 const host = vi.hoisted(() => ({ openPreview: vi.fn(), closePreview: vi.fn(), previewUrl: vi.fn() }));
 vi.mock("@/lib/preview-host", () => host);
+
+
+/** ⋯ › Reload. */
+function reload() {
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Reload" }));
+}
 
 afterEach(() => {
   cleanup();
@@ -95,7 +103,7 @@ describe("previews", () => {
     const controller = await mount(t, "data.csv");
     expect(screen.getByTestId("sheet-table")).toBeTruthy();
     serve(t, {});
-    fireEvent.click(screen.getByTitle("Reload"));
+    reload();
     await tick();
     expect(screen.getByTestId("file-error").textContent).toBe("This file no longer exists.");
     expect(screen.getAllByRole("button", { name: /Open in default app/ }).length).toBeGreaterThan(0);
@@ -171,7 +179,7 @@ describe("html preview", () => {
     host.previewUrl.mockReturnValue("zwiim-preview://x/a.html");
     const controller = await mount(new FakeTransport(), "a.html");
     const first = screen.getByTestId("html-frame");
-    fireEvent.click(screen.getByTitle("Reload"));
+    reload();
     await tick();
     expect(screen.getByTestId("html-frame")).not.toBe(first);
     controller.dispose();
@@ -246,7 +254,7 @@ describe("editing csv and tsv", () => {
     await tick();
     expect(screen.getByRole("alert").textContent).toContain("This file changed on disk");
     expect(within(screen.getByTestId("sheet-editor")).getByText("7")).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Reload" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
     await tick();
     expect(screen.queryByTestId("sheet-editor")).toBeNull();
     expect(within(screen.getByTestId("sheet-table")).getByText("2")).toBeTruthy();
@@ -259,7 +267,7 @@ describe("editing csv and tsv", () => {
     const controller = await mount(t, "data.csv");
     await edit();
     setCell("b", "c");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
     expect(screen.queryByTestId("sheet-editor")).toBeNull();
     expect(within(screen.getByTestId("sheet-table")).getByText("b")).toBeTruthy();
     expect(writes(t)).toEqual([]);
@@ -303,8 +311,8 @@ describe("find", () => {
 
   it("opens on ⌘F, counts and marks matches, and steps through them", async () => {
     const t = new FakeTransport();
-    text(t, "notes.md", "Alpha beta\nalpha\r\ngamma alphabet\n");
-    const controller = await mount(t, "notes.md");
+    text(t, "notes.txt", "Alpha beta\nalpha\r\ngamma alphabet\n");
+    const controller = await mount(t, "notes.txt");
     expect(screen.queryByRole("textbox", { name: "Find" })).toBeNull();
     fireEvent.keyDown(window, { key: "f", metaKey: true, ctrlKey: true });
     const box = screen.getByRole("textbox", { name: "Find" });
@@ -394,13 +402,13 @@ describe("find in rendered previews", () => {
     const t = new FakeTransport();
     t.handlers["files.read"] = () => ({ path: "a.md", content: "# Title\n\n**bold** title\n", etag: "e1", mtime_ms: null, readonly: false, line_ending: "lf" });
     const controller = await mount(t, "a.md");
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await tick();
+    // Markdown opens as its page.
     expect(await search("**")).toBe("No results");
     fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "title" } });
     await tick();
     expect(screen.getByTestId("find-count").textContent).toBe("1 of 2");
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Source" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "**" } });
     await tick();
     expect(screen.getByTestId("find-count").textContent).toBe("1 of 2");
@@ -476,7 +484,8 @@ describe("replace in text files", () => {
     await tick();
     // The replacement holds the query; the next match is the one after it.
     expect(screen.getByTestId("find-count").textContent).toBe("2 of 3");
-    expect(screen.getByText("edited")).toBeTruthy();
+    expect(screen.getByTestId("file-saved").textContent).toBe("Edited · not saved");
+    expect(screen.getByTestId("editing-pill")).toBeTruthy();
     expect(writes(t)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Whole word" }));
     await tick();
@@ -487,7 +496,7 @@ describe("replace in text files", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await tick();
     expect(writes(t)).toEqual([{ workspace_id: "w1", path: "a.json", content: '{"older": 1, "old_x": "older"}\r\n', etag: "e1" }]);
-    expect(screen.queryByText("edited")).toBeNull();
+    expect(screen.getByTestId("file-saved").textContent).not.toBe("Edited · not saved");
     controller.dispose();
   });
 
@@ -502,7 +511,7 @@ describe("replace in text files", () => {
     await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
     await tick();
     expect(screen.getByTestId("file-content").textContent).toContain("1 two");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
     expect(screen.getByTestId("file-content").textContent).toContain("one two three");
     expect(writes(t)).toEqual([]);
     controller.dispose();
@@ -519,8 +528,12 @@ describe("replace in text files", () => {
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await tick();
-    expect(screen.getByText(/This file changed on disk/)).toBeTruthy();
+    // Nothing is lost: the person picks.
+    expect(screen.getByTestId("agent-edit-banner").textContent).toContain("The agent changed this file while you were editing.");
     expect(screen.getByTestId("file-content").textContent).toContain("1");
+    fireEvent.click(screen.getByRole("button", { name: "Use agent's version" }));
+    expect(screen.queryByTestId("agent-edit-banner")).toBeNull();
+    expect(screen.getByTestId("file-content").textContent).toContain("one");
     controller.dispose();
   });
 
@@ -528,8 +541,8 @@ describe("replace in text files", () => {
     const t = new FakeTransport();
     text(t, "a.md", "# Hi\n");
     const controller = await mount(t, "a.md");
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await tick();
+    expect(screen.getByTestId("file-markdown")).toBeTruthy();
     fireEvent.keyDown(window, { key: "ƒ", code: "KeyF", metaKey: true, altKey: true, ctrlKey: false });
     fireEvent.keyDown(window, { key: "h", ctrlKey: true });
     await tick();
@@ -581,15 +594,20 @@ describe("typing in text files", () => {
     const t = new FakeTransport();
     text(t, "a.env", "A=1\n");
     const controller = await mount(t, "a.env");
-    expect(screen.queryByText("read-only")).toBeNull();
+    // It reads until Edit.
+    expect(screen.queryByRole("textbox", { name: "File text" })).toBeNull();
+    expect(screen.getByTestId("file-status").textContent).not.toContain("Read only");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("editing-pill")).toBeTruthy();
+    expect(screen.getByTestId("file-saved").textContent).toBe("Editing · no changes yet");
     expect(box().value).toBe("A=1\n");
     fireEvent.change(box(), { target: { value: "A=2\n" } });
-    expect(screen.getByText("edited")).toBeTruthy();
+    expect(screen.getByTestId("file-saved").textContent).toBe("Edited · not saved");
     expect(screen.getByTestId("file-content").textContent).toContain("A=2");
     saveKey(box());
     await tick();
     expect(writes(t)).toEqual([{ workspace_id: "w1", path: "a.env", content: "A=2\n", etag: "e1" }]);
-    expect(screen.queryByText("edited")).toBeNull();
+    expect(screen.getByTestId("file-saved").textContent).toBe("Saved");
     expect(box().value).toBe("A=2\n");
     // The next save uses the etag the last one returned.
     fireEvent.change(box(), { target: { value: "A=3\n" } });
@@ -603,10 +621,12 @@ describe("typing in text files", () => {
     const t = new FakeTransport();
     text(t, "a.txt", "one\n");
     const controller = await mount(t, "a.txt");
+    fireEvent.doubleClick(screen.getByTestId("file-content"));
     fireEvent.change(box(), { target: { value: "one!\n" } });
     fireEvent.change(box(), { target: { value: "one\n" } });
-    expect(screen.queryByText("edited")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.getByTestId("file-saved").textContent).toBe("Editing · no changes yet");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
     saveKey(box());
     await tick();
     expect(writes(t)).toEqual([]);
@@ -617,6 +637,9 @@ describe("typing in text files", () => {
     const t = new FakeTransport();
     text(t, "a.txt", "one\r\ntwo\r\n", { line_ending: "crlf" });
     const controller = await mount(t, "a.txt");
+    expect(screen.getByTestId("file-status").textContent).toContain("CRLF");
+    // ⌘E edits here.
+    fireEvent.keyDown(screen.getByTestId("file-content"), { key: "e", ...(platform() === "macos" ? { metaKey: true } : { ctrlKey: true }) });
     expect(box().value).toBe("one\ntwo\n");
     fireEvent.change(box(), { target: { value: "one\ntwo\nthree\n" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -635,7 +658,8 @@ describe("typing in text files", () => {
       text(t, "a.txt", content, extra);
       const controller = await mount(t, "a.txt");
       expect(screen.queryByRole("textbox", { name: "File text" })).toBeNull();
-      expect(screen.getByText("read-only")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+      expect(screen.getByTestId("file-status").textContent).toContain("Read only");
       controller.dispose();
       cleanup();
     }
@@ -683,7 +707,7 @@ describe("replace in csv and tsv", () => {
     fireEvent.keyDown(window, { key: "h", ctrlKey: true });
     await tick();
     expect(screen.getByTestId("sheet-editor")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await tick();
     expect(screen.queryByTestId("sheet-editor")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Replace with" })).toBeNull();

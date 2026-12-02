@@ -7,7 +7,7 @@ const WALK = [0, 1, 2, 7, null, 3, 6, 5, 4];
 export function WorkingMark({ className }: { className?: string }) {
   return (
     <span className={cn("grid size-3.5 shrink-0 place-items-center", className)} aria-hidden>
-      <span className="grid grid-cols-[repeat(3,3px)] grid-rows-[repeat(3,3px)] gap-[1.5px]">
+      <span className="grid grid-cols-[repeat(3,3px)] grid-rows-[repeat(3,3px)] gap-0.5">
         {WALK.map((step, i) => (
           <span
             key={i}

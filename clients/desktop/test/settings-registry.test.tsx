@@ -1,7 +1,8 @@
-import { render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { NativeBridge } from "@/lib/bridge";
 import {
+  landingTab,
   registryProblems,
   SETTINGS,
   TABS,
@@ -12,6 +13,10 @@ import {
   type TabDef,
 } from "@/settings/registry";
 import { searchSettings } from "@/settings/search";
+import { FoldFinishedTurnsToggle } from "@/settings/general";
+import { foldFinishedTurns } from "@/lib/prefs";
+import { on } from "./ui";
+import { spokenLeft } from "@/panels/Devices";
 
 function bridge(extra: Partial<NativeBridge> = {}): NativeBridge {
   return {
@@ -65,129 +70,127 @@ describe("settings registry", () => {
     ]);
   });
 
-  it("offers devices for this computer's host, and the connection for a remote one", () => {
-    expect(ids(visibleTabs(ctx()))).toEqual(["general", "appearance", "account", "agents", "devices", "about"]);
+  it("lists 12 pages in two groups, This app first", () => {
+    const all = ctx({
+      bridge: bridge({ voice: {} as NativeBridge["voice"] }),
+      githubOffered: true,
+      hostSettings: true,
+      instructions: true,
+      gitSettings: true,
+      promptSettings: true,
+      repositorySettings: true,
+      advancedSettings: true,
+      browser: true,
+    });
+    const tabs = visibleTabs(all);
+    expect(tabs.map((t) => [t.group, t.label])).toEqual([
+      ["This app", "General"],
+      ["This app", "Appearance"],
+      ["This app", "Voice"],
+      ["This app", "Account"],
+      ["This Mac", "Agents & models"],
+      ["This Mac", "Instructions"],
+      ["This Mac", "Git & GitHub"],
+      ["This Mac", "Repository"],
+      ["This Mac", "Devices"],
+      ["This Mac", "Browser"],
+      ["This Mac", "Advanced"],
+      ["This Mac", "About"],
+    ]);
+  });
+
+  it("offers devices for this computer's host, and only the connection for a remote one", () => {
+    expect(ids(visibleTabs(ctx()))).toEqual(["general", "appearance", "account", "agents", "devices", "advanced", "about"]);
     const link = {} as SettingsContext["link"];
-    expect(ids(visibleTabs(ctx({ remote: true, link, githubOffered: true })))).toEqual([
-      "general",
-      "appearance",
-      "account",
-      "agents",
-      "github",
-      "connection",
-      "about",
-    ]);
+    const remote = ctx({ remote: true, link, githubOffered: true });
+    expect(ids(visibleTabs(remote))).toEqual(["general", "appearance", "account", "agents", "git", "devices", "advanced", "about"]);
+    expect(ids(visibleSettings("devices", remote))).toEqual(["connection-mode"]);
+    expect(ids(visibleSettings("devices", ctx()))).not.toContain("connection-mode");
+    expect(ids(visibleTabs(ctx({ remote: true })))).not.toContain("devices");
   });
 
-  it("offers the Models tab where the host keeps shared settings", () => {
-    expect(ids(visibleTabs(ctx({ hostSettings: true })))).toEqual([
-      "general",
-      "appearance",
-      "account",
-      "agents",
-      "models",
-      "devices",
-      "about",
-    ]);
-    expect(searchSettings("thinking", ctx({ hostSettings: true })).map((h) => h.target)).toContainEqual({ tab: "models" });
-    expect(searchSettings("thinking", ctx()).map((h) => h.target)).not.toContainEqual({ tab: "models" });
-  });
-
-  it("offers the Git tab where the host keeps how it names branches", () => {
-    expect(ids(visibleTabs(ctx({ hostSettings: true, gitSettings: true })))).toEqual([
-      "general",
-      "appearance",
-      "account",
-      "agents",
-      "models",
-      "git",
-      "devices",
-      "about",
-    ]);
-    expect(searchSettings("prefix", ctx({ gitSettings: true })).map((h) => h.target)).toContainEqual({ tab: "git" });
-    expect(searchSettings("prefix", ctx()).map((h) => h.target)).not.toContainEqual({ tab: "git" });
-  });
-
-  it("offers the Prompts tab where the host keeps the user's pull request and branch prompts", () => {
-    expect(ids(visibleTabs(ctx({ hostSettings: true, gitSettings: true, promptSettings: true })))).toEqual([
-      "general",
-      "appearance",
-      "account",
-      "agents",
-      "models",
-      "git",
-      "prompts",
-      "devices",
-      "about",
-    ]);
-    expect(searchSettings("pull request", ctx({ promptSettings: true })).map((h) => h.target)).toContainEqual({
-      tab: "prompts",
+  it("keeps the models' defaults on Agents & models where the host keeps shared settings", () => {
+    expect(searchSettings("thinking", ctx({ hostSettings: true })).map((h) => h.target)).toContainEqual({
+      tab: "agents",
+      settingId: "codex-effort",
     });
-    expect(searchSettings("pull request", ctx()).map((h) => h.target)).not.toContainEqual({ tab: "prompts" });
+    expect(ids(visibleSettings("agents", ctx()))).toEqual(["agents-summary", "agent-sign-in"]);
   });
 
-  it("offers the Instructions tab where the host keeps the user's instructions", () => {
-    expect(ids(visibleTabs(ctx({ hostSettings: true, instructions: true })))).toEqual([
-      "general",
-      "appearance",
-      "account",
-      "agents",
-      "models",
-      "instructions",
-      "devices",
-      "about",
-    ]);
-    expect(searchSettings("instructions", ctx({ instructions: true })).map((h) => h.target)).toContainEqual({
-      tab: "instructions",
+  it("offers Git & GitHub for any of GitHub, branches, pushing or auto-merge", () => {
+    expect(ids(visibleTabs(ctx()))).not.toContain("git");
+    for (const over of [{ githubOffered: true }, { gitSettings: true }, { advancedSettings: true }, { autoMerge: true }]) {
+      expect(ids(visibleTabs(ctx(over)))).toContain("git");
+    }
+    expect(searchSettings("prefix", ctx({ gitSettings: true })).map((h) => h.target)).toContainEqual({
+      tab: "git",
+      settingId: "branch-prefix",
     });
-    expect(searchSettings("instructions", ctx()).map((h) => h.target)).not.toContainEqual({ tab: "instructions" });
+    expect(searchSettings("upstream", ctx({ advancedSettings: true })).map((h) => h.target)).toContainEqual({
+      tab: "git",
+      settingId: "push-sets-upstream",
+    });
   });
 
-  it("offers the Advanced tab where the host keeps its terminal and push settings", () => {
-    expect(ids(visibleTabs(ctx({ advancedSettings: true })))).toEqual([
-      "general",
-      "appearance",
-      "account",
-      "agents",
-      "devices",
-      "advanced",
-      "about",
+  it("folds the pull request and branch prompts into Instructions", () => {
+    expect(ids(visibleTabs(ctx({ promptSettings: true })))).toContain("instructions");
+    expect(ids(visibleSettings("instructions", ctx({ promptSettings: true })))).toEqual([
+      "prompt-pull-request",
+      "prompt-branch-name",
     ]);
-    expect(searchSettings("scrollback", ctx({ advancedSettings: true })).map((h) => h.target)).toContainEqual({
-      tab: "advanced",
-    });
-    expect(searchSettings("scrollback", ctx()).map((h) => h.target)).not.toContainEqual({ tab: "advanced" });
+    expect(ids(visibleSettings("instructions", ctx({ instructions: true, promptSettings: true })))).toEqual([
+      "instructions-general",
+      "instructions-conflicts",
+      "prompt-pull-request",
+      "prompt-branch-name",
+      "instructions-repo-general",
+      "instructions-repo-conflicts",
+    ]);
+  });
+
+  it("moves diagnostics to Advanced, offered on any host", () => {
+    expect(ids(visibleSettings("advanced", ctx()))).toEqual(["diagnostics"]);
+    expect(ids(visibleSettings("advanced", ctx({ advancedSettings: true })))).toEqual([
+      "terminal-scrollback",
+      "host-folders",
+      "diagnostics",
+    ]);
   });
 
   it("offers a setting only where this window can do it", () => {
     expect(ids(visibleSettings("general", ctx()))).toEqual([
       "send-key",
-      "expand-tool-calls",
+      "fold-finished-turns",
       "always-show-context",
       "turn-sound",
-      "keep-reachable",
     ]);
     const login = { status: vi.fn(), set: vi.fn() };
     const notifier = { notify: vi.fn() };
     expect(ids(visibleSettings("general", ctx({ bridge: bridge({ hostLogin: login, notifier }) })))).toEqual([
       "send-key",
-      "expand-tool-calls",
+      "fold-finished-turns",
       "always-show-context",
       "turn-notify",
       "turn-sound",
-      "host-login",
-      "keep-reachable",
     ]);
+    expect(ids(visibleSettings("devices", ctx({ bridge: bridge({ hostLogin: login }) })))).toEqual(
+      expect.arrayContaining(["host-login", "keep-reachable"]),
+    );
+    expect(ids(visibleSettings("devices", ctx({ remote: true, bridge: bridge({ hostLogin: login }) })))).not.toContain(
+      "keep-reachable",
+    );
     expect(ids(visibleSettings("general", ctx({ remote: true, bridge: bridge({ hostLogin: login }) })))).toEqual([
       "send-key",
-      "expand-tool-calls",
+      "fold-finished-turns",
       "always-show-context",
       "turn-sound",
     ]);
     expect(ids(visibleSettings("appearance", ctx()))).toEqual([
+      "palette",
       "theme",
       "soft-dark",
       "color-vision",
+      "reduce-motion",
       "code-font",
       "code-ligatures",
       "code-theme",
@@ -196,23 +199,34 @@ describe("settings registry", () => {
       "markdown-style",
     ]);
     const zoom = { set: vi.fn() };
-    expect(ids(visibleSettings("appearance", ctx({ bridge: bridge({ zoom }) })))).toEqual([
-      "theme",
-      "soft-dark",
-      "color-vision",
-      "zoom",
-      "code-font",
-      "code-ligatures",
-      "code-theme",
-      "terminal-font",
-      "terminal-size",
-      "markdown-style",
-    ]);
+    expect(ids(visibleSettings("appearance", ctx({ bridge: bridge({ zoom }) })))).toContain("zoom");
+  });
+
+  it("tags the rows that break their page's scope", () => {
+    const tag = (id: string) => SETTINGS.find((s) => s.id === id)?.scope;
+    expect(tag("host-login")).toBe("This Mac only");
+    expect(tag("keep-reachable")).toBe("This Mac only");
+    expect(tag("browser-downloads")).toBe("This Mac only");
+    expect(tag("auto-merge")).toBe("This computer");
+    expect(tag("browser-auto-open")).toBe("This computer");
+    expect(tag("send-key")).toBeUndefined();
+  });
+
+  it("lands old links where their settings went", () => {
+    expect(landingTab("models")).toBe("agents");
+    expect(landingTab("prompts")).toBe("instructions");
+    expect(landingTab("github")).toBe("git");
+    expect(landingTab("connection")).toBe("devices");
+    expect(landingTab("advanced", "push-sets-upstream")).toBe("git");
+    expect(landingTab("prompts", "prompt-pull-request")).toBe("instructions");
+    expect(landingTab("about", "diagnostics")).toBe("advanced");
+    expect(landingTab("repository", "preview-urls")).toBe("repository");
+    expect(landingTab("general")).toBe("general");
   });
 
   it("offers the Auto-merge toggle in Git where the host can turn auto-merge on", () => {
-    expect(ids(visibleSettings("git", ctx({ gitSettings: true })))).toEqual([]);
-    expect(ids(visibleSettings("git", ctx({ gitSettings: true, autoMerge: true })))).toEqual(["auto-merge"]);
+    expect(ids(visibleSettings("git", ctx({ gitSettings: true })))).not.toContain("auto-merge");
+    expect(ids(visibleSettings("git", ctx({ gitSettings: true, autoMerge: true })))).toContain("auto-merge");
     expect(searchSettings("automerge", ctx({ gitSettings: true, autoMerge: true })).map((h) => h.target)).toContainEqual({
       tab: "git",
       settingId: "auto-merge",
@@ -235,6 +249,17 @@ describe("searching settings", () => {
     expect(hit?.tabLabel).toBe("Appearance");
   });
 
+  it("finds Palette and Reduce motion by their keywords", () => {
+    expect(targets("warm")).toContainEqual({ tab: "appearance", settingId: "palette" });
+    expect(targets("animation")).toContainEqual({ tab: "appearance", settingId: "reduce-motion" });
+  });
+
+  it("finds Finished turns start folded in General, by its title or by tool calls", () => {
+    const fold = { tab: "general", settingId: "fold-finished-turns" };
+    expect(targets("finished turns")[0]).toEqual(fold);
+    expect(targets("tool calls")).toContainEqual(fold);
+  });
+
   it("finds a tab by its label or keywords", () => {
     expect(targets("about")[0]).toEqual({ tab: "about" });
     expect(targets("codex")).toContainEqual({ tab: "agents" });
@@ -248,13 +273,42 @@ describe("searching settings", () => {
 
   it("finds only what this window offers", () => {
     expect(targets("devices")).toContainEqual({ tab: "devices" });
-    expect(targets("devices", ctx({ remote: true, link: {} as SettingsContext["link"] }))).not.toContainEqual({
-      tab: "devices",
-    });
+    expect(targets("devices", ctx({ remote: true }))).not.toContainEqual({ tab: "devices" });
     expect(targets("startup")).toEqual([]);
   });
 
   it("finds nothing for an empty query", () => {
     expect(searchSettings("  ", ctx())).toEqual([]);
+  });
+});
+
+describe("pairing countdown", () => {
+  it("is said in minutes, then the last half minute", () => {
+    expect(spokenLeft(292)).toBe("5 minutes");
+    expect(spokenLeft(61)).toBe("2 minutes");
+    expect(spokenLeft(60)).toBe("1 minute");
+    expect(spokenLeft(31)).toBe("1 minute");
+    expect(spokenLeft(30)).toBe("less than 30 seconds");
+  });
+});
+
+describe("Finished turns start folded", () => {
+  const meta = { id: "fold-finished-turns", tab: "general" as const, title: "Finished turns start folded" };
+  it("is on by default and turns off from its row", () => {
+    window.localStorage.clear();
+    expect(foldFinishedTurns()).toBe(true);
+    render(<FoldFinishedTurnsToggle setting={meta} />);
+    const box = screen.getByTestId<HTMLInputElement>("fold-finished-turns");
+    expect(on(box)).toBe(true);
+    fireEvent.click(box);
+    expect(foldFinishedTurns()).toBe(false);
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  it("starts off for someone who had every tool call shown", () => {
+    window.localStorage.setItem("zwiim.desktop.expand_tool_calls", "true");
+    expect(foldFinishedTurns()).toBe(false);
+    window.localStorage.clear();
   });
 });

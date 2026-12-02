@@ -1169,8 +1169,10 @@ fn apply_turn_timing_journal(
     if journal.len() > user_indices.len() {
         return;
     }
+    // The journal hashed the user's own text; the store also holds the Host's
+    // notices and instructions block the turn carried.
     let user_hash = |turns: &[MessageTurn], user_idx: usize| -> String {
-        let text: String = turns[user_idx]
+        let mut text: String = turns[user_idx]
             .blocks
             .iter()
             .filter_map(|b| match b {
@@ -1178,6 +1180,7 @@ fn apply_turn_timing_journal(
                 _ => None,
             })
             .collect();
+        crate::harness::strip_notices(&mut text);
         crate::turn_timings::prompt_hash(&text)
     };
     let mut j = journal.len();
@@ -2831,6 +2834,42 @@ mod tests {
             detail.turns[0].timestamp.timestamp_millis(),
             1_784_000_000_000
         );
+    }
+
+    /// The store keeps the turn as Cursor got it, instructions block and all;
+    /// the journal hashed the user's own text. They still pair.
+    #[test]
+    fn a_turn_that_carried_the_instructions_block_still_gets_its_clock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session_dir = tmp.path().join("acp-sessions").join("acp-journal-z");
+        std::fs::create_dir_all(&session_dir).unwrap();
+        let mut store = StoreBuilder::create(&session_dir.join("store.db"));
+        let block = crate::harness::instructions_block("Be kind.");
+        let turn = put_text_only_turn(&mut store, &format!("这是什么\n\n{block}"), "图。");
+        let mut state = Vec::new();
+        field_bytes(8, &turn, &mut state);
+        let root_id = store.put_blob(&state);
+        store.put_meta(&serde_json::json!({
+            "agentId": "acp-journal-z",
+            "latestRootBlobId": hex_encode(&root_id),
+            "createdAt": 1_784_000_000_000_u64,
+        }));
+        crate::turn_timings::append_turn_timing_in(
+            &tmp.path().join("turn-timings"),
+            crate::turn_timings::CURSOR_JOURNAL_AGENT,
+            "acp-journal-z",
+            &crate::turn_timings::TurnTiming {
+                v: crate::turn_timings::TURN_TIMING_SCHEMA_VERSION,
+                ord: 1,
+                conn: "conn-1".into(),
+                prompt_sha: crate::turn_timings::prompt_hash("这是什么"),
+                started_at_ms: 1_784_000_100_000,
+                ended_at_ms: 1_784_000_107_500,
+            },
+        );
+        let parser = CursorParser::with_base_dir(tmp.path().join("chats"));
+        let detail = parser.get_conversation("acp-journal-z").unwrap();
+        assert_eq!(detail.turns[1].duration_ms, Some(7_500));
     }
 
     /// Builds one `[user text → shell tool (f59/f60 stamps) → assistant

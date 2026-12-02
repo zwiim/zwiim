@@ -9,6 +9,12 @@ import type { ConflictCheck } from "../types/protocol";
 import type { HostState } from "./store";
 import { isSessionWorking } from "./workspaces";
 
+/** The parts of the Host's state conflicts are read from, so a caller can subscribe to just these. */
+export type ConflictInputs = Pick<
+  HostState,
+  "connection" | "conflicts" | "resolving" | "prs" | "workspaces" | "sessionsByWorkspace" | "sessions"
+>;
+
 /** What a tap on the conflict button does. */
 export type ResolveAction =
   | { state: "ready"; session_id: string }
@@ -46,7 +52,7 @@ function conflictLine(check: Exclude<ConflictCheck, { state: "clean" }>): string
  * merges cleanly here: a resolution that was never pushed. The Host's resolve
  * turn then brings the base in and pushes.
  */
-function githubConflictBase(state: HostState, workspace_id: string): string | null {
+function githubConflictBase(state: ConflictInputs, workspace_id: string): string | null {
   if (!hasCapability(state.connection.compat, "workspace.resolve_conflicts.github")) return null;
   const pr = state.prs[workspace_id]?.pr;
   if (!pr || (pr.state !== "open" && pr.state !== "draft") || pr.merge.status !== "dirty") return null;
@@ -58,7 +64,7 @@ function githubConflictBase(state: HostState, workspace_id: string): string | nu
  * `shown`: the session on screen, resolved in when it is in this workspace;
  * otherwise the newest one is.
  */
-export function conflictView(state: HostState, workspace_id: string, shown?: string | null): ConflictView | null {
+export function conflictView(state: ConflictInputs, workspace_id: string, shown?: string | null): ConflictView | null {
   const compat = state.connection.compat;
   if (!hasCapability(compat, "workspace.conflicts")) return null;
   const check = state.conflicts[workspace_id];

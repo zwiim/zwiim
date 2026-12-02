@@ -16,23 +16,9 @@ import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTer
 import { TerminalPanel } from "@/panels/TerminalPanel";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    loadAddon() {}
-    open() {}
-    focus() {}
-    reset() {}
-    write() {}
-    dispose() {}
-    onData() {
-      return { dispose() {} };
-    }
-    options: Record<string, unknown> = {};
-    onResize() {
-      return { dispose() {} };
-    }
-  },
-}));
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
+vi.mock("@xterm/addon-search", async () => ({ SearchAddon: (await import("./xterm-fake")).FakeSearchAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("./xterm-fake")).FakeWebLinksAddon }));
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: class {
     fit() {}
@@ -269,7 +255,7 @@ describe("slash commands in the embedded terminal", () => {
     expect(card.textContent).toContain("Complete /mcp below, then click Done");
     expect(within(card).getByTestId("terminal")).toBeTruthy();
     // It runs there, not in the dock, and leaves the message; nothing was sent.
-    expect(screen.getByText("No terminals in this workspace.")).toBeTruthy();
+    expect(screen.getByText("No terminals")).toBeTruthy();
     expect(box.value).toBe("");
     expect(t.calls.some((c) => c.op === "session.start")).toBe(false);
 
@@ -277,7 +263,7 @@ describe("slash commands in the embedded terminal", () => {
     await tick();
     expect(kills(t)).toEqual([{ terminal_id: "t1" }]);
     expect(screen.queryByRole("region", { name: "Running /mcp" })).toBeNull();
-    expect(screen.getByText("No terminals in this workspace.")).toBeTruthy();
+    expect(screen.getByText("No terminals")).toBeTruthy();
     controller.dispose();
   });
 

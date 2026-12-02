@@ -84,6 +84,10 @@ pub struct PrMergeInfo {
     /// Auto-merge can be turned on: the pull request is open and waits only
     /// on required checks or review.
     pub auto_available: bool,
+    /// The user can merge it now anyway (`git.pr_merge` with `admin`): it
+    /// waits only on required checks or review, and GitHub says this user
+    /// may bypass every rule on its base. False when that is unknown.
+    pub can_bypass: bool,
 }
 
 /// An auto-merge GitHub has queued for a pull request.
@@ -125,6 +129,12 @@ impl MergeStatus {
     /// checks that are not required are failing or still running.
     fn allows_merge(self) -> bool {
         matches!(self, Self::Clean | Self::Unstable | Self::HasHooks)
+    }
+
+    /// An admin merge could go through: only required checks or review
+    /// hold it, never conflicts, a stale base or a draft.
+    pub fn bypassable(self) -> bool {
+        self == Self::Blocked
     }
 }
 
@@ -323,6 +333,7 @@ impl RawPr {
                 methods,
                 auto,
                 auto_available,
+                can_bypass: false,
             },
             number: self.number,
             url: self.url,

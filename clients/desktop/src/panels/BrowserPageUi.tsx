@@ -100,8 +100,11 @@ export function PageMenu({
       tabIndex={-1}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape") onClose();
-        else moveMenuFocus(e);
+        if (e.key === "Escape") {
+          onClose();
+          // Back to the page: the menu going would leave focus nowhere, and the next keys would never reach it.
+          view?.querySelector("canvas")?.focus({ preventScroll: true });
+        } else moveMenuFocus(e);
       }}
     >
       {items.map(row)}
@@ -114,6 +117,15 @@ export function PageMenu({
 type SelectRequest = Extract<BrowserUiRequest, { kind: "select" }>;
 type DateRequest = Extract<BrowserUiRequest, { kind: "date" }>;
 export type PickRequest = SelectRequest | DateRequest;
+
+/**
+ * A list the page opened takes the keys only from the page itself (or from
+ * nobody): an agent's click must not pull them from where the person types.
+ */
+function focusInView(view: HTMLElement | null): boolean {
+  const at = document.activeElement;
+  return !at || at === document.body || (!!view && view.contains(at));
+}
 
 export function isPick(r: BrowserUiRequest): r is PickRequest {
   return r.kind === "select" || r.kind === "date";
@@ -136,7 +148,10 @@ export function SelectPicker({
   useDismiss(ref, cancel);
   const enabled = request.options.filter((o) => !o.disabled);
   const [active, setActive] = useState(() => (request.options.find((o) => o.selected && !o.disabled) ?? enabled[0])?.index);
-  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => {
+    if (focusInView(view)) ref.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     ref.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
@@ -212,7 +227,10 @@ export function DatePicker({
   const [value, setValue] = useState(request.value);
   const cancel = () => onAnswer({ kind: "date", accept: false });
   useDismiss(ref, cancel);
-  useEffect(() => ref.current?.querySelector("input")?.focus(), []);
+  useEffect(() => {
+    if (focusInView(view)) ref.current?.querySelector("input")?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const at = place({ x: request.x, y: request.y + request.height });
   if (!at) return null;
   return (
@@ -294,7 +312,7 @@ export function FindBar({
         ref={input}
         aria-label="Find in page"
         placeholder="Find in page"
-        className="text-ui h-7 w-44 bg-transparent px-2 outline-none"
+        className="text-ui h-7 w-44 bg-transparent px-2"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {

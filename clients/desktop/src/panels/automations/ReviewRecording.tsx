@@ -15,7 +15,7 @@ const KINDS: { kind: PlaybookActionKind; label: string }[] = [
 ];
 
 const field =
-  "border-border bg-input/30 text-ui focus-visible:ring-ring w-full rounded-[10px] border px-2.5 py-1.5 outline-none focus-visible:ring-2";
+  "border-border bg-input/30 text-ui focus-visible:ring-ring w-full rounded-popover border px-2.5 py-1.5 outline-none focus-visible:ring-2";
 
 /** What a step did, as the person reads it. */
 function stepText(step: PlaybookDraftStep): string {

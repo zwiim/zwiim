@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { modalOpen } from "@/lib/shortcuts";
 import type { PlaybookRow } from "./data";
 import { FocusPanel } from "./FocusPanel";
 import { hostOf, titleOf } from "./ItemTile";
@@ -44,7 +45,10 @@ export function FocusView({
       // Keys typed into a field stay there, and a dialog or menu over the view takes its own keys.
       if (e.defaultPrevented) return;
       if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (modalOpen() || document.querySelector('[role="dialog"]:not([aria-modal]), [role="menu"], [role="listbox"]'))
+        return;
+      // Nor does a key from inside an open drawer: the shell's sidebar over the view.
+      if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
       if (e.key === "Escape") onClose();
       else if (e.key === "ArrowLeft" && prev) onMove(prev.item_id);
       else if (e.key === "ArrowRight" && next) onMove(next.item_id);
@@ -91,7 +95,7 @@ export function FocusView({
       </header>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 items-center justify-center p-6">
-          <div className="bg-card flex aspect-[430/932] h-full max-h-[932px] flex-col overflow-hidden rounded-[14px] border">
+          <div className="bg-card flex aspect-[430/932] h-full max-h-[932px] flex-col overflow-hidden rounded-dialog border">
             <div className="text-muted-foreground border-border truncate border-b px-3 py-1.5 font-mono text-xs">
               {item.url ?? item.site}
             </div>

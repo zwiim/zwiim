@@ -1,5 +1,5 @@
-import { memo, useContext, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, Copy } from "lucide-react";
+import { memo, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Check, Copy, WrapText } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { workspaceFile } from "@zwiim/sdk";
@@ -9,6 +9,7 @@ import { AgentImageChip } from "@/attachments/AgentImageChip";
 import { isOpenableLink, openLink } from "@/lib/bridge";
 import { FileLinksContext } from "@/lib/file-links";
 import { HighlightedCode, languageId } from "@/lib/highlight";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /** A bare URL reads without its scheme; the full address stays in the tooltip. */
@@ -115,32 +116,80 @@ const components: Components = {
   },
 };
 
-/** A fenced block, with a Copy button that shows on hover or keyboard focus. */
+/** Fades a code block's right edge while more of it lies that way. */
+const FADE = "linear-gradient(to right, black calc(100% - 2rem), transparent)";
+
+/**
+ * A fenced block. A line too long for it scrolls, its right edge fading while
+ * there is more to see; Wrap lines folds them instead. Copy and Wrap show on
+ * hover or keyboard focus.
+ */
 function CodeBlock({ children }: { children: React.ReactNode }) {
   const pre = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  // More code lies to the right of what shows.
+  const [more, setMore] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const t = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(t);
   }, [copied]);
+  const measure = useCallback(() => {
+    const el = pre.current;
+    if (el) setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+  }, []);
+  useEffect(measure, [measure, wrap, children]);
+  useEffect(() => {
+    const el = pre.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [measure]);
+  const fade = more && !wrap ? { maskImage: FADE, WebkitMaskImage: FADE } : undefined;
   return (
     <div className="group relative my-3">
-      <pre ref={pre} className="bg-code overflow-x-auto rounded-lg px-4 py-3 font-mono text-xs leading-5">
+      <pre
+        ref={pre}
+        className={cn(
+          "bg-code rounded-lg px-4 py-3 font-mono text-xs leading-5",
+          wrap ? "break-words whitespace-pre-wrap" : "overflow-x-auto",
+        )}
+        style={fade}
+        data-fade={fade ? "" : undefined}
+        onScroll={measure}
+      >
         {children}
       </pre>
-      <button
-        type="button"
-        className="bg-popover text-muted-foreground hover:text-foreground ease-std absolute top-2 right-2 inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs opacity-0 transition-[opacity,color] duration-120 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-        aria-label={copied ? "Copied" : "Copy code"}
-        onClick={() => {
-          const text = pre.current?.textContent ?? "";
-          void navigator.clipboard?.writeText(text).then(() => setCopied(true));
-        }}
-      >
-        {copied ? <Check className="text-done size-3.5" /> : <Copy className="size-3.5" />}
-        {copied ? "Copied" : "Copy"}
-      </button>
+      <div className="ease-std absolute top-2 right-2 flex gap-1 opacity-0 transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100">
+        <Tooltip content={wrap ? "Scroll long lines" : "Wrap lines"}>
+          <button
+            type="button"
+            className={cn(
+              "bg-popover hover:text-foreground inline-flex size-6 items-center justify-center rounded-md border transition-colors",
+              wrap ? "text-foreground" : "text-muted-foreground",
+            )}
+            aria-label="Wrap lines"
+            aria-pressed={wrap}
+            onClick={() => setWrap((w) => !w)}
+          >
+            <WrapText className="size-3.5" />
+          </button>
+        </Tooltip>
+        <button
+          type="button"
+          className="bg-popover text-muted-foreground hover:text-foreground inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs transition-colors"
+          aria-label={copied ? "Copied" : "Copy code"}
+          onClick={() => {
+            const text = pre.current?.textContent ?? "";
+            void navigator.clipboard?.writeText(text).then(() => setCopied(true));
+          }}
+        >
+          {copied ? <Check className="text-done size-3.5" /> : <Copy className="size-3.5" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
     </div>
   );
 }

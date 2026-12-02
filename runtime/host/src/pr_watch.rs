@@ -512,6 +512,7 @@ mod tests {
                 methods: vec![],
                 auto: None,
                 auto_available: false,
+                can_bypass: false,
             },
         }
     }

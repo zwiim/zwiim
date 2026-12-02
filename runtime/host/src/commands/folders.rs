@@ -329,7 +329,78 @@ pub struct GitLogEntry {
     pub message: String,
     pub files: Vec<GitLogFileChange>,
     pub pushed: Option<bool>,
+    /// Full hashes of the commit's parents, first parent first; empty for a
+    /// root commit.
+    pub parents: Vec<String>,
+    /// Branches, remote branches and tags pointing at the commit, and `HEAD`.
+    pub refs: Vec<GitLogRef>,
 }
+
+/// A name pointing at a commit in [`GitLogEntry::refs`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GitLogRef {
+    /// `main`, `origin/main`, `v1.0`; `HEAD` for a detached head.
+    pub name: String,
+    pub kind: GitLogRefKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitLogRefKind {
+    /// The checked-out branch, or `HEAD` itself when detached.
+    Head,
+    Local,
+    Remote,
+    Tag,
+}
+
+/// The refs in one `%D` line of `git log --decorate=full`, in git's order.
+/// Only branches, remote branches, tags and `HEAD` are named: Zwiim's own
+/// refs (`refs/zwiim/…`), the stash, notes and a remote's `HEAD` are not.
+pub(crate) fn parse_decorations(line: &str) -> Vec<GitLogRef> {
+    let mut refs = Vec::new();
+    for part in line.split(", ").map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(branch) = part.strip_prefix("HEAD -> ") {
+            if let Some(name) = branch.strip_prefix("refs/heads/") {
+                refs.push(GitLogRef {
+                    name: name.to_string(),
+                    kind: GitLogRefKind::Head,
+                });
+            }
+            continue;
+        }
+        if part == "HEAD" {
+            refs.push(GitLogRef {
+                name: "HEAD".to_string(),
+                kind: GitLogRefKind::Head,
+            });
+            continue;
+        }
+        let (name, kind) = if let Some(tag) = part.strip_prefix("tag: refs/tags/") {
+            (tag, GitLogRefKind::Tag)
+        } else if let Some(local) = part.strip_prefix("refs/heads/") {
+            (local, GitLogRefKind::Local)
+        } else if let Some(remote) = part.strip_prefix("refs/remotes/") {
+            // `origin/HEAD` only says which branch the remote calls default.
+            if remote.ends_with("/HEAD") {
+                continue;
+            }
+            (remote, GitLogRefKind::Remote)
+        } else {
+            continue;
+        };
+        refs.push(GitLogRef {
+            name: name.to_string(),
+            kind,
+        });
+    }
+    refs
+}
+
+/// The refs "all branches" walks: every branch, remote branch and tag, and a
+/// detached `HEAD`. Not `--all`, which would show Zwiim's checkpoint refs
+/// (`refs/zwiim/…`), the stash and notes as history.
+const ALL_BRANCH_REVS: [&str; 4] = ["--branches", "--remotes", "--tags", "HEAD"];
 
 #[derive(Debug, Serialize)]
 pub struct GitLogFileChange {
@@ -4053,7 +4124,7 @@ pub async fn git_continue_operation(
     Ok(())
 }
 
-const FILE_TREE_IGNORED_DIRS: &[&str] = &[".git", "__pycache__"];
+pub(crate) const FILE_TREE_IGNORED_DIRS: &[&str] = &[".git", "__pycache__"];
 
 /// Hard limit: refuse to open files larger than 50 MB in the text editor.
 const FILE_OPEN_HARD_LIMIT: usize = 50_000_000;
@@ -5605,7 +5676,8 @@ pub async fn rename_file_tree_entry(
     }
 
     let target = resolve_tree_path(&root, &path)?;
-    if !target.exists() {
+    // The entry itself, not what a link points at: a dangling link renames too.
+    if std::fs::symlink_metadata(&target).is_err() {
         return Err(AppCommandError::not_found("Target file does not exist"));
     }
     ensure_entry_is_in_workspace(&root, &target, "rename")?;
@@ -5619,13 +5691,23 @@ pub async fn rename_file_tree_entry(
     if next_path == target {
         return Ok(path);
     }
-    if next_path.exists() {
-        return Err(AppCommandError::already_exists(
-            "A file with this name already exists",
-        ));
+    // On a case-insensitive disk `a.txt` -> `A.txt` names the entry itself: a
+    // case-only rename, never a collision.
+    if same_entry(&target, &next_path) {
+        std::fs::rename(&target, &next_path).map_err(AppCommandError::io)?;
+    } else {
+        // Any entry of that name blocks it, a dangling link too, so nothing is
+        // clobbered, even one made between this check and the rename.
+        match rename_no_replace(&target, &next_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(AppCommandError::already_exists(
+                    "A file with this name already exists",
+                ));
+            }
+            Err(e) => return Err(AppCommandError::io(e)),
+        }
     }
-
-    std::fs::rename(&target, &next_path).map_err(AppCommandError::io)?;
 
     let rel = next_path
         .strip_prefix(&root)
@@ -5636,6 +5718,66 @@ pub async fn rename_file_tree_entry(
         .to_string_lossy()
         .to_string();
     Ok(rel)
+}
+
+/// `a` and `b` are one entry on disk (not following a final link): the same
+/// device and inode. Unix only; elsewhere never.
+fn same_entry(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
+/// Rename `from` to `to` only if nothing is at `to`, atomically where the
+/// system can (`renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)`
+/// on Linux); elsewhere a check, then the rename. `AlreadyExists` when taken.
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| {
+            CString::new(p.as_os_str().as_bytes())
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+        };
+        let (from_c, to_c) = (c(from)?, c(to)?);
+        #[cfg(target_os = "macos")]
+        // SAFETY: both are valid NUL-terminated paths that outlive the call.
+        let rc = unsafe { libc::renamex_np(from_c.as_ptr(), to_c.as_ptr(), libc::RENAME_EXCL) };
+        #[cfg(target_os = "linux")]
+        // SAFETY: as above; AT_FDCWD resolves relative paths against the cwd.
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                from_c.as_ptr(),
+                libc::AT_FDCWD,
+                to_c.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        // A filesystem without the flag (some network mounts): check, then rename.
+        if !matches!(err.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOTSUP)) {
+            return Err(err);
+        }
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+    }
+    std::fs::rename(from, to)
 }
 
 /// Move a file/directory into a different directory of the same workspace,
@@ -5871,6 +6013,8 @@ pub async fn git_log(
     const COMMIT_META_PREFIX: &str = "__COMMIT__\0";
     const MESSAGE_END_MARKER: &str = "__COMMIT_MESSAGE_END__";
 
+    // A caller that names the current branch (`Some(false)`) asks for a graph's order too.
+    let explicit_current = all_branches == Some(false);
     let all_branches = all_branches.unwrap_or(false);
     // Per-commit file changes (`--raw --numstat`) diff every commit against its
     // parent, which dominates the cost of a page. Callers that only need the
@@ -5886,7 +6030,11 @@ pub async fn git_log(
     let mut args = vec![
         "log".to_string(),
         limit_str,
-        format!("--format=__COMMIT__%x00%h%x00%H%x00%an%x00%aI%n%B%n{MESSAGE_END_MARKER}"),
+        format!(
+            "--format=__COMMIT__%x00%h%x00%H%x00%an%x00%aI%x00%P%x00%D%n%B%n{MESSAGE_END_MARKER}"
+        ),
+        // Full ref names, so a branch is told from a tag or a remote branch.
+        "--decorate=full".to_string(),
     ];
     if with_files {
         args.push("--raw".to_string());
@@ -5908,15 +6056,24 @@ pub async fn git_log(
             args.push(format!("--author={}", git_author_match_pattern(a)));
         }
     }
-    // `--all` (all refs) is the default "all branches" view; an explicit branch
-    // narrows to that ref. `--all` wins if both are somehow set.
+    // ALL_BRANCH_REVS is the "all branches" view; an explicit branch narrows
+    // to that ref. All branches wins if both are somehow set. A trailing `--`
+    // keeps a file named like a revision (`HEAD`) from making it ambiguous.
+    if all_branches || explicit_current {
+        // Several tips interleave, or a merge's sides: no parent before its
+        // children, so a graph can be drawn from the rows in order. Only for
+        // callers that ask for a scope; the others keep today's order.
+        args.push("--date-order".to_string());
+    }
     if all_branches {
-        args.push("--all".to_string());
+        args.extend(ALL_BRANCH_REVS.map(String::from));
+        args.push("--".to_string());
     } else if let Some(ref b) = branch {
         // A client names the branch: never let it read as an option
         // (`--output=<path>` would write a file anywhere).
         args.push("--end-of-options".to_string());
         args.push(b.clone());
+        args.push("--".to_string());
     }
     let output = crate::process::tokio_command("git")
         .args(["-c", "core.quotePath=false"])
@@ -5951,8 +6108,8 @@ pub async fn git_log(
                 entries.push(entry.finish());
             }
 
-            let parts: Vec<&str> = meta.splitn(4, '\0').collect();
-            if parts.len() == 4 {
+            let parts: Vec<&str> = meta.splitn(6, '\0').collect();
+            if parts.len() == 6 {
                 current = Some(GitLogEntryBuilder::new(parts));
                 reading_message = true;
             } else {
@@ -6286,6 +6443,8 @@ struct GitLogEntryBuilder {
     date: String,
     message: String,
     files: GitLogFilesBuilder,
+    parents: Vec<String>,
+    refs: Vec<GitLogRef>,
 }
 
 impl GitLogEntryBuilder {
@@ -6297,6 +6456,8 @@ impl GitLogEntryBuilder {
             date: parts[3].to_string(),
             message: String::new(),
             files: GitLogFilesBuilder::default(),
+            parents: parts[4].split_whitespace().map(String::from).collect(),
+            refs: parse_decorations(parts[5]),
         }
     }
 
@@ -6324,6 +6485,8 @@ impl GitLogEntryBuilder {
             message: self.message,
             files: self.files.files,
             pushed: None,
+            parents: self.parents,
+            refs: self.refs,
         }
     }
 }
@@ -6379,12 +6542,12 @@ async fn get_unpushed_hashes(
     let branch = branch.filter(|b| *b != "HEAD");
 
     // All-branches view: a commit counts as "pushed" iff it is reachable from any
-    // remote-tracking ref. "unpushed" = commits the log (`git log --all`) shows
+    // remote-tracking ref. "unpushed" = commits the log (ALL_BRANCH_REVS) shows
     // that sit on no remote. Two things must line up with git_log so every
     // *displayed* commit gets a correct, definite badge:
-    //  - Walk the SAME `--all` ref universe (not just `--branches`), so tag-/
-    //    stash-only commits that appear in the log are classified too (walking
-    //    only `--branches` would leave them absent from the set → wrongly
+    //  - Walk the SAME ref universe (not just `--branches`), so tag-only
+    //    commits that appear in the log are classified too (walking only
+    //    `--branches` would leave them absent from the set → wrongly
     //    "pushed").
     //  - Apply the SAME `--author` filter (anchored BRE, see
     //    git_author_match_pattern), so a sparse author-filtered page's commits
@@ -6410,9 +6573,10 @@ async fn get_unpushed_hashes(
             rev_args.push("--basic-regexp".to_string());
             rev_args.push(format!("--author={}", git_author_match_pattern(a)));
         }
-        rev_args.push("--all".to_string());
+        rev_args.extend(ALL_BRANCH_REVS.map(String::from));
         rev_args.push("--not".to_string());
         rev_args.push("--remotes".to_string());
+        rev_args.push("--".to_string());
         let output = crate::process::tokio_command("git")
             .args(&rev_args)
             .current_dir(path)
@@ -6508,8 +6672,13 @@ async fn get_unpushed_hashes(
             let name = String::from_utf8_lossy(&branch_output.stdout)
                 .trim()
                 .to_string();
-            if name.is_empty() || name == "HEAD" {
+            if name.is_empty() {
                 return Ok((None, has_upstream));
+            }
+            if name == "HEAD" {
+                // Detached: a commit is pushed once any remote branch has it.
+                // With no remote branch at all nothing can be said.
+                return Ok((detached_unpushed(path, &limit_arg).await, has_upstream));
             }
             name
         };
@@ -6596,6 +6765,33 @@ async fn get_unpushed_hashes(
         .collect::<HashSet<_>>();
 
     Ok((Some(hashes), has_upstream))
+}
+
+/// The commits from a detached `HEAD` that no remote branch has; `None`
+/// when there are no remote branches to compare with.
+async fn detached_unpushed(path: &str, limit_arg: &str) -> Option<HashSet<String>> {
+    let remotes = crate::process::tokio_command("git")
+        .args(["for-each-ref", "--count=1", "refs/remotes"])
+        .current_dir(path)
+        .output()
+        .await
+        .ok()?;
+    if !remotes.status.success() || String::from_utf8_lossy(&remotes.stdout).trim().is_empty() {
+        return None;
+    }
+    let out = crate::process::tokio_command("git")
+        .args(["rev-list", limit_arg, "HEAD", "--not", "--remotes", "--"])
+        .current_dir(path)
+        .output()
+        .await
+        .ok()?;
+    out.status.success().then(|| {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -6919,7 +7115,7 @@ mod tests {
 
     // All-branches push status: with no remote-tracking refs every listed commit
     // is a definite "not pushed" (never the old unknown/None), and the classified
-    // set walks the same `--all` universe as the log so a tag-only commit shown in
+    // set walks the same ref universe as the log so a tag-only commit shown in
     // the log is covered too (a `--branches`-only walk would miss it → wrongly
     // "pushed").
     #[tokio::test]
@@ -6930,7 +7126,7 @@ mod tests {
         git_run(p, &["commit", "-q", "--allow-empty", "-m", "c1"]);
         git_run(p, &["commit", "-q", "--allow-empty", "-m", "c2"]);
         // A tag-only commit: create c3, tag it, then move the branch back so c3 is
-        // reachable only via refs/tags — shown by `git log --all` but absent from
+        // reachable only via refs/tags — shown by the all-branches log but absent from
         // `--branches`.
         git_run(p, &["commit", "-q", "--allow-empty", "-m", "c3"]);
         let c3 = git_capture(p, &["rev-parse", "HEAD"]);
@@ -6952,7 +7148,7 @@ mod tests {
 
         assert!(
             result.entries.iter().any(|e| e.full_hash == c3),
-            "tag-only commit must be listed (proves the --all universe is walked)"
+            "tag-only commit must be listed (proves the tags are walked)"
         );
         for e in &result.entries {
             assert_eq!(
@@ -6964,6 +7160,263 @@ mod tests {
             );
         }
         assert!(!result.has_upstream, "no remotes → has_upstream=false");
+    }
+
+    async fn log_of(p: &std::path::Path, all_branches: bool) -> GitLogResult {
+        git_log(
+            p.to_string_lossy().to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(all_branches),
+            Some(false),
+        )
+        .await
+        .expect("git_log")
+    }
+
+    #[test]
+    fn decorations_name_branches_remotes_tags_and_head_only() {
+        let refs = parse_decorations(
+            "HEAD -> refs/heads/kolhapur, tag: refs/tags/v1, refs/remotes/origin/main, \
+             refs/remotes/origin/HEAD, refs/heads/pune, refs/zwiim/checkpoints/x, refs/stash",
+        );
+        let named: Vec<_> = refs.iter().map(|r| (r.name.as_str(), r.kind)).collect();
+        assert_eq!(
+            named,
+            [
+                ("kolhapur", GitLogRefKind::Head),
+                ("v1", GitLogRefKind::Tag),
+                ("origin/main", GitLogRefKind::Remote),
+                ("pune", GitLogRefKind::Local),
+            ]
+        );
+        assert_eq!(
+            parse_decorations("HEAD, refs/heads/main"),
+            [
+                GitLogRef {
+                    name: "HEAD".into(),
+                    kind: GitLogRefKind::Head
+                },
+                GitLogRef {
+                    name: "main".into(),
+                    kind: GitLogRefKind::Local
+                },
+            ]
+        );
+        assert!(parse_decorations("").is_empty());
+    }
+
+    // The graph's rows: a merge commit names both parents, first parent first;
+    // refs say which branch is checked out, which are tags or remote branches.
+    // Current branch by default; all branches only when asked, and never
+    // Zwiim's own checkpoint refs.
+    #[tokio::test]
+    async fn git_log_carries_parents_and_refs_for_one_branch_or_all() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path();
+        git_run(p, &["init", "-q", "-b", "main"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "root"]);
+        let root = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["tag", "v1"]);
+        git_run(p, &["switch", "-q", "-c", "side"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "on side"]);
+        let side = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["switch", "-q", "main"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "on main"]);
+        let main = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+        let merge = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["update-ref", "refs/remotes/origin/main", &main]);
+        // A branch the current one never reached, and a checkpoint ref.
+        git_run(p, &["switch", "-q", "-c", "spike", &root]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "spike"]);
+        let spike = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["switch", "-q", "main"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "checkpoint"]);
+        let checkpoint = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["update-ref", "refs/zwiim/checkpoints/x", &checkpoint]);
+        git_run(p, &["reset", "-q", "--hard", &merge]);
+
+        let current = log_of(p, false).await;
+        let hashes: Vec<_> = current.entries.iter().map(|e| e.full_hash.clone()).collect();
+        assert!(!hashes.contains(&spike), "another branch stays out by default");
+        assert!(!hashes.contains(&checkpoint));
+        let top = &current.entries[0];
+        assert_eq!(top.full_hash, merge);
+        assert_eq!(top.parents, [main.clone(), side.clone()]);
+        assert_eq!(
+            top.refs,
+            [GitLogRef {
+                name: "main".into(),
+                kind: GitLogRefKind::Head
+            }]
+        );
+        let entry = |log: &GitLogResult, hash: &str| {
+            log.entries
+                .iter()
+                .find(|e| e.full_hash == hash)
+                .map(|e| (e.parents.clone(), e.refs.clone()))
+                .unwrap_or_else(|| panic!("{hash} missing"))
+        };
+        let (root_parents, root_refs) = entry(&current, &root);
+        assert!(root_parents.is_empty());
+        assert_eq!(
+            root_refs,
+            [GitLogRef {
+                name: "v1".into(),
+                kind: GitLogRefKind::Tag
+            }]
+        );
+        assert_eq!(
+            entry(&current, &main).1,
+            [GitLogRef {
+                name: "origin/main".into(),
+                kind: GitLogRefKind::Remote
+            }]
+        );
+        assert_eq!(
+            entry(&current, &side).1,
+            [GitLogRef {
+                name: "side".into(),
+                kind: GitLogRefKind::Local
+            }]
+        );
+
+        let all = log_of(p, true).await;
+        let hashes: Vec<_> = all.entries.iter().map(|e| e.full_hash.clone()).collect();
+        assert!(hashes.contains(&spike), "all branches lists every branch");
+        assert!(!hashes.contains(&checkpoint), "Zwiim's own refs are not history");
+        assert_eq!(entry(&all, &spike).0, std::slice::from_ref(&root));
+    }
+
+    /// `git commit --allow-empty` in `dir` at committer date `date`.
+    fn commit_at(dir: &std::path::Path, message: &str, date: &str) -> String {
+        let out = std::process::Command::new("git")
+            .args(["commit", "-q", "--allow-empty", "-m", message])
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .expect("spawn git");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        git_capture(dir, &["rev-parse", "HEAD"])
+    }
+
+    // A file named `HEAD` in the worktree never makes the revisions ambiguous.
+    #[tokio::test]
+    async fn git_log_reads_revisions_past_a_file_named_head() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path();
+        git_run(p, &["init", "-q", "-b", "main"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let c1 = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "c2"]);
+        std::fs::write(p.join("HEAD"), "not a ref\n").unwrap();
+        git_run(p, &["update-ref", "refs/remotes/origin/main", &c1]);
+
+        let all = log_of(p, true).await;
+        assert_eq!(all.entries.len(), 2, "{:?}", all.entries.len());
+        assert_eq!(all.entries[0].pushed, Some(false));
+        assert_eq!(all.entries[1].pushed, Some(true));
+
+        git_run(p, &["switch", "-q", "--detach", "HEAD"]);
+        let detached = log_of(p, false).await;
+        assert_eq!(detached.entries[0].pushed, Some(false));
+        assert_eq!(detached.entries[1].pushed, Some(true));
+    }
+
+    // Asking for the current branch (`Some(false)`) lists no parent before its
+    // children even when clocks disagree; omitting it keeps git's order.
+    #[tokio::test]
+    async fn git_log_current_branch_scope_keeps_children_before_parents() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path();
+        git_run(p, &["init", "-q", "-b", "main"]);
+        let root = commit_at(p, "root", "2019-01-01T00:00:00Z");
+        // `late` is newer than the child `early` that comes after it.
+        let late = commit_at(p, "late", "2020-01-01T00:00:00Z");
+        git_run(p, &["switch", "-q", "-c", "side"]);
+        let early = commit_at(p, "early", "2010-01-01T00:00:00Z");
+        git_run(p, &["switch", "-q", "main"]);
+        commit_at(p, "mid", "2015-01-01T00:00:00Z");
+        let out = std::process::Command::new("git")
+            .args(["merge", "-q", "--no-ff", "-m", "merge", "side"])
+            .current_dir(p)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_DATE", "2021-01-01T00:00:00Z")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let _ = root;
+
+        let order = |log: &GitLogResult| {
+            let at = |h: &str| log.entries.iter().position(|e| e.full_hash == h).unwrap();
+            at(&early) < at(&late)
+        };
+        let scoped = log_of(p, false).await;
+        assert!(order(&scoped), "a child after its parent in the graph's order");
+        let plain = git_log(
+            p.to_string_lossy().to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(false),
+        )
+        .await
+        .unwrap();
+        assert!(!order(&plain), "callers that omit the scope keep git's own order");
+    }
+
+    // A detached head's commits are pushed once any remote branch has them.
+    #[tokio::test]
+    async fn git_log_detached_head_reads_unpushed_against_every_remote_branch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path();
+        git_run(p, &["init", "-q", "-b", "main"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let c1 = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "c2"]);
+        let c2 = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["switch", "-q", "--detach", "HEAD"]);
+        // No remote at all: nothing can be said.
+        let log = log_of(p, false).await;
+        assert!(log.entries.iter().all(|e| e.pushed.is_none()));
+        assert_eq!(
+            log.entries[0].refs,
+            [
+                GitLogRef {
+                    name: "HEAD".into(),
+                    kind: GitLogRefKind::Head
+                },
+                GitLogRef {
+                    name: "main".into(),
+                    kind: GitLogRefKind::Local
+                },
+            ]
+        );
+
+        git_run(p, &["update-ref", "refs/remotes/origin/feature", &c1]);
+        let log = log_of(p, false).await;
+        let pushed = |hash: &str| log.entries.iter().find(|e| e.full_hash == hash).unwrap().pushed;
+        assert_eq!(pushed(&c1), Some(true));
+        assert_eq!(pushed(&c2), Some(false));
     }
 
     // A commit reachable from a remote-tracking ref reads "pushed"; commits ahead
@@ -7184,11 +7637,11 @@ mod tests {
         assert!(!target.exists(), "the branch was read as git's --output option");
     }
 
-    // A detached HEAD has no branch, so push status is genuinely unknown — the
-    // literal `HEAD` rev must not fall back to comparing against the remote's
-    // default branch (which would report a definite, wrong badge).
+    // A detached HEAD has no branch: a commit is pushed once any remote branch
+    // has it. The literal `HEAD` rev must not fall back to comparing against
+    // the remote's default branch alone.
     #[tokio::test]
-    async fn git_log_head_rev_reports_unknown_push_status_when_detached() {
+    async fn git_log_head_rev_scores_push_status_against_every_remote_branch_when_detached() {
         let dir = tempfile::tempdir().expect("tempdir");
         let p = dir.path();
         git_run(p, &["init", "-q", "-b", "main"]);
@@ -7197,6 +7650,11 @@ mod tests {
         git_run(p, &["update-ref", "refs/remotes/origin/main", &c1]);
         git_run(p, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
         git_run(p, &["commit", "-q", "--allow-empty", "-m", "c2"]);
+        let c2 = git_capture(p, &["rev-parse", "HEAD"]);
+        git_run(p, &["commit", "-q", "--allow-empty", "-m", "c3"]);
+        let c3 = git_capture(p, &["rev-parse", "HEAD"]);
+        // c2 sits on another remote branch, not the default one.
+        git_run(p, &["update-ref", "refs/remotes/origin/feature", &c2]);
         git_run(p, &["checkout", "-q", "--detach"]);
 
         let result = git_log(
@@ -7212,17 +7670,17 @@ mod tests {
         .await
         .expect("git_log HEAD detached");
 
-        assert!(
-            !result.entries.is_empty(),
-            "a detached HEAD still logs its history"
-        );
-        for e in &result.entries {
-            assert_eq!(
-                e.pushed, None,
-                "commit {} must read unknown while detached, got {:?}",
-                e.hash, e.pushed
-            );
-        }
+        let pushed = |hash: &str| {
+            result
+                .entries
+                .iter()
+                .find(|e| e.full_hash == hash)
+                .unwrap_or_else(|| panic!("{hash} missing"))
+                .pushed
+        };
+        assert_eq!(pushed(&c1), Some(true));
+        assert_eq!(pushed(&c2), Some(true), "on a remote branch, not the default one");
+        assert_eq!(pushed(&c3), Some(false));
     }
 
     /// A 1x1 transparent PNG: real binary bytes (NUL inside the IHDR length),

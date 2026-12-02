@@ -51,6 +51,9 @@ pub enum CustomDistributionKind {
     Npx,
     Uvx,
     Binary,
+    /// The user's own command: a program on this Mac's PATH, or a full path,
+    /// run as it is. Never comes from the ACP registry.
+    Command,
 }
 
 impl CustomDistributionKind {
@@ -59,6 +62,7 @@ impl CustomDistributionKind {
             CustomDistributionKind::Npx => "npx",
             CustomDistributionKind::Uvx => "uvx",
             CustomDistributionKind::Binary => "binary",
+            CustomDistributionKind::Command => "command",
         }
     }
 
@@ -67,6 +71,7 @@ impl CustomDistributionKind {
             "npx" => Some(CustomDistributionKind::Npx),
             "uvx" => Some(CustomDistributionKind::Uvx),
             "binary" => Some(CustomDistributionKind::Binary),
+            "command" => Some(CustomDistributionKind::Command),
             _ => None,
         }
     }
@@ -133,7 +138,18 @@ pub struct BinaryPlatformSpec {
     pub sha256: Option<String>,
 }
 
-/// The stored `spec_json`: the ACP registry `distribution` object, verbatim.
+/// The user's own command channel (the Agents library's "Your own command").
+/// Zwiim installs nothing for it: the program must already be on this Mac.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CommandSpec {
+    /// A program name resolved on PATH, or a full path.
+    pub cmd: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// The stored `spec_json`: the ACP registry `distribution` object, verbatim,
+/// plus two keys the registry never carries.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CustomAgentSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,6 +158,14 @@ pub struct CustomAgentSpec {
     pub uvx: Option<UvxSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub binary: BTreeMap<String, BinaryPlatformSpec>,
+    /// See [`CommandSpec`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandSpec>,
+    /// The NAMES of the environment variables the user gave this agent. Their
+    /// values live in the OS keychain (`crate::agent_library`), never here, so
+    /// this row (and every fingerprint of it) holds no secret.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env_keys: Vec<String>,
 }
 
 /// Where a definition came from. A `Manual` definition's `version` is whatever
@@ -304,6 +328,8 @@ pub enum CustomAgentError {
     /// The chosen channel has no entry in the spec.
     MissingChannel(&'static str),
     MissingPackage(&'static str),
+    /// A `command` channel with no program to run.
+    EmptyCommand,
     /// The binary channel has no release for the machine's platform.
     UnsupportedPlatform(String),
     MissingArchiveUrl(String),
@@ -335,6 +361,7 @@ impl std::fmt::Display for CustomAgentError {
             CustomAgentError::MissingPackage(kind) => {
                 write!(f, "`{kind}` distribution has an empty package")
             }
+            CustomAgentError::EmptyCommand => write!(f, "custom agent command must not be empty"),
             CustomAgentError::UnsupportedPlatform(p) => {
                 write!(f, "no binary release for this platform ({p})")
             }
@@ -486,6 +513,16 @@ pub fn validate(def: &CustomAgentDef) -> Result<(), CustomAgentError> {
                 }
             }
         }
+        CustomDistributionKind::Command => {
+            let command = def
+                .spec
+                .command
+                .as_ref()
+                .ok_or(CustomAgentError::MissingChannel("command"))?;
+            if command.cmd.trim().is_empty() {
+                return Err(CustomAgentError::EmptyCommand);
+            }
+        }
     }
     Ok(())
 }
@@ -548,6 +585,26 @@ pub fn build_meta(def: &CustomAgentDef) -> Result<AcpAgentMeta, CustomAgentError
             }
         }
         CustomDistributionKind::Binary => build_binary_distribution(&def.spec, version)?,
+        // Launched like an npx agent found on PATH, which is all an npx launch
+        // is (the package only matters to an install, and nothing installs
+        // this one): the program runs as given, with its arguments. The
+        // environment values join at launch from the keychain
+        // (`crate::agent_library::apply_env`), never through this metadata.
+        CustomDistributionKind::Command => {
+            let command = def
+                .spec
+                .command
+                .as_ref()
+                .ok_or(CustomAgentError::MissingChannel("command"))?;
+            AgentDistribution::Npx {
+                version,
+                package: "",
+                cmd: intern(command.cmd.trim()),
+                args: intern_args(&command.args),
+                env: &[],
+                node_required: None,
+            }
+        }
     };
 
     Ok(AcpAgentMeta {
@@ -710,6 +767,9 @@ struct Entry {
     source: CustomAgentSource,
     /// Optional version-probe command. See [`CustomAgentDef::version_probe`].
     version_probe: Option<&'static str>,
+    /// The names of the environment variables kept in the keychain for it.
+    /// See [`CustomAgentSpec::env_keys`].
+    env_keys: Vec<String>,
 }
 
 fn registry() -> &'static RwLock<HashMap<&'static str, Entry>> {
@@ -747,6 +807,7 @@ pub fn hydrate(defs: &[CustomAgentDef]) -> Vec<(String, CustomAgentError)> {
                     skills_dir: prev.skills_dir,
                     source: prev.source,
                     version_probe: prev.version_probe,
+                    env_keys: prev.env_keys.clone(),
                 },
             );
             continue;
@@ -778,6 +839,7 @@ pub fn hydrate(defs: &[CustomAgentDef]) -> Vec<(String, CustomAgentError)> {
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .map(intern),
+                        env_keys: def.spec.env_keys.clone(),
                     },
                 );
             }
@@ -864,6 +926,17 @@ pub fn version_probe_of(registry_id: &str) -> Option<&'static str> {
         .unwrap_or_else(|e| e.into_inner())
         .get(registry_id)
         .and_then(|e| e.version_probe)
+}
+
+/// The names of the environment variables a registered definition keeps in
+/// the keychain; empty when the id is not registered.
+pub fn env_keys_of(registry_id: &str) -> Vec<String> {
+    registry()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(registry_id)
+        .map(|e| e.env_keys.clone())
+        .unwrap_or_default()
 }
 
 /// True when `registry_id` currently resolves to launch metadata.

@@ -1138,6 +1138,122 @@ fn apply_codex_instructions_policy(
     ));
 }
 
+/// Where an OpenCode launch keeps Zwiim's session instructions: a file in the
+/// launch's scratch directory, which lives as long as the agent process.
+const OPENCODE_INSTRUCTIONS_FILE: &str = "zwiim-instructions.md";
+
+/// Write Zwiim's session instructions for an OpenCode launch into its scratch
+/// directory. True once written; see [`apply_opencode_instructions_policy`].
+fn write_opencode_instructions(scratch: &Path, instructions: &str) -> bool {
+    match std::fs::write(scratch.join(OPENCODE_INSTRUCTIONS_FILE), instructions) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("[Harness] cannot write OpenCode's instructions file: {e}");
+            false
+        }
+    }
+}
+
+/// Zwiim's session instructions for OpenCode. Its ACP server takes no system
+/// prompt, but its config's `instructions` lists files it reads into the
+/// system prompt of every turn (an absolute path is used as it is), and
+/// `OPENCODE_CONFIG_CONTENT` is inline config merged over the user's and the
+/// project's (opencode 1.19.5, `Instruction.systemPaths`). So the launch points
+/// `instructions` at the file [`write_opencode_instructions`] wrote, after any
+/// the user listed in their own `OPENCODE_CONFIG_CONTENT`. Without the file, or
+/// when that config is not a JSON object with an `instructions` list, nothing
+/// changes and it returns false.
+fn apply_opencode_instructions_policy(
+    agent_type: AgentType,
+    merged: &mut Vec<(String, String)>,
+    scratch: Option<&Path>,
+) -> bool {
+    if agent_type != AgentType::OpenCode {
+        return false;
+    }
+    let Some(file) = scratch
+        .map(|s| s.join(OPENCODE_INSTRUCTIONS_FILE))
+        .filter(|f| f.is_file())
+    else {
+        return false;
+    };
+    let own = merged
+        .iter()
+        .rev()
+        .find(|(k, _)| k == OPENCODE_CONFIG_KEY)
+        .map(|(_, v)| v.as_str());
+    let Some(config) = opencode_config_with_instructions(own, &file) else {
+        return false;
+    };
+    merged.retain(|(k, _)| k != OPENCODE_CONFIG_KEY);
+    merged.push((OPENCODE_CONFIG_KEY.to_string(), config));
+    true
+}
+
+const OPENCODE_CONFIG_KEY: &str = "OPENCODE_CONFIG_CONTENT";
+
+/// OpenCode's inline config `own` with `file` added to its `instructions`, or
+/// `None` when `own` is not a JSON object or its `instructions` is not a list.
+fn opencode_config_with_instructions(own: Option<&str>, file: &Path) -> Option<String> {
+    let mut config = match own {
+        Some(raw) => match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => return None,
+        },
+        None => serde_json::Map::new(),
+    };
+    let mut files = match config.remove("instructions") {
+        Some(serde_json::Value::Array(files)) => files,
+        None => Vec::new(),
+        Some(_) => return None,
+    };
+    files.push(serde_json::json!(file.to_string_lossy()));
+    config.insert("instructions".to_string(), serde_json::Value::Array(files));
+    Some(serde_json::Value::Object(config).to_string())
+}
+
+/// Whether an OpenCode launch with `launch_env` takes `instructions` natively:
+/// its inline config can point at the file ([`opencode_config_with_instructions`])
+/// and the file was written into `scratch`. Otherwise it gets the block.
+fn opencode_native_instructions(
+    launch_env: &BTreeMap<String, String>,
+    scratch: Option<&Path>,
+    instructions: Option<&str>,
+) -> bool {
+    let (Some(scratch), Some(text)) = (scratch, instructions) else {
+        return false;
+    };
+    let own = launch_env.get(OPENCODE_CONFIG_KEY).map(String::as_str);
+    opencode_config_with_instructions(own, &scratch.join(OPENCODE_INSTRUCTIONS_FILE)).is_some()
+        && write_opencode_instructions(scratch, text)
+}
+
+/// Zwiim's session instructions for Qoder. qodercli reads
+/// `QODER_APPEND_SYSTEM_PROMPT` as its `--append-system-prompt`, which it
+/// appends to its own system prompt for the whole process, `--acp` included
+/// (qodercli 1.1.57, `environmentOptionNames`). A value the user set follows
+/// Zwiim's text under `User instructions:`.
+fn apply_qoder_instructions_policy(
+    agent_type: AgentType,
+    merged: &mut Vec<(String, String)>,
+    instructions: Option<&str>,
+) {
+    const KEY: &str = "QODER_APPEND_SYSTEM_PROMPT";
+    let Some(instructions) = instructions.filter(|_| agent_type == AgentType::Qoder) else {
+        return;
+    };
+    let value = match merged
+        .iter()
+        .rev()
+        .find(|(k, v)| k == KEY && !v.trim().is_empty())
+    {
+        Some((_, own)) => format!("{instructions}\n\nUser instructions:\n{own}"),
+        None => instructions.to_string(),
+    };
+    merged.retain(|(k, _)| k != KEY);
+    merged.push((KEY.to_string(), value));
+}
+
 /// Prepend `dir` to the PATH entry of `env`, seeding from `fallback_path` when
 /// `env` has no PATH key of its own. Removes any pre-existing PATH key first
 /// (case-insensitively when `windows`, since Windows env keys are
@@ -1973,6 +2089,9 @@ async fn build_agent(
                     .and(crate::commands::acp::codex_config_string("developer_instructions"))
                     .as_deref(),
             );
+            if QODER_NATIVE_INSTRUCTIONS {
+                apply_qoder_instructions_policy(agent_type, &mut merged_env, instructions);
+            }
             // codex-acp 1.0.0 honors APP_SERVER_LOGS as a directory for its
             // adapter-side logs. Surface it only under ZWIIM_ACP_DEBUG so
             // default runs are unchanged; a directory-creation failure silently
@@ -2198,6 +2317,9 @@ async fn build_agent(
             // installer appended.
             prepend_agent_install_dirs_path(&mut merged_env, agent_type);
             apply_opencode_env_policy(agent_type, &mut merged_env);
+            // Applies exactly when `opencode_native_instructions` said so at
+            // spawn: same inline config, same file.
+            apply_opencode_instructions_policy(agent_type, &mut merged_env, scratch);
             if agent_type == AgentType::Cursor {
                 apply_cursor_env_policy(&mut merged_env, runtime_env);
             } else if agent_type == AgentType::Grok {
@@ -2463,11 +2585,16 @@ pub async fn spawn_agent_connection(
     let user = delegation_injection
         .as_ref()
         .map(|i| i.user_instructions.as_ref());
+    let tools = launch_gets_zwiim_tools(
+        agent_type,
+        registry::get_agent_meta(agent_type).supports_mcp,
+        delegation_injection.is_some(),
+    );
     // The same switch that decides whether the companion carries the browser
     // tools (`companion_feature_flags`).
     let browser = match &delegation_injection {
-        Some(injection) => injection.browser.is_enabled().await,
-        None => false,
+        Some(injection) if tools => injection.browser.is_enabled().await,
+        _ => false,
     };
     // An engine session works from the engine's own prompt: none of the
     // person's instructions reach it (automation spec 10.6.1).
@@ -2481,6 +2608,7 @@ pub async fn spawn_agent_connection(
                 user,
                 preferences,
                 browser,
+                tools,
             )
             .await
         }
@@ -2490,6 +2618,23 @@ pub async fn spawn_agent_connection(
     let mut launch_env = beneath(&repository_env, &runtime_env);
     if engine.is_some() {
         scrub_engine_env(&mut launch_env, agent_type);
+    }
+    // OpenCode reads its instructions from a file (`apply_opencode_instructions_policy`).
+    let opencode_file = agent_type == AgentType::OpenCode
+        && opencode_native_instructions(
+            &launch_env,
+            scratch.as_ref().map(|s| s.path()),
+            instructions.as_deref(),
+        );
+    // An agent with no channel of its own gets them as a block on the first
+    // turn of each agent session.
+    if let Some(text) = instructions.as_deref() {
+        if delivers_session_instructions(agent_type, opencode_file)
+            == InstructionsDelivery::FirstTurnBlock
+        {
+            session_state.write().await.instructions_block =
+                Some(Arc::from(crate::harness::instructions_block(text)));
+        }
     }
     let agent = match build_agent(
         agent_type,
@@ -4471,17 +4616,58 @@ fn scrub_engine_env(env: &mut BTreeMap<String, String>, agent_type: AgentType) {
     }
 }
 
-/// Whether this launch delivers Zwiim's session instructions. Claude takes
-/// them in its session requests (`_meta.systemPrompt`), Codex at launch
-/// (`apply_codex_instructions_policy`), alongside any `developer_instructions`
-/// the user set. Other agents have no channel for them.
-fn delivers_session_instructions(agent_type: AgentType) -> bool {
-    matches!(agent_type, AgentType::ClaudeCode | AgentType::Codex)
+/// Whether the agent takes Zwiim's session instructions through a channel of
+/// its own, which keeps them out of every transcript. Claude takes them in its
+/// session requests (`_meta.systemPrompt`); Codex (`CODEX_CONFIG`) and
+/// OpenCode (`OPENCODE_CONFIG_CONTENT`) at launch, alongside any instructions
+/// the user set for them there. Qoder's (`QODER_APPEND_SYSTEM_PROMPT`) is
+/// built but off ([`QODER_NATIVE_INSTRUCTIONS`]).
+fn has_native_instructions_channel(agent_type: AgentType) -> bool {
+    match agent_type {
+        AgentType::ClaudeCode | AgentType::Codex | AgentType::OpenCode => true,
+        AgentType::Qoder => QODER_NATIVE_INSTRUCTIONS,
+        _ => false,
+    }
+}
+
+/// Whether Qoder takes Zwiim's instructions through its own channel
+/// ([`apply_qoder_instructions_policy`]). Off: the channel is read from
+/// qodercli's bundle but was never verified in a live session (it needs a Qoder
+/// sign-in), so Qoder gets the first-turn block. Turning it on is this line.
+const QODER_NATIVE_INSTRUCTIONS: bool = false;
+
+/// How a launch delivers Zwiim's session instructions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstructionsDelivery {
+    /// Through the agent's own channel ([`has_native_instructions_channel`]).
+    Native,
+    /// As a framed block on the first turn of each agent session
+    /// (`SessionState::take_instructions`).
+    FirstTurnBlock,
+}
+
+/// How this launch delivers Zwiim's session instructions. Every agent gets
+/// them, shipped or custom: through its own channel where it has one
+/// ([`has_native_instructions_channel`]; OpenCode's only once its instructions
+/// file is written, `opencode_file`), otherwise as a framed block on the first
+/// turn of each agent session and again after a compaction. The block never
+/// reaches a client: the user's message is broadcast as sent, and every
+/// history reader strips it (`harness::strip_notices`).
+fn delivers_session_instructions(agent_type: AgentType, opencode_file: bool) -> InstructionsDelivery {
+    let native = match agent_type {
+        AgentType::OpenCode => opencode_file,
+        other => has_native_instructions_channel(other),
+    };
+    if native {
+        InstructionsDelivery::Native
+    } else {
+        InstructionsDelivery::FirstTurnBlock
+    }
 }
 
 /// The harness's session instructions for connection `connection_id`,
 /// working in `cwd` with the user's instructions from `user` and their Git
-/// `preferences`, when its agent takes them.
+/// `preferences`. `tools`: the agent gets Zwiim's tools (`zwiim-mcp`).
 /// Every new, loaded, resumed and forked session on the connection runs with
 /// this text.
 async fn connection_instructions(
@@ -4491,10 +4677,8 @@ async fn connection_instructions(
     user: Option<&dyn UserInstructionsLookup>,
     preferences: crate::harness::UserPreferences,
     browser: bool,
+    tools: bool,
 ) -> Option<String> {
-    if !delivers_session_instructions(agent_type) {
-        return None;
-    }
     let user = match user {
         Some(lookup) => lookup.for_cwd(cwd).await,
         None => Default::default(),
@@ -4502,6 +4686,7 @@ async fn connection_instructions(
     let input = crate::harness::HarnessInput {
         preferences,
         browser,
+        tools,
         ..crate::harness::gather(cwd, user).await
     };
     let instructions = crate::harness::instruct(&input);
@@ -4935,6 +5120,13 @@ async fn send_load_session(
     })
 }
 
+/// Whether a launch gets Zwiim's tools (`zwiim-mcp`), as its session
+/// instructions say: the companion injection's own gate (`supports_mcp`,
+/// [`agent_delivers_wire_mcp`]), with a companion to inject.
+fn launch_gets_zwiim_tools(agent_type: AgentType, supports_mcp: bool, companion: bool) -> bool {
+    companion && supports_mcp && agent_delivers_wire_mcp(agent_type)
+}
+
 /// Whether MCP servers forwarded over the ACP wire (`session/new.mcpServers`)
 /// actually reach the agent's model. Almost all adapters deliver them; pi-acp
 /// (0.0.31) accepts the `mcpServers` field but DROPS it — it never forwards MCP
@@ -5130,6 +5322,48 @@ pub struct DelegationInjection {
     /// proxies a session is offered, and at teardown to end what it was
     /// allowed. A session launched before they are made gets none.
     pub connectors: crate::connectors::runtime::SharedConnectors,
+    /// Which agent session already holds which instructions block, by
+    /// conversation, so a respawned connection resuming it sends nothing.
+    pub instructions_ledger: Arc<dyn InstructionsLedger>,
+}
+
+/// The Host's record, per conversation, of the instructions block its agent
+/// session holds (`SessionState::take_instructions_ledger_write`).
+#[async_trait::async_trait]
+pub trait InstructionsLedger: Send + Sync {
+    async fn delivered(&self, conversation_id: i32) -> Option<String>;
+    async fn set_delivered(&self, conversation_id: i32, record: Option<&str>);
+}
+
+/// [`InstructionsLedger`] on the conversation row
+/// (`conversation.instructions_delivered`). A database error reads as no
+/// record, so the block goes again.
+pub struct DbInstructionsLedger {
+    pub db: Arc<crate::db::AppDatabase>,
+}
+
+#[async_trait::async_trait]
+impl InstructionsLedger for DbInstructionsLedger {
+    async fn delivered(&self, conversation_id: i32) -> Option<String> {
+        crate::db::service::conversation_service::instructions_delivered(&self.db.conn, conversation_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(conversation_id, "[Harness] reading the instructions record failed: {e}");
+                None
+            })
+    }
+
+    async fn set_delivered(&self, conversation_id: i32, record: Option<&str>) {
+        if let Err(e) = crate::db::service::conversation_service::set_instructions_delivered(
+            &self.db.conn,
+            conversation_id,
+            record,
+        )
+        .await
+        {
+            tracing::warn!(conversation_id, "[Harness] saving the instructions record failed: {e}");
+        }
+    }
 }
 
 /// The user's instructions that apply to an agent launched in `cwd`.
@@ -9362,10 +9596,11 @@ fn with_plan_mode_notice(
 fn prepare_agent_bound_prompt(
     agent_type: AgentType,
     blocks: Vec<PromptInputBlock>,
+    instructions: Option<&str>,
     notices: &[String],
     delegation_enabled: bool,
 ) -> Vec<ContentBlock> {
-    let mut blocks = crate::harness::compose_turn(blocks, notices);
+    let mut blocks = crate::harness::compose_turn(blocks, instructions, notices);
     append_agent_routes(&mut blocks, delegation_enabled);
     if agent_type == AgentType::Grok {
         blocks = normalize_grok_image_blocks(blocks);
@@ -10522,6 +10757,9 @@ async fn run_conversation_loop<'a>(
     // drained immediately after the select, still inside the idle loop (the
     // OUTER loop only advances on a command, which may never come).
     let mut config_drift_to_reassert: Vec<(String, String)> = Vec::new();
+    // A session opened here (new, load, resume, or a fork carrying on in its
+    // child) may not hold Zwiim's instructions block: its first turn carries it.
+    state.write().await.instructions_session_opened();
     // Set on Cancel until the agent answers the cancelled prompt; see
     // `is_cancelled_turn_prose`.
     let mut cancelled_prompt: Option<CancelledPrompt> = None;
@@ -10644,13 +10882,27 @@ async fn run_conversation_loop<'a>(
                 // and cross-client broadcast. Only the final agent-bound prompt
                 // receives Host notices and the machine routing block derived
                 // from agent badges.
-                let (delegation_enabled, notices) = {
-                    let st = state.read().await;
+                // A resumed agent session may already hold the block: ask the
+                // Host's record once, before the session's first turn.
+                if let Some(ledger) = delegation_injection.map(|i| &i.instructions_ledger) {
+                    let due = state.read().await.instructions_ledger_due();
+                    if let Some(conversation_id) = due {
+                        let saved = ledger.delivered(conversation_id).await;
+                        state.write().await.apply_instructions_ledger(saved);
+                    }
+                }
+                let (delegation_enabled, instructions, notices) = {
+                    let mut st = state.write().await;
                     let notices = with_plan_mode_notice(notices, &blocks, st.config_options.as_deref());
-                    (st.delegation_enabled, notices)
+                    (st.delegation_enabled, st.take_instructions(&blocks), notices)
                 };
-                let prompt_blocks =
-                    prepare_agent_bound_prompt(agent_type, blocks, &notices, delegation_enabled);
+                let prompt_blocks = prepare_agent_bound_prompt(
+                    agent_type,
+                    blocks,
+                    instructions.as_deref(),
+                    &notices,
+                    delegation_enabled,
+                );
                 if prompt_blocks.is_empty() {
                     // Defensive: the manager rejects empty prompts before the
                     // concurrency gate is set / the command is enqueued (see
@@ -11489,6 +11741,19 @@ async fn run_conversation_loop<'a>(
                                 _ => {}
                             }
                         }
+                    }
+                }
+
+                // The turn delivered the block, or the agent compacted: keep
+                // the Host's record in step.
+                if let Some(ledger) = delegation_injection.map(|i| &i.instructions_ledger) {
+                    let write = {
+                        let mut st = state.write().await;
+                        st.conversation_id
+                            .zip(st.take_instructions_ledger_write())
+                    };
+                    if let Some((conversation_id, record)) = write {
+                        ledger.set_delivered(conversation_id, record.as_deref()).await;
                     }
                 }
 
@@ -12414,6 +12679,27 @@ fn pi_message_chunk_route(
                 PiChunkRoute::Prose
             }
         }
+    }
+}
+
+/// Whether an `agent_message_chunk` is the agent reporting that it compacted
+/// its context, for the agents that report it only in prose: pi-acp after an
+/// automatic compaction or a `/compact` (pi-acp 0.0.33, `auto_compaction_end`
+/// and the `compact` command's reply), Kimi Code after either
+/// (`formatCompactionCompleted`, kimi-code 2.0.2). Each is the whole chunk
+/// the adapter emits on its own. Agents that report compaction as a tool call
+/// are seen in `SessionState` (`_meta.contextCompaction`).
+fn compaction_chunk(agent_type: AgentType, text: &str) -> bool {
+    match agent_type {
+        AgentType::Pi => {
+            let text = text.trim();
+            text == "Automatic compaction finished; context was summarized to continue the session."
+                || text.starts_with("Compaction completed.")
+        }
+        AgentType::KimiCode => text
+            .trim_start()
+            .starts_with("Compaction completed.\n- Messages compacted: "),
+        _ => false,
     }
 }
 
@@ -15168,6 +15454,9 @@ pub(crate) async fn emit_conversation_update(
             meta,
             ..
         }) => {
+            if compaction_chunk(agent_type, &text.text) {
+                state.write().await.instructions_lost();
+            }
             // Gemini reports an approval-mode switch as a prose chunk reading
             // `[MODE_UPDATE] <mode>`. Turn it back into the mode event it should
             // have been — see `gemini_mode_update_chunk` for the two guards that
@@ -20142,6 +20431,158 @@ mod tests {
     }
 
     #[test]
+    fn agents_with_a_native_channel() {
+        for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::OpenCode] {
+            assert!(has_native_instructions_channel(agent), "{agent:?}");
+        }
+        // Qoder's channel is built but off until verified live.
+        assert_eq!(
+            has_native_instructions_channel(AgentType::Qoder),
+            QODER_NATIVE_INSTRUCTIONS
+        );
+        for agent in crate::models::agent::BUILTIN_AGENT_TYPES
+            .iter()
+            .copied()
+            .filter(|a| {
+                !matches!(
+                    a,
+                    AgentType::ClaudeCode | AgentType::Codex | AgentType::OpenCode | AgentType::Qoder
+                )
+            })
+            .chain(AgentType::custom("goose"))
+        {
+            assert!(!has_native_instructions_channel(agent), "{agent:?}");
+        }
+    }
+
+    fn env_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
+        env.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn opencode_reads_the_instructions_file_through_its_config() {
+        let scratch = tempfile::tempdir().unwrap();
+        assert!(write_opencode_instructions(scratch.path(), "Z"));
+        let file = scratch.path().join(OPENCODE_INSTRUCTIONS_FILE);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Z");
+
+        let mut env = Vec::new();
+        assert!(apply_opencode_instructions_policy(AgentType::OpenCode, &mut env, Some(scratch.path())));
+        let config: serde_json::Value =
+            serde_json::from_str(env_value(&env, "OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
+        assert_eq!(
+            config,
+            serde_json::json!({ "instructions": [file.to_string_lossy()] })
+        );
+
+        // The user's own inline config keeps its keys and its files, ours last.
+        let mut own = vec![(
+            "OPENCODE_CONFIG_CONTENT".to_string(),
+            r#"{"model":"m","instructions":["a.md"]}"#.to_string(),
+        )];
+        assert!(apply_opencode_instructions_policy(AgentType::OpenCode, &mut own, Some(scratch.path())));
+        let config: serde_json::Value =
+            serde_json::from_str(env_value(&own, "OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
+        assert_eq!(
+            config,
+            serde_json::json!({ "model": "m", "instructions": ["a.md", file.to_string_lossy()] })
+        );
+        assert_eq!(own.len(), 1);
+    }
+
+    #[test]
+    fn opencode_without_the_file_or_another_agent_is_untouched() {
+        let empty = tempfile::tempdir().unwrap();
+        for (agent, scratch) in [
+            (AgentType::OpenCode, None),
+            (AgentType::OpenCode, Some(empty.path())),
+            (AgentType::Codex, Some(empty.path())),
+        ] {
+            let mut env = vec![("PATH".to_string(), "/usr/bin".to_string())];
+            assert!(!apply_opencode_instructions_policy(agent, &mut env, scratch));
+            assert_eq!(env, [("PATH".to_string(), "/usr/bin".to_string())]);
+        }
+        let full = tempfile::tempdir().unwrap();
+        assert!(write_opencode_instructions(full.path(), "Z"));
+        // An inline config that is not an object is the user's; left as it is.
+        let mut odd = vec![("OPENCODE_CONFIG_CONTENT".to_string(), "[1]".to_string())];
+        assert!(!apply_opencode_instructions_policy(AgentType::OpenCode, &mut odd, Some(full.path())));
+        assert_eq!(env_value(&odd, "OPENCODE_CONFIG_CONTENT"), Some("[1]"));
+    }
+
+    /// OpenCode counts as taking the instructions natively only when its
+    /// config can point at the file; otherwise it gets the first-turn block.
+    #[test]
+    fn opencode_falls_back_to_the_block_when_its_config_cant_take_the_file() {
+        let env = |value: Option<&str>| -> BTreeMap<String, String> {
+            value
+                .map(|v| [("OPENCODE_CONFIG_CONTENT".to_string(), v.to_string())].into())
+                .unwrap_or_default()
+        };
+        for own in [None, Some(r#"{"model":"m"}"#), Some(r#"{"instructions":["a.md"]}"#)] {
+            let scratch = tempfile::tempdir().unwrap();
+            assert!(
+                opencode_native_instructions(&env(own), Some(scratch.path()), Some("Z")),
+                "{own:?}"
+            );
+            assert!(scratch.path().join(OPENCODE_INSTRUCTIONS_FILE).is_file());
+        }
+        for own in [Some("[1]"), Some("not json"), Some(r#"{"instructions":"a.md"}"#)] {
+            let scratch = tempfile::tempdir().unwrap();
+            assert!(
+                !opencode_native_instructions(&env(own), Some(scratch.path()), Some("Z")),
+                "{own:?}"
+            );
+            // And the policy, given the file anyway, says it did nothing.
+            assert!(write_opencode_instructions(scratch.path(), "Z"));
+            let mut merged: Vec<(String, String)> = env(own).into_iter().collect();
+            assert!(!apply_opencode_instructions_policy(
+                AgentType::OpenCode,
+                &mut merged,
+                Some(scratch.path())
+            ));
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        assert!(!opencode_native_instructions(&env(None), None, Some("Z")));
+        assert!(!opencode_native_instructions(&env(None), Some(scratch.path()), None));
+    }
+
+    /// The spawn-time `tools` value: an agent that takes no MCP servers, or
+    /// gets no companion, is told to use `git` and `gh`.
+    #[test]
+    fn a_launch_gets_zwiims_tools_only_with_the_companion() {
+        let custom = AgentType::custom("goose").unwrap();
+        assert!(!launch_gets_zwiim_tools(custom, false, true), "supports_mcp = false");
+        assert!(launch_gets_zwiim_tools(custom, true, true));
+        assert!(!launch_gets_zwiim_tools(custom, true, false), "no companion");
+        let openclaw = registry::get_agent_meta(AgentType::OpenClaw).supports_mcp;
+        assert!(!launch_gets_zwiim_tools(AgentType::OpenClaw, openclaw, true));
+        assert!(!launch_gets_zwiim_tools(AgentType::Pi, true, true), "pi drops wire MCP");
+        assert!(launch_gets_zwiim_tools(AgentType::Gemini, true, true));
+    }
+
+    #[test]
+    fn qoder_appends_the_instructions_to_its_system_prompt() {
+        let mut env = Vec::new();
+        apply_qoder_instructions_policy(AgentType::Qoder, &mut env, Some("Z"));
+        assert_eq!(env_value(&env, "QODER_APPEND_SYSTEM_PROMPT"), Some("Z"));
+
+        let mut own = vec![("QODER_APPEND_SYSTEM_PROMPT".to_string(), "U".to_string())];
+        apply_qoder_instructions_policy(AgentType::Qoder, &mut own, Some("Z"));
+        assert_eq!(
+            env_value(&own, "QODER_APPEND_SYSTEM_PROMPT"),
+            Some("Z\n\nUser instructions:\nU")
+        );
+        assert_eq!(own.len(), 1);
+
+        for (agent, text) in [(AgentType::Qoder, None), (AgentType::Grok, Some("Z"))] {
+            let mut other = Vec::new();
+            apply_qoder_instructions_policy(agent, &mut other, text);
+            assert!(other.is_empty(), "{agent:?}");
+        }
+    }
+
+    #[test]
     fn claude_untouched() {
         for agent in [AgentType::ClaudeCode, AgentType::Grok] {
             let mut other = vec![("PATH".to_string(), "/usr/bin".to_string())];
@@ -20152,10 +20593,30 @@ mod tests {
 
     #[test]
     fn claude_and_codex_get_the_harness_instructions() {
-        assert!(delivers_session_instructions(AgentType::ClaudeCode));
-        assert!(delivers_session_instructions(AgentType::Codex));
-        for agent in [AgentType::Grok, AgentType::OpenClaw] {
-            assert!(!delivers_session_instructions(agent), "{agent:?}");
+        for agent in [AgentType::ClaudeCode, AgentType::Codex] {
+            for opencode_file in [false, true] {
+                assert_eq!(
+                    delivers_session_instructions(agent, opencode_file),
+                    InstructionsDelivery::Native,
+                    "{agent:?}"
+                );
+            }
+        }
+        // OpenCode's channel is its instructions file.
+        assert_eq!(
+            delivers_session_instructions(AgentType::OpenCode, true),
+            InstructionsDelivery::Native
+        );
+        assert_eq!(
+            delivers_session_instructions(AgentType::OpenCode, false),
+            InstructionsDelivery::FirstTurnBlock
+        );
+        for agent in [AgentType::Grok, AgentType::OpenClaw, AgentType::Qoder] {
+            assert_eq!(
+                delivers_session_instructions(agent, true),
+                InstructionsDelivery::FirstTurnBlock,
+                "{agent:?}"
+            );
         }
 
         let cwd = PathBuf::from("/w/repo/abc");
@@ -20169,6 +20630,7 @@ mod tests {
             preferences: Default::default(),
             user: Default::default(),
             browser: false,
+            tools: true,
         })
         .text;
 
@@ -20205,7 +20667,8 @@ mod tests {
                 dir.path(),
                 None,
                 Default::default(),
-                false
+                false,
+                true
             )
             .await,
             Some(expected)
@@ -20228,6 +20691,7 @@ mod tests {
             None,
             preferences.clone(),
             false,
+            true,
         )
         .await
         .unwrap();
@@ -20235,11 +20699,21 @@ mod tests {
             text.ends_with("Pull requests:\nDraft PRs only.\n"),
             "{text}"
         );
+        // Every agent gets them, a custom one without Zwiim's tools too.
         assert_eq!(
-            connection_instructions("c", AgentType::Grok, dir.path(), None, preferences, false)
-                .await,
-            None
+            connection_instructions("c", AgentType::Grok, dir.path(), None, preferences.clone(), false, true)
+                .await
+                .as_deref(),
+            Some(text.as_str())
         );
+        let custom = AgentType::custom("goose").unwrap();
+        let toolless =
+            connection_instructions("c", custom, dir.path(), None, preferences, false, false)
+                .await
+                .unwrap();
+        assert!(toolless.ends_with("Pull requests:\nDraft PRs only.\n"), "{toolless}");
+        assert!(toolless.contains("`gh pr create`"), "{toolless}");
+        assert!(!toolless.contains("git_pr_create"), "{toolless}");
     }
 
     struct FixedUserInstructions(std::sync::Mutex<Vec<PathBuf>>);
@@ -20266,25 +20740,513 @@ mod tests {
             Some(&lookup),
             Default::default(),
             false,
+            true,
         )
         .await
         .unwrap();
         assert!(text.ends_with("\nAnswer in French.\n"), "{text}");
         assert_eq!(*lookup.0.lock().unwrap(), [dir.path().to_path_buf()]);
-        // Agents that get no instructions aren't looked up for.
-        assert_eq!(
-            connection_instructions(
-                "c",
-                AgentType::Grok,
-                dir.path(),
-                Some(&lookup),
-                Default::default(),
-                false
-            )
-            .await,
-            None
+        // Every agent's instructions carry them.
+        let grok = connection_instructions(
+            "c",
+            AgentType::Grok,
+            dir.path(),
+            Some(&lookup),
+            Default::default(),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(grok.ends_with("\nAnswer in French.\n"), "{grok}");
+        assert_eq!(lookup.0.lock().unwrap().len(), 2);
+    }
+
+    /// What a fake agent's prompt carried: its text blocks, joined.
+    fn prompt_text(prompt: &[ContentBlock]) -> String {
+        prompt
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Run the real conversation loop against a fake ACP agent on an
+    /// in-process channel, one loop per entry of `sessions` (each a session
+    /// the connection opens: new, then resumed or forked), sending that
+    /// session's prompts one turn at a time. Before it replies `done` and
+    /// answers `end_turn`, the agent sends the updates `updates` returns for
+    /// its n-th prompt (from 0).
+    /// Each next prompt waits for the turn to end and for `settled`. Returns
+    /// the text of every prompt the agent received, and the state.
+    async fn run_fake_sessions(
+        agent_type: AgentType,
+        block: Option<&str>,
+        sessions: &[&[&str]],
+        updates: fn(usize) -> Vec<SessionUpdate>,
+        settled: fn(&SessionState) -> bool,
+    ) -> (Vec<String>, Arc<RwLock<SessionState>>) {
+        let ids: Vec<String> = (0..sessions.len()).map(|i| format!("s-{i}")).collect();
+        let sessions: Vec<(&str, &[&str])> =
+            ids.iter().map(String::as_str).zip(sessions.iter().copied()).collect();
+        Box::pin(run_fake_sessions_on(agent_type, block, &sessions, updates, settled, None)).await
+    }
+
+    /// [`run_fake_sessions`] with each session's agent session id given, and
+    /// the connection made with `injection` for conversation 7.
+    async fn run_fake_sessions_on(
+        agent_type: AgentType,
+        block: Option<&str>,
+        sessions: &[(&str, &[&str])],
+        updates: fn(usize) -> Vec<SessionUpdate>,
+        settled: fn(&SessionState) -> bool,
+        injection: Option<DelegationInjection>,
+    ) -> (Vec<String>, Arc<RwLock<SessionState>>) {
+        let (host_end, agent_end) = sacp::Channel::duplex();
+        let received = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let recorded = Arc::clone(&received);
+        let agent = tokio::spawn(async move {
+            Agent
+                .builder()
+                .on_receive_request(
+                    async move |req: PromptRequest,
+                                responder: Responder<sacp::schema::PromptResponse>,
+                                cx: ConnectionTo<Client>| {
+                        let n = {
+                            let mut seen = recorded.lock().unwrap();
+                            seen.push(prompt_text(&req.prompt));
+                            seen.len() - 1
+                        };
+                        let reply = SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                            ContentBlock::Text(TextContent::new("done")),
+                        ));
+                        for update in updates(n).into_iter().chain([reply]) {
+                            cx.send_notification(SessionNotification::new(
+                                req.session_id.clone(),
+                                update,
+                            ))?;
+                        }
+                        // A real agent streams long before it answers; the
+                        // loop must see the reply before the turn ends.
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        responder.respond(sacp::schema::PromptResponse::new(StopReason::EndTurn))
+                    },
+                    sacp::on_receive_request!(),
+                )
+                .connect_to(agent_end)
+                .await
+        });
+
+        let mut initial = SessionState::new(
+            "conn-harness".into(),
+            agent_type,
+            None,
+            "win".into(),
+            None,
         );
-        assert_eq!(lookup.0.lock().unwrap().len(), 1);
+        initial.instructions_block = block.map(Arc::from);
+        if injection.is_some() {
+            initial.conversation_id = Some(7);
+        }
+        let state = Arc::new(RwLock::new(initial));
+        let sessions: Vec<(String, Vec<String>)> = sessions
+            .iter()
+            .map(|(id, prompts)| (id.to_string(), prompts.iter().map(|p| p.to_string()).collect()))
+            .collect();
+        let host_state = Arc::clone(&state);
+        Client
+            .builder()
+            .connect_with(host_end, async move |cx: ConnectionTo<Agent>| {
+                let emitter = EventEmitter::Noop;
+                let perms: PendingPermissions = Arc::default();
+                let terminal_runtime =
+                    Arc::new(TerminalRuntime::with_base_env(BTreeMap::new()));
+                let ledger = background_watch::PromptLedger::shared();
+                let stderr_tail = Arc::new(StderrTail::new());
+                let mut sent = 0u64;
+                for (id, prompts) in sessions {
+                    let mut session = cx.attach_session(
+                        NewSessionResponse::new(SessionId::new(id.clone())),
+                        Default::default(),
+                    )?;
+                    emit_with_state(&host_state, &emitter, AcpEvent::SessionStarted { session_id: id })
+                        .await;
+                    let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
+                    let driver_state = Arc::clone(&host_state);
+                    let driver = tokio::spawn(async move {
+                        for text in prompts {
+                            sent += 1;
+                            cmd_tx
+                                .send(ConnectionCommand::Prompt {
+                                    blocks: vec![PromptInputBlock::Text { text: text.clone() }],
+                                    user_message: Some((
+                                        format!("m-{sent}"),
+                                        vec![UserMessageBlock::Text { text }],
+                                    )),
+                                    notices: Vec::new(),
+                                })
+                                .await
+                                .unwrap();
+                            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                                loop {
+                                    {
+                                        let s = driver_state.read().await;
+                                        if s.turns_completed >= sent && settled(&s) {
+                                            break;
+                                        }
+                                    }
+                                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                                }
+                            })
+                            .await
+                            .expect("the turn ends");
+                        }
+                        cmd_tx.send(ConnectionCommand::Disconnect).await.unwrap();
+                        sent
+                    });
+                    // Boxed: the loop's future is far too big for a test
+                    // thread's stack (production runs it on its own thread).
+                    Box::pin(run_conversation_loop(
+                        &mut session,
+                        "conn-harness",
+                        &emitter,
+                        &host_state,
+                        agent_type,
+                        &perms,
+                        &mut cmd_rx,
+                        Arc::clone(&terminal_runtime),
+                        "/tmp",
+                        false,
+                        &ledger,
+                        injection.as_ref(),
+                        &stderr_tail,
+                    ))
+                    .await?;
+                    sent = driver.await.unwrap();
+                }
+                Ok(())
+            })
+            .await
+            .expect("the host side runs");
+        agent.abort();
+        let received = received.lock().unwrap().clone();
+        (received, state)
+    }
+
+    /// A respawned connection (a fresh state, as after the idle sweep or a
+    /// Host restart) resuming the agent session that already holds the block
+    /// sends nothing. A new agent session, or changed instructions, does.
+    #[tokio::test]
+    async fn a_respawn_resuming_the_same_agent_session_sends_no_block() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let changed = crate::harness::instructions_block("Be brief.");
+        for agent in [AgentType::Gemini, AgentType::Grok] {
+            let ledger = Arc::new(MemoryInstructionsLedger::default());
+            let injection = || DelegationInjection {
+                instructions_ledger: Arc::clone(&ledger) as Arc<dyn InstructionsLedger>,
+                ..test_delegation_injection(Arc::new(TestAllAgentsAvailable))
+            };
+            let run = async |block: &str, sid: &str, prompt: &str| {
+                Box::pin(run_fake_sessions_on(
+                    agent,
+                    Some(block),
+                    &[(sid, &[prompt])],
+                    no_updates,
+                    always,
+                    Some(injection()),
+                ))
+                .await
+                .0
+            };
+            assert_eq!(run(&block, "s-1", "a").await, [format!("a\n\n{block}")], "{agent:?}");
+            assert_eq!(run(&block, "s-1", "b").await, ["b"], "respawn: {agent:?}");
+            assert_eq!(run(&block, "s-1", "c").await, ["c"], "again: {agent:?}");
+            assert_eq!(
+                run(&block, "s-2", "d").await,
+                [format!("d\n\n{block}")],
+                "a new agent session: {agent:?}"
+            );
+            assert_eq!(
+                run(&changed, "s-2", "e").await,
+                [format!("e\n\n{changed}")],
+                "changed instructions: {agent:?}"
+            );
+            assert_eq!(run(&changed, "s-2", "f").await, ["f"], "{agent:?}");
+        }
+    }
+
+    /// A compaction since the block was delivered clears the record: the
+    /// respawned connection sends it again.
+    #[tokio::test]
+    async fn a_respawn_after_a_compaction_sends_the_block() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let ledger = Arc::new(MemoryInstructionsLedger::default());
+        let injection = || DelegationInjection {
+            instructions_ledger: Arc::clone(&ledger) as Arc<dyn InstructionsLedger>,
+            ..test_delegation_injection(Arc::new(TestAllAgentsAvailable))
+        };
+        let compact_second: fn(usize) -> Vec<SessionUpdate> =
+            |n| if n == 1 { compaction_tool_call(0) } else { Vec::new() };
+        let (first, _) = Box::pin(run_fake_sessions_on(
+            AgentType::Gemini,
+            Some(&block),
+            &[("s-1", &["a", "b"])],
+            compact_second,
+            |s| s.turns_completed != 2 || s.owes_instructions(),
+            Some(injection()),
+        ))
+        .await;
+        assert_eq!(first, [format!("a\n\n{block}"), "b".to_string()]);
+        let (again, _) = Box::pin(run_fake_sessions_on(
+            AgentType::Gemini,
+            Some(&block),
+            &[("s-1", &["c"])],
+            no_updates,
+            always,
+            Some(injection()),
+        ))
+        .await;
+        assert_eq!(again, [format!("c\n\n{block}")]);
+    }
+
+    fn no_updates(_: usize) -> Vec<SessionUpdate> {
+        Vec::new()
+    }
+
+    fn always(_: &SessionState) -> bool {
+        true
+    }
+
+    /// The agents the loop runs against here: every built-in but Cursor,
+    /// whose turns write a timing journal under the user's home.
+    fn fallback_agents() -> impl Iterator<Item = AgentType> {
+        crate::models::agent::BUILTIN_AGENT_TYPES
+            .iter()
+            .copied()
+            .filter(|a| !has_native_instructions_channel(*a) && *a != AgentType::Cursor)
+    }
+
+    /// No event a client can see carries the block: the user's message is
+    /// broadcast as typed, and nothing else repeats the prompt.
+    async fn assert_no_block_reached_a_client(
+        state: &Arc<RwLock<SessionState>>,
+        agent: AgentType,
+        typed: &[&str],
+    ) {
+        let s = state.read().await;
+        let events = s.recent_events_after(0).expect("events recorded");
+        let users: Vec<String> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                AcpEvent::UserMessage { blocks, .. } => Some(
+                    blocks
+                        .iter()
+                        .map(|b| match b {
+                            UserMessageBlock::Text { text } => text.clone(),
+                            other => format!("{other:?}"),
+                        })
+                        .collect::<String>(),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, typed, "{agent:?}");
+        for event in events.iter() {
+            let json = serde_json::to_string(&event.payload).unwrap();
+            assert!(!json.contains("zwiim-instructions"), "{agent:?}: {json}");
+            assert!(!json.contains("Be kind."), "{agent:?}: {json}");
+        }
+    }
+
+    /// Every agent with no channel of its own gets the block with its first
+    /// turn only; one that has a channel never gets it.
+    #[tokio::test]
+    async fn the_first_turn_carries_the_instructions_block_once() {
+        let block = crate::harness::instructions_block("Be kind.");
+        for agent in fallback_agents() {
+            let (prompts, state) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["fix it", "and this"]],
+                no_updates,
+                always,
+            )
+            .await;
+            assert_no_block_reached_a_client(&state, agent, &["fix it", "and this"]).await;
+            assert_eq!(prompts.len(), 2, "{agent:?}: {prompts:?}");
+            assert_eq!(prompts[0], format!("fix it\n\n{block}"), "{agent:?}");
+            assert_eq!(prompts[1], "and this", "{agent:?}");
+        }
+        // A custom agent too. Its turns are recorded in Zwiim's own
+        // transcript, under an id of the test's own, removed after.
+        let id = "zwiim-p9-harness";
+        let custom = AgentType::custom(id).unwrap();
+        let (prompts, state) = run_fake_sessions(
+            custom,
+            Some(&block),
+            &[&["fix it", "and this"]],
+            no_updates,
+            always,
+        )
+        .await;
+        assert_no_block_reached_a_client(&state, custom, &["fix it", "and this"]).await;
+        assert_eq!(prompts, [format!("fix it\n\n{block}"), "and this".to_string()]);
+        // Past the transcript's write-behind window, then gone.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        crate::acp_transcript::remove_agent_transcripts_in(
+            &crate::paths::zwiim_acp_transcripts_root(),
+            registry::registry_id_for(custom),
+        )
+        .unwrap();
+        for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::OpenCode] {
+            let (prompts, _) =
+                run_fake_sessions(agent, None, &[&["fix it"]], no_updates, always).await;
+            assert_eq!(prompts, ["fix it"], "{agent:?}");
+        }
+    }
+
+    /// A second session on the connection (what a fork carries on in, after
+    /// `handle_fork_or_exit`) owes the block again, as a resumed connection's
+    /// first session does.
+    #[tokio::test]
+    async fn the_block_goes_again_in_each_session_the_connection_opens() {
+        let block = crate::harness::instructions_block("Be kind.");
+        for agent in fallback_agents() {
+            let (prompts, state) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["a", "b"], &["c", "d"]],
+                no_updates,
+                always,
+            )
+            .await;
+            assert_no_block_reached_a_client(&state, agent, &["a", "b", "c", "d"]).await;
+            assert_eq!(
+                prompts,
+                [
+                    format!("a\n\n{block}"),
+                    "b".to_string(),
+                    format!("c\n\n{block}"),
+                    "d".to_string()
+                ],
+                "{agent:?}"
+            );
+        }
+    }
+
+    fn compaction_tool_call(n: usize) -> Vec<SessionUpdate> {
+        if n != 0 {
+            return Vec::new();
+        }
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "contextCompaction".into(),
+            serde_json::json!({ "version": 1 }),
+        );
+        vec![SessionUpdate::ToolCall(
+            sacp::schema::ToolCall::new("compact-1", "Compact conversation")
+                .kind(ToolKind::Think)
+                .meta(meta),
+        )]
+    }
+
+    fn compaction_prose(text: &'static str) -> Vec<SessionUpdate> {
+        vec![SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            ContentBlock::Text(TextContent::new(text)),
+        ))]
+    }
+
+    /// The first turn waits until the compaction it reported is seen.
+    fn compaction_seen(s: &SessionState) -> bool {
+        s.turns_completed != 1 || s.owes_instructions()
+    }
+
+    /// An agent that compacts its context loses the block, so its next turn
+    /// carries it again: any agent that reports it as a `contextCompaction`
+    /// tool call, and pi and Kimi Code, which report it in prose.
+    #[tokio::test]
+    async fn the_block_goes_again_after_a_compaction() {
+        let block = crate::harness::instructions_block("Be kind.");
+        let expect = |prompts: &[String], agent: AgentType| {
+            assert_eq!(
+                prompts,
+                [
+                    format!("a\n\n{block}"),
+                    format!("b\n\n{block}"),
+                    "c".to_string()
+                ],
+                "{agent:?}"
+            );
+        };
+        for agent in fallback_agents() {
+            let (prompts, state) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["a", "b", "c"]],
+                compaction_tool_call,
+                compaction_seen,
+            )
+            .await;
+            assert_no_block_reached_a_client(&state, agent, &["a", "b", "c"]).await;
+            expect(&prompts, agent);
+        }
+        let pi: fn(usize) -> Vec<SessionUpdate> = |n| match n {
+            0 => compaction_prose(
+                "Automatic compaction finished; context was summarized to continue the session.",
+            ),
+            _ => Vec::new(),
+        };
+        let kimi: fn(usize) -> Vec<SessionUpdate> = |n| match n {
+            0 => compaction_prose(
+                "Compaction completed.\n- Messages compacted: 12\n- Tokens before: 90,000\n- Tokens after: 8,000",
+            ),
+            _ => Vec::new(),
+        };
+        for (agent, updates) in [(AgentType::Pi, pi), (AgentType::KimiCode, kimi)] {
+            let (prompts, _) = run_fake_sessions(
+                agent,
+                Some(&block),
+                &[&["a", "b", "c"]],
+                updates,
+                compaction_seen,
+            )
+            .await;
+            expect(&prompts, agent);
+        }
+    }
+
+    #[test]
+    fn compaction_prose_is_read_only_where_it_is_the_adapters() {
+        assert!(compaction_chunk(
+            AgentType::Pi,
+            "Automatic compaction finished; context was summarized to continue the session."
+        ));
+        assert!(compaction_chunk(
+            AgentType::Pi,
+            "Compaction completed. (custom instructions applied)\nTokens before: 9"
+        ));
+        assert!(!compaction_chunk(
+            AgentType::Pi,
+            "Context nearing limit, running automatic compaction..."
+        ));
+        assert!(compaction_chunk(
+            AgentType::KimiCode,
+            "Compaction completed.\n- Messages compacted: 3\n- Tokens before: 9\n- Tokens after: 2"
+        ));
+        assert!(compaction_chunk(
+            AgentType::KimiCode,
+            "\nCompaction completed.\n- Messages compacted: 3"
+        ));
+        assert!(!compaction_chunk(AgentType::KimiCode, "Compaction completed."));
+        for agent in [AgentType::Gemini, AgentType::Grok, AgentType::DeepSeek] {
+            assert!(!compaction_chunk(
+                agent,
+                "Compaction completed.\n- Messages compacted: 3"
+            ));
+        }
     }
 
     /// Every agent connection is made by `spawn_agent_connection`, which asks
@@ -20338,7 +21300,7 @@ mod tests {
         let blocks = vec![PromptInputBlock::Text {
             text: "hello".into(),
         }];
-        let sent = prepare_agent_bound_prompt(AgentType::ClaudeCode, blocks.clone(), &[], false);
+        let sent = prepare_agent_bound_prompt(AgentType::ClaudeCode, blocks.clone(), None, &[], false);
         assert_eq!(
             serde_json::to_value(sent).unwrap(),
             serde_json::to_value(map_prompt_blocks(blocks)).unwrap()
@@ -20461,6 +21423,34 @@ mod tests {
         }
     }
 
+    /// Grok's compaction card is what tells the Host it compacted, so its next
+    /// turn carries the instructions block again.
+    #[test]
+    fn grok_compaction_owes_the_instructions_block_again() {
+        let raw = UntypedMessage::new(
+            "_x.ai/session_notification",
+            serde_json::json!({
+                "sessionId": "s",
+                "update": { "sessionUpdate": "auto_compact_completed", "tokens_before": 9, "tokens_after": 2 },
+                "_meta": { "eventId": "s-1" }
+            }),
+        )
+        .unwrap();
+        let mut state = SessionState::new("c".into(), AgentType::Grok, None, "w".into(), None);
+        state.instructions_block = Some(Arc::from("BLOCK"));
+        assert!(state
+            .take_instructions(&[PromptInputBlock::Text { text: "hi".into() }])
+            .is_some());
+        state.apply_event(&AcpEvent::TurnComplete {
+            session_id: "s".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "grok".into(),
+        });
+        assert!(!state.owes_instructions());
+        state.apply_event(&map_grok_ext_notification(&raw, AgentType::Grok).unwrap());
+        assert!(state.owes_instructions());
+    }
+
     /// The same variant may arrive on the sibling `_x.ai/session/update` method.
     #[test]
     fn map_grok_ext_notification_handles_session_update_method() {
@@ -20566,7 +21556,7 @@ mod tests {
             AgentType::Gemini,
             AgentType::custom("delegating-custom").expect("valid custom id"),
         ] {
-            let prompt = prepare_agent_bound_prompt(parent, blocks.clone(), &[], true);
+            let prompt = prepare_agent_bound_prompt(parent, blocks.clone(), None, &[], true);
             assert_eq!(prompt.len(), 2, "{parent} must receive the routing block");
             assert!(matches!(
                 &prompt[0],
@@ -20583,7 +21573,7 @@ mod tests {
         // An agent that never received the companion (OpenClaw's
         // supports_mcp=false, pi's wire exclusion) reaches here with delegation
         // off and keeps a pristine prompt.
-        let unrouted = prepare_agent_bound_prompt(AgentType::OpenClaw, blocks, &[], false);
+        let unrouted = prepare_agent_bound_prompt(AgentType::OpenClaw, blocks, None, &[], false);
         assert_eq!(unrouted.len(), 1);
         assert!(matches!(
             &unrouted[0],
@@ -26452,6 +27442,26 @@ mod tests {
                 as Arc<dyn crate::acp::plan_approval::SessionPlanApprovalAccess>,
             user_instructions: Arc::new(TestNoUserInstructions),
             connectors: Default::default(),
+            instructions_ledger: Arc::new(MemoryInstructionsLedger::default()),
+        }
+    }
+
+    /// An [`InstructionsLedger`] in memory, by conversation.
+    #[derive(Default)]
+    pub(crate) struct MemoryInstructionsLedger(std::sync::Mutex<HashMap<i32, String>>);
+
+    #[async_trait::async_trait]
+    impl InstructionsLedger for MemoryInstructionsLedger {
+        async fn delivered(&self, conversation_id: i32) -> Option<String> {
+            self.0.lock().unwrap().get(&conversation_id).cloned()
+        }
+
+        async fn set_delivered(&self, conversation_id: i32, record: Option<&str>) {
+            let mut saved = self.0.lock().unwrap();
+            match record {
+                Some(record) => saved.insert(conversation_id, record.to_string()),
+                None => saved.remove(&conversation_id),
+            };
         }
     }
 

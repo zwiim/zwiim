@@ -98,14 +98,30 @@ struct TerminalInstance {
     temp_files: Vec<std::path::PathBuf>,
 }
 
+/// Exit codes known before a terminal's reader announced its exit: a reap
+/// saw its child end (`Some(code)`), or `None` when it was killed. The reader
+/// takes its entry, so both announcements carry the same code.
+type KnownExits = Arc<Mutex<HashMap<String, Option<i32>>>>;
+
 pub struct TerminalManager {
     terminals: Arc<Mutex<HashMap<String, TerminalInstance>>>,
+    exits: KnownExits,
 }
 
 /// Channel prefix of the event announcing a newly registered terminal — the
 /// counterpart of `terminal://exit/<id>`, so a host-wide projection of the
 /// terminal list can follow spawns without polling.
 pub(crate) const TERMINAL_SPAWNED_PREFIX: &str = "terminal://spawned/";
+
+/// Channel prefix of the event announcing a terminal's new title, so the
+/// host-wide projection re-reads the list.
+pub(crate) const TERMINAL_RENAMED_PREFIX: &str = "terminal://renamed/";
+
+/// The longest title a terminal takes, in characters.
+pub const TERMINAL_TITLE_MAX_CHARS: usize = 64;
+
+/// How long a reader waits for its child's status once the PTY closed.
+const EXIT_STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(crate) fn resolve_shell() -> String {
     #[cfg(target_os = "windows")]
@@ -304,6 +320,7 @@ impl TerminalManager {
     pub fn new() -> Self {
         Self {
             terminals: Arc::new(Mutex::new(HashMap::new())),
+            exits: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -311,6 +328,7 @@ impl TerminalManager {
     pub fn clone_ref(&self) -> Self {
         Self {
             terminals: self.terminals.clone(),
+            exits: self.exits.clone(),
         }
     }
 
@@ -423,6 +441,7 @@ impl TerminalManager {
         // Named reader thread — emits per-terminal events
         let id_for_reader = terminal_id.clone();
         let terminals_ref = self.terminals.clone();
+        let exits_ref = self.exits.clone();
         // The watch that notices a dev server announcing itself in this
         // terminal's output. Built here because this is where the owning
         // window is known; it probes and emits on threads of its own, so the
@@ -436,6 +455,7 @@ impl TerminalManager {
                     id_for_reader,
                     &emitter,
                     &terminals_ref,
+                    &exits_ref,
                     &scrollback,
                     &watch,
                 );
@@ -523,6 +543,55 @@ impl TerminalManager {
         Some(data)
     }
 
+    /// Give a live terminal a new title. Script terminals keep theirs (their
+    /// title is how a run finds the one it replaces), and no other terminal
+    /// takes a script's title.
+    pub fn rename(
+        &self,
+        terminal_id: &str,
+        title: &str,
+        emitter: &EventEmitter,
+    ) -> Result<String, TerminalError> {
+        let title = title.trim();
+        if title.is_empty()
+            || title.chars().count() > TERMINAL_TITLE_MAX_CHARS
+            || title.chars().any(char::is_control)
+        {
+            return Err(TerminalError::InvalidTitle(format!(
+                "a title is 1 to {TERMINAL_TITLE_MAX_CHARS} characters on one line"
+            )));
+        }
+        use crate::workspace::scripts::Script;
+        let reserved = |t: &str| [Script::Setup, Script::Run].iter().any(|s| s.title() == t);
+        {
+            let mut terminals = self.terminals.lock().unwrap();
+            let instance = terminals
+                .get_mut(terminal_id)
+                .ok_or_else(|| TerminalError::NotFound(terminal_id.to_string()))?;
+            if reserved(&instance.title) {
+                return Err(TerminalError::InvalidTitle(
+                    "a script's terminal keeps its title".to_string(),
+                ));
+            }
+            if reserved(title) {
+                return Err(TerminalError::InvalidTitle(format!(
+                    "{title} is the title of a script's terminal"
+                )));
+            }
+            instance.title = title.to_string();
+        }
+        crate::web::event_bridge::emit_event(
+            emitter,
+            &format!("{TERMINAL_RENAMED_PREFIX}{terminal_id}"),
+            TerminalEvent {
+                terminal_id: terminal_id.to_string(),
+                data: String::new(),
+                seq: 0,
+            },
+        );
+        Ok(title.to_string())
+    }
+
     pub fn kill(&self, terminal_id: &str) -> Result<(), TerminalError> {
         let mut instance = self
             .terminals
@@ -546,37 +615,42 @@ impl TerminalManager {
     /// `TerminalInstance` releases the PTY but not the credential store and
     /// helper script on disk — only [`terminate_terminal`] did that, and it is
     /// not on this path.
-    fn reap_exited(terminals: &mut HashMap<String, TerminalInstance>) -> Vec<String> {
-        let mut exited_terminal_ids: Vec<String> = Vec::new();
+    fn reap_exited(
+        terminals: &mut HashMap<String, TerminalInstance>,
+        exits: &KnownExits,
+    ) -> Vec<(String, Option<i32>)> {
+        let mut exited: Vec<(String, Option<i32>)> = Vec::new();
 
         // Windows ConPTY may not always surface EOF promptly; reconcile exited
         // child processes here so frontend running-state can recover reliably.
         for (id, instance) in terminals.iter_mut() {
             match instance._child.try_wait() {
-                Ok(Some(_)) => exited_terminal_ids.push(id.clone()),
+                Ok(Some(status)) => exited.push((id.clone(), exit_code_of(&status))),
                 Ok(None) => {}
                 Err(err) => {
                     tracing::error!(
                         "[TERM] failed to query child status for terminal {}: {}",
                         id, err
                     );
-                    exited_terminal_ids.push(id.clone());
+                    exited.push((id.clone(), None));
                 }
             }
         }
 
-        for terminal_id in &exited_terminal_ids {
+        let mut known = exits.lock().unwrap();
+        for (terminal_id, code) in &exited {
             if let Some(mut instance) = terminals.remove(terminal_id) {
                 cleanup_temp_files(&mut instance.temp_files);
             }
+            known.insert(terminal_id.clone(), *code);
         }
 
-        exited_terminal_ids
+        exited
     }
 
     pub fn list_with_exit_check(&self, emitter: Option<&EventEmitter>) -> Vec<TerminalInfo> {
         let mut terminals = self.terminals.lock().unwrap();
-        let exited_terminal_ids = Self::reap_exited(&mut terminals);
+        let exited = Self::reap_exited(&mut terminals, &self.exits);
 
         let infos = terminals
             .iter()
@@ -590,8 +664,8 @@ impl TerminalManager {
         drop(terminals);
 
         if let Some(emitter) = emitter {
-            for terminal_id in exited_terminal_ids {
-                emit_terminal_exit_event(emitter, &terminal_id);
+            for (terminal_id, code) in exited {
+                emit_terminal_exit_event(emitter, &terminal_id, code);
             }
         }
 
@@ -609,7 +683,7 @@ impl TerminalManager {
         emitter: Option<&EventEmitter>,
     ) -> usize {
         let mut terminals = self.terminals.lock().unwrap();
-        let exited_terminal_ids = Self::reap_exited(&mut terminals);
+        let exited = Self::reap_exited(&mut terminals, &self.exits);
 
         let live = terminals
             .values()
@@ -619,8 +693,8 @@ impl TerminalManager {
         drop(terminals);
 
         if let Some(emitter) = emitter {
-            for terminal_id in exited_terminal_ids {
-                emit_terminal_exit_event(emitter, &terminal_id);
+            for (terminal_id, code) in exited {
+                emit_terminal_exit_event(emitter, &terminal_id, code);
             }
         }
 
@@ -727,6 +801,7 @@ fn read_loop(
     terminal_id: String,
     emitter: &EventEmitter,
     terminals: &Arc<Mutex<HashMap<String, TerminalInstance>>>,
+    exits: &KnownExits,
     scrollback: &Arc<Mutex<Scrollback>>,
     watch: &ServiceWatch,
 ) {
@@ -768,22 +843,59 @@ fn read_loop(
         }
     }
 
-    // Terminal exited — remove from map and clean up temp files
-    if let Some(mut instance) = terminals.lock().unwrap().remove(&terminal_id) {
-        cleanup_temp_files(&mut instance.temp_files);
-    }
+    // Terminal exited — remove from map and clean up temp files. Still in
+    // the map, its child's status is read here; otherwise a reap saw it end,
+    // or a kill ended it (no code).
+    let instance = terminals.lock().unwrap().remove(&terminal_id);
+    let code = match instance {
+        Some(mut instance) => {
+            cleanup_temp_files(&mut instance.temp_files);
+            wait_for_exit(instance._child.as_mut())
+        }
+        None => exits.lock().unwrap().remove(&terminal_id).flatten(),
+    };
 
-    emit_terminal_exit_event(emitter, &terminal_id);
+    emit_terminal_exit_event(emitter, &terminal_id, code);
 }
 
-fn emit_terminal_exit_event(emitter: &EventEmitter, terminal_id: &str) {
+/// A closed PTY's child status, read within [`EXIT_STATUS_WAIT`]; `None`
+/// when it does not say in time or was ended by a signal.
+fn wait_for_exit(child: &mut (dyn portable_pty::Child + Send)) -> Option<i32> {
+    let deadline = std::time::Instant::now() + EXIT_STATUS_WAIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return exit_code_of(&status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The code a process exited with; `None` when a signal ended it. portable-pty
+/// 0.8 has no accessor for the signal and only tells it in its text, which
+/// `exit_code_of_reads_portable_ptys_text` pins. A Windows NTSTATUS above
+/// `i32::MAX` keeps its bits, as a negative code.
+fn exit_code_of(status: &portable_pty::ExitStatus) -> Option<i32> {
+    if !status.success() && status.to_string().starts_with("Terminated by") {
+        return None;
+    }
+    Some(status.exit_code() as i32)
+}
+
+fn emit_terminal_exit_event(emitter: &EventEmitter, terminal_id: &str, exit_code: Option<i32>) {
     let exit_event = format!("terminal://exit/{}", terminal_id);
-    let event = TerminalEvent {
-        terminal_id: terminal_id.to_string(),
-        data: String::new(),
-        seq: 0,
-    };
-    crate::web::event_bridge::emit_event(emitter, &exit_event, event.clone());
+    crate::web::event_bridge::emit_event(
+        emitter,
+        &exit_event,
+        serde_json::json!({
+            "terminal_id": terminal_id,
+            "data": "",
+            "seq": 0,
+            "exit_code": exit_code,
+        }),
+    );
 }
 
 /// Build a thread-name-safe short prefix from a caller-supplied `terminal_id`.
@@ -892,6 +1004,22 @@ mod tests {
     }
 
     #[test]
+    fn exit_code_of_reads_portable_ptys_text() {
+        use portable_pty::ExitStatus;
+        assert_eq!(super::exit_code_of(&ExitStatus::with_exit_code(0)), Some(0));
+        assert_eq!(super::exit_code_of(&ExitStatus::with_exit_code(3)), Some(3));
+        // The text a signal leaves: if portable-pty changes it, this fails rather than codes going wrong.
+        let killed = ExitStatus::with_signal("Killed: 9");
+        assert!(killed.to_string().starts_with("Terminated by"), "{killed}");
+        assert_eq!(super::exit_code_of(&killed), None);
+        // A Windows NTSTATUS (STATUS_CONTROL_C_EXIT) keeps its bits.
+        assert_eq!(
+            super::exit_code_of(&ExitStatus::with_exit_code(0xC000_013A)),
+            Some(0xC000_013A_u32 as i32)
+        );
+    }
+
+    #[test]
     fn a_missing_terminal_reports_not_alive_rather_than_failing() {
         // "No such terminal" is the answer that tells a caller to spawn one;
         // an error would force it to parse a string to tell that apart from a
@@ -931,6 +1059,117 @@ mod tests {
             .expect("spawn with sanitized name")
             .join()
             .expect("join");
+    }
+
+    /// Every `terminal://exit/<id>` payload seen until `count` arrived, or 10s.
+    #[cfg(not(target_os = "windows"))]
+    async fn exit_codes(
+        events: &mut tokio::sync::broadcast::Receiver<crate::web::event_bridge::WebEvent>,
+        id: &str,
+        count: usize,
+    ) -> Vec<serde_json::Value> {
+        let channel = format!("terminal://exit/{id}");
+        let mut seen = Vec::new();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while seen.len() < count {
+                let event = events.recv().await.expect("event bus");
+                if event.channel == channel {
+                    seen.push(event.payload["exit_code"].clone());
+                }
+            }
+        })
+        .await;
+        seen
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn spawn_sh(
+        manager: &TerminalManager,
+        emitter: EventEmitter,
+        id: &str,
+        command: &str,
+        title: Option<&str>,
+    ) {
+        manager
+            .spawn_with_id(
+                SpawnOptions {
+                    terminal_id: id.to_string(),
+                    working_dir: std::env::temp_dir().to_string_lossy().to_string(),
+                    owner_window_label: "main".to_string(),
+                    shell: Some("/bin/sh".to_string()),
+                    initial_command: Some(command.to_string()),
+                    extra_env: None,
+                    temp_files: vec![],
+                    title: title.map(str::to_string),
+                },
+                emitter,
+            )
+            .expect("spawn");
+    }
+
+    /// A reap that sees the child end first and the reader that announces it
+    /// after both say the same code: a replayed exit never turns 3 into null.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn a_reaped_and_a_read_exit_carry_the_same_code() {
+        use crate::web::event_bridge::WebEventBroadcaster;
+
+        let broadcaster = Arc::new(WebEventBroadcaster::new());
+        let mut events = broadcaster.subscribe();
+        let emitter = EventEmitter::test_web_only(broadcaster);
+        let manager = TerminalManager::new();
+        // Holds the PTY open a moment after the shell ends, so a reap can see
+        // the exit before the reader does.
+        spawn_sh(
+            &manager,
+            emitter.clone(),
+            "exit-3",
+            "(sleep 1 &) ; exit 3",
+            None,
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while manager.snapshot("exit-3").alive && std::time::Instant::now() < deadline {
+            manager.list_with_exit_check(Some(&emitter));
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let codes = exit_codes(&mut events, "exit-3", 2).await;
+        assert!(!codes.is_empty(), "no exit announced");
+        assert!(codes.iter().all(|c| c == 3), "{codes:?}");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn a_killed_terminal_exits_with_no_code() {
+        use crate::web::event_bridge::WebEventBroadcaster;
+
+        let broadcaster = Arc::new(WebEventBroadcaster::new());
+        let mut events = broadcaster.subscribe();
+        let emitter = EventEmitter::test_web_only(broadcaster);
+        let manager = TerminalManager::new();
+        spawn_sh(&manager, emitter, "killed", "sleep 30", None);
+        manager.kill("killed").expect("kill");
+        let codes = exit_codes(&mut events, "killed", 1).await;
+        assert_eq!(codes, vec![serde_json::Value::Null]);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn a_scripts_terminal_keeps_its_title() {
+        use crate::web::event_bridge::WebEventBroadcaster;
+
+        let emitter = EventEmitter::test_web_only(Arc::new(WebEventBroadcaster::new()));
+        let manager = TerminalManager::new();
+        spawn_sh(&manager, emitter.clone(), "run", "sleep 30", Some("Run"));
+        assert!(manager.rename("run", "dev", &emitter).is_err());
+        spawn_sh(&manager, emitter.clone(), "shell", "sleep 30", None);
+        assert_eq!(manager.rename("shell", " dev ", &emitter).unwrap(), "dev");
+        let titles: Vec<String> = manager
+            .list_with_exit_check(None)
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        assert!(titles.contains(&"dev".to_string()) && titles.contains(&"Run".to_string()));
+        manager.kill_all();
     }
 
     /// The whole local-server path over a REAL pty: a real shell prints a real

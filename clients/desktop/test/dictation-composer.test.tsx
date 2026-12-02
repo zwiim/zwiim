@@ -2,9 +2,11 @@ import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VoiceContext, type VoiceBridge, type VoiceEvents } from "@/lib/bridge";
+import { platform } from "@/lib/platform";
 import { rememberVoice } from "@/lib/prefs";
 import { Dictation } from "@/panels/Dictation";
 import { type OpenSettings, OpenSettingsContext } from "@/settings/open";
+import { ShellDrawer } from "./ui";
 
 function mockVoice() {
   const events = new Map<string, (p: never) => void>();
@@ -55,7 +57,9 @@ async function ready(b: VoiceBridge, open = vi.fn()) {
   area.setSelectionRange(5, 5);
   return { ...view, area };
 }
-const down = () => fireEvent.keyDown(window, { key: "e", metaKey: true, ctrlKey: true });
+// ⌘E on a Mac, Ctrl+E elsewhere: the registry's combo holds exactly that modifier.
+const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+const down = () => fireEvent.keyDown(window, { key: "e", ...MOD });
 const up = () => fireEvent.keyUp(window, { key: "e" });
 afterEach(() => {
   cleanup();
@@ -140,6 +144,19 @@ describe("composer dictation", () => {
     expect(b.stop).not.toHaveBeenCalled();
     expect(area.value).toBe("hello world");
   });
+  it("keeps Escape from the composer's own keys while it drops a recording", async () => {
+    rememberVoice({ mode: "toggle" });
+    const { b } = mockVoice();
+    const { area } = await ready(b);
+    const seen = vi.fn();
+    area.closest('[data-testid="composer"]')!.addEventListener("keydown", (e) => seen((e as KeyboardEvent).key));
+    down();
+    up();
+    await waitFor(() => expect(screen.getByText("Listening…")).toBeTruthy());
+    fireEvent.keyDown(area, { key: "Escape" });
+    await waitFor(() => expect(b.cancel).toHaveBeenCalledTimes(1));
+    expect(seen).not.toHaveBeenCalledWith("Escape");
+  });
   it("finishes automatically on silence and cancels on microphone errors", async () => {
     const { b, emit } = mockVoice();
     const { area } = await ready(b);
@@ -219,6 +236,17 @@ describe("composer dictation", () => {
       resolveStop("discard these words");
     });
     expect(area.value).toBe("hello world");
+  });
+  it("dictates under 1100px, where the shell's columns are closed drawers", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1000 });
+    const { b } = mockVoice();
+    await ready(b);
+    render(
+      <ShellDrawer open={false} side="right" />,
+    );
+    down();
+    up();
+    await waitFor(() => expect(b.start).toHaveBeenCalledTimes(1));
   });
   it("leaves shortcuts in other text fields alone", async () => {
     const { b } = mockVoice();

@@ -1,68 +1,76 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Loader2, RefreshCw } from "lucide-react";
-import type { GitLogEntry, GitStatusEntry, WorkspaceInfo } from "@zwiim/sdk";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GitBranch, Maximize2, Minimize2, RefreshCw } from "lucide-react";
+import { hasCapability, type GitLogEntry, type GitLogResult, type GitStatusEntry, type WorkspaceInfo } from "@zwiim/sdk";
 import { ListSkeleton, NotGitRepository } from "@/panels/DiffPanel";
 import { Button } from "@/components/ui/button";
-import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PanelToolbar } from "@/components/ui/panel-toolbar";
+import { SegmentedControl } from "@/components/ui/segmented";
+import { Tooltip } from "@/components/ui/tooltip";
+import { layoutGraph } from "@/lib/git-graph";
+import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { CommitSheetBody } from "./git/CommitSheet";
+import { DetailSheetBody } from "./git/DetailSheet";
+import { GraphList, type GitRow } from "./git/GraphList";
+import { GitSheet } from "./git/Sheet";
 
-const STATUS: Record<string, { label: string; className: string }> = {
-  // Only additions and deletions carry colour; brand stays reserved for "needs you".
-  M: { label: "Modified", className: "text-foreground" },
-  A: { label: "Added", className: "text-done" },
-  D: { label: "Deleted", className: "text-destructive" },
-  R: { label: "Renamed", className: "text-muted-foreground" },
-  C: { label: "Copied", className: "text-muted-foreground" },
-  T: { label: "Type changed", className: "text-foreground" },
-  U: { label: "Conflict", className: "text-destructive" },
-  "??": { label: "Untracked", className: "text-muted-foreground" },
-};
+export { relativeTime, statusLabel } from "./git/status";
 
-/** A porcelain status code (`M`, `MM`, `??`, `UU` …) in words. */
-export function statusLabel(code: string): { letter: string; label: string; className: string } {
-  if (code === "??") return { letter: "U", ...STATUS["??"]! };
-  if (code.includes("U") || code === "AA" || code === "DD") return { letter: "!", ...STATUS.U! };
-  const letter = code.trim()[0] ?? "?";
-  return { letter, ...(STATUS[letter] ?? { label: code, className: "text-muted-foreground" }) };
-}
+/** Commits asked for at first, and added by each "Show older commits". */
+export const GIT_PAGE = 200;
+/** What a Host without the graph lists, as before. */
+const PLAIN_LIMIT = 50;
+/** The uncommitted row's id in the graph layout. */
+const WIP = "\0uncommitted";
 
-/** "3 min ago", "yesterday", or the date for anything older than a week. */
-export function relativeTime(iso: string, now = Date.now()): string {
-  const then = Date.parse(iso);
-  if (Number.isNaN(then)) return iso;
-  const s = Math.max(0, Math.round((now - then) / 1000));
-  if (s < 60) return "just now";
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  const d = Math.round(h / 24);
-  if (d === 1) return "yesterday";
-  if (d < 7) return `${d} days ago`;
-  return new Date(then).toLocaleDateString();
-}
+type Scope = "all" | "current";
+/** The history each workspace was left on, for the window's life. */
+const chosenScopes = new Map<string, Scope>();
+
+type Sheet = { kind: "commit" } | { kind: "detail"; sha: string } | null;
 
 /**
- * Git as the host reports it: working-tree changes with a commit form, and
- * recent history. Refetched when the host says the workspace's diff may have
- * changed.
+ * Git as the host reports it: the commit graph (lanes, branch and tag pills,
+ * ↑ on commits not pushed yet), every branch or the current one, with the
+ * uncommitted changes as a row on top that opens the commit sheet; a commit's
+ * row opens its details, whose files open in the panel's review. A Host
+ * without `git.log_graph` gets the same list without lanes or pills.
+ * Refetched when the host says the workspace's diff may have changed.
  */
-export function GitPanel({ workspace }: { workspace: WorkspaceInfo }) {
+export function GitPanel({
+  workspace,
+  wide = false,
+  onWide,
+  onOpenDiff,
+}: {
+  workspace: WorkspaceInfo;
+  /** The panel is widened beside a narrow chat; rows show their author. */
+  wide?: boolean;
+  onWide?(wide: boolean): void;
+  /** Review `path` as commit `commit` changed it, in the Diff tab. */
+  onOpenDiff?(path: string, commit: string): void;
+}) {
   const workspaceId = workspace.workspace_id;
   const isRepo = workspace.is_git_repo;
   const controller = useController();
-  const online = useOnline();
   const revision = useHost((s) => s.diffRevision[workspaceId] ?? 0);
+  const graphed = useHost((s) => hasCapability(s.connection.compat, "git.log_graph"));
+  const [scopeState, setScopeState] = useState<{ id: string; scope: Scope } | null>(null);
+  const scope: Scope = scopeState?.id === workspaceId ? scopeState.scope : (chosenScopes.get(workspaceId) ?? "all");
+  const [limit, setLimit] = useState(GIT_PAGE);
   const [status, setStatus] = useState<GitStatusEntry[] | null>(null);
-  const [log, setLog] = useState<GitLogEntry[] | null>(null);
+  const [log, setLog] = useState<GitLogResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Files the user left out of the next commit; the rest are included. */
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
-  const [message, setMessage] = useState("");
-  const [committing, setCommitting] = useState(false);
-  const [commitError, setCommitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [active, setActive] = useState(-1);
+  const [sheet, setSheet] = useState<Sheet>(null);
+  // The commit draft lives here, so closing the sheet keeps it.
+  const [message, setMessage] = useState("");
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const list = useRef<HTMLDivElement | null>(null);
+  const lastDetail = useRef<GitLogEntry | undefined>(undefined);
   const loads = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -72,17 +80,22 @@ export function GitPanel({ workspace }: { workspace: WorkspaceInfo }) {
     try {
       const [s, l] = await Promise.all([
         controller.client.request("git.status", { workspace_id: workspaceId }),
-        controller.client.request("git.log", { workspace_id: workspaceId, limit: 50 }),
+        controller.client.request(
+          "git.log",
+          graphed
+            ? { workspace_id: workspaceId, limit, all_branches: scope === "all", with_files: false }
+            : { workspace_id: workspaceId, limit: PLAIN_LIMIT },
+        ),
       ]);
       if (load !== loads.current) return;
       setStatus(s);
-      setLog(l.entries);
+      setLog(l);
     } catch (e) {
       if (load === loads.current) setError(errorMessage(e));
     } finally {
       if (load === loads.current) setLoading(false);
     }
-  }, [controller, workspaceId]);
+  }, [controller, workspaceId, graphed, scope, limit]);
 
   useEffect(() => {
     setStatus(null);
@@ -90,7 +103,9 @@ export function GitPanel({ workspace }: { workspace: WorkspaceInfo }) {
     setExcluded(new Set());
     setMessage("");
     setNotice(null);
-    setCommitError(null);
+    setSheet(null);
+    setActive(-1);
+    setLimit(GIT_PAGE);
   }, [workspaceId]);
 
   useEffect(() => {
@@ -98,155 +113,201 @@ export function GitPanel({ workspace }: { workspace: WorkspaceInfo }) {
     if (isRepo) void refresh();
   }, [refresh, revision, isRepo]);
 
-  const files = status?.map((e) => e.file).filter((f) => !excluded.has(f)) ?? [];
-  const canCommit = online && !committing && message.trim() !== "" && files.length > 0;
+  const entries = useMemo(() => log?.entries ?? [], [log]);
+  const changed = status?.length ?? 0;
+  const graph = graphed && entries.every((e) => e.parents !== undefined);
+  const rows = useMemo<GitRow[]>(
+    () => [...(changed > 0 ? [{ kind: "wip" as const, files: changed }] : []), ...entries.map((entry) => ({ kind: "commit" as const, entry }))],
+    [changed, entries],
+  );
+  const head = useMemo(() => headOf(entries, scope), [entries, scope]);
+  const layout = useMemo(() => {
+    if (!graph) return null;
+    const commits = entries.map((e) => ({ id: e.full_hash, parents: e.parents ?? [] }));
+    return layoutGraph(changed > 0 ? [{ id: WIP, parents: head ? [head] : [] }, ...commits] : commits);
+  }, [graph, entries, changed, head]);
+  const ahead = useMemo(() => aheadOf(entries, head), [entries, head]);
 
-  async function commit() {
-    setCommitting(true);
-    setCommitError(null);
-    setNotice(null);
-    try {
-      // Never retried: an unknown outcome is resolved by looking at the repo.
-      const r = await controller.client.request("git.commit", {
-        workspace_id: workspaceId,
-        message: message.trim(),
-        files,
-      });
-      setMessage("");
-      setExcluded(new Set());
-      setNotice(`Committed ${r.committed_files} file${r.committed_files === 1 ? "" : "s"}.`);
-    } catch (e) {
-      setCommitError(errorMessage(e));
-    } finally {
-      setCommitting(false);
-      void refresh();
-    }
-  }
-
-  const toggle = (file: string) =>
-    setExcluded((prev) => {
-      const next = new Set(prev);
-      if (next.has(file)) next.delete(file);
-      else next.add(file);
-      return next;
-    });
-  const allIncluded = status !== null && status.every((e) => !excluded.has(e.file));
+  // Nothing left to commit: the commit sheet has no work.
+  useEffect(() => {
+    if (sheet?.kind === "commit" && changed === 0 && status !== null) setSheet(null);
+  }, [sheet, changed, status]);
 
   if (!isRepo) return <NotGitRepository name={workspace.alias ?? workspace.name} />;
 
+  const closeSheet = () => {
+    setSheet(null);
+    // Back to the row that opened it, leaving the panel where it is.
+    list.current?.focus({ preventScroll: true });
+  };
+  const open = (index: number) => {
+    const row = rows[index];
+    if (!row) return;
+    setNotice(null);
+    if (row.kind === "wip") setSheet({ kind: "commit" });
+    // A Host without the graph can't show one commit: its rows open nothing, as before.
+    else if (graph) setSheet({ kind: "detail", sha: row.entry.full_hash });
+  };
+  const indexOf = (sha: string) => rows.findIndex((r) => r.kind === "commit" && r.entry.full_hash === sha);
+  const detail = sheet?.kind === "detail" && graph ? entries.find((e) => e.full_hash === sheet.sha) : undefined;
+  // The last commit shown stays in the sheet while it slides away.
+  if (detail) lastDetail.current = detail;
+  const showing = detail ?? lastDetail.current;
+  const detailIndex = detail ? indexOf(detail.full_hash) : -1;
+  const chooseScope = (next: Scope) => {
+    chosenScopes.set(workspaceId, next);
+    setScopeState({ id: workspaceId, scope: next });
+    setActive(-1);
+  };
+  const branch = workspace.branch;
+  const more = graph && entries.length >= limit;
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 px-3 py-1">
-        <Button className="ml-auto" size="icon-sm" variant="ghost" title="Refresh" onClick={refresh} disabled={loading}>
-          <RefreshCw className={cn(loading && "animate-spin")} />
-        </Button>
-      </div>
+    <div className="relative flex h-full min-h-0 flex-col">
+      <PanelToolbar label="Git">
+        <span className="text-ui flex min-w-0 items-center gap-1.5 px-1 font-medium">
+          <GitBranch className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+          <span className="truncate font-mono" title={branch ?? undefined}>
+            {branch ?? "Detached HEAD"}
+          </span>
+        </span>
+        {ahead > 0 && (
+          <Tooltip content={`${ahead} ${ahead === 1 ? "commit" : "commits"} not pushed yet`}>
+            <span className="text-muted-foreground shrink-0 text-xs tabular-nums" aria-label={`${ahead} not pushed`}>
+              ↑{ahead}
+            </span>
+          </Tooltip>
+        )}
+        <span className="flex-1" />
+        <Tooltip content="Refresh">
+          <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={() => void refresh()} disabled={loading}>
+            <RefreshCw className={cn(loading && "animate-spin")} />
+          </Button>
+        </Tooltip>
+        {onWide && (
+          <Tooltip content={wide ? "Narrow the panel" : "Widen the panel"}>
+            <Button size="icon-sm" variant="ghost" aria-label={wide ? "Narrow the panel" : "Widen the panel"} onClick={() => onWide(!wide)}>
+              {wide ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          </Tooltip>
+        )}
+      </PanelToolbar>
+      {graph && (
+        <div className="flex h-10 shrink-0 items-center gap-2 pr-2 pl-3">
+          <h3 className="text-faint text-2xs shrink-0 font-semibold tracking-wide uppercase">History</h3>
+          <span className="flex-1" />
+          <SegmentedControl
+            label="Which history"
+            size="sm"
+            value={scope}
+            onChange={chooseScope}
+            options={[
+              { value: "all", label: "All branches" },
+              { value: "current", label: branch ?? "Current branch", long: true },
+            ]}
+          />
+        </div>
+      )}
       {error && (
         <div className="flex items-center gap-2 px-3 py-2 text-xs">
           <p className="text-destructive min-w-0 flex-1" role="alert" data-testid="git-error">
             {error}
           </p>
-          <Button size="xs" variant="outline" onClick={refresh} disabled={loading}>
+          <Button size="xs" variant="outline" onClick={() => void refresh()} disabled={loading}>
             Retry
           </Button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <section className="flex max-h-[60%] min-h-0 shrink-0 flex-col border-b" data-testid="git-status">
-          <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
-            <div className="mb-2 flex items-center gap-2">
-              <h3 className="text-xs font-medium">Changes</h3>
-              {status && status.length > 0 && (
-                <label className="text-muted-foreground ml-auto flex items-center gap-1 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={allIncluded}
-                    onChange={() => setExcluded(allIncluded ? new Set(status.map((e) => e.file)) : new Set())}
-                  />
-                  All
-                </label>
-              )}
-            </div>
-            {status === null && !error && <ListSkeleton rows={4} />}
-            {status?.length === 0 && <p className="text-muted-foreground text-xs">Working tree clean</p>}
-            {status?.map((e) => {
-              const s = statusLabel(e.status);
-              return (
-                <label
-                  key={e.file}
-                  className="hover:bg-muted flex items-center gap-2 rounded-sm px-1 py-0.5 text-xs transition-colors"
-                >
-                  <input type="checkbox" checked={!excluded.has(e.file)} onChange={() => toggle(e.file)} />
-                  <span className={cn("w-3 shrink-0 font-mono font-semibold", s.className)} title={s.label}>
-                    {s.letter}
-                  </span>
-                  <span className="truncate font-mono">{e.file}</span>
-                  <span className="text-muted-foreground ml-auto shrink-0">{s.label}</span>
-                </label>
-              );
-            })}
-          </div>
-          {status && status.length > 0 && (
-            <div className="flex flex-col gap-2 border-t p-3" data-testid="git-commit">
-              <textarea
-                className="bg-background min-h-16 rounded-md border px-2 py-1.5 text-xs"
-                placeholder="Commit message"
-                aria-label="Commit message"
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                disabled={committing}
-              />
-              <div className="flex items-center gap-2">
-                <Button size="xs" variant="brand" onClick={commit} disabled={!canCommit}>
-                  {committing && <Loader2 className="animate-spin" />}
-                  Commit {files.length} file{files.length === 1 ? "" : "s"}
+      {notice && (
+        <p className="text-done px-3 py-2 text-xs" role="status" data-testid="git-notice">
+          {notice}
+        </p>
+      )}
+      {log === null && !error ? (
+        <div className="px-3">
+          <ListSkeleton rows={6} />
+        </div>
+      ) : rows.length === 0 && !error ? (
+        <EmptyState icon={<GitBranch />} title="No commits yet" body="Commits made here show up as a graph." />
+      ) : (
+        <GraphList
+          listRef={list}
+          rows={rows}
+          graph={layout?.rows ?? null}
+          lanes={layout?.width ?? 0}
+          active={active}
+          onActive={setActive}
+          onOpen={open}
+          wide={wide}
+          footer={
+            more && (
+              <div className="flex justify-center py-2">
+                <Button size="xs" variant="ghost" disabled={loading} onClick={() => setLimit((n) => n + GIT_PAGE)}>
+                  Show older commits
                 </Button>
-                {!online && <span className="text-muted-foreground text-xs">Reconnect to commit</span>}
               </div>
-            </div>
-          )}
-          {commitError && (
-            <p className="text-destructive border-t px-3 py-2 text-xs" role="alert" data-testid="git-commit-error">
-              {commitError}
-            </p>
-          )}
-          {notice && (
-            <p className="text-done border-t px-3 py-2 text-xs" role="status" data-testid="git-notice">
-              {notice}
-            </p>
-          )}
-        </section>
-        <section className="min-h-0 flex-1 overflow-auto p-3" data-testid="git-log">
-          <h3 className="mb-2 text-xs font-medium">History</h3>
-          {log === null && !error && <ListSkeleton rows={4} />}
-          {log?.length === 0 && <p className="text-muted-foreground text-xs">No commits yet</p>}
-          {log?.map((c) => {
-            const [subject, ...body] = c.message.trim().split("\n");
-            return (
-              <div
-                key={c.full_hash}
-                className="border-b py-1.5 last:border-0"
-                title={body.join("\n").trim() || undefined}
-              >
-                <div className="truncate text-xs">{subject}</div>
-                <div className="text-muted-foreground text-2xs flex items-center gap-2">
-                  <span className="font-mono">{c.hash}</span>
-                  <span className="truncate">{c.author}</span>
-                  {c.pushed === false && (
-                    <span className="flex items-center gap-0.5" title="Not pushed yet">
-                      <ArrowUp className="size-3" />
-                      local
-                    </span>
-                  )}
-                  <span className="ml-auto shrink-0" title={new Date(c.date).toLocaleString()}>
-                    {relativeTime(c.date)}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-        </section>
-      </div>
+            )
+          }
+        />
+      )}
+      <GitSheet open={sheet?.kind === "commit" && status !== null} label="Commit changes" onClose={closeSheet}>
+        {status && (
+          <CommitSheetBody
+            workspaceId={workspaceId}
+            branch={branch}
+            status={status}
+            message={message}
+            onMessage={setMessage}
+            excluded={excluded}
+            onExcluded={setExcluded}
+            onCommitted={(n) => {
+              setNotice(`Committed ${n} ${n === 1 ? "file" : "files"}.`);
+              closeSheet();
+            }}
+            onSettled={() => void refresh()}
+          />
+        )}
+      </GitSheet>
+      <GitSheet open={!!detail} label="Commit details" onClose={closeSheet}>
+        {showing && (
+          <DetailSheetBody
+            workspaceId={workspaceId}
+            entry={showing}
+            lane={layout?.rows[detailIndex]?.lane ?? 0}
+            listed={(sha) => indexOf(sha) >= 0}
+            onShow={(sha) => {
+              setActive(indexOf(sha));
+              setSheet({ kind: "detail", sha });
+            }}
+            onOpenDiff={onOpenDiff}
+          />
+        )}
+      </GitSheet>
     </div>
   );
+}
+
+/** The checked-out commit: the row HEAD points at, else the newest of the current branch. */
+function headOf(entries: readonly GitLogEntry[], scope: Scope): string | null {
+  const marked = entries.find((e) => e.refs?.some((r) => r.kind === "head"));
+  if (marked) return marked.full_hash;
+  return scope === "current" || entries.every((e) => e.refs === undefined) ? (entries[0]?.full_hash ?? null) : null;
+}
+
+/** Commits on the checked-out branch not pushed yet, among the rows loaded. */
+function aheadOf(entries: readonly GitLogEntry[], head: string | null): number {
+  if (!head || entries.every((e) => e.parents === undefined)) return entries.filter((e) => e.pushed === false).length;
+  const byId = new Map(entries.map((e) => [e.full_hash, e]));
+  const seen = new Set<string>();
+  const todo = [head];
+  let count = 0;
+  while (todo.length > 0) {
+    const id = todo.pop()!;
+    const e = byId.get(id);
+    if (!e || seen.has(id) || e.pushed !== false) continue;
+    seen.add(id);
+    count++;
+    todo.push(...(e.parents ?? []));
+  }
+  return count;
 }

@@ -49,6 +49,48 @@ pub struct SessionInfo {
     /// Prompts queued behind the running turn, first to go out first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub follow_ups: Vec<crate::follow_ups::Queued>,
+    /// What the session's live agent waits on the person for, if anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attention: Option<Attention>,
+}
+
+/// Why a session wants the person: `needs_you` while a question, an approval
+/// or a plan waits on them; `failed` once a turn failed (a terminal error,
+/// an unreachable provider) or the agent's connection broke, until the next
+/// prompt. A recoverable error is neither. Only a session whose agent the
+/// Host still holds says either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Attention {
+    NeedsYou,
+    Failed,
+}
+
+impl Attention {
+    /// What live session state `s` asks of the person.
+    pub(crate) fn of(s: &crate::acp::SessionState) -> Option<Self> {
+        if s.pending_permission.is_some()
+            || s.pending_question.is_some()
+            || s.pending_plan_approval.is_some()
+            || !s.pending_connector_approvals.is_empty()
+        {
+            Some(Self::NeedsYou)
+        } else if matches!(s.status, crate::acp::types::ConnectionStatus::Error)
+            || (s.turn_failed
+                && !matches!(s.status, crate::acp::types::ConnectionStatus::Prompting))
+        {
+            Some(Self::Failed)
+        } else {
+            None
+        }
+    }
+}
+
+/// What session `row`'s live connection `conn_id` asks of the person.
+async fn attention_of(connections: &ConnectionManager, conn_id: &str) -> Option<Attention> {
+    let state = connections.get_state(conn_id).await?;
+    let state = state.read().await;
+    Attention::of(&state)
 }
 
 fn db_err(e: sea_orm::DbErr) -> AppCommandError {
@@ -119,6 +161,7 @@ fn to_info(
     row: conversation::Model,
     workspace_id: Option<String>,
     attached: bool,
+    attention: Option<Attention>,
 ) -> Option<SessionInfo> {
     let follow_ups = row
         .follow_ups
@@ -130,6 +173,7 @@ fn to_info(
         .collect();
     Some(SessionInfo {
         follow_ups,
+        attention,
         session_id: row.session_id?,
         workspace_id,
         title: row.title,
@@ -159,8 +203,17 @@ pub async fn list_for_workspace(
         .map_err(db_err)?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let attached = connection_for(connections, &row).await.is_some();
-        out.extend(to_info(row, Some(workspace_id.to_string()), attached));
+        let live = connection_for(connections, &row).await;
+        let attention = match &live {
+            Some(conn_id) => attention_of(connections, conn_id).await,
+            None => None,
+        };
+        out.extend(to_info(
+            row,
+            Some(workspace_id.to_string()),
+            live.is_some(),
+            attention,
+        ));
     }
     Ok(out)
 }
@@ -1345,6 +1398,54 @@ mod tests {
     use crate::web::event_bridge::EventEmitter;
     use sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel};
 
+    #[test]
+    fn attention_is_needs_you_over_failed_and_failed_clears_on_prompting() {
+        use crate::acp::session_state::PendingPermissionState;
+        use crate::acp::types::{AcpEvent, ConnectionStatus};
+        let mut s =
+            crate::acp::SessionState::new("c".into(), AgentType::Codex, None, "w".into(), None);
+        let error = |terminal: bool| AcpEvent::Error {
+            message: "boom".into(),
+            agent_type: "codex".into(),
+            code: None,
+            details: None,
+            terminal,
+        };
+        let status = |status: ConnectionStatus| AcpEvent::StatusChanged { status };
+        s.apply_event(&status(ConnectionStatus::Connected));
+        assert_eq!(Attention::of(&s), None);
+
+        // A recoverable error outside a turn (a load fallback, a refused
+        // mode) is not a failure.
+        s.apply_event(&error(false));
+        assert!(s.last_error.is_some());
+        assert_eq!(Attention::of(&s), None);
+
+        // A turn's error is, once the turn is over.
+        s.apply_event(&status(ConnectionStatus::Prompting));
+        s.apply_event(&error(false));
+        assert_eq!(Attention::of(&s), None);
+        s.apply_event(&status(ConnectionStatus::Connected));
+        assert_eq!(Attention::of(&s), Some(Attention::Failed));
+        // The next prompt clears it.
+        s.apply_event(&status(ConnectionStatus::Prompting));
+        assert_eq!(Attention::of(&s), None);
+
+        // A crashed agent is failed, not idle.
+        s.apply_event(&status(ConnectionStatus::Error));
+        assert_eq!(Attention::of(&s), Some(Attention::Failed));
+
+        s.pending_permission = Some(PendingPermissionState {
+            request_id: "r".into(),
+            tool_call_id: "t".into(),
+            tool_call: serde_json::Value::Null,
+            options: Vec::new(),
+            created_at: chrono::Utc::now(),
+            queued: 0,
+        });
+        assert_eq!(Attention::of(&s), Some(Attention::NeedsYou));
+    }
+
     async fn row(db: &crate::db::AppDatabase, id: i32) -> conversation::Model {
         conversation::Entity::find_by_id(id)
             .one(&db.conn)
@@ -1740,7 +1841,7 @@ pub(crate) mod orchestration_tests {
                                     .push((conn.clone(), zwiim_refs(Path::new(&working_dir))));
                             }
                             // The text as the agent gets it, notices included.
-                            let text = crate::harness::compose_turn(blocks.clone(), &notices)
+                            let text = crate::harness::compose_turn(blocks.clone(), None, &notices)
                                 .iter()
                                 .filter_map(|b| match b {
                                     PromptInputBlock::Text { text } => Some(text.as_str()),
