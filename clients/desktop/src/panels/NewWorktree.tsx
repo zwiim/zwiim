@@ -386,13 +386,7 @@ export function NewWorktree({
       ) : (
         <div className={cn("flex shrink-0 items-center gap-1", inline ? "px-2 pb-2" : "h-13 border-t px-2.5")}>
           <div className="flex min-w-0 flex-1 items-center gap-0.5">
-            {/* Plan mode is ⇧Tab; Auto is the default, changed inside a session. */}
-            {!noAgent && (
-              <NewSessionControls
-                picker={{ ...picker, start: start && { ...start, shown: { ...start.shown, mode: null } } }}
-                disabled={!online || locked}
-              />
-            )}
+            {!noAgent && <NewSessionControls picker={picker} disabled={!online || locked} />}
           </div>
           {!noAgent && (
             <Button

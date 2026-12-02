@@ -1077,9 +1077,9 @@ describe("sessions and removed worktrees", () => {
     fireEvent.click(screen.getByTitle("New worktree"));
     await tick();
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
-    // The remote's default branch is preselected; the mode menu is not offered here.
+    // The remote's default branch is preselected; the picker shows the mode the session starts in.
     expect(within(dialog).getByLabelText("Start from: origin/main")).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: /^Claude Code, / }).getAttribute("aria-label")).not.toMatch(/ mode,/);
+    expect(within(dialog).getByRole("button", { name: /^Auto mode, Claude Code, / })).toBeTruthy();
     fireEvent.click(within(dialog).getByLabelText("Start from: origin/main"));
     // Remote first, then local, each newest first: undated ones by name.
     expect(
