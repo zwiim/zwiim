@@ -129,7 +129,7 @@ const currentHost = () => screen.getByTestId("current-host").textContent;
 const badge = () => within(screen.getByTestId("connection-status")).getAllByText(/./)[0]!.textContent;
 
 async function openPicker() {
-  fireEvent.click(screen.getByTitle("Choose the host this window shows"));
+  fireEvent.click(await screen.findByTitle("Choose the host this window shows", {}, WAIT));
   return within(await screen.findByRole("listbox", { name: "Hosts" }));
 }
 
@@ -174,7 +174,7 @@ describe("hosts", () => {
   it("lists the account's hosts; this computer's own is always reached locally", async () => {
     setup();
     await screen.findAllByText("repo-w-local");
-    expect(currentHost()).toBe("This computer");
+    await waitFor(() => expect(currentHost()).toBe("This computer"), WAIT);
     const list = await openPicker();
     const studio = (await list.findByText("Studio")).closest("button")!;
     expect(within(studio).getByText("Pair…")).toBeTruthy();
@@ -186,15 +186,17 @@ describe("hosts", () => {
     expect(list.getAllByRole("option")).toHaveLength(3);
   });
 
-  it("asks to sign in before listing remote hosts", async () => {
+  it("lists no remote hosts, and shows no picker, before signing in", async () => {
     const env = world();
     env.token = null;
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
     await screen.findAllByText("repo-w-local");
-    const list = await openPicker();
-    expect(await list.findByText("Sign in to reach your other hosts.")).toBeTruthy();
-    expect(list.queryByText("Studio")).toBeNull();
+    // Signed out with nothing paired, there is no other host to show: the picker stays out of the way.
+    await waitFor(() => expect(env.bridge.remote!.pairedHosts).toHaveBeenCalled(), WAIT);
+    await act(async () => {});
+    expect(screen.queryByTitle("Choose the host this window shows")).toBeNull();
+    expect(screen.queryByText("Studio")).toBeNull();
     expect(env.cloud.http).toEqual([]);
   });
 
@@ -386,7 +388,7 @@ describe("pairing", () => {
     env.pins = [];
     mount(env);
     await screen.findAllByText("repo-w-local", {}, WAIT);
-    expect(currentHost()).toBe("This computer");
+    await waitFor(() => expect(currentHost()).toBe("This computer"), WAIT);
     // Never silently: the window says why, until dismissed.
     expect(screen.getByTestId("host-notice").textContent).toContain(
       "The Mac this window showed is no longer paired with this computer. Showing this Mac instead.",
@@ -649,7 +651,7 @@ describe("account", () => {
     const before = env.local.calls.length;
     fireEvent.click(openMenu().getByText("Sign out"));
     await screen.findAllByText("repo-w-local", {}, WAIT);
-    expect(currentHost()).toBe("This computer");
+    await waitFor(() => expect(currentHost()).toBe("This computer"), WAIT);
     // Nothing was asked of either host but reads; the pairing is kept.
     const writes = ["host.claim", "session.cancel", "terminal.kill", "workspace.remove_worktree"];
     expect(env.studio.backend.requests.map((r) => r.op).filter((op) => writes.includes(op))).toEqual([]);

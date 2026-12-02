@@ -92,6 +92,12 @@ async function loadHosts(bridge: NativeBridge, mode: ConnectionMode): Promise<Ho
   return list;
 }
 
+/** A host other than this computer's that the list offers: one to switch to, or one of the account's to pair with. */
+function hasElsewhere(list: HostList): boolean {
+  if (!list.cloudUrl && !list.lan) return false;
+  return [...(list.cloud ?? []), ...list.paired].some((h) => h.host_id !== list.localHostId);
+}
+
 const rowClass = (selected: boolean) =>
   cn(
     "text-ui flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
@@ -141,11 +147,25 @@ export function HostPicker({
     if (!open) return;
     let live = true;
     setList(null);
-    void loadHosts(bridge, mode).then((l) => live && setList(l));
+    void loadHosts(bridge, mode).then((l) => {
+      if (!live) return;
+      setList(l);
+      setElsewhere(hasElsewhere(l));
+    });
     return () => {
       live = false;
     };
   }, [open, bridge, mode]);
+
+  // Whether there is another host to go to: with only this computer, the picker has nothing to offer and stays hidden.
+  const [elsewhere, setElsewhere] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadHosts(bridge, mode).then((l) => live && setElsewhere(hasElsewhere(l)));
+    return () => {
+      live = false;
+    };
+  }, [bridge, mode]);
 
   const current = choice.kind === "local" ? "This computer" : (pinnedName ?? "Remote host");
   const Icon = choice.kind === "local" ? Monitor : Globe;
@@ -161,6 +181,8 @@ export function HostPicker({
   const orphans = (list?.paired ?? []).filter(
     (p) => p.host_id !== list?.localHostId && !others.some((h) => h.host_id === p.host_id),
   );
+
+  if (choice.kind === "local" && !open && !elsewhere) return null;
 
   return (
     <div className="relative" data-testid="host-picker">

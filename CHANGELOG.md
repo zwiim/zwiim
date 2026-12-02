@@ -20,6 +20,7 @@ have their own versions and are listed under Compatibility.
 - Playbooks (Labs, off by default): the automation engine's foundation — playbooks that outlive sessions, runs that survive restarts without redoing sent items, approval rules, Host-checked done, caps and site pauses — with `playbook.*`, `run.*` and `site.*` protocol operations (including validated `format: 1` playbooks and "Try on one item"). Building; no UI yet.
 
 ### Changed
+- The desktop sidebar's host picker ("This computer") now shows only when there is another Mac to switch to or pair with: a paired Mac, or another of your account's Macs. With only this computer, it no longer takes room above your workspaces.
 - Desktop Settings: "Start the host when you log in" and "Keep this Mac reachable" moved from General to Devices, beside how your devices reach this Mac.
 - The desktop's composer chip writes the model name in the UI face, as the model picker does; model names are no longer monospace anywhere.
 - The desktop's sidebar follows the design: a Z mark, the name and a live dot with Search in its header, New session under it, the Workspaces tree with each worktree in the UI face, a status dot (a ring when idle) and its session count, and at its foot the Updates card, Automations, Settings and the account, which says which host it shows. "Connected" no longer takes a line of its own, and the collapsed rail has New session, Search and Settings. New session from the overlay sidebar closes it.
