@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { usePresence } from "@/lib/presence";
 import { cn } from "@/lib/utils";
 
@@ -23,16 +23,18 @@ export function Collapse({
   children: React.ReactNode;
 }) {
   const { mounted } = usePresence(open, DISCLOSURE_MS);
-  // Mounted closed for one frame, then opened, so the opening eases too.
+  // Mounted closed, its closed style read, then opened before the first paint: the opening eases
+  // from nothing with no frame lost waiting.
+  const box = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(open);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return setShown(false);
-    const frame = requestAnimationFrame(() => setShown(true));
-    return () => cancelAnimationFrame(frame);
+    box.current?.getBoundingClientRect();
+    setShown(true);
   }, [open]);
   if (!mounted) return null;
   return (
-    <div id={id} className={cn("collapsible", className)} data-state={open && shown ? "open" : "closed"} inert={!open}>
+    <div ref={box} id={id} className={cn("collapsible", className)} data-state={open && shown ? "open" : "closed"} inert={!open}>
       <div>{children}</div>
     </div>
   );

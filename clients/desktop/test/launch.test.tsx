@@ -477,9 +477,12 @@ describe("failure screens", () => {
 });
 
 describe("connection strip motion", () => {
-  it("eases in the first time it shows: closed for a frame, then open", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+  it("eases in the first time it shows: its closed style is read, then it opens before the first paint", () => {
+    const read: (string | null)[] = [];
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("collapsible")) read.push(this.getAttribute("data-state"));
+      return new DOMRect();
+    });
     const model = (strip: StripModel["strip"]): StripModel => ({
       strip,
       remote: false,
@@ -494,9 +497,9 @@ describe("connection strip motion", () => {
     expect(container.querySelector(".collapsible")).toBeNull();
     rerender(<ConnectionStrip model={model({ kind: "drop" })} />);
     const wrap = container.querySelector(".collapsible")!;
-    expect(wrap.getAttribute("data-state")).toBe("closed");
-    expect(screen.getByTestId("connection-strip").textContent).toContain("Reconnecting");
-    act(() => frames.forEach((f) => f(0)));
+    expect(read).toEqual(["closed"]);
     expect(wrap.getAttribute("data-state")).toBe("open");
+    expect(screen.getByTestId("connection-strip").textContent).toContain("Reconnecting");
+    spy.mockRestore();
   });
 });
