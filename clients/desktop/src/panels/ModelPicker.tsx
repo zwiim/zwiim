@@ -71,9 +71,21 @@ export function dialogBound(chip: HTMLElement): { top: number; bottom: number } 
   return { top: header ? header.bottom : box.top, bottom: box.bottom };
 }
 
-/** Whether the panel hangs from the chip's right edge: the left-aligned one would run past the window. */
-export function alignsEnd(chip: { left: number; right: number }, viewport: number): boolean {
-  return chip.left + PANEL_WIDTH > viewport && chip.right > viewport - chip.left;
+/** Whether the panel hangs from the chip's right edge: the left-aligned one would run past `right` (the column's
+ *  or the window's edge), and there is more room to the left of the chip's right edge, back to `left`. */
+export function alignsEnd(chip: { left: number; right: number }, right: number, left = 0): boolean {
+  return chip.left + PANEL_WIDTH > right && chip.right - left > right - chip.left;
+}
+
+/**
+ * The edges the panel stays within: the chat column's, so it never runs under the panel beside it (which paints
+ * over it), or the window's where the chip is in no column (a dialog).
+ */
+export function panelBounds(chip: HTMLElement): { left: number; right: number } {
+  const column = chip.closest<HTMLElement>("[data-shell-center]");
+  if (!column || chip.closest('[aria-modal="true"]')) return { left: 0, right: window.innerWidth };
+  const box = column.getBoundingClientRect();
+  return { left: box.left, right: box.right };
 }
 
 /** The controls in `root` that Tab reaches, in order. */
@@ -130,6 +142,8 @@ export function ModelPicker({
   const fast = options.fast ?? null;
   const [open, setOpen] = useState(false);
   const [alignEnd, setAlignEnd] = useState(false);
+  /** Narrower than its 500px where its column is (null: the full width). */
+  const [maxWidth, setMaxWidth] = useState<number | null>(null);
   const [place, setPlace] = useState<{ up: boolean; maxHeight: number } | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
@@ -225,7 +239,12 @@ export function ModelPicker({
   function measure() {
     const el = chip.current;
     const rect = el?.getBoundingClientRect();
-    setAlignEnd(!!rect && alignsEnd(rect, window.innerWidth));
+    const bounds = el ? panelBounds(el) : { left: 0, right: window.innerWidth };
+    const end = !!rect && alignsEnd(rect, bounds.right, bounds.left);
+    setAlignEnd(end);
+    // 8px short of the edge it grows toward; an unmeasured chip (no size) keeps the full width.
+    const room = rect && rect.width > 0 ? (end ? rect.right - bounds.left : bounds.right - rect.left) - 8 : null;
+    setMaxWidth(room !== null && room < PANEL_WIDTH ? room : null);
     // A chip not laid out yet (no size) keeps the default: above, by the stylesheet's height.
     setPlace(el && rect && rect.height > 0 ? panelPlace(rect, window.innerHeight, dialogBound(el)) : null);
   }
@@ -410,25 +429,28 @@ export function ModelPicker({
         onClick={() => (open ? close() : openPanel())}
         className={cn(
           ring,
-          "flex h-7 max-w-full min-w-0 items-center gap-2 rounded-lg pr-2 pl-1 text-xs transition-colors duration-120",
+          // Clipped to its own box: in a narrow composer it never draws over the buttons beside it.
+          "flex h-7 max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg pr-2 pl-1 text-xs transition-colors duration-120",
           disabled ? "cursor-default opacity-55" : "hover:bg-secondary",
           open && "bg-secondary",
         )}
       >
+        {/* Short of room, the mode's word and the effort give way before the model's name (the mode keeps its
+            icon); the chip's label and title still say all of it. */}
         {mode && ModeIcon && (
           <span
             className={cn(
-              "flex h-[22px] shrink-0 items-center gap-1 rounded-md px-2 text-2xs font-medium",
+              "flex h-[22px] min-w-[27px] shrink-[4] items-center gap-1 rounded-md px-2 text-2xs font-medium",
               unattended ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground",
             )}
           >
-            <ModeIcon aria-hidden className="size-[11px]" />
-            {MODE_LABEL[mode.current]}
+            <ModeIcon aria-hidden className="size-[11px] shrink-0" />
+            <span className="truncate">{MODE_LABEL[mode.current]}</span>
           </span>
         )}
         <AgentIcon agent={agent} name={agentName} size={18} />
-        {model && <span className="truncate">{currentLabel(model)}</span>}
-        {effort && <span className="text-muted-foreground shrink-0">{currentLabel(effort)}</span>}
+        {model && <span className="min-w-0 truncate">{currentLabel(model)}</span>}
+        {effort && <span className="text-muted-foreground min-w-0 shrink-[4] truncate">{currentLabel(effort)}</span>}
         {fast && <Zap aria-hidden className="text-brand size-3 shrink-0 fill-current" />}
         <ChevronDown aria-hidden className="text-faint size-[13px] shrink-0" />
       </button>
@@ -451,6 +473,7 @@ export function ModelPicker({
               {
                 "--origin": `${place?.up === false ? "top" : "bottom"} ${alignEnd ? "right" : "left"}`,
                 ...(place && { maxHeight: place.maxHeight }),
+                ...(maxWidth !== null && { maxWidth }),
               } as CSSProperties
             }
             className={cn(

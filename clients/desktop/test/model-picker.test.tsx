@@ -295,6 +295,22 @@ describe("model picker", () => {
     vi.restoreAllMocks();
   });
 
+  it("stays inside the chat column, narrower than its 500px where the column is", () => {
+    // A 400px column from 300 to 700, the right panel beyond it: the panel never runs under that panel.
+    expect(alignsEnd({ left: 324, right: 500 }, 700, 300)).toBe(false);
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return (this.hasAttribute("data-shell-center")
+        ? { left: 300, right: 700, top: 0, bottom: 900, width: 400, height: 900 }
+        : { left: 324, right: 500, top: 800, bottom: 828, width: 176, height: 28 }) as DOMRect;
+    });
+    render(<div data-shell-center="">{picker()}</div>);
+    open();
+    expect(dialog().getAttribute("data-align")).toBe("start");
+    // 700 − 324 − 8.
+    expect(dialog().style.maxWidth).toBe("368px");
+    spy.mockRestore();
+  });
+
   it("sends only the model on a started session", () => {
     const onChange = vi.fn();
     render(picker({ onChange, started: true }));
