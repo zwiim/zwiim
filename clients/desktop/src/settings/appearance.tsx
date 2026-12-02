@@ -291,7 +291,12 @@ function FontSetting({
       rememberFonts({ [font]: row.name } as Partial<Fonts>);
       markSaved();
     }
+    close();
+  }
+  /** Close the list, focus back on its button: the list going leaves focus nowhere, and Tab out of Settings. */
+  function close() {
     setOpen(false);
+    root.current?.querySelector("button")?.focus({ preventScroll: true });
   }
 
   const fallback = inherited || "JetBrains Mono";
@@ -326,7 +331,7 @@ function FontSetting({
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.stopPropagation();
-                setOpen(false);
+                close();
               } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
                 const n = rows.length;

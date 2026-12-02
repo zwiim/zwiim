@@ -170,7 +170,7 @@ export function ResolveControls({
   const ready = action.state === "ready" && online && !sending;
   const why = !online ? "The Host is offline" : action.state === "blocked" ? action.reason : `Merges ${base} in and hands the conflicts to this chat's agent`;
   return (
-    <div className="flex shrink-0">
+    <div className="relative flex shrink-0">
       <Tooltip content={why}>
         <Button
           className={cn(CARD_BUTTON, "bg-warn/15 text-warn-text enabled:hover:bg-warn/25 rounded-r-none")}

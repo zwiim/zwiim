@@ -100,8 +100,11 @@ export function PageMenu({
       tabIndex={-1}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape") onClose();
-        else moveMenuFocus(e);
+        if (e.key === "Escape") {
+          onClose();
+          // Back to the page: the menu going would leave focus nowhere, and the next keys would never reach it.
+          view?.querySelector("canvas")?.focus({ preventScroll: true });
+        } else moveMenuFocus(e);
       }}
     >
       {items.map(row)}

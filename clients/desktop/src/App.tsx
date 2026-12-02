@@ -1298,6 +1298,11 @@ function CenterTabs({
     session: SessionSummary;
     anchor: DOMRect;
   } | null>(null);
+  // The shown tab scrolls into view: a shortcut or a new session can pick one past the strip's edge.
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active, sessionId]);
   // The confirm stays mounted through its exit, showing the session it asked about.
   const confirm = usePresence(deleting !== null);
   const lastDeleting = useRef(deleting);
@@ -1340,7 +1345,7 @@ function CenterTabs({
 
   return (
     <>
-      <nav className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2" aria-label="Open tabs">
+      <nav ref={strip} className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2" aria-label="Open tabs">
         {leading}
         {sessions.map((s) => (
           <SessionTab

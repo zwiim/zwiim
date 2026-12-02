@@ -336,6 +336,8 @@ export function BrowserStepsStrip({
       <div
         ref={row}
         role="listbox"
+        // Always on screen, not a popup: Esc still closes the drawer around it.
+        data-standing=""
         aria-label="Steps"
         aria-orientation="horizontal"
         className="flex gap-2 overflow-x-auto overscroll-x-contain px-2.5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

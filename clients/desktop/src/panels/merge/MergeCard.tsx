@@ -255,7 +255,7 @@ export function MergeCard({ workspaceId, sessionId }: { workspaceId: string; ses
     if (anyway && card === "failed") return anywayButton;
     if (shownPr.merge.allowed && method) {
       return (
-        <div className="flex shrink-0">
+        <div className="relative flex shrink-0">
           <Tooltip content={online ? `${METHOD_LABELS[method]} into ${shownPr.base}` : offline}>
             <Button className={cn(CARD_BUTTON, methods.length > 1 && "rounded-r-none")} size="xs" variant="done" disabled={!online || !!busy} onClick={() => void merge()}>
               {busy === "merge" ? <Loader2 className="animate-spin" /> : <GitMerge />}
