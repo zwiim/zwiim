@@ -21,6 +21,7 @@ import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { DiffList, DiffSummary } from "./diff/DiffList";
 import { DiffReview } from "./diff/DiffReview";
+import { RowChanges } from "./diff/RowChanges";
 import { ScopePicker } from "./diff/ScopePicker";
 import { againstLabel, defaultScope, scopeChoices, scopeLabel } from "./diff/scope";
 import { useViewed } from "./diff/viewed";
@@ -66,9 +67,10 @@ export interface DiffFocus {
  * A workspace's changed files, as the host computes them for the chosen
  * scope: a worktree's branch against its base by default, the root's
  * uncommitted changes against HEAD. Refetched when the host says this
- * workspace's diff may have changed. Choosing a file, or Review all, opens
- * the review: every file as a row, in this panel, never over the
- * conversation; a row shows that file's changes on their own. A file with uncommitted changes can have them discarded,
+ * workspace's diff may have changed. Choosing a file opens it; Review all,
+ * or Review selected for the files ticked, opens the review: each file as a
+ * row, in this panel, never over the conversation; a row opens that file's
+ * changes under it. A file with uncommitted changes can have them discarded,
  * after a confirm. Hidden, it only keeps the tab's count fresh: the diff at
  * most every few seconds, and not which files are uncommitted until it shows.
  */
@@ -81,9 +83,6 @@ export function DiffPanel({
   focus = null,
   onOpenFile,
   onMissing,
-  wide = false,
-  onWide,
-  onOpenChanges,
 }: {
   workspace: WorkspaceInfo;
   /** How many files changed, once known; null while loading or with no Git. */
@@ -95,14 +94,10 @@ export function DiffPanel({
   onReview?(on: boolean): void;
   /** A file to review (a link in the chat, or a commit's file in the Git tab); a new `n` asks again. */
   focus?: DiffFocus | null;
-  onOpenFile?(path: string): void;
+  /** Open a file, its changes compared as `diff` asks. */
+  onOpenFile?(path: string, diff: DiffRequest): void;
   /** `focus` named a file with no changes here. */
   onMissing?(path: string): void;
-  /** The panel fills the window beside a narrow chat. */
-  wide?: boolean;
-  onWide?(wide: boolean): void;
-  /** Show one file's changes on their own (the file viewer's Changes); else the file opens. */
-  onOpenChanges?(path: string, diff: DiffRequest): void;
 }) {
   const controller = useController();
   const workspaceId = workspace.workspace_id;
@@ -138,6 +133,10 @@ export function DiffPanel({
   const [discarding, setDiscarding] = useState<{ paths: string[]; kind: "new" | "changed" } | null>(null);
   /** Where the review goes: a row chosen here, or `focus` from outside. */
   const [jump, setJump] = useState<{ path: string; n: number } | null>(null);
+  /** The files ticked in the list, for Review selected. */
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  /** What the review shows: the files ticked when it opened, or every file (null). */
+  const [only, setOnly] = useState<ReadonlySet<string> | null>(null);
   /** The review mounts once first opened, then stays, keeping its scroll. */
   const [reviewed, setReviewed] = useState(review);
   useEffect(() => {
@@ -178,6 +177,8 @@ export function DiffPanel({
   useEffect(() => {
     setDiff(null);
     setUncommitted(new Map());
+    setPicked(new Set());
+    setOnly(null);
   }, [workspaceId, scope, commit]);
 
   const isRepo = workspace.is_git_repo;
@@ -208,6 +209,7 @@ export function DiffPanel({
     // A commit's file shows that commit; anything else leaves a commit for the scope chosen before.
     if (focusCommit) setScopeState({ id: workspaceId, scope: "commit", commit: focusCommit });
     else if (scope === "commit") setScopeState(null);
+    setOnly(null);
     setJump((j) => ({ path: focus.path, n: (j?.n ?? 0) + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusN]);
@@ -240,7 +242,11 @@ export function DiffPanel({
   ) : (
     <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{againstLabel(workspace, diff?.base_commit)}</span>
   );
-  const openFile = (path: string) => onOpenFile?.(path);
+  // Its change bars compare as the list does.
+  const openFile = (path: string) => onOpenFile?.(path, request);
+  // Ticks on files no longer changed count for nothing.
+  const chosen = files.filter((f) => picked.has(f.path));
+  const reviewedFiles = only && files.some((f) => only.has(f.path)) ? files.filter((f) => only.has(f.path)) : files;
   const refreshButton = (
     <Tooltip content="Refresh">
       <Button size="icon-sm" variant="ghost" aria-label="Refresh" onClick={() => void refresh()} disabled={loading}>
@@ -255,12 +261,28 @@ export function DiffPanel({
         <PanelToolbar label="Changes">
           {picker}
           <span className="flex-1" />
+          {chosen.length > 0 && (
+            <Button
+              size="xs"
+              variant="secondary"
+              title="Review the files you ticked"
+              onClick={() => {
+                setOnly(new Set(chosen.map((f) => f.path)));
+                onReview?.(true);
+              }}
+            >
+              Review selected ({chosen.length})
+            </Button>
+          )}
           <Button
             size="xs"
             variant="secondary"
             title="Review every change in one place"
             disabled={files.length === 0}
-            onClick={() => onReview?.(true)}
+            onClick={() => {
+              setOnly(null);
+              onReview?.(true);
+            }}
           >
             Review all
           </Button>
@@ -286,11 +308,20 @@ export function DiffPanel({
             files={files}
             viewed={viewed.has}
             uncommitted={uncommitted}
+            selected={picked}
+            onSelect={(path, on) =>
+              setPicked((p) => {
+                const next = new Set(p);
+                if (on) next.add(path);
+                else next.delete(path);
+                return next;
+              })
+            }
             onReview={(path) => {
+              setOnly(null);
               setJump((j) => ({ path, n: (j?.n ?? 0) + 1 }));
               onReview?.(true);
             }}
-            onToggleViewed={(f) => viewed.set([f], !viewed.has(f))}
             onOpenFile={openFile}
             onDiscard={canDiscard ? (paths, kind) => setDiscarding({ paths, kind }) : undefined}
           />
@@ -300,16 +331,14 @@ export function DiffPanel({
       {reviewed && (
         <div className={cn("absolute inset-0", !review && "invisible")} aria-hidden={!review} inert={!review}>
           <DiffReview
-            files={files}
+            files={reviewedFiles}
             focus={jump}
             viewed={viewed.has}
             onViewed={viewed.set}
             scope={picker}
-            wide={wide}
-            onWide={onWide}
             onClose={() => onReview?.(false)}
             onOpenFile={openFile}
-            onOpenChanges={(path) => (onOpenChanges ? onOpenChanges(path, request) : openFile(path))}
+            changes={(file) => <RowChanges workspaceId={workspaceId} file={file} request={request} live={active && review} />}
           />
         </div>
       )}

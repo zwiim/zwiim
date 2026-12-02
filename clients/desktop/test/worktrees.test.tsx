@@ -873,8 +873,8 @@ describe("diff", () => {
     expect(files).toContain("−1");
     expect(files).toContain("binary");
     expect(screen.getByTestId("diff-summary").textContent).toBe("3 files+3−10 of 3 viewed");
-    // Choosing a file opens the review, in the panel.
-    fireEvent.click(screen.getByRole("button", { name: "src/a.rs, modified. Review" }));
+    // Review all opens the review, in the panel.
+    fireEvent.click(screen.getByRole("button", { name: "Review all" }));
     expect(onReview).toHaveBeenCalledWith(true);
     expect(screen.queryByTestId("diff-review")).toBeNull();
     cleanup();
@@ -999,7 +999,7 @@ describe("discarding a file's changes", () => {
     t.handlers["host.hello"] = () =>
       hostHello({ capabilities: hostHello().capabilities!.filter((c) => c !== "git.discard") });
     await mount(t, () => <DiffPanel workspace={worktree("a1b2c3d4")} />);
-    expect(screen.getByRole("button", { name: "src/a.rs, modified. Review" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "src/a.rs, modified. Open" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Discard changes/ })).toBeNull();
     expect(t.calls.some((c) => c.op === "git.status")).toBe(false);
   });

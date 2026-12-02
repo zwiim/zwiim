@@ -734,7 +734,7 @@ describe("workbench", () => {
     expect(screen.getByRole("button", { name: "Diff" }).title).toBe("1 changed file");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     await tick();
-    fireEvent.click(screen.getByRole("button", { name: "src/a.txt, modified. Review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review all" }));
     await tick();
     const review = screen.getByTestId("diff-review");
     expect(review.parentElement!.className).not.toContain("invisible");
@@ -748,10 +748,22 @@ describe("workbench", () => {
     await tick();
     expect(review.parentElement!.className).toContain("invisible");
     expect(screen.getByTestId("workspace-panel").style.width).not.toBe("100%");
-    // A row shows that file's changes on their own: the file opens as a tab, on its Changes.
+    // A row opens that file's changes under it, in the panel: still no tab in the middle.
     fireEvent.click(screen.getByRole("button", { name: "Review all" }));
     await tick();
-    fireEvent.click(within(review).getByRole("button", { name: "src/a.txt, modified. Show its changes" }));
+    fireEvent.click(within(review).getByRole("button", { name: "src/a.txt, modified" }));
+    await tick();
+    expect(within(review).getByTestId("row-changes").textContent).toContain("new");
+    expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
+    // Left for another tab, the panel narrows, and has no room for the review: back on Diff, the list shows.
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    await tick();
+    expect(review.parentElement!.className).toContain("invisible");
+    expect(screen.getByTestId("workspace-panel").style.width).not.toBe("100%");
+    // The list's row opens the file itself, as a tab in the middle.
+    fireEvent.click(screen.getByRole("button", { name: "src/a.txt, modified. Open" }));
     await tick();
     expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).toContain("a.txt");
     c.dispose();

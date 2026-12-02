@@ -185,31 +185,7 @@ describe("file viewer", () => {
     expect(screen.getByTestId("file-content")).toBeTruthy();
   });
 
-  it("opens on its Changes when the Diff review asks, and switches to them again on a new ask", async () => {
-    const { t } = textHost("a.txt", "a\nB\nc\n", { git: true });
-    t.handlers["git.diff"] = () => ({
-      base_commit: "abc",
-      truncated: false,
-      files: [{ path: "a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
-      patch: "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
-    });
-    const controller = await mount(t, null);
-    const view = (n: number) => (
-      <HostProvider value={controller}>
-        <FileView workspaceId="w1" path="a.txt" showChanges={n} />
-      </HostProvider>
-    );
-    const { rerender } = render(view(1));
-    await tick();
-    await tick();
-    expect(screen.getByTestId("file-changes-view")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "File" }));
-    expect(screen.queryByTestId("file-changes-view")).toBeNull();
-    rerender(view(2));
-    expect(screen.getByTestId("file-changes-view")).toBeTruthy();
-  });
-
-  it("loads its Changes as the review compared them, and shows a commit's change as its hunks alone", async () => {
+  it("loads its Changes as the Diff list compared them, and shows a commit's change as its hunks alone", async () => {
     const { t } = textHost("a.txt", "a\nB\nc\nd\n", { git: true });
     // On the branch the file has no change; in the commit it does.
     t.handlers["git.diff"] = (p) =>
@@ -222,8 +198,9 @@ describe("file viewer", () => {
           }
         : { base_commit: "abc", truncated: false, files: [], patch: null };
     const sha = "9".repeat(40);
-    await mount(t, <FileView workspaceId="w1" path="a.txt" showChanges={1} changesFrom={{ scope: "commit", commit: sha, renames: true }} />);
+    await mount(t, <FileView workspaceId="w1" path="a.txt" changesFrom={{ scope: "commit", commit: sha, renames: true }} />);
     await tick();
+    fireEvent.click(screen.getByRole("radio", { name: "Changes" }));
     const asked = t.calls.filter((c) => c.op === "git.diff").map((c) => c.params);
     expect(asked).toContainEqual(expect.objectContaining({ workspace_id: "w1", file: "a.txt", scope: "commit", commit: sha }));
     expect(screen.getByTestId("change-chip").textContent).toBe("M+1−1");
@@ -233,10 +210,10 @@ describe("file viewer", () => {
     expect(changes.textContent).not.toContain("d");
   });
 
-  it("asks for uncommitted changes with whitespace hidden when the review did", async () => {
+  it("asks for uncommitted changes with whitespace hidden when the Diff list did", async () => {
     const { t } = textHost("a.txt", "a\n", { git: true });
     t.handlers["git.diff"] = () => ({ base_commit: "abc", truncated: false, files: [], patch: null });
-    await mount(t, <FileView workspaceId="w1" path="a.txt" showChanges={1} changesFrom={{ scope: "uncommitted", renames: true, ignore_whitespace: true }} />);
+    await mount(t, <FileView workspaceId="w1" path="a.txt" changesFrom={{ scope: "uncommitted", renames: true, ignore_whitespace: true }} />);
     await tick();
     expect(t.calls.filter((c) => c.op === "git.diff").map((c) => c.params)).toContainEqual(
       expect.objectContaining({ file: "a.txt", scope: "uncommitted", ignore_whitespace: true }),

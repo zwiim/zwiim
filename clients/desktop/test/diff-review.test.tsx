@@ -188,6 +188,45 @@ describe("the review", () => {
   });
 });
 
+describe("the list", () => {
+  const listRow = (path: string) => screen.getByRole("list", { name: "Changed files" }).querySelector<HTMLElement>(`[data-path="${path}"]`)!;
+
+  it("opens a file from its row, and a deleted one in the review, which has no file to open", async () => {
+    const onOpenFile = vi.fn();
+    const onReview = vi.fn();
+    await mount(host([file("a.rs"), file("gone.rs", { change: "deleted" })]), <DiffPanel workspace={worktree()} onOpenFile={onOpenFile} onReview={onReview} />);
+    fireEvent.click(screen.getByRole("button", { name: "a.rs, modified. Open" }));
+    expect(onOpenFile).toHaveBeenCalledWith("a.rs", expect.objectContaining({ scope: "base" }));
+    expect(onReview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "gone.rs, deleted. Review" }));
+    expect(onReview).toHaveBeenCalledWith(true);
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+    // No viewed toggle in the list: that is the review's.
+    expect(screen.queryByRole("button", { name: "Viewed a.rs" })).toBeNull();
+  });
+
+  it("reviews only the files picked, with the round button or Space, and Review all brings every file back", async () => {
+    const onReview = vi.fn();
+    const ws = worktree();
+    const { rerender } = await mount(host([file("a.rs"), file("b.rs"), file("c.rs")]), <DiffPanel workspace={ws} onReview={onReview} />);
+    expect(screen.queryByRole("button", { name: /^Review selected/ })).toBeNull();
+    fireEvent.click(within(listRow("a.rs")).getByRole("button", { name: "Select a.rs" }));
+    const row = within(listRow("c.rs")).getByRole("button", { name: /^c\.rs/ });
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: " " });
+    expect(within(listRow("c.rs")).getByRole("button", { name: "Select c.rs" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Review selected (2)" }));
+    expect(onReview).toHaveBeenCalledWith(true);
+    rerender(<DiffPanel workspace={ws} review onReview={onReview} />);
+    await tick();
+    expect(screen.getAllByTestId("review-row").map((r) => r.dataset.path)).toEqual(["a.rs", "c.rs"]);
+    rerender(<DiffPanel workspace={ws} onReview={onReview} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review all" }));
+    rerender(<DiffPanel workspace={ws} review onReview={onReview} />);
+    expect(screen.getAllByTestId("review-row").map((r) => r.dataset.path)).toEqual(["a.rs", "b.rs", "c.rs"]);
+  });
+});
+
 describe("viewed marks", () => {
   it("counts what is marked viewed, until that file changes again", async () => {
     let edits = 1;
@@ -196,12 +235,12 @@ describe("viewed marks", () => {
     const { rerender } = await mount(t, <DiffPanel workspace={ws} />);
     const summary = () => screen.getByTestId("diff-summary").textContent;
     expect(summary()).toContain("0 of 2 viewed");
-    fireEvent.click(screen.getByRole("button", { name: "Viewed a.rs" }));
-    expect(summary()).toContain("1 of 2 viewed");
-    expect(screen.getByRole("button", { name: "Viewed a.rs" }).getAttribute("aria-pressed")).toBe("true");
+    // Marked in the review, the list counts it too.
     rerender(<DiffPanel workspace={ws} review />);
     await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Viewed a.rs" }));
     expect(screen.getByTestId("diff-review").textContent).toContain("1 of 2 viewed");
+    expect(summary()).toContain("1 of 2 viewed");
 
     // The agent edits it again: it is no longer viewed.
     edits = 2;
@@ -234,42 +273,69 @@ describe("word highlights", () => {
 });
 
 describe("review rows", () => {
-  it("lists each file as one row with no inline diff; a click shows its changes, Open opens the file", async () => {
+  it("lists each file as one row; a click opens its changes under it and again closes them, Open opens the file", async () => {
     const t = host([
       file("src/a.rs", { additions: 3, deletions: 1 }),
       file("gone.rs", { change: "deleted", additions: 0, deletions: 2 }),
       file("big.json", { too_large: true, additions: null, deletions: null }),
     ]);
     const onOpenFile = vi.fn();
-    const onOpenChanges = vi.fn();
-    await mount(t, <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} onOpenChanges={onOpenChanges} />);
+    await mount(t, <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} />);
     expect(rowOf("src/a.rs").textContent).toBe("Msrc/a.rs+3−1Viewed");
     expect(rowOf("big.json").textContent).toContain("too large");
-    // No file's patch is asked for: the review is only the list.
+    // Nothing open, no file's patch is asked for.
     expect(diffCalls(t).filter((p) => p.file)).toEqual([]);
-    expect(document.querySelector("table")).toBeNull();
+    expect(screen.queryByTestId("row-changes")).toBeNull();
     fireEvent.click(rowButton("src/a.rs"));
-    expect(onOpenChanges).toHaveBeenCalledWith("src/a.rs", { scope: "base", renames: true });
+    await tick();
+    expect(rowButton("src/a.rs").getAttribute("aria-expanded")).toBe("true");
+    expect(diffCalls(t).filter((p) => p.file)).toEqual([expect.objectContaining({ file: "src/a.rs", scope: "base" })]);
+    const shown = screen.getByTestId("row-changes");
+    expect(document.getElementById(rowButton("src/a.rs").getAttribute("aria-controls")!)!.contains(shown)).toBe(true);
+    expect(shown.textContent).toContain("new src/a.rs");
     expect(currentRow()).toBe("src/a.rs");
+    fireEvent.click(rowButton("src/a.rs"));
+    expect(rowButton("src/a.rs").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("row-changes")).toBeNull();
     fireEvent.click(within(rowOf("src/a.rs")).getByRole("button", { name: "Open src/a.rs" }));
-    expect(onOpenFile).toHaveBeenCalledWith("src/a.rs");
-    // A deleted file has nothing to open: its row only selects.
+    expect(onOpenFile).toHaveBeenCalledWith("src/a.rs", expect.objectContaining({ scope: "base" }));
+    // A deleted file has nothing to open, but its removed lines show.
     expect(within(rowOf("gone.rs")).queryByRole("button", { name: "Open gone.rs" })).toBeNull();
     fireEvent.click(rowButton("gone.rs"));
-    expect(onOpenChanges).toHaveBeenCalledTimes(1);
-    expect(currentRow()).toBe("gone.rs");
+    await tick();
+    expect(screen.getByTestId("row-changes").textContent).toContain("old gone.rs");
+    // Too large to show: it says so, and asks for no patch.
+    fireEvent.click(rowButton("big.json"));
+    expect(screen.getAllByTestId("row-changes")[1]!.textContent).toContain("Too large to show here");
+    expect(diffCalls(t).some((p) => p.file === "big.json")).toBe(false);
   });
 
-  it("opens the file when the panel has no way to show changes alone", async () => {
-    const onOpenFile = vi.fn();
-    await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} />);
+  it("marks the unchanged lines between two hunks, which it does not show", async () => {
+    const t = host([file("a.rs")]);
+    const diff = t.handlers["git.diff"]!;
+    t.handlers["git.diff"] = (p) => ({ ...(diff(p) as object), ...(p.file ? { patch: "@@ -10 +10 @@\n-x\n+y\n@@ -400 +400 @@\n-p\n+q\n" } : {}) });
+    await mount(t, <DiffPanel workspace={worktree()} review />);
     fireEvent.click(rowButton("a.rs"));
-    expect(onOpenFile).toHaveBeenCalledWith("a.rs");
+    await tick();
+    expect(screen.getByTestId("hunk-gap").textContent).toBe("389 unmodified lines");
+  });
+
+  it("keeps a Tab stop on a listed row when Review selected leaves the chosen one out", async () => {
+    const ws = worktree();
+    const { rerender } = await mount(host([file("a.rs"), file("b.rs"), file("c.rs")]), <DiffPanel workspace={ws} review />);
+    fireEvent.click(rowButton("c.rs"));
+    rerender(<DiffPanel workspace={ws} />);
+    const list = screen.getByRole("list", { name: "Changed files" });
+    fireEvent.click(list.querySelector<HTMLElement>('[data-path="b.rs"] [aria-label="Select b.rs"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "Review selected (1)" }));
+    rerender(<DiffPanel workspace={ws} review />);
+    expect(screen.getAllByTestId("review-row").map((r) => r.dataset.path)).toEqual(["b.rs"]);
+    expect(rowButton("b.rs").getAttribute("tabindex")).toBe("0");
+    expect(screen.getByTestId("diff-review").textContent).toContain("Choose a file to see its changes.");
   });
 
   it("moves with ↑ ↓ (and J K), opens with Enter, and V marks the file viewed and goes on", async () => {
-    const onOpenChanges = vi.fn();
-    await mount(host([file("a.rs"), file("b.rs"), file("c.rs")]), <DiffPanel workspace={worktree()} review onOpenChanges={onOpenChanges} />);
+    await mount(host([file("a.rs"), file("b.rs"), file("c.rs")]), <DiffPanel workspace={worktree()} review />);
     // One Tab stop: the first row until one is chosen.
     expect(screen.getAllByTestId("review-row").map((r) => r.querySelector("[data-row]")!.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
     act(() => rowButton("a.rs").focus());
@@ -285,7 +351,7 @@ describe("review rows", () => {
     press("j");
     expect(currentRow()).toBe("b.rs");
     press("Enter");
-    expect(onOpenChanges).toHaveBeenCalledWith("b.rs", expect.objectContaining({ scope: "base" }));
+    expect(rowButton("b.rs").getAttribute("aria-expanded")).toBe("true");
     press("v");
     expect(currentRow()).toBe("c.rs");
     expect(within(rowOf("b.rs")).getByRole("button", { name: "Viewed b.rs" }).getAttribute("aria-pressed")).toBe("true");
@@ -302,15 +368,15 @@ describe("review rows", () => {
     const sha = "9f8e7d6".padEnd(40, "c");
     const t = host((scope) => (scope === "commit" ? [file("c.rs")] : [file("a.rs")]));
     const ws = worktree();
-    const onOpenChanges = vi.fn();
-    const { rerender } = await mount(t, <DiffPanel workspace={ws} review onOpenChanges={onOpenChanges} />);
-    rerender(<DiffPanel workspace={ws} review onOpenChanges={onOpenChanges} focus={{ path: "c.rs", n: 1, commit: sha }} />);
+    const { rerender } = await mount(t, <DiffPanel workspace={ws} review />);
+    rerender(<DiffPanel workspace={ws} review focus={{ path: "c.rs", n: 1, commit: sha }} />);
     await tick();
     fireEvent.click(rowButton("c.rs"));
-    expect(onOpenChanges).toHaveBeenLastCalledWith("c.rs", { scope: "commit", commit: sha, renames: true });
+    await tick();
+    expect(diffCalls(t).at(-1)).toEqual(expect.objectContaining({ file: "c.rs", scope: "commit", commit: sha }));
     // Back on the worktree: Uncommitted only, with whitespace changes hidden.
     window.localStorage.setItem("zwiim.desktop.diff_hide_whitespace", "true");
-    rerender(<DiffPanel workspace={ws} review onOpenChanges={onOpenChanges} focus={{ path: "a.rs", n: 2 }} />);
+    rerender(<DiffPanel workspace={ws} review focus={{ path: "a.rs", n: 2 }} />);
     await tick();
     fireEvent.click(screen.getAllByRole("button", { name: /^Compare:/ })[0]!);
     fireEvent.click(within(screen.getByRole("menu", { name: "What to compare" })).getByRole("menuitem", { name: /^Uncommitted only/ }));
@@ -319,7 +385,8 @@ describe("review rows", () => {
     if (ws_.getAttribute("aria-label")!.endsWith("off")) fireEvent.click(ws_);
     await tick();
     fireEvent.click(rowButton("a.rs"));
-    expect(onOpenChanges).toHaveBeenLastCalledWith("a.rs", { scope: "uncommitted", renames: true, ignore_whitespace: true });
+    await tick();
+    expect(diffCalls(t).at(-1)).toEqual(expect.objectContaining({ file: "a.rs", scope: "uncommitted", ignore_whitespace: true }));
   });
 
   it("opens the current row's file with O, and a deleted one not at all", async () => {
@@ -327,7 +394,7 @@ describe("review rows", () => {
     await mount(host([file("a.rs"), file("gone.rs", { change: "deleted" })]), <DiffPanel workspace={worktree()} review onOpenFile={onOpenFile} />);
     act(() => rowButton("a.rs").focus());
     press("o");
-    expect(onOpenFile).toHaveBeenCalledWith("a.rs");
+    expect(onOpenFile).toHaveBeenCalledWith("a.rs", expect.objectContaining({ scope: "base" }));
     press("ArrowDown");
     press("o");
     expect(onOpenFile).toHaveBeenCalledTimes(1);
@@ -401,6 +468,6 @@ describe("review rows", () => {
 
   it("keeps the list in its own stacking context, under the header's menus", async () => {
     await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review />);
-    expect(screen.getByRole("list", { name: "Changes" }).className).toContain("isolate");
+    expect(screen.getByRole("list", { name: "Changes" }).parentElement!.className).toContain("isolate");
   });
 });

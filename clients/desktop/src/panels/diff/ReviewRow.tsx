@@ -1,8 +1,8 @@
 // One file of the review: a compact row with its letter, path, counts and
 // share of added and removed lines, its viewed mark, and Open file. Choosing
-// the row opens the file's changes on their own.
+// the row opens the file's changes under it, and choosing it again closes them.
 
-import { Check, FileText } from "lucide-react";
+import { Check, ChevronRight, FileText } from "lucide-react";
 import type { DiffFile } from "@zwiim/sdk";
 import { Tooltip } from "@/components/ui/tooltip";
 import { hint } from "@/lib/shortcuts";
@@ -50,7 +50,7 @@ const iconButton =
   "text-muted-foreground hover:bg-accent hover:text-foreground grid size-6 shrink-0 place-items-center rounded-control transition-colors";
 
 /**
- * The row is one button (Enter or a click shows the file's changes); the
+ * The row is one button (Enter or a click opens or closes the file's changes); the
  * arrows move between rows, so only the current one is a Tab stop. Viewed and
  * Open file are for the pointer; V marks the current row viewed.
  */
@@ -58,6 +58,8 @@ export function ReviewRow({
   file,
   current,
   viewed,
+  open,
+  changesId,
   onFocus,
   onOpen,
   onViewed,
@@ -67,8 +69,12 @@ export function ReviewRow({
   /** The row the review is at: it takes Tab. */
   current: boolean;
   viewed: boolean;
+  /** Its changes show under it. */
+  open: boolean;
+  /** The id of what shows its changes. */
+  changesId: string;
   onFocus(): void;
-  /** Show its changes; a deleted file has none to open, and its row only selects. */
+  /** Open or close its changes. */
   onOpen(): void;
   onViewed(): void;
   onOpenFile(): void;
@@ -77,7 +83,6 @@ export function ReviewRow({
   const { letter, label, className } = LETTER[file.change];
   return (
     <div
-      role="listitem"
       className={cn("group flex h-7 items-center gap-1 rounded-control pr-1 transition-colors", current ? "bg-brand-soft" : "hover:bg-muted")}
       aria-current={current || undefined}
       data-path={file.path}
@@ -88,10 +93,13 @@ export function ReviewRow({
         data-row
         tabIndex={current ? 0 : -1}
         className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2 rounded-control pl-2 text-left text-ui outline-none focus-visible:ring-2 focus-visible:ring-inset"
-        aria-label={`${file.path}, ${label.toLowerCase()}${viewed ? ", viewed" : ""}${gone ? "" : ". Show its changes"}`}
+        aria-label={`${file.path}, ${label.toLowerCase()}${viewed ? ", viewed" : ""}`}
+        aria-expanded={open}
+        aria-controls={open ? changesId : undefined}
         onFocus={onFocus}
-        onClick={() => (gone ? onFocus() : onOpen())}
+        onClick={onOpen}
       >
+        <ChevronRight className={cn("text-muted-foreground -mr-1 size-3.5 shrink-0 transition-[rotate] duration-150", open && "rotate-90")} aria-hidden />
         <span className={cn("w-3 shrink-0 text-center font-mono text-2xs font-semibold", className)}>{letter}</span>
         <span className={cn("flex min-w-0 items-center gap-2", viewed && "opacity-55")}>
           <RowPath file={file} />

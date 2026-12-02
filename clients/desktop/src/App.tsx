@@ -316,9 +316,7 @@ interface OpenDoc {
   id: string;
   workspaceId: string;
   path: string;
-  /** Asked to show its changes (from the review); each ask counts up, so an open tab switches again. */
-  changes?: number;
-  /** The comparison those changes come from: the review's scope (a commit, the last commit, uncommitted or the
+  /** The comparison its changes come from: the Diff list's scope (a commit, the last commit, uncommitted or the
       branch) and whitespace choice. The last ask wins, so a file opened from two scopes never shows a stale one. */
   diff?: DiffRequest;
 }
@@ -581,8 +579,7 @@ export function Workbench({
   function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
     const open = docs.find((d) => d.workspaceId === doc.workspaceId && d.path === doc.path);
     if (open) {
-      if (doc.changes)
-        setDocs((all) => all.map((d) => (d === open ? { ...d, changes: (d.changes ?? 0) + 1, diff: doc.diff } : d)));
+      if (doc.diff) setDocs((all) => all.map((d) => (d === open ? { ...d, diff: doc.diff } : d)));
       return setActiveDoc(docKey(open));
     }
     const next: OpenDoc = { ...doc, id: doc.id ?? crypto.randomUUID() };
@@ -1125,7 +1122,6 @@ export function Workbench({
                     <FileView
                       workspaceId={d.workspaceId}
                       path={d.path}
-                      showChanges={d.changes}
                       changesFrom={d.diff}
                       active={current === d}
                       onDirty={onDirty}
@@ -1197,8 +1193,7 @@ export function Workbench({
             browserTab={browserAsk?.workspaceId === workspace.workspace_id ? browserAsk : null}
             showing={current}
             remote={remote}
-            onOpen={(path) => openDoc({ workspaceId: workspace.workspace_id, path })}
-            onOpenChanges={(path, diff) => openDoc({ workspaceId: workspace.workspace_id, path, changes: 1, diff })}
+            onOpen={(path, diff) => openDoc({ workspaceId: workspace.workspace_id, path, diff })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
             reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
@@ -1599,7 +1594,6 @@ function WorkspacePanel({
   remote,
   onOpen,
   onAddToChat,
-  onOpenChanges,
   onMoved,
   reveal: revealAt,
   showChange = null,
@@ -1629,11 +1623,10 @@ function WorkspacePanel({
   showing: OpenDoc | null;
   /** The host is on another computer, so its `localhost` is not this one's. */
   remote: boolean;
-  onOpen(path: string): void;
+  /** Open a file; from the Diff list, with the comparison its changes come from. */
+  onOpen(path: string, diff?: DiffRequest): void;
   /** Hand a file to the worktree's chat; absent while it has none. */
   onAddToChat?(path: string): void;
-  /** Open a file showing its changes (a row of the Diff review), as the review compared them. */
-  onOpenChanges(path: string, diff: DiffRequest): void;
   onMoved(from: string, to: string): void;
   /** A path to show in Files; a new `n` shows it again. */
   reveal: { path: string; n: number } | null;
@@ -1763,6 +1756,10 @@ function WorkspacePanel({
   useEffect(() => {
     if (wide && !expanded) onWide(false);
   }, [wide, expanded, onWide]);
+  // Docked, the review needs the wide panel: narrowed, collapsed or left, the panel goes back to the list.
+  useEffect(() => {
+    if (docked && reviewing && !expanded) setReviewing(false);
+  }, [docked, reviewing, expanded]);
   const width = expanded ? `calc(100vw - ${RAIL + WIDE_CHAT}px)` : collapsed ? RAIL : panelWidth;
 
   useShortcut("toggle-panel", () => setShown(!shown), shortcuts);
@@ -1908,9 +1905,6 @@ function WorkspacePanel({
                   setReviewing(false);
                   onOpen(path);
                 }}
-                wide={expanded}
-                onWide={docked ? onWide : undefined}
-                onOpenChanges={onOpenChanges}
               />
             </TabPane>
           )}

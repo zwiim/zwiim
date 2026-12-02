@@ -1,10 +1,10 @@
-// Every changed file as one compact row, with no inline diff: the header
-// says what is compared, jumps to a file, counts what is viewed and sets how
-// a file's changes show. ↑ ↓ (and J K) move between rows, Enter (or a click)
-// shows a file's changes on their own, and V marks one viewed and moves on.
+// Every changed file as one compact row: the header says what is compared,
+// jumps to a file, counts what is viewed and sets how a file's changes show.
+// ↑ ↓ (and J K) move between rows, Enter (or a click) opens a file's changes
+// under its row or closes them, and V marks one viewed and moves on.
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ChevronDown, ChevronUp, Columns2, Maximize2, Minimize2, Rows2 } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, ChevronDown, ChevronUp, Columns2, Rows2 } from "lucide-react";
 import type { DiffFile } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { PanelToolbar } from "@/components/ui/panel-toolbar";
@@ -45,11 +45,9 @@ export function DiffReview({
   viewed,
   onViewed,
   scope,
-  wide,
-  onWide,
   onClose,
   onOpenFile,
-  onOpenChanges,
+  changes,
 }: {
   files: readonly DiffFile[];
   /** A file to go to; a new `n` goes again. */
@@ -58,22 +56,22 @@ export function DiffReview({
   onViewed(files: readonly DiffFile[], on: boolean): void;
   /** The scope picker. */
   scope: ReactNode;
-  /** The panel fills the window beside a narrow chat. */
-  wide: boolean;
-  /** Widen or narrow the panel; absent where it can't (a drawer). */
-  onWide?(wide: boolean): void;
   onClose(): void;
   onOpenFile(path: string): void;
-  /** Show one file's changes on their own (the file viewer's Changes). */
-  onOpenChanges(path: string): void;
+  /** A file's changes, shown under its row. */
+  changes(file: DiffFile): ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState<string | null>(null);
+  /** The rows whose changes show. */
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const id = useId();
   const layout = usePref(diffLayout);
   const hideWhitespace = usePref(diffHideWhitespace);
   const count = files.filter(viewed).length;
-  // Before any is chosen, the first row is the one Tab reaches.
-  const at = current ?? files[0]?.path ?? null;
+  // Before any is chosen, or once the chosen one has left the list, the first row is the one Tab reaches.
+  const at = current !== null && files.some((f) => f.path === current) ? current : (files[0]?.path ?? null);
+  const shown = files.filter((f) => open.has(f.path)).length;
 
   /** Select `path`'s row: it scrolls into view and, with `focus`, takes focus. */
   function goTo(path: string, focus = true) {
@@ -89,6 +87,15 @@ export function DiffReview({
     const next = i < 0 ? (by > 0 ? 0 : files.length - 1) : Math.max(0, Math.min(files.length - 1, i + by));
     goTo(files[next]!.path);
   }
+  /** Open `path`'s changes under its row, or close them. */
+  function toggleOpen(path: string) {
+    setCurrent(path);
+    setOpen((o) => {
+      const next = new Set(o);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  }
   /** Mark `file` viewed or not; viewed, the review moves on. */
   function toggleViewed(file: DiffFile) {
     const on = !viewed(file);
@@ -102,7 +109,8 @@ export function DiffReview({
 
   const focusN = focus?.n ?? 0;
   useEffect(() => {
-    if (!focus) return;
+    // A file the review does not list (left out of Review selected) is not gone to.
+    if (!focus || !files.some((f) => f.path === focus.path)) return;
     goTo(focus.path);
     // A new request goes again; the files arriving later go once they hold it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,8 +138,7 @@ export function DiffReview({
     else if (e.key === "Home" && files[0]) goTo(files[0].path);
     else if (e.key === "End" && files.length) goTo(files[files.length - 1]!.path);
     else if (e.key === "Enter" && e.target instanceof HTMLElement && e.target.matches("[data-row]")) {
-      const file = files.find((f) => f.path === at);
-      if (file && file.change !== "deleted") onOpenChanges(file.path);
+      if (at) toggleOpen(at);
     }
     else if (matches(e, shortcut("review-open").combo)) {
       const file = files.find((f) => f.path === at);
@@ -188,38 +195,30 @@ export function DiffReview({
           onHideWhitespace={rememberDiffHideWhitespace}
           onAllViewed={() => onViewed(files, true)}
         />
-        {onWide && (
-          <Tooltip content={wide ? "Narrow the panel" : "Widen the panel"}>
-            <Button size="icon-sm" variant="ghost" aria-label={wide ? "Narrow the panel" : "Widen the panel"} onClick={() => onWide(!wide)}>
-              {wide ? <Minimize2 /> : <Maximize2 />}
-            </Button>
-          </Tooltip>
-        )}
       </PanelToolbar>
       {/* Its own stacking context (isolate), so nothing in the list can paint over a menu dropped from the header. */}
-      <div
-        ref={list}
-        className="isolate min-h-0 flex-1 overflow-auto px-2 pt-2 pb-20"
-        role="list"
-        aria-label="Changes"
-        aria-keyshortcuts="ArrowUp ArrowDown J K V O Enter"
-        onKeyDown={onKeyDown}
-      >
-        {files.map((f) => (
-          <ReviewRow
-            key={f.path}
-            file={f}
-            current={f.path === at}
-            viewed={viewed(f)}
-            onFocus={() => setCurrent(f.path)}
-            onOpen={() => {
-              setCurrent(f.path);
-              onOpenChanges(f.path);
-            }}
-            onViewed={() => toggleViewed(f)}
-            onOpenFile={() => onOpenFile(f.path)}
-          />
-        ))}
+      <div ref={list} className="isolate min-h-0 flex-1 overflow-auto px-2 pt-2 pb-20" onKeyDown={onKeyDown}>
+        {/* Capped, so in a wide panel Viewed and Open file stay near the file they act on. */}
+        <div role="list" aria-label="Changes" aria-keyshortcuts="ArrowUp ArrowDown J K V O Enter" className="max-w-4xl">
+          {files.map((f, i) => (
+            // The row and its changes are one item of the list.
+            <div key={f.path} role="listitem">
+              <ReviewRow
+                file={f}
+                current={f.path === at}
+                viewed={viewed(f)}
+                open={open.has(f.path)}
+                changesId={`${id}-${i}`}
+                onFocus={() => setCurrent(f.path)}
+                onOpen={() => toggleOpen(f.path)}
+                onViewed={() => toggleViewed(f)}
+                onOpenFile={() => onOpenFile(f.path)}
+              />
+              {open.has(f.path) && <div id={`${id}-${i}`}>{changes(f)}</div>}
+            </div>
+          ))}
+        </div>
+        {files.length > 0 && shown === 0 && <p className="text-faint px-2 pt-3 text-xs">Choose a file to see its changes.</p>}
       </div>
     </div>
   );

@@ -72,7 +72,6 @@ export function FileView({
   changes: given,
   actions,
   startEditing = false,
-  showChanges,
   changesFrom,
   onStopEditing,
   onDirty,
@@ -88,9 +87,7 @@ export function FileView({
   actions?: React.ReactNode;
   /** Opens editing, for a view that only shows the file to edit it. */
   startEditing?: boolean;
-  /** Show the file's changes rather than the file; a new count switches to them again. */
-  showChanges?: number;
-  /** The comparison its changes come from (the review's scope); the branch's by default. */
+  /** The comparison its changes come from (the Diff list's scope); the branch's by default. */
   changesFrom?: DiffRequest;
   /** Done leaves editing through this, rather than staying in the viewer. */
   onStopEditing?(): void;
@@ -120,10 +117,7 @@ export function FileView({
   const [savedOnce, setSavedOnce] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [wholeLarge, setWholeLarge] = useState(false);
-  const [view, setView] = useState<"file" | "changes">(showChanges ? "changes" : "file");
-  useEffect(() => {
-    if (showChanges) setView("changes");
-  }, [showChanges]);
+  const [view, setView] = useState<"file" | "changes">("file");
   const [actual, setActual] = useState(false);
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
   const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
