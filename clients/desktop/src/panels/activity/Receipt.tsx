@@ -84,7 +84,7 @@ export function ReceiptLine({ receipt, className }: { receipt: Receipt; classNam
         ) : (
           <span className="text-foreground/90 min-w-0 truncate">{receipt.about}</span>
         ))}
-      <span className="text-faint shrink-0">{clockTime(receipt.at)}</span>
+      <span className="text-muted-foreground shrink-0">{clockTime(receipt.at)}</span>
     </p>
   );
 }

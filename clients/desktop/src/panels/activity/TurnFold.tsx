@@ -125,7 +125,7 @@ export function TurnFold({
                 const n = counts.kinds[kind]!;
                 const Icon = KIND_ICONS[kind];
                 return (
-                  <span key={kind} className="text-faint flex items-center gap-0.5 text-xs tabular-nums">
+                  <span key={kind} className="text-muted-foreground flex items-center gap-0.5 text-xs tabular-nums">
                     <Icon className="text-muted-foreground size-3.5" aria-hidden />
                     {n > 1 && <span aria-hidden>{n}</span>}
                     <span className="sr-only">, {plural(n, one, many)}</span>

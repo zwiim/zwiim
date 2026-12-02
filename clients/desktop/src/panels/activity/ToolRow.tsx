@@ -121,7 +121,7 @@ function DiffCard({ diff }: { diff: FileDiff }) {
 
 /** Under a row's details: what they add up to, then how to open the whole. */
 function Foot({ children }: { children: React.ReactNode }) {
-  return <div className="text-faint flex items-center gap-2 text-xs">{children}</div>;
+  return <div className="text-muted-foreground flex items-center gap-2 text-xs">{children}</div>;
 }
 
 /** Opens a workspace file whole: in the preview, or with its changes marked. Null outside the workspace. */
@@ -299,7 +299,7 @@ function details({
       if (tool.verb !== "Fetch" || !tool.target) break;
       return (
         <div className="border-border rounded-lg border px-3 py-2">
-          <span className="text-faint block truncate font-mono text-xs">{tool.target}</span>
+          <span className="text-muted-foreground block truncate font-mono text-xs">{tool.target}</span>
           {output && <p className="text-muted-foreground mt-1 line-clamp-4 whitespace-pre-wrap">{output}</p>}
         </div>
       );
@@ -308,17 +308,17 @@ function details({
       if (!input && !output) return null;
       return (
         <div className="border-border grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2">
-          <span className="text-faint">Connector</span>
+          <span className="text-muted-foreground">Connector</span>
           <span className="text-foreground font-medium">{tool.mcp?.server}</span>
           {input && (
             <>
-              <span className="text-faint">Sent</span>
+              <span className="text-muted-foreground">Sent</span>
               <code className="text-muted-foreground font-mono break-all whitespace-pre-wrap">{clipToolText(input)}</code>
             </>
           )}
           {output && (
             <>
-              <span className="text-faint">Got back</span>
+              <span className="text-muted-foreground">Got back</span>
               <p className={cn("max-h-72 overflow-auto whitespace-pre-wrap", failed ? "text-destructive" : "text-muted-foreground")}>
                 {clipToolText(output)}
               </p>

@@ -339,7 +339,7 @@ export function NewWorktree({
       />
       <div className="text-muted-foreground flex items-center gap-3 px-4 pb-3 text-xs">
         <span className="min-w-0 flex-1 truncate">
-          Gets its own folder and branch <span className="text-faint">· named when it’s created</span>
+          Gets its own folder and branch · named when it’s created
         </span>
         {options && setupScript !== null && (
           <span className="flex min-w-0 items-center gap-2" title="From the repository's settings">

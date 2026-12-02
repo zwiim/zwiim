@@ -202,7 +202,7 @@ export const SubagentRow = memo(function SubagentRow({
       >
         {description && <RowChip text={description} testId="subagent-description" />}
         {meta.length > 0 && (
-          <span className="text-faint ml-auto flex shrink-0 items-center gap-1 pl-3 font-mono text-xs tabular-nums">
+          <span className="text-muted-foreground ml-auto flex shrink-0 items-center gap-1 pl-3 font-mono text-xs tabular-nums">
             {meta.map((m, i) => (
               <span key={i} className="flex items-center gap-1">
                 {i > 0 && <span aria-hidden>·</span>}

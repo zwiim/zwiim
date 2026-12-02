@@ -53,6 +53,7 @@ have their own versions and are listed under Compatibility.
 - The desktop app now uses a warmer palette by default; Settings › Appearance switches between Warm and Cool and adds Reduce motion.
 
 ### Fixed
+- In the desktop's chat, a sub-agent's tools and time, a tool's line and match counts, a fetched URL, a connector's Sent and Got back labels, a fold's counts and a receipt's time were drawn in the faint grey kept for placeholders, too pale to read on the light themes; they now use the muted text colour. So does New worktree's "named when it's created".
 - The desktop browser's tab list now holds only its tabs: ← → move between them with one Tab stop, Delete closes the focused tab, and + and the close buttons sit outside the keyboard's way.
 - A file opened from the desktop's review showed its branch changes whatever the review compared; it now shows the changes the row counts (a commit from the Git tab, the last commit, uncommitted work or the branch), with whitespace hidden when the review hides it, and a commit's change as its own hunks.
 - In a wide review, the desktop's Diff ⋯ menu opened from the keyboard left focus outside it (a hidden "Split side by side" item took it); the menu now only lists Split where the header has no room for its own switch, and menus skip hidden items.
