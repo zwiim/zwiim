@@ -275,6 +275,28 @@ describe("browser panel", () => {
     return controller;
   }
 
+  it("scrolls the tab row with a mouse wheel, and the shown tab into view", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    const into = vi.fn();
+    HTMLElement.prototype.scrollIntoView = into;
+    await mount(t, [tab("a"), tab("b", { title: "Second" })]);
+    expect(into.mock.contexts.at(-1)).toBe(screen.getAllByRole("tab")[0]);
+    const row = screen.getByRole("tablist").parentElement!;
+    Object.defineProperty(row, "scrollWidth", { configurable: true, value: 600 });
+    Object.defineProperty(row, "clientWidth", { configurable: true, value: 200 });
+    const down = new WheelEvent("wheel", { deltaY: 80, cancelable: true });
+    row.dispatchEvent(down);
+    expect(row.scrollLeft).toBe(80);
+    expect(down.defaultPrevented).toBe(true);
+    // A sideways swipe is the trackpad's own.
+    const side = new WheelEvent("wheel", { deltaX: 40, deltaY: 5, cancelable: true });
+    row.dispatchEvent(side);
+    expect(side.defaultPrevented).toBe(false);
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
   it("lists the session's tabs and the person's, and opens a new one for the session", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });

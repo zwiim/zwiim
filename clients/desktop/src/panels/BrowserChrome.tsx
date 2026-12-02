@@ -118,6 +118,23 @@ export function BrowserTabStrip({
 }) {
   const agents = tabs.filter((t) => t.owner.kind !== "personal");
   const mine = tabs.filter((t) => t.owner.kind === "personal");
+  // Its scrollbar is hidden: the shown tab scrolls into view, and a mouse wheel's up and down scroll the row.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected) strip.current?.querySelector(`[data-tab="${CSS.escape(selected)}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [selected]);
+  useEffect(() => {
+    const node = strip.current;
+    if (!node) return;
+    const wheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || node.scrollWidth <= node.clientWidth) return;
+      e.preventDefault();
+      node.scrollLeft += e.deltaY;
+    };
+    // Not passive: it keeps the wheel from scrolling anything else.
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => node.removeEventListener("wheel", wheel);
+  }, []);
   const item = (t: BrowserTab) => {
     const on = t.tab_id === selected;
     const label = tabLabel(t);
@@ -172,7 +189,10 @@ export function BrowserTabStrip({
   };
   return (
     <div className="flex h-10 shrink-0 items-center gap-0.5 border-b pr-1.5 pl-2">
-      <div className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        ref={strip}
+        className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         <div className="flex h-full min-w-0 shrink-0 items-center gap-0.5" role="tablist" aria-label="Browser tabs" onKeyDown={roveTabs}>
           {agents.map(item)}
           {agents.length > 0 && mine.length > 0 && <span className="bg-border mx-1 h-4 w-px shrink-0" role="separator" aria-hidden />}
