@@ -202,7 +202,8 @@ function Row({
       {entry?.refs?.map((r) => (
         <RefPill key={`${r.kind}:${r.name}`} gitRef={r} lane={band?.lane ?? 0} />
       ))}
-      <span className={cn("min-w-0 flex-1 truncate", wip && "text-muted-foreground italic")} title={entry?.message.trim()}>
+      {/* The subject keeps a few words: many refs give way first, each down to its icon (its name is in its title). */}
+      <span className={cn("min-w-20 flex-1 truncate", wip && "text-muted-foreground italic")} title={entry?.message.trim()}>
         {subject}
         {wip && ` · ${files} ${files === 1 ? "file" : "files"}`}
       </span>

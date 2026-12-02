@@ -103,7 +103,11 @@ export function CommitSheetBody({
               <span className={cn("w-3 shrink-0 font-mono text-xs font-semibold", s.className)} title={s.label}>
                 {s.letter}
               </span>
-              <span className="min-w-0 truncate font-mono text-xs">{e.file}</span>
+              {/* The name first, the folder after it giving way: a long path never cuts off the file you tick. */}
+              <span className="min-w-0 flex-1 truncate font-mono text-xs" title={e.file}>
+                {e.file.slice(e.file.lastIndexOf("/") + 1)}
+                <span className="text-muted-foreground ml-2">{e.file.slice(0, e.file.lastIndexOf("/") + 1)}</span>
+              </span>
               <span className="text-muted-foreground ml-auto shrink-0 text-xs">{s.label}</span>
             </label>
           );

@@ -85,7 +85,7 @@ export function RefPill({ gitRef, lane }: { gitRef: GitLogRef; lane: number }) {
   return (
     <span
       className={
-        "text-2xs inline-flex h-4.5 max-w-40 shrink-0 items-center gap-1 rounded-chip px-1.5 font-medium " +
+        "text-2xs inline-flex h-4.5 max-w-40 min-w-8 items-center gap-1 rounded-chip px-1.5 font-medium " +
         (tinted ? "" : "text-muted-foreground ring-border ring-1 ring-inset")
       }
       style={

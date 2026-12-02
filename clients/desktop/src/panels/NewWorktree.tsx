@@ -345,7 +345,9 @@ export function NewWorktree({
           <span className="flex min-w-0 items-center gap-2" title="From the repository's settings">
             <Switch checked={runSetup} onChange={setRunSetup} label="Run setup" disabled={locked} />
             <span className="shrink-0">Run setup</span>
-            <code className="bg-muted max-w-48 truncate rounded px-1 font-mono text-2xs">{setupScript}</code>
+            <code className="bg-muted max-w-48 truncate rounded px-1 font-mono text-2xs" title={setupScript}>
+              {setupScript}
+            </code>
           </span>
         )}
       </div>

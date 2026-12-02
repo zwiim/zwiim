@@ -62,7 +62,7 @@ export function UserBubble({ children, className }: { children: React.ReactNode;
   return (
     <div
       className={cn(
-        "bg-card text-body max-w-[85%] self-end rounded-2xl rounded-br-sm px-3.5 py-2.5 whitespace-pre-wrap",
+        "bg-card text-body max-w-[85%] self-end rounded-2xl rounded-br-sm px-3.5 py-2.5 break-words whitespace-pre-wrap",
         className,
       )}
     >

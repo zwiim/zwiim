@@ -283,7 +283,7 @@ function details({
         <>
           <div className="bg-code max-h-72 overflow-auto rounded-lg px-3 py-2 font-mono text-xs leading-5">
             {matches.map((m, i) => (
-              <div key={i} className="truncate">
+              <div key={i} className="truncate" title={`${m.file}:${m.line} ${m.text}`}>
                 <span className="text-brand mr-2">
                   {m.file}:{m.line}
                 </span>

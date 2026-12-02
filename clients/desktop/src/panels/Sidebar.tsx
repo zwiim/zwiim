@@ -1235,7 +1235,7 @@ function WorkspaceRow(props: RowProps) {
           className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && "pl-2")}
           aria-current={selected || undefined}
           data-row={w.workspace_id}
-          title={base ?? undefined}
+          title={base ? `${label} · ${base}` : label}
           onClick={() => (isRoot ? props.onOpenRoot(w.workspace_id) : props.onSelectWorkspace(w.workspace_id))}
         >
           {working > 0 ? (

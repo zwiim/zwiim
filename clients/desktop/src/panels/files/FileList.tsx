@@ -374,12 +374,14 @@ export function FilesPanel({
           role="treeitem"
           aria-level={2}
           aria-label={`${row.path} line ${row.line}: ${row.text}`}
+          title={row.text}
           className={cn(rowClass, "font-mono text-xs")}
           style={pad(1)}
         >
           <span className="text-muted-foreground w-8 shrink-0 text-right tabular-nums">{row.line}</span>
           <span className="min-w-0 truncate">
-            {row.text.slice(0, row.start)}
+            {/* A match far along the line starts a little before it, so the cut end never hides it. */}
+            {row.start > 16 ? `…${row.text.slice(row.start - 12, row.start)}` : row.text.slice(0, row.start)}
             <mark className="bg-brand-halo text-foreground rounded-chip">{row.text.slice(row.start, row.end)}</mark>
             {row.text.slice(row.end)}
           </span>
@@ -434,8 +436,9 @@ export function FilesPanel({
           </span>
           {row.kind === "dir" && row.symlink && <Link2 className="text-muted-foreground size-3 shrink-0" aria-label="Link" />}
           {query && row.kind === "file" && (
+            // Cut from the left, so the nearest folder shows; the path itself still reads left to right.
             <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs" dir="rtl">
-              {folderOf(row.path)}
+              <bdi dir="ltr">{folderOf(row.path)}</bdi>
             </span>
           )}
           <span className="flex-1" />
