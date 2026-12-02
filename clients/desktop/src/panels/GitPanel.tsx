@@ -167,7 +167,9 @@ export function GitPanel({
       <PanelToolbar label="Git">
         <span className="text-ui flex min-w-0 items-center gap-1.5 px-1 font-medium">
           <GitBranch className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
-          <span className="truncate font-mono">{branch ?? "Detached HEAD"}</span>
+          <span className="truncate font-mono" title={branch ?? undefined}>
+            {branch ?? "Detached HEAD"}
+          </span>
         </span>
         {ahead > 0 && (
           <Tooltip content={`${ahead} ${ahead === 1 ? "commit" : "commits"} not pushed yet`}>
@@ -192,7 +194,7 @@ export function GitPanel({
       </PanelToolbar>
       {graph && (
         <div className="flex h-10 shrink-0 items-center gap-2 pr-2 pl-3">
-          <h3 className="text-faint text-2xs font-semibold tracking-wide uppercase">History</h3>
+          <h3 className="text-faint text-2xs shrink-0 font-semibold tracking-wide uppercase">History</h3>
           <span className="flex-1" />
           <SegmentedControl
             label="Which history"
@@ -201,7 +203,7 @@ export function GitPanel({
             onChange={chooseScope}
             options={[
               { value: "all", label: "All branches" },
-              { value: "current", label: branch ?? "Current branch" },
+              { value: "current", label: branch ?? "Current branch", long: true },
             ]}
           />
         </div>

@@ -320,6 +320,22 @@ describe("git panel", () => {
     focus.mockRestore();
   });
 
+  it("lets a long branch name give way in the history switch, and shows it in full on hover", async () => {
+    const t = new FakeTransport();
+    const branch = "feature/a-very-long-branch-name-that-runs-past-the-panel";
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.log"] = () => log([]);
+    await mount(t, <GitPanel workspace={{ ...W1, branch }} />);
+    const scope = within(screen.getByRole("radiogroup", { name: "Which history" }));
+    const current = scope.getByRole("radio", { name: branch });
+    expect(current.title).toBe(branch);
+    expect(current.className).toContain("min-w-0");
+    expect(current.querySelector(".truncate")!.textContent).toBe(branch);
+    const all = scope.getByRole("radio", { name: "All branches" });
+    expect(all.className).toContain("shrink-0");
+    expect(all.title).toBe("");
+  });
+
   it("lists commits without lanes from a Host without the graph", async () => {
     const t = new FakeTransport();
     t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "git.log_graph") });

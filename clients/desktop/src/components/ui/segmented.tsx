@@ -8,6 +8,8 @@ type Option<T extends string> = {
   icon?: ReactNode;
   disabled?: boolean;
   reason?: string;
+  /** A label that may run long (a branch name): it gives way to the others and shows in full on hover. */
+  long?: boolean;
 };
 
 /**
@@ -65,7 +67,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className={cn("bg-secondary inline-flex items-center gap-0.5 rounded-control p-0.5", size === "sm" ? "h-7" : "h-8")}
+      className={cn("bg-secondary inline-flex max-w-full min-w-0 items-center gap-0.5 rounded-control p-0.5", size === "sm" ? "h-7" : "h-8")}
     >
       {options.map((o, i) => {
         const reasonId = o.disabled && o.reason ? `${id}-${i}` : undefined;
@@ -80,7 +82,9 @@ export function SegmentedControl<T extends string>({
             tabIndex={i === selected ? 0 : -1}
             onClick={() => !o.disabled && onChange(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
+            title={o.long ? o.label : undefined}
             className={cn(
+              o.long ? "min-w-0" : "shrink-0",
               "inline-flex items-center gap-1.5 rounded-control whitespace-nowrap transition-[background-color,color,box-shadow] duration-120 ease-std [&_svg]:size-4 [&_svg]:shrink-0",
               size === "sm" ? "h-6 px-2.5 text-xs" : "text-ui h-7 px-3",
               o.value === value
@@ -92,7 +96,7 @@ export function SegmentedControl<T extends string>({
             )}
           >
             {o.icon}
-            {o.label}
+            {o.long ? <span className="truncate">{o.label}</span> : o.label}
           </button>
         );
         return (
