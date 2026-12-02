@@ -35,21 +35,28 @@ const ROOM = 320;
 
 /** Inside a dialog, the tallest the panel grows: about eight models with search and settings. */
 const DIALOG_MAX = 420;
+/** The least room in a dialog that still shows search, settings and about three models. */
+const DIALOG_MIN = 300;
 
 /**
  * Where the panel opens against the chip (viewport coordinates): above it, as from the composer, unless
  * the room there is short and there is more below (a chip high on screen); never taller than the
  * room on that side, so search and settings stay on screen and the list scrolls inside. Given a
  * `bound` (a dialog's body, under its header), the room is the dialog's, not the window's, so the
- * panel never leaves the dialog or covers its header.
+ * panel never leaves the dialog or covers its header; a dialog too short to show any models (an
+ * empty New worktree) lends the window's room instead.
  */
 export function panelPlace(
   chip: { top: number; bottom: number },
   viewport: number,
   bound?: { top: number; bottom?: number },
 ): { up: boolean; maxHeight: number } {
-  const above = bound ? chip.top - bound.top - GAP : chip.top - GAP - EDGE;
-  const below = bound ? (bound.bottom ?? viewport) - chip.bottom - GAP : viewport - chip.bottom - GAP - EDGE;
+  const room = (b?: { top: number; bottom?: number }) => ({
+    above: b ? chip.top - b.top - GAP : chip.top - GAP - EDGE,
+    below: b ? (b.bottom ?? viewport) - chip.bottom - GAP : viewport - chip.bottom - GAP - EDGE,
+  });
+  let { above, below } = room(bound);
+  if (bound && Math.max(above, below) < DIALOG_MIN) ({ above, below } = room());
   const up = above >= ROOM || above >= below;
   const most = bound ? DIALOG_MAX : Math.min(640, viewport - 160);
   return { up, maxHeight: Math.max(0, Math.min(most, up ? above : below)) };

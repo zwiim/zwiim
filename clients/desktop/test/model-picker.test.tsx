@@ -248,6 +248,8 @@ describe("model picker", () => {
     expect(panelPlace({ top: 820, bottom: 848 }, 900, { top: 60, bottom: 880 })).toEqual({ up: true, maxHeight: 420 });
     // A chip near the dialog's top, with its body below: opens down, within the dialog.
     expect(panelPlace({ top: 320, bottom: 348 }, 900, { top: 300, bottom: 760 })).toEqual({ up: false, maxHeight: 404 });
+    // An empty New worktree dialog, too short for any models: the window's room, still capped at 420.
+    expect(panelPlace({ top: 520, bottom: 548 }, 900, { top: 340, bottom: 600 })).toEqual({ up: true, maxHeight: 420 });
     const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const r = (top: number, bottom: number) => ({ left: 20, right: 200, top, bottom, height: bottom - top }) as DOMRect;
       if (this.getAttribute("aria-modal") === "true") return r(250, 700);
