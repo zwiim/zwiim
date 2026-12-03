@@ -52,7 +52,7 @@ pub(super) async fn setup_at(url: &str, key: Option<&str>) -> Setup {
 }
 
 /// A stored connector to `url` taking `auth`, with `key` saved, if any.
-async fn setup_with(url: &str, auth: UserAuth, key: Option<&str>) -> Setup {
+pub(super) async fn setup_with(url: &str, auth: UserAuth, key: Option<&str>) -> Setup {
     let db = fresh_in_memory_db().await;
     let input = UserConnector {
         name: "Fake".into(),
@@ -234,8 +234,8 @@ async fn a_sign_in_challenge_says_so_without_a_key_and_is_a_refused_key_with_one
         assert_eq!(
             status(&keyless).await,
             (
-                ConnectorStatus::Error,
-                Some("the service needs a sign-in (OAuth), which Zwiim doesn't support yet".into())
+                ConnectorStatus::NeedsReauth,
+                Some("The service needs a sign-in".into())
             ),
             "{era:?}"
         );
@@ -249,6 +249,27 @@ async fn a_sign_in_challenge_says_so_without_a_key_and_is_a_refused_key_with_one
         assert!(matches!(err, ValidateError::KeyRefused), "{era:?}: {err}");
         assert_eq!(status(&keyed).await.0, ConnectorStatus::NeedsReauth);
     }
+}
+
+#[tokio::test]
+async fn a_service_that_refuses_a_connector_with_no_key_is_one_it_cannot_connect_to() {
+    let fake = FakeMcp::new(Era::Modern);
+    let server = fake.serve_http().await;
+    server.challenge_with(r#"Bearer realm="mcp""#);
+    let keyless = setup_with(&server.url(), UserAuth::None, None).await;
+    keyless
+        .connectors
+        .validate(&keyless.connector)
+        .await
+        .unwrap_err();
+    // There is no key to replace and no sign-in on offer.
+    assert_eq!(
+        status(&keyless).await,
+        (
+            ConnectorStatus::Error,
+            Some("The service refused the request, and this connector sends no key".into())
+        )
+    );
 }
 
 #[tokio::test]

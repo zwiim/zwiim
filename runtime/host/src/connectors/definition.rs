@@ -236,6 +236,18 @@ impl ConnectorDefinition {
         }))
     }
 
+    /// Makes this definition one that signs in with OAuth: a server added
+    /// without a key whose service then asked for a sign-in. Its mcp
+    /// endpoint now takes credentials.
+    pub fn sign_in_with_oauth(&mut self) {
+        self.auth = oauth_auth();
+        for endpoint in &mut self.security.endpoints {
+            if endpoint.purpose == Purpose::Mcp {
+                endpoint.credentials = true;
+            }
+        }
+    }
+
     /// The egress rules for this definition's endpoints.
     pub fn endpoint_rules(&self) -> Result<Vec<EndpointRule>, DefinitionError> {
         self.security

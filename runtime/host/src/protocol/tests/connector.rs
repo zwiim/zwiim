@@ -1047,6 +1047,133 @@ async fn starting_again_cancels_the_first_sign_in() {
     );
 }
 
+/// A connector added with no key to the rig's service, which asks for a sign-in.
+async fn keyless_connector(h: &Host, rig: &Rig) -> Value {
+    let body = ok(
+        h,
+        "connector.create",
+        json!({
+            "name": "Fake",
+            "url": rig.auth.mcp_url(),
+            "auth": { "kind": "none" },
+            "network": "local",
+            "label": "Work",
+        }),
+    )
+    .await;
+    body["connector"].clone()
+}
+
+#[tokio::test]
+async fn a_service_with_no_key_that_asks_for_a_sign_in_waits_for_one() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let connector = keyless_connector(&h, &rig).await;
+    assert_eq!(connector["auth"], "none");
+    assert_eq!(connector["status"], "needs_reauth");
+    assert_eq!(connector["error"], "The service needs a sign-in");
+    assert_eq!(connector["issuer"], Value::Null);
+}
+
+#[tokio::test]
+async fn signing_in_to_a_keyless_connector_switches_the_same_connector_to_oauth() {
+    let rig = rig().await;
+    let (h, secrets) = connected_host().await;
+    let before = keyless_connector(&h, &rig).await;
+    let id = before["connector_id"].as_str().unwrap().to_string();
+    let grant = ok(
+        &h,
+        "connector.grant.set",
+        json!({ "connector_id": id, "default_policy": "ask", "new_tools": "ask" }),
+    )
+    .await["grant"]
+        .clone();
+    let mut changes = h.state.connectors().await.subscribe_changes();
+
+    let started = sign_in_started(&h, &id).await;
+    // Nothing changes until the browser has answered.
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"][0]["auth"], "none");
+    assert!(secrets.names().is_empty());
+
+    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    active(&h, &mut changes).await;
+    let list = ok(&h, "connector.list", json!({})).await;
+    let after = &list["connectors"][0];
+    assert_eq!(after["auth"], "oauth");
+    assert_eq!(after["issuer"], rig.auth.issuer().as_str());
+    for field in ["connector_id", "slug", "label", "name", "url"] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+    let grants = ok(&h, "connector.grant.list", json!({ "connector_id": id })).await;
+    assert_eq!(grants["grants"], json!([grant]));
+    assert_eq!(secrets.names(), [format!("connector:{id}:oauth")]);
+    // The sign-in is the confirmed definition: nothing asks to connect again.
+    ok(&h, "connector.validate", json!({ "connector_id": id })).await;
+}
+
+#[tokio::test]
+async fn a_sign_in_to_a_keyless_connector_that_isnt_finished_leaves_it_keyless() {
+    let rig = rig().await;
+    let (h, secrets) = connected_host_over(true).await;
+    let id = keyless_connector(&h, &rig).await["connector_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (mut feed, _) = h.feed().await;
+
+    // Started and abandoned.
+    sign_in_started(&h, &id).await;
+    ok(
+        &h,
+        "connector.sign_in.cancel",
+        json!({ "connector_id": id }),
+    )
+    .await;
+    // Started and refused in the browser.
+    rig.auth.configure(|s| s.deny_consent = true);
+    let started = sign_in_started(&h, &id).await;
+    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    h.host_event(
+        &mut feed,
+        "the reason",
+        event_is("connector.updated", |p| {
+            p["connector"]["connector_id"] == id.as_str()
+                && p["connector"]["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("denied"))
+        }),
+    )
+    .await;
+
+    let list = ok(&h, "connector.list", json!({})).await;
+    let connector = &list["connectors"][0];
+    assert_eq!(
+        (
+            &connector["auth"],
+            &connector["status"],
+            &connector["issuer"]
+        ),
+        (&json!("none"), &json!("needs_reauth"), &Value::Null)
+    );
+    assert!(secrets.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_connector_that_takes_a_key_cannot_sign_in() {
+    let fake = FakeMcp::new(Era::Modern);
+    let server = fake.serve_http().await;
+    let (h, _) = connected_host().await;
+    let id = created(&h, &server).await;
+    let (status, code) = h
+        .err("connector.sign_in.start", json!({ "connector_id": id }))
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+}
+
 #[tokio::test]
 async fn a_sign_in_server_that_never_answers_ends_the_start_with_a_plain_error() {
     let rig = rig().await;

@@ -208,6 +208,10 @@ pub enum ValidateError {
     /// `needs_reauth`, so the user is asked for a new one.
     #[error("the service refused the key")]
     KeyRefused,
+    /// A connector sent no key and its service asks for a sign-in; recorded
+    /// on the connector as `needs_reauth`.
+    #[error("the service needs a sign-in")]
+    SignInRequired,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -219,7 +223,7 @@ impl ValidateError {
             Self::Unavailable(_) => "connector_unavailable",
             Self::DefinitionChanged => "definition_changed",
             Self::Credential(e) => e.code(),
-            Self::Failed(_) | Self::KeyRefused => "connection_failed",
+            Self::Failed(_) | Self::KeyRefused | Self::SignInRequired => "connection_failed",
             Self::Store(_) => "internal",
         }
     }
@@ -284,6 +288,12 @@ fn locked() -> CredentialError {
 
 /// Shown on a connector added with a sign-in, until it is signed in.
 const SIGN_IN_TO_FINISH: &str = "Sign in to finish adding";
+
+/// Shown on a connector that sends no key, when its service asks for a sign-in.
+const SIGN_IN_WANTED: &str = "The service needs a sign-in";
+
+/// Shown on a connector that sends no key, when its service refuses it.
+const NO_KEY_REFUSED: &str = "The service refused the request, and this connector sends no key";
 
 /// Shown on a connector whose secrets couldn't be deleted yet.
 const WAITING_FOR_STORE: &str = "Waiting for the keychain to remove credentials";
@@ -384,6 +394,10 @@ impl Connectors {
                 self.refused(&connector).await?;
                 return Err(ValidateError::KeyRefused);
             }
+            Err(ValidateError::SignInRequired) => {
+                self.wants_sign_in(&connector).await?;
+                return Err(ValidateError::SignInRequired);
+            }
             Err(ValidateError::Credential(CredentialError::NeedsReauth)) => {
                 self.refused(&connector).await?;
                 return Err(ValidateError::Credential(CredentialError::NeedsReauth));
@@ -409,6 +423,11 @@ impl Connectors {
                 let _ = upstream.shutdown(ShutdownReason::Idle).await;
                 self.refused(&connector).await?;
                 return Err(ValidateError::KeyRefused);
+            }
+            Err(ConnectorError::SignInRequired) => {
+                let _ = upstream.shutdown(ShutdownReason::Idle).await;
+                self.wants_sign_in(&connector).await?;
+                return Err(ValidateError::SignInRequired);
             }
             Err(ConnectorError::NeedsReauth) => {
                 let _ = upstream.shutdown(ShutdownReason::Idle).await;
@@ -495,6 +514,7 @@ impl Connectors {
             .await
             .map_err(|e| match e {
                 ConnectorError::KeyRefused => ValidateError::KeyRefused,
+                ConnectorError::SignInRequired => ValidateError::SignInRequired,
                 ConnectorError::NeedsReauth => {
                     ValidateError::Credential(CredentialError::NeedsReauth)
                 }
@@ -557,15 +577,33 @@ impl Connectors {
     }
 
     /// Marks `connector` as needing a new key, or a new sign-in: its service
-    /// refused this one.
+    /// refused this one. A connector that sends no key has none to replace,
+    /// so a service that refuses it is just one it can't connect to.
     async fn refused(&self, connector: &store::Connector) -> Result<(), StoreError> {
         let auth = store::definition_auth(&self.db, &connector.definition_id).await?;
-        let message = match auth {
-            Some(Auth::Oauth { .. }) => CredentialError::NeedsReauth.to_string(),
-            _ => ValidateError::KeyRefused.to_string(),
+        let (status, message) = match auth {
+            Some(Auth::Oauth { .. }) => (
+                ConnectorStatus::NeedsReauth,
+                CredentialError::NeedsReauth.to_string(),
+            ),
+            Some(Auth::None) => (ConnectorStatus::Error, NO_KEY_REFUSED.to_string()),
+            _ => (
+                ConnectorStatus::NeedsReauth,
+                ValidateError::KeyRefused.to_string(),
+            ),
         };
-        self.set_status(connector, ConnectorStatus::NeedsReauth, Some(&message))
-            .await
+        self.set_status(connector, status, Some(&message)).await
+    }
+
+    /// Marks `connector`, which sends no key, as waiting for a sign-in: its
+    /// service asked for one. Signing in switches it to OAuth.
+    async fn wants_sign_in(&self, connector: &store::Connector) -> Result<(), StoreError> {
+        self.set_status(
+            connector,
+            ConnectorStatus::NeedsReauth,
+            Some(SIGN_IN_WANTED),
+        )
+        .await
     }
 
     /// `text` without `connector`'s secrets.

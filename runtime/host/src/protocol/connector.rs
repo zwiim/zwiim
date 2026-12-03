@@ -278,6 +278,12 @@ fn validate_error(e: ValidateError) -> ZwiimError {
             "connection_failed",
             "The server refused the key; paste a new one",
         ),
+        // Recorded on the connector as `needs_reauth`.
+        ValidateError::SignInRequired => ZwiimError::new(
+            StatusCode::BAD_GATEWAY,
+            "connection_failed",
+            "The service needs a sign-in",
+        ),
         ValidateError::Store(e) => internal(e),
     }
 }
@@ -574,8 +580,9 @@ fn sign_in_host_only(principal: Option<Extension<Principal>>) -> Result<(), Zwii
 /// client_secret?}}` → `{authorize_url, issuer, origins, expires_at}`. The
 /// client opens `authorize_url` on the Host's computer; the connector goes
 /// `active` when the browser finishes, or its `error` says why not (watch
-/// `connector.updated`). Starting again ends the earlier sign-in. Only on the
-/// Host itself.
+/// `connector.updated`). A connector added with no key signs in too, and is
+/// an OAuth connector from then on; one that takes a key doesn't. Starting
+/// again ends the earlier sign-in. Only on the Host itself.
 pub async fn connector_sign_in_start(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,

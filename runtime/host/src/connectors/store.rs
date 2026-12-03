@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::budget;
-use super::definition::{ConnectorDefinition, DefinitionError, Endpoint, Purpose, Runtime, Trust};
+use super::definition::{
+    Auth, ConnectorDefinition, DefinitionError, Endpoint, Purpose, Runtime, Trust,
+};
 use super::egress::{EndpointRule, NetworkClass};
 use super::upstream::ToolDefinition;
 use crate::db::entities::{connector, connector_definition, connector_endpoint, connector_tool};
@@ -51,7 +53,7 @@ pub enum StoreError {
 /// Stores `definition`, replacing an earlier one with the same id. Only a
 /// definition that passes [`ConnectorDefinition::validate`] is written.
 pub async fn save_definition(
-    conn: &DatabaseConnection,
+    conn: &impl ConnectionTrait,
     definition: &ConnectorDefinition,
 ) -> Result<(), StoreError> {
     definition.validate()?;
@@ -107,7 +109,7 @@ pub async fn definition_auth(
 /// The stored definition `id`, validated again on the way out: a record
 /// written before a rule existed is refused, not used.
 pub async fn definition(
-    conn: &DatabaseConnection,
+    conn: &impl ConnectionTrait,
     id: &str,
 ) -> Result<Option<ConnectorDefinition>, StoreError> {
     let Some(row) = connector_definition::Entity::find_by_id(id.to_string())
@@ -752,6 +754,66 @@ pub async fn set_oauth_issuer(
         return Err(StoreError::ConnectorNotFound(id.into()));
     }
     connector_in(conn, id).await
+}
+
+/// Changes connector `id`, which was added with no key, to sign in with
+/// OAuth, in place: the same connector with its slug, grants and tool
+/// policies, its definition now an OAuth one, its mcp endpoint taking
+/// credentials, and the new definition confirmed (its hash recorded with the
+/// connector) as the person asked for this by signing in. All or nothing. A
+/// connector that already signs in is left as it is; one that takes a key,
+/// or shares its definition with another connector, is refused.
+pub async fn switch_to_oauth(conn: &DatabaseConnection, id: &str) -> Result<(), StoreError> {
+    let txn = conn.begin().await?;
+    let current = connector_in(&txn, id).await?;
+    let mut definition = definition(&txn, &current.definition_id)
+        .await?
+        .ok_or_else(|| StoreError::DefinitionNotFound(current.definition_id.clone()))?;
+    match definition.auth {
+        Auth::Oauth { .. } => return Ok(()),
+        Auth::None => {}
+        Auth::Static { .. } => {
+            return Err(DefinitionError::Invalid("the connector takes a key".into()).into())
+        }
+    }
+    let sharing = connector::Entity::find()
+        .filter(connector::Column::DefinitionId.eq(current.definition_id.as_str()))
+        .all(&txn)
+        .await?
+        .len();
+    if sharing > 1 {
+        return Err(
+            DefinitionError::Invalid("another connector uses this definition".into()).into(),
+        );
+    }
+    definition.sign_in_with_oauth();
+    save_definition(&txn, &definition).await?;
+    connector::ActiveModel {
+        id: Set(id.into()),
+        definition_hash: Set(definition.hash()),
+        updated_at: Set(Utc::now()),
+        ..Default::default()
+    }
+    .update(&txn)
+    .await?;
+    for endpoint in &definition.security.endpoints {
+        let origin = Url::parse(&endpoint.origin)
+            .map(|url| url.origin().ascii_serialization())
+            .map_err(|_| StoreError::Corrupt(format!("endpoint {:?}", endpoint.origin)))?;
+        connector_endpoint::Entity::update_many()
+            .col_expr(
+                connector_endpoint::Column::Credentials,
+                Expr::value(endpoint.credentials),
+            )
+            .filter(connector_endpoint::Column::ConnectorId.eq(id))
+            .filter(connector_endpoint::Column::Source.eq(DEFINITION_SOURCE))
+            .filter(connector_endpoint::Column::Origin.eq(origin))
+            .filter(connector_endpoint::Column::Purpose.eq(name_of(&endpoint.purpose)?))
+            .exec(&txn)
+            .await?;
+    }
+    txn.commit().await?;
+    Ok(())
 }
 
 /// When connector `id` first listed `tool`, if it lists it now.

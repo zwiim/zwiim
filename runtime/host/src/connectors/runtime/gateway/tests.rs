@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
 use super::super::tests::oauth::signed_in;
-use super::super::tests::{service, setup, Setup};
+use super::super::tests::{service, setup, setup_with, Setup};
 use super::super::{
     AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, Connectors, McpFactory,
     NoCards, UpstreamFactory,
@@ -16,7 +16,7 @@ use super::super::{
 
 use crate::connectors::approvals::{self, ApprovalStatus};
 use crate::connectors::credentials::{self, CredentialSource};
-use crate::connectors::definition::ConnectorDefinition;
+use crate::connectors::definition::{ConnectorDefinition, UserAuth};
 use crate::connectors::egress::{EgressGuard, EgressHttpClient, EndpointRule, SystemResolver};
 use crate::connectors::executions::{executions, Execution, ExecutionState};
 use crate::connectors::fake_mcp::{tool, CallBehaviour, Era, FakeMcp};
@@ -1425,4 +1425,43 @@ async fn an_expired_token_with_no_refresh_token_asks_for_a_new_sign_in() {
     assert_eq!(calls(&rig.fake), before);
     let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
     assert_eq!(connector.status, store::ConnectorStatus::NeedsReauth);
+}
+
+#[tokio::test]
+async fn a_service_that_starts_asking_for_a_sign_in_is_told_plainly_and_waits_for_one() {
+    const OAUTH: &str = r#"Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp""#;
+    let fake = FakeMcp::new(Era::Modern);
+    let server = fake.serve_http().await;
+    let setup = setup_with(&server.url(), UserAuth::None, None).await;
+    let id = &setup.connector;
+    setup.connectors.validate(id).await.unwrap();
+    grants::allow_all(&setup.db.conn, granted(&setup).await)
+        .await
+        .unwrap();
+    // After a Host restart nothing is open, and the service now wants a sign-in.
+    setup
+        .connectors
+        .runtime(id)
+        .replace(None, ShutdownReason::Idle)
+        .await;
+    server.challenge_with(OAUTH);
+    let mut updated = setup.connectors.subscribe_changes();
+
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert_eq!(
+        text(&output),
+        "The fake_work connector's service needs a sign-in, which only the person can do."
+    );
+    assert_eq!(calls(&fake), 0);
+    let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::NeedsReauth);
+    assert_eq!(
+        connector.last_error.as_deref(),
+        Some("The service needs a sign-in")
+    );
+    assert_eq!(updated.try_recv().ok().as_deref(), Some(id.as_str()));
 }

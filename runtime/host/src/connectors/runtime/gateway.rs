@@ -432,6 +432,21 @@ impl Connectors {
                     ),
                 )
             }
+            ValidateError::SignInRequired => {
+                if let Err(e) = self.wants_sign_in(connector).await {
+                    tracing::warn!(
+                        "[connectors] couldn't record {}'s sign-in: {e}",
+                        connector.id
+                    );
+                }
+                (
+                    RejectReason::Unavailable,
+                    format!(
+                        "The {} connector's service needs a sign-in, which only the person can do.",
+                        connector.slug
+                    ),
+                )
+            }
             other => (
                 RejectReason::Unavailable,
                 format!("The connector can't be used: {other}"),

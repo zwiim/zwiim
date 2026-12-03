@@ -3294,7 +3294,11 @@ export interface Operations {
    * `connector.sign_in`): show `origins`, then open `authorize_url` on the
    * Host's computer. The connector goes `active`, or its `error` says why
    * not (watch `connector.updated`). `client` is for `oauth_client_needed`.
-   * Starting again ends the earlier sign-in. Only on the Host itself.
+   * A connector with `auth: "none"` and status `needs_reauth` (its service
+   * asked for a sign-in) signs in too, and becomes an `oauth` connector when
+   * the browser has answered, keeping its id, grants and tool policies; a
+   * connector that takes a key is `invalid_input`. Starting again ends the
+   * earlier sign-in. Only on the Host itself.
    */
   "connector.sign_in.start": [
     { connector_id: string; client?: { client_id: string; client_secret?: string } },

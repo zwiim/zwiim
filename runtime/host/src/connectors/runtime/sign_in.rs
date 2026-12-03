@@ -23,6 +23,7 @@ use crate::connectors::oauth::{
     OauthError, Pkce, Stored, CALLBACK_DEADLINE,
 };
 use crate::connectors::store::{self, ConnectorStatus, StoreError};
+use crate::connectors::upstream::ShutdownReason;
 
 /// What a started sign-in tells the person: where to go, and where Zwiim
 /// will talk to on the way.
@@ -44,6 +45,7 @@ pub enum SignInError {
     NotFound(String),
     #[error("the connector is {0}")]
     Unavailable(ConnectorStatus),
+    /// It takes a key.
     #[error("this connector doesn't sign in")]
     NotOauth,
     #[error(transparent)]
@@ -105,7 +107,9 @@ impl Connectors {
         let definition = store::definition(&self.db, &connector.definition_id)
             .await?
             .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
-        let (Auth::Oauth { .. }, Runtime::McpHttp { url, .. }) =
+        // One that sends no key may sign in too, if its service asks for it:
+        // it becomes an OAuth connector once the browser has answered.
+        let (Auth::Oauth { .. } | Auth::None, Runtime::McpHttp { url, .. }) =
             (&definition.auth, &definition.runtime)
         else {
             return Err(SignInError::NotOauth);
@@ -268,15 +272,23 @@ impl Connectors {
         let internal = |e: StoreError| OauthError::Internal(e.to_string());
         // A connector revoked while the browser was open takes nothing.
         let wanted = store::connector(&self.db, id).await.map_err(internal)?;
-        if wanted.is_none_or(|c| {
-            matches!(
+        let Some(wanted) = wanted.filter(|c| {
+            !matches!(
                 c.status,
                 ConnectorStatus::Revoking | ConnectorStatus::Revoked
             )
-        }) || self.runtime(id).is_blocked()
-        {
+        }) else {
+            return Ok(());
+        };
+        if self.runtime(id).is_blocked() {
             return Ok(());
         }
+        let keyless = matches!(
+            store::definition_auth(&self.db, &wanted.definition_id)
+                .await
+                .map_err(internal)?,
+            Some(Auth::None)
+        );
         let stored = Stored {
             issuer: found.issuer.clone(),
             token_endpoint: found.metadata.token_endpoint.clone(),
@@ -290,6 +302,17 @@ impl Connectors {
             CredentialError::StoreUnavailable(cause) => OauthError::StoreUnavailable(cause),
             other => OauthError::Internal(other.to_string()),
         })?;
+        if keyless {
+            // The person asked for this by signing in, and saw where it goes.
+            // Same connector, grants and tool policies; its definition is the
+            // one that signs in, confirmed as of now.
+            if let Err(e) = store::switch_to_oauth(&self.db, id).await {
+                let _ = oauth::delete_tokens(&*self.secrets, id);
+                return Err(internal(e));
+            }
+            // What was open sends no token.
+            self.runtime(id).replace(None, ShutdownReason::Idle).await;
+        }
         store::set_oauth_issuer(&self.db, id, Some(&found.issuer))
             .await
             .map_err(internal)?;

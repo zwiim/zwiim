@@ -162,8 +162,8 @@ pub enum ConnectorError {
     #[error("the service refused the key")]
     KeyRefused,
     /// It answered 401 pointing to its OAuth metadata (`resource_metadata`)
-    /// and was sent no key: it wants a sign-in, which Zwiim doesn't do yet.
-    #[error("the service needs a sign-in (OAuth), which Zwiim doesn't support yet")]
+    /// and was sent no key: it wants a sign-in.
+    #[error("the service needs a sign-in")]
     SignInRequired,
     /// The sign-in has ended: Sign in again.
     #[error("the sign-in has ended; sign in again")]

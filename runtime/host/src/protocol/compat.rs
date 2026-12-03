@@ -830,7 +830,14 @@ use serde::{Deserialize, Serialize};
 /// `connector.updated {connector}` whenever a connector's status or error
 /// changes; it is not in the snapshot. A token that stops working makes the
 /// connector `needs_reauth`, "Sign in again". Revoking asks the sign-in
-/// server to revoke the tokens (best effort) before deleting them. New error
+/// server to revoke the tokens (best effort) before deleting them. A
+/// connector added with `auth {kind: "none"}` whose service answers with a
+/// sign-in challenge becomes `needs_reauth` ("The service needs a sign-in");
+/// `connector.sign_in.start` takes it too (a connector that takes a key is
+/// `invalid_input`), and once the browser has answered, the same connector
+/// (id, slug, grants, tool policies) becomes an `oauth` one; a sign-in that is
+/// abandoned or fails leaves it as it was. A keyless connector whose service
+/// refuses it with no sign-in on offer is `error`, not `needs_reauth`. New error
 /// codes: `oauth_no_s256`, `oauth_state`, `oauth_issuer`, `oauth_denied`,
 /// `oauth_timeout`, `oauth_client_needed`, `oauth_token` and
 /// `oauth_discovery`. Older clients never send `oauth` and ignore the new
