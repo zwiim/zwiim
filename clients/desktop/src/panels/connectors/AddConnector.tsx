@@ -1,12 +1,21 @@
 import { useState } from "react";
 import { Loader2, X } from "lucide-react";
-import { hasCapability, type CatalogEntry, type Connector, type NewCatalogConnector, type NewConnector } from "@zwiim/sdk";
+import {
+  hasCapability,
+  type CatalogEntry,
+  type Connector,
+  type NewCatalogConnector,
+  type NewConnector,
+  type NewRegistryConnector,
+  type RegistryEntry,
+} from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { guessName, isLocalUrl } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { CatalogList, CatalogService } from "./Catalog";
 import { Field, INPUT } from "./parts";
+import { RegistryList, RegistryService } from "./Registry";
 
 type KeyAs = "bearer" | "x-api-key" | "custom" | "oauth";
 
@@ -19,8 +28,13 @@ const KEY_HINT: Record<KeyAs, string> = {
   oauth: "You sign in with your browser after adding, on the Host's computer. Agents never see the sign-in.",
 };
 
-/** What the Add view shows: the Host's list of services, one of them, or the form for an address. */
-type View = { step: "list" } | { step: "service"; entry: CatalogEntry } | { step: "address" };
+/** What the Add view shows: the Host's list of services, one of them, a search of the MCP Registry, one of its results, or the form for an address. */
+type View =
+  | { step: "list" }
+  | { step: "service"; entry: CatalogEntry }
+  | { step: "registry" }
+  | { step: "registry_service"; entry: RegistryEntry }
+  | { step: "address" };
 
 /** Add a connector: pick a service from the Host's list, or enter an address; it is allowed in this workspace once added. */
 export function AddConnector({
@@ -38,10 +52,11 @@ export function AddConnector({
 }) {
   const controller = useController();
   const hasCatalog = useHost((s) => hasCapability(s.connection.compat, "connector.catalog"));
+  const hasRegistry = useHost((s) => hasCapability(s.connection.compat, "connector.registry"));
   const [view, setView] = useState<View>(hasCatalog ? { step: "list" } : { step: "address" });
 
   /** Adds the connector and allows it here; throws when the Host refuses. */
-  async function add(request: NewConnector | NewCatalogConnector) {
+  async function add(request: NewConnector | NewCatalogConnector | NewRegistryConnector) {
     const r = await controller.createConnector(request);
     await controller.setConnectorGrant({
       connector_id: r.connector.connector_id,
@@ -71,6 +86,7 @@ export function AddConnector({
           note={footerNote}
           onPick={(entry) => setView({ step: "service", entry })}
           onAddress={() => setView({ step: "address" })}
+          onRegistry={hasRegistry ? () => setView({ step: "registry" }) : null}
           onUnavailable={() => setView({ step: "address" })}
           onCancel={onCancel}
         />
@@ -80,6 +96,21 @@ export function AddConnector({
           note={footerNote}
           add={add}
           onBack={() => setView({ step: "list" })}
+          onCancel={onCancel}
+        />
+      ) : view.step === "registry" ? (
+        <RegistryList
+          note={footerNote}
+          onPick={(entry) => setView({ step: "registry_service", entry })}
+          onBack={() => setView({ step: "list" })}
+          onCancel={onCancel}
+        />
+      ) : view.step === "registry_service" ? (
+        <RegistryService
+          entry={view.entry}
+          note={footerNote}
+          add={add}
+          onBack={() => setView({ step: "registry" })}
           onCancel={onCancel}
         />
       ) : (

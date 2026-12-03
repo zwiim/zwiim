@@ -18,12 +18,15 @@ export function CatalogList({
   note,
   onPick,
   onAddress,
+  onRegistry,
   onUnavailable,
   onCancel,
 }: {
   note: React.ReactNode;
   onPick(entry: CatalogEntry): void;
   onAddress(): void;
+  /** Opens the MCP Registry search; null on a Host without it. */
+  onRegistry: (() => void) | null;
   /** The Host couldn't give the list: the form for an address is still there. */
   onUnavailable(): void;
   onCancel(): void;
@@ -86,7 +89,12 @@ export function CatalogList({
       </div>
       <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
         {note}
-        <Button size="sm" variant="outline" className="ml-auto" onClick={onAddress}>
+        {onRegistry && (
+          <Button size="sm" variant="outline" className="ml-auto" onClick={onRegistry}>
+            Search the MCP Registry
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className={onRegistry ? undefined : "ml-auto"} onClick={onAddress}>
           Add by address
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>

@@ -1206,6 +1206,12 @@ where one disagrees with the sections above, the sections above win.
   the footer opens the form. A picked service shows its key field with the
   link to where to get one, or says it signs in with the browser or needs
   nothing, then **Add**. A Host without the catalog opens the form directly.
+  **Search the MCP Registry** in the same footer opens the Host's search of the
+  official Registry: a search box that asks after a pause in typing, and the
+  same rows (the title or name, one line in `faint`). A server Zwiim can't add
+  is dimmed, not clickable, with its reason under it; **Show more** pages. A
+  picked one says it is listed by anyone and unchecked, then asks for a key only
+  when it lists one, and **Add**. A Host without the capability hides the button.
 - An image a tool row read shows as its thumbnail; opened, the picture opens
   the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra

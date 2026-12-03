@@ -6,6 +6,7 @@ import {
   HostController,
   ZwiimClientError,
   type CatalogEntry,
+  type RegistryEntry,
   type Connector,
   type ConnectorGrant,
   type ConnectorExecution,
@@ -243,6 +244,19 @@ const SERVICES: CatalogEntry[] = [
   }),
 ];
 
+const found = (extra: Partial<RegistryEntry>): RegistryEntry => ({
+  name: "ai.exa/exa",
+  title: "Exa Search",
+  description: "Web search for agents.",
+  version: "3.5.1",
+  url: "https://mcp.exa.ai/mcp",
+  website_url: "https://exa.ai",
+  headers: [],
+  available: true,
+  reason: null,
+  ...extra,
+});
+
 /** A Host with connectors that answers the way the real one does. */
 function connectorHost(
   init: { connectors?: Connector[]; grants?: ConnectorGrant[]; tools?: ConnectorTool[] } = {},
@@ -267,6 +281,7 @@ function connectorHost(
   t.handlers["workspace.list"] = () => [workspace("w1"), workspace("w2", "w1")];
   t.handlers["connector.list"] = () => ({ connectors: state.connectors });
   t.handlers["connector.catalog.list"] = () => ({ entries: SERVICES });
+  t.handlers["connector.registry.search"] = () => ({ entries: [], next_cursor: null });
   t.handlers["connector.grant.list"] = () => ({ grants: state.grants });
   t.handlers["connector.tools"] = () => ({ tools: state.tools });
   t.handlers["connector.executions"] = () => ({ executions: [], next_cursor: null });
@@ -1226,5 +1241,170 @@ describe("popular services", () => {
     };
     await openAdd(t);
     expect(screen.getByLabelText("Server URL")).toBeTruthy();
+  });
+});
+
+describe("the MCP Registry", () => {
+  const openRegistry = async (t: FakeTransport) => {
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Search the MCP Registry" }));
+  };
+  const typed = async (text: string) => {
+    fireEvent.change(screen.getByLabelText("Search the MCP Registry"), { target: { value: text } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+  };
+  const withTimers = async (run: () => Promise<void>) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("searches after typing pauses, lists what can be added and says why the rest can't", async () => {
+    await withTimers(async () => {
+      const { t } = connectorHost({ connectors: [], grants: [] });
+      t.handlers["connector.registry.search"] = () => ({
+        entries: [
+          found({}),
+          found({
+            name: "com.example/old",
+            title: null,
+            description: "An old server.",
+            url: null,
+            available: false,
+            reason: "It only speaks an older connection style (SSE) that Zwiim doesn't support yet",
+          }),
+        ],
+        next_cursor: "c2",
+      });
+      await openRegistry(t);
+      expect(screen.getByText(/Type what you're looking for/)).toBeTruthy();
+      fireEvent.change(screen.getByLabelText("Search the MCP Registry"), { target: { value: "e" } });
+      fireEvent.change(screen.getByLabelText("Search the MCP Registry"), { target: { value: "exa" } });
+      expect(ops(t, "connector.registry.search")).toEqual([]);
+      await typed("exa");
+      // One search, for what was typed last.
+      expect(ops(t, "connector.registry.search")).toEqual([{ query: "exa" }]);
+      expect(screen.getByTestId("registry-ai.exa/exa").tagName).toBe("BUTTON");
+      expect(screen.getByTestId("registry-ai.exa/exa").textContent).toContain("Exa Search");
+      const old = screen.getByTestId("registry-com.example/old");
+      expect(old.tagName).toBe("DIV");
+      expect(old.textContent).toContain("com.example/old");
+      expect(old.textContent).toContain("older connection style (SSE)");
+
+      t.handlers["connector.registry.search"] = () => ({ entries: [found({ name: "ai.exa/more" })], next_cursor: null });
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      await tick();
+      expect(ops(t, "connector.registry.search").at(-1)).toEqual({ query: "exa", cursor: "c2" });
+      expect(screen.getByTestId("registry-ai.exa/more")).toBeTruthy();
+      expect(screen.getByTestId("registry-ai.exa/exa")).toBeTruthy();
+    });
+  });
+
+  it("says when the Registry can't be reached or has nothing", async () => {
+    await withTimers(async () => {
+      const { t } = connectorHost({ connectors: [], grants: [] });
+      t.handlers["connector.registry.search"] = () => {
+        throw new ZwiimClientError("registry_unavailable", "Can't search the MCP Registry right now", 502);
+      };
+      await openRegistry(t);
+      await typed("exa");
+      expect(screen.getByRole("alert").textContent).toBe("Can't search the MCP Registry right now");
+      t.handlers["connector.registry.search"] = () => ({ entries: [], next_cursor: null });
+      await typed("zzz");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText("Nothing in the Registry matches.")).toBeTruthy();
+    });
+  });
+
+  it("adds a server that needs nothing by its name and version, then allows it here", async () => {
+    await withTimers(async () => {
+      const { t, state } = connectorHost({ connectors: [], grants: [] });
+      t.handlers["connector.registry.search"] = () => ({ entries: [found({})], next_cursor: null });
+      t.handlers["connector.create"] = () => {
+        const made = connector({ connector_id: "c2", name: "Exa Search" });
+        state.connectors = [made];
+        return { connector: made, validation_error: null };
+      };
+      await openRegistry(t);
+      await typed("exa");
+      fireEvent.click(screen.getByTestId("registry-ai.exa/exa"));
+      expect(screen.queryByLabelText("API key")).toBeNull();
+      expect(screen.getByText(/Zwiim hasn't checked it/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Add Exa Search" }));
+      await tick();
+      expect(ops(t, "connector.create")).toEqual([
+        { registry: { name: "ai.exa/exa", version: "3.5.1" }, label: "Default" },
+      ]);
+      expect(ops(t, "connector.grant.set")).toEqual([
+        { connector_id: "c2", workspace_id: "w1", default_policy: "ask", new_tools: "ask" },
+      ]);
+      expect(screen.getByTestId("connector-c2").getAttribute("aria-current")).toBe("true");
+    });
+  });
+
+  it("a server with a secret header asks for the key first, and keeps it when the Host refuses", async () => {
+    await withTimers(async () => {
+      const { t } = connectorHost({ connectors: [], grants: [] });
+      t.handlers["connector.registry.search"] = () => ({
+        entries: [
+          found({
+            name: "com.example/keyed",
+            title: "Keyed",
+            headers: [{ name: "Authorization", required: true, secret: true }],
+          }),
+        ],
+        next_cursor: null,
+      });
+      t.handlers["connector.create"] = () => {
+        throw new ZwiimClientError("invalid_input", "The server turned the key down", 400);
+      };
+      await openRegistry(t);
+      await typed("keyed");
+      fireEvent.click(screen.getByTestId("registry-com.example/keyed"));
+      const add = screen.getByRole("button", { name: "Add Keyed" }) as HTMLButtonElement;
+      expect(add.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText("API key"), { target: { value: "sk-secret" } });
+      fireEvent.click(add);
+      await tick();
+      expect(ops(t, "connector.create")).toEqual([
+        { registry: { name: "com.example/keyed", version: "3.5.1" }, label: "Default", secret: "sk-secret" },
+      ]);
+      expect(screen.getByRole("alert").textContent).toBe("The server turned the key down");
+      expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe("sk-secret");
+    });
+  });
+
+  it("goes back to the results, and then to Popular services", async () => {
+    await withTimers(async () => {
+      const { t } = connectorHost({ connectors: [], grants: [] });
+      t.handlers["connector.registry.search"] = () => ({ entries: [found({})], next_cursor: null });
+      await openRegistry(t);
+      await typed("exa");
+      fireEvent.click(screen.getByTestId("registry-ai.exa/exa"));
+      fireEvent.click(screen.getByRole("button", { name: "MCP Registry" }));
+      expect(screen.getByLabelText("Search the MCP Registry")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      await tick();
+      expect(screen.getByTestId("service-github")).toBeTruthy();
+    });
+  });
+
+  it("is not offered by a Host without the capability", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["host.hello"] = () =>
+      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.registry") });
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await tick();
+    expect(screen.getByTestId("service-github")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Search the MCP Registry" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add by address" })).toBeTruthy();
   });
 });
