@@ -195,6 +195,7 @@ fn client() -> Client {
     Client {
         client_id: "c".into(),
         secret: None,
+        secret_ref: None,
         kind: crate::connectors::oauth::RegistrationKind::Dcr,
         redirect_uri: "http://127.0.0.1:1/oauth/callback".into(),
     }
@@ -258,6 +259,8 @@ fn tokens_are_kept_per_connector_and_only_for_their_issuer() {
         token_endpoint: "https://a.example/token".into(),
         revocation_endpoint: None,
         resource: "https://r.example/mcp".into(),
+        client_id: None,
+        client_secret_ref: None,
         tokens: Tokens {
             access_token: access.into(),
             ..old_tokens()

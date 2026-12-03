@@ -210,7 +210,7 @@ async fn a_manual_secret_goes_to_the_keychain_not_the_db() {
     );
     assert_eq!(client.secret.as_deref(), Some("s3cret"));
 
-    let name = secret_name(&c.metadata.issuer);
+    let name = secret_name(&c.metadata.issuer, "typed-id");
     assert_eq!(c.secrets.names(), std::slice::from_ref(&name));
     assert_eq!(c.secrets.get(&name).unwrap().as_deref(), Some("s3cret"));
     let stored = registration(&c.db.conn, &c.metadata.issuer)
@@ -225,7 +225,7 @@ async fn a_manual_secret_goes_to_the_keychain_not_the_db() {
     // Used again with no input, secret and all.
     let again = c.choose(REDIRECT, None).await.unwrap();
     assert_eq!(again.secret.as_deref(), Some("s3cret"));
-    // Entering a client again replaces it, and forgets a secret it lacks.
+    // Another client replaces it but leaves its secret to whoever signed in with it.
     let fixed = c
         .choose(
             REDIRECT,
@@ -237,6 +237,9 @@ async fn a_manual_secret_goes_to_the_keychain_not_the_db() {
         .await
         .unwrap();
     assert_eq!(fixed.client_id, "fixed");
+    assert_eq!(c.secrets.names(), std::slice::from_ref(&name));
+    // The same client again, now with no secret, forgets the one it had.
+    c.choose(REDIRECT, manual(None)).await.unwrap();
     assert!(c.secrets.names().is_empty());
 }
 

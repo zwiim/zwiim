@@ -267,6 +267,8 @@ impl Connectors {
             token_endpoint: found.metadata.token_endpoint.clone(),
             revocation_endpoint: found.metadata.revocation_endpoint.clone(),
             resource: found.resource.clone(),
+            client_id: Some(client.client_id.clone()),
+            client_secret_ref: client.secret_ref.clone(),
             tokens,
         };
         oauth::save_tokens(&*self.secrets, id, &stored).map_err(|e| match e {

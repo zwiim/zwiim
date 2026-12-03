@@ -14,7 +14,7 @@ use serde_json::json;
 use url::Url;
 
 use super::registration::{registration, save_registration, Registration, RegistrationKind};
-use super::{OauthError, ServerMetadata};
+use super::{OauthError, ServerMetadata, Stored};
 use crate::connectors::credentials::SecretStore;
 use crate::connectors::egress::{EgressHttpClient, EgressRequest};
 use crate::connectors::store::StoreError;
@@ -53,6 +53,8 @@ pub struct Client {
     pub client_id: String,
     /// Only a manual client may have one.
     pub secret: Option<String>,
+    /// The keychain name `secret` is kept under.
+    pub secret_ref: Option<String>,
     pub kind: RegistrationKind,
     /// The redirect it is registered for, which the sign-in must use.
     pub redirect_uri: String,
@@ -67,9 +69,11 @@ impl fmt::Debug for Client {
     }
 }
 
-/// The keychain name of the secret of the manual client for `issuer`.
-pub fn secret_name(issuer: &str) -> String {
-    format!("oauth-client:{issuer}")
+/// The keychain name of the secret of the manual client `client_id` for
+/// `issuer`. One name per client, so entering another client for the issuer
+/// doesn't take the secret from a connector still signed in with this one.
+pub fn secret_name(issuer: &str, client_id: &str) -> String {
+    format!("oauth-client:{issuer}:{client_id}")
 }
 
 /// Chooses the client for `metadata`'s issuer, for a sign-in whose callback
@@ -125,6 +129,7 @@ async fn choose(
             Ok::<_, OauthError>(Client {
                 client_id: registration.client_id,
                 secret: None,
+                secret_ref: registration.secret_ref,
                 kind,
                 redirect_uri: registration.redirect_uri,
             })
@@ -157,7 +162,7 @@ async fn choose(
     let Some(manual) = manual else {
         return Err(OauthError::ClientNeeded);
     };
-    let name = secret_name(issuer);
+    let name = secret_name(issuer, &manual.client_id);
     match &manual.client_secret {
         Some(secret) => secrets.set(&name, secret),
         None => secrets.delete(&name),
@@ -177,6 +182,7 @@ fn client_of(secrets: &dyn SecretStore, stored: Registration) -> Result<Client, 
     Ok(Client {
         client_id: stored.client_id,
         secret,
+        secret_ref: stored.secret_ref,
         kind: stored.kind,
         redirect_uri: stored.redirect_uri,
     })
@@ -184,7 +190,7 @@ fn client_of(secrets: &dyn SecretStore, stored: Registration) -> Result<Client, 
 
 /// The client already registered for `issuer`, to refresh tokens with.
 /// `oauth_client_needed` when there is none.
-pub async fn registered_client(
+async fn registered_client(
     db: &DatabaseConnection,
     secrets: &dyn SecretStore,
     issuer: &str,
@@ -193,6 +199,37 @@ pub async fn registered_client(
         Some(stored) => client_of(secrets, stored),
         None => Err(OauthError::ClientNeeded),
     }
+}
+
+/// The client a saved sign-in was made as, to refresh or revoke its tokens
+/// with. One saved without its client (before they were kept) gets the
+/// issuer's current one.
+pub async fn signed_in_client(
+    db: &DatabaseConnection,
+    secrets: &dyn SecretStore,
+    stored: &Stored,
+) -> Result<Client, OauthError> {
+    let Some(client_id) = &stored.client_id else {
+        return registered_client(db, secrets, &stored.issuer).await;
+    };
+    // The issuer's client may have been replaced since, so what was kept is
+    // used: refreshing and revoking need only the id and the secret. The
+    // kind and redirect are the registration's, which aren't known here.
+    let secret = match &stored.client_secret_ref {
+        Some(name) => secrets.get(name).map_err(OauthError::StoreUnavailable)?,
+        None => None,
+    };
+    Ok(Client {
+        client_id: client_id.clone(),
+        secret,
+        secret_ref: stored.client_secret_ref.clone(),
+        kind: if stored.client_secret_ref.is_some() {
+            RegistrationKind::Manual
+        } else {
+            RegistrationKind::Dcr
+        },
+        redirect_uri: String::new(),
+    })
 }
 
 /// Dynamic client registration as a public native client with the exact

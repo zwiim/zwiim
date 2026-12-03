@@ -510,7 +510,7 @@ impl Connectors {
 
     /// Where `connector`'s requests get their credential: its key, or its
     /// OAuth sign-in, which has to exist and be with the issuer it was made
-    /// with.
+    /// with, and is refreshed as the client it was made as.
     async fn credential_source(
         &self,
         connector: &store::Connector,
@@ -528,7 +528,9 @@ impl Connectors {
             .oauth_issuer
             .as_deref()
             .ok_or_else(needs_sign_in)?;
-        let client = oauth::registered_client(&self.db, &*self.secrets, issuer)
+        let stored = oauth::load_tokens(&*self.secrets, &connector.id, issuer)
+            .map_err(ValidateError::Credential)?;
+        let client = oauth::signed_in_client(&self.db, &*self.secrets, &stored)
             .await
             .map_err(|e| match e {
                 OauthError::ClientNeeded => needs_sign_in(),
@@ -771,7 +773,7 @@ impl Connectors {
             return Ok(());
         };
         let asked = async {
-            let client = oauth::registered_client(&self.db, &*self.secrets, issuer)
+            let client = oauth::signed_in_client(&self.db, &*self.secrets, &stored)
                 .await
                 .map_err(|e| e.to_string())?;
             let endpoints = store::endpoint_rules(&self.db, &connector.id)

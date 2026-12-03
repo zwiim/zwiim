@@ -55,6 +55,15 @@ pub struct Stored {
     pub revocation_endpoint: Option<String>,
     /// The `resource` the tokens were asked for.
     pub resource: String,
+    /// The client the sign-in was made as. The issuer's client may be
+    /// replaced by another connector's sign-in, so refreshing and revoking
+    /// use this one. Entries from before it was kept have none and use the
+    /// issuer's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// The keychain name of that client's secret, for a manual client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret_ref: Option<String>,
     #[serde(flatten)]
     pub tokens: Tokens,
 }
