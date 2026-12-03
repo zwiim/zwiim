@@ -45,6 +45,17 @@ pub enum IssParam {
     Wrong,
 }
 
+/// Whether the metadata offers a revocation endpoint (RFC 7009), and where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revocation {
+    /// No `revocation_endpoint`.
+    Off,
+    /// One that revokes the token it is sent.
+    On,
+    /// One at an address nothing listens on.
+    Unreachable,
+}
+
 #[derive(Clone, Debug)]
 pub struct Switches {
     /// The metadata says it takes a client ID metadata document.
@@ -62,6 +73,9 @@ pub struct Switches {
     pub redirect_metadata: Option<String>,
     /// Lifetime of the access tokens it issues, in seconds.
     pub expires_in: u64,
+    /// The person says no at the authorization endpoint.
+    pub deny_consent: bool,
+    pub revocation: Revocation,
 }
 
 impl Default for Switches {
@@ -75,6 +89,8 @@ impl Default for Switches {
             fail_next_refresh: false,
             redirect_metadata: None,
             expires_in: 3600,
+            deny_consent: false,
+            revocation: Revocation::Off,
         }
     }
 }
@@ -101,6 +117,7 @@ struct Server {
     access_tokens: Mutex<HashSet<String>>,
     next: AtomicU64,
     token_requests: Mutex<Vec<TokenRequest>>,
+    revocations: Mutex<Vec<TokenRequest>>,
     registrations: Mutex<Vec<Value>>,
 }
 
@@ -121,6 +138,15 @@ impl Server {
         });
         if switches.dcr {
             metadata["registration_endpoint"] = json!(format!("{}/register", self.issuer));
+        }
+        match switches.revocation {
+            Revocation::Off => {}
+            Revocation::On => {
+                metadata["revocation_endpoint"] = json!(format!("{}/revoke", self.issuer));
+            }
+            Revocation::Unreachable => {
+                metadata["revocation_endpoint"] = json!("http://127.0.0.1:9/revoke");
+            }
         }
         metadata
     }
@@ -153,6 +179,7 @@ impl FakeAuthServer {
             access_tokens: Mutex::default(),
             next: AtomicU64::new(1),
             token_requests: Mutex::default(),
+            revocations: Mutex::default(),
             registrations: Mutex::default(),
         });
         let server = Router::new()
@@ -163,6 +190,7 @@ impl FakeAuthServer {
             .route("/authorize", get(authorize))
             .route("/token", post(token))
             .route("/register", post(register))
+            .route("/revoke", post(revoke))
             .with_state(state.clone());
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, server).await;
@@ -249,6 +277,11 @@ impl FakeAuthServer {
         self.state.token_requests.lock().unwrap().clone()
     }
 
+    /// Each request to `/revoke`, with the form it sent.
+    pub fn revocations(&self) -> Vec<TokenRequest> {
+        self.state.revocations.lock().unwrap().clone()
+    }
+
     /// The JSON body of each registration.
     pub fn registrations(&self) -> Vec<Value> {
         self.state.registrations.lock().unwrap().clone()
@@ -303,6 +336,22 @@ async fn authorize(
     let Ok(mut back) = Url::parse(&get("redirect_uri")) else {
         return (StatusCode::BAD_REQUEST, "bad redirect_uri").into_response();
     };
+    let iss = match state.switches.lock().unwrap().iss {
+        IssParam::Off => None,
+        IssParam::On => Some(state.issuer.clone()),
+        IssParam::Wrong => Some("https://evil.example".to_string()),
+    };
+    if state.switches.lock().unwrap().deny_consent {
+        {
+            let mut pairs = back.query_pairs_mut();
+            pairs.append_pair("error", "access_denied");
+            pairs.append_pair("state", &get("state"));
+            if let Some(iss) = &iss {
+                pairs.append_pair("iss", iss);
+            }
+        }
+        return (StatusCode::FOUND, [(header::LOCATION, back.to_string())]).into_response();
+    }
     let code = state.id("code");
     state.codes.lock().unwrap().insert(
         code.clone(),
@@ -312,11 +361,6 @@ async fn authorize(
             challenge: get("code_challenge"),
         },
     );
-    let iss = match state.switches.lock().unwrap().iss {
-        IssParam::Off => None,
-        IssParam::On => Some(state.issuer.clone()),
-        IssParam::Wrong => Some("https://evil.example".to_string()),
-    };
     {
         let mut pairs = back.query_pairs_mut();
         pairs.append_pair("code", &code);
@@ -409,4 +453,23 @@ async fn register(State(state): State<Shared>, Json(body): Json<Value>) -> Respo
     state.registrations.lock().unwrap().push(body);
     let client_id = state.id("client");
     (StatusCode::CREATED, Json(json!({ "client_id": client_id }))).into_response()
+}
+
+/// RFC 7009: forgets the token it is sent and answers 200.
+async fn revoke(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+    let form: HashMap<String, String> = url::form_urlencoded::parse(&body)
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    state.revocations.lock().unwrap().push(TokenRequest {
+        form: form.clone(),
+        authorization: headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string),
+    });
+    if let Some(token) = form.get("token") {
+        state.refresh_tokens.lock().unwrap().remove(token);
+        state.access_tokens.lock().unwrap().remove(token);
+    }
+    StatusCode::OK.into_response()
 }

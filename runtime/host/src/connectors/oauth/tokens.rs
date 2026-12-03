@@ -50,6 +50,9 @@ impl fmt::Debug for Tokens {
 pub struct Stored {
     pub issuer: String,
     pub token_endpoint: String,
+    /// Where the tokens are revoked (RFC 7009), if the server has a place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_endpoint: Option<String>,
     /// The `resource` the tokens were asked for.
     pub resource: String,
     #[serde(flatten)]

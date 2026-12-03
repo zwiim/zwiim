@@ -8,7 +8,7 @@
 //! MCP sessions per Zwiim session) come with the gateway that serves agents.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -42,6 +42,9 @@ pub trait UpstreamFactory: Send + Sync {
     /// sends its requests through.
     fn egress(&self, endpoints: Vec<EndpointRule>)
         -> Result<Arc<EgressHttpClient>, ConnectorError>;
+
+    /// The guard for `endpoints`, which a sign-in's discovery starts from.
+    fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard>;
 }
 
 /// Remote MCP over Streamable HTTP, through the connector's egress rules.
@@ -81,10 +84,13 @@ impl UpstreamFactory for McpFactory {
         &self,
         endpoints: Vec<EndpointRule>,
     ) -> Result<Arc<EgressHttpClient>, ConnectorError> {
-        let guard = Arc::new(EgressGuard::new(endpoints, self.resolver.clone()));
-        EgressHttpClient::new(guard)
+        EgressHttpClient::new(self.guard(endpoints))
             .map(Arc::new)
             .map_err(|e| ConnectorError::Transport(e.to_string()))
+    }
+
+    fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard> {
+        Arc::new(EgressGuard::new(endpoints, self.resolver.clone()))
     }
 }
 
@@ -273,6 +279,9 @@ fn locked() -> CredentialError {
     CredentialError::StoreUnavailable("the keychain is locked".into())
 }
 
+/// Shown on a connector added with a sign-in, until it is signed in.
+const SIGN_IN_TO_FINISH: &str = "Sign in to finish adding";
+
 /// Shown on a connector whose secrets couldn't be deleted yet.
 const WAITING_FOR_STORE: &str = "Waiting for the keychain to remove credentials";
 
@@ -288,6 +297,11 @@ pub struct Connectors {
     asking: Arc<ask::Asking>,
     /// What agents see, shared by every [`ConnectorRuntime`].
     revision: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The id of each connector whose status or error just changed.
+    changes: tokio::sync::broadcast::Sender<String>,
+    /// The sign-ins waiting for a browser, one per connector.
+    sign_ins: Mutex<HashMap<String, sign_in::Running>>,
+    next_sign_in: AtomicU64,
 }
 
 /// The Host's connectors, made on first use and shared with whatever
@@ -311,7 +325,16 @@ impl Connectors {
             executions: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
             asking: Arc::default(),
             revision: Arc::new(tokio::sync::watch::channel(0).0),
+            changes: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
+            sign_ins: Mutex::default(),
+            next_sign_in: AtomicU64::new(1),
         }
+    }
+
+    /// The id of each connector as its status or error changes. A listener
+    /// that falls behind lists the connectors again.
+    pub fn subscribe_changes(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.changes.subscribe()
     }
 
     /// What agents may see changed outside a connector's own runtime (a
@@ -562,6 +585,7 @@ impl Connectors {
         last_error: Option<&str>,
     ) -> Result<(), StoreError> {
         store::set_status(&self.db, &connector.id, status, last_error).await?;
+        let _ = self.changes.send(connector.id.clone());
         if (connector.status == ConnectorStatus::Active) != (status == ConnectorStatus::Active) {
             self.runtime(&connector.id).changed();
         }
@@ -600,6 +624,19 @@ impl Connectors {
             self.discard(&definition.id, Some(&connector.id), &definition.auth)
                 .await;
             return Err(CreateError::Credential(e));
+        }
+        if matches!(definition.auth, Auth::Oauth { .. }) {
+            // Nothing to connect with until the person signs in.
+            self.set_status(
+                &connector,
+                ConnectorStatus::NeedsReauth,
+                Some(SIGN_IN_TO_FINISH),
+            )
+            .await?;
+            return Ok(Created {
+                id: connector.id,
+                validation: Ok(SnapshotChanges::default()),
+            });
         }
         let validation = self.validate(&connector.id).await;
         Ok(Created {
@@ -671,6 +708,7 @@ impl Connectors {
         // In memory first, so nothing in flight can start using it again.
         runtime.block();
         runtime.changed();
+        self.sign_in_cancel(id).await;
         self.end_approvals_for(id).await;
         let mut done = connector.revocation;
         if !done.contains(&RevocationStep::Blocked) {
@@ -743,9 +781,11 @@ mod ask;
 mod breaker;
 mod gateway;
 mod offer;
+mod sign_in;
 
 pub use ask::{AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, NoCards};
 pub use offer::Offered;
+pub use sign_in::{SignIn, SignInError};
 
 #[cfg(test)]
 mod tests;

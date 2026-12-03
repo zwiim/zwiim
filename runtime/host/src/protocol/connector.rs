@@ -1,7 +1,7 @@
 //! Zwiim-owned: the connector platform's `/zwiim/v1` operations (connector
 //! design r3 §10). `connector.list`, `connector.create`,
 //! `connector.validate`, `connector.set_secret`, `connector.revoke`,
-//! `connector.tools`, and the grants that say which sessions may use a
+//! `connector.sign_in.start`, `connector.sign_in.cancel`, `connector.tools`, and the grants that say which sessions may use a
 //! connector: `connector.grant.list`, `connector.grant.set`,
 //! `connector.grant.remove`, `connector.tool_policy.set` and
 //! `connector.grant.allow_all`.
@@ -24,8 +24,9 @@ use crate::connectors::definition::{Auth, Runtime, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{self, Execution, ExecutionError, ExecutionState};
 use crate::connectors::grants::{self, Fallback, Grant, GrantError, Scope, ToolPolicy};
+use crate::connectors::oauth::{ManualClient, OauthError};
 use crate::connectors::runtime::{
-    AnswerError, ApprovalAnswer, CreateError, RevokeError, ValidateError,
+    AnswerError, ApprovalAnswer, CreateError, RevokeError, SignInError, ValidateError,
 };
 use crate::connectors::store::{
     self, Connector, CredentialStore, ListedTool, SnapshotChanges, StoreError,
@@ -48,6 +49,11 @@ pub struct ConnectorView {
     /// The server name agents see, e.g. `linear_work`.
     pub slug: String,
     pub url: String,
+    /// How it signs in: `none`, `key` or `oauth` (revision 60).
+    pub auth: String,
+    /// The sign-in server an `oauth` connector signed in with; null before
+    /// it has (revision 60).
+    pub issuer: Option<String>,
     /// `validating`, `active`, `needs_reauth`, `error`, `revoking` or `revoked`.
     pub status: String,
     /// Why the connector is `error` or `needs_reauth` (its service refused
@@ -144,7 +150,14 @@ impl From<ZwiimError> for ProblemView {
 }
 
 async fn view(state: &AppState, connector: Connector) -> Result<ConnectorView, ZwiimError> {
-    let conn = &state.db.conn;
+    view_in(&state.db.conn, connector).await
+}
+
+/// `connector` as clients see it.
+pub async fn view_in(
+    conn: &sea_orm::DatabaseConnection,
+    connector: Connector,
+) -> Result<ConnectorView, ZwiimError> {
     let definition = store::definition(conn, &connector.definition_id)
         .await
         .map_err(internal)?
@@ -153,6 +166,11 @@ async fn view(state: &AppState, connector: Connector) -> Result<ConnectorView, Z
     let url = match &definition.runtime {
         Runtime::McpHttp { url, .. } => url.clone(),
         Runtime::McpStdio { .. } => String::new(),
+    };
+    let auth = match &definition.auth {
+        Auth::None => "none",
+        Auth::Static { .. } => "key",
+        Auth::Oauth { .. } => "oauth",
     };
     let credentials = match &definition.auth {
         Auth::Static { .. } => Some(
@@ -170,6 +188,8 @@ async fn view(state: &AppState, connector: Connector) -> Result<ConnectorView, Z
         label: connector.label,
         slug: connector.slug,
         url,
+        auth: auth.into(),
+        issuer: connector.oauth_issuer,
         status: connector.status.as_str().into(),
         error: connector.last_error,
         last_validated_at: connector.last_validated_at.map(|t| t.to_rfc3339()),
@@ -275,6 +295,33 @@ fn create_error(e: CreateError) -> ZwiimError {
     }
 }
 
+fn oauth_error(e: &OauthError) -> ZwiimError {
+    let (status, message) = match e {
+        OauthError::StoreUnavailable(cause) => {
+            tracing::warn!("[connectors] credential store unavailable: {cause}");
+            return ZwiimError::keychain_unavailable();
+        }
+        OauthError::Internal(cause) => return internal(cause),
+        OauthError::ClientNeeded => (StatusCode::CONFLICT, e.to_string()),
+        _ => (StatusCode::BAD_GATEWAY, e.to_string()),
+    };
+    ZwiimError::new(status, e.code(), message)
+}
+
+fn sign_in_error(e: SignInError) -> ZwiimError {
+    match e {
+        SignInError::NotFound(_) => not_found(),
+        SignInError::Unavailable(status) => ZwiimError::new(
+            StatusCode::CONFLICT,
+            "connector_unavailable",
+            format!("The connector is {status}"),
+        ),
+        SignInError::NotOauth => ZwiimError::invalid_input("This connector doesn't sign in"),
+        SignInError::Oauth(e) => oauth_error(&e),
+        SignInError::Store(e) => internal(e),
+    }
+}
+
 /// A key is entered on the Host's computer, where it is kept.
 fn host_only(principal: Option<Extension<Principal>>) -> Result<(), ZwiimError> {
     match principal {
@@ -320,6 +367,8 @@ pub enum AuthParams {
     Header {
         header: String,
     },
+    /// A sign-in finished in a browser on the Host's computer (revision 60).
+    Oauth,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -368,6 +417,7 @@ pub async fn connector_create(
             AuthParams::None => UserAuth::None,
             AuthParams::Bearer => UserAuth::Bearer,
             AuthParams::Header { header } => UserAuth::Header { header },
+            AuthParams::Oauth => UserAuth::Oauth,
         },
         network: match p.network {
             NetworkParams::Public => NetworkClass::Public,
@@ -476,6 +526,105 @@ pub async fn connector_revoke(
     Ok(Json(ConnectorResult {
         connector: view_of(&state, &p.connector_id).await?,
     }))
+}
+
+// ── connector.sign_in ────────────────────────────────────────────────────
+
+/// A client the user registered with the sign-in server by hand.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientParams {
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInStartParams {
+    pub connector_id: String,
+    /// For a sign-in server that registers no client by itself
+    /// (`oauth_client_needed`).
+    #[serde(default)]
+    pub client: Option<ClientParams>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SignInResult {
+    /// The address to open in a browser on the Host's computer.
+    pub authorize_url: String,
+    pub issuer: String,
+    /// Every origin the sign-in contacts, each once.
+    pub origins: Vec<String>,
+    /// When the Host stops waiting for the browser (RFC 3339).
+    pub expires_at: String,
+}
+
+/// Sign-in is finished in a browser on the Host's own computer.
+fn sign_in_host_only(principal: Option<Extension<Principal>>) -> Result<(), ZwiimError> {
+    match principal {
+        Some(Extension(Principal::Device(_))) => Err(ZwiimError::permission_denied(
+            "Sign in on the Host's computer",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// `connector.sign_in.start {connector_id, client?: {client_id,
+/// client_secret?}}` → `{authorize_url, issuer, origins, expires_at}`. The
+/// client opens `authorize_url` on the Host's computer; the connector goes
+/// `active` when the browser finishes, or its `error` says why not (watch
+/// `connector.updated`). Starting again ends the earlier sign-in. Only on the
+/// Host itself.
+pub async fn connector_sign_in_start(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<SignInStartParams>,
+) -> ZResult<SignInResult> {
+    sign_in_host_only(principal)?;
+    let manual = match p.client {
+        Some(client) if client.client_id.trim().is_empty() => {
+            return Err(ZwiimError::invalid_input("Enter the client ID"));
+        }
+        Some(client) => Some(ManualClient {
+            client_id: client.client_id.trim().to_string(),
+            client_secret: client.client_secret.filter(|secret| !secret.is_empty()),
+        }),
+        None => None,
+    };
+    let started = state
+        .connectors()
+        .await
+        .sign_in_start(&p.connector_id, manual)
+        .await
+        .map_err(sign_in_error)?;
+    Ok(Json(SignInResult {
+        authorize_url: started.authorize_url,
+        issuer: started.issuer,
+        origins: started.origins,
+        expires_at: started.expires_at.to_rfc3339(),
+    }))
+}
+
+/// `connector.sign_in.cancel {connector_id}` → `{}`. Ends the sign-in that
+/// waits for a browser and closes its listener; none waiting is fine. Only on
+/// the Host itself.
+pub async fn connector_sign_in_cancel(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<ConnectorParams>,
+) -> ZResult<Empty> {
+    sign_in_host_only(principal)?;
+    store::connector(&state.db.conn, &p.connector_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(not_found)?;
+    state
+        .connectors()
+        .await
+        .sign_in_cancel(&p.connector_id)
+        .await;
+    Ok(Json(Empty {}))
 }
 
 // ── connector.tools ──────────────────────────────────────────────────────

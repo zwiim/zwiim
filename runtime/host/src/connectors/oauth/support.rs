@@ -128,6 +128,7 @@ impl Rig {
         let stored = Stored {
             issuer: found.issuer.clone(),
             token_endpoint: found.metadata.token_endpoint.clone(),
+            revocation_endpoint: found.metadata.revocation_endpoint.clone(),
             resource: found.resource.clone(),
             tokens,
         };

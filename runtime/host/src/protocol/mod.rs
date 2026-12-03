@@ -359,6 +359,14 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             "/connector.set_enabled",
             post(connector::connector_set_enabled),
         )
+        .route(
+            "/connector.sign_in.start",
+            post(connector::connector_sign_in_start),
+        )
+        .route(
+            "/connector.sign_in.cancel",
+            post(connector::connector_sign_in_cancel),
+        )
         .route("/settings.get", post(http::settings_get))
         .route("/settings.update", post(http::settings_update))
         .route(

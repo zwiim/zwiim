@@ -370,6 +370,8 @@ pub enum UserAuth {
     Header {
         header: String,
     },
+    /// A sign-in the person finishes in a browser.
+    Oauth,
 }
 
 /// The definition for a server the user added by URL.
@@ -382,6 +384,7 @@ pub fn from_user(
         UserAuth::None => (false, Auth::None),
         UserAuth::Bearer => (true, static_auth("Authorization", "Bearer {}")),
         UserAuth::Header { header } => (true, static_auth(header.trim(), "{}")),
+        UserAuth::Oauth => (true, oauth_auth()),
     };
     let definition = ConnectorDefinition {
         zcd_version: ZCD_VERSION,
@@ -416,6 +419,12 @@ pub fn from_user(
     };
     definition.validate()?;
     Ok(definition)
+}
+
+fn oauth_auth() -> Auth {
+    let mut rest = Map::new();
+    rest.insert("oauth".into(), json!({ "discovery": "mcp" }));
+    Auth::Oauth { rest }
 }
 
 fn static_auth(header: &str, format: &str) -> Auth {

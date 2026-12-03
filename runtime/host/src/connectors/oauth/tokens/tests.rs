@@ -256,6 +256,7 @@ fn tokens_are_kept_per_connector_and_only_for_their_issuer() {
     let stored = |issuer: &str, access: &str| Stored {
         issuer: issuer.into(),
         token_endpoint: "https://a.example/token".into(),
+        revocation_endpoint: None,
         resource: "https://r.example/mcp".into(),
         tokens: Tokens {
             access_token: access.into(),

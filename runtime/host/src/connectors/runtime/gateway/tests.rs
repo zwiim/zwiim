@@ -17,7 +17,7 @@ use super::super::{
 use crate::connectors::approvals::{self, ApprovalStatus};
 use crate::connectors::credentials::{self, CredentialSource};
 use crate::connectors::definition::ConnectorDefinition;
-use crate::connectors::egress::{EgressHttpClient, EndpointRule, SystemResolver};
+use crate::connectors::egress::{EgressGuard, EgressHttpClient, EndpointRule, SystemResolver};
 use crate::connectors::executions::{executions, Execution, ExecutionState};
 use crate::connectors::fake_mcp::{tool, CallBehaviour, Era, FakeMcp};
 use crate::connectors::grants::{self, Fallback, Scope, ToolPolicy};
@@ -362,6 +362,10 @@ impl UpstreamFactory for Unsent {
         endpoints: Vec<EndpointRule>,
     ) -> Result<Arc<EgressHttpClient>, ConnectorError> {
         self.inner.egress(endpoints)
+    }
+
+    fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard> {
+        self.inner.guard(endpoints)
     }
 }
 

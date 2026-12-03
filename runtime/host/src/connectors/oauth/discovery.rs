@@ -110,6 +110,11 @@ pub async fn discover(
             if let Some(endpoint) = &metadata.registration_endpoint {
                 origins.push(listed_str(endpoint, Purpose::OauthMetadata, false));
             }
+            // Where the tokens are revoked at the end: it takes the client's
+            // own credentials, like the token endpoint.
+            if let Some(endpoint) = &metadata.revocation_endpoint {
+                origins.push(listed_str(endpoint, Purpose::OauthToken, true));
+            }
             let mut seen = Vec::new();
             origins.retain(|e| {
                 let key = (e.origin.clone(), e.purpose);
