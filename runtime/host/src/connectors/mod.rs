@@ -18,6 +18,7 @@ pub mod executions;
 pub mod fake_mcp;
 pub mod grants;
 pub mod mcp;
+pub mod oauth;
 pub mod policy;
 pub mod runtime;
 pub mod store;

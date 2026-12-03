@@ -1,0 +1,59 @@
+//! OAuth for remote connectors (design r3 §5.7): Authorization Code with
+//! PKCE `S256`, against whatever authorization server the service points to.
+//! Every HTTP request goes through the egress client; the one thing here that
+//! listens is the one-shot callback on loopback.
+
+mod callback;
+mod metadata;
+mod pkce;
+
+pub use callback::{CallbackListener, CALLBACK_DEADLINE, CALLBACK_PATH};
+pub use metadata::{
+    challenge_param, resource_metadata_candidates, resource_metadata_url,
+    server_metadata_candidates, ResourceMetadata, ServerMetadata,
+};
+pub use pkce::{new_state, Pkce};
+
+/// Why a sign-in step failed. `code()` is the stable name clients see; the
+/// message is plain English for the person signing in and never holds a
+/// token, code or verifier.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum OauthError {
+    #[error(
+        "the service's sign-in server doesn't support PKCE with S256, so Zwiim won't sign in to it"
+    )]
+    NoS256,
+    #[error("the browser's answer didn't match this sign-in")]
+    State,
+    #[error("{0}")]
+    Issuer(String),
+    /// The person said no in the browser, or the server did.
+    #[error("the sign-in was denied")]
+    Denied,
+    #[error("the sign-in wasn't finished in time")]
+    Timeout,
+    #[error("this sign-in server doesn't register apps by itself; enter a client ID")]
+    ClientNeeded,
+    #[error("{0}")]
+    Token(String),
+    #[error("{0}")]
+    Discovery(String),
+}
+
+impl OauthError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoS256 => "oauth_no_s256",
+            Self::State => "oauth_state",
+            Self::Issuer(_) => "oauth_issuer",
+            Self::Denied => "oauth_denied",
+            Self::Timeout => "oauth_timeout",
+            Self::ClientNeeded => "oauth_client_needed",
+            Self::Token(_) => "oauth_token",
+            Self::Discovery(_) => "oauth_discovery",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

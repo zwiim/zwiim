@@ -196,3 +196,8 @@ runtime/host/src/recent_projects/tests.rs
 runtime/host/src/protocol/agents.rs
 runtime/host/src/protocol/tests/agents.rs
 runtime/host/src/logging/startup_log.rs
+runtime/host/src/connectors/oauth/mod.rs
+runtime/host/src/connectors/oauth/pkce.rs
+runtime/host/src/connectors/oauth/metadata.rs
+runtime/host/src/connectors/oauth/callback.rs
+runtime/host/src/connectors/oauth/tests.rs
