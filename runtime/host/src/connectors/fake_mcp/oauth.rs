@@ -125,8 +125,9 @@ struct Server {
     token_requests: Mutex<Vec<TokenRequest>>,
     revocations: Mutex<Vec<TokenRequest>>,
     registrations: Mutex<Vec<Value>>,
-    /// Told when a request starts to stall.
+    /// Told when a request starts to stall, and when one may go on.
     stalled: tokio::sync::Notify,
+    released: tokio::sync::Notify,
 }
 
 impl Server {
@@ -190,6 +191,7 @@ impl FakeAuthServer {
             revocations: Mutex::default(),
             registrations: Mutex::default(),
             stalled: tokio::sync::Notify::new(),
+            released: tokio::sync::Notify::new(),
         });
         let server = Router::new()
             .route(
@@ -263,6 +265,11 @@ impl FakeAuthServer {
         self.state.stalled.notified().await;
     }
 
+    /// Lets a stalled request go on, and be answered as if it hadn't stalled.
+    pub fn release_stalled(&self) {
+        self.state.released.notify_one();
+    }
+
     pub fn configure(&self, change: impl FnOnce(&mut Switches)) {
         change(&mut self.state.switches.lock().unwrap());
     }
@@ -311,7 +318,7 @@ impl Drop for FakeAuthServer {
 async fn server_metadata(State(state): State<Shared>) -> Response {
     if state.switches.lock().unwrap().stall_metadata {
         state.stalled.notify_one();
-        std::future::pending::<()>().await;
+        state.released.notified().await;
     }
     let moved = state.switches.lock().unwrap().redirect_metadata.is_some();
     if moved {
@@ -403,7 +410,7 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
     });
     if state.switches.lock().unwrap().stall_token {
         state.stalled.notify_one();
-        std::future::pending::<()>().await;
+        state.released.notified().await;
     }
     let get = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
     let refused = || {

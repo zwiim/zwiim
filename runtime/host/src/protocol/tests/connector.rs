@@ -1199,27 +1199,39 @@ async fn a_sign_in_server_that_never_answers_ends_the_start_with_a_plain_error()
 }
 
 #[tokio::test]
-async fn cancelling_after_two_overlapping_starts_leaves_nothing_listening() {
+async fn a_sign_in_started_while_another_is_starting_ends_it() {
     let rig = rig().await;
     let (h, _) = connected_host().await;
     let id = oauth_connector(&h, &rig).await;
     let connectors = h.state.connectors().await;
-    let (one, two) = tokio::join!(
-        connectors.sign_in_start(&id, None),
-        connectors.sign_in_start(&id, None)
-    );
-    let urls = [one.unwrap().authorize_url, two.unwrap().authorize_url];
+    // The first is held in discovery, past the point where a start ends the
+    // sign-in before it, so the second can't end it.
+    rig.auth.configure(|s| s.stall_metadata = true);
+    let first = {
+        let (connectors, id) = (connectors.clone(), id.clone());
+        tokio::spawn(async move { connectors.sign_in_start(&id, None).await })
+    };
+    rig.auth.stalled().await;
+    rig.auth.configure(|s| s.stall_metadata = false);
+    let second = connectors.sign_in_start(&id, None).await.unwrap();
+    rig.auth.release_stalled();
+    let first = first.await.unwrap().unwrap();
     // They did overlap: each had its own listener.
-    assert_ne!(redirect_of(&urls[0]), redirect_of(&urls[1]));
+    assert_ne!(
+        redirect_of(&first.authorize_url),
+        redirect_of(&second.authorize_url)
+    );
 
+    // The one recorded last is the one waiting; the other was ended.
+    let back = rig.auth.consent(&second.authorize_url).await;
+    assert!(
+        reqwest::get(back).await.is_err(),
+        "the first start was left running"
+    );
+    // And it can be cancelled.
     connectors.sign_in_cancel(&id).await;
-    for url in &urls {
-        let back = rig.auth.consent(url).await;
-        assert!(
-            reqwest::get(back).await.is_err(),
-            "a sign-in is still listening"
-        );
-    }
+    let back = rig.auth.consent(&first.authorize_url).await;
+    assert!(reqwest::get(back).await.is_err(), "nothing was cancelled");
 }
 
 #[tokio::test]
