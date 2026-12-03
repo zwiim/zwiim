@@ -54,9 +54,24 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
   const update = useCallback((c: Connector) => {
     setData((d) => d && { ...d, connectors: d.connectors.map((x) => (x.connector_id === c.connector_id ? c : x)) });
   }, []);
+  // The Host says when a sign-in finishes or fails, and when a check changes a connector.
+  useEffect(
+    () =>
+      controller.client.subscribe({
+        feed: (u) => {
+          if (u.type === "event" && u.event.type === "connector.updated") update(u.event.payload.connector);
+        },
+      }),
+    [controller, update],
+  );
   const updateGrants = useCallback((id: string, grants: ConnectorGrant[]) => {
     setData((d) => d && { ...d, grants: { ...d.grants, [id]: grants } });
   }, []);
+
+  const show = async (c: Connector) => {
+    await reload();
+    setSelected(c.connector_id);
+  };
 
   const q = query.trim().toLowerCase();
   const matching = (data?.connectors ?? []).filter(
@@ -152,10 +167,7 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
               setSelected(data?.connectors[0]?.connector_id ?? null);
               addButton.current?.focus();
             }}
-            onAdded={async (c) => {
-              await reload();
-              setSelected(c.connector_id);
-            }}
+            onAdded={show}
           />
         ) : current ? (
           <ConnectorDetail
@@ -171,6 +183,7 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
               setSelected(d?.connectors[0]?.connector_id ?? null);
               addButton.current?.focus();
             }}
+            onReplaced={show}
             onClose={onClose}
           />
         ) : (

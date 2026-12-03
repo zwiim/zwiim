@@ -30,6 +30,7 @@ export function ConnectorDetail({
   onConnector,
   onGrants,
   onRemoved,
+  onReplaced,
   onClose,
 }: {
   connector: Connector;
@@ -39,6 +40,7 @@ export function ConnectorDetail({
   onConnector(c: Connector): void;
   onGrants(grants: ConnectorGrant[]): void;
   onRemoved(): Promise<void>;
+  onReplaced(c: Connector): Promise<void>;
   onClose(): void;
 }) {
   const controller = useController();
@@ -71,7 +73,8 @@ export function ConnectorDetail({
     return () => {
       live = false;
     };
-  }, [controller, id]);
+    // Signing in turns a connector active: its tools are read again.
+  }, [controller, id, connector.status]);
 
   async function run(what: string, fn: () => Promise<void>) {
     if (busy !== null) return;
@@ -241,6 +244,7 @@ export function ConnectorDetail({
                   onConnector={onConnector}
                   onGrants={onGrants}
                   onTools={setTools}
+                  onReplaced={onReplaced}
                 />
               )}
               {t === "tools" && (

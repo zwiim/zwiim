@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Loader2, X } from "lucide-react";
-import type { Connector } from "@zwiim/sdk";
+import { hasCapability, type Connector } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { guessName, isLocalUrl } from "@/lib/connectors";
-import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { Field, INPUT } from "./parts";
 
-type KeyAs = "bearer" | "x-api-key" | "custom";
+type KeyAs = "bearer" | "x-api-key" | "custom" | "oauth";
 
 const KEY_HINT: Record<KeyAs, string> = {
   bearer:
@@ -15,6 +15,7 @@ const KEY_HINT: Record<KeyAs, string> = {
   "x-api-key": "Just the key. Saved on the Host. Agents never see it. Leave empty for a server without a key.",
   custom:
     "The header's whole value, e.g. Token <key>. Saved on the Host. Agents never see it. Leave empty for a server without a key.",
+  oauth: "You sign in with your browser after adding, on the Host's computer. Agents never see the sign-in.",
 };
 
 /** Add a connector: its address, name, label and key; it is allowed in this workspace once added. */
@@ -33,6 +34,7 @@ export function AddConnector({
 }) {
   const controller = useController();
   const online = useOnline();
+  const canSignIn = useHost((s) => hasCapability(s.connection.compat, "connector.sign_in"));
   const [url, setUrl] = useState("");
   const [name, setName] = useState<string | null>(null);
   const [label, setLabel] = useState("Default");
@@ -43,6 +45,7 @@ export function AddConnector({
   const [error, setError] = useState<string | null>(null);
   const shownName = name ?? guessName(url);
   const headerReady = keyAs !== "custom" || !key.trim() || header.trim();
+  const signIn = keyAs === "oauth";
   const ready = online && !busy && /^https?:\/\//.test(url.trim()) && shownName.trim() && label.trim() && headerReady;
 
   async function add() {
@@ -55,12 +58,14 @@ export function AddConnector({
         url: url.trim(),
         label: label.trim(),
         network: isLocalUrl(url.trim()) ? "local" : "public",
-        auth: !secret
-          ? { kind: "none" }
-          : keyAs === "bearer"
-            ? { kind: "bearer" }
-            : { kind: "header", header: keyAs === "custom" ? header.trim() : "X-API-Key" },
-        ...(secret ? { secret } : {}),
+        auth: signIn
+          ? { kind: "oauth" }
+          : !secret
+            ? { kind: "none" }
+            : keyAs === "bearer"
+              ? { kind: "bearer" }
+              : { kind: "header", header: keyAs === "custom" ? header.trim() : "X-API-Key" },
+        ...(secret && !signIn ? { secret } : {}),
       });
       await controller.setConnectorGrant({
         connector_id: r.connector.connector_id,
@@ -119,6 +124,7 @@ export function AddConnector({
               <option value="bearer">Authorization: Bearer</option>
               <option value="x-api-key">X-API-Key</option>
               <option value="custom">Custom header…</option>
+              {canSignIn && <option value="oauth">Sign in</option>}
             </select>
           </Field>
           {keyAs === "custom" && (
@@ -133,9 +139,13 @@ export function AddConnector({
             </Field>
           )}
         </div>
-        <Field label="API key" hint={KEY_HINT[keyAs]}>
-          <input type="password" aria-label="API key" className={INPUT} value={key} onChange={(e) => setKey(e.target.value)} />
-        </Field>
+        {signIn ? (
+          <p className="text-faint text-xs">{KEY_HINT.oauth}</p>
+        ) : (
+          <Field label="API key" hint={KEY_HINT[keyAs]}>
+            <input type="password" aria-label="API key" className={INPUT} value={key} onChange={(e) => setKey(e.target.value)} />
+          </Field>
+        )}
         {error && (
           <p className="text-destructive text-xs" role="alert">
             {error}

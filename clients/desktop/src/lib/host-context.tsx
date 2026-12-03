@@ -5,6 +5,11 @@ const HostContext = createContext<HostController | null>(null);
 
 export const HostProvider = HostContext.Provider;
 
+/** True when the Host is another computer than this one (paired or through the Cloud); false for this computer's own. */
+export const RemoteHostContext = createContext(false);
+
+export const useRemoteHost = () => useContext(RemoteHostContext);
+
 export function useController(): HostController {
   const c = useContext(HostContext);
   if (!c) throw new Error("useController outside HostProvider");
