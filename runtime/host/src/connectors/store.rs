@@ -204,6 +204,9 @@ pub struct Connector {
     /// The user's switch: off, agents are shown none of its tools and its
     /// calls are refused. Its key, tools and grants are kept.
     pub enabled: bool,
+    /// The authorization server its OAuth tokens belong to, once it has
+    /// signed in.
+    pub oauth_issuer: Option<String>,
 }
 
 /// One step of revoking a connector (design r3 §4.4). Each is recorded once
@@ -288,6 +291,7 @@ pub async fn create_connector(
         updated_at: Set(now),
         tool_budget: Set(budget::DEFAULT as i32),
         enabled: Set(true),
+        oauth_issuer: Set(None),
     }
     .insert(&txn)
     .await?;
@@ -728,6 +732,28 @@ pub async fn set_enabled(
     connector_in(conn, id).await
 }
 
+/// Records the authorization server connector `id` signed in with, or
+/// clears it.
+pub async fn set_oauth_issuer(
+    conn: &DatabaseConnection,
+    id: &str,
+    issuer: Option<&str>,
+) -> Result<Connector, StoreError> {
+    let done = connector::Entity::update_many()
+        .col_expr(
+            connector::Column::OauthIssuer,
+            Expr::value(issuer.map(str::to_string)),
+        )
+        .col_expr(connector::Column::UpdatedAt, Expr::value(Utc::now()))
+        .filter(connector::Column::Id.eq(id))
+        .exec(conn)
+        .await?;
+    if done.rows_affected == 0 {
+        return Err(StoreError::ConnectorNotFound(id.into()));
+    }
+    connector_in(conn, id).await
+}
+
 /// When connector `id` first listed `tool`, if it lists it now.
 pub async fn first_seen(
     conn: &DatabaseConnection,
@@ -793,6 +819,7 @@ fn to_connector(row: connector::Model) -> Result<Connector, StoreError> {
         tool_budget: u32::try_from(row.tool_budget)
             .map_err(|_| StoreError::Corrupt(format!("tool budget {}", row.tool_budget)))?,
         enabled: row.enabled,
+        oauth_issuer: row.oauth_issuer,
     })
 }
 

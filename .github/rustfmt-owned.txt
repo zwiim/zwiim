@@ -201,3 +201,12 @@ runtime/host/src/connectors/oauth/pkce.rs
 runtime/host/src/connectors/oauth/metadata.rs
 runtime/host/src/connectors/oauth/callback.rs
 runtime/host/src/connectors/oauth/tests.rs
+runtime/host/src/connectors/oauth/client.rs
+runtime/host/src/connectors/oauth/client/tests.rs
+runtime/host/src/connectors/oauth/discovery.rs
+runtime/host/src/connectors/oauth/discovery/tests.rs
+runtime/host/src/connectors/oauth/registration.rs
+runtime/host/src/connectors/oauth/support.rs
+runtime/host/src/connectors/fake_mcp/oauth.rs
+runtime/host/src/db/migration/m20261203_000001_connector_oauth.rs
+runtime/host/src/db/entities/oauth_registration.rs

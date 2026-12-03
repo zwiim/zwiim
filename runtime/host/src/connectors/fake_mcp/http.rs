@@ -7,6 +7,8 @@
 //! DELETE             -> 200, ends the legacy session
 //! redirect set       -> 307 to that location, for every request
 //! refusal set        -> that status (401 or 403) with its Bearer challenge, for every request
+//! token required     -> 401 with its challenge, recorded as `HTTP 401`, until the
+//!                       request carries a bearer token the check accepts
 //! client goes away   -> recorded as `HTTP abandoned`
 //! ```
 //!
@@ -40,7 +42,16 @@ pub struct HttpServer {
     addr: SocketAddr,
     redirect: Arc<Mutex<Option<String>>>,
     refusal: Arc<Mutex<Option<(StatusCode, String)>>>,
+    bearer: Arc<Mutex<Option<Bearer>>>,
     task: JoinHandle<()>,
+}
+
+/// What a request must carry: the challenge sent without it, and which tokens
+/// are good.
+#[derive(Clone)]
+struct Bearer {
+    challenge: String,
+    accepts: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
 impl HttpServer {
@@ -68,6 +79,19 @@ impl HttpServer {
     pub fn challenge_with(&self, challenge: &str) {
         *self.refusal.lock().unwrap() = Some((StatusCode::UNAUTHORIZED, challenge.to_string()));
     }
+
+    /// Answers with a 401 carrying `challenge`, and records `HTTP 401`, to
+    /// every request without a bearer token that `accepts`.
+    pub fn require_token(
+        &self,
+        challenge: &str,
+        accepts: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) {
+        *self.bearer.lock().unwrap() = Some(Bearer {
+            challenge: challenge.to_string(),
+            accepts: Arc::new(accepts),
+        });
+    }
 }
 
 impl Drop for HttpServer {
@@ -81,6 +105,7 @@ struct Shared {
     fake: FakeMcp,
     redirect: Arc<Mutex<Option<String>>>,
     refusal: Arc<Mutex<Option<(StatusCode, String)>>>,
+    bearer: Arc<Mutex<Option<Bearer>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<Mutex<Session>>>>>,
     next_session: Arc<AtomicU64>,
 }
@@ -92,21 +117,29 @@ struct CloseConnection(Arc<Notify>);
 impl FakeMcp {
     /// Serves this fake over Streamable HTTP on a free loopback port.
     pub async fn serve_http(&self) -> HttpServer {
+        self.serve_http_with(Router::new()).await
+    }
+
+    /// [`Self::serve_http`] with `extra` routes on the same origin.
+    pub async fn serve_http_with(&self, extra: Router) -> HttpServer {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback");
         let addr = listener.local_addr().expect("local addr");
         let redirect = Arc::new(Mutex::new(None));
         let refusal = Arc::new(Mutex::new(None));
+        let bearer = Arc::new(Mutex::new(None));
         let router = Router::new()
             .route("/mcp", axum::routing::any(handle))
             .with_state(Shared {
                 fake: self.clone(),
                 redirect: redirect.clone(),
                 refusal: refusal.clone(),
+                bearer: bearer.clone(),
                 sessions: Arc::default(),
                 next_session: Arc::default(),
-            });
+            })
+            .merge(extra);
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
@@ -129,6 +162,7 @@ impl FakeMcp {
             addr,
             redirect,
             refusal,
+            bearer,
             task,
         }
     }
@@ -157,6 +191,19 @@ async fn handle(
         .iter()
         .map(|(n, v)| (n.to_string(), v.to_str().unwrap_or_default().to_owned()))
         .collect();
+    if let Some(bearer) = shared.bearer.lock().unwrap().clone() {
+        let token = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        if !token.is_some_and(|token| (bearer.accepts)(token)) {
+            shared.fake.record("HTTP 401", header_list);
+            return status(StatusCode::UNAUTHORIZED)
+                .header("www-authenticate", bearer.challenge)
+                .body(Body::empty())
+                .unwrap();
+        }
+    }
     let session_id = headers
         .get(SESSION_HEADER)
         .and_then(|v| v.to_str().ok())

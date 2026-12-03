@@ -24,6 +24,7 @@ pub mod folder_group;
 pub mod folder_link;
 pub mod grant_tool_policy;
 pub mod model_provider;
+pub mod oauth_registration;
 pub mod opened_tab;
 pub mod prelude;
 pub mod quick_message;

@@ -4,15 +4,23 @@
 //! listens is the one-shot callback on loopback.
 
 mod callback;
+mod client;
+mod discovery;
 mod metadata;
 mod pkce;
+mod registration;
 
 pub use callback::{CallbackListener, CALLBACK_DEADLINE, CALLBACK_PATH};
+pub use client::{choose_client, secret_name, Client, ManualClient, CIMD_CLIENT_ID};
+pub use discovery::{discover, Discovered};
 pub use metadata::{
     challenge_param, resource_metadata_candidates, resource_metadata_url,
     server_metadata_candidates, ResourceMetadata, ServerMetadata,
 };
 pub use pkce::{new_state, Pkce};
+pub use registration::{
+    forget_registration, registration, save_registration, Registration, RegistrationKind,
+};
 
 /// Why a sign-in step failed. `code()` is the stable name clients see; the
 /// message is plain English for the person signing in and never holds a
@@ -38,6 +46,10 @@ pub enum OauthError {
     Token(String),
     #[error("{0}")]
     Discovery(String),
+    #[error("the credential store is unavailable: {0}")]
+    StoreUnavailable(String),
+    #[error("{0}")]
+    Internal(String),
 }
 
 impl OauthError {
@@ -51,9 +63,13 @@ impl OauthError {
             Self::ClientNeeded => "oauth_client_needed",
             Self::Token(_) => "oauth_token",
             Self::Discovery(_) => "oauth_discovery",
+            Self::StoreUnavailable(_) => "credential_store_unavailable",
+            Self::Internal(_) => "internal",
         }
     }
 }
 
+#[cfg(test)]
+mod support;
 #[cfg(test)]
 mod tests;
