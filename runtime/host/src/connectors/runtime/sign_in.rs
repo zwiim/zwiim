@@ -191,22 +191,31 @@ impl Connectors {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let me = self.clone();
         let connector_id = id.to_string();
-        // Held until the task is recorded, so it can't finish before then.
-        let mut running = self.sign_ins.lock().unwrap();
-        let task = tokio::spawn(async move {
-            let result = me.finish_sign_in(&connector_id, pending).await;
-            if let Err(e) = result {
-                me.sign_in_failed(&connector_id, &e).await;
-            }
-            let mut running = me.sign_ins.lock().unwrap();
-            if running
-                .get(&connector_id)
-                .is_some_and(|r| r.serial == serial)
-            {
-                running.remove(&connector_id);
-            }
-        });
-        running.insert(id.to_string(), Running { serial, task });
+        let earlier = {
+            // Held until the task is recorded, so it can't finish before then.
+            let mut running = self.sign_ins.lock().unwrap();
+            let task = tokio::spawn(async move {
+                let result = me.finish_sign_in(&connector_id, pending).await;
+                if let Err(e) = result {
+                    me.sign_in_failed(&connector_id, &e).await;
+                }
+                let mut running = me.sign_ins.lock().unwrap();
+                if running
+                    .get(&connector_id)
+                    .is_some_and(|r| r.serial == serial)
+                {
+                    running.remove(&connector_id);
+                }
+            });
+            running.insert(id.to_string(), Running { serial, task })
+        };
+        // A sign-in that started meanwhile, from another request, is ended:
+        // only the one whose address is returned last can finish.
+        if let Some(earlier) = earlier {
+            earlier.task.abort();
+            // Its listener is closed once the task is gone.
+            let _ = earlier.task.await;
+        }
         Ok(started)
     }
 

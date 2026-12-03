@@ -1048,6 +1048,30 @@ async fn starting_again_cancels_the_first_sign_in() {
 }
 
 #[tokio::test]
+async fn cancelling_after_two_overlapping_starts_leaves_nothing_listening() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let connectors = h.state.connectors().await;
+    let (one, two) = tokio::join!(
+        connectors.sign_in_start(&id, None),
+        connectors.sign_in_start(&id, None)
+    );
+    let urls = [one.unwrap().authorize_url, two.unwrap().authorize_url];
+    // They did overlap: each had its own listener.
+    assert_ne!(redirect_of(&urls[0]), redirect_of(&urls[1]));
+
+    connectors.sign_in_cancel(&id).await;
+    for url in &urls {
+        let back = rig.auth.consent(url).await;
+        assert!(
+            reqwest::get(back).await.is_err(),
+            "a sign-in is still listening"
+        );
+    }
+}
+
+#[tokio::test]
 async fn cancelling_closes_the_listener_and_a_new_sign_in_still_works() {
     let rig = rig().await;
     let (h, _) = connected_host().await;
