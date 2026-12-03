@@ -1,0 +1,53 @@
+# Zwiim's OAuth client ID metadata document. Authorization servers fetch it
+# from zwiim.com, and its URL is the client ID the Host ships (CIMD_CLIENT_ID).
+# Checks that the served file answers directly, as JSON, and matches the repo
+# copy in runtime/host/src/connectors/oauth/client-metadata.json.
+name: OAuth client metadata
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * *"
+  push:
+    branches: [master]
+    paths:
+      - runtime/host/src/connectors/oauth/client-metadata.json
+      - .github/workflows/oauth-client-metadata.yml
+  pull_request:
+    paths:
+      - runtime/host/src/connectors/oauth/client-metadata.json
+      - .github/workflows/oauth-client-metadata.yml
+
+permissions:
+  contents: read
+
+jobs:
+  served:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      URL: https://zwiim.com/oauth/client-metadata.json
+      COPY: runtime/host/src/connectors/oauth/client-metadata.json
+    steps:
+      - uses: actions/checkout@v4
+      - name: The served document matches the repo copy
+        run: |
+          # No -L: a redirect fails, since servers fetch this exact URL.
+          code=$(curl -sS --retry 3 --max-time 20 -o served.json -D headers.txt -w '%{http_code}' "$URL")
+          if [ "$code" != 200 ]; then
+            echo "::error::$URL answered $code, not 200"; exit 1
+          fi
+          if ! grep -qi '^content-type: application/json' headers.txt; then
+            echo "::error::$URL isn't served as application/json"; cat headers.txt; exit 1
+          fi
+          python3 - "$COPY" served.json <<'EOF'
+          import json, sys
+          copy, served = (json.load(open(path)) for path in sys.argv[1:])
+          if copy != served:
+              print(f"::error::the served document differs from the repo copy\nrepo:   {copy}\nserved: {served}")
+              sys.exit(1)
+          if copy["client_id"] != "https://zwiim.com/oauth/client-metadata.json":
+              print("::error::client_id must be the document's own URL")
+              sys.exit(1)
+          print("The served document matches the repo copy.")
+          EOF
