@@ -49,8 +49,13 @@ export function connectorRow(c: Connector): { name: string; detail: string; stat
       if (!c.enabled) return { name, detail, state: "Off", dot: "off" };
       return { name, detail, state: "Connected", dot: "done" };
     case "needs_reauth":
-      // Signing in happens in a browser on the host's computer.
-      return { name, detail, state: c.auth === "oauth" ? "Needs a sign-in on the Host" : "Needs a key", dot: "need" };
+      // Signing in happens in a browser on the host's computer, for one that signs in or one with no key whose service asked.
+      return {
+        name,
+        detail,
+        state: c.auth === "oauth" || c.auth === "none" ? "Needs a sign-in on the Host" : "Needs a key",
+        dot: "need",
+      };
     case "error":
       return { name, detail, state: "Can't connect", dot: "err" };
     case "validating":
