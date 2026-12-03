@@ -18,9 +18,8 @@ use rmcp::transport::streamable_http_client::{
 use sse_stream::{Sse, SseStream};
 use url::Url;
 
-use crate::connectors::egress::{
-    Credential, EgressError, EgressHttpClient, EgressRequest, EgressResponse,
-};
+use crate::connectors::credentials::CredentialSource;
+use crate::connectors::egress::{EgressError, EgressHttpClient, EgressRequest, EgressResponse};
 
 const SESSION_ID: &str = "mcp-session-id";
 const LAST_EVENT_ID: &str = "last-event-id";
@@ -29,17 +28,17 @@ const JSON: &str = "application/json";
 
 type Error = StreamableHttpError<EgressError>;
 
-/// One connector's HTTP client: the shared egress client and the credential
-/// this connector sends. rmcp's own `auth_header` is never set.
+/// One connector's HTTP client: the shared egress client and where this
+/// connector's credential comes from. rmcp's own `auth_header` is never set.
 #[derive(Clone)]
 pub(super) struct McpHttpClient {
     egress: Arc<EgressHttpClient>,
-    credential: Option<Credential>,
+    source: Arc<dyn CredentialSource>,
 }
 
 impl McpHttpClient {
-    pub(super) fn new(egress: Arc<EgressHttpClient>, credential: Option<Credential>) -> Self {
-        Self { egress, credential }
+    pub(super) fn new(egress: Arc<EgressHttpClient>, source: Arc<dyn CredentialSource>) -> Self {
+        Self { egress, source }
     }
 
     async fn send(
@@ -53,16 +52,35 @@ impl McpHttpClient {
         let url = Url::parse(uri)
             .map_err(|e| Error::UnexpectedServerResponse(format!("invalid URL: {e}").into()))?;
         headers.extend(custom_headers);
-        self.egress
-            .send(EgressRequest {
-                method,
-                url,
-                headers,
-                body: body.map(Into::into),
-                credential: self.credential.clone(),
-            })
-            .await
-            .map_err(StreamableHttpError::Client)
+        let credential_failed = |e| StreamableHttpError::Client(EgressError::Credential(e));
+        let mut credential = self.source.current().await.map_err(credential_failed)?;
+        let mut retried = false;
+        loop {
+            let response = self
+                .egress
+                .send(EgressRequest {
+                    method: method.clone(),
+                    url: url.clone(),
+                    headers: headers.clone(),
+                    body: body.clone().map(Into::into),
+                    credential: credential.clone(),
+                })
+                .await
+                .map_err(StreamableHttpError::Client)?;
+            // A 401 means the service did nothing with the request, so
+            // sending it again with a better token is safe.
+            let Some(sent) = credential
+                .as_ref()
+                .filter(|_| response.status() == StatusCode::UNAUTHORIZED && !retried)
+            else {
+                return Ok(response);
+            };
+            if !self.source.refused(sent).await.map_err(credential_failed)? {
+                return Ok(response);
+            }
+            credential = self.source.current().await.map_err(credential_failed)?;
+            retried = true;
+        }
     }
 
     async fn post(

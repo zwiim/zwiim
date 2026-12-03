@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{Connectors, McpFactory, UpstreamFactory, ValidateError};
-use crate::connectors::credentials::{save_secrets, MemorySecrets};
+use crate::connectors::credentials::{save_secrets, MemorySecrets, StaticSource};
 use crate::connectors::definition::{from_user, Runtime, UserAuth, UserConnector};
 use crate::connectors::egress::{NetworkClass, SystemResolver};
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
@@ -18,12 +18,32 @@ use crate::db::test_helpers::fresh_in_memory_db;
 use crate::db::AppDatabase;
 use sea_orm::EntityTrait;
 
+pub(super) mod oauth;
+
 pub(super) struct Setup {
     pub(super) db: AppDatabase,
     pub(super) secrets: Arc<MemorySecrets>,
     pub(super) connectors: Connectors,
     pub(super) connector: String,
     _server: Option<HttpServer>,
+}
+
+impl Setup {
+    /// A setup with no server of its own.
+    pub(super) fn new(
+        db: AppDatabase,
+        secrets: Arc<MemorySecrets>,
+        connectors: Connectors,
+        connector: String,
+    ) -> Self {
+        Self {
+            db,
+            secrets,
+            connectors,
+            connector,
+            _server: None,
+        }
+    }
 }
 
 /// A stored connector to `url` with bearer key `key` saved, if any.
@@ -335,7 +355,11 @@ async fn the_factory_refuses_local_servers() {
         rest: serde_json::Map::new(),
     };
     let factory = McpFactory::new(Arc::new(SystemResolver));
-    let err = factory.open(&def, Vec::new(), None).await.err().unwrap();
+    let err = factory
+        .open(&def, Vec::new(), StaticSource::shared(None))
+        .await
+        .err()
+        .unwrap();
     assert!(err.to_string().contains("sandbox"), "{err}");
 }
 

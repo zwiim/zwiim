@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use rmcp::model::{CallToolResult, Tool};
 use rmcp::service::{ClientInitializeError, ServiceError};
+use rmcp::transport::streamable_http_client::StreamableHttpError;
 use serde_json::Value;
 
+use crate::connectors::credentials::CredentialError;
 use crate::connectors::egress::EgressError;
 use crate::connectors::upstream::{CallOutput, ConnectorError, ToolDefinition};
 
@@ -53,6 +55,12 @@ pub(super) fn egress_refusal(error: &(dyn std::error::Error + 'static)) -> Optio
         if let Some(refusal) = cause.downcast_ref::<EgressError>() {
             return Some(refusal.clone());
         }
+        // rmcp's own error holds the client's error without chaining to it.
+        if let Some(StreamableHttpError::Client(refusal)) =
+            cause.downcast_ref::<StreamableHttpError<EgressError>>()
+        {
+            return Some(refusal.clone());
+        }
         source = cause.source();
     }
     None
@@ -69,6 +77,7 @@ pub(super) fn never_sent(error: &EgressError) -> bool {
             | EgressError::InvalidRule { .. }
             | EgressError::Resolve { .. }
             | EgressError::Connect(_)
+            | EgressError::Credential(_)
     )
 }
 
@@ -82,6 +91,23 @@ fn refused(challenge: &str) -> ConnectorError {
     }
 }
 
+/// What a credential that couldn't be had means for the connector.
+fn credential_failure(error: &CredentialError) -> ConnectorError {
+    match error {
+        CredentialError::NeedsReauth => ConnectorError::NeedsReauth,
+        CredentialError::StoreUnavailable(_) => ConnectorError::CredentialStore,
+        other => ConnectorError::Transport(other.to_string()),
+    }
+}
+
+/// The failure of a transport error whose cause is the credential, if so.
+fn credential_cause(error: &(dyn std::error::Error + 'static)) -> Option<ConnectorError> {
+    match egress_refusal(error) {
+        Some(EgressError::Credential(cause)) => Some(credential_failure(&cause)),
+        _ => None,
+    }
+}
+
 pub(super) fn service_error(error: ServiceError) -> ConnectorError {
     if let Some(challenge) = error.auth_challenge() {
         return refused(challenge);
@@ -92,11 +118,14 @@ pub(super) fn service_error(error: ServiceError) -> ConnectorError {
             message: error.message.to_string(),
         },
         ServiceError::TransportClosed => ConnectorError::Closed,
-        ServiceError::TransportSend(error) => ConnectorError::Transport(
-            egress_refusal(error.error.as_ref())
-                .map(|refusal| refusal.to_string())
-                .unwrap_or_else(|| chain(error.error.as_ref())),
-        ),
+        ServiceError::TransportSend(error) => credential_cause(error.error.as_ref())
+            .unwrap_or_else(|| {
+                ConnectorError::Transport(
+                    egress_refusal(error.error.as_ref())
+                        .map(|refusal| refusal.to_string())
+                        .unwrap_or_else(|| chain(error.error.as_ref())),
+                )
+            }),
         other => ConnectorError::Protocol(other.to_string()),
     }
 }
@@ -119,11 +148,15 @@ pub(super) fn init_error(error: ClientInitializeError) -> ConnectorError {
             message: error.message.to_string(),
         },
         ClientInitializeError::ConnectionClosed(_) => ConnectorError::Closed,
-        ClientInitializeError::TransportError { error, .. } => ConnectorError::Transport(
-            egress_refusal(error.error.as_ref())
-                .map(|refusal| refusal.to_string())
-                .unwrap_or_else(|| chain(error.error.as_ref())),
-        ),
+        ClientInitializeError::TransportError { error, .. } => {
+            credential_cause(error.error.as_ref()).unwrap_or_else(|| {
+                ConnectorError::Transport(
+                    egress_refusal(error.error.as_ref())
+                        .map(|refusal| refusal.to_string())
+                        .unwrap_or_else(|| chain(error.error.as_ref())),
+                )
+            })
+        }
         // Neither era worked; the legacy attempt says more about why.
         ClientInitializeError::LegacyFallbackFailed { fallback, .. } => init_error(*fallback),
         other => ConnectorError::Protocol(other.to_string()),

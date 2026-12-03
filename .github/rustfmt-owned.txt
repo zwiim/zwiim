@@ -210,3 +210,8 @@ runtime/host/src/connectors/oauth/support.rs
 runtime/host/src/connectors/fake_mcp/oauth.rs
 runtime/host/src/db/migration/m20261203_000001_connector_oauth.rs
 runtime/host/src/db/entities/oauth_registration.rs
+runtime/host/src/connectors/oauth/tokens.rs
+runtime/host/src/connectors/oauth/tokens/tests.rs
+runtime/host/src/connectors/oauth/source.rs
+runtime/host/src/connectors/oauth/source/tests.rs
+runtime/host/src/connectors/runtime/tests/oauth.rs

@@ -97,7 +97,8 @@ pub enum Auth {
     Static {
         fields: Vec<StaticField>,
     },
-    /// Recognized only so it can be refused by name until OAuth (Phase 4).
+    /// A sign-in the person finishes in a browser; the tokens live in the
+    /// credential store.
     Oauth {
         #[serde(flatten)]
         rest: Map<String, Value>,
@@ -177,8 +178,6 @@ pub enum DefinitionError {
     UnsupportedVersion(u32),
     #[error("local connectors need Zwiim's sandbox, which isn't available yet")]
     StdioRequiresSandbox,
-    #[error("connectors that sign in with OAuth aren't available yet")]
-    OauthNotAvailable,
     #[error("invalid endpoint: {0}")]
     Endpoint(EgressError),
     #[error("{0}")]
@@ -190,7 +189,6 @@ impl DefinitionError {
         match self {
             Self::UnsupportedVersion(_) => "unsupported_zcd_version",
             Self::StdioRequiresSandbox => "stdio_requires_sandbox",
-            Self::OauthNotAvailable => "oauth_not_available",
             Self::Endpoint(_) => "invalid_endpoint",
             Self::Invalid(_) => "invalid_definition",
         }
@@ -289,9 +287,6 @@ impl ConnectorDefinition {
                 "the server URL can't carry credentials or a fragment",
             ));
         }
-        if let Auth::Oauth { .. } = self.auth {
-            return Err(DefinitionError::OauthNotAvailable);
-        }
         if !self.security.filesystem.is_empty() {
             return Err(invalid("filesystem paths are only for local connectors"));
         }
@@ -316,6 +311,13 @@ impl ConnectorDefinition {
             .find(|(rule, e)| e.purpose == Purpose::Mcp && rule.matches(&url))
             .map(|(_, endpoint)| endpoint)
             .ok_or_else(|| invalid("the server URL's origin isn't an mcp endpoint"))?;
+        if let Auth::Oauth { .. } = &self.auth {
+            if !mcp.credentials {
+                return Err(invalid(
+                    "a sign-in needs an mcp endpoint that may receive credentials",
+                ));
+            }
+        }
         if let Auth::Static { fields } = &self.auth {
             // Egress sends one credential header per request.
             if fields.len() != 1 {

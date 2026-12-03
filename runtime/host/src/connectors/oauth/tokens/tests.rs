@@ -1,0 +1,310 @@
+//! Exchanging and refreshing tokens against the fake authorization server,
+//! and keeping them in the credential store.
+
+use axum::routing::post;
+use axum::Router;
+
+use super::super::support::rig;
+use super::*;
+use crate::connectors::credentials::MemorySecrets;
+use crate::connectors::egress::{EgressGuard, EndpointRule, NetworkClass, SystemResolver};
+use crate::connectors::fake_mcp::Switches;
+use crate::db::test_helpers::fresh_in_memory_db;
+
+#[tokio::test]
+async fn the_code_is_exchanged_with_the_verifier_redirect_and_resource() {
+    let rig = rig().await;
+    let db = fresh_in_memory_db().await;
+    let secrets = MemorySecrets::default();
+    let signed = rig.sign_in(&db.conn, &secrets).await;
+
+    // The fake only issues tokens for a code whose verifier, client and
+    // redirect match what the authorization request said.
+    let sent = &rig.auth.token_requests()[0];
+    assert_eq!(sent.form["grant_type"], "authorization_code");
+    assert_eq!(sent.form["client_id"], signed.client.client_id);
+    assert_eq!(sent.form["resource"], signed.found.resource);
+    assert!(sent.form["redirect_uri"].starts_with("http://127.0.0.1:"));
+    assert_eq!(sent.form["code_verifier"].len(), 43);
+    assert!(
+        sent.authorization.is_none(),
+        "a public client sends no secret"
+    );
+
+    let tokens = &signed.stored.tokens;
+    assert!(tokens.refresh_token.is_some());
+    assert!(tokens.expires_at.unwrap() > Utc::now() + Duration::minutes(50));
+    assert_eq!(tokens.scope.as_deref(), Some("read"));
+    let shown = format!("{tokens:?} {:?}", signed.stored);
+    assert!(!shown.contains(&tokens.access_token), "{shown}");
+}
+
+#[tokio::test]
+async fn a_code_with_the_wrong_verifier_is_refused() {
+    let rig = rig().await;
+    let db = fresh_in_memory_db().await;
+    let secrets = MemorySecrets::default();
+    let signed = rig.sign_in(&db.conn, &secrets).await;
+    let egress = rig.egress(&signed.found);
+    let error = exchange(
+        &egress,
+        &signed.client,
+        &signed.found.metadata.token_endpoint,
+        "code-that-was-never-issued",
+        "v",
+        &signed.client.redirect_uri,
+        &signed.found.resource,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "oauth_token");
+}
+
+#[tokio::test]
+async fn a_client_secret_is_sent_as_basic_credentials() {
+    let rig = rig().await;
+    let db = fresh_in_memory_db().await;
+    let secrets = MemorySecrets::default();
+    let mut signed = rig.sign_in(&db.conn, &secrets).await;
+    signed.client.secret = Some("s3:cret".into());
+    let egress = rig.egress(&signed.found);
+    let _ = refresh(
+        &egress,
+        &signed.client,
+        &signed.stored.token_endpoint,
+        &signed.stored.tokens,
+        &signed.stored.resource,
+    )
+    .await
+    .unwrap();
+    let sent = rig.auth.token_requests().pop().unwrap();
+    let expected = STANDARD.encode(format!("{}:s3%3Acret", signed.client.client_id));
+    assert_eq!(sent.authorization, Some(format!("Basic {expected}")));
+}
+
+#[tokio::test]
+async fn a_rotated_refresh_token_replaces_the_old_one() {
+    let rig = rig().await;
+    let db = fresh_in_memory_db().await;
+    let secrets = MemorySecrets::default();
+    let signed = rig.sign_in(&db.conn, &secrets).await;
+    let egress = rig.egress(&signed.found);
+    let old = signed.stored.tokens.clone();
+    let refreshed = |tokens: Tokens| {
+        let (egress, client, stored) = (&egress, &signed.client, &signed.stored);
+        async move {
+            refresh(
+                egress,
+                client,
+                &stored.token_endpoint,
+                &tokens,
+                &stored.resource,
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let rotated = refreshed(old.clone()).await;
+    assert_ne!(rotated.refresh_token, old.refresh_token);
+    assert!(rotated.refresh_token.is_some());
+    assert_ne!(rotated.access_token, old.access_token);
+    // The old one is spent.
+    assert_eq!(
+        refresh(
+            &egress,
+            &signed.client,
+            &signed.stored.token_endpoint,
+            &old,
+            &signed.stored.resource
+        )
+        .await,
+        Err(RefreshError::Refused)
+    );
+
+    // A server that doesn't rotate sends none, and the old one is kept.
+    rig.auth
+        .configure(|s: &mut Switches| s.rotate_refresh = false);
+    let kept = refreshed(rotated.clone()).await;
+    assert_eq!(kept.refresh_token, rotated.refresh_token);
+}
+
+#[tokio::test]
+async fn a_refresh_the_server_refuses_is_refused_and_a_down_server_is_not() {
+    let rig = rig().await;
+    let db = fresh_in_memory_db().await;
+    let secrets = MemorySecrets::default();
+    let signed = rig.sign_in(&db.conn, &secrets).await;
+    let egress = rig.egress(&signed.found);
+    rig.auth.configure(|s| s.fail_next_refresh = true);
+    let result = refresh(
+        &egress,
+        &signed.client,
+        &signed.stored.token_endpoint,
+        &signed.stored.tokens,
+        &signed.stored.resource,
+    )
+    .await;
+    assert_eq!(result, Err(RefreshError::Refused));
+
+    // An address nothing listens on says nothing about the sign-in.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let rule = EndpointRule::new(&origin, true, NetworkClass::Local).unwrap();
+    let down = EgressHttpClient::new(std::sync::Arc::new(EgressGuard::new(
+        vec![rule],
+        std::sync::Arc::new(SystemResolver),
+    )))
+    .unwrap();
+    let result = refresh(
+        &down,
+        &signed.client,
+        &format!("{origin}/token"),
+        &signed.stored.tokens,
+        &signed.stored.resource,
+    )
+    .await;
+    assert!(matches!(result, Err(RefreshError::Failed(_))), "{result:?}");
+}
+
+/// A token endpoint that answers `/token` with `status` and `body`.
+async fn token_endpoint(status: u16, body: String) -> (EgressHttpClient, String) {
+    let router = Router::new().route(
+        "/token",
+        post(move || {
+            let body = body.clone();
+            async move { (axum::http::StatusCode::from_u16(status).unwrap(), body) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let rule = EndpointRule::new(&origin, true, NetworkClass::Local).unwrap();
+    let guard = EgressGuard::new(vec![rule], std::sync::Arc::new(SystemResolver));
+    (
+        EgressHttpClient::new(std::sync::Arc::new(guard)).unwrap(),
+        format!("{origin}/token"),
+    )
+}
+
+fn client() -> Client {
+    Client {
+        client_id: "c".into(),
+        secret: None,
+        kind: crate::connectors::oauth::RegistrationKind::Dcr,
+        redirect_uri: "http://127.0.0.1:1/oauth/callback".into(),
+    }
+}
+
+fn old_tokens() -> Tokens {
+    Tokens {
+        access_token: "old".into(),
+        refresh_token: Some("rt".into()),
+        expires_at: None,
+        scope: None,
+    }
+}
+
+#[tokio::test]
+async fn a_token_response_over_64_kib_is_refused() {
+    let huge = format!(r#"{{"access_token":"{}"}}"#, "a".repeat(70 * 1024));
+    let (egress, endpoint) = token_endpoint(200, huge).await;
+    let result = refresh(&egress, &client(), &endpoint, &old_tokens(), "r").await;
+    assert!(matches!(result, Err(RefreshError::Failed(_))), "{result:?}");
+
+    let ok = r#"{"access_token":"new","token_type":"Bearer","expires_in":"120"}"#;
+    let (egress, endpoint) = token_endpoint(200, ok.into()).await;
+    let tokens = refresh(&egress, &client(), &endpoint, &old_tokens(), "r")
+        .await
+        .unwrap();
+    assert_eq!(tokens.access_token, "new");
+    assert_eq!(tokens.refresh_token.as_deref(), Some("rt"), "kept");
+    assert!(tokens.expires_at.is_some());
+}
+
+#[tokio::test]
+async fn an_answer_that_isnt_a_bearer_token_is_not_used() {
+    for body in [
+        r#"{"access_token":"x","token_type":"mac"}"#,
+        r#"{"token_type":"Bearer"}"#,
+        r#"{"access_token":""}"#,
+        "not json",
+    ] {
+        let (egress, endpoint) = token_endpoint(200, body.into()).await;
+        let result = refresh(&egress, &client(), &endpoint, &old_tokens(), "r").await;
+        assert!(matches!(result, Err(RefreshError::Failed(_))), "{body}");
+    }
+    // 4xx is a no from the server; 5xx and "slow down" are not.
+    for (status, refused) in [(400, true), (401, true), (429, false), (503, false)] {
+        let (egress, endpoint) = token_endpoint(status, "{}".into()).await;
+        let result = refresh(&egress, &client(), &endpoint, &old_tokens(), "r").await;
+        assert_eq!(
+            matches!(result, Err(RefreshError::Refused)),
+            refused,
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn tokens_are_kept_per_connector_and_only_for_their_issuer() {
+    let secrets = MemorySecrets::default();
+    let stored = |issuer: &str, access: &str| Stored {
+        issuer: issuer.into(),
+        token_endpoint: "https://a.example/token".into(),
+        resource: "https://r.example/mcp".into(),
+        tokens: Tokens {
+            access_token: access.into(),
+            ..old_tokens()
+        },
+    };
+    save_tokens(&secrets, "c1", &stored("https://a.example", "one")).unwrap();
+    save_tokens(&secrets, "c2", &stored("https://a.example", "two")).unwrap();
+    assert_eq!(
+        secrets.names(),
+        ["connector:c1:oauth", "connector:c2:oauth"]
+    );
+    assert_eq!(
+        load_tokens(&secrets, "c1", "https://a.example")
+            .unwrap()
+            .tokens
+            .access_token,
+        "one"
+    );
+    // Another issuer's tokens are never handed over, nor are missing ones.
+    assert_eq!(
+        load_tokens(&secrets, "c1", "https://b.example").unwrap_err(),
+        CredentialError::NeedsReauth
+    );
+    assert_eq!(
+        load_tokens(&secrets, "c3", "https://a.example").unwrap_err(),
+        CredentialError::NeedsReauth
+    );
+    secrets.set("connector:c4:oauth", "not json").unwrap();
+    assert_eq!(
+        load_tokens(&secrets, "c4", "https://a.example").unwrap_err(),
+        CredentialError::NeedsReauth
+    );
+    // The values show up for redaction, and go when the sign-in does.
+    assert_eq!(token_values(&secrets, "c1"), ["one", "rt"]);
+    delete_tokens(&secrets, "c1").unwrap();
+    delete_tokens(&secrets, "c1").unwrap();
+    assert_eq!(
+        secrets.names(),
+        ["connector:c2:oauth", "connector:c4:oauth"]
+    );
+
+    secrets
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        load_tokens(&secrets, "c2", "https://a.example")
+            .unwrap_err()
+            .code(),
+        "credential_store_unavailable"
+    );
+}

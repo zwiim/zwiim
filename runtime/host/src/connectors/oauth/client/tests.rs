@@ -211,7 +211,7 @@ async fn a_manual_secret_goes_to_the_keychain_not_the_db() {
     assert_eq!(client.secret.as_deref(), Some("s3cret"));
 
     let name = secret_name(&c.metadata.issuer);
-    assert_eq!(c.secrets.names(), [name.clone()]);
+    assert_eq!(c.secrets.names(), std::slice::from_ref(&name));
     assert_eq!(c.secrets.get(&name).unwrap().as_deref(), Some("s3cret"));
     let stored = registration(&c.db.conn, &c.metadata.issuer)
         .await

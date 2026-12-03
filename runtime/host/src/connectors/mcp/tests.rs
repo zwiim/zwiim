@@ -9,6 +9,7 @@ use serde_json::{json, Map};
 use url::Url;
 
 use super::McpUpstream;
+use crate::connectors::credentials::StaticSource;
 use crate::connectors::egress::{
     Credential, EgressGuard, EgressHttpClient, EndpointRule, NetworkClass, SystemResolver,
 };
@@ -32,7 +33,7 @@ async fn connect(fake: &FakeMcp) -> (HttpServer, McpUpstream) {
     let url = Url::parse(&server.url()).unwrap();
     let egress = egress_for(&format!("http://{}", server.addr()));
     let credential = Credential::new(AUTHORIZATION, "Bearer t0ken").unwrap();
-    let upstream = McpUpstream::connect_http(&url, egress, Some(credential))
+    let upstream = McpUpstream::connect_http(&url, egress, StaticSource::shared(Some(credential)))
         .await
         .unwrap_or_else(|e| panic!("{:?}: {e}", fake.era()));
     (server, upstream)
@@ -98,7 +99,7 @@ async fn an_unknown_version_is_reported_with_what_the_server_supports() {
     let server = fake.serve_http().await;
     let url = Url::parse(&server.url()).unwrap();
     let egress = egress_for(&format!("http://{}", server.addr()));
-    let error = McpUpstream::connect_http(&url, egress, None)
+    let error = McpUpstream::connect_http(&url, egress, StaticSource::shared(None))
         .await
         .err()
         .unwrap();
@@ -264,7 +265,7 @@ async fn a_refused_origin_is_never_contacted() {
     let url = Url::parse(&server.url()).unwrap();
     // The connector's only endpoint is another port.
     let egress = egress_for("http://127.0.0.1:1");
-    let error = McpUpstream::connect_http(&url, egress, None)
+    let error = McpUpstream::connect_http(&url, egress, StaticSource::shared(None))
         .await
         .err()
         .unwrap();

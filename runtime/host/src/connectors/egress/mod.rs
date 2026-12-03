@@ -25,6 +25,8 @@ use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::Method;
 use url::{Host, Url};
 
+use super::credentials::CredentialError;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Redirects followed for one request: same-origin ones, or, for discovery,
 /// any that pass the guard.
@@ -63,6 +65,9 @@ pub enum EgressError {
         status: u16,
         location: Option<String>,
     },
+    /// The request's credential couldn't be had, so nothing was sent.
+    #[error(transparent)]
+    Credential(CredentialError),
     #[error("the response is larger than {limit} bytes")]
     BodyTooLarge { limit: usize },
     #[error("{0}")]
@@ -197,10 +202,13 @@ impl EgressGuard {
         if !url.username().is_empty() || url.password().is_some() {
             return Err(EgressError::NotAllowed { origin });
         }
+        // An origin may be listed once for each purpose, and it may take
+        // credentials if any of them says so.
         let rule = self
             .rules
             .iter()
-            .find(|rule| rule.matches(url))
+            .filter(|rule| rule.matches(url))
+            .max_by_key(|rule| rule.credentials)
             .ok_or(EgressError::NotAllowed { origin })?;
         if let Some(ip) = literal_ip(&rule.host) {
             check_addr(&rule.host.to_string(), ip, rule.network_class)?;
@@ -367,7 +375,7 @@ impl reqwest::dns::Resolve for GuardResolver {
 
 /// A secret sent as one request header, only to origins whose rule allows
 /// credentials.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credential {
     header: HeaderName,
     value: HeaderValue,

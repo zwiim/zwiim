@@ -165,6 +165,15 @@ pub enum ConnectorError {
     /// and was sent no key: it wants a sign-in, which Zwiim doesn't do yet.
     #[error("the service needs a sign-in (OAuth), which Zwiim doesn't support yet")]
     SignInRequired,
+    /// The sign-in has ended: Sign in again.
+    #[error("the sign-in has ended; sign in again")]
+    NeedsReauth,
+    /// The keychain wouldn't give up the credential.
+    #[error(
+        "the keychain on the Host's computer is locked, so the connector's credential can't be \
+         read. Unlock it and try again"
+    )]
+    CredentialStore,
 }
 
 /// Why a call has no [`CallOutput`].

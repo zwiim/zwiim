@@ -743,3 +743,27 @@ async fn a_credentialed_request_still_follows_no_redirect() {
         "{err:?}"
     );
 }
+
+#[test]
+fn an_origin_listed_for_several_purposes_may_take_credentials_if_one_says_so() {
+    let guard = EgressGuard::new(
+        vec![
+            EndpointRule::new("https://auth.example.com", false, NetworkClass::Public).unwrap(),
+            EndpointRule::new("https://auth.example.com", true, NetworkClass::Public).unwrap(),
+            EndpointRule::new("https://other.example.com", false, NetworkClass::Public).unwrap(),
+        ],
+        resolver(&[]),
+    );
+    assert!(
+        guard
+            .check_url(&url("https://auth.example.com/token"))
+            .unwrap()
+            .credentials
+    );
+    assert!(
+        !guard
+            .check_url(&url("https://other.example.com/x"))
+            .unwrap()
+            .credentials
+    );
+}

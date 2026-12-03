@@ -6,13 +6,16 @@
 //! store.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
+use async_trait::async_trait;
 use http::HeaderName;
 
 use super::definition::{Auth, StaticField};
 use super::egress::Credential;
+use super::oauth;
 use super::store::CredentialStore;
 
 /// Where secret values are kept. [`Keychain`] in the Host; tests use their own.
@@ -121,6 +124,13 @@ pub enum CredentialError {
     Invalid(String),
     #[error("the credential store is unavailable: {0}")]
     StoreUnavailable(String),
+    /// A sign-in that can't go on: no tokens, an issuer other than the one
+    /// signed in with, or a refresh the server refused.
+    #[error("Sign in again")]
+    NeedsReauth,
+    /// A refresh that couldn't be tried or finished, with the tokens kept.
+    #[error("couldn't refresh the sign-in: {0}")]
+    Refresh(String),
 }
 
 impl CredentialError {
@@ -129,12 +139,55 @@ impl CredentialError {
             Self::Missing(_) => "credential_missing",
             Self::Unknown(_) | Self::Invalid(_) => "invalid_credential",
             Self::StoreUnavailable(_) => "credential_store_unavailable",
+            Self::NeedsReauth => "needs_reauth",
+            Self::Refresh(_) => "credential_refresh_failed",
         }
     }
 }
 
-fn secret_name(connector_id: &str, field: &str) -> String {
+pub(super) fn secret_name(connector_id: &str, field: &str) -> String {
     format!("connector:{connector_id}:{field}")
+}
+
+/// The credential for each request a connector sends. A static key is the
+/// same every time; an OAuth token may need refreshing first.
+#[async_trait]
+pub trait CredentialSource: Send + Sync {
+    /// The header for the next request, refreshed first when it expires
+    /// within 60 s. `None` when the connector sends none.
+    async fn current(&self) -> Result<Option<Credential>, CredentialError>;
+
+    /// The service refused `sent` (a 401). Refreshes once: `Ok(true)` means
+    /// [`Self::current`] now has something better to send, `Ok(false)` that
+    /// nothing is better.
+    async fn refused(&self, sent: &Credential) -> Result<bool, CredentialError>;
+
+    /// Whether requests carry a credential at all.
+    fn is_keyed(&self) -> bool;
+}
+
+/// A key the user entered, or none.
+pub struct StaticSource(Option<Credential>);
+
+impl StaticSource {
+    pub fn shared(credential: Option<Credential>) -> Arc<dyn CredentialSource> {
+        Arc::new(Self(credential))
+    }
+}
+
+#[async_trait]
+impl CredentialSource for StaticSource {
+    async fn current(&self) -> Result<Option<Credential>, CredentialError> {
+        Ok(self.0.clone())
+    }
+
+    async fn refused(&self, _sent: &Credential) -> Result<bool, CredentialError> {
+        Ok(false)
+    }
+
+    fn is_keyed(&self) -> bool {
+        self.0.is_some()
+    }
 }
 
 fn fields(auth: &Auth) -> &[StaticField] {
@@ -226,6 +279,9 @@ pub fn delete_secrets(
             .delete(&secret_name(connector_id, &field.name))
             .map_err(CredentialError::StoreUnavailable)?;
     }
+    if let Auth::Oauth { .. } = auth {
+        oauth::delete_tokens(store, connector_id)?;
+    }
     Ok(())
 }
 
@@ -239,6 +295,11 @@ pub fn redact(store: &dyn SecretStore, connector_id: &str, auth: &Auth, text: &s
             if !value.is_empty() {
                 text = text.replace(&value, "[redacted]");
             }
+        }
+    }
+    if let Auth::Oauth { .. } = auth {
+        for token in oauth::token_values(store, connector_id) {
+            text = text.replace(&token, "[redacted]");
         }
     }
     text

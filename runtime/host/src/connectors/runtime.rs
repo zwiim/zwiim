@@ -16,11 +16,12 @@ use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
 use url::Url;
 
-use super::credentials::{self, CredentialError, SecretStore};
+use super::credentials::{self, CredentialError, CredentialSource, SecretStore, StaticSource};
 use super::definition::{self, Auth, ConnectorDefinition, DefinitionError, Runtime, UserConnector};
-use super::egress::{Credential, EgressGuard, EgressHttpClient, EndpointRule, Resolver};
+use super::egress::{EgressGuard, EgressHttpClient, EndpointRule, Resolver};
 use super::executions::Execution;
 use super::mcp::McpUpstream;
+use super::oauth::{self, OauthError, OauthSource, TokenCell};
 use super::store::{self, ConnectorStatus, RevocationStep, SnapshotChanges, StoreError};
 use super::upstream::{ConnectorError, ShutdownReason, Upstream};
 
@@ -34,8 +35,13 @@ pub trait UpstreamFactory: Send + Sync {
         &self,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
-        credential: Option<Credential>,
+        source: Arc<dyn CredentialSource>,
     ) -> Result<Arc<dyn Upstream>, ConnectorError>;
+
+    /// The egress client for `endpoints`, which a refresh of an OAuth sign-in
+    /// sends its requests through.
+    fn egress(&self, endpoints: Vec<EndpointRule>)
+        -> Result<Arc<EgressHttpClient>, ConnectorError>;
 }
 
 /// Remote MCP over Streamable HTTP, through the connector's egress rules.
@@ -56,22 +62,29 @@ impl UpstreamFactory for McpFactory {
         &self,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
-        credential: Option<Credential>,
+        source: Arc<dyn CredentialSource>,
     ) -> Result<Arc<dyn Upstream>, ConnectorError> {
         match &definition.runtime {
             Runtime::McpHttp { url, .. } => {
                 let url = Url::parse(url).map_err(|e| ConnectorError::Protocol(e.to_string()))?;
-                let guard = Arc::new(EgressGuard::new(endpoints, self.resolver.clone()));
-                let egress = EgressHttpClient::new(guard)
-                    .map_err(|e| ConnectorError::Transport(e.to_string()))?;
-                let upstream =
-                    McpUpstream::connect_http(&url, Arc::new(egress), credential).await?;
+                let egress = self.egress(endpoints)?;
+                let upstream = McpUpstream::connect_http(&url, egress, source).await?;
                 Ok(Arc::new(upstream))
             }
             Runtime::McpStdio { .. } => Err(ConnectorError::Protocol(
                 "local connectors need Zwiim's sandbox, which isn't available yet".into(),
             )),
         }
+    }
+
+    fn egress(
+        &self,
+        endpoints: Vec<EndpointRule>,
+    ) -> Result<Arc<EgressHttpClient>, ConnectorError> {
+        let guard = Arc::new(EgressGuard::new(endpoints, self.resolver.clone()));
+        EgressHttpClient::new(guard)
+            .map(Arc::new)
+            .map_err(|e| ConnectorError::Transport(e.to_string()))
     }
 }
 
@@ -88,12 +101,16 @@ pub struct ConnectorRuntime {
     /// tools, whether it is usable, or a grant. Every connector shares it,
     /// so one change makes every proxy list again. Proxies wait on it.
     revision: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The OAuth tokens in use, shared by every upstream this connector
+    /// opens, so a refresh is done once.
+    oauth: Arc<TokenCell>,
 }
 
 impl ConnectorRuntime {
     fn new(revision: Arc<tokio::sync::watch::Sender<u64>>) -> Self {
         Self {
             shared: Default::default(),
+            oauth: Default::default(),
             breaker: Default::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(gateway::CALL_SLOTS)),
             blocked: Default::default(),
@@ -251,6 +268,11 @@ impl RevokeError {
     }
 }
 
+/// A credential store that wouldn't open while a request needed it.
+fn locked() -> CredentialError {
+    CredentialError::StoreUnavailable("the keychain is locked".into())
+}
+
 /// Shown on a connector whose secrets couldn't be deleted yet.
 const WAITING_FOR_STORE: &str = "Waiting for the keychain to remove credentials";
 
@@ -336,6 +358,10 @@ impl Connectors {
                 self.refused(&connector).await?;
                 return Err(ValidateError::KeyRefused);
             }
+            Err(ValidateError::Credential(CredentialError::NeedsReauth)) => {
+                self.refused(&connector).await?;
+                return Err(ValidateError::Credential(CredentialError::NeedsReauth));
+            }
             Err(e) => {
                 // A credential store that won't open may only be locked.
                 let recorded = match &e {
@@ -357,6 +383,15 @@ impl Connectors {
                 let _ = upstream.shutdown(ShutdownReason::Idle).await;
                 self.refused(&connector).await?;
                 return Err(ValidateError::KeyRefused);
+            }
+            Err(ConnectorError::NeedsReauth) => {
+                let _ = upstream.shutdown(ShutdownReason::Idle).await;
+                self.refused(&connector).await?;
+                return Err(ValidateError::Credential(CredentialError::NeedsReauth));
+            }
+            Err(ConnectorError::CredentialStore) => {
+                let _ = upstream.shutdown(ShutdownReason::Idle).await;
+                return Err(ValidateError::Credential(locked()));
             }
             Err(e) => {
                 let _ = upstream.shutdown(ShutdownReason::Idle).await;
@@ -426,13 +461,18 @@ impl Connectors {
         if definition.hash() != connector.definition_hash {
             return Err(ValidateError::DefinitionChanged);
         }
-        let credential = credentials::credential(&*self.secrets, &connector.id, &definition.auth)
-            .map_err(ValidateError::Credential)?;
         let endpoints = store::endpoint_rules(&self.db, &connector.id).await?;
-        timeout(self.factory.open(&definition, endpoints, credential))
+        let source = self
+            .credential_source(connector, &definition, &endpoints)
+            .await?;
+        timeout(self.factory.open(&definition, endpoints, source))
             .await
             .map_err(|e| match e {
                 ConnectorError::KeyRefused => ValidateError::KeyRefused,
+                ConnectorError::NeedsReauth => {
+                    ValidateError::Credential(CredentialError::NeedsReauth)
+                }
+                ConnectorError::CredentialStore => ValidateError::Credential(locked()),
                 e => ValidateError::Failed(credentials::redact(
                     &*self.secrets,
                     &connector.id,
@@ -442,9 +482,60 @@ impl Connectors {
             })
     }
 
-    /// Marks `connector` as needing a new key: its service refused this one.
+    /// Where `connector`'s requests get their credential: its key, or its
+    /// OAuth sign-in, which has to exist and be with the issuer it was made
+    /// with.
+    async fn credential_source(
+        &self,
+        connector: &store::Connector,
+        definition: &ConnectorDefinition,
+        endpoints: &[EndpointRule],
+    ) -> Result<Arc<dyn CredentialSource>, ValidateError> {
+        if !matches!(definition.auth, Auth::Oauth { .. }) {
+            let credential =
+                credentials::credential(&*self.secrets, &connector.id, &definition.auth)
+                    .map_err(ValidateError::Credential)?;
+            return Ok(StaticSource::shared(credential));
+        }
+        let needs_sign_in = || ValidateError::Credential(CredentialError::NeedsReauth);
+        let issuer = connector
+            .oauth_issuer
+            .as_deref()
+            .ok_or_else(needs_sign_in)?;
+        let client = oauth::registered_client(&self.db, &*self.secrets, issuer)
+            .await
+            .map_err(|e| match e {
+                OauthError::ClientNeeded => needs_sign_in(),
+                OauthError::StoreUnavailable(cause) => {
+                    ValidateError::Credential(CredentialError::StoreUnavailable(cause))
+                }
+                other => ValidateError::Failed(other.to_string()),
+            })?;
+        let egress = self
+            .factory
+            .egress(endpoints.to_vec())
+            .map_err(|e| ValidateError::Failed(e.to_string()))?;
+        let source = OauthSource::open(
+            self.runtime(&connector.id).oauth.clone(),
+            self.secrets.clone(),
+            &connector.id,
+            issuer,
+            egress,
+            client,
+        )
+        .await
+        .map_err(ValidateError::Credential)?;
+        Ok(source)
+    }
+
+    /// Marks `connector` as needing a new key, or a new sign-in: its service
+    /// refused this one.
     async fn refused(&self, connector: &store::Connector) -> Result<(), StoreError> {
-        let message = ValidateError::KeyRefused.to_string();
+        let auth = store::definition_auth(&self.db, &connector.definition_id).await?;
+        let message = match auth {
+            Some(Auth::Oauth { .. }) => CredentialError::NeedsReauth.to_string(),
+            _ => ValidateError::KeyRefused.to_string(),
+        };
         self.set_status(connector, ConnectorStatus::NeedsReauth, Some(&message))
             .await
     }

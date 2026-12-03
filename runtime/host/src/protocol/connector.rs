@@ -221,6 +221,16 @@ fn credential_error(e: &CredentialError) -> ZwiimError {
             tracing::warn!("[connectors] credential store unavailable: {cause}");
             ZwiimError::keychain_unavailable()
         }
+        CredentialError::NeedsReauth => ZwiimError::new(
+            StatusCode::BAD_GATEWAY,
+            "connection_failed",
+            "The sign-in has ended; sign in again",
+        ),
+        CredentialError::Refresh(_) => ZwiimError::new(
+            StatusCode::BAD_GATEWAY,
+            "connection_failed",
+            "Couldn't renew the sign-in; try again",
+        ),
     }
 }
 

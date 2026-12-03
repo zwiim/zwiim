@@ -1,0 +1,284 @@
+//! Tokens (RFC 6749 §4.1.3, §6, with `resource` from RFC 8707): getting them
+//! from the authorization server, and keeping them in the credential store
+//! under `connector:<id>:oauth`, bound to the issuer they came from. Never in
+//! the database, never in a log or an error message.
+
+use std::fmt;
+
+use axum::body::Bytes;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use chrono::{DateTime, Duration, Utc};
+use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use http::{HeaderMap, HeaderValue, Method};
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use super::{Client, OauthError};
+use crate::connectors::credentials::{secret_name, CredentialError, SecretStore};
+use crate::connectors::egress::{Credential, EgressHttpClient, EgressRequest};
+
+/// The most a token response may be.
+const MAX_TOKEN_BYTES: usize = 64 * 1024;
+
+/// The part of the credential store entry's name after the connector's id.
+const FIELD: &str = "oauth";
+
+/// What the authorization server issued.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tokens {
+    pub access_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+impl fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tokens")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What is kept for a connector: its tokens, the issuer they belong to, and
+/// where to refresh them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stored {
+    pub issuer: String,
+    pub token_endpoint: String,
+    /// The `resource` the tokens were asked for.
+    pub resource: String,
+    #[serde(flatten)]
+    pub tokens: Tokens,
+}
+
+impl fmt::Debug for Stored {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Stored")
+            .field("issuer", &self.issuer)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a refresh gave nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefreshError {
+    /// The server said no: the sign-in is over.
+    Refused,
+    /// It couldn't be asked, or didn't answer properly. The tokens stay.
+    Failed(String),
+}
+
+/// Trades the authorization `code` for tokens. `redirect_uri` is the one the
+/// authorization request used, exactly.
+#[allow(clippy::too_many_arguments)]
+pub async fn exchange(
+    egress: &EgressHttpClient,
+    client: &Client,
+    token_endpoint: &str,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+    resource: &str,
+) -> Result<Tokens, OauthError> {
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", redirect_uri),
+        ("code_verifier", verifier),
+        ("resource", resource),
+    ];
+    request(egress, client, token_endpoint, &form)
+        .await
+        .map_err(|e| match e {
+            RefreshError::Refused => {
+                OauthError::Token("the sign-in server didn't accept the sign-in".into())
+            }
+            RefreshError::Failed(why) => {
+                OauthError::Token(format!("the sign-in server couldn't be asked: {why}"))
+            }
+        })
+}
+
+/// Asks for new tokens with `tokens`' refresh token. It keeps the old
+/// refresh token when the server sends none, and takes the new one when it
+/// rotates.
+pub async fn refresh(
+    egress: &EgressHttpClient,
+    client: &Client,
+    token_endpoint: &str,
+    tokens: &Tokens,
+    resource: &str,
+) -> Result<Tokens, RefreshError> {
+    let Some(refresh_token) = tokens.refresh_token.as_deref() else {
+        return Err(RefreshError::Refused);
+    };
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("resource", resource),
+    ];
+    let mut fresh = request(egress, client, token_endpoint, &form).await?;
+    if fresh.refresh_token.is_none() {
+        fresh.refresh_token = tokens.refresh_token.clone();
+    }
+    Ok(fresh)
+}
+
+/// One request to the token endpoint, with the client's own credentials. It
+/// follows no redirects.
+async fn request(
+    egress: &EgressHttpClient,
+    client: &Client,
+    token_endpoint: &str,
+    form: &[(&str, &str)],
+) -> Result<Tokens, RefreshError> {
+    let failed = |why: &str| RefreshError::Failed(why.to_string());
+    let url = Url::parse(token_endpoint).map_err(|_| failed("the token address isn't a URL"))?;
+    let body = form_body(&client.client_id, form);
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/x-www-form-urlencoded"),
+    );
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    // A client with a secret proves it as RFC 6749 §2.3.1 says.
+    let credential = client
+        .secret
+        .as_deref()
+        .map(|secret| {
+            let encode = |s: &str| urlencoding::encode(s).into_owned();
+            let pair = format!("{}:{}", encode(&client.client_id), encode(secret));
+            Credential::new(AUTHORIZATION, &format!("Basic {}", STANDARD.encode(pair)))
+        })
+        .transpose()
+        .map_err(|_| failed("the client secret can't be sent"))?;
+    let response = egress
+        .send_no_redirects(EgressRequest {
+            method: Method::POST,
+            url,
+            headers,
+            body: Some(body),
+            credential,
+        })
+        .await
+        .map_err(|e| RefreshError::Failed(e.to_string()))?;
+    let status = response.status();
+    // The server understood the request and said no, unless it is only busy.
+    let refused = status.is_client_error() && !matches!(status.as_u16(), 408 | 429);
+    if !status.is_success() {
+        return Err(if refused {
+            RefreshError::Refused
+        } else {
+            RefreshError::Failed(format!("it answered {status}"))
+        });
+    }
+    let bytes = response
+        .bytes_up_to(MAX_TOKEN_BYTES)
+        .await
+        .map_err(|e| RefreshError::Failed(e.to_string()))?;
+    parse(&bytes, Utc::now()).ok_or_else(|| failed("its answer wasn't a token"))
+}
+
+fn form_body(client_id: &str, form: &[(&str, &str)]) -> Bytes {
+    let mut body = url::form_urlencoded::Serializer::new(String::new());
+    body.append_pair("client_id", client_id);
+    for (name, value) in form {
+        body.append_pair(name, value);
+    }
+    Bytes::from(body.finish())
+}
+
+fn parse(body: &[u8], now: DateTime<Utc>) -> Option<Tokens> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(kind) = text("token_type") {
+        if !kind.eq_ignore_ascii_case("bearer") {
+            return None;
+        }
+    }
+    let expires_in = value.get("expires_in").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64))
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    });
+    Some(Tokens {
+        access_token: text("access_token")?,
+        refresh_token: text("refresh_token"),
+        expires_at: expires_in
+            .and_then(|secs| i64::try_from(secs).ok())
+            .and_then(Duration::try_seconds)
+            .map(|secs| now + secs),
+        scope: text("scope"),
+    })
+}
+
+/// Keeps `stored` as connector `connector_id`'s sign-in.
+pub fn save_tokens(
+    store: &dyn SecretStore,
+    connector_id: &str,
+    stored: &Stored,
+) -> Result<(), CredentialError> {
+    let json =
+        serde_json::to_string(stored).map_err(|_| CredentialError::Invalid(FIELD.to_string()))?;
+    store
+        .set(&secret_name(connector_id, FIELD), &json)
+        .map_err(CredentialError::StoreUnavailable)
+}
+
+/// Connector `connector_id`'s sign-in, if it is one with `issuer`. A store
+/// that won't open is its own error; nothing kept, kept for another issuer
+/// or unreadable all mean signing in again.
+pub fn load_tokens(
+    store: &dyn SecretStore,
+    connector_id: &str,
+    issuer: &str,
+) -> Result<Stored, CredentialError> {
+    let json = store
+        .get(&secret_name(connector_id, FIELD))
+        .map_err(CredentialError::StoreUnavailable)?
+        .ok_or(CredentialError::NeedsReauth)?;
+    let stored: Stored = serde_json::from_str(&json).map_err(|_| CredentialError::NeedsReauth)?;
+    if stored.issuer != issuer {
+        return Err(CredentialError::NeedsReauth);
+    }
+    Ok(stored)
+}
+
+/// Forgets connector `connector_id`'s sign-in; none kept is fine.
+pub fn delete_tokens(store: &dyn SecretStore, connector_id: &str) -> Result<(), CredentialError> {
+    store
+        .delete(&secret_name(connector_id, FIELD))
+        .map_err(CredentialError::StoreUnavailable)
+}
+
+/// The token values kept for `connector_id`, for redacting. Best effort.
+pub(crate) fn token_values(store: &dyn SecretStore, connector_id: &str) -> Vec<String> {
+    let Ok(Some(json)) = store.get(&secret_name(connector_id, FIELD)) else {
+        return Vec::new();
+    };
+    let Ok(stored) = serde_json::from_str::<Stored>(&json) else {
+        return Vec::new();
+    };
+    [
+        Some(stored.tokens.access_token),
+        stored.tokens.refresh_token,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|token| !token.is_empty())
+    .collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -144,16 +144,7 @@ async fn choose(
         let replaced = stored.kind == RegistrationKind::Manual && manual.is_some();
         let moved = stored.kind == RegistrationKind::Dcr && stored.redirect_uri != redirect_uri;
         if !replaced && !moved {
-            let secret = match &stored.secret_ref {
-                Some(name) => secrets.get(name).map_err(OauthError::StoreUnavailable)?,
-                None => None,
-            };
-            return Ok(Client {
-                client_id: stored.client_id,
-                secret,
-                kind: stored.kind,
-                redirect_uri: stored.redirect_uri,
-            });
+            return client_of(secrets, stored);
         }
     }
     if let Some(endpoint) = &metadata.registration_endpoint {
@@ -176,6 +167,32 @@ async fn choose(
     let mut client = remember(manual.client_id, RegistrationKind::Manual, secret_ref).await?;
     client.secret = manual.client_secret;
     Ok(client)
+}
+
+fn client_of(secrets: &dyn SecretStore, stored: Registration) -> Result<Client, OauthError> {
+    let secret = match &stored.secret_ref {
+        Some(name) => secrets.get(name).map_err(OauthError::StoreUnavailable)?,
+        None => None,
+    };
+    Ok(Client {
+        client_id: stored.client_id,
+        secret,
+        kind: stored.kind,
+        redirect_uri: stored.redirect_uri,
+    })
+}
+
+/// The client already registered for `issuer`, to refresh tokens with.
+/// `oauth_client_needed` when there is none.
+pub async fn registered_client(
+    db: &DatabaseConnection,
+    secrets: &dyn SecretStore,
+    issuer: &str,
+) -> Result<Client, OauthError> {
+    match registration(db, issuer).await.map_err(internal)? {
+        Some(stored) => client_of(secrets, stored),
+        None => Err(OauthError::ClientNeeded),
+    }
 }
 
 /// Dynamic client registration as a public native client with the exact

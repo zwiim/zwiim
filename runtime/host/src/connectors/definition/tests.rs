@@ -161,15 +161,21 @@ fn a_definition_survives_storage_unchanged() {
 }
 
 #[test]
-fn local_servers_and_oauth_are_refused_by_name() {
+fn local_servers_are_refused_by_name() {
     let mut stdio = linear();
     stdio["runtime"] = json!({ "kind": "mcp_stdio",
         "package": { "type": "npm", "name": "x", "version": "1.0.0" }, "args": [] });
     assert_eq!(code(stdio), "stdio_requires_sandbox");
+}
 
+#[test]
+fn an_oauth_definition_needs_an_endpoint_that_may_take_the_token() {
     let mut oauth = linear();
     oauth["auth"] = json!({ "kind": "oauth", "oauth": { "discovery": "mcp" } });
-    assert_eq!(code(oauth), "oauth_not_available");
+    parse(&oauth).expect("OAuth is accepted");
+
+    oauth["security"]["endpoints"][0]["credentials"] = json!(false);
+    assert_eq!(code(oauth), "invalid_definition");
 }
 
 #[test]

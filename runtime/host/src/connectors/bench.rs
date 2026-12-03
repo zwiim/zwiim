@@ -32,6 +32,7 @@ use serde_json::{json, Map};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use url::Url;
 
+use super::credentials::StaticSource;
 use super::egress::SystemResolver;
 use super::egress::{Credential, EgressGuard, EgressHttpClient, EndpointRule, NetworkClass};
 use super::fake_mcp::{Era, FakeMcp};
@@ -186,7 +187,7 @@ fn egress_for(urls: &[Url]) -> Arc<EgressHttpClient> {
 
 async fn open(url: &Url, egress: &Arc<EgressHttpClient>) -> McpUpstream {
     let credential = Credential::new(AUTHORIZATION, "Bearer bench").unwrap();
-    McpUpstream::connect_http(url, egress.clone(), Some(credential))
+    McpUpstream::connect_http(url, egress.clone(), StaticSource::shared(Some(credential)))
         .await
         .unwrap()
 }

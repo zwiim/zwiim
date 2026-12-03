@@ -9,9 +9,13 @@ mod discovery;
 mod metadata;
 mod pkce;
 mod registration;
+mod source;
+mod tokens;
 
 pub use callback::{CallbackListener, CALLBACK_DEADLINE, CALLBACK_PATH};
-pub use client::{choose_client, secret_name, Client, ManualClient, CIMD_CLIENT_ID};
+pub use client::{
+    choose_client, registered_client, secret_name, Client, ManualClient, CIMD_CLIENT_ID,
+};
 pub use discovery::{discover, Discovered};
 pub use metadata::{
     challenge_param, resource_metadata_candidates, resource_metadata_url,
@@ -20,6 +24,11 @@ pub use metadata::{
 pub use pkce::{new_state, Pkce};
 pub use registration::{
     forget_registration, registration, save_registration, Registration, RegistrationKind,
+};
+pub use source::{OauthSource, TokenCell};
+pub(crate) use tokens::token_values;
+pub use tokens::{
+    delete_tokens, exchange, load_tokens, refresh, save_tokens, RefreshError, Stored, Tokens,
 };
 
 /// Why a sign-in step failed. `code()` is the stable name clients see; the
@@ -70,6 +79,6 @@ impl OauthError {
 }
 
 #[cfg(test)]
-mod support;
+pub(crate) mod support;
 #[cfg(test)]
 mod tests;
