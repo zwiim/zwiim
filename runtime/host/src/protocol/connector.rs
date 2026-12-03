@@ -1,7 +1,8 @@
 //! Zwiim-owned: the connector platform's `/zwiim/v1` operations (connector
 //! design r3 §10). `connector.list`, `connector.create`,
 //! `connector.validate`, `connector.set_secret`, `connector.revoke`,
-//! `connector.sign_in.start`, `connector.sign_in.cancel`, `connector.tools`, and the grants that say which sessions may use a
+//! `connector.sign_in.start`, `connector.sign_in.cancel`, `connector.tools`,
+//! `connector.catalog.list`, and the grants that say which sessions may use a
 //! connector: `connector.grant.list`, `connector.grant.set`,
 //! `connector.grant.remove`, `connector.tool_policy.set` and
 //! `connector.grant.allow_all`.
@@ -19,8 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
 use crate::connectors::budget;
+use crate::connectors::catalog::{self, CatalogAuth};
 use crate::connectors::credentials::CredentialError;
-use crate::connectors::definition::{Auth, Runtime, UserAuth, UserConnector};
+use crate::connectors::definition::{Auth, Runtime, SourceKind, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{self, Execution, ExecutionError, ExecutionState};
 use crate::connectors::grants::{self, Fallback, Grant, GrantError, Scope, ToolPolicy};
@@ -386,18 +388,29 @@ pub enum NetworkParams {
     Local,
 }
 
+/// Either the form's fields (`name`, `url`, `auth`, `label`, `network`) or
+/// `catalog_id` (revision 61), never both.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateParams {
-    pub name: String,
-    pub url: String,
-    pub auth: AuthParams,
     #[serde(default)]
-    pub network: NetworkParams,
-    pub label: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub auth: Option<AuthParams>,
+    #[serde(default)]
+    pub network: Option<NetworkParams>,
+    #[serde(default)]
+    pub label: Option<String>,
     #[serde(default)]
     pub secret: Option<String>,
+    #[serde(default)]
+    pub catalog_id: Option<String>,
 }
+
+/// What a catalog entry's connector is labelled when the client names none.
+const DEFAULT_LABEL: &str = "Default";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateResult {
@@ -407,40 +420,157 @@ pub struct CreateResult {
     pub validation_error: Option<ProblemView>,
 }
 
-/// `connector.create {name, url, auth, network?, label, secret?}` →
-/// `{connector, validation_error}`. Only on the Host itself: a key is
-/// entered where it is kept.
+/// `connector.create {name, url, auth, network?, label, secret?}` or
+/// `{catalog_id, label?, secret?}` → `{connector, validation_error}`. The Host
+/// builds a catalog entry's definition itself, so adding fields of the form to
+/// `catalog_id` is `invalid_input`. Only on the Host itself: a key is entered
+/// where it is kept.
 pub async fn connector_create(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<CreateParams>,
 ) -> ZResult<CreateResult> {
     host_only(principal)?;
-    let server = UserConnector {
-        name: p.name,
-        url: p.url,
-        auth: match p.auth {
-            AuthParams::None => UserAuth::None,
-            AuthParams::Bearer => UserAuth::Bearer,
-            AuthParams::Header { header } => UserAuth::Header { header },
-            AuthParams::Oauth => UserAuth::Oauth,
-        },
-        network: match p.network {
-            NetworkParams::Public => NetworkClass::Public,
-            NetworkParams::Local => NetworkClass::Local,
-        },
-    };
-    let created = state
-        .connectors()
-        .await
-        .create(server, &p.label, p.secret.as_deref())
-        .await
-        .map_err(create_error)?;
+    let created = if let Some(id) = &p.catalog_id {
+        if p.name.is_some() || p.url.is_some() || p.auth.is_some() || p.network.is_some() {
+            return Err(ZwiimError::invalid_input(
+                "A catalog service is added by its id alone",
+            ));
+        }
+        let entry = catalog::entry(id)
+            .ok_or_else(|| ZwiimError::not_found("No such service in the catalog"))?;
+        state
+            .connectors()
+            .await
+            .create_from_catalog(
+                entry,
+                p.label.as_deref().unwrap_or(DEFAULT_LABEL),
+                p.secret.as_deref(),
+            )
+            .await
+    } else {
+        let (Some(name), Some(url), Some(auth), Some(label)) = (p.name, p.url, p.auth, p.label)
+        else {
+            return Err(ZwiimError::invalid_request(
+                "name, url, auth and label are required",
+            ));
+        };
+        let server = UserConnector {
+            name,
+            url,
+            auth: match auth {
+                AuthParams::None => UserAuth::None,
+                AuthParams::Bearer => UserAuth::Bearer,
+                AuthParams::Header { header } => UserAuth::Header { header },
+                AuthParams::Oauth => UserAuth::Oauth,
+            },
+            network: match p.network.unwrap_or_default() {
+                NetworkParams::Public => NetworkClass::Public,
+                NetworkParams::Local => NetworkClass::Local,
+            },
+        };
+        state
+            .connectors()
+            .await
+            .create(server, &label, p.secret.as_deref())
+            .await
+    }
+    .map_err(create_error)?;
     let validation_error = created.validation.err().map(|e| validate_error(e).into());
     Ok(Json(CreateResult {
         connector: view_of(&state, &created.id).await?,
         validation_error,
     }))
+}
+
+// ── connector.catalog.list ───────────────────────────────────────────────
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogParams {}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogEntryView {
+    /// What `connector.create` takes as `catalog_id`: `linear`.
+    pub catalog_id: String,
+    pub name: String,
+    pub description: String,
+    pub url: String,
+    /// `oauth`, `key` or `none`.
+    pub auth: String,
+    /// Where the key goes and where to get one; only for `key`.
+    pub key: Option<CatalogKeyView>,
+    /// A connector that isn't revoked was added from this entry.
+    pub added: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogKeyView {
+    pub header: String,
+    pub format: String,
+    pub hint: String,
+    pub hint_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogResult {
+    pub entries: Vec<CatalogEntryView>,
+}
+
+/// `connector.catalog.list {}` → `{entries}`, in the order to show them.
+/// Open to paired devices too: it lists what the Host can add and holds
+/// nothing of the user's.
+pub async fn connector_catalog_list(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(_): ZJson<CatalogParams>,
+) -> ZResult<CatalogResult> {
+    let mut added = std::collections::HashSet::new();
+    for connector in store::connectors(&state.db.conn).await.map_err(internal)? {
+        if connector.status == store::ConnectorStatus::Revoked {
+            continue;
+        }
+        let definition = store::definition(&state.db.conn, &connector.definition_id)
+            .await
+            .map_err(internal)?;
+        if let Some(source) = definition.map(|d| d.source) {
+            if source.kind == SourceKind::Catalog {
+                added.extend(source.reference);
+            }
+        }
+    }
+    let entries = catalog::entries()
+        .iter()
+        .map(|e| {
+            let (auth, key) = match &e.auth {
+                CatalogAuth::Oauth => ("oauth", None),
+                CatalogAuth::None => ("none", None),
+                CatalogAuth::Key {
+                    header,
+                    format,
+                    hint,
+                    hint_url,
+                } => (
+                    "key",
+                    Some(CatalogKeyView {
+                        header: header.clone(),
+                        format: format.clone(),
+                        hint: hint.clone(),
+                        hint_url: hint_url.clone(),
+                    }),
+                ),
+            };
+            CatalogEntryView {
+                catalog_id: e.id.clone(),
+                name: e.name.clone(),
+                description: e.description.clone(),
+                url: e.url.clone(),
+                auth: auth.into(),
+                key,
+                added: added.contains(&e.id),
+            }
+        })
+        .collect();
+    Ok(Json(CatalogResult { entries }))
 }
 
 // ── connector.validate ───────────────────────────────────────────────────

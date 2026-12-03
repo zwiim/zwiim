@@ -168,6 +168,8 @@ runtime/host/src/connectors/policy.rs
 runtime/host/src/connectors/policy/tests.rs
 runtime/host/src/connectors/budget.rs
 runtime/host/src/connectors/budget/tests.rs
+runtime/host/src/connectors/catalog.rs
+runtime/host/src/connectors/catalog/tests.rs
 runtime/host/src/connectors/executions.rs
 runtime/host/src/connectors/executions/tests.rs
 runtime/host/src/db/migration/m20261125_000005_connector_executions.rs

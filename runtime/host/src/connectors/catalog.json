@@ -1,0 +1,143 @@
+{
+  "entries": [
+    {
+      "id": "github",
+      "name": "GitHub",
+      "description": "Read and change repositories, issues and pull requests.",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "auth": {
+        "kind": "key",
+        "header": "Authorization",
+        "format": "Bearer {}",
+        "hint": "A personal access token from GitHub's developer settings",
+        "hint_url": "https://github.com/settings/personal-access-tokens"
+      }
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "description": "Find, create and update issues and projects.",
+      "url": "https://mcp.linear.app/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "description": "Search and edit your pages and databases.",
+      "url": "https://mcp.notion.com/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "sentry",
+      "name": "Sentry",
+      "description": "Look into errors and performance problems in your projects.",
+      "url": "https://mcp.sentry.dev/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "atlassian",
+      "name": "Atlassian",
+      "description": "Work with Jira issues and Confluence pages.",
+      "url": "https://mcp.atlassian.com/v1/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "vercel",
+      "name": "Vercel",
+      "description": "Check projects and deployments, and read build logs.",
+      "url": "https://mcp.vercel.com",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "supabase",
+      "name": "Supabase",
+      "description": "Manage projects and databases, and run SQL.",
+      "url": "https://mcp.supabase.com/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "neon",
+      "name": "Neon",
+      "description": "Manage Postgres projects and branches, and run SQL.",
+      "url": "https://mcp.neon.tech/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe",
+      "description": "Look up payments, customers and subscriptions.",
+      "url": "https://mcp.stripe.com",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "posthog",
+      "name": "PostHog",
+      "description": "Query product analytics, flags and experiments.",
+      "url": "https://mcp.posthog.com/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "cloudflare_docs",
+      "name": "Cloudflare Docs",
+      "description": "Search Cloudflare's documentation.",
+      "url": "https://docs.mcp.cloudflare.com/mcp",
+      "auth": { "kind": "none" }
+    },
+    {
+      "id": "context7",
+      "name": "Context7",
+      "description": "Look up current documentation for libraries.",
+      "url": "https://mcp.context7.com/mcp",
+      "auth": { "kind": "none" }
+    },
+    {
+      "id": "deepwiki",
+      "name": "DeepWiki",
+      "description": "Ask questions about public GitHub repositories.",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "auth": { "kind": "none" }
+    },
+    {
+      "id": "exa",
+      "name": "Exa",
+      "description": "Search the web and fetch pages.",
+      "url": "https://mcp.exa.ai/mcp",
+      "auth": { "kind": "none" }
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "description": "Search models, datasets and papers.",
+      "url": "https://huggingface.co/mcp",
+      "auth": { "kind": "none" }
+    },
+    {
+      "id": "canva",
+      "name": "Canva",
+      "description": "Find, create and edit your designs.",
+      "url": "https://mcp.canva.com/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "monday",
+      "name": "monday.com",
+      "description": "Read and update boards and items.",
+      "url": "https://mcp.monday.com/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "intercom",
+      "name": "Intercom",
+      "description": "Look up conversations and contacts.",
+      "url": "https://mcp.intercom.com/mcp",
+      "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "zapier",
+      "name": "Zapier",
+      "description": "Run actions across thousands of apps.",
+      "url": "https://mcp.zapier.com/api/mcp/mcp",
+      "auth": { "kind": "oauth" }
+    }
+  ]
+}

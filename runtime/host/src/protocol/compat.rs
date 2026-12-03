@@ -842,7 +842,21 @@ use serde::{Deserialize, Serialize};
 /// `oauth_timeout`, `oauth_client_needed`, `oauth_token` and
 /// `oauth_discovery`. Older clients never send `oauth` and ignore the new
 /// fields and event. `connector.sign_in`.
-pub const PROTOCOL_REVISION: u32 = 60;
+///
+/// 61 (connector catalog): `connector.catalog.list {}` returns `{entries:
+/// [{catalog_id, name, description, url, auth, key, added}]}`, the services Zwiim
+/// knows by name, in the order to show them. `auth` is `oauth`, `key` or
+/// `none`; `key` is `{header, format, hint, hint_url}` for a `key` entry (where
+/// the key goes and where to get one) and null otherwise; `added` says a
+/// connector that isn't revoked was added from the entry. Paired devices may
+/// list it. `connector.create {catalog_id, label?, secret?}` adds one: the
+/// Host fills in the address and sign-in from its own list, so any of `name`,
+/// `url`, `auth` or `network` beside `catalog_id` is `invalid_input`, an
+/// unknown id is `not_found`, and a `key` entry needs `secret`. `label` is
+/// `Default` when left out. An `oauth` entry waits for its sign-in like any
+/// other (`needs_reauth`, "Sign in to finish adding"). Without `catalog_id`,
+/// `name`, `url`, `auth` and `label` are required as before. `connector.catalog`.
+pub const PROTOCOL_REVISION: u32 = 61;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -925,6 +939,7 @@ pub const CAPABILITIES: &[&str] = &[
     "host.recent_projects",
     "agent.manage_download",
     "connector.sign_in",
+    "connector.catalog",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1160,6 +1175,12 @@ mod tests {
         assert!(PROTOCOL_REVISION >= 58);
         assert!(CAPABILITIES.contains(&"agent.custom"));
         assert!(CAPABILITIES.contains(&"host.recent_projects"));
+    }
+
+    #[test]
+    fn connector_catalog_is_revision_61() {
+        assert!(PROTOCOL_REVISION >= 61);
+        assert!(CAPABILITIES.contains(&"connector.catalog"));
     }
 
     #[test]

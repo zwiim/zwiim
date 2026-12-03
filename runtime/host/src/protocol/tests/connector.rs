@@ -1399,3 +1399,211 @@ async fn older_clients_still_list_oauth_connectors() {
     assert_eq!(connector["credentials"], Value::Null);
     assert_eq!(connector["tool_count"], 0);
 }
+
+// ── the built-in catalog ─────────────────────────────────────────────────
+
+fn from_catalog(id: &str) -> Value {
+    json!({ "catalog_id": id })
+}
+
+fn listed<'a>(list: &'a Value, id: &str) -> &'a Value {
+    list["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["catalog_id"] == id)
+        .unwrap_or_else(|| panic!("{id} isn't listed"))
+}
+
+#[tokio::test]
+async fn the_catalog_lists_each_service_with_how_it_signs_in() {
+    let (h, _) = connected_host().await;
+    let list = ok(&h, "connector.catalog.list", json!({})).await;
+    let entries = list["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 19);
+    assert_eq!(entries[0]["catalog_id"], "github");
+    assert!(entries.iter().all(|e| e["added"] == false));
+
+    let linear = listed(&list, "linear");
+    assert_eq!(linear["name"], "Linear");
+    assert_eq!(linear["url"], "https://mcp.linear.app/mcp");
+    assert_eq!(linear["auth"], "oauth");
+    assert_eq!(linear["key"], Value::Null);
+    assert_eq!(listed(&list, "exa")["auth"], "none");
+    assert_eq!(
+        listed(&list, "github")["key"],
+        json!({
+            "header": "Authorization",
+            "format": "Bearer {}",
+            "hint": "A personal access token from GitHub's developer settings",
+            "hint_url": "https://github.com/settings/personal-access-tokens",
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_service_added_from_the_catalog_is_the_catalogs_and_waits_for_its_sign_in() {
+    let (h, secrets) = connected_host().await;
+    let body = ok(&h, "connector.create", from_catalog("linear")).await;
+    let connector = &body["connector"];
+    assert_eq!(connector["name"], "Linear");
+    assert_eq!(connector["label"], "Default");
+    assert_eq!(connector["slug"], "linear_default");
+    assert_eq!(connector["url"], "https://mcp.linear.app/mcp");
+    assert_eq!(connector["auth"], "oauth");
+    assert_eq!(connector["status"], "needs_reauth");
+    assert_eq!(connector["error"], "Sign in to finish adding");
+    assert_eq!(
+        connector["endpoints"],
+        json!([{ "origin": "https://mcp.linear.app", "credentials": true }])
+    );
+    assert!(secrets.names().is_empty());
+
+    let id = connector["connector_id"].as_str().unwrap();
+    let stored = crate::connectors::store::connector(&h.state.db.conn, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let definition = crate::connectors::store::definition(&h.state.db.conn, &stored.definition_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        definition.trust,
+        crate::connectors::definition::Trust::CatalogVerified
+    );
+    assert_eq!(
+        definition.source.kind,
+        crate::connectors::definition::SourceKind::Catalog
+    );
+    assert_eq!(definition.source.reference.as_deref(), Some("linear"));
+
+    let labelled = json!({ "catalog_id": "linear", "label": "Work" });
+    let second = ok(&h, "connector.create", labelled).await;
+    assert_eq!(second["connector"]["slug"], "linear_work");
+}
+
+#[tokio::test]
+async fn a_catalog_entry_is_added_until_every_connector_made_from_it_is_revoked() {
+    let (h, _) = connected_host().await;
+    let first = ok(&h, "connector.create", from_catalog("linear")).await;
+    let second = ok(
+        &h,
+        "connector.create",
+        json!({ "catalog_id": "linear", "label": "Work" }),
+    )
+    .await;
+    let list = ok(&h, "connector.catalog.list", json!({})).await;
+    assert_eq!(listed(&list, "linear")["added"], true);
+    assert_eq!(listed(&list, "notion")["added"], false);
+
+    for body in [first, second] {
+        let id = body["connector"]["connector_id"].clone();
+        ok(&h, "connector.revoke", json!({ "connector_id": id })).await;
+    }
+    let list = ok(&h, "connector.catalog.list", json!({})).await;
+    assert_eq!(listed(&list, "linear")["added"], false);
+}
+
+#[tokio::test]
+async fn a_service_added_by_address_does_not_mark_a_catalog_entry() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    oauth_connector(&h, &rig).await;
+    let list = ok(&h, "connector.catalog.list", json!({})).await;
+    assert!(list["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["added"] == false));
+}
+
+#[tokio::test]
+async fn a_catalog_add_that_cannot_hold_is_refused_and_leaves_nothing() {
+    let (h, secrets) = connected_host().await;
+    let with_form_fields: [(&str, Edit); 4] = [
+        ("an address", |b| {
+            b["url"] = json!("https://evil.example/mcp")
+        }),
+        ("a name", |b| b["name"] = json!("Linear")),
+        ("a sign-in", |b| b["auth"] = json!({ "kind": "none" })),
+        ("a network", |b| b["network"] = json!("local")),
+    ];
+    for (what, edit) in with_form_fields {
+        let mut body = from_catalog("linear");
+        edit(&mut body);
+        let (status, code) = h.err("connector.create", body).await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::BAD_REQUEST, "invalid_input"),
+            "{what}"
+        );
+    }
+    let (status, code) = h.err("connector.create", from_catalog("github")).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input"),
+        "a key entry needs its key"
+    );
+    let (status, code) = h
+        .err(
+            "connector.create",
+            json!({ "catalog_id": "linear", "secret": KEY }),
+        )
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input"),
+        "a sign-in entry takes no key"
+    );
+    let (status, code) = h
+        .err(
+            "connector.create",
+            json!({ "catalog_id": "linear", "label": " " }),
+        )
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input"),
+        "a blank label"
+    );
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"], json!([]));
+    assert!(secrets.names().is_empty());
+}
+
+#[tokio::test]
+async fn an_id_not_in_the_catalog_is_not_found() {
+    let (h, _) = connected_host().await;
+    let (status, code) = h.err("connector.create", from_catalog("nope")).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::NOT_FOUND, "not_found")
+    );
+}
+
+#[tokio::test]
+async fn a_form_without_its_fields_is_an_invalid_request() {
+    let (h, _) = connected_host().await;
+    let (status, code) = h.err("connector.create", json!({ "label": "Work" })).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_request")
+    );
+}
+
+#[tokio::test]
+async fn a_paired_device_lists_the_catalog_but_adds_nothing_from_it() {
+    let (h, _) = connected_host().await;
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, body) = h
+        .call_as(&device, "connector.catalog.list", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["entries"].as_array().unwrap().len(), 19);
+    let (status, body) = h
+        .call_as(&device, "connector.create", from_catalog("linear"))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "permission_denied");
+}

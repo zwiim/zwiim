@@ -23,7 +23,8 @@ pub const ZCD_VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub struct ConnectorDefinition {
     pub zcd_version: u32,
-    /// A catalog id, or `custom_<hex>` for one the user added.
+    /// `custom_<hex>` for one the user added, or the catalog entry's id and a
+    /// random suffix (`linear_<hex>`). Never shared by two connectors.
     pub id: String,
     /// The definition's own version, not the service's.
     pub version: String,
@@ -433,13 +434,13 @@ pub fn from_user(
     Ok(definition)
 }
 
-fn oauth_auth() -> Auth {
+pub(super) fn oauth_auth() -> Auth {
     let mut rest = Map::new();
     rest.insert("oauth".into(), json!({ "discovery": "mcp" }));
     Auth::Oauth { rest }
 }
 
-fn static_auth(header: &str, format: &str) -> Auth {
+pub(super) fn static_auth(header: &str, format: &str) -> Auth {
     Auth::Static {
         fields: vec![StaticField {
             name: "api_key".into(),
