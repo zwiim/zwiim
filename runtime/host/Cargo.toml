@@ -170,6 +170,6 @@ insta = { version = "1", features = ["json", "redactions"] }
 axum-test = { version = "17", features = ["ws"] }
 # The Cloud service itself, run in-process by the relay tests.
 zwiim-cloud = { path = "../cloud" }
-jsonwebtoken = { version = "9", default-features = false }
+jsonwebtoken = { version = "10", default-features = false }
 rcgen = "0.13"
 reqwest = { version = "0.12", features = ["json"] }
