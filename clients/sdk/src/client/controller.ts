@@ -40,6 +40,7 @@ import type {
   ResolveStarted,
   ResolveStrategy,
   NewCatalogConnector,
+  NewRegistryConnector,
   NewConnector,
   PlaybookDraft,
   RunResolveChoice,
@@ -929,14 +930,21 @@ export class HostController {
     return this.client.request("connector.list", {});
   }
 
-  /** Add a remote server by URL, or a catalog service by id, and connect it; only on the Host itself. */
-  createConnector(connector: NewConnector | NewCatalogConnector): Promise<OpResult<"connector.create">> {
+  /** Add a remote server by URL, a catalog service by id or a Registry server by name and version, and connect it; only on the Host itself. */
+  createConnector(
+    connector: NewConnector | NewCatalogConnector | NewRegistryConnector,
+  ): Promise<OpResult<"connector.create">> {
     return this.client.request("connector.create", connector);
   }
 
   /** The built-in services (capability `connector.catalog`). */
   listConnectorCatalog(): Promise<OpResult<"connector.catalog.list">> {
     return this.client.request("connector.catalog.list", {});
+  }
+
+  /** Search the official MCP Registry through the Host (capability `connector.registry`). */
+  searchConnectorRegistry(query: string, cursor?: string): Promise<OpResult<"connector.registry.search">> {
+    return this.client.request("connector.registry.search", cursor === undefined ? { query } : { query, cursor });
   }
 
   validateConnector(connector_id: string): Promise<OpResult<"connector.validate">> {

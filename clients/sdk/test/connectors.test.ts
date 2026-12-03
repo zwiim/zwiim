@@ -156,6 +156,37 @@ describe("connector methods", () => {
     });
   });
 
+  it("searches the Registry, with a cursor only when given, and adds a server from it by name and version", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const entry = {
+      name: "ai.exa/exa",
+      title: "Exa",
+      description: "Search the web.",
+      version: "3.5.1",
+      url: "https://mcp.exa.ai/mcp",
+      website_url: "https://exa.ai",
+      headers: [],
+      available: true,
+      reason: null,
+    };
+    t.transport.handlers["connector.registry.search"] = () => ({ entries: [entry], next_cursor: "c2" });
+    expect(await t.controller.searchConnectorRegistry("exa")).toEqual({ entries: [entry], next_cursor: "c2" });
+    expect(sent()).toMatchObject({ op: "connector.registry.search", params: { query: "exa" } });
+    expect(sent()?.params).toEqual({ query: "exa" });
+    await t.controller.searchConnectorRegistry("exa", "c2");
+    expect(sent()?.params).toEqual({ query: "exa", cursor: "c2" });
+
+    const connector = { connector_id: "c1", status: "active" };
+    t.transport.handlers["connector.create"] = () => ({ connector, validation_error: null });
+    await t.controller.createConnector({ registry: { name: "ai.exa/exa", version: "3.5.1" }, label: "Work" });
+    expect(sent()).toMatchObject({
+      op: "connector.create",
+      params: { registry: { name: "ai.exa/exa", version: "3.5.1" }, label: "Work" },
+      options: { mutating: true },
+    });
+  });
+
   it("starts and cancels a browser sign-in as mutating operations", async () => {
     const t = await live();
     const sent = () => t.transport.requests.at(-1);

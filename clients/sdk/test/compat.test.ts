@@ -110,6 +110,7 @@ describe("evaluateCompatibility", () => {
   it("speaks revision 61 and adds connectors from the Host's catalog", () => {
     expect(CLIENT_REVISION).toBe(61);
     expect(CLIENT_CAPABILITIES).toContain("connector.catalog");
+    expect(CLIENT_CAPABILITIES).toContain("connector.registry");
   });
 
   it("speaks revision 60 and signs in to connectors with OAuth", () => {

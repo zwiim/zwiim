@@ -2565,6 +2565,33 @@ export interface CatalogEntry {
   added: boolean;
 }
 
+/** What `connector.create` takes for a server from the MCP Registry (revision 61); never beside the form's fields or `catalog_id`. */
+export interface NewRegistryConnector {
+  /** A name and version `connector.registry.search` listed; the Host fetches that version again. */
+  registry: { name: string; version: string };
+  /** Tells two accounts apart; `Default` when left out. */
+  label?: string;
+  /** The key, required when the entry has a secret header. */
+  secret?: string;
+}
+
+/** A server in the official MCP Registry (revision 61, capability `connector.registry`). */
+export interface RegistryEntry {
+  /** The Registry's name, e.g. `ai.exa/exa`; with `version`, what `connector.create` takes as `registry`. */
+  name: string;
+  title: string | null;
+  description: string;
+  version: string;
+  /** The address Zwiim would connect to, when the entry lists one. */
+  url: string | null;
+  website_url: string | null;
+  /** What that address asks for; a `secret` one is the key. */
+  headers: { name: string; required: boolean; secret: boolean }[];
+  /** False when Zwiim can't add it yet; `reason` says why in plain words. */
+  available: boolean;
+  reason: string | null;
+}
+
 /**
  * Which sessions may use a connector, and how each tool is treated there
  * (revision 47). `workspace_id` null is every workspace; `agent` null any.
@@ -3248,15 +3275,25 @@ export interface Operations {
    * Add a remote server, keep its key in the keychain, and connect at once.
    * A first validation that fails keeps the connector as `error`, with
    * `validation_error`. Only on the Host itself (`permission_denied`). With
-   * `catalog_id` (revision 61) the Host fills in the address and sign-in; any
-   * of the form's fields beside it is `invalid_input`.
+   * `catalog_id` or `registry` (revision 61) the Host fills in the address and
+   * sign-in itself; any of the form's fields beside either is `invalid_input`.
    */
   "connector.create": [
-    NewConnector | NewCatalogConnector,
+    NewConnector | NewCatalogConnector | NewRegistryConnector,
     { connector: Connector; validation_error: { code: string; message: string } | null },
   ];
   /** The built-in services, in the order to show them (revision 61, capability `connector.catalog`). */
   "connector.catalog.list": [Record<string, never>, { entries: CatalogEntry[] }];
+  /**
+   * Search the official MCP Registry from the Host (revision 61, capability
+   * `connector.registry`): the latest version of each match, `next_cursor` for
+   * more. A Registry that can't be reached or answers badly is
+   * `registry_unavailable`. Paired devices may search.
+   */
+  "connector.registry.search": [
+    { query: string; cursor?: string },
+    { entries: RegistryEntry[]; next_cursor: string | null },
+  ];
   /** Connect afresh and list the server's tools. */
   "connector.validate": [{ connector_id: string }, { connector: Connector; changes: ConnectorToolChanges }];
   /**

@@ -100,6 +100,7 @@ export const CLIENT_CAPABILITIES: readonly string[] = [
   "agent.manage_download",
   "connector.sign_in",
   "connector.catalog",
+  "connector.registry",
 ];
 
 /** What an app says about itself in `host.hello`. */
