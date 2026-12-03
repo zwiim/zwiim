@@ -28,7 +28,8 @@ pub use registration::{
 pub use source::{OauthSource, TokenCell};
 pub(crate) use tokens::token_values;
 pub use tokens::{
-    delete_tokens, exchange, load_tokens, refresh, save_tokens, RefreshError, Stored, Tokens,
+    delete_tokens, exchange, load_tokens, refresh, revoke, save_tokens, RefreshError, Stored,
+    Tokens,
 };
 
 /// Why a sign-in step failed. `code()` is the stable name clients see; the

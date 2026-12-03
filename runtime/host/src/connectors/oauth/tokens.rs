@@ -149,17 +149,7 @@ async fn request(
         HeaderValue::from_static("application/x-www-form-urlencoded"),
     );
     headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-    // A client with a secret proves it as RFC 6749 §2.3.1 says.
-    let credential = client
-        .secret
-        .as_deref()
-        .map(|secret| {
-            let encode = |s: &str| urlencoding::encode(s).into_owned();
-            let pair = format!("{}:{}", encode(&client.client_id), encode(secret));
-            Credential::new(AUTHORIZATION, &format!("Basic {}", STANDARD.encode(pair)))
-        })
-        .transpose()
-        .map_err(|_| failed("the client secret can't be sent"))?;
+    let credential = client_credential(client)?;
     let response = egress
         .send_no_redirects(EgressRequest {
             method: Method::POST,
@@ -185,6 +175,63 @@ async fn request(
         .await
         .map_err(|e| RefreshError::Failed(e.to_string()))?;
     parse(&bytes, Utc::now()).ok_or_else(|| failed("its answer wasn't a token"))
+}
+
+/// A client with a secret proves it as RFC 6749 §2.3.1 says.
+fn client_credential(client: &Client) -> Result<Option<Credential>, RefreshError> {
+    client
+        .secret
+        .as_deref()
+        .map(|secret| {
+            let encode = |s: &str| urlencoding::encode(s).into_owned();
+            let pair = format!("{}:{}", encode(&client.client_id), encode(secret));
+            Credential::new(AUTHORIZATION, &format!("Basic {}", STANDARD.encode(pair)))
+        })
+        .transpose()
+        .map_err(|_| RefreshError::Failed("the client secret can't be sent".into()))
+}
+
+/// Asks the server to revoke `tokens` (RFC 7009): the refresh token, which
+/// ends the access tokens with it, else the access token. It follows no
+/// redirects. Best effort for the caller, which decides what a failure means;
+/// the reason never holds what the server sent.
+pub async fn revoke(
+    egress: &EgressHttpClient,
+    client: &Client,
+    revocation_endpoint: &str,
+    tokens: &Tokens,
+) -> Result<(), String> {
+    let url = Url::parse(revocation_endpoint).map_err(|_| "the revocation address isn't a URL")?;
+    let (token, hint) = match &tokens.refresh_token {
+        Some(refresh) => (refresh.as_str(), "refresh_token"),
+        None => (tokens.access_token.as_str(), "access_token"),
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/x-www-form-urlencoded"),
+    );
+    let credential = client_credential(client).map_err(|e| match e {
+        RefreshError::Refused => "the client is refused".to_string(),
+        RefreshError::Failed(why) => why,
+    })?;
+    let response = egress
+        .send_no_redirects(EgressRequest {
+            method: Method::POST,
+            url,
+            headers,
+            body: Some(form_body(
+                &client.client_id,
+                &[("token", token), ("token_type_hint", hint)],
+            )),
+            credential,
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    match response.status() {
+        status if status.is_success() => Ok(()),
+        status => Err(format!("it answered {status}")),
+    }
 }
 
 fn form_body(client_id: &str, form: &[(&str, &str)]) -> Bytes {

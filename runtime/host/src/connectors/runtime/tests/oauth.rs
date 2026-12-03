@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use serde_json::{json, Map};
 
-use super::{service, Setup};
+use super::{connector, service, Setup, ALL_STEPS};
 use crate::connectors::definition::{from_user, Auth, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
+use crate::connectors::fake_mcp::Revocation;
 use crate::connectors::oauth::support::Rig;
 use crate::connectors::runtime::ValidateError;
 use crate::connectors::store::{
@@ -190,4 +191,81 @@ async fn a_locked_keychain_changes_nothing_and_keeps_the_tokens() {
         .store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(setup.secrets.names(), tokens);
     setup.connectors.validate(&setup.connector).await.unwrap();
+}
+
+#[tokio::test]
+async fn revoking_tells_the_service_and_deletes_the_tokens() {
+    let rig = crate::connectors::oauth::support::rig().await;
+    rig.auth.configure(|s| s.revocation = Revocation::On);
+    let setup = signed_in(&rig).await;
+    setup.connectors.validate(&setup.connector).await.unwrap();
+    assert!(!setup.secrets.names().is_empty());
+
+    setup.connectors.revoke(&setup.connector).await.unwrap();
+    let asked = rig.auth.revocations();
+    assert_eq!(asked.len(), 1, "the service was asked once");
+    // The refresh token is what goes, by RFC 7009's form, as a public client.
+    assert!(
+        asked[0].form["token"].starts_with("refresh-"),
+        "{:?}",
+        asked[0].form
+    );
+    assert_eq!(asked[0].form["token_type_hint"], "refresh_token");
+    assert!(asked[0].form.contains_key("client_id"));
+    assert_eq!(asked[0].authorization, None);
+    let revoked = connector(&setup).await;
+    assert_eq!(revoked.status, ConnectorStatus::Revoked);
+    assert_eq!(revoked.revocation, ALL_STEPS);
+    assert!(setup.secrets.names().is_empty(), "the tokens are gone");
+}
+
+#[tokio::test]
+async fn a_service_without_revocation_still_revokes() {
+    let rig = crate::connectors::oauth::support::rig().await;
+    let setup = signed_in(&rig).await;
+    setup.connectors.validate(&setup.connector).await.unwrap();
+
+    setup.connectors.revoke(&setup.connector).await.unwrap();
+    assert!(rig.auth.revocations().is_empty());
+    assert_eq!(connector(&setup).await.status, ConnectorStatus::Revoked);
+    assert!(setup.secrets.names().is_empty());
+}
+
+#[tokio::test]
+async fn an_unreachable_revocation_endpoint_doesnt_block_revoking() {
+    let rig = crate::connectors::oauth::support::rig().await;
+    rig.auth
+        .configure(|s| s.revocation = Revocation::Unreachable);
+    let setup = signed_in(&rig).await;
+    setup.connectors.validate(&setup.connector).await.unwrap();
+
+    setup.connectors.revoke(&setup.connector).await.unwrap();
+    let revoked = connector(&setup).await;
+    assert_eq!(revoked.status, ConnectorStatus::Revoked);
+    assert_eq!(revoked.revocation, ALL_STEPS);
+    assert!(setup.secrets.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_locked_keychain_waits_before_the_service_is_told() {
+    let rig = crate::connectors::oauth::support::rig().await;
+    rig.auth.configure(|s| s.revocation = Revocation::On);
+    let setup = signed_in(&rig).await;
+    setup.connectors.validate(&setup.connector).await.unwrap();
+    let broken = &setup.secrets.broken;
+
+    broken.store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = setup.connectors.revoke(&setup.connector).await.unwrap_err();
+    assert_eq!(err.code(), "credential_store_unavailable");
+    assert_eq!(connector(&setup).await.status, ConnectorStatus::Revoking);
+    assert!(
+        rig.auth.revocations().is_empty(),
+        "the tokens couldn't be read"
+    );
+
+    broken.store(false, std::sync::atomic::Ordering::SeqCst);
+    setup.connectors.revoke(&setup.connector).await.unwrap();
+    assert_eq!(rig.auth.revocations().len(), 1);
+    assert_eq!(connector(&setup).await.status, ConnectorStatus::Revoked);
+    assert!(setup.secrets.names().is_empty());
 }

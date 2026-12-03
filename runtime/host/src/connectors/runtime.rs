@@ -28,6 +28,9 @@ use super::upstream::{ConnectorError, ShutdownReason, Upstream};
 /// How long connecting to a service, or one listing, may take.
 const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a sign-in server may take to answer a revocation.
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Opens upstreams. The only place that matches on [`Runtime`].
 #[async_trait]
 pub trait UpstreamFactory: Send + Sync {
@@ -710,7 +713,7 @@ impl Connectors {
         runtime.changed();
         self.sign_in_cancel(id).await;
         self.end_approvals_for(id).await;
-        let mut done = connector.revocation;
+        let mut done = connector.revocation.clone();
         if !done.contains(&RevocationStep::Blocked) {
             if connector.status != ConnectorStatus::Revoking {
                 store::set_status(&self.db, id, ConnectorStatus::Revoking, None).await?;
@@ -724,8 +727,11 @@ impl Connectors {
                 .await?;
         }
         if !done.contains(&RevocationStep::UpstreamRevoked) {
-            // Static keys have nothing to revoke at the service; OAuth
-            // token revocation (RFC 7009) comes with OAuth.
+            // Static keys have nothing to revoke at the service.
+            if let Err(e) = self.revoke_at_service(&connector).await {
+                store::record_revocation(&self.db, id, &done, Some(WAITING_FOR_STORE)).await?;
+                return Err(e);
+            }
             self.finished(id, &mut done, RevocationStep::UpstreamRevoked)
                 .await?;
         }
@@ -741,6 +747,51 @@ impl Connectors {
                 .await?;
         }
         store::set_status(&self.db, id, ConnectorStatus::Revoked, None).await?;
+        Ok(())
+    }
+
+    /// Asks the sign-in server to revoke `connector`'s tokens (RFC 7009), if
+    /// it signed in and the server has a place for it. The user asked for the
+    /// connector to be gone, so a server that can't be reached or says no is
+    /// only logged. A credential store that won't open is the one thing that
+    /// waits: the tokens can't be read to revoke, or deleted after.
+    async fn revoke_at_service(&self, connector: &store::Connector) -> Result<(), RevokeError> {
+        let Some(issuer) = connector.oauth_issuer.as_deref() else {
+            return Ok(());
+        };
+        let stored = match oauth::load_tokens(&*self.secrets, &connector.id, issuer) {
+            Ok(stored) => stored,
+            Err(CredentialError::StoreUnavailable(cause)) => {
+                return Err(RevokeError::WaitingForStore(cause))
+            }
+            // Nothing kept, or kept for another sign-in server: nothing to revoke.
+            Err(_) => return Ok(()),
+        };
+        let Some(endpoint) = stored.revocation_endpoint.as_deref() else {
+            return Ok(());
+        };
+        let asked = async {
+            let client = oauth::registered_client(&self.db, &*self.secrets, issuer)
+                .await
+                .map_err(|e| e.to_string())?;
+            let endpoints = store::endpoint_rules(&self.db, &connector.id)
+                .await
+                .map_err(|e| e.to_string())?;
+            let egress = self.factory.egress(endpoints).map_err(|e| e.to_string())?;
+            tokio::time::timeout(
+                REVOKE_TIMEOUT,
+                oauth::revoke(&egress, &client, endpoint, &stored.tokens),
+            )
+            .await
+            .map_err(|_| "it didn't answer in time".to_string())?
+        }
+        .await;
+        if let Err(why) = asked {
+            tracing::warn!(
+                "[connectors] couldn't revoke {}'s tokens at its sign-in server: {why}",
+                connector.id
+            );
+        }
         Ok(())
     }
 
