@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::budget;
-use super::definition::{ConnectorDefinition, DefinitionError, Purpose, Runtime, Trust};
+use super::definition::{ConnectorDefinition, DefinitionError, Endpoint, Purpose, Runtime, Trust};
 use super::egress::{EndpointRule, NetworkClass};
 use super::upstream::ToolDefinition;
 use crate::db::entities::{connector, connector_definition, connector_endpoint, connector_tool};
@@ -226,6 +226,11 @@ struct Revocation {
     done: Vec<RevocationStep>,
 }
 
+/// `connector_endpoint.source` of an origin the definition lists, and of one
+/// a sign-in found.
+const DEFINITION_SOURCE: &str = "definition";
+const DISCOVERED_SOURCE: &str = "discovered";
+
 const MAX_LABEL: usize = 40;
 const MAX_SLUG: usize = 32;
 
@@ -296,7 +301,7 @@ pub async fn create_connector(
             purpose: Set(name_of(&endpoint.purpose)?),
             credentials: Set(endpoint.credentials),
             network_class: Set(name_of(&definition.security.network_class)?),
-            source: Set("definition".into()),
+            source: Set(DEFINITION_SOURCE.into()),
             confirmed_at: Set(now),
             ..Default::default()
         }
@@ -398,6 +403,77 @@ pub async fn endpoint_rules(
                 .map_err(|e| StoreError::Corrupt(e.to_string()))
         })
         .collect()
+}
+
+/// Records the origins a sign-in found (`source = discovered`) as connector
+/// `id`'s own, confirmed now, in place of any it found before. Each is
+/// checked as a rule, in the connector's network class, before anything is
+/// written. Only sign-in endpoints are taken, and one the definition already
+/// lists is left as it is.
+pub async fn save_discovered_endpoints(
+    conn: &DatabaseConnection,
+    id: &str,
+    endpoints: &[Endpoint],
+) -> Result<(), StoreError> {
+    let txn = conn.begin().await?;
+    connector_in(&txn, id).await?;
+    let existing = connector_endpoint::Entity::find()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .all(&txn)
+        .await?;
+    let class = existing
+        .iter()
+        .find(|row| row.source == DEFINITION_SOURCE)
+        .map(|row| parse_name::<NetworkClass>(&row.network_class))
+        .transpose()?
+        .ok_or_else(|| StoreError::Corrupt("a connector without endpoints".into()))?;
+    let mut rows = Vec::new();
+    for endpoint in endpoints {
+        if !matches!(
+            endpoint.purpose,
+            Purpose::OauthMetadata | Purpose::Authorize | Purpose::OauthToken
+        ) {
+            return Err(
+                DefinitionError::Invalid("discovery finds sign-in endpoints only".into()).into(),
+            );
+        }
+        EndpointRule::new(&endpoint.origin, endpoint.credentials, class)
+            .map_err(DefinitionError::Endpoint)?;
+        let origin = Url::parse(&endpoint.origin)
+            .map(|url| url.origin().ascii_serialization())
+            .map_err(|_| StoreError::Corrupt(format!("endpoint {:?}", endpoint.origin)))?;
+        let purpose = name_of(&endpoint.purpose)?;
+        let listed =
+            |row: &connector_endpoint::Model| row.origin == origin && row.purpose == purpose;
+        let kept = existing
+            .iter()
+            .any(|row| row.source == DEFINITION_SOURCE && listed(row));
+        if !kept && !rows.iter().any(|(o, p, _)| *o == origin && *p == purpose) {
+            rows.push((origin, purpose, endpoint.credentials));
+        }
+    }
+    connector_endpoint::Entity::delete_many()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .filter(connector_endpoint::Column::Source.eq(DISCOVERED_SOURCE))
+        .exec(&txn)
+        .await?;
+    let now = Utc::now();
+    for (origin, purpose, credentials) in rows {
+        connector_endpoint::ActiveModel {
+            connector_id: Set(id.into()),
+            origin: Set(origin),
+            purpose: Set(purpose),
+            credentials: Set(credentials),
+            network_class: Set(name_of(&class)?),
+            source: Set(DISCOVERED_SOURCE.into()),
+            confirmed_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(())
 }
 
 /// What a new listing changed in a connector's snapshot, by tool name.

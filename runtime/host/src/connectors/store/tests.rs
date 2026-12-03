@@ -2,10 +2,12 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 use super::{
     connector, connectors, create_connector, definition, endpoint_rules, save_definition,
-    save_tool_snapshot, set_status, tools, ConnectorStatus, CredentialStore, SnapshotChanges,
-    StoreError,
+    save_discovered_endpoints, save_tool_snapshot, set_status, tools, ConnectorStatus,
+    CredentialStore, SnapshotChanges, StoreError,
 };
-use crate::connectors::definition::{from_user, Runtime, UserAuth, UserConnector};
+use crate::connectors::definition::{
+    from_user, Endpoint, Purpose, Runtime, UserAuth, UserConnector,
+};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::upstream::ToolDefinition;
 use crate::db::entities::connector_definition;
@@ -476,4 +478,94 @@ async fn a_limit_stays_in_range_and_never_below_what_is_on() {
         .await
         .unwrap();
     assert_eq!(set.tool_budget, 100_000);
+}
+
+fn discovered(origin: &str, purpose: Purpose, credentials: bool) -> Endpoint {
+    Endpoint {
+        origin: origin.into(),
+        purpose,
+        credentials,
+    }
+}
+
+#[tokio::test]
+async fn discovered_origins_replace_the_earlier_ones() {
+    let db = fresh_in_memory_db().await;
+    let def_id = stored(&db, "Linear").await;
+    let made = create_connector(&db.conn, &def_id, "Work", CredentialStore::Keychain)
+        .await
+        .unwrap();
+
+    save_discovered_endpoints(
+        &db.conn,
+        &made.id,
+        &[
+            discovered("https://auth.linear.app", Purpose::OauthMetadata, false),
+            discovered("https://auth.linear.app", Purpose::Authorize, false),
+            discovered("https://api.linear.app", Purpose::OauthToken, true),
+        ],
+    )
+    .await
+    .unwrap();
+    let rules = endpoint_rules(&db.conn, &made.id).await.unwrap();
+    assert_eq!(rules.len(), 4, "the definition's, and three found");
+    let auth = url::Url::parse("https://auth.linear.app/.well-known/x").unwrap();
+    assert!(rules.iter().any(|rule| rule.matches(&auth)));
+
+    // A later sign-in finds a different server: the first one's origins go.
+    save_discovered_endpoints(
+        &db.conn,
+        &made.id,
+        &[discovered(
+            "https://login.other.app",
+            Purpose::OauthMetadata,
+            false,
+        )],
+    )
+    .await
+    .unwrap();
+    let rules = endpoint_rules(&db.conn, &made.id).await.unwrap();
+    assert_eq!(rules.len(), 2);
+    assert!(!rules.iter().any(|rule| rule.matches(&auth)));
+    let def = definition(&db.conn, &def_id).await.unwrap().unwrap();
+    assert_eq!(
+        rules[0],
+        def.endpoint_rules().unwrap()[0],
+        "the definition's stays"
+    );
+
+    // Nothing found: only the definition's.
+    save_discovered_endpoints(&db.conn, &made.id, &[])
+        .await
+        .unwrap();
+    assert_eq!(endpoint_rules(&db.conn, &made.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn discovery_cannot_add_anything_but_sign_in_endpoints() {
+    let db = fresh_in_memory_db().await;
+    let def_id = stored(&db, "Linear").await;
+    let made = create_connector(&db.conn, &def_id, "Work", CredentialStore::Keychain)
+        .await
+        .unwrap();
+    for bad in [
+        discovered("https://evil.example", Purpose::Mcp, true),
+        discovered("https://evil.example", Purpose::Api, true),
+        // A public connector's rules are https and never a private address.
+        discovered("http://auth.example", Purpose::OauthMetadata, false),
+        discovered("https://10.0.0.5", Purpose::OauthMetadata, false),
+    ] {
+        let good = discovered("https://auth.linear.app", Purpose::OauthMetadata, false);
+        let result = save_discovered_endpoints(&db.conn, &made.id, &[good, bad.clone()]).await;
+        assert!(result.is_err(), "{bad:?}");
+        assert_eq!(
+            endpoint_rules(&db.conn, &made.id).await.unwrap().len(),
+            1,
+            "{bad:?}: nothing was written"
+        );
+    }
+    let err = save_discovered_endpoints(&db.conn, "missing", &[])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::ConnectorNotFound(_)), "{err:?}");
 }
