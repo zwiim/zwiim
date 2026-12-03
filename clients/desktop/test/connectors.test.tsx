@@ -591,7 +591,7 @@ describe("ConnectorsDialog", () => {
   });
 
   it("shows why a connector can't connect, without asking for a key", async () => {
-    const reason = "the service needs a sign-in (OAuth), which Zwiim doesn't support yet";
+    const reason = "could not reach the service";
     const { t } = connectorHost({ connectors: [connector({ status: "error", error: reason, credentials: null })] });
     await mount(t);
     expect(screen.getByText(reason)).toBeTruthy();
@@ -914,7 +914,7 @@ describe("signing in", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
-  it("says why a sign-in failed and offers Sign in again", async () => {
+  it("says why a sign-in failed and offers it again", async () => {
     const { t } = connectorHost({ connectors: [waiting()] });
     t.handlers["connector.sign_in.start"] = () => started;
     await mount(t, "dialog", "closed");
@@ -925,7 +925,8 @@ describe("signing in", () => {
     await tick();
     expect(screen.queryByText("Waiting for the browser…")).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("The sign-in was denied");
-    expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+    // Never signed in, so it is still Sign in.
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
     expect(screen.queryByLabelText("New key")).toBeNull();
   });
 
@@ -977,45 +978,67 @@ describe("signing in", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
-  it("offers Use Sign in to a keyless connector whose service wants one, and connects it again", async () => {
+  it("signs a keyless connector whose service wants a sign-in in place, with no key to enter", async () => {
     const keyless = connector({
       auth: "none",
+      issuer: null,
       credentials: null,
-      status: "error",
-      error: "the service needs a sign-in (OAuth), which Zwiim doesn't support yet",
+      status: "needs_reauth",
+      error: "The service needs a sign-in",
     });
     const { t, state } = connectorHost({ connectors: [keyless] });
-    t.handlers["connector.revoke"] = () => {
-      state.connectors = [];
-      return { connector: { ...keyless, status: "revoked" } };
-    };
-    t.handlers["connector.create"] = (p) => {
-      const made = waiting({ connector_id: "c2", name: p.name, url: p.url });
-      state.connectors = [made];
-      return { connector: made, validation_error: null };
-    };
+    t.handlers["connector.sign_in.start"] = () => started;
     await mount(t, "dialog", "closed");
     expect(screen.getByText("This service wants a sign-in.")).toBeTruthy();
-    expect(screen.queryByText(/doesn't support yet/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Use Sign in" }));
+    expect(screen.getByTestId("connector-c1").textContent).toContain("needs a sign-in");
+    expect(screen.queryByLabelText("New key")).toBeNull();
+    expect(screen.queryByText(/refused the key/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await tick();
-    expect(ops(t, "connector.revoke")).toEqual([{ connector_id: "c1" }]);
-    expect(ops(t, "connector.create")).toEqual([
-      { name: "Linear", url: "https://mcp.linear.app/mcp", label: "Default", network: "public", auth: { kind: "oauth" } },
-    ]);
-    expect(ops(t, "connector.grant.set")).toEqual([
-      { connector_id: "c2", workspace_id: "w1", default_policy: "ask", new_tools: "ask" },
-    ]);
-    expect(screen.getByTestId("connector-c2").getAttribute("aria-current")).toBe("true");
+    // The same connector: nothing revoked, created or granted again.
+    expect(ops(t, "connector.sign_in.start")).toEqual([{ connector_id: "c1" }]);
+    expect(ops(t, "connector.revoke")).toEqual([]);
+    expect(ops(t, "connector.create")).toEqual([]);
+    expect(ops(t, "connector.grant.set")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+
+    // The Host switched it to signing in once the browser answered.
+    const signedIn = connector({ auth: "oauth", issuer: started.issuer, credentials: null });
+    state.connectors = [signedIn];
+    await t.feedEvent("connector.updated", { connector: signedIn });
+    await tick();
+    expect(screen.queryByText("This service wants a sign-in.")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByText("auth.linear.app")).toBeTruthy();
+  });
+
+  it("decides what a connector needs from its fields, not from what the Host wrote", async () => {
+    const odd = (extra: Partial<Connector>) =>
+      connector({ credentials: null, status: "needs_reauth", error: "Something else entirely", ...extra });
+    const { t } = connectorHost({
+      connectors: [
+        odd({ connector_id: "a", slug: "a", name: "A", auth: "oauth", issuer: null }),
+        odd({ connector_id: "b", slug: "b", name: "B", auth: "oauth", issuer: "https://auth.b.example" }),
+        odd({ connector_id: "c", slug: "c", name: "C", auth: "none", issuer: null }),
+      ],
+    });
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("A needs a sign-in.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("connector-b"));
+    expect(screen.getByText("B needs you to sign in again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("connector-c"));
+    expect(screen.getByText("This service wants a sign-in.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
   it("a connector with a key that errors is left alone", async () => {
     const { t } = connectorHost({
-      connectors: [connector({ auth: "key", status: "error", error: "the service needs a sign-in (OAuth)" })],
+      connectors: [connector({ auth: "key", status: "error", error: "the service needs a sign-in" })],
     });
     await mount(t, "dialog", "closed");
-    expect(screen.queryByRole("button", { name: "Use Sign in" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();
   });
 
   it("off the Host's computer, says to sign in there and offers no button", async () => {

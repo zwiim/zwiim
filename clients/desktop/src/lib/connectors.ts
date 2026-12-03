@@ -119,7 +119,7 @@ export function statusLine(c: Connector): { text: string; tone: Tone } {
     case "active":
       return c.enabled ? { text: "connected", tone: "ok" } : { text: "turned off", tone: "faint" };
     case "needs_reauth":
-      return { text: c.auth === "oauth" ? "needs a sign-in" : "needs a key", tone: "brand" };
+      return { text: waitsForSignIn(c) ? "needs a sign-in" : "needs a key", tone: "brand" };
     case "error":
       return { text: "can't connect", tone: "bad" };
     case "validating":
@@ -133,14 +133,13 @@ export function statusLine(c: Connector): { text: string; tone: Tone } {
 /** What the Host says when it adds an OAuth connector that hasn't signed in yet. */
 export const SIGN_IN_TO_FINISH = "Sign in to finish adding";
 
-/** A connector that signs in with the browser and has no sign-in now. */
+/**
+ * A connector waiting for a browser sign-in: one that signs in with the
+ * browser and has none now, or one added with no key whose service asked for
+ * a sign-in. Decided from its fields alone.
+ */
 export function waitsForSignIn(c: Connector): boolean {
-  return c.auth === "oauth" && c.status === "needs_reauth";
-}
-
-/** A connector added with no key whose service answered with a sign-in challenge. */
-export function wantsSignIn(c: Connector): boolean {
-  return c.auth === "none" && c.status === "error" && /needs a sign-in/.test(c.error ?? "");
+  return c.status === "needs_reauth" && (c.auth === "oauth" || c.auth === "none");
 }
 
 /** How a call through a connector went, in a few words, and its colour. */

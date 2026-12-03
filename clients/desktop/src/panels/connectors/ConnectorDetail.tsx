@@ -30,7 +30,6 @@ export function ConnectorDetail({
   onConnector,
   onGrants,
   onRemoved,
-  onReplaced,
   onClose,
 }: {
   connector: Connector;
@@ -40,7 +39,6 @@ export function ConnectorDetail({
   onConnector(c: Connector): void;
   onGrants(grants: ConnectorGrant[]): void;
   onRemoved(): Promise<void>;
-  onReplaced(c: Connector): Promise<void>;
   onClose(): void;
 }) {
   const controller = useController();
@@ -244,7 +242,6 @@ export function ConnectorDetail({
                   onConnector={onConnector}
                   onGrants={onGrants}
                   onTools={setTools}
-                  onReplaced={onReplaced}
                 />
               )}
               {t === "tools" && (

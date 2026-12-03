@@ -4,7 +4,7 @@ import type { Connector, ConnectorGrant, ConnectorTool } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { scopeOf, waitsForSignIn, wantsSignIn, type Scope } from "@/lib/connectors";
+import { scopeOf, waitsForSignIn, type Scope } from "@/lib/connectors";
 import { useController, useOnline } from "@/lib/host-context";
 import type { Runner } from "./ConnectorDetail";
 import { Caption, hostOf, Row } from "./parts";
@@ -22,7 +22,6 @@ export function Overview({
   onConnector,
   onGrants,
   onTools,
-  onReplaced,
 }: {
   connector: Connector;
   grants: ConnectorGrant[];
@@ -34,14 +33,13 @@ export function Overview({
   onConnector(c: Connector): void;
   onGrants(grants: ConnectorGrant[]): void;
   onTools(tools: ConnectorTool[]): void;
-  onReplaced(c: Connector): Promise<void>;
 }) {
   const controller = useController();
   const online = useOnline();
   const id = connector.connector_id;
   const { run } = runner;
   const scope = scopeOf(grant);
-  const signIn = waitsForSignIn(connector) || wantsSignIn(connector);
+  const signIn = waitsForSignIn(connector);
   const refused = connector.status === "needs_reauth" && !signIn;
   const [replacing, setReplacing] = useState(false);
   const [key, setKey] = useState("");
@@ -116,10 +114,8 @@ export function Overview({
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-3 pb-6">
-      {connector.status === "error" && connector.error && !signIn && (
-        <p className="text-destructive text-xs">{connector.error}</p>
-      )}
-      {signIn && <SignIn connector={connector} root={root} onReplaced={onReplaced} />}
+      {connector.status === "error" && connector.error && <p className="text-destructive text-xs">{connector.error}</p>}
+      {signIn && <SignIn connector={connector} />}
       {refused && (
         <div className="bg-warn/10 ring-warn/30 rounded-card space-y-2 p-3 ring-1 ring-inset" role="status">
           <p className="text-ui">

@@ -68,11 +68,6 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
     setData((d) => d && { ...d, grants: { ...d.grants, [id]: grants } });
   }, []);
 
-  const show = async (c: Connector) => {
-    await reload();
-    setSelected(c.connector_id);
-  };
-
   const q = query.trim().toLowerCase();
   const matching = (data?.connectors ?? []).filter(
     (c) => !q || [c.name, c.label, c.url].some((s) => s.toLowerCase().includes(q)),
@@ -167,7 +162,10 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
               setSelected(data?.connectors[0]?.connector_id ?? null);
               addButton.current?.focus();
             }}
-            onAdded={show}
+            onAdded={async (c) => {
+              await reload();
+              setSelected(c.connector_id);
+            }}
           />
         ) : current ? (
           <ConnectorDetail
@@ -183,7 +181,6 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
               setSelected(d?.connectors[0]?.connector_id ?? null);
               addButton.current?.focus();
             }}
-            onReplaced={show}
             onClose={onClose}
           />
         ) : (
