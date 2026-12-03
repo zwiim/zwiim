@@ -446,6 +446,36 @@ async fn a_locked_keychain_leaves_the_revocation_waiting_until_it_opens() {
     assert!(setup.secrets.names().is_empty());
 }
 
+/// Each change of the connector's status or error is told to whoever listens.
+fn told(changes: &mut tokio::sync::broadcast::Receiver<String>) -> usize {
+    std::iter::from_fn(|| changes.try_recv().ok()).count()
+}
+
+#[tokio::test]
+async fn revoking_tells_listeners_as_it_starts_waits_and_ends() {
+    let fake = FakeMcp::new(Era::Modern);
+    let setup = setup(&fake).await;
+    setup.connectors.validate(&setup.connector).await.unwrap();
+    let mut changes = setup.connectors.subscribe_changes();
+    setup
+        .secrets
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // Revoking, then waiting for the keychain.
+    setup.connectors.revoke(&setup.connector).await.unwrap_err();
+    assert_eq!(told(&mut changes), 2);
+
+    // Still waiting, then revoked.
+    setup
+        .secrets
+        .broken
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    setup.connectors.revoke(&setup.connector).await.unwrap();
+    assert_eq!(told(&mut changes), 1);
+    assert_eq!(connector(&setup).await.status, ConnectorStatus::Revoked);
+}
+
 /// A Host that exited after the first step: the next start resumes from
 /// the second, with a fresh runtime.
 #[tokio::test]

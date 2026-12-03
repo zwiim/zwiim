@@ -718,7 +718,8 @@ impl Connectors {
         let mut done = connector.revocation.clone();
         if !done.contains(&RevocationStep::Blocked) {
             if connector.status != ConnectorStatus::Revoking {
-                store::set_status(&self.db, id, ConnectorStatus::Revoking, None).await?;
+                self.set_status(&connector, ConnectorStatus::Revoking, None)
+                    .await?;
             }
             self.finished(id, &mut done, RevocationStep::Blocked)
                 .await?;
@@ -731,7 +732,7 @@ impl Connectors {
         if !done.contains(&RevocationStep::UpstreamRevoked) {
             // Static keys have nothing to revoke at the service.
             if let Err(e) = self.revoke_at_service(&connector).await {
-                store::record_revocation(&self.db, id, &done, Some(WAITING_FOR_STORE)).await?;
+                self.waiting(id, &done).await?;
                 return Err(e);
             }
             self.finished(id, &mut done, RevocationStep::UpstreamRevoked)
@@ -742,13 +743,22 @@ impl Connectors {
                 .await?
                 .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
             if let Err(e) = credentials::delete_secrets(&*self.secrets, id, &auth) {
-                store::record_revocation(&self.db, id, &done, Some(WAITING_FOR_STORE)).await?;
+                self.waiting(id, &done).await?;
                 return Err(RevokeError::WaitingForStore(e.to_string()));
             }
             self.finished(id, &mut done, RevocationStep::SecretsDeleted)
                 .await?;
         }
-        store::set_status(&self.db, id, ConnectorStatus::Revoked, None).await?;
+        self.set_status(&connector, ConnectorStatus::Revoked, None)
+            .await?;
+        Ok(())
+    }
+
+    /// Records that revocation of `id` waits for the credential store, and
+    /// says so.
+    async fn waiting(&self, id: &str, done: &[RevocationStep]) -> Result<(), StoreError> {
+        store::record_revocation(&self.db, id, done, Some(WAITING_FOR_STORE)).await?;
+        let _ = self.changes.send(id.to_string());
         Ok(())
     }
 
