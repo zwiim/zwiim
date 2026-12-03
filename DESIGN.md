@@ -1200,6 +1200,12 @@ where one disagrees with the sections above, the sections above win.
   Allow. Activity lists the last 50 calls. Disconnect… asks in a strip under
   the header, focus on Cancel. With none, the right side is the empty state
   "Give your agents more reach" with **Add connector**.
+  **Add connector** opens "Popular services" (the Host's catalog): a filter
+  and a row per service, a 32px tile with its initial, the name, one line in
+  `faint` and "Added" at the end of one already added; **Add by address** in
+  the footer opens the form. A picked service shows its key field with the
+  link to where to get one, or says it signs in with the browser or needs
+  nothing, then **Add**. A Host without the catalog opens the form directly.
 - An image a tool row read shows as its thumbnail; opened, the picture opens
   the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra
