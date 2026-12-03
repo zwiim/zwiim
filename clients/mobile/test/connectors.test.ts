@@ -77,6 +77,12 @@ describe("connectors on the phone", () => {
       state: "Needs a key",
       dot: "need",
     });
+    // A connector that signs in with a browser waits on the Host; the phone only says so.
+    expect(connectorRow(connector({ auth: "oauth", status: "needs_reauth", error: "Sign in to finish adding" }))).toMatchObject({
+      state: "Needs a sign-in on the Host",
+      dot: "need",
+    });
+    expect(connectorRow(connector({ auth: "key", status: "needs_reauth" }))).toMatchObject({ state: "Needs a key" });
     expect(connectorRow(connector({ status: "error", url: "not a url" }))).toMatchObject({
       detail: "not a url",
       state: "Can't connect",
