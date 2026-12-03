@@ -118,7 +118,13 @@ impl Connectors {
         let mut rules = store::endpoint_rules(&self.db, id).await?;
         let guard = self.factory.guard(rules.clone());
         let challenge = challenge(&guard, &resource).await?;
-        let found = oauth::discover(&guard, network, &resource, challenge.as_deref()).await?;
+        let found = answered(oauth::discover(
+            &guard,
+            network,
+            &resource,
+            challenge.as_deref(),
+        ))
+        .await?;
         // What discovery found is allowed for the rest of this sign-in only.
         rules.extend(found.rules(network)?);
         let egress = EgressHttpClient::new(Arc::new(guard.with_discovery(found.rules(network)?)))
@@ -131,14 +137,14 @@ impl Connectors {
             .and_then(|registered| Url::parse(&registered.redirect_uri).ok()?.port());
         let listener = CallbackListener::bind_preferring(preferred).await?;
         let redirect = listener.redirect_uri().to_string();
-        let client = oauth::choose_client(
+        let client = answered(oauth::choose_client(
             &self.db,
             &*self.secrets,
             &egress,
             &found.metadata,
             &redirect,
             manual,
-        )
+        ))
         .await?;
 
         let (pkce, state) = (Pkce::new(), new_state());
@@ -319,6 +325,16 @@ impl Connectors {
             tracing::warn!("[connectors] couldn't record {id}'s sign-in failure: {e}");
         }
     }
+}
+
+/// `work`, which has [`SERVICE_TIMEOUT`] to finish: a server that never
+/// answers ends the sign-in, since nothing else would.
+async fn answered<T>(
+    work: impl std::future::Future<Output = Result<T, OauthError>>,
+) -> Result<T, OauthError> {
+    tokio::time::timeout(SERVICE_TIMEOUT, work)
+        .await
+        .map_err(|_| OauthError::Discovery("the sign-in server didn't answer in time".into()))?
 }
 
 /// `text` starting with a capital letter.

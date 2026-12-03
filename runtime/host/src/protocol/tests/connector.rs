@@ -13,7 +13,7 @@ use crate::connectors::egress::SystemResolver;
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
 use crate::connectors::oauth::support::{rig, Rig};
 use crate::connectors::oauth::CALLBACK_DEADLINE;
-use crate::connectors::runtime::{CallSession, Connectors, McpFactory, NoCards};
+use crate::connectors::runtime::{CallSession, Connectors, McpFactory, NoCards, SERVICE_TIMEOUT};
 
 const KEY: &str = "k3y-9d1e";
 
@@ -1044,6 +1044,30 @@ async fn starting_again_cancels_the_first_sign_in() {
         rig.auth.registrations().len(),
         1,
         "one client was registered"
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_server_that_never_answers_ends_the_start_with_a_plain_error() {
+    let rig = rig().await;
+    rig.auth.configure(|s| s.stall_metadata = true);
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let start = h.call("connector.sign_in.start", json!({ "connector_id": id }));
+    let give_up = async {
+        // Waiting on it, then the clock moves past what it may take.
+        rig.auth.stalled().await;
+        tokio::time::pause();
+        tokio::time::advance(SERVICE_TIMEOUT + std::time::Duration::from_secs(1)).await;
+        // Back to the real clock, so the database isn't mistaken for idle time.
+        tokio::time::resume();
+    };
+    let ((status, body), ()) = tokio::join!(start, give_up);
+    assert!(!status.is_success(), "{body}");
+    assert_eq!(body["error"]["code"], "oauth_discovery");
+    assert_eq!(
+        body["error"]["message"],
+        "the sign-in server didn't answer in time"
     );
 }
 

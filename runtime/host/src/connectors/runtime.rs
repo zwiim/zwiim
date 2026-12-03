@@ -26,7 +26,7 @@ use super::store::{self, ConnectorStatus, RevocationStep, SnapshotChanges, Store
 use super::upstream::{ConnectorError, ShutdownReason, Upstream};
 
 /// How long connecting to a service, or one listing, may take.
-const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a sign-in server may take to answer a revocation.
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);

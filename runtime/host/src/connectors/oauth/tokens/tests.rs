@@ -171,6 +171,44 @@ async fn a_refresh_the_server_refuses_is_refused_and_a_down_server_is_not() {
     assert!(matches!(result, Err(RefreshError::Failed(_))), "{result:?}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_token_endpoint_that_never_answers_is_one_that_couldnt_be_asked() {
+    let router = Router::new().route("/token", post(|| std::future::pending::<()>()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let rule = EndpointRule::new(&origin, true, NetworkClass::Local).unwrap();
+    let guard = EgressGuard::new(vec![rule], std::sync::Arc::new(SystemResolver));
+    let egress = EgressHttpClient::new(std::sync::Arc::new(guard)).unwrap();
+
+    let refreshed = refresh(
+        &egress,
+        &client(),
+        &format!("{origin}/token"),
+        &old_tokens(),
+        "https://r.example/mcp",
+    )
+    .await;
+    assert_eq!(
+        refreshed,
+        Err(RefreshError::Failed("it didn't answer in time".into()))
+    );
+    let exchanged = exchange(
+        &egress,
+        &client(),
+        &format!("{origin}/token"),
+        "code",
+        "verifier",
+        "http://127.0.0.1:1/oauth/callback",
+        "https://r.example/mcp",
+    )
+    .await;
+    assert!(
+        matches!(exchanged, Err(OauthError::Token(_))),
+        "{exchanged:?}"
+    );
+}
+
 /// A token endpoint that answers `/token` with `status` and `body`.
 async fn token_endpoint(status: u16, body: String) -> (EgressHttpClient, String) {
     let router = Router::new().route(

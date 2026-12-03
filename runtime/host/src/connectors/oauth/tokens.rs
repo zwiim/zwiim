@@ -17,6 +17,7 @@ use url::Url;
 use super::{Client, OauthError};
 use crate::connectors::credentials::{secret_name, CredentialError, SecretStore};
 use crate::connectors::egress::{Credential, EgressHttpClient, EgressRequest};
+use crate::connectors::runtime::SERVICE_TIMEOUT;
 
 /// The most a token response may be.
 const MAX_TOKEN_BYTES: usize = 64 * 1024;
@@ -144,6 +145,19 @@ pub async fn refresh(
 /// One request to the token endpoint, with the client's own credentials. It
 /// follows no redirects.
 async fn request(
+    egress: &EgressHttpClient,
+    client: &Client,
+    token_endpoint: &str,
+    form: &[(&str, &str)],
+) -> Result<Tokens, RefreshError> {
+    // A server that never answers is one that couldn't be asked: nothing is
+    // learned about the tokens.
+    tokio::time::timeout(SERVICE_TIMEOUT, send(egress, client, token_endpoint, form))
+        .await
+        .map_err(|_| RefreshError::Failed("it didn't answer in time".into()))?
+}
+
+async fn send(
     egress: &EgressHttpClient,
     client: &Client,
     token_endpoint: &str,

@@ -76,6 +76,10 @@ pub struct Switches {
     /// The person says no at the authorization endpoint.
     pub deny_consent: bool,
     pub revocation: Revocation,
+    /// The authorization server's metadata is never answered.
+    pub stall_metadata: bool,
+    /// The token endpoint takes a request and never answers it.
+    pub stall_token: bool,
 }
 
 impl Default for Switches {
@@ -91,6 +95,8 @@ impl Default for Switches {
             expires_in: 3600,
             deny_consent: false,
             revocation: Revocation::Off,
+            stall_metadata: false,
+            stall_token: false,
         }
     }
 }
@@ -119,6 +125,8 @@ struct Server {
     token_requests: Mutex<Vec<TokenRequest>>,
     revocations: Mutex<Vec<TokenRequest>>,
     registrations: Mutex<Vec<Value>>,
+    /// Told when a request starts to stall.
+    stalled: tokio::sync::Notify,
 }
 
 impl Server {
@@ -181,6 +189,7 @@ impl FakeAuthServer {
             token_requests: Mutex::default(),
             revocations: Mutex::default(),
             registrations: Mutex::default(),
+            stalled: tokio::sync::Notify::new(),
         });
         let server = Router::new()
             .route(
@@ -249,6 +258,11 @@ impl FakeAuthServer {
         self.server_addr
     }
 
+    /// Completes once a request is stalling (see the `stall_` switches).
+    pub async fn stalled(&self) {
+        self.state.stalled.notified().await;
+    }
+
     pub fn configure(&self, change: impl FnOnce(&mut Switches)) {
         change(&mut self.state.switches.lock().unwrap());
     }
@@ -295,6 +309,10 @@ impl Drop for FakeAuthServer {
 }
 
 async fn server_metadata(State(state): State<Shared>) -> Response {
+    if state.switches.lock().unwrap().stall_metadata {
+        state.stalled.notify_one();
+        std::future::pending::<()>().await;
+    }
     let moved = state.switches.lock().unwrap().redirect_metadata.is_some();
     if moved {
         let origin = state.resource_origin.lock().unwrap().clone();
@@ -383,6 +401,10 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
             .and_then(|v| v.to_str().ok())
             .map(str::to_string),
     });
+    if state.switches.lock().unwrap().stall_token {
+        state.stalled.notify_one();
+        std::future::pending::<()>().await;
+    }
     let get = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
     let refused = || {
         (
