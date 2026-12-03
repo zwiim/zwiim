@@ -2,7 +2,7 @@
 //! design r3 §10). `connector.list`, `connector.create`,
 //! `connector.validate`, `connector.set_secret`, `connector.revoke`,
 //! `connector.sign_in.start`, `connector.sign_in.cancel`, `connector.tools`,
-//! `connector.catalog.list`, and the grants that say which sessions may use a
+//! `connector.catalog.list`, `connector.registry.search`, and the grants that say which sessions may use a
 //! connector: `connector.grant.list`, `connector.grant.set`,
 //! `connector.grant.remove`, `connector.tool_policy.set` and
 //! `connector.grant.allow_all`.
@@ -27,6 +27,7 @@ use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{self, Execution, ExecutionError, ExecutionState};
 use crate::connectors::grants::{self, Fallback, Grant, GrantError, Scope, ToolPolicy};
 use crate::connectors::oauth::{ManualClient, OauthError};
+use crate::connectors::registry::RegistryError;
 use crate::connectors::runtime::{
     AnswerError, ApprovalAnswer, CreateError, RevokeError, SignInError, ValidateError,
 };
@@ -388,8 +389,8 @@ pub enum NetworkParams {
     Local,
 }
 
-/// Either the form's fields (`name`, `url`, `auth`, `label`, `network`) or
-/// `catalog_id` (revision 61), never both.
+/// Either the form's fields (`name`, `url`, `auth`, `label`, `network`),
+/// `catalog_id` or `registry` (revision 61), never a mix.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateParams {
@@ -407,6 +408,16 @@ pub struct CreateParams {
     pub secret: Option<String>,
     #[serde(default)]
     pub catalog_id: Option<String>,
+    #[serde(default)]
+    pub registry: Option<RegistryRef>,
+}
+
+/// A server version in the MCP Registry, as `connector.registry.search` listed it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryRef {
+    pub name: String,
+    pub version: String,
 }
 
 /// What a catalog entry's connector is labelled when the client names none.
@@ -420,10 +431,12 @@ pub struct CreateResult {
     pub validation_error: Option<ProblemView>,
 }
 
-/// `connector.create {name, url, auth, network?, label, secret?}` or
-/// `{catalog_id, label?, secret?}` → `{connector, validation_error}`. The Host
-/// builds a catalog entry's definition itself, so adding fields of the form to
-/// `catalog_id` is `invalid_input`. Only on the Host itself: a key is entered
+/// `connector.create {name, url, auth, network?, label, secret?}`,
+/// `{catalog_id, label?, secret?}` or `{registry: {name, version}, label?,
+/// secret?}` → `{connector, validation_error}`. The Host builds a catalog or
+/// Registry definition itself (a Registry one from a fresh fetch of that
+/// version), so adding fields of the form, or `catalog_id` with `registry`,
+/// is `invalid_input`. Only on the Host itself: a key is entered
 /// where it is kept.
 pub async fn connector_create(
     Extension(state): Extension<Arc<AppState>>,
@@ -431,8 +444,37 @@ pub async fn connector_create(
     ZJson(p): ZJson<CreateParams>,
 ) -> ZResult<CreateResult> {
     host_only(principal)?;
-    let created = if let Some(id) = &p.catalog_id {
-        if p.name.is_some() || p.url.is_some() || p.auth.is_some() || p.network.is_some() {
+    let has_form_fields =
+        p.name.is_some() || p.url.is_some() || p.auth.is_some() || p.network.is_some();
+    let created = if let Some(reference) = &p.registry {
+        if has_form_fields || p.catalog_id.is_some() {
+            return Err(ZwiimError::invalid_input(
+                "A Registry server is added by its name and version alone",
+            ));
+        }
+        let (name, version) = (reference.name.trim(), reference.version.trim());
+        if name.is_empty() || name.len() > 200 || version.is_empty() || version.len() > 100 {
+            return Err(ZwiimError::invalid_input(
+                "Name a Registry server and version",
+            ));
+        }
+        let entry = state
+            .connector_registry()
+            .await
+            .fetch(name, version)
+            .await
+            .map_err(registry_error)?;
+        state
+            .connectors()
+            .await
+            .create_from_registry(
+                &entry,
+                p.label.as_deref().unwrap_or(DEFAULT_LABEL),
+                p.secret.as_deref(),
+            )
+            .await
+    } else if let Some(id) = &p.catalog_id {
+        if has_form_fields {
             return Err(ZwiimError::invalid_input(
                 "A catalog service is added by its id alone",
             ));
@@ -571,6 +613,118 @@ pub async fn connector_catalog_list(
         })
         .collect();
     Ok(Json(CatalogResult { entries }))
+}
+
+// ── connector.registry.search ────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistrySearchParams {
+    pub query: String,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistryEntryView {
+    /// The Registry's name for it (`ai.exa/exa`); with `version`, what
+    /// `connector.create` takes as `registry`.
+    pub name: String,
+    pub title: Option<String>,
+    pub description: String,
+    pub version: String,
+    /// The address Zwiim would connect to, if it lists one.
+    pub url: Option<String>,
+    pub website_url: Option<String>,
+    /// The headers that address asks for. A `secret` one is the key.
+    pub headers: Vec<RegistryHeaderView>,
+    /// Whether Zwiim can add it.
+    pub available: bool,
+    /// Why not, in plain words.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistryHeaderView {
+    pub name: String,
+    pub required: bool,
+    pub secret: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistrySearchResult {
+    pub entries: Vec<RegistryEntryView>,
+    pub next_cursor: Option<String>,
+}
+
+/// `connector.registry.search {query, cursor?}` → `{entries, next_cursor}`:
+/// the latest version of each server in the official MCP Registry matching
+/// `query`. The Host asks the Registry; the Cloud is never involved. Open to
+/// paired devices too, like the catalog: it holds nothing of the user's.
+pub async fn connector_registry_search(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<RegistrySearchParams>,
+) -> ZResult<RegistrySearchResult> {
+    let query = p.query.trim();
+    if query.is_empty() || query.chars().count() > 100 {
+        return Err(ZwiimError::invalid_input("Search for 1 to 100 characters"));
+    }
+    if p.cursor
+        .as_ref()
+        .is_some_and(|c| c.is_empty() || c.len() > 256)
+    {
+        return Err(ZwiimError::invalid_input(
+            "That isn't a place in the results",
+        ));
+    }
+    let page = state
+        .connector_registry()
+        .await
+        .search(query, p.cursor.as_deref())
+        .await
+        .map_err(registry_error)?;
+    let now = chrono::Utc::now();
+    let entries = page
+        .entries
+        .into_iter()
+        .map(|e| {
+            let reason = e.unavailable_reason(now);
+            RegistryEntryView {
+                available: reason.is_none(),
+                reason,
+                headers: e
+                    .headers
+                    .into_iter()
+                    .map(|h| RegistryHeaderView {
+                        name: h.name,
+                        required: h.required,
+                        secret: h.secret,
+                    })
+                    .collect(),
+                name: e.name,
+                title: e.title,
+                description: e.description,
+                version: e.version,
+                url: e.url,
+                website_url: e.website_url,
+            }
+        })
+        .collect();
+    Ok(Json(RegistrySearchResult {
+        entries,
+        next_cursor: page.next_cursor,
+    }))
+}
+
+fn registry_error(e: RegistryError) -> ZwiimError {
+    match e {
+        RegistryError::NotFound => ZwiimError::not_found("The MCP Registry has no such server"),
+        RegistryError::Unavailable(reason) => ZwiimError::new(
+            StatusCode::BAD_GATEWAY,
+            "registry_unavailable",
+            format!("Can't search the MCP Registry right now: {reason}"),
+        ),
+    }
 }
 
 // ── connector.validate ───────────────────────────────────────────────────

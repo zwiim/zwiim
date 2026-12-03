@@ -371,6 +371,10 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             "/connector.catalog.list",
             post(connector::connector_catalog_list),
         )
+        .route(
+            "/connector.registry.search",
+            post(connector::connector_registry_search),
+        )
         .route("/settings.get", post(http::settings_get))
         .route("/settings.update", post(http::settings_update))
         .route(

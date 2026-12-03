@@ -856,6 +856,26 @@ use serde::{Deserialize, Serialize};
 /// `Default` when left out. An `oauth` entry waits for its sign-in like any
 /// other (`needs_reauth`, "Sign in to finish adding"). Without `catalog_id`,
 /// `name`, `url`, `auth` and `label` are required as before. `connector.catalog`.
+///
+/// The same revision adds the MCP Registry: `connector.registry.search {query,
+/// cursor?}` returns `{entries: [{name, title, description, version, url,
+/// website_url, headers: [{name, required, secret}], available, reason}],
+/// next_cursor}`, the latest version of each server in the official Registry
+/// that matches `query` (1 to 100 characters), and `invalid_input` otherwise.
+/// The Host asks the Registry, so `registry_unavailable` (502) says it can't be
+/// reached or answered badly. `available` is false, with a plain `reason`, for a
+/// server Zwiim can't add yet: it only speaks SSE, only runs a program, has an
+/// address with a part to fill in, a header that isn't a single key, or an
+/// address that isn't a public https one. A paired device may search.
+/// `connector.create {registry: {name, version}, label?, secret?}` adds one: the
+/// Host fetches exactly that version again and builds the definition from it
+/// (`trust: registry`, public network, only its address as an endpoint), so any
+/// of `name`, `url`, `auth`, `network` or `catalog_id` beside `registry` is
+/// `invalid_input`. An entry that isn't available is `invalid_input` with its
+/// reason, an unknown server or version is `not_found`, and `secret` is needed
+/// exactly when the entry asks for one key (one header marked secret); a server
+/// that asks for none is added as one that may need a sign-in.
+/// `connector.registry`.
 pub const PROTOCOL_REVISION: u32 = 61;
 
 /// Oldest client revision this Host serves. Raise only after a release that
@@ -940,6 +960,7 @@ pub const CAPABILITIES: &[&str] = &[
     "agent.manage_download",
     "connector.sign_in",
     "connector.catalog",
+    "connector.registry",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1181,6 +1202,12 @@ mod tests {
     fn connector_catalog_is_revision_61() {
         assert!(PROTOCOL_REVISION >= 61);
         assert!(CAPABILITIES.contains(&"connector.catalog"));
+    }
+
+    #[test]
+    fn connector_registry_is_a_capability_of_revision_61() {
+        assert!(PROTOCOL_REVISION >= 61);
+        assert!(CAPABILITIES.contains(&"connector.registry"));
     }
 
     #[test]

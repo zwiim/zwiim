@@ -21,6 +21,7 @@ pub mod grants;
 pub mod mcp;
 pub mod oauth;
 pub mod policy;
+pub mod registry;
 pub mod runtime;
 pub mod store;
 pub mod upstream;

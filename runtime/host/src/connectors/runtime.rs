@@ -23,6 +23,7 @@ use super::egress::{EgressGuard, EgressHttpClient, EndpointRule, Resolver};
 use super::executions::Execution;
 use super::mcp::McpUpstream;
 use super::oauth::{self, OauthError, OauthSource, TokenCell};
+use super::registry::Entry as RegistryEntry;
 use super::store::{self, ConnectorStatus, RevocationStep, SnapshotChanges, StoreError};
 use super::upstream::{ConnectorError, ShutdownReason, Upstream};
 
@@ -661,6 +662,20 @@ impl Connectors {
         secret: Option<&str>,
     ) -> Result<Created, CreateError> {
         let definition = entry.definition(chrono::Utc::now())?;
+        self.create_from(definition, label, secret).await
+    }
+
+    /// Connects a server from the MCP Registry, built by the Host from what
+    /// the Registry says. Otherwise like [`Self::create`].
+    pub async fn create_from_registry(
+        &self,
+        entry: &RegistryEntry,
+        label: &str,
+        secret: Option<&str>,
+    ) -> Result<Created, CreateError> {
+        let definition = entry
+            .definition(chrono::Utc::now())
+            .map_err(|reason| CreateError::Definition(DefinitionError::Invalid(reason)))?;
         self.create_from(definition, label, secret).await
     }
 

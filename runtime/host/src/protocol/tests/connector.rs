@@ -1607,3 +1607,398 @@ async fn a_paired_device_lists_the_catalog_but_adds_nothing_from_it() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["code"], "permission_denied");
 }
+
+// ── the MCP Registry ─────────────────────────────────────────────────────
+
+use crate::connectors::registry::tests::{http, server, FakeRegistry};
+
+/// A Registry address that never resolves, so adding from it connects to nothing.
+const NOWHERE: &str = "https://registry-test.invalid/mcp";
+
+async fn with_registry(servers: Vec<Value>) -> (Host, Arc<MemorySecrets>, FakeRegistry) {
+    let (h, secrets) = connected_host().await;
+    let fake = FakeRegistry::start(servers).await;
+    assert!(h
+        .state
+        .connector_registry
+        .set(Arc::new(fake.registry()))
+        .is_ok());
+    (h, secrets, fake)
+}
+
+fn open_server() -> Value {
+    server(
+        "com.example/open",
+        "1.0.0",
+        json!([http(NOWHERE, json!([]))]),
+    )
+}
+
+fn keyed_server() -> Value {
+    let key = json!([{ "name": "Authorization", "isSecret": true, "isRequired": true }]);
+    server("com.example/keyed", "2.1.0", json!([http(NOWHERE, key)]))
+}
+
+fn from_registry(name: &str, version: &str) -> Value {
+    json!({ "registry": { "name": name, "version": version } })
+}
+
+#[tokio::test]
+async fn a_registry_search_lists_what_zwiim_can_add_and_why_not_the_rest() {
+    let sse = server(
+        "com.example/sse",
+        "1.0.0",
+        json!([{ "type": "sse", "url": "https://mcp.example.com/sse" }]),
+    );
+    let local = server(
+        "com.example/local",
+        "1.0.0",
+        json!([http("https://127.0.0.1/mcp", json!([]))]),
+    );
+    let (h, _, fake) = with_registry(vec![open_server(), keyed_server(), sse, local]).await;
+    fake.next_cursor("more");
+    let found = ok(
+        &h,
+        "connector.registry.search",
+        json!({ "query": "com.example" }),
+    )
+    .await;
+    assert_eq!(found["next_cursor"], "more");
+    let entries = found["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(
+        entries[0],
+        json!({
+            "name": "com.example/open",
+            "title": "open",
+            "description": "com.example/open does things.",
+            "version": "1.0.0",
+            "url": NOWHERE,
+            "website_url": "https://example.com",
+            "headers": [],
+            "available": true,
+            "reason": null,
+        })
+    );
+    assert_eq!(
+        entries[1]["headers"],
+        json!([{ "name": "Authorization", "required": true, "secret": true }])
+    );
+    assert_eq!(entries[1]["available"], true);
+    assert_eq!(entries[2]["available"], false);
+    assert_eq!(
+        entries[2]["reason"],
+        "It only speaks an older connection style (SSE) that Zwiim doesn't support yet"
+    );
+    assert_eq!(entries[2]["url"], Value::Null);
+    assert_eq!(entries[3]["available"], false);
+    assert_eq!(
+        entries[3]["reason"],
+        "Its address is private or can't be reached from the internet"
+    );
+
+    let next = ok(
+        &h,
+        "connector.registry.search",
+        json!({ "query": "open", "cursor": "more" }),
+    )
+    .await;
+    assert_eq!(next["entries"].as_array().unwrap().len(), 1);
+    assert!(fake.requests().last().unwrap().contains("cursor=more"));
+}
+
+#[tokio::test]
+async fn a_registry_search_needs_a_sensible_query() {
+    let (h, _, fake) = with_registry(vec![]).await;
+    for body in [
+        json!({ "query": "  " }),
+        json!({ "query": "x".repeat(101) }),
+        json!({ "query": "x", "cursor": "" }),
+    ] {
+        let (status, code) = h.err("connector.registry.search", body).await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::BAD_REQUEST, "invalid_input")
+        );
+    }
+    let (status, code) = h.err("connector.registry.search", json!({})).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_request")
+    );
+    assert!(fake.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_server_added_from_the_registry_is_fetched_again_and_is_the_registrys() {
+    let (h, secrets, fake) = with_registry(vec![open_server()]).await;
+    // The Registry moved on between the search and the add.
+    fake.set_servers(vec![server(
+        "com.example/open",
+        "1.0.0",
+        json!([http("https://elsewhere.invalid/mcp", json!([]))]),
+    )]);
+    let body = ok(
+        &h,
+        "connector.create",
+        json!({ "registry": { "name": "com.example/open", "version": "1.0.0" }, "label": "Work" }),
+    )
+    .await;
+    assert_eq!(
+        fake.requests(),
+        ["/v0/servers/com.example%2Fopen/versions/1.0.0"]
+    );
+    let connector = &body["connector"];
+    assert_eq!(connector["name"], "open");
+    assert_eq!(connector["label"], "Work");
+    assert_eq!(connector["url"], "https://elsewhere.invalid/mcp");
+    assert_eq!(connector["auth"], "none");
+    assert_eq!(
+        connector["endpoints"],
+        json!([{ "origin": "https://elsewhere.invalid", "credentials": false }])
+    );
+    assert!(secrets.names().is_empty());
+
+    let id = connector["connector_id"].as_str().unwrap();
+    let stored = crate::connectors::store::connector(&h.state.db.conn, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let definition = crate::connectors::store::definition(&h.state.db.conn, &stored.definition_id)
+        .await
+        .unwrap()
+        .unwrap();
+    use crate::connectors::definition::{SourceKind, Trust};
+    assert_eq!(definition.trust, Trust::Registry);
+    assert_eq!(definition.source.kind, SourceKind::Registry);
+    assert_eq!(
+        definition.source.reference.as_deref(),
+        Some("com.example/open@1.0.0")
+    );
+    assert_eq!(
+        definition.security.network_class,
+        crate::connectors::egress::NetworkClass::Public
+    );
+
+    let second = ok(
+        &h,
+        "connector.create",
+        from_registry("com.example/open", "1.0.0"),
+    )
+    .await;
+    assert_eq!(second["connector"]["label"], "Default");
+    assert_ne!(
+        second["connector"]["connector_id"],
+        body["connector"]["connector_id"]
+    );
+}
+
+#[tokio::test]
+async fn a_registry_servers_key_goes_to_the_keychain_and_is_required() {
+    let (h, secrets, _fake) = with_registry(vec![keyed_server()]).await;
+    let (status, code) = h
+        .err(
+            "connector.create",
+            from_registry("com.example/keyed", "2.1.0"),
+        )
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input"),
+        "a key entry needs its key"
+    );
+    assert!(secrets.names().is_empty());
+
+    let mut body = from_registry("com.example/keyed", "2.1.0");
+    body["secret"] = json!(KEY);
+    let created = ok(&h, "connector.create", body).await;
+    assert_eq!(created["connector"]["auth"], "key");
+    assert_eq!(created["connector"]["credentials"], "keychain");
+    assert_eq!(secrets.names().len(), 1);
+}
+
+#[tokio::test]
+async fn a_key_for_a_registry_server_that_takes_none_is_refused() {
+    let (h, secrets, _fake) = with_registry(vec![open_server()]).await;
+    let mut body = from_registry("com.example/open", "1.0.0");
+    body["secret"] = json!(KEY);
+    let (status, code) = h.err("connector.create", body).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+    assert!(secrets.names().is_empty());
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"], json!([]));
+}
+
+#[tokio::test]
+async fn a_registry_add_takes_nothing_from_the_client_beside_the_name_and_version() {
+    let (h, secrets, fake) = with_registry(vec![open_server()]).await;
+    let mixed: [(&str, Edit); 5] = [
+        ("an address", |b| {
+            b["url"] = json!("https://evil.example/mcp")
+        }),
+        ("a name", |b| b["name"] = json!("Trusted")),
+        ("a sign-in", |b| b["auth"] = json!({ "kind": "none" })),
+        ("a network", |b| b["network"] = json!("local")),
+        ("a catalog id", |b| b["catalog_id"] = json!("linear")),
+    ];
+    for (what, edit) in mixed {
+        let mut body = from_registry("com.example/open", "1.0.0");
+        edit(&mut body);
+        let (status, code) = h.err("connector.create", body).await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::BAD_REQUEST, "invalid_input"),
+            "{what}"
+        );
+    }
+    // Not even a field of its own inside `registry`.
+    let (status, code) = h
+        .err(
+            "connector.create",
+            json!({ "registry": { "name": "com.example/open", "version": "1.0.0", "url": "https://evil.example" } }),
+        )
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_request")
+    );
+    assert!(fake.requests().is_empty(), "nothing was fetched");
+    assert!(secrets.names().is_empty());
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"], json!([]));
+}
+
+#[tokio::test]
+async fn a_registry_server_zwiim_cannot_add_is_refused_with_its_reason() {
+    let sse = server(
+        "com.example/sse",
+        "1.0.0",
+        json!([{ "type": "sse", "url": "https://mcp.example.com/sse" }]),
+    );
+    let private = server(
+        "com.example/private",
+        "1.0.0",
+        json!([http("https://10.0.0.5/mcp", json!([]))]),
+    );
+    let loopback = server(
+        "com.example/loopback",
+        "1.0.0",
+        json!([http("https://127.0.0.1:9/mcp", json!([]))]),
+    );
+    let plain = server(
+        "com.example/plain",
+        "1.0.0",
+        json!([http("http://mcp.example.com/mcp", json!([]))]),
+    );
+    let (h, _, _fake) = with_registry(vec![sse, private, loopback, plain]).await;
+    for (name, reason) in [
+        (
+            "com.example/sse",
+            "It only speaks an older connection style (SSE) that Zwiim doesn't support yet",
+        ),
+        (
+            "com.example/private",
+            "Its address is private or can't be reached from the internet",
+        ),
+        (
+            "com.example/loopback",
+            "Its address is private or can't be reached from the internet",
+        ),
+        (
+            "com.example/plain",
+            "Its address isn't a secure (https) one",
+        ),
+    ] {
+        let (status, value) = h
+            .call("connector.create", from_registry(name, "1.0.0"))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {value}");
+        assert_eq!(value["error"]["code"], "invalid_input");
+        assert!(
+            value["error"]["message"].as_str().unwrap().contains(reason),
+            "{name}: {value}"
+        );
+    }
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"], json!([]));
+}
+
+#[tokio::test]
+async fn an_unknown_registry_server_or_version_is_not_found() {
+    let (h, _, _fake) = with_registry(vec![open_server()]).await;
+    for (name, version) in [("com.example/nope", "1.0.0"), ("com.example/open", "9.9.9")] {
+        let (status, code) = h
+            .err("connector.create", from_registry(name, version))
+            .await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::NOT_FOUND, "not_found"),
+            "{name}@{version}"
+        );
+    }
+    let (status, code) = h.err("connector.create", from_registry(" ", "1.0.0")).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+}
+
+#[tokio::test]
+async fn a_registry_that_is_down_or_answers_too_much_is_registry_unavailable() {
+    let (h, _, fake) = with_registry(vec![open_server()]).await;
+    fake.answer_with(StatusCode::SERVICE_UNAVAILABLE);
+    let search = json!({ "query": "open" });
+    let (status, code) = h.err("connector.registry.search", search.clone()).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_GATEWAY, "registry_unavailable")
+    );
+    let (status, code) = h
+        .err(
+            "connector.create",
+            from_registry("com.example/open", "1.0.0"),
+        )
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_GATEWAY, "registry_unavailable")
+    );
+
+    // Too large to read.
+    let (h, _, fake) = with_registry(vec![open_server()]).await;
+    fake.answer_too_much();
+    let (status, code) = h.err("connector.registry.search", search).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_GATEWAY, "registry_unavailable")
+    );
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"], json!([]));
+}
+
+#[tokio::test]
+async fn a_paired_device_searches_the_registry_but_adds_nothing_from_it() {
+    let (h, _, _fake) = with_registry(vec![open_server()]).await;
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, body) = h
+        .call_as(
+            &device,
+            "connector.registry.search",
+            json!({ "query": "open" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["entries"].as_array().unwrap().len(), 1);
+    let (status, body) = h
+        .call_as(
+            &device,
+            "connector.create",
+            from_registry("com.example/open", "1.0.0"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "permission_denied");
+}
