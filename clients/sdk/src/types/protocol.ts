@@ -140,6 +140,22 @@ export type HostErrorCode =
   | "connection_failed"
   /** `connector.validate`: the connector is revoking or revoked. */
   | "connector_unavailable"
+  /** `connector.sign_in.start`: the sign-in server doesn't support PKCE with S256 (revision 60). */
+  | "oauth_no_s256"
+  /** A sign-in's browser answer didn't match it (revision 60). */
+  | "oauth_state"
+  /** The sign-in server's name didn't match where it was found (revision 60). */
+  | "oauth_issuer"
+  /** The person, or the server, refused the sign-in (revision 60). */
+  | "oauth_denied"
+  /** The browser didn't finish in 10 minutes (revision 60). */
+  | "oauth_timeout"
+  /** `connector.sign_in.start`: the server registers no client; send `client` (revision 60). */
+  | "oauth_client_needed"
+  /** The sign-in server wouldn't give tokens (revision 60). */
+  | "oauth_token"
+  /** The service's sign-in server couldn't be found or reached (revision 60). */
+  | "oauth_discovery"
   /** `connector.validate`: the connector's definition changed since it was connected; connect it again. */
   | "definition_changed"
   /** `session.respond` `connector_approval`: the answer names another call (revision 49). */
@@ -2173,6 +2189,11 @@ export type HostFeedEvent = { seq: number } & (
    * snapshot; list what was missed with `connector.executions`.
    */
   | { type: "connector.execution"; payload: { connector_id: string; execution: ConnectorExecution } }
+  /**
+   * Revision 60: a connector's status or error changed (a sign-in finished or
+   * failed, a check, a revoke). Not in the snapshot; `connector.list` is the truth.
+   */
+  | { type: "connector.updated"; payload: { connector: Connector } }
   /** Capability `playbooks`: an item parked on an outward approval (spec 8.5.1). */
   | { type: "run.approval_requested"; payload: PendingApproval }
   /** Capability `playbooks`: the approval no longer waits (answered, stopped, or its item moved on). */
@@ -2485,6 +2506,10 @@ export interface Connector {
   /** The server name agents see, e.g. `linear_work`. */
   slug: string;
   url: string;
+  /** How it signs in: no key, a pasted key or a browser sign-in. Absent from Hosts before revision 60. */
+  auth?: "none" | "key" | "oauth";
+  /** The sign-in server an `oauth` connector signed in with; `null` before it has. Absent before revision 60. */
+  issuer?: string | null;
   status: "validating" | "active" | "needs_reauth" | "error" | "revoking" | "revoked";
   /** Why it is `error` or `needs_reauth` (its service refused the key), or what its revocation waits for. */
   error: string | null;
@@ -2508,7 +2533,7 @@ export interface Connector {
 export interface NewConnector {
   name: string;
   url: string;
-  auth: { kind: "none" } | { kind: "bearer" } | { kind: "header"; header: string };
+  auth: { kind: "none" } | { kind: "bearer" } | { kind: "header"; header: string } | { kind: "oauth" };
   /** `public` (default, https only) or `local`, a server on this machine or network. */
   network?: "public" | "local";
   label: string;
@@ -3265,6 +3290,19 @@ export interface Operations {
    */
   "connector.set_enabled": [{ connector_id: string; enabled: boolean }, { connector: Connector }];
   /**
+   * Start a connector's browser sign-in (revision 60, capability
+   * `connector.sign_in`): show `origins`, then open `authorize_url` on the
+   * Host's computer. The connector goes `active`, or its `error` says why
+   * not (watch `connector.updated`). `client` is for `oauth_client_needed`.
+   * Starting again ends the earlier sign-in. Only on the Host itself.
+   */
+  "connector.sign_in.start": [
+    { connector_id: string; client?: { client_id: string; client_secret?: string } },
+    { authorize_url: string; issuer: string; origins: string[]; expires_at: string },
+  ];
+  /** End the sign-in waiting for a browser. Only on the Host itself. */
+  "connector.sign_in.cancel": [{ connector_id: string }, Record<string, never>];
+  /**
    * The Host's playbooks (revision 40, capability `playbooks`). Off unless
    * `playbooks.enabled` is on in Settings > Labs; then `playbooks_disabled`.
    */
@@ -3639,6 +3677,8 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "connector.tool.set_enabled",
   "connector.tool_budget.set",
   "connector.set_enabled",
+  "connector.sign_in.start",
+  "connector.sign_in.cancel",
   "agent.add_from_registry",
   "agent.save_custom",
   "agent.remove_custom",

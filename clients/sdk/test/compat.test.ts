@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 60 and signs in to connectors with OAuth", () => {
+    expect(CLIENT_REVISION).toBe(60);
+    expect(CLIENT_CAPABILITIES).toContain("connector.sign_in");
+  });
+
   it("speaks revision 59 and cancels or removes an agent's download", () => {
-    expect(CLIENT_REVISION).toBe(59);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(59);
     expect(CLIENT_CAPABILITIES).toContain("agent.manage_download");
   });
 

@@ -129,4 +129,30 @@ describe("connector methods", () => {
       options: { mutating: true },
     });
   });
+
+  it("starts and cancels a browser sign-in as mutating operations", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const started = {
+      authorize_url: "https://auth.example/authorize?x=1",
+      issuer: "https://auth.example",
+      origins: ["https://auth.example"],
+      expires_at: "2026-12-03T10:00:00Z",
+    };
+    t.transport.handlers["connector.sign_in.start"] = () => started;
+    expect(await t.controller.startConnectorSignIn({ connector_id: "c1" })).toEqual(started);
+    expect(sent()).toMatchObject({
+      op: "connector.sign_in.start",
+      params: { connector_id: "c1" },
+      options: { mutating: true },
+    });
+
+    t.transport.handlers["connector.sign_in.cancel"] = () => ({});
+    await t.controller.cancelConnectorSignIn("c1");
+    expect(sent()).toMatchObject({
+      op: "connector.sign_in.cancel",
+      params: { connector_id: "c1" },
+      options: { mutating: true },
+    });
+  });
 });

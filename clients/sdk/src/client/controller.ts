@@ -942,6 +942,15 @@ export class HostController {
     return this.client.request("connector.set_secret", { connector_id, secret });
   }
 
+  /** Start a connector's browser sign-in; only on the Host itself. */
+  startConnectorSignIn(params: OpParams<"connector.sign_in.start">): Promise<OpResult<"connector.sign_in.start">> {
+    return this.client.request("connector.sign_in.start", params);
+  }
+
+  async cancelConnectorSignIn(connector_id: string): Promise<void> {
+    await this.client.request("connector.sign_in.cancel", { connector_id });
+  }
+
   revokeConnector(connector_id: string): Promise<OpResult<"connector.revoke">> {
     return this.client.request("connector.revoke", { connector_id });
   }
