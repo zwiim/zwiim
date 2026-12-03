@@ -19,10 +19,10 @@ use crate::connectors::credentials::SecretStore;
 use crate::connectors::egress::{EgressHttpClient, EgressRequest};
 use crate::connectors::store::StoreError;
 
-/// Zwiim's client ID metadata document, once it is served (r3 §5.7). Until
-/// then CIMD is skipped, since the Host never fetches it and an authorization
-/// server that can't reach it would refuse the sign-in.
-pub const CIMD_CLIENT_ID: Option<&str> = None;
+/// Zwiim's client ID metadata document (r3 §5.7), served from zwiim.com.
+/// `client-metadata.json` next to this file is the copy it must match. The
+/// Host never fetches it; only authorization servers do. `None` skips CIMD.
+pub const CIMD_CLIENT_ID: Option<&str> = Some("https://zwiim.com/oauth/client-metadata.json");
 
 /// Public client IDs shipped for known issuers: `(issuer, client_id)`. The
 /// catalog fills this in.

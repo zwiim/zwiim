@@ -1,6 +1,7 @@
 //! Choosing a client against the fake authorization server, with the
 //! database and keychain stand-ins.
 
+use super::super::callback::CALLBACK_PATH;
 use super::super::registration::forget_registration;
 use super::super::support::{rig, Rig};
 use super::*;
@@ -113,17 +114,43 @@ async fn cimd_is_used_when_offered_and_live() {
 }
 
 #[tokio::test]
-async fn cimd_is_skipped_until_the_document_is_live() {
+async fn a_server_that_takes_documents_gets_zwiims_hosted_one() {
     let c = choosing().await;
     c.rig.auth.configure(|s| s.cimd = true);
     // The metadata is read again, now saying it takes documents.
     let mut metadata = c.metadata.clone();
     metadata.client_id_metadata_document_supported = Some(true);
-    assert_eq!(CIMD_CLIENT_ID, None);
     let client = choose_client(&c.db.conn, &c.secrets, &c.egress, &metadata, REDIRECT, None)
         .await
         .unwrap();
-    assert_eq!(client.kind, RegistrationKind::Dcr);
+    assert_eq!(
+        (Some(client.client_id.as_str()), client.kind),
+        (CIMD_CLIENT_ID, RegistrationKind::Cimd)
+    );
+    assert!(c.rig.auth.registrations().is_empty());
+}
+
+#[test]
+fn the_shipped_client_id_is_the_documents_own_address() {
+    let document: serde_json::Value =
+        serde_json::from_str(include_str!("../client-metadata.json")).unwrap();
+    assert_eq!(document["client_id"].as_str(), CIMD_CLIENT_ID);
+    assert_eq!(document["token_endpoint_auth_method"], "none");
+    // Port-less loopback redirects (RFC 8252 §7.3) on the listener's own
+    // addresses and path; never `localhost`.
+    let redirects: Vec<&str> = document["redirect_uris"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|uri| uri.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        redirects,
+        [
+            format!("http://127.0.0.1{CALLBACK_PATH}"),
+            format!("http://[::1]{CALLBACK_PATH}"),
+        ]
+    );
 }
 
 #[tokio::test]
