@@ -2541,6 +2541,30 @@ export interface NewConnector {
   secret?: string;
 }
 
+/** What `connector.create` takes for a service from the built-in catalog (revision 61); never beside the form's fields. */
+export interface NewCatalogConnector {
+  catalog_id: string;
+  /** Tells two accounts apart; `Default` when left out. */
+  label?: string;
+  /** The key, required for a `key` entry. */
+  secret?: string;
+}
+
+/** A service the Host knows by name (revision 61, capability `connector.catalog`). */
+export interface CatalogEntry {
+  /** What `connector.create` takes as `catalog_id`, e.g. `linear`. */
+  catalog_id: string;
+  name: string;
+  /** One plain line on what an agent can do with it. */
+  description: string;
+  url: string;
+  auth: "oauth" | "key" | "none";
+  /** Where the key goes and where to get one; only for `key`. */
+  key: { header: string; format: string; hint: string; hint_url: string | null } | null;
+  /** A connector that isn't revoked was added from this entry. */
+  added: boolean;
+}
+
 /**
  * Which sessions may use a connector, and how each tool is treated there
  * (revision 47). `workspace_id` null is every workspace; `agent` null any.
@@ -3223,12 +3247,16 @@ export interface Operations {
   /**
    * Add a remote server, keep its key in the keychain, and connect at once.
    * A first validation that fails keeps the connector as `error`, with
-   * `validation_error`. Only on the Host itself (`permission_denied`).
+   * `validation_error`. Only on the Host itself (`permission_denied`). With
+   * `catalog_id` (revision 61) the Host fills in the address and sign-in; any
+   * of the form's fields beside it is `invalid_input`.
    */
   "connector.create": [
-    NewConnector,
+    NewConnector | NewCatalogConnector,
     { connector: Connector; validation_error: { code: string; message: string } | null },
   ];
+  /** The built-in services, in the order to show them (revision 61, capability `connector.catalog`). */
+  "connector.catalog.list": [Record<string, never>, { entries: CatalogEntry[] }];
   /** Connect afresh and list the server's tools. */
   "connector.validate": [{ connector_id: string }, { connector: Connector; changes: ConnectorToolChanges }];
   /**

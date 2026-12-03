@@ -21,7 +21,7 @@ import { isClientError } from "./errors";
 export const PROTOCOL_MAJOR = 1;
 
 /** Protocol revision this client speaks. Bump with the Host's revision. */
-export const CLIENT_REVISION = 60;
+export const CLIENT_REVISION = 61;
 
 /** Oldest Host revision this client can work with. */
 export const MIN_HOST_REVISION = 1;
@@ -99,6 +99,7 @@ export const CLIENT_CAPABILITIES: readonly string[] = [
   "host.recent_projects",
   "agent.manage_download",
   "connector.sign_in",
+  "connector.catalog",
 ];
 
 /** What an app says about itself in `host.hello`. */

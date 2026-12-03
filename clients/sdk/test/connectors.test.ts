@@ -130,6 +130,32 @@ describe("connector methods", () => {
     });
   });
 
+  it("lists the catalog, and adds a service from it by id as a mutating operation", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const entry = {
+      catalog_id: "linear",
+      name: "Linear",
+      description: "Find, create and update issues and projects.",
+      url: "https://mcp.linear.app/mcp",
+      auth: "oauth",
+      key: null,
+      added: false,
+    };
+    t.transport.handlers["connector.catalog.list"] = () => ({ entries: [entry] });
+    expect(await t.controller.listConnectorCatalog()).toEqual({ entries: [entry] });
+    expect(sent()).toMatchObject({ op: "connector.catalog.list", params: {} });
+
+    const connector = { connector_id: "c1", status: "needs_reauth" };
+    t.transport.handlers["connector.create"] = () => ({ connector, validation_error: null });
+    await t.controller.createConnector({ catalog_id: "linear", label: "Work" });
+    expect(sent()).toMatchObject({
+      op: "connector.create",
+      params: { catalog_id: "linear", label: "Work" },
+      options: { mutating: true },
+    });
+  });
+
   it("starts and cancels a browser sign-in as mutating operations", async () => {
     const t = await live();
     const sent = () => t.transport.requests.at(-1);
