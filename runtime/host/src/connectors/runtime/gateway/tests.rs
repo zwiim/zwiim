@@ -1360,3 +1360,69 @@ async fn a_token_echoed_by_the_service_is_redacted() {
     let shown = credentials::redact(&*setup.secrets, id, &auth, &format!("sent {}", tokens[0]));
     assert_eq!(shown, "sent [redacted]");
 }
+
+#[tokio::test]
+async fn a_refused_refresh_during_a_call_asks_for_a_new_sign_in_once() {
+    let rig = rig().await;
+    // Every token it issues is about to expire, so each request refreshes.
+    rig.auth.configure(|s| s.expires_in = 30);
+    let setup = active_signed_in(&rig).await;
+    let id = &setup.connector;
+    let mut updated = setup.connectors.subscribe_changes();
+    rig.auth.configure(|s| s.fail_next_refresh = true);
+    let refreshes = |rig: &Rig| {
+        rig.auth
+            .token_requests()
+            .iter()
+            .filter(|r| r.form["grant_type"] == "refresh_token")
+            .count()
+    };
+    let before = (refreshes(&rig), calls(&rig.fake));
+
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert_eq!(
+        (refreshes(&rig) - before.0, calls(&rig.fake) - before.1),
+        (1, 0),
+        "one refresh, and nothing sent to the service"
+    );
+    let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::NeedsReauth);
+    assert_eq!(connector.last_error.as_deref(), Some("Sign in again"));
+    assert_eq!(updated.try_recv().ok().as_deref(), Some(id.as_str()));
+}
+
+#[tokio::test]
+async fn an_expired_token_with_no_refresh_token_asks_for_a_new_sign_in() {
+    let rig = rig().await;
+    let setup = signed_in(&rig).await;
+    let id = &setup.connector;
+    let mut stored = oauth::load_tokens(&*setup.secrets, id, &rig.auth.issuer()).unwrap();
+    setup.connectors.validate(id).await.unwrap();
+    grants::allow_all(&setup.db.conn, granted(&setup).await)
+        .await
+        .unwrap();
+    // Then the token is kept with nothing to refresh it, and has expired.
+    stored.tokens.refresh_token = None;
+    stored.tokens.expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(5));
+    oauth::save_tokens(&*setup.secrets, id, &stored).unwrap();
+    // The upstream in use is the one holding the old expiry: open afresh.
+    setup
+        .connectors
+        .runtime(id)
+        .replace(None, ShutdownReason::Idle)
+        .await;
+
+    let before = calls(&rig.fake);
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert_eq!(calls(&rig.fake), before);
+    let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::NeedsReauth);
+}
