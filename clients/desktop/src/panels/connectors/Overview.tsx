@@ -8,6 +8,7 @@ import { packageLine, scopeOf, waitsForSignIn, type Scope } from "@/lib/connecto
 import { useController, useOnline } from "@/lib/host-context";
 import type { Runner } from "./ConnectorDetail";
 import { Caption, hostOf, Row } from "./parts";
+import { BlockedHosts } from "./BlockedHosts";
 import { Folders } from "./Folders";
 import { InstallNote, RuntimeCard } from "./RuntimeCard";
 import { SignIn } from "./SignIn";
@@ -231,6 +232,7 @@ export function Overview({
           )}
         </div>
       </div>
+      {local && <BlockedHosts connector={connector} onConnector={onConnector} />}
       <p className="text-faint flex items-start gap-1.5 px-1 text-xs">
         <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         Open chats get changes here at once. A connector added, turned on or allowed after a chat started reaches only new

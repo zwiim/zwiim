@@ -1821,4 +1821,54 @@ describe("local connectors", () => {
       expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
     });
   });
+
+  describe("blocked hosts", () => {
+    const blocked = [
+      { origin: "https://api.github.com", count: 3, last_at: "2026-12-04T10:00:00Z" },
+      { origin: "https://example.com", count: 1, last_at: "2026-12-04T09:00:00Z" },
+    ];
+
+    it("lists the hosts its server was refused with how often, and Allow lets one through", async () => {
+      const { t, state } = localHost({ blocked_hosts: blocked });
+      t.handlers["connector.endpoint.allow"] = (p: { origin: string }) => {
+        state.connectors = [
+          localConnector({}, { blocked_hosts: blocked.filter((b) => b.origin !== p.origin), allowed_hosts: [p.origin] }),
+        ];
+        return { connector: state.connectors[0] };
+      };
+      await mount(t, "dialog", "closed");
+      expect(screen.getByTestId("blocked-https://api.github.com").textContent).toContain("Blocked: api.github.com · 3 times");
+      expect(screen.getByTestId("blocked-https://example.com").textContent).toContain("1 time");
+      fireEvent.click(within(screen.getByTestId("blocked-https://api.github.com")).getByRole("button", { name: "Allow" }));
+      await tick();
+      expect(ops(t, "connector.endpoint.allow")).toEqual([{ connector_id: "c9", origin: "https://api.github.com" }]);
+      expect(screen.queryByTestId("blocked-https://api.github.com")).toBeNull();
+      expect(screen.getByTestId("allowed-https://api.github.com").textContent).toContain("Allowed: api.github.com");
+    });
+
+    it("lists the hosts allowed, and Remove takes one back", async () => {
+      const { t, state } = localHost({ allowed_hosts: ["https://api.github.com"] });
+      t.handlers["connector.endpoint.remove"] = () => {
+        state.connectors = [localConnector({}, {})];
+        return { connector: state.connectors[0] };
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.click(within(screen.getByTestId("allowed-https://api.github.com")).getByRole("button", { name: "Remove" }));
+      await tick();
+      expect(ops(t, "connector.endpoint.remove")).toEqual([{ connector_id: "c9", origin: "https://api.github.com" }]);
+      expect(screen.queryByTestId("allowed-https://api.github.com")).toBeNull();
+      expect(screen.getByText(/can't reach any host/)).toBeTruthy();
+    });
+
+    it("says why the Host refused a change", async () => {
+      const { t } = localHost({ blocked_hosts: blocked });
+      t.handlers["connector.endpoint.allow"] = () => {
+        throw new ZwiimClientError("invalid_input", "That host is on this computer", 400);
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.click(within(screen.getByTestId("blocked-https://example.com")).getByRole("button", { name: "Allow" }));
+      await tick();
+      expect(screen.getByRole("alert").textContent).toBe("That host is on this computer");
+    });
+  });
 });
