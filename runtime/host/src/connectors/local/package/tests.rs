@@ -503,6 +503,29 @@ mod install {
     }
 
     #[tokio::test]
+    async fn entry_is_found_again_after_a_restart() {
+        let Some(rig) = Rig::new().await else { return };
+        let bytes = package_tarball();
+        let pin = integrity(&bytes);
+        let registry = Registry::start(bytes, pin.clone()).await;
+        assert_eq!(entry(&rig.dir, &rig.node).await, None);
+
+        let installed = rig.install(&registry, &pin, None).await.unwrap();
+
+        // Nothing but the folder and the runtime: no registry, no lock.
+        assert_eq!(entry(&rig.dir, &rig.node).await, Some(installed.entry()));
+        // A script moved out of the package isn't one to run.
+        let saved = rig.dir.pkg().join(ENTRY_FILE);
+        std::fs::write(&saved, r#"{"bin":"../../outside.js","python":false}"#).unwrap();
+        assert_eq!(entry(&rig.dir, &rig.node).await, None);
+        std::fs::write(&saved, r#"{"bin":"/etc/hosts","python":false}"#).unwrap();
+        assert_eq!(entry(&rig.dir, &rig.node).await, None);
+
+        rig.dir.wipe().await.unwrap();
+        assert_eq!(entry(&rig.dir, &rig.node).await, None);
+    }
+
+    #[tokio::test]
     async fn npm_integrity_mismatch_fails_and_leaves_nothing() {
         let Some(rig) = Rig::new().await else { return };
         let bytes = package_tarball();

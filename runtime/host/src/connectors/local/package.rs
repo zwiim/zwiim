@@ -342,10 +342,12 @@ fn path_part(text: &str) -> String {
 
 impl ConnectorDir {
     pub fn for_connector(id: &str) -> Self {
-        Self::at(
-            id,
-            crate::paths::zwiim_connectors_root().join(path_part(id)),
-        )
+        Self::under(&crate::paths::zwiim_connectors_root(), id)
+    }
+
+    /// Connector `id`'s folder among the connectors' folders in `root`.
+    pub fn under(root: &Path, id: &str) -> Self {
+        Self::at(id, root.join(path_part(id)))
     }
 
     pub fn at(id: &str, root: PathBuf) -> Self {
@@ -412,16 +414,84 @@ pub struct Installed {
     pub lock_sha256: String,
 }
 
+/// What starting an installed server takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub bin_path: PathBuf,
+    pub interpreter: PathBuf,
+    pub read: Vec<PathBuf>,
+}
+
+impl Installed {
+    pub fn entry(&self) -> Entry {
+        Entry {
+            bin_path: self.bin_path.clone(),
+            interpreter: self.interpreter.clone(),
+            read: self.read.clone(),
+        }
+    }
+}
+
+/// Kept in the package folder, so it is replaced with the package: which of
+/// its files is the server, and what runs it.
+const ENTRY_FILE: &str = ".zwiim-entry.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedEntry {
+    /// The server's script, relative to the package folder.
+    bin: PathBuf,
+    python: bool,
+}
+
+/// How to start the server `dir` holds, from what its install saved, or
+/// `None` when there is no finished install there. Nothing is read from the
+/// registry or the runtime's tools, so a restart can relaunch without
+/// installing.
+pub async fn entry(dir: &ConnectorDir, rt: &FoundRuntime) -> Option<Entry> {
+    let root = tokio::fs::canonicalize(&dir.root).await.ok()?;
+    let pkg = root.join("pkg");
+    let saved: SavedEntry =
+        serde_json::from_str(&tokio::fs::read_to_string(pkg.join(ENTRY_FILE)).await.ok()?).ok()?;
+    // The script stays inside the package, whatever the file says.
+    if !saved
+        .bin
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let bin_path = pkg.join(&saved.bin);
+    let real = tokio::fs::canonicalize(&bin_path).await.ok()?;
+    if !real.starts_with(tokio::fs::canonicalize(&pkg).await.ok()?) || !real.is_file() {
+        return None;
+    }
+    let mut read = vec![pkg.clone()];
+    let interpreter = if saved.python {
+        read.push(root.join("python"));
+        let python = pkg.join("venv/bin/python");
+        tokio::fs::metadata(&python).await.ok()?;
+        python
+    } else {
+        rt.bin.clone()
+    };
+    Some(Entry {
+        bin_path,
+        interpreter,
+        read,
+    })
+}
+
 /// Where an install gets its packages. The registries, unless a test points
 /// it at a fixture.
-struct Sources {
-    npm_registry: String,
-    pypi_index: String,
+#[derive(Clone)]
+pub(crate) struct Sources {
+    pub(crate) npm_registry: String,
+    pub(crate) pypi_index: String,
     /// The origins the install may reach through the proxy.
-    rules: Vec<EndpointRule>,
+    pub(crate) rules: Vec<EndpointRule>,
     /// More environment for the package manager, and more it may read.
-    env: Vec<(String, String)>,
-    read: Vec<PathBuf>,
+    pub(crate) env: Vec<(String, String)>,
+    pub(crate) read: Vec<PathBuf>,
 }
 
 impl Sources {
@@ -482,7 +552,7 @@ pub async fn install(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn install_from(
+pub(crate) async fn install_from(
     sources: &Sources,
     dir: &ConnectorDir,
     rt: &FoundRuntime,
@@ -549,7 +619,10 @@ async fn install_from(
     };
     drop(lease);
     let finished = match built {
-        Ok(built) => replace_pkg(&root, &work).await.map(|()| built),
+        Ok(built) => match save_entry(&work, &built).await {
+            Ok(()) => replace_pkg(&root, &work).await.map(|()| built),
+            Err(e) => Err(e),
+        },
         Err(e) => Err(e),
     };
     let built = match finished {
@@ -612,6 +685,17 @@ async fn remove_leftovers(root: &Path) {
             let _ = tokio::fs::remove_dir_all(entry.path()).await;
         }
     }
+}
+
+/// Records in the build how to start it.
+async fn save_entry(work: &Path, built: &Built) -> Result<(), PackageError> {
+    let saved = SavedEntry {
+        bin: built.bin.clone(),
+        python: built.python,
+    };
+    let text = serde_json::to_string(&saved).map_err(io::Error::other)?;
+    write(work, ENTRY_FILE, &text).await?;
+    Ok(())
 }
 
 /// Puts the finished build in place of any package folder.
@@ -1114,4 +1198,4 @@ async fn read(dir: &Path, name: &str) -> io::Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
