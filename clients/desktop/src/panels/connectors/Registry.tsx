@@ -3,6 +3,7 @@ import type { NewRegistryConnector, RegistryEntry } from "@zwiim/sdk";
 import { packageLine } from "@/lib/connectors";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { Field, hostOf, INPUT, LOCAL_NOTE, More, MONO_INPUT, SetupSheet, Steps, type SetupStep } from "./parts";
+import { asChoice, FolderRow, type FolderDraft } from "./Folders";
 import { runtimeStep, useRuntimes } from "./RuntimeCard";
 
 /** How long typing pauses before the Host is asked. */
@@ -97,7 +98,12 @@ export function RegistryService({
   const [values, setValues] = useState<Record<string, string>>({});
   const filled = (name: string) => values[name]?.trim();
   const keysReady = (local?.env ?? []).every((v) => !v.required || filled(v.name));
-  const ready = online && !busy && label.trim() !== "" && (!needsKey || key.trim() !== "") && keysReady;
+  // The folders its required path arguments name, each to approve.
+  const slots = local?.folders ?? [];
+  const [folders, setFolders] = useState<FolderDraft[]>(() => slots.map((f) => ({ name: f.name, path: "", write: f.write })));
+  const foldersReady = folders.every((f) => f.path.trim());
+  const ready =
+    online && !busy && label.trim() !== "" && (!needsKey || key.trim() !== "") && keysReady && foldersReady;
 
   async function submit() {
     setBusy(true);
@@ -110,6 +116,8 @@ export function RegistryService({
         ...(local
           ? { secrets: Object.fromEntries(local.env.filter((v) => filled(v.name)).map((v) => [v.name, values[v.name]!])) }
           : {}),
+        // The Host takes them by name, as it does for a popular service.
+        ...(folders.length ? { folders: folders.map((f, i) => asChoice(f, slots[i]?.write ?? true)) } : {}),
       });
     } catch (e) {
       setError(errorMessage(e));
@@ -119,6 +127,30 @@ export function RegistryService({
 
   const steps: SetupStep[] = [];
   if (runtime) steps.push(runtimeStep(runtime, status, set));
+  if (folders.length > 0) {
+    steps.push({
+      key: "folders",
+      title: folders.length === 1 ? "Choose its folder" : "Choose its folders",
+      ready: foldersReady,
+      summary: folders.map((f) => f.path.trim()).join(", "),
+      body: (
+        <>
+          <p className="text-muted-foreground text-xs">It sees only these folders, nothing else on this computer.</p>
+          <div className="divide-border divide-y">
+            {folders.map((f, i) => (
+              <FolderRow
+                key={f.name}
+                name={f.name}
+                draft={f}
+                canWrite={slots[i]?.write ?? true}
+                onChange={(d) => setFolders(folders.map((x, j) => (j === i ? d : x)))}
+              />
+            ))}
+          </div>
+        </>
+      ),
+    });
+  }
   if (local && local.env.length > 0) {
     steps.push({
       key: "keys",

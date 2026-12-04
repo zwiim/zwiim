@@ -2400,6 +2400,47 @@ describe("local connectors", () => {
         }
       });
 
+      it("asks for the folder its arguments name, then its keys, and sends both", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const { t, state } = withCatalog();
+          const withFolder = { ...pkg, local: { ...pkg.local!, folders: [{ name: "data", write: false }] } };
+          t.handlers["connector.registry.search"] = () => ({ entries: [withFolder], next_cursor: null });
+          t.handlers["connector.create"] = () => {
+            const made = localConnector({ connector_id: "c2", name: "Weather" });
+            state.connectors = [made];
+            return { connector: made, validation_error: null };
+          };
+          vi.mocked(pickFolder).mockResolvedValue("/Users/me/data");
+          await openAdd(t);
+          fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "weather" } });
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(400);
+          });
+          fireEvent.click(screen.getByTestId("registry-io.example/weather"));
+          await tick();
+          expect(screen.getByTestId("step-folders").getAttribute("aria-current")).toBe("step");
+          // Only reads: nothing to switch.
+          expect(screen.queryByRole("radiogroup", { name: "What data lets it do" })).toBeNull();
+          fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+          await tick();
+          next();
+          fireEvent.change(screen.getByLabelText("WEATHER_API_KEY"), { target: { value: "wk_secret" } });
+          fireEvent.click(screen.getByRole("button", { name: "Add Weather" }));
+          await tick();
+          expect(ops(t, "connector.create")).toEqual([
+            {
+              registry: { name: "io.example/weather", version: "1.2.0" },
+              label: "Default",
+              secrets: { WEATHER_API_KEY: "wk_secret" },
+              folders: [{ name: "data", path: "/Users/me/data", write: false }],
+            },
+          ]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it("is disabled on a Host without the capability", async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         try {
