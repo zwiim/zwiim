@@ -315,11 +315,22 @@ async fn tunnels_are_limited_per_lease() {
     let (_, head) = send(&proxy, &theirs).await;
     assert_eq!(status(&head), "200", "{head}");
 
-    // Closing one frees a place.
+    // Closing one frees a place, once the proxy sees it closed: that takes
+    // as long as the machine is busy, so ask until it does.
     open.pop();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let (_, head) = send(&proxy, &request).await;
-    assert_eq!(status(&head), "200", "{head}");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let (_, head) = send(&proxy, &request).await;
+        if status(&head) == "200" {
+            break;
+        }
+        assert_eq!(status(&head), "429", "{head}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "a closed tunnel was never noticed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]

@@ -487,6 +487,25 @@ mod real {
 
     #[tokio::test]
     async fn child_inherits_no_descriptor_even_above_the_soft_limit() {
+        // The limit on open files is the whole process's, so lowering it here
+        // would starve every test running beside this one. It runs alone, in
+        // a copy of this test program.
+        const ALONE: &str = "ZWIIM_TEST_LOWERS_NOFILE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = module_path!().split_once("::").unwrap().1;
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--test-threads", "1", "--nocapture"])
+                .arg(format!(
+                    "{name}::child_inherits_no_descriptor_even_above_the_soft_limit"
+                ))
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
         let Some(rig) = Rig::new().await else { return };
         // A descriptor opened without close-on-exec, then the limit on open
         // files lowered under it, which a sweep up to the limit would miss.
