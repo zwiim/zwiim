@@ -593,7 +593,7 @@ fn check_package(package: &Package) -> Result<(), DefinitionError> {
 }
 
 /// npm's rules for a new package name: lowercase, optionally scoped.
-fn npm_name(name: &str) -> bool {
+pub(crate) fn npm_name(name: &str) -> bool {
     let part = |p: &str| {
         p.chars().next().is_some_and(|c| c != '.' && c != '_')
             && p.chars()
@@ -609,7 +609,7 @@ fn npm_name(name: &str) -> bool {
 }
 
 /// PyPI's rules: letters and digits, with `.`, `_` and `-` between them.
-fn pypi_name(name: &str) -> bool {
+pub(crate) fn pypi_name(name: &str) -> bool {
     let edge = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
     edge(name.chars().next())
         && edge(name.chars().last())
@@ -620,7 +620,7 @@ fn pypi_name(name: &str) -> bool {
 
 /// `1.2.3`, with an optional `-pre.release` and `+build`: one version, no
 /// range, no tag.
-fn exact_semver(version: &str) -> bool {
+pub(crate) fn exact_semver(version: &str) -> bool {
     let (rest, build) = match version.split_once('+') {
         Some((rest, build)) => (rest, Some(build)),
         None => (version, None),
@@ -645,7 +645,7 @@ fn exact_semver(version: &str) -> bool {
 
 /// A PEP 440 version in its normal form: `[N!]N(.N)*[{a|b|rc}N][.postN]
 /// [.devN][+local]`, which is one release and no specifier.
-fn exact_pep440(version: &str) -> bool {
+pub(crate) fn exact_pep440(version: &str) -> bool {
     let (public, local) = match version.split_once('+') {
         Some((public, local)) => (public, Some(local)),
         None => (version, None),

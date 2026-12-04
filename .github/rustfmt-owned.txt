@@ -223,6 +223,8 @@ runtime/host/src/connectors/runtime/tests/oauth.rs
 runtime/host/src/connectors/import.rs
 runtime/host/src/connectors/import/tests.rs
 runtime/host/src/connectors/local/mod.rs
+runtime/host/src/connectors/local/package.rs
+runtime/host/src/connectors/local/package/tests.rs
 runtime/host/src/connectors/local/proxy.rs
 runtime/host/src/connectors/local/proxy/tests.rs
 runtime/host/src/connectors/local/runtimes.rs
