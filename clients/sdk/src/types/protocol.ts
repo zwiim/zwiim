@@ -2592,6 +2592,39 @@ export interface RegistryEntry {
   reason: string | null;
 }
 
+/** A server found in one of the Host user's agents' settings (revision 61, capability `connector.import`). No key is in it. */
+export interface ImportCandidate {
+  /** What `connector.import.apply` takes; stable between scans. */
+  key: string;
+  /** The agents whose settings have it, as people know them (`Claude Code`). */
+  agents: string[];
+  name: string;
+  /** Its address, without a query or a user name; null for a program. */
+  url: string | null;
+  transport: "http" | "sse" | "stdio";
+  /** `key` is one literal key (kept in the keychain), `env` one read from an environment variable. */
+  credential: "none" | "key" | "env" | "unsupported";
+  importable: boolean;
+  /** Why not, in plain words. */
+  reason: string | null;
+  /** The connector that already reaches this address. */
+  added_as: string | null;
+}
+
+/** What importing one server came to (revision 61). */
+export interface ImportResult {
+  key: string;
+  /** The connector made; null when the import failed. */
+  connector_id: string | null;
+  error: { code: string; message: string } | null;
+  /** Why it couldn't connect at once; the connector is kept. */
+  validation_error: { code: string; message: string } | null;
+  /** The agents whose settings it was taken out of; null when not asked. */
+  removed_from: string[] | null;
+  /** Why taking it out of an agent's settings failed. The import stands. */
+  removal_error: string | null;
+}
+
 /**
  * Which sessions may use a connector, and how each tool is treated there
  * (revision 47). `workspace_id` null is every workspace; `agent` null any.
@@ -3294,6 +3327,26 @@ export interface Operations {
     { query: string; cursor?: string },
     { entries: RegistryEntry[]; next_cursor: string | null },
   ];
+  /**
+   * The MCP servers in the Host user's agents' settings, and why each that
+   * can't be imported can't (revision 61, capability `connector.import`).
+   * `warnings` name an agent whose settings couldn't be read. Only on the
+   * Host itself (`permission_denied`).
+   */
+  "connector.import.scan": [
+    Record<string, never>,
+    { servers: ImportCandidate[]; warnings: { agent: string; message: string }[] },
+  ];
+  /**
+   * Add the servers `connector.import.scan` found, by `key` (revision 61). Each
+   * is independent: one that fails has `error` and the rest go on. With
+   * `remove_from_agents` the server is then taken out of the settings of each
+   * agent that had it. Only on the Host itself (`permission_denied`).
+   */
+  "connector.import.apply": [
+    { imports: { key: string; label?: string; remove_from_agents?: boolean }[] },
+    { results: ImportResult[] },
+  ];
   /** Connect afresh and list the server's tools. */
   "connector.validate": [{ connector_id: string }, { connector: Connector; changes: ConnectorToolChanges }];
   /**
@@ -3748,6 +3801,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "connector.set_enabled",
   "connector.sign_in.start",
   "connector.sign_in.cancel",
+  "connector.import.apply",
   "agent.add_from_registry",
   "agent.save_custom",
   "agent.remove_custom",

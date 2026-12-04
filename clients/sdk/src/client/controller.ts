@@ -947,6 +947,16 @@ export class HostController {
     return this.client.request("connector.registry.search", cursor === undefined ? { query } : { query, cursor });
   }
 
+  /** The servers in the Host user's agents' settings (capability `connector.import`); only on the Host itself. */
+  scanConnectorImports(): Promise<OpResult<"connector.import.scan">> {
+    return this.client.request("connector.import.scan", {});
+  }
+
+  /** Add found servers by key, and with `remove_from_agents` take each out of its agents' settings; only on the Host itself. */
+  importConnectors(imports: OpParams<"connector.import.apply">["imports"]): Promise<OpResult<"connector.import.apply">> {
+    return this.client.request("connector.import.apply", { imports });
+  }
+
   validateConnector(connector_id: string): Promise<OpResult<"connector.validate">> {
     return this.client.request("connector.validate", { connector_id });
   }

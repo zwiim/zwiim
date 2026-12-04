@@ -187,6 +187,43 @@ describe("connector methods", () => {
     });
   });
 
+  it("scans the agents' settings, and imports found servers by key as a mutating operation", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const server = {
+      key: "deepwiki",
+      agents: ["Claude Code"],
+      name: "deepwiki",
+      url: "https://mcp.deepwiki.com/mcp",
+      transport: "http",
+      credential: "none",
+      importable: true,
+      reason: null,
+      added_as: null,
+    };
+    t.transport.handlers["connector.import.scan"] = () => ({ servers: [server], warnings: [] });
+    expect(await t.controller.scanConnectorImports()).toEqual({ servers: [server], warnings: [] });
+    expect(sent()).toMatchObject({ op: "connector.import.scan", params: {} });
+    expect(sent()?.options?.mutating).toBeFalsy();
+
+    const result = {
+      key: "deepwiki",
+      connector_id: "c1",
+      error: null,
+      validation_error: null,
+      removed_from: ["Claude Code"],
+      removal_error: null,
+    };
+    t.transport.handlers["connector.import.apply"] = () => ({ results: [result] });
+    const imports = [{ key: "deepwiki", label: "Work", remove_from_agents: true }];
+    expect(await t.controller.importConnectors(imports)).toEqual({ results: [result] });
+    expect(sent()).toMatchObject({
+      op: "connector.import.apply",
+      params: { imports },
+      options: { mutating: true },
+    });
+  });
+
   it("starts and cancels a browser sign-in as mutating operations", async () => {
     const t = await live();
     const sent = () => t.transport.requests.at(-1);
