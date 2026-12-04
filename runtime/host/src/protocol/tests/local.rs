@@ -1023,6 +1023,7 @@ async fn registry_npm_package_addable() {
         json!({
             "package": { "type": "npm", "name": "notes-mcp", "version": "1.0.0" },
             "env": [{ "name": "NOTES_TOKEN", "required": true, "secret": true }],
+            "folders": [],
             "note": null,
         })
     );
@@ -1051,6 +1052,37 @@ async fn registry_npm_package_addable() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_registry_package_that_takes_a_folder_asks_for_it() {
+    let (_node, path) = node_on_path();
+    let rig = rig(Some(path)).await;
+    let mut raw = package_entry();
+    raw["server"]["packages"][0]["packageArguments"] = json!([
+        { "type": "positional", "valueHint": "notes_dir", "format": "filepath", "isRequired": true }
+    ]);
+    raw["server"]["packages"][0]["environmentVariables"] = json!([]);
+    let _fake = rig_with_registry(vec![raw], &rig).await;
+    let found = rig
+        .h
+        .ok("connector.registry.search", json!({ "query": "notes" }))
+        .await;
+    let entry = &found["entries"][0];
+    assert_eq!(entry["available"], true, "{entry}");
+    assert_eq!(
+        entry["local"]["folders"],
+        json!([{ "name": "notes_dir", "write": true }])
+    );
+
+    // Added without the folder, it waits for one.
+    let body = json!({ "registry": { "name": "com.example/notes", "version": "1.0.0" } });
+    let created = rig.h.ok("connector.create", body).await;
+    assert_eq!(created["validation_error"]["code"], "folders_needed");
+    assert_eq!(
+        created["connector"]["local"]["folders"],
+        json!([{ "name": "notes_dir", "path": null, "write": true, "can_write": true }])
+    );
 }
 
 #[tokio::test]

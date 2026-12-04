@@ -656,3 +656,69 @@ fn an_address_wins_over_a_package_and_a_literal_path_argument_is_refused() {
         Some("Zwiim can't use its settings")
     );
 }
+
+#[test]
+fn a_required_filepath_becomes_a_folder_the_person_approves() {
+    let entry = package_server(json!([{
+        "registryType": "npm",
+        "identifier": "@example/pkg",
+        "version": "1.2.3",
+        "transport": { "type": "stdio" },
+        "packageArguments": [
+            { "type": "positional", "valueHint": "target dir", "format": "filepath", "isRequired": true },
+            { "type": "named", "name": "--cache", "format": "filepath", "isRequired": true },
+            { "type": "positional", "valueHint": "extra", "format": "filepath", "isRequired": false },
+            { "type": "positional", "valueHint": "text", "isRequired": true },
+            { "type": "positional", "value": "serve", "format": "string" }
+        ],
+        "environmentVariables": [
+            { "name": "EXAMPLE_HOME", "format": "filepath", "isRequired": true },
+            { "name": "EXAMPLE_LOGS", "format": "filepath", "isRequired": false },
+            { "name": "EXAMPLE_API_KEY", "isRequired": true, "isSecret": true }
+        ]
+    }]));
+    assert_eq!(entry.unavailable_reason(Utc::now()), None);
+    let local = entry.local.as_ref().unwrap();
+    assert_eq!(
+        local.args,
+        ["{folder:target_dir}", "--cache", "{folder:cache}", "serve"]
+    );
+    assert_eq!(local.folders, ["target_dir", "cache", "EXAMPLE_HOME"]);
+    // The optional path, the plain hint and the optional variable aren't passed on.
+    assert!(local
+        .note
+        .as_deref()
+        .unwrap()
+        .starts_with("3 of its settings"));
+    // A path is never asked for as a key.
+    let asked: Vec<_> = local
+        .env
+        .iter()
+        .filter(|e| e.asked())
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(asked, ["EXAMPLE_API_KEY"]);
+
+    let server = entry.local_connector(npm_pin(), &[]).unwrap();
+    assert_eq!(server.keys, ["EXAMPLE_API_KEY"]);
+    assert_eq!(server.env[0].name, "EXAMPLE_HOME");
+    assert_eq!(server.env[0].value, "{folder:EXAMPLE_HOME}");
+    let slots: Vec<_> = server.folders.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(slots, ["target_dir", "cache", "EXAMPLE_HOME"]);
+    let definition = crate::connectors::definition::from_local(server, Utc::now()).unwrap();
+    assert_eq!(definition.security.filesystem.len(), 3);
+
+    // Two paths with one hint get two folders.
+    let twice = package_server(json!([{
+        "registryType": "npm", "identifier": "pkg", "version": "1.0.0",
+        "packageArguments": [
+            { "type": "positional", "valueHint": "dir", "format": "filepath", "isRequired": true },
+            { "type": "positional", "valueHint": "dir", "format": "filepath", "isRequired": true }
+        ]
+    }]));
+    assert_eq!(
+        twice.local.as_ref().unwrap().args,
+        ["{folder:dir}", "{folder:dir_2}"]
+    );
+    assert_eq!(twice.unavailable_reason(Utc::now()), None);
+}

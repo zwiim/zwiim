@@ -1166,6 +1166,8 @@ pub struct RegistryLocalView {
     pub package: PackageView,
     /// The settings to ask for: each is a key, by the variable's name.
     pub env: Vec<RegistryEnvView>,
+    /// The folders it asks for, to approve when adding it.
+    pub folders: Vec<CatalogFolderView>,
     /// Settings of the entry that Zwiim doesn't pass on.
     pub note: Option<String>,
 }
@@ -1250,6 +1252,14 @@ pub async fn connector_registry_search(
                         name: v.name.clone(),
                         required: v.required,
                         secret: v.secret,
+                    })
+                    .collect(),
+                folders: l
+                    .folders
+                    .iter()
+                    .map(|name| CatalogFolderView {
+                        name: name.clone(),
+                        write: true,
                     })
                     .collect(),
                 note: l.note.clone(),

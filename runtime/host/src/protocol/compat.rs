@@ -960,7 +960,8 @@ use serde::{Deserialize, Serialize};
 /// Catalog entries gain `local: {package, folders: [{name, write}]} | null`
 /// (their `url` is empty): `filesystem`, `fetch` and `memory`. Registry
 /// entries that run an npm or PyPI package gain `local: {package, env:
-/// [{name, required, secret}], note}` (their `url` is null) and are
+/// [{name, required, secret}], folders: [{name, write}], note}` (`folders`
+/// are the required `filepath` arguments and variables, to approve) (their `url` is null) and are
 /// `available` where local connectors are. An import candidate that runs
 /// `npx` or `uvx` is importable with `local: {package: {type, name,
 /// version | null}, args, folders: [{name, path, write}], keys: [{name,

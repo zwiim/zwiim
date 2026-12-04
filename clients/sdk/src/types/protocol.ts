@@ -2709,6 +2709,8 @@ export interface RegistryEntry {
     package: PackageRef;
     /** The settings to ask for; each is a key, sent in `secrets` by its name. */
     env: { name: string; required: boolean; secret: boolean }[];
+    /** The folders it asks for (its required path arguments and variables): approve each, sent in `folders` by name. */
+    folders?: { name: string; write: boolean }[];
     /** Settings of the entry Zwiim doesn't pass on. */
     note: string | null;
   } | null;

@@ -19,8 +19,8 @@ use serde_json::Value;
 
 use super::definition::{
     exact_pep440, exact_semver, npm_name, pypi_name, static_auth, Auth, ConnectorDefinition,
-    DefinitionError, Display, Endpoint, EnvVar, Package, Purpose, Runtime, Security, Source,
-    SourceKind, Trust, ZCD_VERSION,
+    DefinitionError, Display, Endpoint, EnvVar, FolderSlot, Package, Purpose, Runtime, Security,
+    Source, SourceKind, Trust, ZCD_VERSION,
 };
 use super::egress::NetworkClass;
 use super::local::PackageKind;
@@ -36,6 +36,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_NAME: usize = 80;
 const MAX_DESCRIPTION: usize = 300;
+/// The longest a folder's name is, as a slot's name may be.
+const MAX_SLOT: usize = 40;
 
 /// Why the Registry couldn't answer.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -78,8 +80,12 @@ pub struct LocalEntry {
     pub kind: PackageKind,
     pub name: String,
     pub version: String,
-    /// Literal arguments, in order.
+    /// Literal arguments, in order, and `{folder:<name>}` for a path the
+    /// person approves.
     pub args: Vec<String>,
+    /// The folders the entry asks for (a `filepath` argument or variable),
+    /// by the names `args` and `env` values give them.
+    pub folders: Vec<String>,
     /// What it takes in its environment, fixed or to be asked for.
     pub env: Vec<EnvInfo>,
     /// Settings of the entry Zwiim doesn't pass on, in plain words.
@@ -470,9 +476,23 @@ fn local_entry(raw: &Value, server_version: &str) -> Option<LocalEntry> {
             .unwrap_or_default()
     };
     let mut args = Vec::new();
+    let mut folders = Vec::new();
     let mut left_out = 0;
     for arg in list("packageArguments") {
-        match (text(&arg, "type").as_deref(), text(&arg, "value")) {
+        let kind = text(&arg, "type");
+        if asks_for_folder(&arg) {
+            let hint = text(&arg, "valueHint").or_else(|| text(&arg, "name"));
+            match (kind.as_deref(), text(&arg, "name")) {
+                (Some("positional"), _) => args.push(folder_placeholder(&mut folders, hint)),
+                (Some("named"), Some(flag)) if !flag.contains(['{', '}']) => {
+                    args.push(flag);
+                    args.push(folder_placeholder(&mut folders, hint));
+                }
+                _ => left_out += 1,
+            }
+            continue;
+        }
+        match (kind.as_deref(), text(&arg, "value")) {
             (Some("positional"), Some(value)) if !value.contains(['{', '}']) => args.push(value),
             _ => left_out += 1,
         }
@@ -485,6 +505,24 @@ fn local_entry(raw: &Value, server_version: &str) -> Option<LocalEntry> {
         let name = text(&var, "name")?;
         let secret = var.get("isSecret").and_then(Value::as_bool) == Some(true);
         let required = var.get("isRequired").and_then(Value::as_bool) == Some(true);
+        if var.get("format").and_then(Value::as_str) == Some("filepath")
+            && text(&var, "value").is_none()
+        {
+            // A path is never typed in as a key: a required one is a folder
+            // the person approves, an optional one isn't passed on.
+            if required {
+                let value = folder_placeholder(&mut folders, Some(name.clone()));
+                env.push(EnvInfo {
+                    name,
+                    required,
+                    secret: false,
+                    value: Some(value),
+                });
+            } else {
+                left_out += 1;
+            }
+            continue;
+        }
         let fixed = text(&var, "value").or_else(|| text(&var, "default"));
         if fixed.as_deref().is_some_and(|v| v.contains(['{', '}'])) {
             return None;
@@ -501,6 +539,7 @@ fn local_entry(raw: &Value, server_version: &str) -> Option<LocalEntry> {
         name,
         version,
         args,
+        folders,
         env,
         note: (left_out > 0).then(|| {
             format!(
@@ -509,6 +548,44 @@ fn local_entry(raw: &Value, server_version: &str) -> Option<LocalEntry> {
             )
         }),
     })
+}
+
+/// Whether an argument that is required and has no value is a path, as the
+/// schema's `format: filepath` says.
+fn asks_for_folder(arg: &Value) -> bool {
+    let field = |key: &str| arg.get(key).and_then(Value::as_str).map(str::trim);
+    field("format") == Some("filepath")
+        && field("value").is_none_or(str::is_empty)
+        && arg.get("isRequired").and_then(Value::as_bool) == Some(true)
+}
+
+/// A new folder named after `hint` (1-40 of a-z, A-Z, 0-9, _ and -, one not
+/// used yet), as the `{folder:<name>}` an argument or variable holds.
+fn folder_placeholder(folders: &mut Vec<String>, hint: Option<String>) -> String {
+    let mut base: String = hint
+        .unwrap_or_default()
+        .trim_start_matches('-')
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(MAX_SLOT - 3)
+        .collect();
+    if base.is_empty() {
+        base = "folder".into();
+    }
+    let mut name = base.clone();
+    let mut n = 1;
+    while folders.contains(&name) {
+        n += 1;
+        name = format!("{base}_{n}");
+    }
+    folders.push(name.clone());
+    format!("{{folder:{name}}}")
 }
 
 fn truncate(text: &str, max: usize) -> String {
@@ -584,7 +661,15 @@ impl Entry {
             bin: None,
             args: local.args.clone(),
             env,
-            folders: Vec::new(),
+            // Whether it writes isn't said: the person decides when approving.
+            folders: local
+                .folders
+                .iter()
+                .map(|name| FolderSlot {
+                    name: name.clone(),
+                    write: true,
+                })
+                .collect(),
             keys,
             trust: Trust::Registry,
             source: SourceKind::Registry,
