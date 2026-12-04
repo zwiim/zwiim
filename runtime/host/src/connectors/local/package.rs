@@ -403,8 +403,8 @@ pub struct Installed {
     /// scripts, so the sandbox, which runs only what it names, can't start
     /// them through their `#!` lines.
     pub interpreter: PathBuf,
-    /// What the sandbox must let the server read and run: the package, and
-    /// the Python its venv points to.
+    /// What the sandbox must let the server read and run besides the
+    /// runtime: the package, and the Python its venv points to.
     pub read: Vec<PathBuf>,
     /// The package manager's lock of the whole tree, to save.
     pub lock_text: String,
