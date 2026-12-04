@@ -1,44 +1,33 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, Loader2, Search } from "lucide-react";
-import { hasCapability, type NewRegistryConnector, type RegistryEntry } from "@zwiim/sdk";
-import { Button } from "@/components/ui/button";
-import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
-import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
-import { Field, hostOf, INPUT, LocalNote, LocalTag, Logo } from "./parts";
-import { RuntimeCard } from "./RuntimeCard";
+import type { NewRegistryConnector, RegistryEntry } from "@zwiim/sdk";
+import { packageLine } from "@/lib/connectors";
+import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { Field, hostOf, INPUT, LOCAL_NOTE, More, MONO_INPUT, SetupSheet, Steps, type SetupStep } from "./parts";
+import { runtimeStep, useRuntimes } from "./RuntimeCard";
 
 /** How long typing pauses before the Host is asked. */
 const DEBOUNCE_MS = 350;
 
-const titleOf = (e: RegistryEntry) => e.title ?? e.name;
+export const titleOf = (e: RegistryEntry) => e.title ?? e.name;
 /** The entry's key, when its address asks for one. */
 const takesKey = (e: RegistryEntry) => e.headers.some((h) => h.secret);
 
-/** "Search the MCP Registry": the Host's search of the official Registry, as the person types. */
-export function RegistryList({
-  note,
-  onPick,
-  onBack,
-  onCancel,
-}: {
-  note: React.ReactNode;
-  onPick(entry: RegistryEntry): void;
-  onBack(): void;
-  onCancel(): void;
-}) {
+/**
+ * The Host's search of the official MCP Registry, asked after a pause in
+ * typing; nothing while `q` is empty or the Host can't search it.
+ */
+export function useRegistrySearch(q: string, enabled: boolean) {
   const controller = useController();
-  const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<RegistryEntry[]>([]);
   const [more, setMore] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const q = query.trim();
 
   useEffect(() => {
     setEntries([]);
     setMore(null);
     setError(null);
-    if (!q) {
+    if (!q || !enabled) {
       setSearching(false);
       return;
     }
@@ -63,7 +52,7 @@ export function RegistryList({
       live = false;
       clearTimeout(timer);
     };
-  }, [controller, q]);
+  }, [controller, q, enabled]);
 
   async function loadMore() {
     if (!more) return;
@@ -78,109 +67,22 @@ export function RegistryList({
     setSearching(false);
   }
 
-  return (
-    <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
-        <div className="text-muted-foreground flex h-8 items-center text-2xs font-semibold tracking-wider uppercase">
-          MCP Registry
-        </div>
-        <label className="bg-background ring-border text-faint rounded-control mb-2 flex h-8 items-center gap-2 px-2 ring-1 ring-inset">
-          <Search className="size-3.5 shrink-0" />
-          <input
-            autoFocus
-            className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent"
-            placeholder="Search by name"
-            aria-label="Search the MCP Registry"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {searching && <Loader2 className="size-3.5 shrink-0 animate-spin" />}
-        </label>
-        {!q && <p className="text-faint py-2 text-xs">Type what you're looking for, such as a service's name.</p>}
-        {error && (
-          <p className="text-destructive py-2 text-xs" role="alert">
-            {error}
-          </p>
-        )}
-        {q && !searching && !error && entries.length === 0 && (
-          <p className="text-muted-foreground py-2 text-xs">Nothing in the Registry matches.</p>
-        )}
-        {entries.map((e) => (
-          <RegistryRow key={`${e.name}@${e.version}`} entry={e} onPick={onPick} />
-        ))}
-        {more && (
-          <Button size="sm" variant="ghost" disabled={searching} onClick={() => void loadMore()}>
-            Show more
-          </Button>
-        )}
-      </div>
-      <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
-        {note}
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={onBack}>
-          Back
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-      </footer>
-    </>
-  );
+  return { entries, more: more !== null, searching, error, loadMore };
 }
 
-/** One result: addable ones open; the others say why they can't be. */
-function RegistryRow({ entry, onPick }: { entry: RegistryEntry; onPick(entry: RegistryEntry): void }) {
-  const canLocal = useHost((s) => hasCapability(s.connection.compat, "connector.stdio"));
-  const blocked = !!entry.local && !canLocal;
-  const body = (
-    <>
-      <Logo name={titleOf(entry)} />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span className="text-ui truncate font-medium">{titleOf(entry)}</span>
-          {entry.local && <LocalTag />}
-        </span>
-        <span className="text-faint block truncate text-xs">{entry.description}</span>
-        {blocked ? (
-          <span className="text-muted-foreground block text-xs">{LOCAL_NEEDS_MACOS}</span>
-        ) : (
-          !entry.available && <span className="text-muted-foreground block text-xs">{entry.reason}</span>
-        )}
-      </span>
-    </>
-  );
-  const id = `registry-${entry.name}`;
-  if (!entry.available || blocked) {
-    return (
-      <div data-testid={id} className="flex w-full items-center gap-3 px-2 py-2 opacity-60">
-        {body}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      data-testid={id}
-      className="ease-std rounded-control hover:bg-muted flex w-full items-center gap-3 px-2 py-2 text-left transition-colors duration-120"
-      onClick={() => onPick(entry)}
-    >
-      {body}
-    </button>
-  );
-}
-
-/** One Registry server: its key field when it asks for one, then Add; a sign-in follows adding where the service wants one. */
+/** One Registry server's setup: what it runs on and the keys it asks for, then Add. A sign-in follows adding where the service wants one. */
 export function RegistryService({
   entry,
-  note,
+  footnote,
   add,
   onBack,
-  onCancel,
+  onClose,
 }: {
   entry: RegistryEntry;
-  note: React.ReactNode;
+  footnote: React.ReactNode;
   add(request: NewRegistryConnector): Promise<void>;
   onBack(): void;
-  onCancel(): void;
+  onClose(): void;
 }) {
   const online = useOnline();
   const [label, setLabel] = useState("Default");
@@ -189,11 +91,13 @@ export function RegistryService({
   const [error, setError] = useState<string | null>(null);
   const local = entry.local ?? null;
   const needsKey = takesKey(entry);
+  const runtime = local ? (local.package.type === "npm" ? "node" : "uv") : null;
+  const { status, set } = useRuntimes(undefined, runtime !== null);
   // A local server's settings are kept as keys, each sent by its name.
   const [values, setValues] = useState<Record<string, string>>({});
   const filled = (name: string) => values[name]?.trim();
-  const ready =
-    online && !busy && label.trim() && (!needsKey || key.trim()) && (local?.env ?? []).every((v) => !v.required || filled(v.name));
+  const keysReady = (local?.env ?? []).every((v) => !v.required || filled(v.name));
+  const ready = online && !busy && label.trim() !== "" && (!needsKey || key.trim() !== "") && keysReady;
 
   async function submit() {
     setBusy(true);
@@ -213,98 +117,74 @@ export function RegistryService({
     }
   }
 
+  const steps: SetupStep[] = [];
+  if (runtime) steps.push(runtimeStep(runtime, status, set));
+  if (local && local.env.length > 0) {
+    steps.push({
+      key: "keys",
+      title: "Add its keys",
+      ready: keysReady,
+      summary: local.env.filter((v) => filled(v.name)).map((v) => v.name).join(", ") || "None",
+      body: (
+        <>
+          <p className="text-muted-foreground text-xs">Saved in the Host's keychain. Agents never see them.</p>
+          {local.env.map((v) => (
+            <Field key={v.name} label={v.name} hint={v.required ? undefined : "Optional"}>
+              <input
+                type={v.secret ? "password" : "text"}
+                aria-label={v.name}
+                className={MONO_INPUT}
+                value={values[v.name] ?? ""}
+                onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
+              />
+            </Field>
+          ))}
+          {local.note && <p className="text-muted-foreground text-xs">{local.note}</p>}
+        </>
+      ),
+    });
+  } else if (needsKey) {
+    steps.push({
+      key: "key",
+      title: "Paste its key",
+      ready: key.trim() !== "",
+      summary: "Saved",
+      body: (
+        <Field label="API key" hint="Saved on the Host. Agents never see it.">
+          <input autoFocus type="password" aria-label="API key" className={MONO_INPUT} value={key} onChange={(e) => setKey(e.target.value)} />
+        </Field>
+      ),
+    });
+  }
+
   return (
-    <>
-      <form
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ready) void submit();
-        }}
-      >
-        <Button type="button" size="sm" variant="ghost" className="-ml-2" onClick={onBack}>
-          <ChevronLeft />
-          MCP Registry
-        </Button>
-        <div className="flex items-center gap-3">
-          <Logo name={titleOf(entry)} large />
-          <div className="min-w-0 flex-1">
-            <div className="text-ui font-medium">{titleOf(entry)}</div>
-            <div className="text-muted-foreground text-xs">{entry.description}</div>
-            <div className="text-muted-foreground truncate font-mono text-xs">
-              {local ? packageLine(local.package) : `${entry.url ? hostOf(entry.url) : entry.name} · ${entry.version}`}
-            </div>
-          </div>
-        </div>
-        <p className="text-muted-foreground text-xs">
-          Listed in the MCP Registry, which anyone can publish to. Zwiim hasn't checked it.
-        </p>
-        {local ? (
-          <>
-            <LocalNote />
-            <RuntimeCard runtime={local.package.type === "npm" ? "node" : "uv"} />
-            {local.note && <p className="text-muted-foreground text-xs">{local.note}</p>}
-            {local.env.length > 0 && (
-              <Field label="Keys and settings" note="Saved in the Host's keychain. Agents never see them.">
-                <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
-                  {local.env.map((v) => (
-                    <label key={v.name} className="flex items-center gap-2 px-4 py-2">
-                      <span className="w-40 shrink-0">
-                        <span className="text-ui block truncate font-mono">{v.name}</span>
-                        <span className="text-muted-foreground block text-xs">{v.required ? "Needed" : "Optional"}</span>
-                      </span>
-                      <input
-                        type="password"
-                        aria-label={v.name}
-                        className={INPUT}
-                        value={values[v.name] ?? ""}
-                        onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
-                      />
-                    </label>
-                  ))}
-                </div>
-              </Field>
-            )}
-          </>
-        ) : needsKey ? (
-          <Field label="API key" hint="Saved on the Host. Agents never see it.">
-            <input
-              autoFocus
-              type="password"
-              aria-label="API key"
-              className={INPUT}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-          </Field>
-        ) : (
-          <p className="text-faint text-xs">
-            This server lists no key. If it asks you to sign in, Sign in appears once it is added.
-          </p>
-        )}
-        <div className="flex gap-3">
-          <Field label="Label" hint="To tell two accounts apart.">
-            <input aria-label="Label" className={INPUT} value={label} onChange={(e) => setLabel(e.target.value)} />
-          </Field>
-          <div className="flex-1" />
-        </div>
-        {error && (
-          <p className="text-destructive text-xs" role="alert">
-            {error}
-          </p>
-        )}
-        <button type="submit" hidden />
-      </form>
-      <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
-        {note}
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button size="sm" disabled={!ready} onClick={() => void submit()}>
-          {busy && <Loader2 className="animate-spin" />}
-          Add {titleOf(entry)}
-        </Button>
-      </footer>
-    </>
+    <SetupSheet
+      name={titleOf(entry)}
+      title={titleOf(entry)}
+      description={entry.description}
+      meta={local ? packageLine(local.package) : `${entry.url ? hostOf(entry.url) : entry.name} ${entry.version}`}
+      notice={
+        <>
+          From the MCP Registry, which anyone can publish to. Zwiim hasn't checked it.
+          {local && ` ${LOCAL_NOTE}`}
+          {!local && !needsKey && " It lists no key. If it asks you to sign in, Sign in shows once it's added."}
+        </>
+      }
+      onBack={onBack}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+      ready={ready}
+      busy={busy}
+      action={`Add ${titleOf(entry)}`}
+      footnote={footnote}
+      error={error}
+    >
+      <Steps steps={steps} />
+      <More>
+        <Field label="Label" hint="To tell two accounts apart." className="max-w-xs">
+          <input aria-label="Label" className={INPUT} value={label} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+      </More>
+    </SetupSheet>
   );
 }

@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import type { Connector, FolderChoice } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
+import { SegmentedControl } from "@/components/ui/segmented";
 import { pickFolder } from "@/lib/bridge";
 import { errorMessage, useController, useOnline, useRemoteHost } from "@/lib/host-context";
-import { INPUT, Section, Step } from "./parts";
+import { ErrorLine, MONO_INPUT } from "./parts";
+import { Item, Lane } from "./Reach";
 
 /** A folder as it is being chosen: the name its server asks for, where it is, and whether the server may change files in it. */
 export interface FolderDraft {
@@ -14,11 +15,13 @@ export interface FolderDraft {
   write: boolean;
 }
 
+type Access = "read" | "write";
+
 /**
- * One folder slot: its path (typed, or picked in the system's own dialog on
- * this computer) and a switch for letting the server change files in it. A
- * server that only reads has no switch. `name` is a label, or a field when
- * the slot is named here.
+ * One folder being chosen: its name and how much the server may do in it on
+ * the first line, where it is (typed, or picked in the system's own dialog on
+ * this computer) on the second. A server that only reads is offered no write.
+ * `name` is a label, or a field when the folder is named here.
  */
 export function FolderRow({
   name,
@@ -50,13 +53,35 @@ export function FolderRow({
   }
 
   return (
-    <div className="space-y-1.5 px-4 py-2">
+    <div className="space-y-2 py-2" data-testid={`folder-${draft.name}`}>
+      <div className="flex min-h-7 items-center gap-2">
+        <div className="text-ui min-w-0 flex-1 truncate font-medium">{name}</div>
+        {canWrite ? (
+          <SegmentedControl<Access>
+            size="sm"
+            label={`What ${label} lets it do`}
+            value={draft.write ? "write" : "read"}
+            disabled={disabled}
+            onChange={(v) => onChange({ ...draft, write: v === "write" })}
+            options={[
+              { value: "read", label: "Read only" },
+              { value: "write", label: "Read & write" },
+            ]}
+          />
+        ) : (
+          <span className="text-muted-foreground px-2 text-xs">Read only</span>
+        )}
+        {onRemove && (
+          <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`Remove ${label}`} onClick={onRemove}>
+            <X />
+          </Button>
+        )}
+      </div>
       <div className="flex items-center gap-2">
-        <div className="text-ui w-28 shrink-0 truncate font-medium">{name}</div>
         <input
           aria-label={`Path for ${label}`}
           placeholder={`~/${draft.name || "folder"}`}
-          className={INPUT}
+          className={MONO_INPUT}
           disabled={disabled}
           value={draft.path}
           onChange={(e) => onChange({ ...draft, path: e.target.value })}
@@ -66,58 +91,36 @@ export function FolderRow({
             Choose…
           </Button>
         )}
-        {onRemove && (
-          <Button type="button" size="sm" variant="ghost" disabled={disabled} aria-label={`Remove ${label}`} onClick={onRemove}>
-            Remove
-          </Button>
-        )}
       </div>
-      <div className="text-muted-foreground flex items-center gap-2 pl-30 text-xs">
-        {canWrite ? (
-          <>
-            <Switch
-              checked={draft.write}
-              label={`Let ${label} change files`}
-              disabled={disabled}
-              onChange={(write) => onChange({ ...draft, write })}
-            />
-            {draft.write ? "Can read and change files" : "Can only read files"}
-          </>
-        ) : (
-          "Can only read files"
-        )}
-      </div>
-      {error && (
-        <p className="text-destructive pl-30 text-xs" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }
 
-/** What the Host takes for a draft: the slot, where it is, and whether it may be written to. */
+/** What the Host takes for a draft: the folder, where it is, and whether it may be written to. */
 export const asChoice = (d: FolderDraft, canWrite = true): FolderChoice => ({
   name: d.name,
   path: d.path.trim(),
   write: canWrite && d.write,
 });
 
+/** "Read & write" or "Read only", for a folder as approved. */
+const access = (write: boolean) => (write ? "Read & write" : "Read only");
+
 /**
- * A local connector's folders: the ones its server asks for, each approved
- * with a path and a write switch. Nothing else on the computer is visible to
- * it. While one waits, they are a step on the connector's Attention card,
- * and approving starts the connector; once all are approved, they are a
- * section of its settings, saved when changed.
+ * The Folders lane of a local connector's Reach: each folder its server asks
+ * for, where it is and what it may do there, with Change. One not chosen yet
+ * is open to choose, and Approve starts the connector. Nothing else on the
+ * computer is visible to it.
  */
-export function Folders({
+export function FoldersLane({
   connector,
-  primary = false,
+  primary,
   onConnector,
 }: {
   connector: Connector;
-  /** The first step on the card: Approve is the button to press. */
-  primary?: boolean;
+  /** Nothing else stops it: Approve is the one button to press. */
+  primary: boolean;
   onConnector(c: Connector): void;
 }) {
   const controller = useController();
@@ -125,6 +128,7 @@ export function Folders({
   const slots = connector.local?.folders ?? [];
   const approved = (): FolderDraft[] => slots.map((f) => ({ name: f.name, path: f.path ?? "", write: f.write }));
   const [drafts, setDrafts] = useState<FolderDraft[]>(approved);
+  const [editing, setEditing] = useState<ReadonlySet<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -132,8 +136,9 @@ export function Folders({
   const waiting = slots.some((f) => f.path === null);
   const edited = drafts.some((d, i) => d.path.trim() !== (slots[i]?.path ?? "") || d.write !== slots[i]?.write);
   const ready = online && !busy && edited && drafts.every((d) => d.path.trim());
+  const open = (i: number) => slots[i]?.path === null || editing.has(i);
 
-  async function approve() {
+  async function save() {
     setBusy(true);
     setError(null);
     try {
@@ -144,6 +149,7 @@ export function Folders({
         )
       ).connector;
       onConnector(next);
+      setEditing(new Set());
       // A connector that waited for its folders starts now.
       if (next.status !== "active") {
         next = (await controller.validateConnector(connector.connector_id)).connector;
@@ -155,50 +161,66 @@ export function Folders({
     setBusy(false);
   }
 
-  const rows = slots.map((f, i) => (
-    <FolderRow
-      key={f.name}
-      name={f.name}
-      draft={drafts[i]!}
-      canWrite={f.can_write}
-      disabled={busy}
-      onChange={(d) => setDrafts((all) => all.map((x, j) => (j === i ? d : x)))}
-    />
-  ));
-  const button = (label: string, variant: "default" | "outline") => (
-    <Button size="sm" variant={variant} disabled={!ready} onClick={() => void approve()}>
-      {busy && <Loader2 className="animate-spin" />}
-      {label}
-    </Button>
-  );
-
-  if (waiting) {
-    return (
-      <Step
-        title={slots.length === 1 ? "Approve the folder it uses" : "Approve the folders it uses"}
-        detail="It can't start until each folder is approved. It sees only these folders, nothing else on this computer."
-      >
-        <div className="ring-border divide-border bg-background rounded-control divide-y ring-1 ring-inset">{rows}</div>
-        {error && (
-          <p className="text-destructive text-xs" role="alert">
-            {error}
-          </p>
-        )}
-        {button("Approve", primary ? "default" : "outline")}
-      </Step>
-    );
-  }
+  const chosen = slots.filter((f) => f.path !== null).length;
   return (
-    <Section title="Folders" note="It sees only these folders, nothing else on this computer." error={error}>
-      {rows}
-      {edited && (
-        <div className="flex items-center justify-end gap-2 px-4 py-2">
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDrafts(approved())}>
-            Discard
+    <Lane
+      kind="folders"
+      title="Folders"
+      summary={waiting ? `${chosen} of ${slots.length} chosen` : `${slots.length} folder${slots.length === 1 ? "" : "s"}, nothing else`}
+    >
+      {slots.map((f, i) =>
+        open(i) ? (
+          <FolderRow
+            key={f.name}
+            name={f.name}
+            draft={drafts[i]!}
+            canWrite={f.can_write}
+            disabled={busy}
+            onChange={(d) => setDrafts((all) => all.map((x, j) => (j === i ? d : x)))}
+          />
+        ) : (
+          <Item
+            key={f.name}
+            testId={`folder-${f.name}`}
+            title={f.name}
+            detail={<span className="font-mono">{f.path}</span>}
+            aside={access(f.write)}
+          >
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Change ${f.name}`}
+              disabled={!online}
+              onClick={() => setEditing((e) => new Set([...e, i]))}
+            >
+              Change
+            </Button>
+          </Item>
+        ),
+      )}
+      {(waiting || editing.size > 0) && (
+        <div className="flex items-center gap-2 py-2">
+          <Button size="sm" variant={waiting && primary ? "default" : "secondary"} disabled={!ready} onClick={() => void save()}>
+            {busy && <Loader2 className="animate-spin" />}
+            {waiting ? "Approve" : "Save"}
           </Button>
-          {button("Save", "default")}
+          {!waiting && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setDrafts(approved());
+                setEditing(new Set());
+              }}
+            >
+              Cancel
+            </Button>
+          )}
+          {waiting && <span className="text-muted-foreground text-xs">It starts once every folder is chosen.</span>}
         </div>
       )}
-    </Section>
+      <ErrorLine>{error}</ErrorLine>
+    </Lane>
   );
 }

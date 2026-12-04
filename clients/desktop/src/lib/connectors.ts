@@ -127,26 +127,26 @@ export function statusLine(c: Connector): { text: string; tone: Tone } {
   if (waiting) return waiting;
   switch (c.status) {
     case "active":
-      return c.enabled ? { text: "connected", tone: "ok" } : { text: "turned off", tone: "faint" };
+      return c.enabled ? { text: "Connected", tone: "ok" } : { text: "Turned off", tone: "faint" };
     case "needs_reauth":
-      return { text: waitsForSignIn(c) ? "needs a sign-in" : "needs a key", tone: "brand" };
+      return { text: waitsForSignIn(c) ? "Needs a sign-in" : "Needs a key", tone: "brand" };
     case "error":
-      return { text: "can't connect", tone: "bad" };
+      return { text: "Can't connect", tone: "bad" };
     case "validating":
-      return { text: "checking", tone: "faint" };
+      return { text: "Checking", tone: "faint" };
     case "revoking":
     case "revoked":
-      return { text: "disconnecting", tone: "faint" };
+      return { text: "Disconnecting", tone: "faint" };
   }
 }
 
 /** What a local connector waits for before it can start, when it does. */
 function localWait(local: LocalConnector | null | undefined): { text: string; tone: Tone } | null {
   if (!local) return null;
-  if (local.install === "installing") return { text: "installing", tone: "faint" };
-  if (local.runtime_needed) return { text: `needs ${RUNTIME_NAME[local.runtime_needed.runtime]}`, tone: "brand" };
-  if (local.folders.some((f) => f.path === null)) return { text: "needs a folder", tone: "brand" };
-  if (local.install === "failed") return { text: "install failed", tone: "bad" };
+  if (local.install === "installing") return { text: "Installing", tone: "faint" };
+  if (local.runtime_needed) return { text: `Needs ${RUNTIME_NAME[local.runtime_needed.runtime]}`, tone: "brand" };
+  if (local.folders.some((f) => f.path === null)) return { text: "Needs a folder", tone: "brand" };
+  if (local.install === "failed") return { text: "Install failed", tone: "bad" };
   return null;
 }
 
@@ -155,9 +155,9 @@ export const LOCAL_NEEDS_MACOS = "Local connectors need macOS";
 
 export const RUNTIME_NAME: Record<RuntimeName, string> = { node: "Node", uv: "uv" };
 
-/** "@scope/server 1.4.2 · npm": a package as the person reads it. */
+/** "@scope/server 1.4.2 from npm": a package as the person reads it. */
 export function packageLine(p: { type: "npm" | "pypi"; name: string; version: string | null }): string {
-  return `${p.name}${p.version ? ` ${p.version}` : ""} · ${p.type === "npm" ? "npm" : "PyPI"}`;
+  return `${p.name}${p.version ? ` ${p.version}` : ""} from ${p.type === "npm" ? "npm" : "PyPI"}`;
 }
 
 /** "20.11.0" → "20.11": the part of a version a person compares. */

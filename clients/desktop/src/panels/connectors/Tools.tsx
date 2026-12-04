@@ -167,7 +167,7 @@ export function Tools({
             className="text-brand text-xs"
             title={`Each takes more than ${count(HEAVY)} of an agent's context. Turn off any agents don't need.`}
           >
-            {heavyTools.length} heavy · ~{count(heavyTools.reduce((sum, t) => sum + t.estimate, 0))}
+            {heavyTools.length} heavy, about {count(heavyTools.reduce((sum, t) => sum + t.estimate, 0))}
           </span>
         )}
         <span className="text-muted-foreground ml-auto flex items-center gap-2 font-mono text-xs">
@@ -240,7 +240,7 @@ export function Tools({
           )}
         </span>
       </div>
-      {!tools && !failed && <p className="text-faint py-2 text-xs">Loading tools…</p>}
+      {!tools && !failed && <p className="text-muted-foreground py-2 text-xs">Loading tools…</p>}
       {GROUPS.map(({ group, title }) => {
         const inGroup = shown.filter((t) => toolGroup(t) === group).sort(byWeight);
         if (inGroup.length === 0) return null;
@@ -253,13 +253,15 @@ export function Tools({
               <button
                 type="button"
                 aria-expanded={open}
-                className="text-faint hover:text-foreground rounded-chip flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-semibold tracking-wider uppercase transition-colors duration-120"
+                aria-label={`${title}, ${inGroup.length} tool${inGroup.length === 1 ? "" : "s"}, ${on.length} on`}
+                className="text-foreground hover:text-foreground rounded-chip flex min-w-0 flex-1 items-center gap-1.5 text-ui font-semibold transition-colors duration-120"
                 onClick={() => setOpenGroups(open ? openGroups.filter((g) => g !== group) : [...openGroups, group])}
               >
-                <ChevronRight className={cn("size-3 transition-transform duration-200", open && "rotate-90")} />
-                {title} · {inGroup.length}
-                <span className="ml-auto font-mono font-normal tracking-normal normal-case">
-                  {on.length} on · ~{count(on.reduce((sum, t) => sum + t.estimate, 0))}
+                <ChevronRight className={cn("text-muted-foreground size-3.5 transition-transform duration-200", open && "rotate-90")} />
+                {title}
+                <span className="text-muted-foreground text-xs font-normal tabular-nums">{inGroup.length}</span>
+                <span className="text-muted-foreground ml-auto text-xs font-normal tabular-nums">
+                  {on.length} on, about {count(on.reduce((sum, t) => sum + t.estimate, 0))}
                 </span>
               </button>
               {/* Tools that don't say they only read count as writes: then there is nothing to allow. */}
@@ -359,9 +361,9 @@ function ToolRow({
         >
           <ChevronRight className={cn("text-faint size-3.5 shrink-0 transition-transform duration-200", opened && "rotate-90")} />
           <span className="truncate font-mono text-xs">{tool.name}</span>
-          {isNew && <Tag className="text-brand bg-brand-soft">new · off</Tag>}
-          {changed && <Tag className="text-brand bg-brand-soft">changed · asks again</Tag>}
-          {heavy(tool) && <Tag className="text-warn-text bg-warn/10">heavy</Tag>}
+          {isNew && <Tag className="text-brand bg-brand-soft">New, off</Tag>}
+          {changed && <Tag className="text-brand bg-brand-soft">Changed, asks again</Tag>}
+          {heavy(tool) && <Tag className="text-warn-text bg-warn/10">Heavy</Tag>}
           {tool.description && <span className="text-faint min-w-0 truncate text-xs">{tool.description}</span>}
         </button>
         {busy && <Loader2 className="text-faint size-3 animate-spin" />}

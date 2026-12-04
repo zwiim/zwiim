@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import type { LocalConnector, RuntimeName, RuntimeState } from "@zwiim/sdk";
+import type { RuntimeName, RuntimeState } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { RUNTIME_NAME, shortVersion } from "@/lib/connectors";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { ProgressBar } from "@/panels/GithubCloneDialog";
-import { Attention, Step } from "./parts";
+import { ErrorLine, type SetupStep } from "./parts";
 
 export interface Runtimes {
   supported: boolean;
@@ -18,9 +18,9 @@ export interface Runtimes {
  * Node and uv as the Host last said, kept live: the Host's feed brings each
  * download's progress, and the Host is asked again when the window gets focus
  * (the person may have installed their own in Terminal). `onReady` runs when
- * one becomes ready.
+ * one becomes ready. Nothing is asked while `enabled` is false (a remote server needs neither).
  */
-export function useRuntimes(onReady?: (runtime: RuntimeName) => void) {
+export function useRuntimes(onReady?: (runtime: RuntimeName) => void, enabled = true) {
   const controller = useController();
   const [status, setStatus] = useState<Runtimes | null>(null);
   const latest = useRef<Runtimes | null>(null);
@@ -40,10 +40,11 @@ export function useRuntimes(onReady?: (runtime: RuntimeName) => void) {
   }, [controller, apply]);
 
   useEffect(() => {
+    if (!enabled) return;
     refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [refresh]);
+  }, [refresh, enabled]);
 
   useEffect(
     () =>
@@ -80,14 +81,21 @@ export function runtimeWaits(status: Runtimes | null, runtime: RuntimeName, need
   return need !== null;
 }
 
+/** What is missing, in a line: "Needs Node 22.21 or later (found 20.11)". */
+function needLine(runtime: RuntimeName, live: RuntimeState | null, need: string | null, found: string | null) {
+  const wanted = live?.need ?? need ?? RUNTIME_NAME[runtime];
+  const was = live?.found ?? found;
+  return `Needs ${wanted}${was ? ` (found ${shortVersion(was)})` : ""}`;
+}
+
 /**
- * What a local connector's Node or uv needs, as a step: what is missing, with
- * a button that has Zwiim download its own copy, then the download's progress,
- * Resume once it stopped part way, and Try again when it failed. `need` and
- * `found` are from the connector, shown until the Host's own answer arrives.
- * Render it only while `runtimeWaits`.
+ * Node or uv for a local connector, as one line and its one action: what is
+ * missing with Install for Zwiim, the download's progress, Resume once it
+ * stopped part way, and Try again when it failed. `need` and `found` are from
+ * the connector, shown until the Host's own answer arrives. Render it only
+ * while `runtimeWaits`.
  */
-export function RuntimeStep({
+export function RuntimeAction({
   runtime,
   need = null,
   found = null,
@@ -100,7 +108,7 @@ export function RuntimeStep({
   found?: string | null;
   status: Runtimes | null;
   set(runtime: RuntimeName, state: RuntimeState): void;
-  /** The card's first step: its button is the one to press. */
+  /** The one thing to do on screen: its button is the primary one. */
   primary: boolean;
 }) {
   const controller = useController();
@@ -123,114 +131,69 @@ export function RuntimeStep({
   }
 
   const state = live?.state ?? "missing";
-  const wanted = live?.need ?? need ?? name;
-  const was = live?.found ?? found;
   const failure = live?.state === "missing" ? live.error : null;
   const progress = live && live.done !== null && live.total ? Math.min(100, (live.done / live.total) * 100) : null;
-  const variant = primary ? "default" : "outline";
-  const failed = error && (
-    <p className="text-destructive text-xs" role="alert">
-      {error}
-    </p>
-  );
+  const variant = primary ? "default" : "secondary";
 
   if (state === "installing") {
     return (
-      <Step title={`Downloading ${name} for Zwiim…`} label={`${name} for local connectors`}>
+      <div className="space-y-1.5" role="status" aria-label={`${name} for local connectors`}>
+        <div className="text-ui flex items-center justify-between gap-3">
+          <span>Getting {name} for Zwiim…</span>
+          {amount(live!) && <span className="text-muted-foreground text-xs tabular-nums">{amount(live!)}</span>}
+        </div>
         <ProgressBar percent={progress} fill="bg-brand" label={amount(live!) || `Downloading ${name}`} />
-        {amount(live!) && <p className="text-muted-foreground text-xs tabular-nums">{amount(live!)}</p>}
-        {failed}
-      </Step>
+        <ErrorLine>{error}</ErrorLine>
+      </div>
     );
   }
-  if (state === "paused") {
-    return (
-      <Step
-        title={`The ${name} download stopped`}
-        detail={live && amount(live) ? `Downloaded ${amount(live)}. Resume carries on from there.` : undefined}
-        label={`${name} for local connectors`}
-      >
+  const paused = state === "paused";
+  return (
+    <div className="space-y-1.5" role="status" aria-label={`${name} for local connectors`}>
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-ui">
+            {paused ? `The ${name} download stopped${live && amount(live) ? ` at ${amount(live)}` : ""}.` : needLine(runtime, live, need, found)}
+          </p>
+          <p className="text-muted-foreground text-xs">
+            {failure
+              ? `Couldn't get it: ${failure}`
+              : paused
+                ? "Resume carries on from there."
+                : "Zwiim can get its own copy. Your PATH is left alone."}
+          </p>
+        </div>
         <Button size="sm" variant={variant} disabled={!online || busy} onClick={() => void install()}>
           {busy && <Loader2 className="animate-spin" />}
-          Resume
+          {paused ? "Resume" : failure ? "Try again" : `Install ${name} for Zwiim`}
         </Button>
-        {failed}
-      </Step>
-    );
-  }
-  return (
-    <Step
-      title={`Needs ${wanted}${was ? ` (found ${shortVersion(was)})` : ""}`}
-      detail="Zwiim can download its own copy. It stays in Zwiim's folder and your PATH is left alone."
-      label={`${name} for local connectors`}
-    >
-      {failure && (
-        <p className="text-destructive text-xs" role="alert">
-          Couldn't install it: {failure}
-        </p>
-      )}
-      <Button size="sm" variant={variant} disabled={!online || busy} onClick={() => void install()}>
-        {busy && <Loader2 className="animate-spin" />}
-        {failure ? "Try again" : `Install ${name} for Zwiim`}
-      </Button>
-      {failed}
-    </Step>
+      </div>
+      <ErrorLine>{error}</ErrorLine>
+    </div>
   );
 }
 
 /**
- * The Node or uv a server about to be added needs, on its own card; nothing
- * once it is ready. Adding doesn't wait for it: the connector starts when it
- * arrives.
+ * The Node or uv a server about to be added runs on, as an `auto` step of its
+ * setup: ready, or what is missing with its action. Adding doesn't wait for
+ * it; the connector starts when it arrives.
  */
-export function RuntimeCard({ runtime }: { runtime: RuntimeName }) {
-  const { status, set } = useRuntimes();
-  if (!status || !runtimeWaits(status, runtime, null)) return null;
-  return (
-    <Attention label={`${RUNTIME_NAME[runtime]} needed`}>
-      <RuntimeStep runtime={runtime} status={status} set={set} primary={false} />
-    </Attention>
-  );
-}
-
-/** A local connector's package install as a step: under way, or why it failed with Try again. Null otherwise. */
-export function InstallStep({
-  local,
-  busy,
-  online,
-  primary,
-  onTryAgain,
-}: {
-  local: LocalConnector;
-  busy: boolean;
-  online: boolean;
-  primary: boolean;
-  onTryAgain(): void;
-}) {
-  if (local.install === "installing") {
-    return (
-      <Step
-        title={
-          <span className="flex items-center gap-2">
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
-            Installing {local.package.name} {local.package.version}…
-          </span>
-        }
-        detail="It starts once the install is done."
-      />
-    );
-  }
-  if (local.install !== "failed") return null;
-  return (
-    <Step
-      role="alert"
-      title={`Couldn't install ${local.package.name}`}
-      detail={`${local.install_error ?? "The install didn't finish."} What it already downloaded is kept.`}
-    >
-      <Button size="sm" variant={primary ? "default" : "outline"} disabled={!online || busy} onClick={onTryAgain}>
-        {busy && <Loader2 className="animate-spin" />}
-        Try again
-      </Button>
-    </Step>
-  );
+export function runtimeStep(runtime: RuntimeName, status: Runtimes | null, set: (r: RuntimeName, s: RuntimeState) => void): SetupStep {
+  const name = RUNTIME_NAME[runtime];
+  const live = status?.[runtime] ?? null;
+  const waits = status !== null && runtimeWaits(status, runtime, null);
+  return {
+    key: "runtime",
+    title: `Get ${name}`,
+    auto: true,
+    ready: !waits,
+    summary: !status
+      ? "Checking…"
+      : waits
+        ? "Can wait until after adding"
+        : live?.version
+          ? `${name} ${shortVersion(live.version)} is ready`
+          : `${name} is ready`,
+    body: waits ? <RuntimeAction runtime={runtime} status={status} set={set} primary={false} /> : null,
+  };
 }
