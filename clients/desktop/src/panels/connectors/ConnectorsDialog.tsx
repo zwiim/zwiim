@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lock, Plug, Plus, Search } from "lucide-react";
-import type { Connector, ConnectorGrant } from "@zwiim/sdk";
+import { hasCapability, type Connector, type ConnectorGrant } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -15,10 +15,11 @@ import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { AddConnector } from "./AddConnector";
 import { ConnectorDetail } from "./ConnectorDetail";
+import { ImportAgents } from "./Import";
 import { display, load, Logo, TONE_TEXT, usage, type Loaded } from "./parts";
 
-/** What the right side shows: a connector, the add form, or (none yet) the empty state. */
-type Selected = string | "add" | null;
+/** What the right side shows: a connector, the add form, the import from the agents, or (none yet) the empty state. */
+type Selected = string | "add" | "import" | null;
 
 export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string; onClose(): void }) {
   const controller = useController();
@@ -30,6 +31,7 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
   const [selected, setSelected] = useState<Selected>(null);
   const [query, setQuery] = useState("");
   const addButton = useRef<HTMLButtonElement>(null);
+  const canImport = useHost((s) => hasCapability(s.connection.compat, "connector.import"));
 
   const reload = useCallback(async () => {
     try {
@@ -166,6 +168,22 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
               await reload();
               setSelected(c.connector_id);
             }}
+            onImport={canImport ? () => setSelected("import") : null}
+          />
+        ) : selected === "import" ? (
+          <ImportAgents
+            root={root}
+            rootName={rootName}
+            onClose={onClose}
+            onCancel={() => {
+              setSelected(data?.connectors[0]?.connector_id ?? null);
+              addButton.current?.focus();
+            }}
+            onDone={async (ids) => {
+              const d = await reload();
+              setSelected(ids[0] ?? d?.connectors[0]?.connector_id ?? null);
+              addButton.current?.focus();
+            }}
           />
         ) : current ? (
           <ConnectorDetail
@@ -191,9 +209,16 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
                 title="Give your agents more reach"
                 body="Connect an MCP server, such as GitHub, Linear or Sentry. You choose which tools agents may use, and which ones ask first."
                 actions={
-                  <Button size="sm" onClick={() => setSelected("add")}>
-                    Add connector
-                  </Button>
+                  <>
+                    <Button size="sm" onClick={() => setSelected("add")}>
+                      Add connector
+                    </Button>
+                    {canImport && (
+                      <Button size="sm" variant="outline" onClick={() => setSelected("import")}>
+                        Import from your agents
+                      </Button>
+                    )}
+                  </>
                 }
               />
             )}

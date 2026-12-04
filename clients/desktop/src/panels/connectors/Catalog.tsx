@@ -19,6 +19,7 @@ export function CatalogList({
   onPick,
   onAddress,
   onRegistry,
+  onImport,
   onUnavailable,
   onCancel,
 }: {
@@ -27,6 +28,8 @@ export function CatalogList({
   onAddress(): void;
   /** Opens the MCP Registry search; null on a Host without it. */
   onRegistry: (() => void) | null;
+  /** Opens the import from the agents' settings; null on a Host without it. */
+  onImport: (() => void) | null;
   /** The Host couldn't give the list: the form for an address is still there. */
   onUnavailable(): void;
   onCancel(): void;
@@ -68,6 +71,14 @@ export function CatalogList({
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
+        {onImport && (
+          <div className="text-muted-foreground flex items-center gap-2 pb-2 text-xs">
+            Already set up in Claude Code, Codex or another agent?
+            <Button size="sm" variant="outline" onClick={onImport}>
+              Import from your agents
+            </Button>
+          </div>
+        )}
         {!entries && <p className="text-faint py-2 text-xs">Loading…</p>}
         {entries && shown.length === 0 && <p className="text-muted-foreground py-2 text-xs">No service matches.</p>}
         {shown.map((e) => (

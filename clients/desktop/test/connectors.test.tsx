@@ -7,6 +7,7 @@ import {
   ZwiimClientError,
   type CatalogEntry,
   type RegistryEntry,
+  type ImportCandidate,
   type Connector,
   type ConnectorGrant,
   type ConnectorExecution,
@@ -1406,5 +1407,183 @@ describe("the MCP Registry", () => {
     expect(screen.getByTestId("service-github")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Search the MCP Registry" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add by address" })).toBeTruthy();
+  });
+});
+
+describe("Import from your agents", () => {
+  const server = (extra: Partial<ImportCandidate>): ImportCandidate => ({
+    key: "deepwiki",
+    agents: ["Claude Code", "Codex"],
+    name: "deepwiki",
+    url: "https://mcp.deepwiki.com/mcp",
+    transport: "http",
+    credential: "none",
+    importable: true,
+    reason: null,
+    added_as: null,
+    ...extra,
+  });
+  const SCAN = {
+    servers: [
+      server({}),
+      server({ key: "github", name: "github", agents: ["Claude Code"], url: "https://api.githubcopilot.com/mcp", credential: "key" }),
+      server({ key: "linear", name: "linear", url: "https://mcp.linear.app/mcp", importable: false, added_as: "Linear", reason: "Already added as Linear" }),
+      server({ key: "fs", name: "fs", url: null, transport: "stdio", importable: false, reason: "It runs a program on this computer, which needs local servers, coming later" }),
+    ],
+    warnings: [{ agent: "Codex", message: "invalid TOML at ~/.codex/config.toml: TOML parse error at line 3" }],
+  };
+  const result = (key: string, extra: object = {}) => ({
+    key,
+    connector_id: `c-${key}`,
+    error: null,
+    validation_error: null,
+    removed_from: null,
+    removal_error: null,
+    ...extra,
+  });
+
+  it("is reached from the empty state, and groups what it found with the reasons", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.import.scan"] = () => SCAN;
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+    await tick();
+    expect(ops(t, "connector.import.scan")).toEqual([{}]);
+    const can = within(screen.getByRole("region", { name: "Can import" }));
+    expect(can.getByTestId("import-deepwiki").textContent).toContain("from Claude Code and Codex");
+    expect(can.getByTestId("import-github").textContent).toContain("has a key");
+    expect(screen.queryByTestId("import-linear")?.closest("section")?.getAttribute("aria-label")).toBe("Already added");
+    expect(screen.getByTestId("import-linear").textContent).toContain("Already added as Linear");
+    const later = within(screen.getByRole("region", { name: "Not yet possible" }));
+    expect(later.getByTestId("import-fs").textContent).toContain("local servers");
+    expect(screen.getByRole("note").textContent).toContain("Couldn't read Codex's settings");
+    // Only what can be imported has a checkbox.
+    expect(screen.queryByRole("checkbox", { name: "Import linear" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Import" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("is reached from the Add view too", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.import.scan"] = () => SCAN;
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+    await tick();
+    expect(screen.getByTestId("import-deepwiki")).toBeTruthy();
+  });
+
+  it("offers removal from the agents only once a server is ticked, off by default, with why", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.import.scan"] = () => SCAN;
+    t.handlers["connector.import.apply"] = (p: { imports: { key: string }[] }) => ({
+      results: p.imports.map((i) => result(i.key)),
+    });
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+    await tick();
+    expect(screen.queryByText(/Also remove it from/)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Import deepwiki" }));
+    const remove = screen.getByRole("checkbox", { name: "Also remove deepwiki from Claude Code and Codex's settings" });
+    expect((remove as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText("Without this, Claude Code and Codex will see the server twice.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Import github" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import 2" }));
+    await tick();
+    // Nothing is removed unless it was ticked for that server.
+    expect(ops(t, "connector.import.apply")).toEqual([
+      {
+        imports: [
+          { key: "deepwiki", remove_from_agents: false },
+          { key: "github", remove_from_agents: false },
+        ],
+      },
+    ]);
+  });
+
+  it("imports the ticked ones, allows each in this workspace and says how each went", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.import.scan"] = () => SCAN;
+    t.handlers["connector.import.apply"] = () => ({
+      results: [
+        result("deepwiki", { removed_from: ["Claude Code", "Codex"] }),
+        result("github", {
+          removed_from: [],
+          removal_error: "Claude Code: Permission denied",
+          validation_error: { code: "connection_failed", message: "The server refused the key" },
+        }),
+      ],
+    });
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Also remove deepwiki from Claude Code and Codex's settings" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Also remove github from Claude Code's settings" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Also remove github from Claude Code's settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import 2" }));
+    await tick();
+    expect(ops(t, "connector.import.apply")).toEqual([
+      {
+        imports: [
+          { key: "deepwiki", remove_from_agents: true },
+          { key: "github", remove_from_agents: false },
+        ],
+      },
+    ]);
+    // Each is allowed in the workspace's root, as adding by address does.
+    expect(ops(t, "connector.grant.set")).toEqual([
+      { connector_id: "c-deepwiki", workspace_id: "w1", default_policy: "ask", new_tools: "ask" },
+      { connector_id: "c-github", workspace_id: "w1", default_policy: "ask", new_tools: "ask" },
+    ]);
+    const deepwiki = screen.getByTestId("import-deepwiki").textContent ?? "";
+    expect(deepwiki).toContain("Imported");
+    expect(deepwiki).toContain("Removed from Claude Code and Codex's settings");
+    const github = screen.getByTestId("import-github").textContent ?? "";
+    expect(github).toContain("Imported, but it didn't connect: The server refused the key");
+    expect(github).toContain("Couldn't remove it: Claude Code: Permission denied");
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+  });
+
+  it("shows a failed import on its row and keeps the others", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.import.scan"] = () => SCAN;
+    t.handlers["connector.import.apply"] = () => ({
+      results: [
+        result("deepwiki", { connector_id: null, error: { code: "not_found", message: "That server isn't in your agents' settings any more" } }),
+        result("github"),
+      ],
+    });
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import 2" }));
+    await tick();
+    expect(screen.getByTestId("import-deepwiki").textContent).toContain("Couldn't import: That server isn't in your agents' settings any more");
+    expect(screen.getByTestId("import-github").textContent).toContain("Imported");
+    expect(ops(t, "connector.grant.set")).toHaveLength(1);
+  });
+
+  it("says to import on the Host's computer from a remote device, and asks nothing", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.import.scan"] = () => SCAN;
+    await mount(t, "dialog", "closed", true);
+    fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+    await tick();
+    expect(screen.getByText(/^Import on the Host's computer/)).toBeTruthy();
+    expect(ops(t, "connector.import.scan")).toEqual([]);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("is not offered by a Host without the capability", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["host.hello"] = () =>
+      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.import") });
+    await mount(t, "dialog", "closed");
+    expect(screen.queryByRole("button", { name: "Import from your agents" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await tick();
+    expect(screen.queryByRole("button", { name: "Import from your agents" })).toBeNull();
   });
 });

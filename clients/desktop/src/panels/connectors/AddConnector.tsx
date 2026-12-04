@@ -43,12 +43,15 @@ export function AddConnector({
   onAdded,
   onCancel,
   onClose,
+  onImport,
 }: {
   root: string;
   rootName: string;
   onAdded(c: Connector): Promise<void>;
   onCancel(): void;
   onClose(): void;
+  /** Opens the import from the agents' settings; null on a Host without it. */
+  onImport: (() => void) | null;
 }) {
   const controller = useController();
   const hasCatalog = useHost((s) => hasCapability(s.connection.compat, "connector.catalog"));
@@ -87,6 +90,7 @@ export function AddConnector({
           onPick={(entry) => setView({ step: "service", entry })}
           onAddress={() => setView({ step: "address" })}
           onRegistry={hasRegistry ? () => setView({ step: "registry" }) : null}
+          onImport={onImport}
           onUnavailable={() => setView({ step: "address" })}
           onCancel={onCancel}
         />
