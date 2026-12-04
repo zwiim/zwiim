@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ChevronRight, Loader2, Search } from "lucide-react";
 import { isClientError, type Connector, type ConnectorGrant, type ConnectorTool } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented";
 import {
   byWeight,
   changed,
@@ -9,7 +10,7 @@ import {
   customLimit,
   heavy,
   HEAVY,
-  limitSteps,
+  LIMIT_PRESETS,
   limitThatFits,
   MAX_LIMIT,
   MIN_LIMIT,
@@ -71,6 +72,7 @@ export function Tools({
   const [typing, setTyping] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const limitId = useId();
 
   const putGrant = (g: ConnectorGrant) => onGrants([...grants.filter((x) => x.grant_id !== g.grant_id), g]);
 
@@ -137,79 +139,77 @@ export function Tools({
   // Not while a change runs: disabling the control just clicked would drop
   // focus out of the dialog. `run` ignores clicks until the Host answers.
   const disabled = !online;
-  const steps = limitSteps();
-  if (!steps.includes(connector.tool_budget)) steps.push(connector.tool_budget);
-  steps.sort((a, b) => a - b);
-  const heavyTools = (tools ?? []).filter(heavy);
+  // What the tools that are on take, from the list the groups show, so the two never disagree.
+  const used = tools ? tools.filter((t) => t.enabled).reduce((sum, t) => sum + t.estimate, 0) : connector.tools_used;
+  const budget = connector.tool_budget;
   const typed = typing === null ? null : customLimit(typing);
   const saveTyped = () => {
-    if (typed === null || typed < connector.tools_used) return;
+    if (typed === null || typed < used) return;
     setTyping(null);
-    if (typed !== connector.tool_budget) void setLimit(typed);
+    if (typed !== budget) void setLimit(typed);
   };
   const plural = connector.tool_count === 1 ? "" : "s";
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-      <div className="bg-popover sticky top-0 z-10 flex flex-wrap items-center gap-2 py-3">
-        <label className="bg-background ring-border text-faint rounded-control flex h-8 w-48 items-center gap-2 px-2 ring-1 ring-inset">
-          <Search className="size-3.5 shrink-0" />
-          <input
-            className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent"
-            placeholder={`Search ${connector.tool_count} tool${plural}`}
-            aria-label="Search tools"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        {heavyTools.length > 0 && (
-          <span
-            className="text-brand text-xs"
-            title={`Each takes more than ${count(HEAVY)} of an agent's context. Turn off any agents don't need.`}
-          >
-            {heavyTools.length} heavy, about {count(heavyTools.reduce((sum, t) => sum + t.estimate, 0))}
-          </span>
-        )}
-        <span className="text-muted-foreground ml-auto flex items-center gap-2 font-mono text-xs">
-          <span
-            className="bg-accent h-1.5 w-24 overflow-hidden rounded-full"
-            role="meter"
-            aria-label="Tool limit used"
-            aria-valuemin={0}
-            aria-valuemax={connector.tool_budget}
-            aria-valuenow={connector.tools_used}
-            title="How much of an agent's context these tools take"
-          >
+      <section aria-label="What its tools take" className="pt-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {tools && (
+            <h4 className="text-sm font-semibold">
+              {tools.filter((t) => t.enabled).length} of {tools.length} tool{tools.length === 1 ? "" : "s"} on
+            </h4>
+          )}
+          <span className="text-muted-foreground ms-auto flex items-center gap-2 text-xs tabular-nums">
             <span
-              className="bg-brand block h-full transition-[width] duration-200"
-              style={{ width: `${Math.min(100, (connector.tools_used / connector.tool_budget) * 100)}%` }}
-            />
-          </span>
-          {count(connector.tools_used)} / {count(connector.tool_budget)}
-          {typing === null ? (
-            <select
-              aria-label="Tool limit"
-              className="bg-background ring-border text-foreground rounded-control h-8 px-2 font-sans text-xs ring-1 ring-inset"
-              value={connector.tool_budget}
-              disabled={disabled}
-              onChange={(e) =>
-                e.target.value === "custom" ? setTyping(String(connector.tool_budget)) : void setLimit(Number(e.target.value))
-              }
+              className="bg-accent h-1.5 w-32 overflow-hidden rounded-full"
+              role="meter"
+              aria-label="Context its tools take"
+              aria-valuemin={0}
+              aria-valuemax={budget}
+              aria-valuenow={used}
+              aria-valuetext={`About ${count(used)} of ${count(budget)}`}
             >
-              {steps.map((n) => (
-                <option key={n} value={n} disabled={n < connector.tools_used}>
-                  Limit {count(n)}
-                </option>
-              ))}
-              <option value="custom">Custom…</option>
-            </select>
+              <span
+                className="bg-brand block h-full transition-[width] duration-200"
+                style={{ width: `${Math.min(100, (used / budget) * 100)}%` }}
+              />
+            </span>
+            About {count(used)} of {count(budget)}
+          </span>
+        </div>
+        <p className="text-muted-foreground mt-1 max-w-[68ch] text-xs">
+          Agents read every tool that's on, so each one takes room in their context.
+        </p>
+        <div className="mt-3 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="text-ui" id={`${limitId}-label`}>
+            Its tools may take up to
+          </span>
+          {typing === null ? (
+            <SegmentedControl
+              size="sm"
+              label="Its tools may take up to"
+              value={LIMIT_PRESETS.includes(budget) ? String(budget) : "custom"}
+              disabled={disabled}
+              options={[
+                ...LIMIT_PRESETS.map((n) => ({
+                  value: String(n),
+                  label: count(n),
+                  disabled: n < used,
+                  reason: `The tools on take about ${count(used)}. Turn some off first.`,
+                })),
+                { value: "custom", label: LIMIT_PRESETS.includes(budget) ? "Custom…" : `Custom: ${count(budget)}` },
+              ]}
+              onChange={(v) => (v === "custom" ? setTyping(String(budget)) : Number(v) !== budget && void setLimit(Number(v)))}
+            />
           ) : (
-            <>
+            <span className="flex flex-wrap items-center gap-2">
               <input
-                aria-label="Custom limit"
+                aria-labelledby={`${limitId}-label`}
+                aria-describedby={`${limitId}-hint`}
+                aria-invalid={typed === null || typed < used}
                 inputMode="numeric"
                 autoFocus
-                className="bg-background ring-input focus:ring-brand text-foreground rounded-control h-8 w-20 px-2 font-mono text-xs ring-1 outline-none ring-inset"
+                className="bg-background ring-input focus-visible:ring-brand text-foreground rounded-control h-8 w-24 px-2 text-xs tabular-nums ring-1 outline-none ring-inset"
                 value={typing}
                 onChange={(e) => setTyping(e.target.value)}
                 onKeyDown={(e) => {
@@ -220,25 +220,32 @@ export function Tools({
                   }
                 }}
               />
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={disabled || typed === null || typed < connector.tools_used}
-                title={
-                  typed !== null && typed < connector.tools_used
-                    ? `Its tools that are on take about ${count(connector.tools_used)}`
-                    : `${count(MIN_LIMIT)} to ${count(MAX_LIMIT)}`
-                }
-                onClick={saveTyped}
-              >
+              <Button size="sm" variant="outline" disabled={disabled || typed === null || typed < used} onClick={saveTyped}>
                 Set
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setTyping(null)}>
                 Cancel
               </Button>
-            </>
+              <span id={`${limitId}-hint`} className="text-muted-foreground text-xs">
+                {typed !== null && typed < used
+                  ? `At least ${count(used)}, what the tools on take now`
+                  : `${count(MIN_LIMIT)} to ${count(MAX_LIMIT)}`}
+              </span>
+            </span>
           )}
-        </span>
+        </div>
+      </section>
+      <div className="bg-popover sticky top-0 z-10 py-3">
+        <label className="bg-background ring-border text-faint rounded-control flex h-8 w-full max-w-xs items-center gap-2 px-2 ring-1 ring-inset">
+          <Search className="size-3.5 shrink-0" />
+          <input
+            className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent"
+            placeholder={`Search ${connector.tool_count} tool${plural}`}
+            aria-label="Search tools"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
       </div>
       {!tools && !failed && <p className="text-muted-foreground py-2 text-xs">Loading tools…</p>}
       {GROUPS.map(({ group, title }) => {
@@ -295,9 +302,9 @@ export function Tools({
                   over={
                     over?.tool === t.name
                       ? {
-                          left: Math.max(0, connector.tool_budget - connector.tools_used),
-                          budget: connector.tool_budget,
-                          limit: limitThatFits(t.estimate, connector.tools_used),
+                          left: Math.max(0, budget - used),
+                          budget,
+                          limit: limitThatFits(t.estimate, used),
                           onRaise: (limit) => void raise(t, over.choice, limit),
                           onCancel: () => setOver(null),
                         }
@@ -406,15 +413,13 @@ function ToolRow({
       {over && (
         <div className="bg-brand-soft rounded-control mx-8 mb-2 flex items-center gap-2 px-3 py-2 text-xs" role="alert">
           <span className="flex-1">
-            <span className="font-medium">
-              {tool.name} needs ~{count(tool.estimate)}.
-            </span>{" "}
-            {count(over.left)} left of {count(over.budget)}.
+            <span className="font-medium">{tool.name} needs about {count(tool.estimate)},</span> and{" "}
+            {count(over.left)} of the {count(over.budget)} is left.
             {over.limit === null && " Turn other tools off to make room."}
           </span>
           {over.limit !== null && (
             <Button size="xs" variant="brand" onClick={() => over.onRaise(over.limit!)}>
-              Raise limit to {count(over.limit)}
+              Raise to {count(over.limit)}
             </Button>
           )}
           <Button size="xs" variant="ghost" onClick={over.onCancel}>

@@ -19,11 +19,12 @@ export type ToolChoice = "off" | "ask" | "allow";
 export type ToolGroup = "read" | "write" | "destructive";
 export type Scope = "nowhere" | "workspace" | "all";
 
-/** The limit menu's steps, from MIN_LIMIT to STEP_LIMIT; past them a custom value up to MAX_LIMIT. */
+/** A raised limit is a multiple of this; a custom one is any whole number from MIN_LIMIT to MAX_LIMIT. */
 export const LIMIT_STEP = 500;
 export const MIN_LIMIT = 1000;
-export const STEP_LIMIT = 10000;
 export const MAX_LIMIT = 100000;
+/** The limits offered at a click, around a new connector's 4,000; anything else is Custom. */
+export const LIMIT_PRESETS = [2000, 4000, 8000, 16000];
 /** A tool taking more than this is marked heavy: half of a new connector's 4,000. */
 export const HEAVY = 2000;
 /** Above this across the connectors a session gets, the user is warned (r3 §8.2). Nothing is held back. */
@@ -95,13 +96,6 @@ export function toolGroup(tool: ConnectorTool): ToolGroup {
 export function limitThatFits(needs: number, used: number): number | null {
   const limit = Math.max(MIN_LIMIT, Math.ceil((used + needs) / LIMIT_STEP) * LIMIT_STEP);
   return limit > MAX_LIMIT ? null : limit;
-}
-
-/** The limits the menu offers, from MIN_LIMIT to STEP_LIMIT. */
-export function limitSteps(): number[] {
-  const steps = [];
-  for (let n = MIN_LIMIT; n <= STEP_LIMIT; n += LIMIT_STEP) steps.push(n);
-  return steps;
 }
 
 /** A custom limit typed in, or null when it isn't a whole number in range. */
