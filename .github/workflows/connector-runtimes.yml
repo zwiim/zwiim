@@ -1,0 +1,35 @@
+# The private Node and uv copies local connectors can install
+# (runtime/host/src/connectors/local/runtimes.json) are pinned by URL and
+# sha256. This fetches each publisher's checksum file and checks every pin
+# against it, so a wrong pin fails here and not on a user's Mac. It runs when
+# the pins change, each week, and on demand.
+name: Connector runtimes
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5 * * 1"
+  pull_request:
+    paths:
+      - runtime/host/src/connectors/local/runtimes.json
+      - scripts/connectors/runtimes-check.mjs
+      - .github/workflows/connector-runtimes.yml
+  push:
+    branches: [master]
+    paths:
+      - runtime/host/src/connectors/local/runtimes.json
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Each pin matches its publisher's checksum
+        run: node scripts/connectors/runtimes-check.mjs
