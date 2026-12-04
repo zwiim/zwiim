@@ -1,14 +1,40 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, X } from "lucide-react";
-import type { ImportCandidate, ImportResult } from "@zwiim/sdk";
+import { hasCapability, type ImportCandidate, type ImportItem, type ImportResult } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { errorMessage, useController, useOnline, useRemoteHost } from "@/lib/host-context";
-import { Caption, hostOf, Logo } from "./parts";
+import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
+import { errorMessage, useController, useHost, useOnline, useRemoteHost } from "@/lib/host-context";
+import { asChoice, FolderRow, type FolderDraft } from "./Folders";
+import { Caption, hostOf, INPUT, Logo } from "./parts";
+import { RuntimeCard } from "./RuntimeCard";
 
 /** "Claude Code", "Claude Code and Codex", "A, B and C". */
 const joined = (names: string[]) =>
   names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** What the person settles for an `npx` or `uvx` server before it is imported. */
+interface LocalChoice {
+  /** The version to install; null while the latest is being looked up. */
+  version: string | null;
+  folders: FolderDraft[];
+  /** The keys the agent's settings don't hold, by variable name. */
+  secrets: Record<string, string>;
+  /** Why the version couldn't be looked up. */
+  problem?: string;
+}
+
+const startChoice = (s: ImportCandidate): LocalChoice => ({
+  version: s.local?.package.version ?? null,
+  folders: (s.local?.folders ?? []).map((f) => ({ name: f.name, path: f.path, write: f.write })),
+  secrets: {},
+});
+
+/** Whether a server's choices are all made. */
+const decided = (s: ImportCandidate, c: LocalChoice) =>
+  c.version !== null &&
+  c.folders.every((f) => f.path.trim()) &&
+  (s.local?.keys ?? []).every((k) => k.has_value || c.secrets[k.name]?.trim());
 
 /** What happened to one server, once Import has run. */
 interface Outcome extends ImportResult {
@@ -46,6 +72,8 @@ export function ImportAgents({
   const [removing, setRemoving] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [outcomes, setOutcomes] = useState<Record<string, Outcome> | null>(null);
+  const canLocal = useHost((s) => hasCapability(s.connection.compat, "connector.stdio"));
+  const [choices, setChoices] = useState<Record<string, LocalChoice>>({});
 
   const scan = useCallback(() => {
     setFailed(null);
@@ -60,11 +88,29 @@ export function ImportAgents({
     if (!remote) scan();
   }, [remote, scan]);
 
-  const importable = found?.servers.filter((s) => s.importable) ?? [];
+  const usable = (s: ImportCandidate) => s.importable && (!s.local || canLocal);
+  const importable = found?.servers.filter(usable) ?? [];
   const added = found?.servers.filter((s) => s.added_as !== null) ?? [];
-  const later = found?.servers.filter((s) => !s.importable && s.added_as === null) ?? [];
+  const later = found?.servers.filter((s) => !usable(s) && s.added_as === null) ?? [];
   const done = outcomes !== null;
   const chosen = importable.filter((s) => picked.has(s.key));
+  const choiceOf = (s: ImportCandidate) => choices[s.key] ?? startChoice(s);
+  const change = (s: ImportCandidate, patch: Partial<LocalChoice>) =>
+    setChoices((all) => ({ ...all, [s.key]: { ...(all[s.key] ?? startChoice(s)), ...patch } }));
+  const complete = chosen.every((s) => !s.local || decided(s, choiceOf(s)));
+
+  // A server whose settings name no version is installed at the latest, which the person sees before importing.
+  const lookups = useRef(new Set<string>());
+  useEffect(() => {
+    for (const s of chosen) {
+      if (!s.local || s.local.package.version !== null || choices[s.key]?.version || lookups.current.has(s.key)) continue;
+      lookups.current.add(s.key);
+      controller.resolveConnectorPackage({ type: s.local.package.type, name: s.local.package.name }).then(
+        (r) => setChoices((all) => ({ ...all, [s.key]: { ...(all[s.key] ?? startChoice(s)), version: r.package.version } })),
+        (e) => setChoices((all) => ({ ...all, [s.key]: { ...(all[s.key] ?? startChoice(s)), problem: errorMessage(e) } })),
+      );
+    }
+  });
 
   const toggle = (set: Set<string>, key: string) => {
     const next = new Set(set);
@@ -77,7 +123,18 @@ export function ImportAgents({
     setFailed(null);
     try {
       const r = await controller.importConnectors(
-        chosen.map((s) => ({ key: s.key, remove_from_agents: removing.has(s.key) })),
+        chosen.map((s): ImportItem => {
+          const item: ImportItem = { key: s.key, remove_from_agents: removing.has(s.key) };
+          if (!s.local) return item;
+          const c = choiceOf(s);
+          const secrets = Object.fromEntries(Object.entries(c.secrets).filter(([, v]) => v.trim()));
+          return {
+            ...item,
+            ...(s.local.package.version === null && c.version ? { version: c.version } : {}),
+            ...(c.folders.length ? { folders: c.folders.map((f) => asChoice(f)) } : {}),
+            ...(Object.keys(secrets).length ? { secrets } : {}),
+          };
+        }),
       );
       const made: Record<string, Outcome> = {};
       for (const result of r.results) {
@@ -162,6 +219,8 @@ export function ImportAgents({
                     server={s}
                     checked={picked.has(s.key)}
                     remove={removing.has(s.key)}
+                    choice={s.local ? choiceOf(s) : null}
+                    onChoice={(patch) => change(s, patch)}
                     outcome={outcomes?.[s.key] ?? null}
                     locked={done || busy}
                     onCheck={() => setPicked((p) => toggle(p, s.key))}
@@ -188,7 +247,11 @@ export function ImportAgents({
               <section aria-label="Not yet possible">
                 <Caption>Not yet possible</Caption>
                 {later.map((s) => (
-                  <Plain key={s.key} server={s} line={s.reason ?? "Zwiim can't import this one yet"} />
+                  <Plain
+                    key={s.key}
+                    server={s}
+                    line={s.importable && s.local ? LOCAL_NEEDS_MACOS : (s.reason ?? "Zwiim can't import this one yet")}
+                  />
                 ))}
               </section>
             )}
@@ -206,7 +269,7 @@ export function ImportAgents({
             <Button size="sm" variant="ghost" className="ml-auto" onClick={onCancel}>
               Cancel
             </Button>
-            <Button size="sm" disabled={!online || busy || chosen.length === 0} onClick={() => void run()}>
+            <Button size="sm" disabled={!online || busy || chosen.length === 0 || !complete} onClick={() => void run()}>
               {busy && <Loader2 className="animate-spin" />}
               {chosen.length > 0 ? `Import ${chosen.length}` : "Import"}
             </Button>
@@ -237,6 +300,8 @@ function ImportRow({
   server,
   checked,
   remove,
+  choice,
+  onChoice,
   outcome,
   locked,
   onCheck,
@@ -245,6 +310,9 @@ function ImportRow({
   server: ImportCandidate;
   checked: boolean;
   remove: boolean;
+  /** What a program server still needs settled; null for a remote one. */
+  choice: LocalChoice | null;
+  onChoice(patch: Partial<LocalChoice>): void;
   outcome: Outcome | null;
   locked: boolean;
   onCheck(): void;
@@ -259,11 +327,14 @@ function ImportRow({
         <span className="min-w-0 flex-1">
           <span className="text-ui block truncate font-medium">{server.name}</span>
           <span className="text-faint block truncate text-xs">
-            {server.url ? hostOf(server.url) : server.name} · from {agents}
+            {server.local ? packageLine(server.local.package) : server.url ? hostOf(server.url) : server.name} · from {agents}
             {server.credential === "key" && " · has a key"}
           </span>
         </span>
       </label>
+      {checked && !outcome && server.local && choice && (
+        <LocalChoices server={server} local={server.local} choice={choice} locked={locked} onChoice={onChoice} />
+      )}
       {checked && !outcome && (
         <div className="space-y-0.5 pt-1 pl-13">
           <label className="text-ui flex items-center gap-2">
@@ -292,6 +363,67 @@ function ImportRow({
   );
 }
 
+/** What an `npx` or `uvx` server needs before it is imported: its version, its folders to approve, the keys the settings leave out. */
+function LocalChoices({
+  server,
+  local,
+  choice,
+  locked,
+  onChoice,
+}: {
+  server: ImportCandidate;
+  local: NonNullable<ImportCandidate["local"]>;
+  choice: LocalChoice;
+  locked: boolean;
+  onChoice(patch: Partial<LocalChoice>): void;
+}) {
+  return (
+    <div className="space-y-2 pt-2 pl-13">
+      <p className="text-ui" role="status">
+        {choice.problem
+          ? `Couldn't look up ${local.package.name}: ${choice.problem}`
+          : choice.version
+            ? `${local.package.name} ${choice.version} — from ${local.package.type === "npm" ? "npm" : "PyPI"}`
+            : `Looking up the latest ${local.package.name}…`}
+      </p>
+      <RuntimeCard runtime={local.package.type === "npm" ? "node" : "uv"} />
+      {choice.folders.length > 0 && (
+        <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
+          {choice.folders.map((f, i) => (
+            <FolderRow
+              key={f.name}
+              name={f.name}
+              draft={f}
+              canWrite
+              disabled={locked}
+              onChange={(d) => onChoice({ folders: choice.folders.map((x, j) => (j === i ? d : x)) })}
+            />
+          ))}
+        </div>
+      )}
+      {local.keys.map((k) =>
+        k.has_value ? (
+          <p key={k.name} className="text-faint text-xs">
+            {k.name}: kept from the agent's settings, in the keychain.
+          </p>
+        ) : (
+          <label key={k.name} className="text-muted-foreground block space-y-1 text-xs">
+            {k.name}
+            <input
+              type="password"
+              aria-label={`${k.name} for ${server.name}`}
+              className={INPUT}
+              disabled={locked}
+              value={choice.secrets[k.name] ?? ""}
+              onChange={(e) => onChoice({ secrets: { ...choice.secrets, [k.name]: e.target.value } })}
+            />
+          </label>
+        ),
+      )}
+    </div>
+  );
+}
+
 /** A server that can't be imported, with why. */
 function Plain({ server, line }: { server: ImportCandidate; line: string }) {
   return (
@@ -300,7 +432,7 @@ function Plain({ server, line }: { server: ImportCandidate; line: string }) {
       <span className="min-w-0 flex-1">
         <span className="text-ui block truncate font-medium">{server.name}</span>
         <span className="text-faint block truncate text-xs">
-          {server.url ? hostOf(server.url) : "Runs a program"} · from {joined(server.agents)}
+          {server.local ? packageLine(server.local.package) : server.url ? hostOf(server.url) : "Runs a program"} · from {joined(server.agents)}
         </span>
         <span className="text-muted-foreground block text-xs">{line}</span>
       </span>

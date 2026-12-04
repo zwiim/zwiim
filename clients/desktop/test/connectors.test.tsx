@@ -2184,4 +2184,109 @@ describe("local connectors", () => {
       });
     });
   });
+
+  describe("Import: servers started with npx or uvx", () => {
+    const candidate = (extra: Partial<ImportCandidate>): ImportCandidate => ({
+      key: "notes",
+      agents: ["Claude Code"],
+      name: "notes",
+      url: null,
+      transport: "stdio",
+      credential: "key",
+      importable: true,
+      reason: null,
+      added_as: null,
+      local: {
+        package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: null },
+        args: ["{folder:notes}"],
+        folders: [{ name: "notes", path: "~/notes", write: true }],
+        keys: [
+          { name: "GITHUB_TOKEN", has_value: false },
+          { name: "REGION", has_value: true },
+        ],
+      },
+      ...extra,
+    });
+    const scan = (...servers: ImportCandidate[]) => ({ servers, warnings: [] });
+    const openImport = async (t: FakeTransport) => {
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+      await tick();
+    };
+
+    it("shows the latest version to confirm, the folder to approve and the key to paste, then imports with them", async () => {
+      const { t, state } = localHost();
+      state.connectors = [];
+      t.handlers["connector.import.scan"] = () => scan(candidate({}));
+      t.handlers["connector.package.resolve"] = () => ({
+        package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: "2025.8.21" },
+        bins: ["mcp-server-filesystem"],
+        description: null,
+      });
+      t.handlers["connector.import.apply"] = () => ({
+        results: [{ key: "notes", connector_id: "c-notes", error: null, validation_error: null, removed_from: null, removal_error: null }],
+      });
+      await openImport(t);
+      expect(screen.getByTestId("import-notes").textContent).toContain("@modelcontextprotocol/server-filesystem · npm");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Import notes" }));
+      await tick();
+      expect(ops(t, "connector.package.resolve")).toEqual([{ type: "npm", name: "@modelcontextprotocol/server-filesystem" }]);
+      expect(screen.getByText("@modelcontextprotocol/server-filesystem 2025.8.21 — from npm")).toBeTruthy();
+      expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("~/notes");
+      expect(screen.getByText(/REGION: kept from the agent's settings/)).toBeTruthy();
+      // The key the settings don't hold has to be pasted first.
+      const importButton = screen.getByRole("button", { name: "Import 1" }) as HTMLButtonElement;
+      expect(importButton.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText("GITHUB_TOKEN for notes"), { target: { value: "ghp_secret" } });
+      expect(importButton.disabled).toBe(false);
+      fireEvent.click(importButton);
+      await tick();
+      expect(ops(t, "connector.import.apply")).toEqual([
+        {
+          imports: [
+            {
+              key: "notes",
+              remove_from_agents: false,
+              version: "2025.8.21",
+              folders: [{ name: "notes", path: "~/notes", write: true }],
+              secrets: { GITHUB_TOKEN: "ghp_secret" },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("a version the settings name is not asked for again", async () => {
+      const { t, state } = localHost();
+      state.connectors = [];
+      const named = candidate({});
+      named.local!.package.version = "1.4.2";
+      named.local!.keys = [];
+      t.handlers["connector.import.scan"] = () => scan(named);
+      t.handlers["connector.import.apply"] = () => ({ results: [] });
+      await openImport(t);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Import notes" }));
+      await tick();
+      expect(ops(t, "connector.package.resolve")).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Import 1" }));
+      await tick();
+      expect(ops(t, "connector.import.apply")).toEqual([
+        { imports: [{ key: "notes", remove_from_agents: false, folders: [{ name: "notes", path: "~/notes", write: true }] }] },
+      ]);
+    });
+
+    it("is listed as not possible, saying Local connectors need macOS, on a Host without the capability", async () => {
+      const { t, state } = localHost();
+      state.connectors = [];
+      withoutStdio(t);
+      t.handlers["connector.import.scan"] = () => scan(candidate({}));
+      await openImport(t);
+      expect(screen.queryByRole("checkbox", { name: "Import notes" })).toBeNull();
+      expect(screen.getByTestId("import-notes").textContent).toContain("Local connectors need macOS");
+    });
+
+    function withoutStdio(t: FakeTransport) {
+      t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.stdio") });
+    }
+  });
 });
