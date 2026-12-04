@@ -298,7 +298,8 @@ fn a_server_a_connector_already_reaches_is_marked_added() {
     fixtures(home.path());
     let taken = [Taken {
         // As a connector stores it: the form of the address may differ.
-        address: normalize("https://mcp.deepwiki.com/mcp").unwrap(),
+        address: normalize("https://mcp.deepwiki.com/mcp"),
+        package: None,
         name: "DeepWiki".into(),
     }];
     let read = scan_in(home.path(), &taken);
@@ -1020,4 +1021,35 @@ fn two_entries_of_one_package_with_other_arguments_are_two_servers() {
     assert_eq!(read.found.iter().filter(|f| f.server_id == "fs").count(), 2);
     let keys: std::collections::HashSet<_> = read.found.iter().map(|f| &f.candidate.key).collect();
     assert_eq!(keys.len(), 2);
+}
+
+#[test]
+fn a_local_server_already_added_is_marked_added_and_not_importable() {
+    let servers = json!({
+        "files": { "command": "npx", "args": ["-y", "some-server@1.2.3", "--flag"] },
+        "other_args": { "command": "npx", "args": ["-y", "some-server@1.2.3", "--other"] },
+        "other_kind": { "command": "uvx", "args": ["some-server==1.2.3", "--flag"] },
+        "fresh": { "command": "npx", "args": ["-y", "another-server@1.0.0"] },
+    });
+    let taken = [Taken {
+        address: None,
+        package: Some(("npm", "some-server".into(), vec!["--flag".into()])),
+        name: "Files".into(),
+    }];
+    let home = tempfile::tempdir().unwrap();
+    put(
+        home.path(),
+        ".claude.json",
+        &json!({ "mcpServers": servers }).to_string(),
+    );
+    let read = temp_env::with_vars(pinned(home.path()), || read(&taken, Ok(())));
+    let files = candidate(&read, "files");
+    assert!(!files.importable);
+    assert_eq!(files.added_as.as_deref(), Some("Files"));
+    assert!(files.reason.as_deref().unwrap().contains("Files"));
+    assert!(found(&read, "files").local.is_none());
+    for name in ["other_args", "other_kind", "fresh"] {
+        let c = candidate(&read, name);
+        assert!(c.importable && c.added_as.is_none(), "{name}: {c:?}");
+    }
 }

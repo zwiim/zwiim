@@ -174,10 +174,13 @@ impl Read {
     }
 }
 
-/// A connector that isn't revoked, by the address it reaches.
+/// A connector that isn't revoked, by the address it reaches or, for a local
+/// one, the package it runs.
 #[derive(Clone, Debug)]
 pub struct Taken {
-    pub address: String,
+    pub address: Option<String>,
+    /// `(kind as [`stdio::kind_name`], package name, arguments)`.
+    pub package: Option<(&'static str, String, Vec<String>)>,
     pub name: String,
 }
 
@@ -253,12 +256,22 @@ pub fn read(taken: &[Taken], sandbox: Result<(), &'static str>) -> Read {
                 local = None;
                 reason = Some(why.to_string());
             }
-            let added_as = address
-                .as_ref()
-                .and_then(|a| taken.iter().find(|t| &t.address == a))
+            let added_as = taken
+                .iter()
+                .find(|t| {
+                    let same_address = address.is_some() && t.address == address;
+                    let same_package = match (&local_candidate, &t.package) {
+                        (Some(c), Some((kind, name, args))) => {
+                            c.kind == *kind && &c.name == name && &c.args == args
+                        }
+                        _ => false,
+                    };
+                    same_address || same_package
+                })
                 .map(|t| t.name.clone());
             if let Some(name) = &added_as {
                 plan = None;
+                local = None;
                 reason = Some(format!("Already added as {name}"));
             }
             let name: String = id.chars().take(MAX_NAME).collect();

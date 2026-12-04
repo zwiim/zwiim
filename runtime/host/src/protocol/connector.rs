@@ -1385,10 +1385,24 @@ async fn taken(state: &AppState) -> Result<Vec<Taken>, ZwiimError> {
         else {
             continue;
         };
-        if let Runtime::McpHttp { url, .. } = &definition.runtime {
-            if let Some(address) = import::normalize(url) {
+        match &definition.runtime {
+            Runtime::McpHttp { url, .. } => {
+                if let Some(address) = import::normalize(url) {
+                    taken.push(Taken {
+                        address: Some(address),
+                        package: None,
+                        name: definition.display.name,
+                    });
+                }
+            }
+            Runtime::McpStdio(stdio) => {
+                let (kind, name) = match &stdio.package {
+                    Package::Npm { name, .. } => ("npm", name),
+                    Package::Pypi { name, .. } => ("pypi", name),
+                };
                 taken.push(Taken {
-                    address,
+                    address: None,
+                    package: Some((kind, name.clone(), stdio.args.clone())),
                     name: definition.display.name,
                 });
             }
