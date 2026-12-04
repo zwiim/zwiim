@@ -379,24 +379,29 @@ function ToolRow({
           type="button"
           className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", choice === "off" && "text-muted-foreground")}
           aria-expanded={opened}
-          aria-label={tool.name}
           onClick={onOpen}
         >
-          <ChevronRight className={cn("text-faint size-3.5 shrink-0 transition-transform duration-200", opened && "rotate-90")} />
-          <span className="truncate font-mono text-xs">{tool.name}</span>
+          <ChevronRight
+            aria-hidden
+            className={cn("text-faint size-3.5 shrink-0 transition-transform duration-200", opened && "rotate-90")}
+          />
+          {/* The description takes only the room left, so the name gives way last. */}
+          <span className="min-w-0 truncate font-mono text-xs" title={tool.name}>
+            {tool.name}
+          </span>{" "}
           {isNew && <Tag className="text-brand bg-brand-soft">New, off</Tag>}
           {changed && <Tag className="text-brand bg-brand-soft">Changed, asks again</Tag>}
-          {heavy(tool) && <Tag className="text-warn-text bg-warn/10">Heavy</Tag>}
-          {tool.description && <span className="text-faint min-w-0 truncate text-xs">{tool.description}</span>}
+          {heavy(tool) && (
+            <Tag className="text-warn-text bg-warn/10" title={`It takes more than ${count(HEAVY)} on its own`}>
+              Heavy<span className="sr-only">, more than {count(HEAVY)} on its own</span>
+            </Tag>
+          )}{" "}
+          {tool.description && <span className="text-faint min-w-0 flex-1 truncate text-xs">{tool.description}</span>}
         </button>
         {busy && <Loader2 className="text-faint size-3 animate-spin" />}
         <span
-          className={cn("w-12 shrink-0 text-right font-mono text-xs", heavy(tool) ? "text-warn-text" : "text-faint")}
-          title={
-            heavy(tool)
-              ? `About how much of an agent's context it takes: more than ${count(HEAVY)}, so it's heavy`
-              : "About how much of an agent's context it takes"
-          }
+          className={cn("w-14 shrink-0 text-right text-xs tabular-nums", heavy(tool) ? "text-warn-text" : "text-faint")}
+          title="About how much of an agent's context it takes"
         >
           ~{count(tool.estimate)}
         </span>
@@ -421,13 +426,15 @@ function ToolRow({
         </div>
       </div>
       {opened && (
-        <p className="text-muted-foreground px-8 pb-2 text-xs">
-          {tool.description ?? "No description."} The agent sees this tool's name, description and inputs, about{" "}
-          {count(tool.estimate)} of its context.
+        <p className="text-muted-foreground max-w-[68ch] ps-5 pe-2 pb-2.5 text-xs">
+          {tool.description ?? "No description."} Agents read its name, description and inputs, about{" "}
+          {count(tool.estimate)} of their context.
+          {heavy(tool) &&
+            ` That makes it heavy: more than ${count(HEAVY)} on its own. Turn it off if agents don't need it.`}
         </p>
       )}
       {over && (
-        <div className="bg-brand-soft rounded-control mx-8 mb-2 flex items-center gap-2 px-3 py-2 text-xs" role="alert">
+        <div className="bg-brand-soft rounded-control ms-5 mb-2.5 flex items-center gap-2 px-3 py-2 text-xs" role="alert">
           <span className="flex-1">
             <span className="font-medium">{tool.name} needs about {count(tool.estimate)},</span> and{" "}
             {count(over.left)} of the {count(over.budget)} is left.
@@ -447,6 +454,10 @@ function ToolRow({
   );
 }
 
-function Tag({ className, children }: { className: string; children: React.ReactNode }) {
-  return <span className={cn("rounded-chip shrink-0 px-1.5 py-px font-sans text-2xs font-medium", className)}>{children}</span>;
+function Tag({ className, title, children }: { className: string; title?: string; children: React.ReactNode }) {
+  return (
+    <span className={cn("rounded-chip shrink-0 px-1.5 py-px font-sans text-2xs font-medium", className)} title={title}>
+      {children}
+    </span>
+  );
 }

@@ -447,9 +447,13 @@ describe("ConnectorsDialog", () => {
     await mount(t);
     const writes = screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid);
     expect(writes).toEqual(["tool-list_issues", "tool-huge_write", "tool-big_write", "tool-small_write"]);
-    expect(row("huge_write").getByText("Heavy")).toBeTruthy();
-    expect(row("big_write").getByText("Heavy")).toBeTruthy();
-    expect(row("small_write").queryByText("Heavy")).toBeNull();
+    expect(row("huge_write").getByText(/^Heavy/)).toBeTruthy();
+    expect(row("big_write").getByText(/^Heavy/)).toBeTruthy();
+    expect(row("small_write").queryByText(/^Heavy/)).toBeNull();
+    // What heavy means is said where it shows: on the tag, read out with it, and on the opened tool.
+    expect(row("big_write").getByText(/^Heavy/).getAttribute("title")).toBe("It takes more than 2,000 on its own");
+    fireEvent.click(row("big_write").getByRole("button", { name: /^big_write Heavy, more than 2,000 on its own / }));
+    expect(row("big_write").getByText(/That makes it heavy: more than 2,000 on its own\. Turn it off if agents don't need it\.$/)).toBeTruthy();
   });
 
   it("says how many tools are on and what they take, counted from the tools the groups show", async () => {
@@ -773,8 +777,8 @@ describe("ConnectorsDialog", () => {
     await mount(t);
     fireEvent.change(screen.getByLabelText("Search tools"), { target: { value: "issue" } });
     expect(screen.queryByTestId("tool-delete_comment")).toBeNull();
-    fireEvent.click(row("create_issue").getByRole("button", { name: "create_issue" }));
-    expect(screen.getByText("What create_issue does.")).toBeTruthy();
+    fireEvent.click(row("create_issue").getByRole("button", { name: /^create_issue / }));
+    expect(screen.getByText(/^What create_issue does\. Agents read its name, description and inputs, about 200 of their context\.$/)).toBeTruthy();
   });
 
   it("adds a connector and allows it in this workspace", async () => {
