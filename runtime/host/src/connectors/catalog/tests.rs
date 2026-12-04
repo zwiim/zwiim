@@ -175,3 +175,24 @@ fn a_local_entry_with_an_address_or_a_key_is_refused() {
     };
     assert!(with_key.definition(Utc::now()).is_err());
 }
+
+/// Asks the real registries what each local entry's pin resolves to, as the
+/// Host's own resolver reads them. Run by hand after changing a pin:
+/// `cargo test -p zwiim-host --lib catalog_local_pins -- --ignored`
+/// (`scripts/connectors/catalog-check.mjs` checks the same in CI).
+#[tokio::test]
+#[ignore = "asks npm and PyPI"]
+async fn catalog_local_pins_are_what_the_registries_resolve_to() {
+    use crate::connectors::egress::SystemResolver;
+    use crate::connectors::local::package::{registry_client, resolve, PackageKind};
+    let http = registry_client(std::sync::Arc::new(SystemResolver)).unwrap();
+    for entry in entries().iter().filter(|e| e.local.is_some()) {
+        let pin = &entry.local.as_ref().unwrap().package;
+        let (kind, name, version) = match pin {
+            Package::Npm { name, version, .. } => (PackageKind::Npm, name, version),
+            Package::Pypi { name, version, .. } => (PackageKind::Pypi, name, version),
+        };
+        let resolved = resolve(&http, kind, name, Some(version)).await.unwrap();
+        assert_eq!(&resolved.package, pin, "{}", entry.id);
+    }
+}
