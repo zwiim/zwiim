@@ -284,6 +284,28 @@ pub fn credential(
     header(field, &value).map(Some)
 }
 
+/// A local server's secrets as its child's environment: each `env` field's
+/// variable name and the value stored for it. A header field is left out, as
+/// [`credential`] leaves out an `env` one.
+pub fn env_secrets(
+    store: &dyn SecretStore,
+    connector_id: &str,
+    auth: &Auth,
+) -> Result<Vec<(String, String)>, CredentialError> {
+    let mut env = Vec::new();
+    for field in fields(auth) {
+        let (Placement::Env, Some(name)) = (field.placement, &field.env) else {
+            continue;
+        };
+        let value = store
+            .get(&secret_name(connector_id, &field.name))
+            .map_err(CredentialError::StoreUnavailable)?
+            .ok_or_else(|| CredentialError::Missing(field.name.clone()))?;
+        env.push((name.clone(), value));
+    }
+    Ok(env)
+}
+
 /// Deletes every stored value of `auth`'s fields; a value already gone is
 /// fine, so revocation can run this step again.
 pub fn delete_secrets(

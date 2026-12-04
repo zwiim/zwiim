@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use super::{credential, delete_secrets, redact, save_secrets, CredentialError, MemorySecrets};
+use super::{
+    credential, delete_secrets, env_secrets, redact, save_secrets, CredentialError, MemorySecrets,
+};
 use crate::connectors::definition::{Auth, Placement, StaticField};
 
 fn bearer() -> Auth {
@@ -71,6 +73,53 @@ fn an_environment_key_is_stored_but_never_a_header() {
     .is_err());
     delete_secrets(&store, "c1", &auth).unwrap();
     assert!(store.names().is_empty());
+}
+
+#[test]
+fn environment_keys_come_back_under_their_variable_names() {
+    let field = |name: &str, placement, env: Option<&str>| StaticField {
+        name: name.into(),
+        placement,
+        header: (placement == Placement::Header).then(|| "X-Key".to_string()),
+        format: (placement == Placement::Header).then(|| "{}".to_string()),
+        env: env.map(str::to_string),
+    };
+    let auth = Auth::Static {
+        fields: vec![
+            field("token", Placement::Env, Some("GITHUB_TOKEN")),
+            field("org", Placement::Env, Some("GITHUB_ORG")),
+        ],
+    };
+    let store = MemorySecrets::default();
+    save_secrets(
+        &store,
+        "c1",
+        &auth,
+        &values(&[("token", "tok_1"), ("org", "acme")]),
+    )
+    .unwrap();
+    assert_eq!(
+        env_secrets(&store, "c1", &auth).unwrap(),
+        [
+            ("GITHUB_TOKEN".to_string(), "tok_1".to_string()),
+            ("GITHUB_ORG".to_string(), "acme".to_string()),
+        ]
+    );
+    // Another connector's values, a value gone and a locked store.
+    assert_eq!(
+        env_secrets(&store, "c2", &auth).unwrap_err(),
+        CredentialError::Missing("token".into())
+    );
+    store
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        env_secrets(&store, "c1", &auth),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+    // Nothing to read for no auth, or for a header key.
+    assert!(env_secrets(&store, "c1", &Auth::None).unwrap().is_empty());
+    assert!(env_secrets(&store, "c1", &bearer()).unwrap().is_empty());
 }
 
 #[test]
