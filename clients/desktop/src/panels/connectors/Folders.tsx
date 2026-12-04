@@ -62,12 +62,12 @@ export function FolderRow({
           onChange={(e) => onChange({ ...draft, path: e.target.value })}
         />
         {!remote && (
-          <Button size="sm" variant="outline" disabled={disabled} onClick={() => void choose()}>
+          <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void choose()}>
             Choose…
           </Button>
         )}
         {onRemove && (
-          <Button size="sm" variant="ghost" disabled={disabled} aria-label={`Remove ${label}`} onClick={onRemove}>
+          <Button type="button" size="sm" variant="ghost" disabled={disabled} aria-label={`Remove ${label}`} onClick={onRemove}>
             Remove
           </Button>
         )}

@@ -1,0 +1,300 @@
+import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
+import type { NewPackageConnector, PackageRef } from "@zwiim/sdk";
+import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented";
+import { Textarea } from "@/components/ui/textarea";
+import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { asChoice, FolderRow, type FolderDraft } from "./Folders";
+import { Field, INPUT } from "./parts";
+import { RuntimeCard } from "./RuntimeCard";
+
+/** How long typing pauses before the Host looks the package up. */
+const DEBOUNCE_MS = 350;
+
+type Pair = { name: string; value: string };
+
+/** What a package is called on the list: `@scope/server-memory` → `server-memory`. */
+const shortName = (pkg: string) => pkg.split("/").pop() ?? pkg;
+
+/** Rows of a name and a value: settings, or keys whose values are hidden. */
+function Pairs({
+  label,
+  hint,
+  secret,
+  rows,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  secret: boolean;
+  rows: Pair[];
+  onChange(rows: Pair[]): void;
+}) {
+  const set = (i: number, next: Partial<Pair>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...next } : r)));
+  return (
+    <Field label={label} hint={hint}>
+      {rows.map((r, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <input
+            aria-label={`${label} name ${i + 1}`}
+            placeholder="NAME"
+            className={INPUT}
+            value={r.name}
+            onChange={(e) => set(i, { name: e.target.value })}
+          />
+          <input
+            type={secret ? "password" : "text"}
+            aria-label={`${label} value ${i + 1}`}
+            placeholder="value"
+            className={INPUT}
+            value={r.value}
+            onChange={(e) => set(i, { value: e.target.value })}
+          />
+          <Button type="button" size="sm" variant="ghost" aria-label={`Remove ${label.toLowerCase()} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+            Remove
+          </Button>
+        </div>
+      ))}
+      <div>
+        <Button type="button" size="sm" variant="outline" onClick={() => onChange([...rows, { name: "", value: "" }])}>
+          Add {secret ? "key" : "setting"}
+        </Button>
+      </div>
+    </Field>
+  );
+}
+
+/**
+ * Add a server that runs on the Host's computer, from npm or PyPI: the package
+ * and its exact version (the latest, looked up by the Host), the command to
+ * run when it has several, its arguments, settings and keys, and the folders
+ * it may use.
+ */
+export function LocalPackage({
+  note,
+  add,
+  onBack,
+  onCancel,
+}: {
+  note: React.ReactNode;
+  add(request: NewPackageConnector): Promise<void>;
+  onBack(): void;
+  onCancel(): void;
+}) {
+  const controller = useController();
+  const online = useOnline();
+  const [type, setType] = useState<PackageRef["type"]>("npm");
+  const [pkg, setPkg] = useState("");
+  const [version, setVersion] = useState("");
+  const [versionTyped, setVersionTyped] = useState(false);
+  const [found, setFound] = useState<{ package: PackageRef; bins: string[]; description: string | null } | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [bin, setBin] = useState("");
+  const [args, setArgs] = useState("");
+  const [env, setEnv] = useState<Pair[]>([]);
+  const [keys, setKeys] = useState<Pair[]>([]);
+  const [folders, setFolders] = useState<FolderDraft[]>([]);
+  const [name, setName] = useState<string | null>(null);
+  const [label, setLabel] = useState("Default");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const q = pkg.trim();
+  const wanted = versionTyped ? version.trim() : "";
+  useEffect(() => {
+    setFound(null);
+    setLookupError(null);
+    if (!versionTyped) setVersion("");
+    if (!q) {
+      setLooking(false);
+      return;
+    }
+    setLooking(true);
+    let live = true;
+    const timer = setTimeout(() => {
+      controller
+        .resolveConnectorPackage({ type, name: q, ...(wanted ? { version: wanted } : {}) })
+        .then((r) => {
+          if (!live) return;
+          setFound(r);
+          if (!wanted) setVersion(r.package.version);
+          setBin(r.bins[0] ?? "");
+          setLooking(false);
+        })
+        .catch((e) => {
+          if (!live) return;
+          setLookupError(errorMessage(e));
+          setLooking(false);
+        });
+    }, DEBOUNCE_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [controller, type, q, wanted, versionTyped]);
+
+  const shownName = name ?? shortName(q);
+  const named = <T extends Pair>(rows: T[]) => rows.filter((r) => r.name.trim());
+  const foldersReady =
+    folders.every((f) => f.name.trim() && f.path.trim()) && new Set(folders.map((f) => f.name.trim())).size === folders.length;
+  const ready =
+    online && !busy && found && shownName.trim() && label.trim() && foldersReady && named(keys).every((k) => k.value) &&
+    named(env).length === env.length;
+
+  async function submit() {
+    if (!found) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const lines = args.split("\n").map((a) => a.trim()).filter(Boolean);
+      const secrets = Object.fromEntries(named(keys).map((k) => [k.name.trim(), k.value]));
+      await add({
+        package: found.package,
+        name: shownName.trim(),
+        label: label.trim(),
+        ...(found.bins.length > 1 && bin ? { bin } : {}),
+        ...(lines.length ? { args: lines } : {}),
+        ...(env.length ? { env: env.map((e) => ({ name: e.name.trim(), value: e.value })) } : {}),
+        ...(folders.length ? { folders: folders.map((f) => asChoice({ ...f, name: f.name.trim() })) } : {}),
+        ...(Object.keys(secrets).length ? { secrets } : {}),
+      });
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <form
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) void submit();
+        }}
+      >
+        <p className="text-muted-foreground text-xs">
+          Runs a program from a package on the Host's computer, in Zwiim's sandbox. It reaches only the folders and hosts
+          you allow.
+        </p>
+        <RuntimeCard runtime={type === "npm" ? "node" : "uv"} />
+        <div className="flex items-end gap-3">
+          <Field label="Package from">
+            <SegmentedControl<PackageRef["type"]>
+              label="Package from"
+              value={type}
+              onChange={setType}
+              options={[
+                { value: "npm", label: "npm" },
+                { value: "pypi", label: "PyPI" },
+              ]}
+            />
+          </Field>
+        </div>
+        <div className="flex gap-3">
+          <Field label="Package name">
+            <input
+              autoFocus
+              aria-label="Package name"
+              placeholder={type === "npm" ? "@modelcontextprotocol/server-memory" : "mcp-server-fetch"}
+              className={INPUT}
+              value={pkg}
+              onChange={(e) => setPkg(e.target.value)}
+            />
+          </Field>
+          <Field label="Version" hint={looking ? "Looking it up…" : "Exactly this version is installed."}>
+            <input
+              aria-label="Version"
+              className={INPUT}
+              value={version}
+              onChange={(e) => {
+                setVersion(e.target.value);
+                setVersionTyped(e.target.value.trim() !== "");
+              }}
+            />
+          </Field>
+        </div>
+        {lookupError && (
+          <p className="text-destructive text-xs" role="alert">
+            {lookupError}
+          </p>
+        )}
+        {found?.description && <p className="text-muted-foreground text-xs">{found.description}</p>}
+        {found && found.bins.length > 1 && (
+          <Field label="Command" hint="This package offers several. Pick the one to run.">
+            <select aria-label="Command" className={INPUT} value={bin} onChange={(e) => setBin(e.target.value)}>
+              {found.bins.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <Field label="Arguments" hint="One per line. {folder:name} stands for a folder below.">
+          <Textarea aria-label="Arguments" rows={3} className="font-mono" value={args} onChange={(e) => setArgs(e.target.value)} />
+        </Field>
+        <Pairs label="Settings" hint="Plain environment settings, such as a region." secret={false} rows={env} onChange={setEnv} />
+        <Pairs label="Keys" hint="Saved in the Host's keychain. Agents never see them." secret rows={keys} onChange={setKeys} />
+        <Field label="Folders" hint="The server sees only these. Name each one, then choose it.">
+          {folders.length > 0 && (
+            <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
+              {folders.map((f, i) => (
+                <FolderRow
+                  key={i}
+                  name={
+                    <input
+                      aria-label={`Folder name ${i + 1}`}
+                      placeholder="name"
+                      className={INPUT}
+                      value={f.name}
+                      onChange={(e) => setFolders(folders.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+                    />
+                  }
+                  draft={f}
+                  canWrite
+                  onChange={(d) => setFolders(folders.map((x, j) => (j === i ? d : x)))}
+                  onRemove={() => setFolders(folders.filter((_, j) => j !== i))}
+                />
+              ))}
+            </div>
+          )}
+          <div>
+            <Button type="button" size="sm" variant="outline" onClick={() => setFolders([...folders, { name: "", path: "", write: false }])}>
+              Add folder
+            </Button>
+          </div>
+        </Field>
+        <div className="flex gap-3">
+          <Field label="Name">
+            <input aria-label="Name" className={INPUT} value={shownName} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="Label" hint="To tell two accounts apart.">
+            <input aria-label="Label" className={INPUT} value={label} onChange={(e) => setLabel(e.target.value)} />
+          </Field>
+        </div>
+        {error && (
+          <p className="text-destructive text-xs" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" hidden />
+      </form>
+      <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
+        {note}
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={onBack}>
+          Back
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={!ready} onClick={() => void submit()}>
+          {busy && <Loader2 className="animate-spin" />}
+          Add {shownName.trim() || "connector"}
+        </Button>
+      </footer>
+    </>
+  );
+}

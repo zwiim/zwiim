@@ -19,6 +19,7 @@ export function CatalogList({
   onPick,
   onAddress,
   onRegistry,
+  onPackage,
   onImport,
   onUnavailable,
   onCancel,
@@ -28,6 +29,8 @@ export function CatalogList({
   onAddress(): void;
   /** Opens the MCP Registry search; null on a Host without it. */
   onRegistry: (() => void) | null;
+  /** Opens the form for a package from npm or PyPI; null on a Host that can't run one. */
+  onPackage: (() => void) | null;
   /** Opens the import from the agents' settings; null on a Host without it. */
   onImport: (() => void) | null;
   /** The Host couldn't give the list: the form for an address is still there. */
@@ -105,7 +108,12 @@ export function CatalogList({
             Search the MCP Registry
           </Button>
         )}
-        <Button size="sm" variant="outline" className={onRegistry ? undefined : "ml-auto"} onClick={onAddress}>
+        {onPackage && (
+          <Button size="sm" variant="outline" className={onRegistry ? undefined : "ml-auto"} onClick={onPackage}>
+            Local package
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className={onRegistry || onPackage ? undefined : "ml-auto"} onClick={onAddress}>
           Add by address
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>

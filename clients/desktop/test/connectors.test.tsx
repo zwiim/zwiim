@@ -1871,4 +1871,161 @@ describe("local connectors", () => {
       expect(screen.getByRole("alert").textContent).toBe("That host is on this computer");
     });
   });
+
+  describe("Add: Local package", () => {
+    const resolved = (extra: object = {}) => ({
+      package: { type: "npm", name: "@modelcontextprotocol/server-memory", version: "2025.8.4" },
+      bins: ["mcp-server-memory"],
+      description: "A knowledge-graph memory for agents.",
+      ...extra,
+    });
+    const openPackage = async (t: FakeTransport) => {
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+      await tick();
+      fireEvent.click(screen.getByRole("button", { name: "Local package" }));
+    };
+    const settle = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+    const typeName = async (text: string) => {
+      fireEvent.change(screen.getByLabelText("Package name"), { target: { value: text } });
+      await settle();
+    };
+    const withTimers = async (run: () => Promise<void>) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await run();
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    const create = (state: { connectors: Connector[] }) => (p: { name: string }) => {
+      const made = localConnector({ connector_id: "c2", name: p.name });
+      state.connectors = [made];
+      return { connector: made, validation_error: null };
+    };
+
+    it("looks the package up, prefills its exact version, and adds it", async () => {
+      await withTimers(async () => {
+        const { t, state } = localHost();
+        state.connectors = [];
+        state.grants = [];
+        t.handlers["connector.package.resolve"] = () => resolved();
+        t.handlers["connector.create"] = create(state);
+        await openPackage(t);
+        expect((screen.getByRole("radio", { name: "npm" }) as HTMLInputElement).getAttribute("aria-checked")).toBe("true");
+        await typeName("@modelcontextprotocol/server-memory");
+        expect(ops(t, "connector.package.resolve")).toEqual([{ type: "npm", name: "@modelcontextprotocol/server-memory" }]);
+        expect((screen.getByLabelText("Version") as HTMLInputElement).value).toBe("2025.8.4");
+        expect(screen.getByText("A knowledge-graph memory for agents.")).toBeTruthy();
+        // One command: nothing to pick.
+        expect(screen.queryByLabelText("Command")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Add server-memory" }));
+        await tick();
+        expect(ops(t, "connector.create")).toEqual([
+          { package: resolved().package, name: "server-memory", label: "Default" },
+        ]);
+        expect(ops(t, "connector.grant.set")).toEqual([
+          { connector_id: "c2", workspace_id: "w1", default_policy: "ask", new_tools: "ask" },
+        ]);
+        expect(screen.getByTestId("connector-c2").getAttribute("aria-current")).toBe("true");
+      });
+    });
+
+    it("can't be added until the package is found; says why when it isn't", async () => {
+      await withTimers(async () => {
+        const { t } = localHost();
+        t.handlers["connector.package.resolve"] = () => {
+          throw new ZwiimClientError("package_unsupported", "mcp-nope has no wheel, so it can't be added", 400);
+        };
+        await openPackage(t);
+        await typeName("mcp-nope");
+        expect(screen.getByRole("alert").textContent).toBe("mcp-nope has no wheel, so it can't be added");
+        expect((screen.getByRole("button", { name: "Add mcp-nope" }) as HTMLButtonElement).disabled).toBe(true);
+      });
+    });
+
+    it("PyPI, a version typed, a command picked, arguments, settings, keys and folders go to the Host", async () => {
+      await withTimers(async () => {
+        const { t, state } = localHost();
+        state.connectors = [];
+        t.handlers["connector.package.resolve"] = (p: { version?: string }) =>
+          resolved({
+            package: { type: "pypi", name: "mcp-server-git", version: p.version ?? "2025.1.0" },
+            bins: ["mcp-server-git", "mcp-git-cli"],
+          });
+        t.handlers["connector.create"] = create(state);
+        vi.mocked(pickFolder).mockResolvedValue("/Users/me/code");
+        await openPackage(t);
+        fireEvent.click(screen.getByRole("radio", { name: "PyPI" }));
+        await typeName("mcp-server-git");
+        expect(ops(t, "connector.package.resolve")).toEqual([{ type: "pypi", name: "mcp-server-git" }]);
+        fireEvent.change(screen.getByLabelText("Version"), { target: { value: "2024.12.1" } });
+        await settle();
+        expect(ops(t, "connector.package.resolve")[1]).toEqual({ type: "pypi", name: "mcp-server-git", version: "2024.12.1" });
+        fireEvent.change(screen.getByLabelText("Command"), { target: { value: "mcp-git-cli" } });
+        fireEvent.change(screen.getByLabelText("Arguments"), { target: { value: "--repository\n{folder:code}\n" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add setting" }));
+        fireEvent.change(screen.getByLabelText("Settings name 1"), { target: { value: "GIT_REGION" } });
+        fireEvent.change(screen.getByLabelText("Settings value 1"), { target: { value: "eu" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add key" }));
+        fireEvent.change(screen.getByLabelText("Keys name 1"), { target: { value: "GIT_TOKEN" } });
+        const add = screen.getByRole("button", { name: "Add mcp-server-git" }) as HTMLButtonElement;
+        // A key without its value waits.
+        expect(add.disabled).toBe(true);
+        fireEvent.change(screen.getByLabelText("Keys value 1"), { target: { value: "ghp_secret" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
+        fireEvent.change(screen.getByLabelText("Folder name 1"), { target: { value: "code" } });
+        expect(add.disabled).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+        await tick();
+        fireEvent.click(screen.getByRole("switch", { name: "Let code change files" }));
+        fireEvent.click(add);
+        await tick();
+        expect(ops(t, "connector.create")).toEqual([
+          {
+            package: { type: "pypi", name: "mcp-server-git", version: "2024.12.1" },
+            name: "mcp-server-git",
+            label: "Default",
+            bin: "mcp-git-cli",
+            args: ["--repository", "{folder:code}"],
+            env: [{ name: "GIT_REGION", value: "eu" }],
+            folders: [{ name: "code", path: "/Users/me/code", write: true }],
+            secrets: { GIT_TOKEN: "ghp_secret" },
+          },
+        ]);
+      });
+    });
+
+    it("shows what Node needs in the form, and keeps what was typed when the Host refuses", async () => {
+      await withTimers(async () => {
+        const { t } = localHost({}, {}, { node: missingNode });
+        t.handlers["connector.package.resolve"] = () => resolved();
+        t.handlers["connector.create"] = () => {
+          throw new ZwiimClientError("invalid_input", "That is too many settings", 400);
+        };
+        await openPackage(t);
+        await tick();
+        expect(screen.getByText("Needs Node 22.21 or later (found 20.11).")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Install Node for Zwiim" })).toBeTruthy();
+        await typeName("@modelcontextprotocol/server-memory");
+        fireEvent.click(screen.getByRole("button", { name: "Add server-memory" }));
+        await tick();
+        expect(screen.getByRole("alert").textContent).toBe("That is too many settings");
+        expect((screen.getByLabelText("Package name") as HTMLInputElement).value).toBe("@modelcontextprotocol/server-memory");
+      });
+    });
+
+    it("is not offered by a Host that can't sandbox", async () => {
+      const { t } = localHost();
+      t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.stdio") });
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+      await tick();
+      expect(screen.getByTestId("service-github")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Local package" })).toBeNull();
+    });
+  });
 });

@@ -6,6 +6,7 @@ import {
   type Connector,
   type NewCatalogConnector,
   type NewConnector,
+  type NewPackageConnector,
   type NewRegistryConnector,
   type RegistryEntry,
 } from "@zwiim/sdk";
@@ -14,6 +15,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { guessName, isLocalUrl } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { CatalogList, CatalogService } from "./Catalog";
+import { LocalPackage } from "./LocalPackage";
 import { Field, INPUT } from "./parts";
 import { RegistryList, RegistryService } from "./Registry";
 
@@ -34,6 +36,7 @@ type View =
   | { step: "service"; entry: CatalogEntry }
   | { step: "registry" }
   | { step: "registry_service"; entry: RegistryEntry }
+  | { step: "package" }
   | { step: "address" };
 
 /** Add a connector: pick a service from the Host's list, or enter an address; it is allowed in this workspace once added. */
@@ -56,10 +59,11 @@ export function AddConnector({
   const controller = useController();
   const hasCatalog = useHost((s) => hasCapability(s.connection.compat, "connector.catalog"));
   const hasRegistry = useHost((s) => hasCapability(s.connection.compat, "connector.registry"));
+  const hasStdio = useHost((s) => hasCapability(s.connection.compat, "connector.stdio"));
   const [view, setView] = useState<View>(hasCatalog ? { step: "list" } : { step: "address" });
 
   /** Adds the connector and allows it here; throws when the Host refuses. */
-  async function add(request: NewConnector | NewCatalogConnector | NewRegistryConnector) {
+  async function add(request: NewConnector | NewCatalogConnector | NewRegistryConnector | NewPackageConnector) {
     const r = await controller.createConnector(request);
     await controller.setConnectorGrant({
       connector_id: r.connector.connector_id,
@@ -90,6 +94,7 @@ export function AddConnector({
           onPick={(entry) => setView({ step: "service", entry })}
           onAddress={() => setView({ step: "address" })}
           onRegistry={hasRegistry ? () => setView({ step: "registry" }) : null}
+          onPackage={hasStdio ? () => setView({ step: "package" }) : null}
           onImport={onImport}
           onUnavailable={() => setView({ step: "address" })}
           onCancel={onCancel}
@@ -117,6 +122,8 @@ export function AddConnector({
           onBack={() => setView({ step: "registry" })}
           onCancel={onCancel}
         />
+      ) : view.step === "package" ? (
+        <LocalPackage note={footerNote} add={add} onBack={() => setView({ step: "list" })} onCancel={onCancel} />
       ) : (
         <AddByAddress note={footerNote} add={add} back={hasCatalog ? () => setView({ step: "list" }) : null} onCancel={onCancel} />
       )}
