@@ -2,11 +2,9 @@
 //! spawns, waits for or kills a process: whoever opened the streams owns the
 //! child and its lifecycle.
 //!
-//! Compiled for tests only. Stdio servers run arbitrary programs, so no
-//! production path may start one before the Phase 5 sandbox launcher exists;
-//! until then this transport only ever talks to the trusted fake in
-//! `connectors::fake_mcp`. Phase 5 lifts the `cfg` once the launcher owns
-//! the child (process group, limits, kill).
+//! Whoever opens the streams is `connectors::local`, which starts the child
+//! under Seatbelt and kills its process group when the upstream is closed.
+//! Nothing else may start a stdio server.
 
 use tokio::io::{AsyncRead, AsyncWrite};
 

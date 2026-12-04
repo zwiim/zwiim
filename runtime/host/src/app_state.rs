@@ -342,16 +342,29 @@ impl AppState {
     /// The Host's connectors to outside services, made on first use.
     /// Making it finishes the revocations a Host exit interrupted.
     pub async fn connectors(&self) -> Arc<crate::connectors::runtime::Connectors> {
-        use crate::connectors::{credentials::Keychain, egress::SystemResolver, runtime};
+        use crate::connectors::{
+            credentials::{Keychain, SecretStore},
+            egress::SystemResolver,
+            local::LocalHost,
+            runtime,
+        };
         self.connectors
             .get_or_init(|| async {
+                let secrets: Arc<dyn SecretStore> = Arc::new(Keychain);
+                let local = LocalHost::start(
+                    self.db.conn.clone(),
+                    secrets.clone(),
+                    Arc::new(SystemResolver),
+                )
+                .await;
                 let service = Arc::new(runtime::Connectors::new(
                     self.db.conn.clone(),
-                    Arc::new(runtime::McpFactory::new(Arc::new(SystemResolver))),
-                    Arc::new(Keychain),
+                    Arc::new(runtime::McpFactory::new(Arc::new(SystemResolver), local)),
+                    secrets,
                 ));
                 service.end_unfinished_calls().await;
                 service.spawn_approval_sweeper();
+                service.spawn_idle_sweeper();
                 if let Err(e) = service.resume_revocations().await {
                     tracing::warn!("[connectors] couldn't resume revocations: {e}");
                 }

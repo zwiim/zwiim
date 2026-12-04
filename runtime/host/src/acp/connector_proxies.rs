@@ -96,14 +96,15 @@ pub(crate) async fn inject(
 }
 
 /// What the agent connection `parent_connection_id` held ends with it: its
-/// proxies' tokens and what its user allowed for the session.
+/// proxies' tokens, what its user allowed for the session and the local
+/// servers it started. A connector's session is this connection's id.
 pub(crate) async fn end(injection: &DelegationInjection, parent_connection_id: &str) {
     injection
         .tokens
         .revoke_by_parent(parent_connection_id)
         .await;
     if let Some(connectors) = injection.connectors.get() {
-        connectors.end_session(parent_connection_id);
+        connectors.end_session(parent_connection_id).await;
     }
 }
 

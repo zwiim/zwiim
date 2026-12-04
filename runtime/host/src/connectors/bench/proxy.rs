@@ -254,7 +254,7 @@ async fn connector_proxy_overhead() {
     let db = crate::db::test_helpers::fresh_in_memory_db().await;
     let connectors = Arc::new(Connectors::new(
         db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         Arc::new(MemorySecrets::default()),
     ));
     let tokens = Arc::new(TokenRegistry::default());

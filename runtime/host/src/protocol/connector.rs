@@ -289,6 +289,11 @@ fn validate_error(e: ValidateError) -> ZwiimError {
             "connection_failed",
             "The service needs a sign-in",
         ),
+        // A local connector that needs something set up first; recorded on
+        // the connector as `error`.
+        ValidateError::Local { code, message } => {
+            ZwiimError::new(StatusCode::CONFLICT, code, message)
+        }
         ValidateError::Store(e) => internal(e),
     }
 }
@@ -1085,7 +1090,7 @@ pub async fn connector_revoke(
     ZJson(p): ZJson<ConnectorParams>,
 ) -> ZResult<ConnectorResult> {
     match state.connectors().await.revoke(&p.connector_id).await {
-        Ok(()) | Err(RevokeError::WaitingForStore(_)) => {}
+        Ok(()) | Err(RevokeError::WaitingForStore(_) | RevokeError::WaitingForFiles(_)) => {}
         Err(RevokeError::NotFound(_)) => return Err(not_found()),
         Err(RevokeError::Store(e)) => return Err(internal(e)),
     }

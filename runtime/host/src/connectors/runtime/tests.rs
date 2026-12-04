@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Connectors, McpFactory, UpstreamFactory, ValidateError};
+use super::{Connectors, McpFactory, OpenScope, UpstreamFactory, ValidateError};
 use crate::connectors::credentials::{save_secrets, MemorySecrets, StaticSource};
 use crate::connectors::definition::{
     from_user, Package, Runtime, StateScope, StdioRuntime, UserAuth, UserConnector,
@@ -15,12 +15,13 @@ use crate::connectors::store::{
     self, create_connector, record_revocation, save_definition, ConnectorStatus, CredentialStore,
     RevocationStep,
 };
-use crate::connectors::upstream::ShutdownReason;
+use crate::connectors::upstream::{ConnectorError, ShutdownReason};
 use crate::db::test_helpers::fresh_in_memory_db;
 use crate::db::AppDatabase;
 use sea_orm::EntityTrait;
 
 pub(super) mod oauth;
+mod stdio;
 
 pub(super) struct Setup {
     pub(super) db: AppDatabase,
@@ -75,7 +76,7 @@ pub(super) async fn setup_with(url: &str, auth: UserAuth, key: Option<&str>) -> 
     }
     let connectors = Connectors::new(
         db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         secrets.clone(),
     );
     Setup {
@@ -290,7 +291,7 @@ async fn a_missing_key_fails_the_connector_and_a_locked_store_changes_nothing() 
     let locked = setup_at(&server.url(), Some("k3y")).await;
     let broken = Connectors::new(
         locked.db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         Arc::new(MemorySecrets {
             broken: true.into(),
             ..Default::default()
@@ -363,8 +364,9 @@ async fn a_revoked_or_blocked_connector_is_never_contacted() {
     assert!(fake.received().is_empty());
 }
 
+/// A local server with nothing to run it in: no sandbox, or no Host support.
 #[tokio::test]
-async fn the_factory_refuses_local_servers() {
+async fn without_a_sandbox_a_local_server_is_refused_by_name() {
     let setup = setup_at("http://127.0.0.1:9/mcp", None).await;
     let conn = store::connector(&setup.db.conn, &setup.connector)
         .await
@@ -385,13 +387,25 @@ async fn the_factory_refuses_local_servers() {
         env: Vec::new(),
         state_scope: StateScope::Session,
     });
-    let factory = McpFactory::new(Arc::new(SystemResolver));
+    let factory = McpFactory::new(Arc::new(SystemResolver), None);
     let err = factory
-        .open(&def, Vec::new(), StaticSource::shared(None))
+        .open(
+            &setup.connector,
+            &def,
+            Vec::new(),
+            StaticSource::shared(None),
+            OpenScope::Connector,
+        )
         .await
         .err()
         .unwrap();
-    assert!(err.to_string().contains("sandbox"), "{err}");
+    let ConnectorError::Local { code, message } = err else {
+        panic!("{err:?}");
+    };
+    assert_eq!(code, "stdio_requires_sandbox");
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(message, "local connectors need macOS");
+    assert!(!message.is_empty());
 }
 
 const ALL_STEPS: [RevocationStep; 4] = [
@@ -548,7 +562,7 @@ fn user_server(url: &str, auth: UserAuth) -> UserConnector {
 pub(super) fn service(db: &AppDatabase, secrets: &Arc<MemorySecrets>) -> Connectors {
     Connectors::new(
         db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         secrets.clone(),
     )
 }

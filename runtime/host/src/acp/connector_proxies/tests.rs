@@ -74,7 +74,7 @@ async fn granted_in(injection: &DelegationInjection) -> (AppDatabase, String, St
     .id;
     let connectors = Connectors::new(
         db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         Arc::new(MemorySecrets::default()),
     );
     assert!(injection.connectors.set(Arc::new(connectors)).is_ok());

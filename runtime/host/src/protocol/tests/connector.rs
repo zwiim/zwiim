@@ -30,7 +30,7 @@ async fn connected_host_over(http_transport: bool) -> (Host, Arc<MemorySecrets>)
     let secrets = Arc::new(MemorySecrets::default());
     let service = Connectors::new(
         h.state.db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         secrets.clone(),
     );
     assert!(h.state.connectors.set(Arc::new(service)).is_ok());

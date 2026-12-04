@@ -226,7 +226,7 @@ fn console_scripts_are_read_from_entry_points() {
 
 /// Installs through the real sandbox, from a registry this test serves.
 #[cfg(target_os = "macos")]
-mod install {
+pub(crate) mod install {
     use std::sync::Mutex;
 
     use base64::engine::general_purpose::STANDARD;
@@ -239,11 +239,11 @@ mod install {
     use crate::connectors::local::runtimes::{RuntimeState, Runtimes};
     use crate::connectors::local::seatbelt::Seatbelt;
 
-    const NAME: &str = "fixture-mcp";
-    const VERSION: &str = "1.0.0";
+    pub(crate) const NAME: &str = "fixture-mcp";
+    pub(crate) const VERSION: &str = "1.0.0";
 
     /// An npm package as a tarball: `package/` and the files in it.
-    fn tarball(files: &[(&str, &str)]) -> Vec<u8> {
+    pub(crate) fn tarball(files: &[(&str, &str)]) -> Vec<u8> {
         let mut tar = tar::Builder::new(Vec::new());
         for (path, contents) in files {
             let mut header = tar::Header::new_gnu();
@@ -259,11 +259,11 @@ mod install {
         gz.finish().unwrap()
     }
 
-    fn integrity(bytes: &[u8]) -> String {
+    pub(crate) fn integrity(bytes: &[u8]) -> String {
         format!("sha512-{}", STANDARD.encode(sha2::Sha512::digest(bytes)))
     }
 
-    fn manifest(version: &str, extra: Value) -> String {
+    pub(crate) fn manifest(version: &str, extra: Value) -> String {
         let mut manifest = json!({
             "name": NAME,
             "version": version,
@@ -353,11 +353,11 @@ mod install {
     }
 
     /// A registry for one npm package.
-    struct Registry(Server);
+    pub(crate) struct Registry(Server);
 
     impl Registry {
         /// Serves `tarball` and says its integrity is `claimed`.
-        async fn start(tarball: Vec<u8>, claimed: String) -> Self {
+        pub(crate) async fn start(tarball: Vec<u8>, claimed: String) -> Self {
             let file = format!("{NAME}-{VERSION}.tgz");
             Self(
                 Server::start(Arc::new(move |port, path| {
@@ -385,7 +385,7 @@ mod install {
             )
         }
 
-        fn sources(&self) -> Sources {
+        pub(crate) fn sources(&self) -> Sources {
             Sources {
                 npm_registry: format!("http://127.0.0.1:{}/", self.0.port),
                 pypi_index: String::new(),
@@ -397,7 +397,7 @@ mod install {
             }
         }
 
-        fn tarball_requests(&self) -> usize {
+        pub(crate) fn tarball_requests(&self) -> usize {
             self.0.requests_ending(".tgz")
         }
     }

@@ -60,6 +60,16 @@ const tools = {
     schema: {},
     run: async () => text(Object.keys(process.env).sort().join("\n")),
   },
+  env_value: {
+    description: "The value of one environment variable, for tests of what reaches the child.",
+    schema: { name: { type: "string" } },
+    run: async ({ name }) => text(process.env[name] ?? ""),
+  },
+  sleep: {
+    description: "Answers after the given milliseconds.",
+    schema: { ms: { type: "number" } },
+    run: ({ ms }) => new Promise((resolve) => setTimeout(() => resolve(text("slept")), ms)),
+  },
   spawn_child: {
     description: "Starts a long-lived grandchild; returns both pids.",
     schema: {},

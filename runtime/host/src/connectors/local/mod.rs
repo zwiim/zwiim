@@ -4,12 +4,16 @@
 //! A child has no network of its own. Its only way out is the Host's egress
 //! proxy, which applies the connector's endpoint rules.
 
+pub mod children;
 pub mod package;
 pub mod proxy;
 pub mod runtimes;
 pub mod seatbelt;
 
-pub use package::{install, resolve, ConnectorDir, Installed, PackageError, PackageKind, Resolved};
+pub use children::{InstallState, LocalHost, StdioUpstream};
+pub use package::{
+    entry, install, resolve, ConnectorDir, Entry, Installed, PackageError, PackageKind, Resolved,
+};
 pub use proxy::{EgressProxy, ProxyLease};
 pub use runtimes::{FoundRuntime, RuntimeError, RuntimeKind, RuntimeState, Runtimes};
 pub use seatbelt::{Child, Launch, LaunchError, LaunchSpec, Seatbelt};

@@ -588,6 +588,11 @@ impl Child {
         String::from_utf8_lossy(&kept).into_owned()
     }
 
+    /// Whether the child has exited, without waiting.
+    pub fn has_exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Waits for the child to exit, then kills anything it left running in its
     /// group.
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {

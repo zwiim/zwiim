@@ -174,6 +174,10 @@ pub enum ConnectorError {
          read. Unlock it and try again"
     )]
     CredentialStore,
+    /// A local connector that can't start, for a reason the person can act
+    /// on. `code` is the stable name clients see.
+    #[error("{message}")]
+    Local { code: &'static str, message: String },
 }
 
 /// Why a call has no [`CallOutput`].
