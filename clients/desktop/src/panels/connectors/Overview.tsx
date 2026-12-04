@@ -8,6 +8,7 @@ import { packageLine, scopeOf, waitsForSignIn, type Scope } from "@/lib/connecto
 import { useController, useOnline } from "@/lib/host-context";
 import type { Runner } from "./ConnectorDetail";
 import { Caption, hostOf, Row } from "./parts";
+import { Folders } from "./Folders";
 import { InstallNote, RuntimeCard } from "./RuntimeCard";
 import { SignIn } from "./SignIn";
 
@@ -142,6 +143,7 @@ export function Overview({
           {keyField}
         </div>
       )}
+      {local && <Folders key={JSON.stringify(local.folders)} connector={connector} onConnector={onConnector} />}
       <div>
         <Caption>Access</Caption>
         <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">

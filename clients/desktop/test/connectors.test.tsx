@@ -16,7 +16,7 @@ import {
   type ConnectorTool,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { openLink } from "@/lib/bridge";
+import { openLink, pickFolder } from "@/lib/bridge";
 import { HostProvider, RemoteHostContext } from "@/lib/host-context";
 import {
   byWeight,
@@ -39,11 +39,14 @@ import { FakeTransport, hostHello, tick } from "./fakes";
 vi.mock("@/lib/bridge", async (actual) => ({
   ...(await actual<typeof import("@/lib/bridge")>()),
   openLink: vi.fn(async () => {}),
+  pickFolder: vi.fn(async () => null as string | null),
 }));
 
 afterEach(() => {
   cleanup();
   vi.mocked(openLink).mockClear();
+  vi.mocked(pickFolder).mockReset();
+  vi.mocked(pickFolder).mockResolvedValue(null);
 });
 
 const workspace = (id: string, parent: string | null = null): WorkspaceInfo => ({
@@ -1754,5 +1757,68 @@ describe("local connectors", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await tick();
     expect(ops(failed.t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
+  });
+
+  describe("folders", () => {
+    const folders = [{ name: "notes", path: null, write: true, can_write: true }];
+    const waiting = (extra: Partial<LocalConnector> = {}) =>
+      localHost(
+        { package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: "2025.8.21" }, folders, ...extra },
+        { status: "error", error: "A folder it needs isn't approved" },
+      );
+
+    it("approves a folder picked in the system's dialog, with the write switch, then starts the connector", async () => {
+      const { t, state } = waiting();
+      vi.mocked(pickFolder).mockResolvedValue("/Users/me/notes");
+      const approved = [{ name: "notes", path: "/Users/me/notes", write: false, can_write: true }];
+      t.handlers["connector.folders.set"] = () => {
+        state.connectors = [localConnector({ status: "error" }, { folders: approved })];
+        return { connector: state.connectors[0] };
+      };
+      t.handlers["connector.validate"] = () => {
+        state.connectors = [localConnector({}, { folders: approved })];
+        return { connector: state.connectors[0], changes: { added: [], removed: [], changed: [] } };
+      };
+      await mount(t, "dialog", "closed");
+      expect(screen.getByTestId("connector-c9").textContent).toContain("needs a folder");
+      const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+      expect(approve.disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+      await tick();
+      expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("/Users/me/notes");
+      fireEvent.click(screen.getByRole("switch", { name: "Let notes change files" }));
+      expect(screen.getByText("Can only read files")).toBeTruthy();
+      fireEvent.click(approve);
+      await tick();
+      expect(ops(t, "connector.folders.set")).toEqual([
+        { connector_id: "c9", folders: [{ name: "notes", path: "/Users/me/notes", write: false }] },
+      ]);
+      expect(ops(t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
+      expect(screen.getByTestId("connector-c9").textContent).not.toContain("needs a folder");
+    });
+
+    it("shows why the Host refused a folder, next to it, and keeps what was typed", async () => {
+      const { t } = waiting();
+      t.handlers["connector.folders.set"] = () => {
+        throw new ZwiimClientError("invalid_input", "~/.ssh holds keys, so it can't be given to a server", 400);
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.change(screen.getByLabelText("Path for notes"), { target: { value: "~/.ssh" } });
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      await tick();
+      expect(screen.getByRole("alert").textContent).toBe("~/.ssh holds keys, so it can't be given to a server");
+      expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("~/.ssh");
+      expect(ops(t, "connector.validate")).toEqual([]);
+    });
+
+    it("a folder the server only reads has no switch, and an approved one shows its path", async () => {
+      const { t } = localHost({
+        folders: [{ name: "docs", path: "/Users/me/docs", write: false, can_write: false }],
+      });
+      await mount(t, "dialog", "closed");
+      expect(screen.queryByRole("switch", { name: "Let docs change files" })).toBeNull();
+      expect((screen.getByLabelText("Path for docs") as HTMLInputElement).value).toBe("/Users/me/docs");
+      expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+    });
   });
 });
