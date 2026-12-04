@@ -941,6 +941,17 @@ pub async fn record_blocked(
     id: &str,
     origin: &str,
 ) -> Result<(), StoreError> {
+    record_blocked_times(conn, id, origin, 1).await
+}
+
+/// Counts `times` refusals of `origin` for connector `id` in one write.
+pub async fn record_blocked_times(
+    conn: &DatabaseConnection,
+    id: &str,
+    origin: &str,
+    times: u32,
+) -> Result<(), StoreError> {
+    let times = i32::try_from(times).unwrap_or(i32::MAX);
     let origin = normal_origin(origin)?;
     let txn = conn.begin().await?;
     connector_in(&txn, id).await?;
@@ -950,7 +961,7 @@ pub async fn record_blocked(
         .await?;
     match row {
         Some(row) => {
-            let count = row.count.saturating_add(1);
+            let count = row.count.saturating_add(times);
             let mut row: connector_blocked_host::ActiveModel = row.into();
             row.count = Set(count);
             row.last_at = Set(now);
@@ -960,7 +971,7 @@ pub async fn record_blocked(
             connector_blocked_host::ActiveModel {
                 connector_id: Set(id.into()),
                 origin: Set(origin),
-                count: Set(1),
+                count: Set(times),
                 last_at: Set(now),
             }
             .insert(&txn)

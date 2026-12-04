@@ -15,11 +15,11 @@
 //! child's whole process group first, then drops the lease, and a watchdog
 //! kills a group that grows past a memory cap.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
@@ -681,19 +681,90 @@ impl LocalHost {
 
 /// What the proxy does with a host it refused: counts it for the connector,
 /// then lets listeners know. Called from the proxy's own task, so the write
-/// is spawned.
+/// is spawned. A server can refuse itself a thousand times a second, so the
+/// writes are limited by a [`BlockedThrottle`].
 fn record_blocked(db: &DatabaseConnection, shared: &Arc<Shared>) -> OnBlocked {
     let (db, shared) = (db.clone(), shared.clone());
+    let throttle = Arc::new(Mutex::new(BlockedThrottle::default()));
     Arc::new(move |connector: &str, origin: &str| {
+        let admitted = throttle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .admit(connector, origin, Instant::now());
+        let Some(times) = admitted else { return };
         let (db, shared) = (db.clone(), shared.clone());
         let (connector, origin) = (connector.to_string(), origin.to_string());
         tokio::spawn(async move {
-            match store::record_blocked(&db, &connector, &origin).await {
+            match store::record_blocked_times(&db, &connector, &origin, times).await {
                 Ok(()) => shared.changed(&connector),
                 Err(e) => tracing::debug!("[connectors] couldn't record a blocked host: {e}"),
             }
         });
     })
+}
+
+/// How often one refused origin is written down.
+const BLOCKED_WRITE_EVERY: Duration = Duration::from_secs(10);
+/// How many origins a connector has not had refused before are written down
+/// in a minute; the rest of a burst is dropped.
+const NEW_BLOCKED_PER_MINUTE: usize = 20;
+/// Origins remembered; older ones are forgotten when the list is full.
+const BLOCKED_TRACKED: usize = 512;
+const BLOCKED_REMEMBERED: Duration = Duration::from_secs(10 * 60);
+
+/// Decides which refusals reach the database and the listeners. An origin's
+/// first refusal is written at once; the ones after it are counted here and
+/// written together, at most every [`BLOCKED_WRITE_EVERY`], with the next
+/// refusal after that. A connector's new origins are limited too.
+#[derive(Default)]
+struct BlockedThrottle {
+    seen: HashMap<(String, String), Seen>,
+    /// When each connector's new origins were first refused, the last minute.
+    fresh: HashMap<String, VecDeque<Instant>>,
+}
+
+struct Seen {
+    /// Refused since the last write.
+    unwritten: u32,
+    written: Instant,
+}
+
+impl BlockedThrottle {
+    /// How many refusals of `origin` to write down now, if any.
+    fn admit(&mut self, connector: &str, origin: &str, now: Instant) -> Option<u32> {
+        let key = (connector.to_string(), origin.to_string());
+        if let Some(seen) = self.seen.get_mut(&key) {
+            seen.unwritten = seen.unwritten.saturating_add(1);
+            if now.duration_since(seen.written) < BLOCKED_WRITE_EVERY {
+                return None;
+            }
+            seen.written = now;
+            return Some(std::mem::take(&mut seen.unwritten));
+        }
+        let fresh = self.fresh.entry(connector.to_string()).or_default();
+        while fresh
+            .front()
+            .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(60))
+        {
+            fresh.pop_front();
+        }
+        if fresh.len() >= NEW_BLOCKED_PER_MINUTE {
+            return None;
+        }
+        fresh.push_back(now);
+        if self.seen.len() >= BLOCKED_TRACKED {
+            self.seen
+                .retain(|_, seen| now.duration_since(seen.written) < BLOCKED_REMEMBERED);
+        }
+        self.seen.insert(
+            key,
+            Seen {
+                unwritten: 0,
+                written: now,
+            },
+        );
+        Some(1)
+    }
 }
 
 fn local(code: &'static str, message: impl Into<String>) -> ConnectorError {

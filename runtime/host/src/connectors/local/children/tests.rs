@@ -433,6 +433,83 @@ async fn a_blocked_host_is_recorded_and_listeners_are_told() {
     assert_eq!(blocked[0].count, 1);
 }
 
+#[test]
+fn a_refused_origin_is_written_once_in_ten_seconds_and_counted_meanwhile() {
+    let mut throttle = BlockedThrottle::default();
+    let start = Instant::now();
+    let at = |seconds: u64| start + Duration::from_secs(seconds);
+    assert_eq!(throttle.admit("c1", "https://a.test", at(0)), Some(1));
+    // A burst: nothing is written, everything is counted.
+    for second in 1..10 {
+        for _ in 0..100 {
+            assert_eq!(throttle.admit("c1", "https://a.test", at(second)), None);
+        }
+    }
+    // The next refusal after ten seconds writes the count so far, itself too.
+    assert_eq!(throttle.admit("c1", "https://a.test", at(10)), Some(901));
+    assert_eq!(throttle.admit("c1", "https://a.test", at(11)), None);
+    assert_eq!(throttle.admit("c1", "https://a.test", at(20)), Some(2));
+    // Another connector's refusal of the same origin is its own.
+    assert_eq!(throttle.admit("c2", "https://a.test", at(20)), Some(1));
+}
+
+#[test]
+fn a_connector_has_twenty_new_origins_a_minute() {
+    let mut throttle = BlockedThrottle::default();
+    let start = Instant::now();
+    let written = |throttle: &mut BlockedThrottle, connector: &str, n: u64, seconds: u64| {
+        throttle
+            .admit(
+                connector,
+                &format!("https://h{n}.test"),
+                start + Duration::from_secs(seconds),
+            )
+            .is_some()
+    };
+    let first: usize = (0..100)
+        .filter(|n| written(&mut throttle, "c1", *n, 0))
+        .count();
+    assert_eq!(first, 20);
+    // The dropped ones are not remembered, so they count once there is room.
+    assert!(!written(&mut throttle, "c1", 50, 59));
+    assert!(written(&mut throttle, "c1", 50, 60));
+    // Another connector isn't held back by it.
+    assert!(written(&mut throttle, "c2", 0, 0));
+    // An origin already written down isn't a new one, whatever the limit.
+    assert!(!written(&mut throttle, "c1", 0, 5));
+    assert!(written(&mut throttle, "c1", 0, 30));
+}
+
+#[tokio::test]
+async fn a_burst_of_refusals_makes_a_bounded_number_of_writes_and_announcements() {
+    let unit = Unit::new(None).await;
+    let def = stdio_definition("c1", |_| {});
+    let id = unit.connector(&def).await;
+    let (changes, mut told) = tokio::sync::broadcast::channel(4096);
+    unit.host.attach(changes, broadcast::channel(8).0);
+    let blocked = record_blocked(&unit.db.conn, &unit.shared);
+
+    for _ in 0..1000 {
+        blocked(&id, "https://loud.example");
+    }
+    for n in 0..100 {
+        blocked(&id, &format!("https://host{n}.example"));
+    }
+    // The writes are spawned; let them finish.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let rows = store::blocked_hosts(&unit.db.conn, &id).await.unwrap();
+    // The loud origin and 19 more; the rest of the burst was dropped.
+    assert_eq!(rows.len(), NEW_BLOCKED_PER_MINUTE);
+    let loud = rows.iter().find(|r| r.origin == "https://loud.example");
+    assert_eq!(loud.unwrap().count, 1);
+    let mut announced = 0;
+    while told.try_recv().is_ok() {
+        announced += 1;
+    }
+    assert_eq!(announced, NEW_BLOCKED_PER_MINUTE);
+}
+
 #[tokio::test]
 async fn taking_back_a_host_closes_the_tunnel_a_child_holds_to_it() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
