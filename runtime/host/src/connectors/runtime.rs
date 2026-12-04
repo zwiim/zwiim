@@ -936,6 +936,21 @@ impl Connectors {
         Ok(pool)
     }
 
+    /// The Host is exiting: every open server of every connector is closed
+    /// now, a local one killed with its whole process group, rather than left
+    /// to be dropped with the process. The connectors refuse new calls
+    /// afterwards.
+    pub async fn shutdown(&self) {
+        let runtimes: Vec<Arc<ConnectorRuntime>> =
+            self.runtimes.lock().unwrap().values().cloned().collect();
+        futures::future::join_all(
+            runtimes
+                .iter()
+                .map(|runtime| runtime.shutdown_all(ShutdownReason::HostShutdown)),
+        )
+        .await;
+    }
+
     /// Zwiim session `session_id` ended: what it allowed for itself goes with
     /// it, and so do its local servers, killed and their folders deleted.
     pub async fn end_session(&self, session_id: &str) {

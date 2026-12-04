@@ -299,6 +299,40 @@ async fn end_session_kills_the_child_and_deletes_its_folder() {
     );
 }
 
+/// The Host drains while the connectors are still held, so nothing here can
+/// lean on a drop: its servers are gone because they were shut down.
+#[tokio::test]
+async fn a_host_exit_kills_every_server_without_waiting_for_a_drop() {
+    for connection in [false, true] {
+        let Some(rig) = Rig::start(
+            |def| {
+                if connection {
+                    def["trust"] = json!("catalog_verified");
+                    def["runtime"]["state_scope"] = json!("connection");
+                }
+            },
+            None,
+        )
+        .await
+        else {
+            return;
+        };
+        rig.active().await;
+        let (_, text) = rig.said("s1", "pid", json!({})).await;
+        let pids = pids(&text);
+        assert!(pids.iter().all(|pid| alive(*pid)));
+
+        rig.connectors.shutdown().await;
+
+        for pid in pids {
+            assert!(
+                gone(pid).await,
+                "process {pid} survived the exit (connection scope: {connection})"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn revoking_kills_the_servers_then_deletes_the_files() {
     let Some(rig) = Rig::start(
