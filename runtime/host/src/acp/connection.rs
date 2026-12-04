@@ -26428,6 +26428,35 @@ mod tests {
     }
 
     #[test]
+    fn a_gemini_session_gets_httpurl_servers_as_http_and_url_servers_as_sse() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".gemini")).unwrap();
+        std::fs::write(
+            home.path().join(".gemini/settings.json"),
+            r#"{"mcpServers": {
+                "streamable": {"httpUrl": "https://gem.example.com/mcp"},
+                "legacy": {"url": "https://gem.example.com/sse"}
+            }}"#,
+        )
+        .unwrap();
+        let servers = temp_env::with_var("HOME", Some(home.path()), || {
+            load_mcp_servers_for_agent(AgentType::Gemini)
+        });
+        assert_eq!(servers.len(), 2, "{servers:?}");
+        for server in &servers {
+            match server {
+                McpServer::Http(s) if s.name == "streamable" => {
+                    assert_eq!(s.url, "https://gem.example.com/mcp");
+                }
+                McpServer::Sse(s) if s.name == "legacy" => {
+                    assert_eq!(s.url, "https://gem.example.com/sse");
+                }
+                other => panic!("unexpected server {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn canonical_spec_to_mcp_server_rejects_unknown_type() {
         let spec = serde_json::json!({"type": "websocket", "url": "wss://x"});
         assert!(canonical_spec_to_mcp_server("x", &spec).is_err());
