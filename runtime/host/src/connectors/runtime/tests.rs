@@ -686,9 +686,17 @@ async fn a_new_key_fixes_the_same_connector() {
     let id = &setup.connector;
     setup.connectors.validate(id).await.unwrap();
 
-    let blank = setup.connectors.set_secret(id, " ").await.unwrap_err();
+    let blank = setup
+        .connectors
+        .set_secret(id, " ", None)
+        .await
+        .unwrap_err();
     assert_eq!(blank.code(), "credential_missing");
-    setup.connectors.set_secret(id, " new ").await.unwrap();
+    setup
+        .connectors
+        .set_secret(id, " new ", None)
+        .await
+        .unwrap();
     setup.connectors.validate(id).await.unwrap();
     assert_eq!(status(&setup).await, (ConnectorStatus::Active, None));
     assert_eq!(setup.secrets.names(), [format!("connector:{id}:api_key")]);
@@ -696,9 +704,17 @@ async fn a_new_key_fixes_the_same_connector() {
     assert_eq!(last.header("authorization"), Some("Bearer new"));
 
     setup.connectors.revoke(id).await.unwrap();
-    let revoked = setup.connectors.set_secret(id, "again").await.unwrap_err();
+    let revoked = setup
+        .connectors
+        .set_secret(id, "again", None)
+        .await
+        .unwrap_err();
     assert_eq!(revoked.code(), "connector_unavailable");
     assert!(setup.secrets.names().is_empty(), "a revoked key stays gone");
-    let unknown = setup.connectors.set_secret("nope", "k").await.unwrap_err();
+    let unknown = setup
+        .connectors
+        .set_secret("nope", "k", None)
+        .await
+        .unwrap_err();
     assert_eq!(unknown.code(), "connector_not_found");
 }

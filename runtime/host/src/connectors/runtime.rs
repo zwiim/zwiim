@@ -1193,7 +1193,15 @@ impl Connectors {
     /// Replaces connector `id`'s key with `secret`, for a key that was
     /// wrong, expired or rotated. Validate it afterwards: the connector is
     /// the same one, its tools and label kept. Refused once it is revoking.
-    pub async fn set_secret(&self, id: &str, secret: &str) -> Result<(), ValidateError> {
+    /// `field` names which key of a connector with several (a local server's
+    /// environment variables) is replaced; the others stay. Without it, a
+    /// connector's one key.
+    pub async fn set_secret(
+        &self,
+        id: &str,
+        secret: &str,
+        field: Option<&str>,
+    ) -> Result<(), ValidateError> {
         let connector = store::connector(&self.db, id)
             .await?
             .ok_or_else(|| ValidateError::NotFound(id.into()))?;
@@ -1207,6 +1215,10 @@ impl Connectors {
         let auth = store::definition_auth(&self.db, &connector.definition_id)
             .await?
             .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
+        if let Some(field) = field {
+            return credentials::save_secret(&*self.secrets, id, &auth, field, secret)
+                .map_err(ValidateError::Credential);
+        }
         let values = secret_values(&auth, Some(secret));
         credentials::save_secrets(&*self.secrets, id, &auth, &values)
             .map_err(ValidateError::Credential)

@@ -233,6 +233,29 @@ pub fn save_secrets(
     Ok(())
 }
 
+/// Replaces the one value of `auth`'s field `field`, and leaves the others as
+/// they are. A field `auth` hasn't or a value that doesn't fit stores nothing.
+pub fn save_secret(
+    store: &dyn SecretStore,
+    connector_id: &str,
+    auth: &Auth,
+    field: &str,
+    value: &str,
+) -> Result<(), CredentialError> {
+    let field = fields(auth)
+        .iter()
+        .find(|f| f.name == field)
+        .ok_or_else(|| CredentialError::Unknown(field.into()))?;
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(CredentialError::Missing(field.name.clone()));
+    }
+    fits(field, value)?;
+    store
+        .set(&secret_name(connector_id, &field.name), value)
+        .map_err(CredentialError::StoreUnavailable)
+}
+
 /// Whether [`save_secrets`] would take `values` for `auth`, without storing
 /// anything.
 pub fn check_secrets(auth: &Auth, values: &HashMap<String, String>) -> Result<(), CredentialError> {

@@ -2569,6 +2569,8 @@ export interface LocalConnector {
   /** Why it is `failed`; validating again tries again from what was downloaded. */
   install_error: string | null;
   folders: LocalFolder[];
+  /** The names of its keys (environment variables), never their values; send one as `field` to `connector.set_secret`. Absent on a Host from before this was added. */
+  keys?: string[];
   /** Origins its server tried to reach and was refused, latest first: show them with Allow. */
   blocked_hosts: { origin: string; count: number; last_at: string }[];
   /** Origins the user allowed it to reach, each with Remove. */
@@ -3530,10 +3532,12 @@ export interface Operations {
   "connector.validate": [{ connector_id: string }, { connector: Connector; changes: ConnectorToolChanges }];
   /**
    * Replace a wrong, expired or rotated key on the same connector and
-   * connect again; answers like `connector.create`. Only on the Host itself.
+   * connect again; answers like `connector.create`. `field` names one of a
+   * local connector's `local.keys` to replace and leave the others; without
+   * it, the connector's one key. Only on the Host itself.
    */
   "connector.set_secret": [
-    { connector_id: string; secret: string },
+    { connector_id: string; secret: string; field?: string },
     { connector: Connector; validation_error: { code: string; message: string } | null },
   ];
   /** Unusable at once; still `revoking` while the keychain is locked, and calling again retries. */

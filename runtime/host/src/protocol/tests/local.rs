@@ -242,6 +242,7 @@ async fn create_package_without_folder_approval_is_folders_needed() {
             "install": "none",
             "install_error": null,
             "folders": [{ "name": "notes", "path": null, "write": true, "can_write": true }],
+            "keys": ["NOTES_TOKEN"],
             "blocked_hosts": [],
             "allowed_hosts": [],
             "runtime_needed": null,
@@ -253,6 +254,52 @@ async fn create_package_without_folder_approval_is_folders_needed() {
     assert!(rig.secrets.names()[0].starts_with(&format!("connector:{id}:")));
     let listed = rig.h.ok("connector.list", json!({})).await;
     assert_eq!(listed["connectors"][0]["local"], connector["local"]);
+}
+
+#[tokio::test]
+async fn one_key_of_several_is_replaced_by_name() {
+    let (_node, path) = node_on_path();
+    let rig = rig(Some(path)).await;
+    let mut body = package_body();
+    body["secrets"] = json!({ "NOTES_TOKEN": "tok-5d2e", "OTHER_KEY": "other-1" });
+    let created = rig.h.ok("connector.create", body).await;
+    let connector = &created["connector"];
+    assert_eq!(
+        connector["local"]["keys"],
+        json!(["NOTES_TOKEN", "OTHER_KEY"])
+    );
+    let id = connector["connector_id"].as_str().unwrap();
+    let get = |name: &str| {
+        use crate::connectors::credentials::SecretStore;
+        rig.secrets.get(&format!("connector:{id}:{name}")).unwrap()
+    };
+
+    let set = |field: Option<&str>, secret: &str| {
+        let mut body = json!({ "connector_id": id, "secret": secret });
+        if let Some(field) = field {
+            body["field"] = json!(field);
+        }
+        body
+    };
+    // Only the one named changes.
+    let answer = rig
+        .h
+        .ok("connector.set_secret", set(Some("OTHER_KEY"), " other-2 "))
+        .await;
+    assert!(!answer.to_string().contains("other-2"));
+    assert_eq!(get("OTHER_KEY").as_deref(), Some("other-2"));
+    assert_eq!(get("NOTES_TOKEN").as_deref(), Some("tok-5d2e"));
+    // A name the connector doesn't have, or a blank key, stores nothing.
+    for (field, secret) in [(Some("NOPE"), "x"), (Some("NOTES_TOKEN"), " ")] {
+        let (status, code) = rig.h.err("connector.set_secret", set(field, secret)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field:?} {code}");
+    }
+    assert_eq!(get("NOTES_TOKEN").as_deref(), Some("tok-5d2e"));
+    // Without a name, several keys are not guessed at.
+    let (status, _) = rig.h.err("connector.set_secret", set(None, "x")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(get("NOTES_TOKEN").as_deref(), Some("tok-5d2e"));
+    assert_eq!(get("OTHER_KEY").as_deref(), Some("other-2"));
 }
 
 #[tokio::test]

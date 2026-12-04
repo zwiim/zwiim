@@ -52,6 +52,14 @@ describe("connector methods", () => {
       params: { connector_id: "c1", secret: "n3w" },
       options: { mutating: true },
     });
+    expect(sent()?.params).not.toHaveProperty("field");
+    // One key of a local connector, by name.
+    await t.controller.setConnectorSecret("c1", "n3w", "NOTES_TOKEN");
+    expect(sent()).toMatchObject({
+      op: "connector.set_secret",
+      params: { connector_id: "c1", secret: "n3w", field: "NOTES_TOKEN" },
+      options: { mutating: true },
+    });
 
     t.transport.handlers["connector.revoke"] = () => ({ connector: { ...connector, status: "revoked" } });
     expect((await t.controller.revokeConnector("c1")).connector.status).toBe("revoked");

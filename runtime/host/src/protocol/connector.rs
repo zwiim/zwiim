@@ -134,6 +134,8 @@ pub struct LocalView {
     /// Why it is `failed`.
     pub install_error: Option<String>,
     pub folders: Vec<FolderView>,
+    /// The names of its keys (environment variables), never their values.
+    pub keys: Vec<String>,
     /// Origins its server tried to reach and was refused, latest first.
     pub blocked_hosts: Vec<BlockedHostView>,
     /// Origins the user allowed it to reach, beside its definition's own.
@@ -256,6 +258,7 @@ async fn local_view(
     id: &str,
     stdio: &StdioRuntime,
     slots: &[FolderSlot],
+    auth: &Auth,
 ) -> Result<LocalView, ZwiimError> {
     let approved = store::folders(conn, id).await.map_err(internal)?;
     let folders = slots
@@ -320,6 +323,10 @@ async fn local_view(
         install: install.into(),
         install_error,
         folders,
+        keys: match auth {
+            Auth::Static { fields } => fields.iter().map(|f| f.name.clone()).collect(),
+            Auth::None | Auth::Oauth { .. } => Vec::new(),
+        },
         blocked_hosts,
         allowed_hosts,
         runtime_needed,
@@ -365,6 +372,7 @@ pub async fn view_in(
                 &connector.id,
                 stdio,
                 &definition.security.filesystem,
+                &definition.auth,
             )
             .await?,
         ),
@@ -2146,12 +2154,17 @@ pub async fn connector_validate(
 pub struct SetSecretParams {
     pub connector_id: String,
     pub secret: String,
+    /// Which key to replace, by its name in `local.keys`; a connector with
+    /// one key needs none.
+    #[serde(default)]
+    pub field: Option<String>,
 }
 
-/// `connector.set_secret {connector_id, secret}` →
+/// `connector.set_secret {connector_id, secret, field?}` →
 /// `{connector, validation_error}`, like `connector.create`. Replaces a
 /// wrong, expired or rotated key and connects again; the connector, its
-/// label and tools are kept. Only on the Host itself.
+/// label and tools are kept. `field` picks one of a local connector's keys;
+/// the others stay. Only on the Host itself.
 pub async fn connector_set_secret(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -2160,7 +2173,7 @@ pub async fn connector_set_secret(
     host_only(principal)?;
     let connectors = state.connectors().await;
     connectors
-        .set_secret(&p.connector_id, &p.secret)
+        .set_secret(&p.connector_id, &p.secret, p.field.as_deref())
         .await
         .map_err(validate_error)?;
     let validation_error = connectors

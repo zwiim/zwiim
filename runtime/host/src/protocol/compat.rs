@@ -914,7 +914,7 @@ use serde::{Deserialize, Serialize};
 /// the others' local rows say "Local connectors need macOS". Each connector
 /// gains `local` (null for a remote one): `{package: {type, name, version},
 /// bin, state_scope, install, install_error, folders: [{name, path, write,
-/// can_write}], blocked_hosts: [{origin, count, last_at}], allowed_hosts,
+/// can_write}], keys: [name], blocked_hosts: [{origin, count, last_at}], allowed_hosts,
 /// runtime_needed: {runtime, need, found} | null}`. `install` is `none`,
 /// `installing`, `installed` or `failed` (then `install_error` says why;
 /// validating again tries again from what was downloaded); a `path` is null
@@ -937,6 +937,9 @@ use serde::{Deserialize, Serialize};
 /// keys given to the server as those environment variables, kept in the
 /// keychain. `folders` (with a `path` for each the user approved) and
 /// `secrets` also go with `catalog_id` and `registry` for a local entry.
+/// `connector.set_secret` takes an optional `field`, one of `local.keys`, to
+/// replace that key and leave the others (a connector with several keys needs
+/// it; one without keeps working as before, so the revision stays 62).
 /// `connector.folders.set {connector_id, folders}` replaces the approved
 /// folders and returns `{connector}`; a folder that holds keys, system files
 /// or Zwiim's data, or is the home folder or the disk, is `invalid_input`.

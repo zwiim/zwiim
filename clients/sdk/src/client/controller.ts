@@ -995,9 +995,12 @@ export class HostController {
     return this.client.request("connector.validate", { connector_id });
   }
 
-  /** Replace the connector's key and connect again; only on the Host itself. */
-  setConnectorSecret(connector_id: string, secret: string): Promise<OpResult<"connector.set_secret">> {
-    return this.client.request("connector.set_secret", { connector_id, secret });
+  /**
+   * Replace the connector's key and connect again; only on the Host itself.
+   * `field` is one of a local connector's `local.keys`, to replace that key only.
+   */
+  setConnectorSecret(connector_id: string, secret: string, field?: string): Promise<OpResult<"connector.set_secret">> {
+    return this.client.request("connector.set_secret", field === undefined ? { connector_id, secret } : { connector_id, secret, field });
   }
 
   /** Start a connector's browser sign-in; only on the Host itself. */
