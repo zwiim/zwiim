@@ -5,8 +5,10 @@
 //! by [`EgressGuard`], with names resolved here, so the child needs no DNS.
 //!
 //! `CONNECT host:port` becomes a byte tunnel once the address passed the
-//! guard. Plain `http://` requests are forwarded only to origins of a `local`
-//! rule, once, without following redirects. Anything else is refused.
+//! guard. It matches an `https` rule, or for a `local` rule an `http` one too:
+//! Node sends even plain `http://` fetches through `CONNECT`. Plain `http://`
+//! requests are forwarded only to origins of a `local` rule, once, without
+//! following redirects. Anything else is refused.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -185,9 +187,13 @@ impl Shared {
             return reply(StatusCode::BAD_REQUEST, "CONNECT needs host:port");
         };
         let guard = EgressGuard::new((lease.rules)(), self.resolver.clone());
-        if let Err(refusal) = guard.check_url(&url) {
-            return self.refuse(lease, &url, refusal);
-        }
+        let url = match guard.check_url(&url) {
+            Ok(_) => url,
+            Err(refusal) => match plain_local(&guard, &url) {
+                Some(plain) => plain,
+                None => return self.refuse(lease, &url, refusal),
+            },
+        };
         let Ok(permit) = lease.tunnels.clone().try_acquire_owned() else {
             return reply(StatusCode::TOO_MANY_REQUESTS, "too many open tunnels");
         };
@@ -304,6 +310,17 @@ fn connect_url(authority: &http::uri::Authority) -> Option<Url> {
     authority.port_u16()?;
     let url = Url::parse(&format!("https://{authority}/")).ok()?;
     (url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+/// `url` as an `http` origin, when a `local` rule names that exact host and
+/// port. A public rule is `https` only.
+fn plain_local(guard: &EgressGuard, url: &Url) -> Option<Url> {
+    let mut plain = url.clone();
+    plain.set_scheme("http").ok()?;
+    match guard.check_url(&plain) {
+        Ok(rule) if rule.network_class() == NetworkClass::Local => Some(plain),
+        _ => None,
+    }
 }
 
 /// Opens a connection to `url`'s host, only to addresses the guard checked.

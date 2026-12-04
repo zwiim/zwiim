@@ -509,10 +509,10 @@ mod real {
         let Some(rig) = Rig::new().await else { return };
         let (allowed, hits) = origin().await;
         let (other, other_hits) = origin().await;
-        // Node tunnels even plain-http fetches through `CONNECT`, which the
-        // proxy checks as an `https` origin.
+        // Node tunnels even plain-http fetches through `CONNECT`, which a
+        // `local` rule for the `http` origin matches.
         let rule = EndpointRule::new(
-            &format!("https://127.0.0.1:{allowed}"),
+            &format!("http://127.0.0.1:{allowed}"),
             false,
             NetworkClass::Local,
         )

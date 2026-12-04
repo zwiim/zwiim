@@ -173,6 +173,29 @@ async fn allowed_origin_tunnels_bytes() {
     assert_eq!(&echoed, b"hello through the tunnel");
 }
 
+/// Node tunnels a plain `http://` fetch through `CONNECT`, so a `local` rule
+/// for an `http` origin has to match one.
+#[tokio::test]
+async fn connect_matches_an_http_rule_when_it_is_local() {
+    let port = echo_server().await;
+    let (proxy, blocked) = start(resolver(&[("svc.test", &["127.0.0.1"])])).await;
+    let lease = proxy.lease("c1", rules(vec![local(&format!("http://svc.test:{port}"))]));
+
+    let request = connect_request(&format!("svc.test:{port}"), Some(&basic(&token(&lease))));
+    let (mut stream, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+    stream.write_all(b"plain http").await.unwrap();
+    let mut echoed = [0u8; 10];
+    stream.read_exact(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, b"plain http");
+
+    // Another port of the same host is still not named.
+    let other = connect_request("svc.test:1", Some(&basic(&token(&lease))));
+    let (_, head) = send(&proxy, &other).await;
+    assert_eq!(status(&head), "403", "{head}");
+    assert_eq!(blocked.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn unlisted_origin_403_and_recorded() {
     let (proxy, blocked) = start(resolver(&[("other.test", &["93.184.216.34"])])).await;
