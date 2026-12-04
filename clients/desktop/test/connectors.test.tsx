@@ -468,38 +468,44 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByText("Agents read every tool that's on, so each one takes room in their context.")).toBeTruthy();
   });
 
-  it("offers a few amounts at a click, none below what the tools on take", async () => {
+  it("offers a few amounts beside the search, none below what the tools on take", async () => {
     const { t } = connectorHost({
       connectors: [connector({ tool_budget: 4000 })],
       tools: [tool("big", { estimate: 2500 }), tool("small")],
     });
     await mount(t);
-    const amounts = screen.getByRole("radiogroup", { name: "Its tools may take up to" });
-    const amount = (name: string) => within(amounts).getByRole("radio", { name });
-    expect(amount("4,000").getAttribute("aria-checked")).toBe("true");
-    expect(amount("2,000").getAttribute("aria-disabled")).toBe("true");
+    const limit = () => screen.getByRole("combobox", { name: "Up to" }) as HTMLSelectElement;
+    expect(limit().value).toBe("4000");
+    expect(limit().getAttribute("aria-describedby")).toBeTruthy();
+    const options = [...limit().options].map((o) => [o.textContent, o.disabled]);
+    expect(options).toEqual([
+      ["2,000 (the tools on take about 2,700)", true],
+      ["4,000", false],
+      ["8,000", false],
+      ["16,000", false],
+      ["Custom…", false],
+    ]);
 
-    fireEvent.click(amount("2,000"));
-    fireEvent.click(amount("8,000"));
+    fireEvent.change(limit(), { target: { value: "8000" } });
     await tick();
     expect(ops(t, "connector.tool_budget.set")).toEqual([{ connector_id: "c1", tool_budget: 8000 }]);
-    expect(amount("8,000").getAttribute("aria-checked")).toBe("true");
+    expect(limit().value).toBe("8000");
   });
 
-  it("Custom… sets any amount in range", async () => {
+  it("Custom… sets any amount in range, and the menu then shows it", async () => {
     const { t } = connectorHost();
     await mount(t);
-    const custom = () => screen.getByRole("radio", { name: "Custom: 1,000" });
-    expect(custom().getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(custom());
-    const field = screen.getByRole("textbox", { name: "Its tools may take up to" });
+    const limit = () => screen.getByRole("combobox", { name: "Up to" }) as HTMLSelectElement;
+    // 1,000 isn't one of the amounts offered, so it is listed as well.
+    expect(limit().value).toBe("1000");
+    fireEvent.change(limit(), { target: { value: "custom" } });
+    const field = screen.getByRole("textbox", { name: "Up to" });
     expect((field as HTMLInputElement).value).toBe("1000");
-    expect(field.getAttribute("aria-describedby")).toBeTruthy();
 
     // Out of range, or below what is on: not sent, and the hint says why.
     fireEvent.change(field, { target: { value: "200000" } });
     expect((screen.getByRole("button", { name: "Set" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("1,000 to 100,000")).toBeTruthy();
+    expect(screen.getByText("Any amount from 1,000 to 100,000")).toBeTruthy();
     fireEvent.change(field, { target: { value: "300" } });
     fireEvent.keyDown(field, { key: "Enter" });
     expect(ops(t, "connector.tool_budget.set")).toEqual([]);
@@ -508,21 +514,22 @@ describe("ConnectorsDialog", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await tick();
     expect(ops(t, "connector.tool_budget.set")).toEqual([{ connector_id: "c1", tool_budget: 25000 }]);
-    expect(screen.queryByRole("textbox", { name: "Its tools may take up to" })).toBeNull();
-    expect(screen.getByRole("radio", { name: "Custom: 25,000" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("textbox", { name: "Up to" })).toBeNull();
+    expect(limit().value).toBe("25000");
+    expect([...limit().options].map((o) => o.textContent)).toEqual(["2,000", "4,000", "8,000", "16,000", "25,000", "Custom…"]);
 
     // Escape closes only the field.
-    fireEvent.click(screen.getByRole("radio", { name: "Custom: 25,000" }));
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Its tools may take up to" }), { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Its tools may take up to" })).toBeNull();
-    expect(screen.getByRole("radiogroup", { name: "Its tools may take up to" })).toBeTruthy();
+    fireEvent.change(limit(), { target: { value: "custom" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Up to" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Up to" })).toBeNull();
+    expect(limit()).toBeTruthy();
   });
 
   it("a custom amount below what the tools on take says the least it can be", async () => {
     const { t } = connectorHost({ connectors: [connector({ tool_budget: 4000 })], tools: [tool("big", { estimate: 1800 })] });
     await mount(t);
-    fireEvent.click(screen.getByRole("radio", { name: "Custom…" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Its tools may take up to" }), { target: { value: "1500" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Up to" }), { target: { value: "custom" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Up to" }), { target: { value: "1500" } });
     expect(screen.getByText("At least 1,800, what the tools on take now")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Set" }) as HTMLButtonElement).disabled).toBe(true);
   });

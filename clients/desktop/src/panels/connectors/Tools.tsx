@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import { ChevronRight, Loader2, Search } from "lucide-react";
 import { isClientError, type Connector, type ConnectorGrant, type ConnectorTool } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { SegmentedControl } from "@/components/ui/segmented";
 import {
   byWeight,
   changed,
@@ -153,15 +152,15 @@ export function Tools({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
       <section aria-label="What its tools take" className="pt-4">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex items-center gap-4">
           {tools && (
-            <h4 className="text-sm font-semibold">
+            <h4 className="truncate text-sm font-semibold">
               {tools.filter((t) => t.enabled).length} of {tools.length} tool{tools.length === 1 ? "" : "s"} on
             </h4>
           )}
-          <span className="text-muted-foreground ms-auto flex items-center gap-2 text-xs tabular-nums">
+          <span className="text-muted-foreground ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums">
             <span
-              className="bg-accent h-1.5 w-32 overflow-hidden rounded-full"
+              className="bg-accent h-1.5 w-28 overflow-hidden rounded-full"
               role="meter"
               aria-label="Context its tools take"
               aria-valuemin={0}
@@ -177,75 +176,82 @@ export function Tools({
             About {count(used)} of {count(budget)}
           </span>
         </div>
-        <p className="text-muted-foreground mt-1 max-w-[68ch] text-xs">
+        <p id={`${limitId}-why`} className="text-muted-foreground mt-1 text-xs">
           Agents read every tool that's on, so each one takes room in their context.
         </p>
-        <div className="mt-3 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="text-ui" id={`${limitId}-label`}>
-            Its tools may take up to
-          </span>
-          {typing === null ? (
-            <SegmentedControl
-              size="sm"
-              label="Its tools may take up to"
-              value={LIMIT_PRESETS.includes(budget) ? String(budget) : "custom"}
-              disabled={disabled}
-              options={[
-                ...LIMIT_PRESETS.map((n) => ({
-                  value: String(n),
-                  label: count(n),
-                  disabled: n < used,
-                  reason: `The tools on take about ${count(used)}. Turn some off first.`,
-                })),
-                { value: "custom", label: LIMIT_PRESETS.includes(budget) ? "Custom…" : `Custom: ${count(budget)}` },
-              ]}
-              onChange={(v) => (v === "custom" ? setTyping(String(budget)) : Number(v) !== budget && void setLimit(Number(v)))}
-            />
-          ) : (
-            <span className="flex flex-wrap items-center gap-2">
-              <input
-                aria-labelledby={`${limitId}-label`}
-                aria-describedby={`${limitId}-hint`}
-                aria-invalid={typed === null || typed < used}
-                inputMode="numeric"
-                autoFocus
-                className="bg-background ring-input focus-visible:ring-brand text-foreground rounded-control h-8 w-24 px-2 text-xs tabular-nums ring-1 outline-none ring-inset"
-                value={typing}
-                onChange={(e) => setTyping(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") saveTyped();
-                  if (e.key === "Escape") {
-                    e.stopPropagation();
-                    setTyping(null);
-                  }
-                }}
-              />
-              <Button size="sm" variant="outline" disabled={disabled || typed === null || typed < used} onClick={saveTyped}>
-                Set
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setTyping(null)}>
-                Cancel
-              </Button>
-              <span id={`${limitId}-hint`} className="text-muted-foreground text-xs">
-                {typed !== null && typed < used
-                  ? `At least ${count(used)}, what the tools on take now`
-                  : `${count(MIN_LIMIT)} to ${count(MAX_LIMIT)}`}
-              </span>
-            </span>
-          )}
-        </div>
       </section>
       <div className="bg-popover sticky top-0 z-10 py-3">
-        <label className="bg-background ring-border text-faint rounded-control flex h-8 w-full max-w-xs items-center gap-2 px-2 ring-1 ring-inset">
-          <Search className="size-3.5 shrink-0" />
-          <input
-            className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent"
-            placeholder={`Search ${connector.tool_count} tool${plural}`}
-            aria-label="Search tools"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <div className="flex h-8 items-center gap-3">
+          <label className="bg-background ring-border text-faint rounded-control flex h-8 w-56 min-w-0 shrink items-center gap-2 px-2 ring-1 ring-inset">
+            <Search className="size-3.5 shrink-0" aria-hidden />
+            <input
+              className="text-foreground placeholder:text-faint text-ui min-w-0 flex-1 bg-transparent"
+              placeholder={`Search ${connector.tool_count} tool${plural}`}
+              aria-label="Search tools"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <span className="ms-auto flex shrink-0 items-center gap-2">
+            <label htmlFor={`${limitId}-limit`} className="text-muted-foreground text-xs">
+              Up to
+            </label>
+            {typing === null ? (
+              <select
+                id={`${limitId}-limit`}
+                aria-describedby={`${limitId}-why`}
+                className="bg-background ring-border text-foreground rounded-control h-8 w-24 px-2 text-xs tabular-nums ring-1 ring-inset"
+                value={String(budget)}
+                disabled={disabled}
+                onChange={(e) =>
+                  e.target.value === "custom" ? setTyping(String(budget)) : void setLimit(Number(e.target.value))
+                }
+              >
+                {[...new Set([...LIMIT_PRESETS, budget])]
+                  .sort((a, b) => a - b)
+                  .map((n) => (
+                    <option key={n} value={n} disabled={n < used}>
+                      {n < used ? `${count(n)} (the tools on take about ${count(used)})` : count(n)}
+                    </option>
+                  ))}
+                <option value="custom">Custom…</option>
+              </select>
+            ) : (
+              <>
+                <input
+                  id={`${limitId}-limit`}
+                  aria-describedby={`${limitId}-hint`}
+                  aria-invalid={typed === null || typed < used}
+                  inputMode="numeric"
+                  autoFocus
+                  className="bg-background ring-input focus-visible:ring-brand text-foreground rounded-control h-8 w-24 px-2 text-xs tabular-nums ring-1 outline-none ring-inset"
+                  value={typing}
+                  onChange={(e) => setTyping(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") saveTyped();
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setTyping(null);
+                    }
+                  }}
+                />
+                <Button size="sm" variant="outline" disabled={disabled || typed === null || typed < used} onClick={saveTyped}>
+                  Set
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setTyping(null)}>
+                  Cancel
+                </Button>
+              </>
+            )}
+          </span>
+        </div>
+        {typing !== null && (
+          <p id={`${limitId}-hint`} className="text-muted-foreground mt-1.5 text-end text-xs">
+            {typed !== null && typed < used
+              ? `At least ${count(used)}, what the tools on take now`
+              : `Any amount from ${count(MIN_LIMIT)} to ${count(MAX_LIMIT)}`}
+          </p>
+        )}
       </div>
       {!tools && !failed && <p className="text-muted-foreground py-2 text-xs">Loading tools…</p>}
       {tools && tools.length > 0 && shown.length === 0 && (
