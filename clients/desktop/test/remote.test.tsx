@@ -358,7 +358,8 @@ describe("pairing", () => {
     mount(env);
     const screenOver = await screen.findByTestId("remote-offline", {}, WAIT);
     expect(screenOver.getAttribute("aria-modal")).toBe("true");
-    expect(screenOver.textContent).toContain("Studio isn't reachable");
+    // The Mac's name comes from the paired list, read just after the screen shows.
+    await waitFor(() => expect(screenOver.textContent).toContain("Studio isn't reachable"), WAIT);
     expect(screen.getByTestId("sidebar").closest("[inert]")).not.toBeNull();
     expect(currentHost()).toBe("Studio");
     fireEvent.click(within(screenOver).getByRole("button", { name: "Use this Mac instead" }));
