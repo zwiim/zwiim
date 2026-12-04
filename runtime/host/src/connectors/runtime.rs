@@ -679,6 +679,20 @@ impl Connectors {
         self.create_from(definition, label, secret).await
     }
 
+    /// Connects a server found in an agent's settings. Like [`Self::create`],
+    /// but the definition records where it came from (`source_ref`).
+    pub async fn create_imported(
+        &self,
+        server: UserConnector,
+        source_ref: &str,
+        label: &str,
+        secret: Option<&str>,
+    ) -> Result<Created, CreateError> {
+        let mut definition = definition::from_user(server, chrono::Utc::now())?;
+        definition.source.reference = Some(source_ref.to_string());
+        self.create_from(definition, label, secret).await
+    }
+
     async fn create_from(
         &self,
         definition: ConnectorDefinition,

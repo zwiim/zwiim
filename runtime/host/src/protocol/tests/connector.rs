@@ -2002,3 +2002,446 @@ async fn a_paired_device_searches_the_registry_but_adds_nothing_from_it() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["code"], "permission_denied");
 }
+
+// ── importing from the agents' settings ──────────────────────────────────
+
+use crate::connectors::credentials::SecretStore;
+use crate::connectors::import::tests as agents;
+
+const LITERAL: &str = "ghp_LITERALSECRET";
+
+fn claude_settings() -> String {
+    json!({
+        "mcpServers": {
+            "open": { "type": "http", "url": "https://import-open.invalid/mcp" },
+            "other": { "type": "http", "url": "https://import-other.invalid/mcp" },
+            "keyed": {
+                "type": "http",
+                "url": "https://import-keyed.invalid/mcp",
+                "headers": { "Authorization": format!("Bearer {LITERAL}") }
+            },
+            "prog": {
+                "command": "npx",
+                "args": ["-y", "prog"],
+                "env": { "TOKEN": "ENVPROGRAMSECRET" }
+            },
+            "legacy": { "type": "sse", "url": "https://import-old.invalid/sse" },
+            "envkey": {
+                "type": "http",
+                "url": "https://import-env.invalid/mcp",
+                "headers": { "Authorization": "Bearer ${ENV_TOKEN}" }
+            }
+        }
+    })
+    .to_string()
+}
+
+const CODEX_SETTINGS: &str = r#"# my own notes
+model = "gpt-5"
+
+[mcp_servers.open]
+url = "https://import-open.invalid/mcp/"
+
+# kept
+[mcp_servers.codexonly]
+url = "https://import-codex.invalid/mcp"
+"#;
+
+/// A home folder with Claude Code's and Codex's settings in it.
+fn agents_home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    agents::put(home.path(), ".claude.json", &claude_settings());
+    agents::put(home.path(), ".codex/config.toml", CODEX_SETTINGS);
+    home
+}
+
+/// `body` run with the agents' settings only in `home`.
+async fn in_home<F: std::future::Future>(home: &tempfile::TempDir, body: F) -> F::Output {
+    temp_env::async_with_vars(agents::pinned(home.path()), body).await
+}
+
+fn read_text(home: &tempfile::TempDir, relative: &str) -> String {
+    std::fs::read_to_string(home.path().join(relative)).unwrap()
+}
+
+/// Every file the Host keeps its database in, as text-ish bytes.
+fn database_bytes(h: &Host) -> Vec<u8> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<u8>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.extend(std::fs::read(&path).unwrap_or_default());
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    walk(&h._dir.path().join("data"), &mut bytes);
+    bytes
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle.as_bytes())
+}
+
+fn keys(scan: &Value) -> Vec<&str> {
+    scan["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect()
+}
+
+fn found<'a>(scan: &'a Value, key: &str) -> &'a Value {
+    scan["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == key)
+        .unwrap_or_else(|| panic!("no {key} in {scan}"))
+}
+
+#[tokio::test]
+async fn a_scan_lists_what_the_agents_have_and_why_some_cannot_be_imported() {
+    let home = agents_home();
+    let (h, _) = connected_host().await;
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
+    // No key is anywhere in it.
+    let text = scan.to_string();
+    for secret in agents::SECRETS {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+    assert_eq!(scan["warnings"], json!([]));
+    assert_eq!(
+        keys(&scan),
+        [
+            "codexonly",
+            "envkey",
+            "keyed",
+            "legacy",
+            "open",
+            "other",
+            "prog"
+        ]
+    );
+
+    let open = found(&scan, "open");
+    assert_eq!(open["agents"], json!(["Claude Code", "Codex"]));
+    assert_eq!(open["url"], "https://import-open.invalid/mcp");
+    assert_eq!(open["transport"], "http");
+    assert_eq!(open["credential"], "none");
+    assert_eq!(open["importable"], true);
+    assert_eq!(open["reason"], Value::Null);
+    assert_eq!(open["added_as"], Value::Null);
+
+    let keyed = found(&scan, "keyed");
+    assert_eq!(
+        (keyed["credential"].as_str(), keyed["importable"].as_bool()),
+        (Some("key"), Some(true))
+    );
+    let env = found(&scan, "envkey");
+    assert_eq!(
+        (env["credential"].as_str(), env["importable"].as_bool()),
+        (Some("env"), Some(false))
+    );
+    assert!(env["reason"]
+        .as_str()
+        .unwrap()
+        .contains("environment variable"));
+    let prog = found(&scan, "prog");
+    assert_eq!(
+        (prog["transport"].as_str(), prog["importable"].as_bool()),
+        (Some("stdio"), Some(false))
+    );
+    assert_eq!(prog["url"], Value::Null);
+    let legacy = found(&scan, "legacy");
+    assert_eq!(
+        (legacy["transport"].as_str(), legacy["importable"].as_bool()),
+        (Some("sse"), Some(false))
+    );
+    assert!(legacy["reason"].as_str().unwrap().contains("older"));
+}
+
+#[tokio::test]
+async fn a_server_already_added_is_listed_as_added_and_cannot_be_imported_again() {
+    let home = agents_home();
+    let (h, _) = connected_host().await;
+    ok(
+        &h,
+        "connector.create",
+        json!({
+            "name": "Open", "url": "https://import-open.invalid/mcp",
+            "auth": { "kind": "none" }, "label": "Work",
+        }),
+    )
+    .await;
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
+    let open = found(&scan, "open");
+    assert_eq!(open["importable"], false);
+    assert_eq!(open["added_as"], "Open");
+    assert!(open["reason"].as_str().unwrap().contains("Already added"));
+
+    let applied = in_home(
+        &home,
+        h.ok(
+            "connector.import.apply",
+            json!({ "imports": [{ "key": "open" }] }),
+        ),
+    )
+    .await;
+    assert_eq!(applied["results"][0]["connector_id"], Value::Null);
+    assert_eq!(applied["results"][0]["error"]["code"], "not_importable");
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_imported_literal_key_goes_to_the_keychain_and_nowhere_else() {
+    let home = agents_home();
+    let (h, secrets) = connected_host().await;
+    let claude_before = read_text(&home, ".claude.json");
+    let codex_before = read_text(&home, ".codex/config.toml");
+    let applied = in_home(
+        &home,
+        h.ok(
+            "connector.import.apply",
+            json!({ "imports": [{ "key": "keyed", "label": "Work" }] }),
+        ),
+    )
+    .await;
+    assert!(!applied.to_string().contains(LITERAL), "{applied}");
+    let result = &applied["results"][0];
+    assert_eq!(result["key"], "keyed");
+    assert_eq!(result["error"], Value::Null);
+    assert_eq!(result["removed_from"], Value::Null);
+    assert_eq!(result["removal_error"], Value::Null);
+    // The host doesn't exist, so it couldn't connect; the connector is kept.
+    assert_eq!(result["validation_error"]["code"], "connection_failed");
+
+    let list = ok(&h, "connector.list", json!({})).await;
+    let connector = &list["connectors"][0];
+    assert_eq!(connector["connector_id"], result["connector_id"]);
+    assert_eq!(connector["name"], "keyed");
+    assert_eq!(connector["label"], "Work");
+    assert_eq!(connector["auth"], "key");
+    assert_eq!(connector["credentials"], "keychain");
+    assert_eq!(connector["url"], "https://import-keyed.invalid/mcp");
+    assert_eq!(
+        connector["endpoints"],
+        json!([{ "origin": "https://import-keyed.invalid", "credentials": true }])
+    );
+
+    // The key is in the keychain, once, without the scheme word.
+    let names = secrets.names();
+    assert_eq!(names.len(), 1);
+    assert_eq!(secrets.get(&names[0]).unwrap().as_deref(), Some(LITERAL));
+    // Not in the database, nor in what the definition says.
+    assert!(!contains(&database_bytes(&h), LITERAL));
+    let stored = crate::connectors::store::connector(
+        &h.state.db.conn,
+        connector["connector_id"].as_str().unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let definition = crate::connectors::store::definition(&h.state.db.conn, &stored.definition_id)
+        .await
+        .unwrap()
+        .unwrap();
+    use crate::connectors::definition::{SourceKind, Trust};
+    assert_eq!(definition.trust, Trust::User);
+    assert_eq!(definition.source.kind, SourceKind::User);
+    assert_eq!(
+        definition.source.reference.as_deref(),
+        Some("agent:claude_code")
+    );
+    assert!(!format!("{definition:?}").contains(LITERAL));
+
+    // Copying leaves the agents' settings as they were.
+    assert_eq!(read_text(&home, ".claude.json"), claude_before);
+    assert_eq!(read_text(&home, ".codex/config.toml"), codex_before);
+}
+
+#[tokio::test]
+async fn removing_from_the_agents_is_only_when_asked_and_only_that_server() {
+    let home = agents_home();
+    let (h, _) = connected_host().await;
+    let applied = in_home(
+        &home,
+        h.ok(
+            "connector.import.apply",
+            json!({ "imports": [
+                { "key": "open", "remove_from_agents": true },
+                { "key": "other", "remove_from_agents": false },
+            ] }),
+        ),
+    )
+    .await;
+    let results = applied["results"].as_array().unwrap();
+    assert_eq!(results[0]["removed_from"], json!(["Claude Code", "Codex"]));
+    assert_eq!(results[0]["removal_error"], Value::Null);
+    assert_eq!(results[1]["removed_from"], Value::Null);
+    assert!(results.iter().all(|r| r["connector_id"].is_string()));
+
+    // Claude: still JSON, every server but `open` still there.
+    let claude: Value = serde_json::from_str(&read_text(&home, ".claude.json")).unwrap();
+    let mut left: Vec<_> = claude["mcpServers"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    left.sort();
+    assert_eq!(left, ["envkey", "keyed", "legacy", "other", "prog"]);
+    assert_eq!(
+        claude["mcpServers"]["keyed"]["headers"]["Authorization"],
+        format!("Bearer {LITERAL}")
+    );
+    // Codex: the file as it was, comments and all, minus that one table.
+    assert_eq!(
+        read_text(&home, ".codex/config.toml"),
+        CODEX_SETTINGS.replace(
+            "[mcp_servers.open]\nurl = \"https://import-open.invalid/mcp/\"\n\n",
+            ""
+        )
+    );
+    assert!(read_text(&home, ".codex/config.toml").contains("# my own notes"));
+
+    // Both are connectors now, and `open` is found no more.
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"].as_array().unwrap().len(), 2);
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
+    assert!(!keys(&scan).contains(&"open"));
+    assert_eq!(found(&scan, "other")["added_as"], "other");
+}
+
+#[tokio::test]
+async fn a_removal_that_fails_is_reported_and_does_not_undo_the_import() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = agents_home();
+    let (h, _) = connected_host().await;
+    let path = home.path().join(".claude.json");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let applied = in_home(
+        &home,
+        h.ok(
+            "connector.import.apply",
+            json!({ "imports": [{ "key": "other", "remove_from_agents": true }] }),
+        ),
+    )
+    .await;
+    let result = &applied["results"][0];
+    assert!(result["connector_id"].is_string());
+    assert_eq!(result["error"], Value::Null);
+    assert_eq!(result["removed_from"], json!([]));
+    assert!(result["removal_error"]
+        .as_str()
+        .unwrap()
+        .starts_with("Claude Code: "));
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"].as_array().unwrap().len(), 1);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(read_text(&home, ".claude.json").contains("import-other.invalid"));
+}
+
+#[tokio::test]
+async fn each_import_stands_alone() {
+    let home = agents_home();
+    let (h, secrets) = connected_host().await;
+    let applied = in_home(
+        &home,
+        h.ok(
+            "connector.import.apply",
+            json!({ "imports": [
+                { "key": "nope" },
+                { "key": "prog", "remove_from_agents": true },
+                { "key": "envkey" },
+                { "key": "legacy" },
+                { "key": "other", "label": "" },
+                { "key": "keyed" },
+                { "key": "keyed" },
+            ] }),
+        ),
+    )
+    .await;
+    let results = applied["results"].as_array().unwrap();
+    let code = |i: usize| results[i]["error"]["code"].as_str().map(str::to_string);
+    assert_eq!(code(0).as_deref(), Some("not_found"));
+    assert_eq!(code(1).as_deref(), Some("not_importable"));
+    assert!(results[1]["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("local servers"));
+    assert_eq!(code(2).as_deref(), Some("not_importable"));
+    assert_eq!(code(3).as_deref(), Some("not_importable"));
+    // An empty label is refused by the same rule as adding by address.
+    assert_eq!(code(4).as_deref(), Some("invalid_input"));
+    // The one after still went through, once.
+    assert!(results[5]["connector_id"].is_string());
+    assert_eq!(code(6).as_deref(), Some("not_importable"));
+    assert!(results[..5].iter().all(|r| r["connector_id"].is_null()));
+    assert_eq!(secrets.names().len(), 1);
+    // Nothing was taken out of anyone's settings, since none of that got in.
+    assert!(read_text(&home, ".claude.json").contains("\"prog\""));
+
+    for body in [json!({ "imports": [] }), json!({})] {
+        let (status, code) = in_home(&home, h.err("connector.import.apply", body)).await;
+        assert!(
+            matches!(
+                (status, code.as_str()),
+                (StatusCode::BAD_REQUEST, "invalid_input" | "invalid_request")
+            ),
+            "{status} {code}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_paired_device_can_neither_scan_nor_import() {
+    let home = agents_home();
+    let (h, _) = connected_host().await;
+    let device = bearer_device(&h, "dev-1").await;
+    let before = read_text(&home, ".claude.json");
+    for (op, body) in [
+        ("connector.import.scan", json!({})),
+        (
+            "connector.import.apply",
+            json!({ "imports": [{ "key": "other", "remove_from_agents": true }] }),
+        ),
+    ] {
+        let (status, body) = in_home(&home, h.call_as(&device, op, body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{op}: {body}");
+        assert_eq!(body["error"]["code"], "permission_denied");
+        for secret in agents::SECRETS {
+            assert!(!body.to_string().contains(secret));
+        }
+    }
+    assert_eq!(read_text(&home, ".claude.json"), before);
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"], json!([]));
+}
+
+#[tokio::test]
+async fn an_agent_file_that_cannot_be_read_is_a_warning_with_no_key_or_path_in_it() {
+    let home = agents_home();
+    agents::put(
+        home.path(),
+        ".codex/config.toml",
+        "[mcp_servers.x]\nhttp_headers = { Authorization = \"Bearer CODEXSECRET\" \n",
+    );
+    let (h, _) = connected_host().await;
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
+    // `call` already refuses a path of the Host's; this is the user's home.
+    let warnings = scan["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{scan}");
+    assert_eq!(warnings[0]["agent"], "Codex");
+    let text = scan.to_string();
+    assert!(!text.contains("CODEXSECRET"));
+    assert!(!text.contains(home.path().to_str().unwrap()));
+    // Claude Code's are still listed.
+    assert!(keys(&scan).contains(&"open"));
+}

@@ -876,6 +876,35 @@ use serde::{Deserialize, Serialize};
 /// exactly when the entry asks for one key (one header marked secret); a server
 /// that asks for none is added as one that may need a sign-in.
 /// `connector.registry`.
+///
+/// The same revision adds importing the servers already set up in the Host
+/// user's agents (Claude Code, Codex, Gemini, OpenCode and the others Zwiim
+/// reads). `connector.import.scan {}` returns `{servers: [{key, agents, name,
+/// url, transport, credential, importable, reason, added_as}], warnings:
+/// [{agent, message}]}`. `key` names the server in the agents' files (with `#2`
+/// when two agents use one name for different servers); `agents` are the
+/// agents that have it; `url` has no query, fragment or user name; `transport`
+/// is `http`, `sse` or `stdio`; `credential` is `none`, `key` (one literal key
+/// in a header), `env` (a key read from an environment variable) or
+/// `unsupported` (several settings, or a fixed one that isn't a key). Only a
+/// Streamable HTTP server at a public https address, with no key or one literal
+/// key, is `importable`; any other has a plain `reason`. `added_as` is the name
+/// of a connector that isn't revoked and already reaches the address (not
+/// importable again). A key is never in the answer. A `warning` says an agent's
+/// settings couldn't be read, so its servers aren't listed. `connector.import.apply
+/// {imports: [{key, label?, remove_from_agents?}]}` returns `{results: [{key,
+/// connector_id, error, validation_error, removed_from, removal_error}]}`. The
+/// Host reads the files again and finds each `key`, so a client never sends an
+/// address or a key; each is added as a connector like one added by address
+/// (`trust: user`, source `agent:<agent>`, label `Default` when left out, no
+/// grant), a literal key going to the keychain. Imports are independent: one
+/// that fails has `error` (`not_found`, `not_importable` or the code
+/// `connector.create` would give) and the others go on. With
+/// `remove_from_agents` the server is then taken out of the settings of each
+/// agent that had it, and only that server (`removed_from` lists them; `removal_error`
+/// says why one failed, and the connector stays). Both operations are only for
+/// the Host itself (`permission_denied` for a paired device), as they read and
+/// may change its user's files. `connector.import`.
 pub const PROTOCOL_REVISION: u32 = 61;
 
 /// Oldest client revision this Host serves. Raise only after a release that
@@ -961,6 +990,7 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.sign_in",
     "connector.catalog",
     "connector.registry",
+    "connector.import",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1208,6 +1238,12 @@ mod tests {
     fn connector_registry_is_a_capability_of_revision_61() {
         assert!(PROTOCOL_REVISION >= 61);
         assert!(CAPABILITIES.contains(&"connector.registry"));
+    }
+
+    #[test]
+    fn connector_import_is_a_capability_of_revision_61() {
+        assert!(PROTOCOL_REVISION >= 61);
+        assert!(CAPABILITIES.contains(&"connector.import"));
     }
 
     #[test]

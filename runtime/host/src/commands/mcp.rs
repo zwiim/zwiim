@@ -2019,46 +2019,50 @@ fn upsert_codex_server(id: &str, spec: &Value) -> Result<(), AppCommandError> {
     write_codex_root_toml(&root)
 }
 
+/// Removes `id` from Codex's `config.toml`, editing the text in place: the
+/// comments, ordering and every other entry stay byte for byte as they were.
 fn remove_codex_server(id: &str) -> Result<bool, AppCommandError> {
     let path = codex_config_toml_path();
-    if !path.exists() {
-        return Ok(false);
-    }
-
-    let mut root = read_codex_root_toml()?;
-    let Some(table) = root.as_table_mut() else {
+    let Some(raw) = read_config_to_string(&path)? else {
         return Ok(false);
     };
+    let mut doc = raw.parse::<toml_edit::Document>().map_err(|e| {
+        mcp_configuration_invalid(format!("invalid TOML at {}: {e}", path.display()))
+    })?;
 
     let mut removed = false;
+    let table = doc.as_table_mut();
 
-    if let Some(mcp_servers) = table
+    if let Some(servers) = table
         .get_mut("mcp_servers")
-        .and_then(toml::Value::as_table_mut)
+        .and_then(toml_edit::Item::as_table_like_mut)
     {
-        removed |= mcp_servers.remove(id).is_some();
-        if mcp_servers.is_empty() {
+        removed |= servers.remove(id).is_some();
+        if servers.is_empty() {
             table.remove("mcp_servers");
         }
     }
 
-    if let Some(legacy_mcp) = table.get_mut("mcp").and_then(toml::Value::as_table_mut) {
-        if let Some(legacy_servers) = legacy_mcp
+    if let Some(legacy) = table
+        .get_mut("mcp")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        if let Some(servers) = legacy
             .get_mut("servers")
-            .and_then(toml::Value::as_table_mut)
+            .and_then(toml_edit::Item::as_table_like_mut)
         {
-            removed |= legacy_servers.remove(id).is_some();
-            if legacy_servers.is_empty() {
-                legacy_mcp.remove("servers");
+            removed |= servers.remove(id).is_some();
+            if servers.is_empty() {
+                legacy.remove("servers");
             }
         }
-        if legacy_mcp.is_empty() {
+        if legacy.is_empty() {
             table.remove("mcp");
         }
     }
 
     if removed {
-        write_codex_root_toml(&root)?;
+        fs::write(&path, doc.to_string()).map_err(AppCommandError::io)?;
     }
 
     Ok(removed)
@@ -2181,7 +2185,7 @@ fn read_gemini_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
     };
 
     for (id, spec) in servers {
-        match canonicalize_spec(spec, "Gemini config") {
+        match canonicalize_spec(&gemini_entry(spec), "Gemini config") {
             Ok(normalized) => {
                 out.insert(id.to_string(), normalized);
             }
@@ -2192,6 +2196,26 @@ fn read_gemini_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
     }
 
     Ok(out)
+}
+
+/// Gemini names a remote server's transport by the key that holds its
+/// address: `httpUrl` is Streamable HTTP and `url` is SSE. An entry with an
+/// explicit `type` or a `command` already says what it is.
+fn gemini_entry(spec: &Value) -> Value {
+    let Some(obj) = spec.as_object() else {
+        return spec.clone();
+    };
+    if obj.contains_key("type") || obj.contains_key("command") {
+        return spec.clone();
+    }
+    let mut obj = obj.clone();
+    if let Some(address) = obj.remove("httpUrl") {
+        obj.insert("type".to_string(), Value::String("http".to_string()));
+        obj.insert("url".to_string(), address);
+    } else if obj.contains_key("url") {
+        obj.insert("type".to_string(), Value::String("sse".to_string()));
+    }
+    Value::Object(obj)
 }
 
 fn upsert_gemini_server(id: &str, spec: &Value) -> Result<(), AppCommandError> {
@@ -3189,6 +3213,45 @@ fn scan_local_servers_from_readers(readers: &[LocalMcpReader]) -> LocalMcpScan {
 
 fn scan_local_servers() -> LocalMcpScan {
     scan_local_servers_from_readers(&local_mcp_readers())
+}
+
+/// One agent's own servers, read from its own config alone: no merge with
+/// the other agents, so each entry is what that agent would start.
+pub(crate) struct AgentServers {
+    pub app: McpAppType,
+    /// The agent as people know it ("Claude Code").
+    pub agent: &'static str,
+    pub servers: BTreeMap<String, Value>,
+    /// Why its config couldn't be read, when it couldn't.
+    pub warning: Option<String>,
+}
+
+/// Every agent's servers, each agent read alone. DeepSeek is left out: its
+/// file is Zwiim's own record of what to send it, not the agent's settings.
+pub(crate) fn scan_each_agent() -> Vec<AgentServers> {
+    local_mcp_readers()
+        .into_iter()
+        .filter(|reader| reader.app != McpAppType::DeepSeek)
+        .map(|reader| {
+            let scan = scan_local_servers_from_readers(&[reader]);
+            AgentServers {
+                app: reader.app,
+                agent: reader.source,
+                servers: scan
+                    .servers
+                    .into_iter()
+                    .map(|server| (server.id, server.spec))
+                    .collect(),
+                warning: scan.warnings.into_iter().next().map(|w| w.message),
+            }
+        })
+        .collect()
+}
+
+/// Removes server `id` from `app`'s own config and nothing else. `true` when
+/// it was there.
+pub(crate) fn remove_server_from_agent(app: McpAppType, id: &str) -> Result<bool, AppCommandError> {
+    remove_server_for_app(app, id)
 }
 
 fn find_local_server(server_id: &str) -> Option<LocalMcpServer> {

@@ -18,6 +18,7 @@ pub mod executions;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod fake_mcp;
 pub mod grants;
+pub mod import;
 pub mod mcp;
 pub mod oauth;
 pub mod policy;

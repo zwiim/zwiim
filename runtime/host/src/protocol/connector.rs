@@ -2,7 +2,8 @@
 //! design r3 §10). `connector.list`, `connector.create`,
 //! `connector.validate`, `connector.set_secret`, `connector.revoke`,
 //! `connector.sign_in.start`, `connector.sign_in.cancel`, `connector.tools`,
-//! `connector.catalog.list`, `connector.registry.search`, and the grants that say which sessions may use a
+//! `connector.catalog.list`, `connector.registry.search`,
+//! `connector.import.scan`, `connector.import.apply`, and the grants that say which sessions may use a
 //! connector: `connector.grant.list`, `connector.grant.set`,
 //! `connector.grant.remove`, `connector.tool_policy.set` and
 //! `connector.grant.allow_all`.
@@ -26,6 +27,7 @@ use crate::connectors::definition::{Auth, Runtime, SourceKind, UserAuth, UserCon
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{self, Execution, ExecutionError, ExecutionState};
 use crate::connectors::grants::{self, Fallback, Grant, GrantError, Scope, ToolPolicy};
+use crate::connectors::import::{self, Taken};
 use crate::connectors::oauth::{ManualClient, OauthError};
 use crate::connectors::registry::RegistryError;
 use crate::connectors::runtime::{
@@ -725,6 +727,280 @@ fn registry_error(e: RegistryError) -> ZwiimError {
             format!("Can't search the MCP Registry right now: {reason}"),
         ),
     }
+}
+
+// ── connector.import ─────────────────────────────────────────────────────
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportScanParams {}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportCandidateView {
+    /// What `connector.import.apply` takes.
+    pub key: String,
+    /// The agents whose settings have it, as people know them.
+    pub agents: Vec<String>,
+    pub name: String,
+    /// Its address, without a query or a user name.
+    pub url: Option<String>,
+    /// `http`, `sse` or `stdio`.
+    pub transport: String,
+    /// `none`, `key`, `env` or `unsupported`.
+    pub credential: String,
+    pub importable: bool,
+    /// Why not, in plain words.
+    pub reason: Option<String>,
+    /// The connector that already reaches this address.
+    pub added_as: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportWarningView {
+    pub agent: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportScanResult {
+    pub servers: Vec<ImportCandidateView>,
+    pub warnings: Vec<ImportWarningView>,
+}
+
+/// Servers are imported on the Host's computer, from its own files.
+fn import_host_only(principal: Option<Extension<Principal>>) -> Result<(), ZwiimError> {
+    match principal {
+        Some(Extension(Principal::Device(_))) => Err(ZwiimError::permission_denied(
+            "Servers are imported on the Host's computer, from its own files",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The connectors that aren't revoked, by the address each reaches.
+async fn taken(state: &AppState) -> Result<Vec<Taken>, ZwiimError> {
+    let mut taken = Vec::new();
+    for connector in store::connectors(&state.db.conn).await.map_err(internal)? {
+        if connector.status == store::ConnectorStatus::Revoked {
+            continue;
+        }
+        let Some(definition) = store::definition(&state.db.conn, &connector.definition_id)
+            .await
+            .map_err(internal)?
+        else {
+            continue;
+        };
+        if let Runtime::McpHttp { url, .. } = &definition.runtime {
+            if let Some(address) = import::normalize(url) {
+                taken.push(Taken {
+                    address,
+                    name: definition.display.name,
+                });
+            }
+        }
+    }
+    Ok(taken)
+}
+
+/// Reads the agents' files on a blocking thread.
+async fn read_agents(state: &AppState) -> Result<import::Read, ZwiimError> {
+    let taken = taken(state).await?;
+    tokio::task::spawn_blocking(move || import::read(&taken))
+        .await
+        .map_err(internal)
+}
+
+/// `connector.import.scan {}` → `{servers, warnings}`: the MCP servers in the
+/// Host user's agents' settings (Claude Code, Codex, Gemini, OpenCode and the
+/// rest Zwiim reads), and why each can't be imported when it can't. No key
+/// is in the answer. Only on the Host itself, because it reads the Host
+/// user's files.
+pub async fn connector_import_scan(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(_): ZJson<ImportScanParams>,
+) -> ZResult<ImportScanResult> {
+    import_host_only(principal)?;
+    let read = read_agents(&state).await?;
+    Ok(Json(ImportScanResult {
+        servers: read
+            .found
+            .into_iter()
+            .map(|f| {
+                let c = f.candidate;
+                ImportCandidateView {
+                    key: c.key,
+                    agents: c.agents,
+                    name: c.name,
+                    url: c.url,
+                    transport: c.transport.as_str().into(),
+                    credential: c.credential.as_str().into(),
+                    importable: c.importable,
+                    reason: c.reason,
+                    added_as: c.added_as,
+                }
+            })
+            .collect(),
+        warnings: read
+            .warnings
+            .into_iter()
+            .map(|w| ImportWarningView {
+                agent: w.agent,
+                message: w.message,
+            })
+            .collect(),
+    }))
+}
+
+/// The most servers one `connector.import.apply` takes.
+const MAX_IMPORTS: usize = 100;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportApplyParams {
+    pub imports: Vec<ImportItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportItem {
+    pub key: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub remove_from_agents: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportResultView {
+    pub key: String,
+    /// The connector made; null when the import failed.
+    pub connector_id: Option<String>,
+    pub error: Option<ProblemView>,
+    /// Why it couldn't connect at once; the connector is kept.
+    pub validation_error: Option<ProblemView>,
+    /// The agents whose settings it was taken out of, when asked.
+    pub removed_from: Option<Vec<String>>,
+    /// Why taking it out of an agent's settings failed. The import stands.
+    pub removal_error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportApplyResult {
+    pub results: Vec<ImportResultView>,
+}
+
+fn import_failed(key: String, code: &str, message: impl Into<String>) -> ImportResultView {
+    ImportResultView {
+        key,
+        connector_id: None,
+        error: Some(ProblemView {
+            code: code.into(),
+            message: message.into(),
+        }),
+        validation_error: None,
+        removed_from: None,
+        removal_error: None,
+    }
+}
+
+/// `connector.import.apply {imports: [{key, label?, remove_from_agents?}]}` →
+/// `{results}`. Reads the agents' files again and finds each `key` there, so a
+/// client names a server and never sends an address or a key. Each is added
+/// as `trust: user`, from `agent:<agent>`, like one added by address (`label`
+/// is `Default` when left out; nothing is granted to any session); a literal
+/// key goes to the keychain. Each import stands alone: one failing (`error`)
+/// doesn't stop the rest. With `remove_from_agents` the server is then taken
+/// out of each agent's settings that had it, and only that server; if that
+/// fails the connector stays and `removal_error` says why. Only on the Host.
+pub async fn connector_import_apply(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<ImportApplyParams>,
+) -> ZResult<ImportApplyResult> {
+    import_host_only(principal)?;
+    if p.imports.is_empty() || p.imports.len() > MAX_IMPORTS {
+        return Err(ZwiimError::invalid_input(format!(
+            "Import 1 to {MAX_IMPORTS} servers at a time"
+        )));
+    }
+    let read = read_agents(&state).await?;
+    let connectors = state.connectors().await;
+    let mut done = std::collections::HashSet::new();
+    let mut results = Vec::new();
+    for item in p.imports {
+        let key = item.key;
+        let Some(found) = read.find(&key) else {
+            results.push(import_failed(
+                key,
+                "not_found",
+                "That server isn't in your agents' settings any more",
+            ));
+            continue;
+        };
+        let Some(plan) = found.plan.as_ref().filter(|_| found.candidate.importable) else {
+            let reason = found
+                .candidate
+                .reason
+                .clone()
+                .unwrap_or_else(|| "Zwiim can't import that server".into());
+            results.push(import_failed(key, "not_importable", reason));
+            continue;
+        };
+        // Two servers at one address in one import would be one connector twice.
+        if !done.insert(found.address.clone()) {
+            results.push(import_failed(
+                key,
+                "not_importable",
+                "Another server in this import has the same address",
+            ));
+            continue;
+        }
+        let created = match connectors
+            .create_imported(
+                plan.server.clone(),
+                &found.source_ref(),
+                item.label.as_deref().unwrap_or(DEFAULT_LABEL),
+                plan.secret.as_ref().map(import::Secret::expose),
+            )
+            .await
+        {
+            Ok(created) => created,
+            Err(e) => {
+                let e = create_error(e);
+                results.push(import_failed(key, e.code, e.message));
+                continue;
+            }
+        };
+        let (removed_from, removal_error) = if item.remove_from_agents {
+            match tokio::task::spawn_blocking({
+                let (server_id, agents) = (found.server_id.clone(), found.agents.clone());
+                move || import::remove(&server_id, &agents)
+            })
+            .await
+            {
+                Ok(removal) => (Some(removal.removed_from), removal.error),
+                Err(e) => {
+                    tracing::warn!("[connectors] removing an imported server failed: {e}");
+                    (
+                        Some(Vec::new()),
+                        Some("Couldn't change the agents' settings".to_string()),
+                    )
+                }
+            }
+        } else {
+            (None, None)
+        };
+        results.push(ImportResultView {
+            key,
+            connector_id: Some(created.id),
+            error: None,
+            validation_error: created.validation.err().map(|e| validate_error(e).into()),
+            removed_from,
+            removal_error,
+        });
+    }
+    Ok(Json(ImportApplyResult { results }))
 }
 
 // ── connector.validate ───────────────────────────────────────────────────
