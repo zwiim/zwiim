@@ -947,6 +947,7 @@ pub(crate) mod install {
             read_only_folders: Vec::new(),
             proxy_port: rig.proxy.port(),
             env: child_env(&home, &tmp, &[], "http://127.0.0.1:9", &[]),
+            allow_subprocesses: false,
         };
         let mut child = Seatbelt.launch(&spec).unwrap();
         let status = child.wait().await.unwrap();
@@ -1014,6 +1015,7 @@ pub(crate) mod install {
             read_only_folders: Vec::new(),
             proxy_port: rig.proxy.port(),
             env: child_env(&home, &tmp, &[], "http://127.0.0.1:9", &[]),
+            allow_subprocesses: false,
         };
         let mut child = Seatbelt.launch(&spec).unwrap();
         // The server reads requests from stdin and ends when it closes.

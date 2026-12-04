@@ -190,8 +190,8 @@ async fn gone(pid: i32) -> bool {
     false
 }
 
-/// The pids the fixture's `spawn_child` tool reports: the server and a
-/// grandchild it started.
+/// The pids the fixture's `pid` tool reports. A server may not start
+/// processes, so its own is the only one.
 fn pids(text: &str) -> Vec<i32> {
     text.split(' ').map(|p| p.parse().unwrap()).collect()
 }
@@ -279,7 +279,7 @@ async fn end_session_kills_the_child_and_deletes_its_folder() {
         return;
     };
     rig.active().await;
-    let (_, text) = rig.said("s1", "spawn_child", json!({})).await;
+    let (_, text) = rig.said("s1", "pid", json!({})).await;
     let pids = pids(&text);
     assert!(pids.iter().all(|pid| alive(*pid)));
     let (other, _) = rig.host.dir(&rig.id).session("s2");
@@ -316,7 +316,7 @@ async fn revoking_kills_the_servers_then_deletes_the_files() {
     let values = std::collections::HashMap::from([("token".to_string(), "tok-1".to_string())]);
     save_secrets(&*rig.secrets, &rig.id, &rig.definition.auth, &values).unwrap();
     rig.active().await;
-    let (_, text) = rig.said("s1", "spawn_child", json!({})).await;
+    let (_, text) = rig.said("s1", "pid", json!({})).await;
     let pids = pids(&text);
     assert!(rig.host.dir(&rig.id).root.is_dir());
 
@@ -402,6 +402,7 @@ async fn a_child_over_its_memory_cap_is_killed_and_refuses_calls() {
             &lease.proxy_url(),
             &[],
         ),
+        allow_subprocesses: false,
     };
     // One byte is over the cap as soon as the watchdog looks.
     let limits = Limits {

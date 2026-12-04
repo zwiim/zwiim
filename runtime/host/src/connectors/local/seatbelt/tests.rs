@@ -16,6 +16,7 @@ fn spec_with(read: &[&str], read_write: &[&str], read_only: &[&str]) -> LaunchSp
         read_only_folders: paths(read_only),
         proxy_port: 4321,
         env: vec![("TOKEN".into(), "do-not-print".into())],
+        allow_subprocesses: false,
     }
 }
 
@@ -52,7 +53,6 @@ fn profile_golden_snippet() {
   (subpath "/nonexistent/bin/node")
   (subpath "/rt/node")
 )
-(allow process-fork)
 (allow signal (target same-sandbox))
 (allow file-read*
   (subpath "/usr/lib")
@@ -65,6 +65,14 @@ fn profile_golden_snippet() {
 )
 "#;
     assert!(text.contains(expected), "{text}");
+}
+
+#[test]
+fn only_a_launch_that_allows_subprocesses_may_fork() {
+    let mut spec = spec_with(&["/rt/node"], &["/work/home"], &[]);
+    assert!(!profile(&spec).contains("process-fork"));
+    spec.allow_subprocesses = true;
+    assert!(profile(&spec).contains("(allow process-fork)\n"));
 }
 
 #[test]
@@ -245,6 +253,7 @@ mod real {
                 read_only_folders: Vec::new(),
                 proxy_port,
                 env,
+                allow_subprocesses: false,
             }
         }
 
@@ -538,12 +547,25 @@ mod real {
         client.child.kill().await;
     }
 
+    /// A spec for a child that may start processes, which a server may not.
+    fn forking(rig: &Rig) -> LaunchSpec {
+        LaunchSpec {
+            allow_subprocesses: true,
+            ..rig.quiet()
+        }
+    }
+
+    /// Both pids a `spawn_child` call reports: the server's and the new one's.
+    fn two_pids(text: &str) -> Vec<i32> {
+        text.split(' ').map(|p| p.parse().unwrap()).collect()
+    }
+
     #[tokio::test]
     async fn kill_takes_the_group() {
         let Some(rig) = Rig::new().await else { return };
-        let mut client = Client::start(&rig.quiet()).await;
+        let mut client = Client::start(&forking(&rig)).await;
         let (_, pids) = client.call("spawn_child", json!({})).await;
-        let pids: Vec<i32> = pids.split(' ').map(|p| p.parse().unwrap()).collect();
+        let pids = two_pids(&pids);
         assert!(pids.iter().all(|pid| alive(*pid)));
         client.child.kill().await;
         for pid in pids {
@@ -554,9 +576,9 @@ mod real {
     #[tokio::test]
     async fn dropping_the_child_takes_the_group() {
         let Some(rig) = Rig::new().await else { return };
-        let mut client = Client::start(&rig.quiet()).await;
+        let mut client = Client::start(&forking(&rig)).await;
         let (_, pids) = client.call("spawn_child", json!({})).await;
-        let pids: Vec<i32> = pids.split(' ').map(|p| p.parse().unwrap()).collect();
+        let pids = two_pids(&pids);
         drop(client);
         for pid in pids {
             assert!(gone(pid).await, "process {pid} survived the drop");
@@ -566,10 +588,83 @@ mod real {
     #[tokio::test]
     async fn rss_covers_the_group() {
         let Some(rig) = Rig::new().await else { return };
-        let mut client = Client::start(&rig.quiet()).await;
+        let mut client = Client::start(&forking(&rig)).await;
         let alone = client.child.rss_bytes().unwrap();
         assert!(alone > 1_000_000, "{alone}");
         client.call("spawn_child", json!({})).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(client.child.rss_bytes().unwrap() > alone);
+        client.child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn detached_grandchild_cannot_be_spawned_at_run_time() {
+        let Some(rig) = Rig::new().await else { return };
+        let mut client = Client::start(&rig.quiet()).await;
+        // A process in a session of its own would outlive the group kill.
+        for detached in [true, false] {
+            let (is_error, text) = client
+                .call("spawn_child", json!({ "detached": detached }))
+                .await;
+            assert!(is_error, "detached {detached} started: {text}");
+        }
+        // The server itself is fine.
+        assert_eq!(
+            client.call("echo", json!({"text": "ok"})).await,
+            (false, "ok".to_string())
+        );
+        client.child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn install_launch_may_fork() {
+        let Some(rig) = Rig::new().await else { return };
+        let mut client = Client::start(&forking(&rig)).await;
+        let (is_error, text) = client.call("spawn_child", json!({})).await;
+        assert!(!is_error, "{text}");
+        assert!(two_pids(&text).iter().all(|pid| alive(*pid)));
+        client.child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn kill_takes_recorded_descendants() {
+        let Some(rig) = Rig::new().await else { return };
+        let mut client = Client::start(&forking(&rig)).await;
+        // In a session of its own, so the group kill doesn't reach it.
+        let (_, pids) = client
+            .call("spawn_child", json!({ "detached": true }))
+            .await;
+        let pids = two_pids(&pids);
+        // The watchdog's look at the child records it.
+        client.child.rss_bytes().unwrap();
+        client.child.kill().await;
+        for pid in pids {
+            assert!(gone(pid).await, "process {pid} survived the kill");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_descendant_is_found_when_the_kill_is_the_first_look() {
+        let Some(rig) = Rig::new().await else { return };
+        let mut client = Client::start(&forking(&rig)).await;
+        let (_, pids) = client
+            .call("spawn_child", json!({ "detached": true }))
+            .await;
+        let pids = two_pids(&pids);
+        drop(client);
+        for pid in pids {
+            assert!(gone(pid).await, "process {pid} survived the drop");
+        }
+    }
+
+    #[tokio::test]
+    async fn rss_counts_a_descendant_outside_the_group() {
+        let Some(rig) = Rig::new().await else { return };
+        let mut client = Client::start(&forking(&rig)).await;
+        let alone = client.child.rss_bytes().unwrap();
+        client
+            .call("spawn_child", json!({ "detached": true }))
+            .await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(client.child.rss_bytes().unwrap() > alone);
         client.child.kill().await;

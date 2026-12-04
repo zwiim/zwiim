@@ -103,6 +103,11 @@ pub struct LaunchSpec {
     pub proxy_port: u16,
     /// The whole environment; nothing else is passed.
     pub env: Vec<(String, String)>,
+    /// Whether the child may start processes. A server may not: its own
+    /// process is all it gets, so nothing it starts can leave the group it is
+    /// killed with. An install may, as npm and uv run helpers, and runs no
+    /// package code.
+    pub allow_subprocesses: bool,
 }
 
 // Values may be secrets, so only the names are shown.
@@ -118,6 +123,7 @@ impl std::fmt::Debug for LaunchSpec {
             .field("read_only_folders", &self.read_only_folders)
             .field("proxy_port", &self.proxy_port)
             .field("env", &names)
+            .field("allow_subprocesses", &self.allow_subprocesses)
             .finish()
     }
 }
@@ -241,7 +247,9 @@ pub fn profile(spec: &LaunchSpec) -> String {
     exec.sort();
     exec.dedup();
     allow(&mut out, "process-exec", &exec);
-    out.push_str("(allow process-fork)\n");
+    if spec.allow_subprocesses {
+        out.push_str("(allow process-fork)\n");
+    }
     out.push_str("(allow signal (target same-sandbox))\n");
 
     let system: Vec<String> = SYSTEM_READ
@@ -451,10 +459,26 @@ fn resolve(name: &str, loader_dir: &Path, exe_dir: &Path, rpaths: &[PathBuf]) ->
 
 // -- the child --------------------------------------------------------------
 
-/// A running sandboxed child. Dropping it kills the whole process group.
+/// A process the child started: its number and when it began, which tells it
+/// from a later process given the same number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct Descendant {
+    pid: i32,
+    started: (u64, u64),
+}
+
+/// The most processes followed below one child.
+#[cfg(target_os = "macos")]
+const MAX_DESCENDANTS: usize = 1024;
+
+/// A running sandboxed child. Dropping it kills the whole process group, and
+/// every process it was seen to start, which may have left the group.
 pub struct Child {
     child: tokio::process::Child,
     pgid: i32,
+    /// Everything seen below the child, as of the last [`Child::sample`].
+    descendants: Mutex<Vec<Descendant>>,
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
     stderr: Arc<Mutex<Vec<u8>>>,
@@ -521,6 +545,7 @@ fn spawn(spec: &LaunchSpec) -> Result<Child, LaunchError> {
     Ok(Child {
         child,
         pgid,
+        descendants: Mutex::new(Vec::new()),
         stdin,
         stdout,
         stderr,
@@ -584,8 +609,7 @@ impl Child {
     /// server echoed: redact it (`credentials::redact`) before it is logged
     /// or shown.
     pub fn stderr_tail(&self) -> String {
-        let kept = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(&kept).into_owned()
+        String::from_utf8_lossy(&lock(&self.stderr)).into_owned()
     }
 
     /// Whether the child has exited, without waiting.
@@ -610,9 +634,13 @@ impl Child {
         self.pgid = 0;
     }
 
+    /// Kills the group, and the processes the child started that left it
+    /// (a `setsid` puts one in a group of its own). Where a launch allows
+    /// processes, one started between the look and the kill is missed.
     fn kill_group(&mut self) {
         #[cfg(unix)]
         if self.pgid > 1 {
+            self.sample();
             // SAFETY: signals a process group this child created.
             unsafe {
                 libc::killpg(self.pgid, libc::SIGKILL);
@@ -620,35 +648,74 @@ impl Child {
         }
         #[cfg(not(unix))]
         let _ = self.child.start_kill();
+        #[cfg(target_os = "macos")]
+        for seen in std::mem::take(&mut *lock(&self.descendants)) {
+            // Only the process that was seen: its number may be another's now.
+            if started(seen.pid) == Some(seen.started) {
+                // SAFETY: signals one process by number.
+                unsafe {
+                    libc::kill(seen.pid, libc::SIGKILL);
+                }
+            }
+        }
     }
 
-    /// Resident memory of every process in the group, for the watchdog.
+    /// Looks for the processes below the child and the group's members, and
+    /// remembers them with the ones already known that still run. Called on
+    /// the watchdog's ticks and before a kill.
+    #[cfg(target_os = "macos")]
+    fn sample(&self) {
+        if self.pgid <= 1 {
+            return;
+        }
+        let mut seeds = group_pids(self.pgid);
+        seeds.push(self.pgid);
+        let mut known: Vec<Descendant> = lock(&self.descendants)
+            .iter()
+            .filter(|seen| started(seen.pid) == Some(seen.started))
+            .copied()
+            .collect();
+        for pid in descendants_of(&seeds) {
+            // The child's own pid is the group's: it is the first seed.
+            if pid != self.pgid {
+                if let Some(started) = started(pid) {
+                    let seen = Descendant { pid, started };
+                    if !known.contains(&seen) {
+                        known.push(seen);
+                    }
+                }
+            }
+        }
+        *lock(&self.descendants) = known;
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn sample(&self) {}
+
+    /// Resident memory of the child, its group and the processes it started
+    /// that left the group, for the watchdog. Also the watchdog's look at
+    /// what the child started.
     #[cfg(target_os = "macos")]
     pub fn rss_bytes(&self) -> Option<u64> {
         if self.pgid <= 1 {
             return None;
         }
-        let mut pids = [0i32; 1024];
-        // SAFETY: the buffer is `pids`, and its size in bytes is passed.
-        let count = unsafe {
-            libc::proc_listpgrppids(
-                self.pgid,
-                pids.as_mut_ptr().cast(),
-                std::mem::size_of_val(&pids) as i32,
-            )
-        };
-        // Unlike `proc_listpids`, this returns how many pids it wrote.
-        if count <= 0 {
+        self.sample();
+        let mut pids = group_pids(self.pgid);
+        pids.extend(lock(&self.descendants).iter().map(|seen| seen.pid));
+        pids.sort_unstable();
+        pids.dedup();
+        if pids.is_empty() {
             return None;
         }
         let mut total = 0u64;
-        for pid in &pids[..(count as usize).min(pids.len())] {
+        for pid in pids {
             // SAFETY: `info` is a zeroed `proc_taskinfo` and its size is passed.
             let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
             let size = std::mem::size_of::<libc::proc_taskinfo>() as i32;
             let got = unsafe {
                 libc::proc_pidinfo(
-                    *pid,
+                    pid,
                     libc::PROC_PIDTASKINFO,
                     0,
                     (&mut info as *mut libc::proc_taskinfo).cast(),
@@ -666,6 +733,76 @@ impl Child {
     pub fn rss_bytes(&self) -> Option<u64> {
         None
     }
+}
+
+fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    cell.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The members of process group `pgid`.
+#[cfg(target_os = "macos")]
+fn group_pids(pgid: i32) -> Vec<i32> {
+    let mut pids = [0i32; 1024];
+    // SAFETY: the buffer is `pids`, and its size in bytes is passed.
+    let count = unsafe {
+        libc::proc_listpgrppids(
+            pgid,
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as i32,
+        )
+    };
+    // Unlike `proc_listpids`, this returns how many pids it wrote.
+    pids[..(count.max(0) as usize).min(pids.len())].to_vec()
+}
+
+/// The direct children of `pid`.
+#[cfg(target_os = "macos")]
+fn child_pids(pid: i32) -> Vec<i32> {
+    let mut pids = [0i32; 1024];
+    // SAFETY: the buffer is `pids`, and its size in bytes is passed.
+    let count = unsafe {
+        libc::proc_listchildpids(
+            pid,
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as i32,
+        )
+    };
+    pids[..(count.max(0) as usize).min(pids.len())].to_vec()
+}
+
+/// Every process below `seeds`, to any depth, the seeds not included.
+#[cfg(target_os = "macos")]
+fn descendants_of(seeds: &[i32]) -> Vec<i32> {
+    let mut seen: HashSet<i32> = seeds.iter().copied().collect();
+    let mut queue: VecDeque<i32> = seeds.iter().copied().collect();
+    let mut found = Vec::new();
+    while let Some(pid) = queue.pop_front() {
+        for child in child_pids(pid) {
+            if found.len() < MAX_DESCENDANTS && seen.insert(child) {
+                found.push(child);
+                queue.push_back(child);
+            }
+        }
+    }
+    found
+}
+
+/// When process `pid` began, `None` if it isn't there.
+#[cfg(target_os = "macos")]
+fn started(pid: i32) -> Option<(u64, u64)> {
+    // SAFETY: `info` is a zeroed `proc_bsdinfo` and its size is passed.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    (got == size).then_some((info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
 impl Drop for Child {

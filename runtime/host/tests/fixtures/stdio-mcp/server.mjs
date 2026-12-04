@@ -70,15 +70,27 @@ const tools = {
     schema: { ms: { type: "number" } },
     run: ({ ms }) => new Promise((resolve) => setTimeout(() => resolve(text("slept")), ms)),
   },
-  spawn_child: {
-    description: "Starts a long-lived grandchild; returns both pids.",
+  pid: {
+    description: "The server's own process id.",
     schema: {},
-    run: async () => {
-      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-        stdio: "ignore",
-      });
-      return text(`${process.pid} ${child.pid}`);
-    },
+    run: async () => text(process.pid),
+  },
+  spawn_child: {
+    description:
+      "Starts a long-lived grandchild, in its own session when `detached`; returns both pids, or the error.",
+    schema: { detached: { type: "boolean" } },
+    run: ({ detached }) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+          stdio: "ignore",
+          detached: Boolean(detached),
+        });
+        child.on("error", (error) => resolve(text(error.message, true)));
+        child.on("spawn", () => {
+          child.unref();
+          resolve(text(`${process.pid} ${child.pid}`));
+        });
+      }),
   },
 };
 

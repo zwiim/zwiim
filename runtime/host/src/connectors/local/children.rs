@@ -822,6 +822,7 @@ fn launch_spec(plan: &Plan) -> Result<LaunchSpec, ConnectorError> {
         read_only_folders,
         proxy_port: plan.proxy_port,
         env: child_env(&plan.home, &plan.tmp, &path_dirs, &plan.proxy_url, &extra),
+        allow_subprocesses: false,
     })
 }
 
