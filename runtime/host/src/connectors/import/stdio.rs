@@ -340,9 +340,9 @@ fn map_paths(value: &str, folders: &mut Vec<PlannedFolder>) -> String {
             folders.push(PlannedFolder {
                 name: name.clone(),
                 path: folder,
-                // What the server may do isn't in the file; the person sees
-                // the switch when approving.
-                write: true,
+                // What the server may do isn't in the file. It starts as
+                // read-only; the person turns writing on when approving.
+                write: false,
             });
             name
         }

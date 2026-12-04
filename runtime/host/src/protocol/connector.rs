@@ -1546,7 +1546,10 @@ async fn import_local(
             .iter()
             .map(|f| FolderSlot {
                 name: f.name.clone(),
-                write: f.write,
+                // The agent's file doesn't say whether the server writes, so
+                // it may be allowed to. What it is allowed is the person's
+                // choice, which starts as read-only.
+                write: true,
             })
             .collect(),
         keys: plan.keys.iter().map(|k| k.name.clone()).collect(),

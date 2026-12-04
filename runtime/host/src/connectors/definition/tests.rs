@@ -645,6 +645,46 @@ fn folder_home_itself_is_refused() {
     );
 }
 
+#[test]
+fn folders_that_keep_sign_ins_or_app_data_are_refused_with_what_is_inside_them() {
+    let home = Home::new();
+    for sealed in [
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".azure",
+        ".config",
+        ".docker",
+        ".kube",
+        ".claude",
+        ".codex",
+        ".gemini",
+        "Library",
+        "Library/Application Support/Google/Chrome",
+        "Library/Keychains",
+        ".config/gcloud",
+        ".aws/sso/cache",
+    ] {
+        std::fs::create_dir_all(home.path(sealed)).unwrap();
+        assert_eq!(
+            home.approve(&home.path(sealed)),
+            Err(FolderError::Refused),
+            "{sealed}"
+        );
+        assert_eq!(
+            home.approve(Path::new(&format!("~/{sealed}"))),
+            Err(FolderError::Refused),
+            "~/{sealed}"
+        );
+    }
+    // Ordinary folders, and one that only looks like a dot folder, are fine.
+    std::fs::create_dir_all(home.path(".config-backup")).unwrap();
+    std::fs::create_dir_all(home.path("Libraries")).unwrap();
+    for plain in ["notes", "Documents/work", ".config-backup", "Libraries"] {
+        assert!(home.approve(&home.path(plain)).is_ok(), "{plain}");
+    }
+}
+
 fn local_server() -> LocalConnector {
     LocalConnector {
         name: " Notes ".into(),

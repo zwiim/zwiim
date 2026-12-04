@@ -813,6 +813,8 @@ async fn an_npx_server_is_scanned_with_what_it_needs_and_imported_with_what_the_
         )])
     );
     assert_eq!(local["folders"][0]["path"], notes.path().to_str().unwrap());
+    // Imported folders start read-only; the person turns writing on.
+    assert_eq!(local["folders"][0]["write"], false);
     assert_eq!(
         local["keys"],
         json!([
@@ -860,6 +862,8 @@ async fn an_npx_server_is_scanned_with_what_it_needs_and_imported_with_what_the_
     let connector = &listed["connectors"][0];
     assert_eq!(connector["local"]["package"]["version"], "1.0.0");
     assert_eq!(connector["local"]["folders"][0]["write"], false);
+    // Writing can still be turned on later.
+    assert_eq!(connector["local"]["folders"][0]["can_write"], true);
     assert!(connector["local"]["folders"][0]["path"].is_string());
     assert_eq!(rig.secrets.names().len(), 2);
     clean(&listed);

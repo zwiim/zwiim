@@ -787,12 +787,12 @@ fn import_npx_with_path_makes_folder_slot() {
             PlannedFolder {
                 name: "my_notes".into(),
                 path,
-                write: true
+                write: false
             },
             PlannedFolder {
                 name: "Documents".into(),
                 path: "~/Documents".into(),
-                write: true
+                write: false
             },
         ]
     );

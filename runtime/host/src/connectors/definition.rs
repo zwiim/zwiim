@@ -756,15 +756,18 @@ pub enum FolderError {
     Missing,
     #[error("that isn't a folder")]
     NotAFolder,
-    #[error("a connector can't use a folder that holds keys, system files or Zwiim's own data, or is your home folder or the disk")]
+    #[error("a connector can't use a folder that holds keys, sign-ins, app data, system files or Zwiim's own data, or is your home folder or the disk")]
     Refused,
 }
 
 /// The folder the user picked, as a local server may be given it: `~`
 /// expanded and symlinks resolved, so what is checked is where the server
 /// would really read and write. Refused when it is the disk, the user's home
-/// folder, `~/.ssh`, `~/Library/Keychains`, `~/.gnupg`, Zwiim's data, the
-/// system, or any folder that holds one of those, or lies inside one.
+/// folder, anything in `~/Library` (browser profiles, keychains), the folders
+/// tools keep keys and sign-ins in (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`,
+/// `~/.config`, `~/.docker`, `~/.kube`, `~/.claude`, `~/.codex`,
+/// `~/.gemini`), Zwiim's data, the system, or any folder that holds one of
+/// those, or lies inside one.
 pub fn approve_folder(path: &Path) -> Result<PathBuf, FolderError> {
     let home = dirs::home_dir().ok_or(FolderError::Refused)?;
     approve_folder_in(path, &home, &zwiim_data_dirs())
@@ -779,6 +782,13 @@ pub(crate) fn zwiim_data_dirs() -> Vec<PathBuf> {
     data.extend(dirs::data_dir().map(|d| d.join("com.zwiim.app")));
     data
 }
+
+/// Folders of the user's home that hold keys, sign-ins or app data: what a
+/// server must never be given, whatever it asks for.
+const SEALED_IN_HOME: &[&str] = &[
+    ".ssh", ".gnupg", ".aws", ".azure", ".config", ".docker", ".kube", ".claude", ".codex",
+    ".gemini", "Library",
+];
 
 pub(crate) fn approve_folder_in(
     path: &Path,
@@ -799,16 +809,12 @@ pub(crate) fn approve_folder_in(
     // A path that doesn't exist (yet) is compared as written.
     let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
     let home = real(home.to_path_buf());
-    let sealed: Vec<PathBuf> = [
-        home.join(".ssh"),
-        home.join("Library/Keychains"),
-        home.join(".gnupg"),
-        PathBuf::from("/System"),
-        PathBuf::from("/private/var/db"),
-    ]
-    .into_iter()
-    .chain(data.iter().cloned().map(real))
-    .collect();
+    let sealed: Vec<PathBuf> = SEALED_IN_HOME
+        .iter()
+        .map(|name| home.join(name))
+        .chain([PathBuf::from("/System"), PathBuf::from("/private/var/db")])
+        .chain(data.iter().cloned().map(real))
+        .collect();
     // Inside a sealed folder, or holding one (reading a folder reads what is
     // in it), or the home folder or something that holds it, including the disk.
     let refused = sealed
