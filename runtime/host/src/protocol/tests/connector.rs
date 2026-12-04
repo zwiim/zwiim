@@ -2087,22 +2087,27 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
         .any(|window| window == needle.as_bytes())
 }
 
-fn keys(scan: &Value) -> Vec<&str> {
+fn names(scan: &Value) -> Vec<&str> {
     scan["servers"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|s| s["key"].as_str().unwrap())
+        .map(|s| s["name"].as_str().unwrap())
         .collect()
 }
 
-fn found<'a>(scan: &'a Value, key: &str) -> &'a Value {
+fn found<'a>(scan: &'a Value, name: &str) -> &'a Value {
     scan["servers"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["key"] == key)
-        .unwrap_or_else(|| panic!("no {key} in {scan}"))
+        .find(|s| s["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} in {scan}"))
+}
+
+/// The key a scan gave the server called `name`.
+fn key_of(scan: &Value, name: &str) -> String {
+    found(scan, name)["key"].as_str().unwrap().to_string()
 }
 
 #[tokio::test]
@@ -2117,7 +2122,7 @@ async fn a_scan_lists_what_the_agents_have_and_why_some_cannot_be_imported() {
     }
     assert_eq!(scan["warnings"], json!([]));
     assert_eq!(
-        keys(&scan),
+        names(&scan),
         [
             "codexonly",
             "envkey",
@@ -2189,7 +2194,7 @@ async fn a_server_already_added_is_listed_as_added_and_cannot_be_imported_again(
         &home,
         h.ok(
             "connector.import.apply",
-            json!({ "imports": [{ "key": "open" }] }),
+            json!({ "imports": [{ "key": key_of(&scan, "open") }] }),
         ),
     )
     .await;
@@ -2205,17 +2210,19 @@ async fn an_imported_literal_key_goes_to_the_keychain_and_nowhere_else() {
     let (h, secrets) = connected_host().await;
     let claude_before = read_text(&home, ".claude.json");
     let codex_before = read_text(&home, ".codex/config.toml");
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
+    let key = key_of(&scan, "keyed");
     let applied = in_home(
         &home,
         h.ok(
             "connector.import.apply",
-            json!({ "imports": [{ "key": "keyed", "label": "Work" }] }),
+            json!({ "imports": [{ "key": key, "label": "Work" }] }),
         ),
     )
     .await;
     assert!(!applied.to_string().contains(LITERAL), "{applied}");
     let result = &applied["results"][0];
-    assert_eq!(result["key"], "keyed");
+    assert_eq!(result["key"], key);
     assert_eq!(result["error"], Value::Null);
     assert_eq!(result["removed_from"], Value::Null);
     assert_eq!(result["removal_error"], Value::Null);
@@ -2270,13 +2277,14 @@ async fn an_imported_literal_key_goes_to_the_keychain_and_nowhere_else() {
 async fn removing_from_the_agents_is_only_when_asked_and_only_that_server() {
     let home = agents_home();
     let (h, _) = connected_host().await;
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
     let applied = in_home(
         &home,
         h.ok(
             "connector.import.apply",
             json!({ "imports": [
-                { "key": "open", "remove_from_agents": true },
-                { "key": "other", "remove_from_agents": false },
+                { "key": key_of(&scan, "open"), "remove_from_agents": true },
+                { "key": key_of(&scan, "other"), "remove_from_agents": false },
             ] }),
         ),
     )
@@ -2315,7 +2323,7 @@ async fn removing_from_the_agents_is_only_when_asked_and_only_that_server() {
     let list = ok(&h, "connector.list", json!({})).await;
     assert_eq!(list["connectors"].as_array().unwrap().len(), 2);
     let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
-    assert!(!keys(&scan).contains(&"open"));
+    assert!(!names(&scan).contains(&"open"));
     assert_eq!(found(&scan, "other")["added_as"], "other");
 }
 
@@ -2325,12 +2333,13 @@ async fn a_removal_that_fails_is_reported_and_does_not_undo_the_import() {
     let home = agents_home();
     let (h, _) = connected_host().await;
     let path = home.path().join(".claude.json");
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
     let applied = in_home(
         &home,
         h.ok(
             "connector.import.apply",
-            json!({ "imports": [{ "key": "other", "remove_from_agents": true }] }),
+            json!({ "imports": [{ "key": key_of(&scan, "other"), "remove_from_agents": true }] }),
         ),
     )
     .await;
@@ -2352,18 +2361,20 @@ async fn a_removal_that_fails_is_reported_and_does_not_undo_the_import() {
 async fn each_import_stands_alone() {
     let home = agents_home();
     let (h, secrets) = connected_host().await;
+    let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
+    let key = |name: &str| key_of(&scan, name);
     let applied = in_home(
         &home,
         h.ok(
             "connector.import.apply",
             json!({ "imports": [
                 { "key": "nope" },
-                { "key": "prog", "remove_from_agents": true },
-                { "key": "envkey" },
-                { "key": "legacy" },
-                { "key": "other", "label": "" },
-                { "key": "keyed" },
-                { "key": "keyed" },
+                { "key": key("prog"), "remove_from_agents": true },
+                { "key": key("envkey") },
+                { "key": key("legacy") },
+                { "key": key("other"), "label": "" },
+                { "key": key("keyed") },
+                { "key": key("keyed") },
             ] }),
         ),
     )
@@ -2443,5 +2454,5 @@ async fn an_agent_file_that_cannot_be_read_is_a_warning_with_no_key_or_path_in_i
     assert!(!text.contains("CODEXSECRET"));
     assert!(!text.contains(home.path().to_str().unwrap()));
     // Claude Code's are still listed.
-    assert!(keys(&scan).contains(&"open"));
+    assert!(names(&scan).contains(&"open"));
 }

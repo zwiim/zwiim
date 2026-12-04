@@ -2594,7 +2594,7 @@ export interface RegistryEntry {
 
 /** A server found in one of the Host user's agents' settings (revision 61, capability `connector.import`). No key is in it. */
 export interface ImportCandidate {
-  /** What `connector.import.apply` takes; stable between scans. */
+  /** What `connector.import.apply` takes. Opaque: stable between scans until what it names changes, and then it names nothing (`not_found`), never another server. */
   key: string;
   /** The agents whose settings have it, as people know them (`Claude Code`). */
   agents: string[];

@@ -18,7 +18,7 @@ use url::Url;
 
 use super::definition::{self, DefinitionError, UserAuth, UserConnector};
 use super::egress::NetworkClass;
-use crate::commands::mcp::{self, McpAppType};
+use crate::commands::mcp::{self, EntryTable, McpAppType};
 
 /// The longest a server's name is, as a connector's name is.
 const MAX_NAME: usize = 80;
@@ -70,8 +70,11 @@ impl Credential {
 /// A server found, as a client sees it. Holds no secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
-    /// Stable between scans: the server's name in the agents' files, with
-    /// `#2`… when two agents use one name for different servers.
+    /// The server's name and a short mark of exactly what was found: its
+    /// address and which agents' settings hold it, where. Stable between scans
+    /// while that holds, and gone when it doesn't, so a key from an earlier
+    /// scan finds the server it showed or nothing, never another one of the
+    /// same name. The mark can't be turned back into the address.
     pub key: String,
     /// The agents whose settings have it, as people know them.
     pub agents: Vec<String>,
@@ -116,13 +119,23 @@ pub struct Plan {
     pub secret: Option<Secret>,
 }
 
+/// An agent whose settings have a server, and where in them it sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Holder {
+    pub app: McpAppType,
+    /// The agent as people know it.
+    pub agent: &'static str,
+    /// The table it was read from, for an agent that has more than one.
+    pub table: Option<EntryTable>,
+}
+
 /// A server found, with what importing it needs.
 #[derive(Debug)]
 pub struct Found {
     pub candidate: Candidate,
     /// Its name in each agent's file (the same in all of them).
     pub server_id: String,
-    pub agents: Vec<(McpAppType, &'static str)>,
+    pub agents: Vec<Holder>,
     /// `Some` when `candidate.importable`.
     pub plan: Option<Plan>,
     /// The address, normalized, for telling a second import of it apart.
@@ -132,7 +145,7 @@ pub struct Found {
 impl Found {
     /// `agent:codex`: where a connector made from this came from.
     pub fn source_ref(&self) -> String {
-        let app = self.agents.first().map(|(app, _)| *app);
+        let app = self.agents.first().map(|holder| holder.app);
         let wire = app
             .and_then(|app| serde_json::to_value(app).ok())
             .and_then(|v| v.as_str().map(str::to_string))
@@ -175,7 +188,7 @@ pub fn normalize(url: &str) -> Option<String> {
 pub fn read(taken: &[Taken]) -> Read {
     struct Variant {
         classified: Classified,
-        agents: Vec<(McpAppType, &'static str)>,
+        agents: Vec<Holder>,
     }
     let mut warnings = Vec::new();
     let mut by_name: BTreeMap<String, BTreeMap<String, Variant>> = BTreeMap::new();
@@ -186,8 +199,8 @@ pub fn read(taken: &[Taken]) -> Read {
                 message: scrub(message),
             });
         }
-        for (id, spec) in &agent.servers {
-            let classified = classify(spec);
+        for (id, scanned) in &agent.servers {
+            let classified = classify(&scanned.spec);
             by_name
                 .entry(id.clone())
                 .or_default()
@@ -197,13 +210,18 @@ pub fn read(taken: &[Taken]) -> Read {
                     agents: Vec::new(),
                 })
                 .agents
-                .push((agent.app, agent.agent));
+                .push(Holder {
+                    app: agent.app,
+                    agent: agent.agent,
+                    table: scanned.table,
+                });
         }
     }
 
     let mut found = Vec::new();
     for (id, variants) in by_name {
-        for (i, variant) in variants.into_values().enumerate() {
+        for variant in variants.into_values() {
+            let key = key_of(&id, &variant.classified.identity, &variant.agents);
             let Classified {
                 transport,
                 url,
@@ -230,12 +248,8 @@ pub fn read(taken: &[Taken]) -> Read {
             }
             found.push(Found {
                 candidate: Candidate {
-                    key: if i == 0 {
-                        id.clone()
-                    } else {
-                        format!("{id}#{}", i + 1)
-                    },
-                    agents: variant.agents.iter().map(|(_, n)| n.to_string()).collect(),
+                    key,
+                    agents: variant.agents.iter().map(|h| h.agent.to_string()).collect(),
                     name,
                     url,
                     transport,
@@ -263,11 +277,11 @@ pub struct Removal {
 
 /// Removes server `server_id` from each of `agents`, and from nothing
 /// else. A failure on one agent doesn't stop the next. Blocking.
-pub fn remove(server_id: &str, agents: &[(McpAppType, &'static str)]) -> Removal {
+pub fn remove(server_id: &str, agents: &[Holder]) -> Removal {
     let mut removal = Removal::default();
     let mut errors = Vec::new();
-    for (app, agent) in agents {
-        match mcp::remove_server_from_agent(*app, server_id) {
+    for Holder { app, agent, table } in agents {
+        match mcp::remove_server_from_agent(*app, server_id, *table) {
             Ok(true) => removal.removed_from.push((*agent).to_string()),
             Ok(false) => {}
             Err(e) => {
@@ -283,6 +297,31 @@ pub fn remove(server_id: &str, agents: &[(McpAppType, &'static str)]) -> Removal
         removal.error = Some(errors.join("; "));
     }
     removal
+}
+
+/// `name#` and twelve hex digits made from the name, what the server is and
+/// where each agent holds it. The address may carry a key, so it only goes in
+/// salted with something that lives as long as this process: the mark is
+/// stable while the Host runs, which is as long as a scan and its import need.
+fn key_of(name: &str, identity: &str, holders: &[Holder]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::sync::OnceLock;
+    static SALT: OnceLock<[u8; 16]> = OnceLock::new();
+    let mut hash = Sha256::new();
+    hash.update(SALT.get_or_init(rand::random));
+    for part in [name, identity] {
+        hash.update(part.as_bytes());
+        hash.update([0]);
+    }
+    for holder in holders {
+        hash.update(format!("{:?}/{:?}", holder.app, holder.table).as_bytes());
+        hash.update([0]);
+    }
+    let mark: String = hash.finalize()[..6]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{name}#{mark}")
 }
 
 // ── one server ───────────────────────────────────────────────────────────

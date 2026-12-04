@@ -136,11 +136,26 @@ fn scan_in(home: &Path, taken: &[Taken]) -> Read {
     temp_env::with_vars(pinned(home), || read(taken))
 }
 
-fn candidate<'a>(read: &'a Read, key: &str) -> &'a Candidate {
-    &read
-        .find(key)
-        .unwrap_or_else(|| panic!("no {key} in {:?}", read.found))
-        .candidate
+fn holder(app: McpAppType, agent: &'static str) -> Holder {
+    Holder {
+        app,
+        agent,
+        table: None,
+    }
+}
+
+/// The one server found under `name`.
+pub(crate) fn found<'a>(read: &'a Read, name: &str) -> &'a Found {
+    let mut named = read.found.iter().filter(|f| f.server_id == name);
+    let one = named
+        .next()
+        .unwrap_or_else(|| panic!("no {name} in {:?}", read.found));
+    assert!(named.next().is_none(), "more than one {name}");
+    one
+}
+
+fn candidate<'a>(read: &'a Read, name: &str) -> &'a Candidate {
+    &found(read, name).candidate
 }
 
 #[test]
@@ -198,19 +213,19 @@ fn a_literal_key_is_planned_for_the_keychain_and_never_listed() {
     fixtures(home.path());
     let read = scan_in(home.path(), &[]);
 
-    let github = read.find("github").unwrap();
+    let github = found(&read, "github");
     assert_eq!(github.candidate.credential, Credential::Key);
     let plan = github.plan.as_ref().unwrap();
     assert!(matches!(plan.server.auth, UserAuth::Bearer));
     assert_eq!(plan.secret.as_ref().unwrap().expose(), "ghp_LITERALSECRET");
     assert_eq!(plan.server.network, NetworkClass::Public);
 
-    let codex = read.find("codexkey").unwrap().plan.as_ref().unwrap();
+    let codex = found(&read, "codexkey").plan.as_ref().unwrap();
     assert!(matches!(codex.server.auth, UserAuth::Bearer));
     assert_eq!(codex.secret.as_ref().unwrap().expose(), "CODEXSECRET");
 
     // A key in a header of its own name goes in that header, whole.
-    let gemini = read.find("gemhttp").unwrap();
+    let gemini = found(&read, "gemhttp");
     assert_eq!(gemini.candidate.credential, Credential::Key);
     let plan = gemini.plan.as_ref().unwrap();
     assert!(matches!(&plan.server.auth, UserAuth::Header { header } if header == "X-Api-Key"));
@@ -242,7 +257,7 @@ fn a_key_read_from_the_environment_is_not_importable() {
             .as_deref()
             .unwrap()
             .contains("environment variable"));
-        assert!(read.find(key).unwrap().plan.is_none());
+        assert!(found(&read, key).plan.is_none());
     }
 }
 
@@ -290,7 +305,7 @@ fn a_server_a_connector_already_reaches_is_marked_added() {
     assert!(!deepwiki.importable);
     assert_eq!(deepwiki.added_as.as_deref(), Some("DeepWiki"));
     assert!(deepwiki.reason.as_deref().unwrap().contains("DeepWiki"));
-    assert!(read.find("deepwiki").unwrap().plan.is_none());
+    assert!(found(&read, "deepwiki").plan.is_none());
     assert!(candidate(&read, "github").importable);
 }
 
@@ -332,30 +347,74 @@ fn one_name_for_two_servers_gets_a_key_each() {
         r#"{"mcpServers": {"docs": {"httpUrl": "https://b.example.com/mcp"}}}"#,
     );
     let read = scan_in(home.path(), &[]);
-    let first = read.find("docs").unwrap();
-    let second = read.find("docs#2").unwrap();
-    assert_ne!(first.candidate.url, second.candidate.url);
+    assert_eq!(read.found.len(), 2);
+    let (a, b) = (&read.found[0], &read.found[1]);
+    assert_ne!(a.candidate.key, b.candidate.key);
+    assert_ne!(a.candidate.url, b.candidate.url);
     // Each removes from its own agent only.
-    assert_eq!(first.agents.len(), 1);
-    assert_eq!(second.agents.len(), 1);
-    assert_ne!(first.agents[0].0, second.agents[0].0);
-    // The same scan again gives the same keys.
+    assert_eq!(a.agents.len(), 1);
+    assert_eq!(b.agents.len(), 1);
+    assert_ne!(a.agents[0].app, b.agents[0].app);
+    // The same scan again gives the same keys, and a key shows no address.
     let again = scan_in(home.path(), &[]);
-    assert_eq!(
-        read.found
-            .iter()
-            .map(|f| &f.candidate.key)
-            .collect::<Vec<_>>(),
-        again
-            .found
-            .iter()
-            .map(|f| &f.candidate.key)
-            .collect::<Vec<_>>()
+    for found in &read.found {
+        assert!(found.candidate.key.starts_with("docs#"));
+        assert!(!found.candidate.key.contains("example"));
+        assert_eq!(
+            again.find(&found.candidate.key).unwrap().candidate.url,
+            found.candidate.url
+        );
+    }
+}
+
+#[test]
+fn a_key_from_one_scan_never_finds_another_server_of_the_same_name() {
+    let home = tempfile::tempdir().unwrap();
+    put(
+        home.path(),
+        ".claude.json",
+        r#"{"mcpServers": {"docs": {"type": "http", "url": "https://a.example.com/mcp"}}}"#,
     );
-    assert_eq!(
-        read.find("docs").unwrap().candidate.url,
-        again.find("docs").unwrap().candidate.url
+    let shown = found(&scan_in(home.path(), &[]), "docs")
+        .candidate
+        .key
+        .clone();
+
+    // Another agent gets a server of that name whose address sorts first.
+    put(
+        home.path(),
+        ".gemini/settings.json",
+        r#"{"mcpServers": {"docs": {"httpUrl": "https://0.example.com/mcp"}}}"#,
     );
+    let gemini_before = fs::read(home.path().join(".gemini/settings.json")).unwrap();
+    let read = scan_in(home.path(), &[]);
+    let original = read.find(&shown).expect("the server that was shown");
+    assert_eq!(
+        original.candidate.url.as_deref(),
+        Some("https://a.example.com/mcp")
+    );
+    assert_eq!(original.candidate.agents, ["Claude Code"]);
+    let removal = temp_env::with_vars(pinned(home.path()), || {
+        remove(&original.server_id, &original.agents)
+    });
+    assert_eq!(removal.removed_from, ["Claude Code"]);
+    assert_eq!(
+        fs::read(home.path().join(".gemini/settings.json")).unwrap(),
+        gemini_before
+    );
+
+    // A second agent that comes to hold the same server isn't what was shown.
+    put(
+        home.path(),
+        ".claude.json",
+        r#"{"mcpServers": {"docs": {"type": "http", "url": "https://a.example.com/mcp"}}}"#,
+    );
+    put(
+        home.path(),
+        ".gemini/settings.json",
+        r#"{"mcpServers": {"docs": {"httpUrl": "https://a.example.com/mcp"}}}"#,
+    );
+    assert!(scan_in(home.path(), &[]).find(&shown).is_none());
 }
 
 #[test]
@@ -445,7 +504,7 @@ fn removing_a_server_takes_only_it_out_of_only_its_agents_files() {
     let opencode_before = fs::read(home.path().join(".config/opencode/opencode.json")).unwrap();
 
     let read = scan_in(home.path(), &[]);
-    let deepwiki = read.find("deepwiki").unwrap();
+    let deepwiki = found(&read, "deepwiki");
     let removal = temp_env::with_vars(pinned(home.path()), || {
         remove(&deepwiki.server_id, &deepwiki.agents)
     });
@@ -484,7 +543,10 @@ fn removing_a_server_takes_only_it_out_of_only_its_agents_files() {
     );
 
     // And a scan no longer finds it.
-    assert!(scan_in(home.path(), &[]).find("deepwiki").is_none());
+    assert!(scan_in(home.path(), &[])
+        .found
+        .iter()
+        .all(|f| f.server_id != "deepwiki"));
 }
 
 #[cfg(unix)]
@@ -508,8 +570,8 @@ fn removing_rewrites_a_file_in_one_step_keeping_its_mode_and_links() {
         remove(
             "deepwiki",
             &[
-                (McpAppType::ClaudeCode, "Claude Code"),
-                (McpAppType::Codex, "Codex"),
+                holder(McpAppType::ClaudeCode, "Claude Code"),
+                holder(McpAppType::Codex, "Codex"),
             ],
         )
     });
@@ -556,8 +618,8 @@ fn removing_from_an_unreadable_file_fails_and_leaves_it_as_it_was() {
         remove(
             "deepwiki",
             &[
-                (McpAppType::ClaudeCode, "Claude Code"),
-                (McpAppType::Codex, "Codex"),
+                holder(McpAppType::ClaudeCode, "Claude Code"),
+                holder(McpAppType::Codex, "Codex"),
             ],
         )
     });
@@ -568,6 +630,103 @@ fn removing_from_an_unreadable_file_fails_and_leaves_it_as_it_was() {
     assert!(!error.contains("ENVPROGRAMSECRET"), "{error}");
     assert_eq!(
         fs::read_to_string(home.path().join(".claude.json")).unwrap(),
+        broken
+    );
+}
+
+/// Scans, then removes the one server named `name` as the scan showed it.
+fn scan_and_remove(home: &Path, name: &str) -> (Candidate, Removal) {
+    temp_env::with_vars(pinned(home), || {
+        let read = read(&[]);
+        let server = found(&read, name);
+        (
+            server.candidate.clone(),
+            remove(&server.server_id, &server.agents),
+        )
+    })
+}
+
+#[test]
+fn removing_from_codex_leaves_a_same_named_entry_in_its_other_table() {
+    let home = tempfile::tempdir().unwrap();
+    put(
+        home.path(),
+        ".codex/config.toml",
+        "[mcp_servers.dup]\nurl = \"https://one.example.com/mcp\"\n\n[mcp.servers.dup]\nurl = \"https://two.example.com/mcp\"\n",
+    );
+    let (shown, removal) = scan_and_remove(home.path(), "dup");
+    assert_eq!(shown.url.as_deref(), Some("https://one.example.com/mcp"));
+    assert_eq!(removal.removed_from, ["Codex"]);
+    assert_eq!(
+        fs::read_to_string(home.path().join(".codex/config.toml")).unwrap(),
+        "\n[mcp.servers.dup]\nurl = \"https://two.example.com/mcp\"\n"
+    );
+
+    // The one that was left shows up next.
+    let read = scan_in(home.path(), &[]);
+    assert_eq!(
+        candidate(&read, "dup").url.as_deref(),
+        Some("https://two.example.com/mcp")
+    );
+}
+
+#[test]
+fn removing_from_opencode_takes_the_table_it_reads_and_leaves_the_other() {
+    let home = tempfile::tempdir().unwrap();
+    put(
+        home.path(),
+        ".config/opencode/opencode.json",
+        r#"{
+  "mcpServers": { "dup": { "type": "http", "url": "https://ignored.example.com/mcp" } },
+  "mcp": { "dup": { "type": "remote", "url": "https://read.example.com/mcp", "enabled": true } }
+}"#,
+    );
+    // OpenCode reads `mcp`, so that is the one shown, and the one taken out.
+    let (shown, removal) = scan_and_remove(home.path(), "dup");
+    assert_eq!(shown.url.as_deref(), Some("https://read.example.com/mcp"));
+    assert_eq!(removal.removed_from, ["OpenCode"]);
+    let after = read_json(home.path(), ".config/opencode/opencode.json");
+    assert_eq!(after["mcp"], json!({}));
+    assert_eq!(
+        after["mcpServers"],
+        json!({ "dup": { "type": "http", "url": "https://ignored.example.com/mcp" } })
+    );
+}
+
+#[test]
+fn a_server_only_in_opencodes_other_table_is_removed_from_that_table() {
+    let home = tempfile::tempdir().unwrap();
+    put(
+        home.path(),
+        ".config/opencode/opencode.json",
+        r#"{
+  "mcpServers": { "solo": { "type": "http", "url": "https://solo.example.com/mcp" } },
+  "mcp": { "other": { "type": "remote", "url": "https://other.example.com/mcp" } }
+}"#,
+    );
+    let (_, removal) = scan_and_remove(home.path(), "solo");
+    assert_eq!(removal.removed_from, ["OpenCode"]);
+    let after = read_json(home.path(), ".config/opencode/opencode.json");
+    assert_eq!(after["mcpServers"], json!({}));
+    assert!(after["mcp"]["other"].is_object());
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_read_does_not_fail_a_removal_that_worked() {
+    let home = tempfile::tempdir().unwrap();
+    fixtures(home.path());
+    let broken = "{ not json, sk-ENVPROGRAMSECRET";
+    put(home.path(), ".claude/settings.json", broken);
+
+    let (_, removal) = scan_and_remove(home.path(), "github");
+    assert_eq!(removal.removed_from, ["Claude Code"]);
+    assert_eq!(removal.error, None);
+    assert!(!read_json(home.path(), ".claude.json")["mcpServers"]
+        .as_object()
+        .unwrap()
+        .contains_key("github"));
+    assert_eq!(
+        fs::read_to_string(home.path().join(".claude/settings.json")).unwrap(),
         broken
     );
 }
