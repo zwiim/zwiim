@@ -44,11 +44,15 @@ const FD_SWEEP_MAX: i32 = 65_536;
 /// bundle a Python looks for. None holds user data.
 const SYSTEM_READ: &[&str] = &["/usr/lib", "/System/Library", "/private/etc/ssl"];
 
-/// Single files a Homebrew OpenSSL reads when Node starts; Node stops with an
-/// error when it can't open its configuration.
+/// Single files a Homebrew OpenSSL reads: its configuration when Node starts,
+/// which Node stops with an error without, and its CA bundle, which a Node
+/// built on it checks servers' certificates against. Without the bundle every
+/// HTTPS request fails with `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`.
 const OPENSSL_CONFIG: &[&str] = &[
     "/opt/homebrew/etc/openssl@3/openssl.cnf",
     "/usr/local/etc/openssl@3/openssl.cnf",
+    "/opt/homebrew/etc/ca-certificates/cert.pem",
+    "/usr/local/etc/ca-certificates/cert.pem",
 ];
 
 /// Why local connectors can't run here.

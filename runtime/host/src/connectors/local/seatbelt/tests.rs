@@ -60,6 +60,8 @@ fn profile_golden_snippet() {
   (subpath "/private/etc/ssl")
   (literal "/opt/homebrew/etc/openssl@3/openssl.cnf")
   (literal "/usr/local/etc/openssl@3/openssl.cnf")
+  (literal "/opt/homebrew/etc/ca-certificates/cert.pem")
+  (literal "/usr/local/etc/ca-certificates/cert.pem")
 )
 "#;
     assert!(text.contains(expected), "{text}");
