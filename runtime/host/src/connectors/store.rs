@@ -1,6 +1,10 @@
 //! Connector records in the Host database: definitions, connectors, the
-//! endpoints each connector may reach and each connector's tool snapshot. Credentials are never here; they
+//! endpoints each connector may reach and each connector's tool snapshot. A
+//! local connector also keeps its approved folders, the hosts it was refused
+//! and its install lock here. Credentials are never here; they
 //! live in the OS keychain.
+
+use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
@@ -9,6 +13,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::budget;
@@ -17,7 +22,10 @@ use super::definition::{
 };
 use super::egress::{EndpointRule, NetworkClass};
 use super::upstream::ToolDefinition;
-use crate::db::entities::{connector, connector_definition, connector_endpoint, connector_tool};
+use crate::db::entities::{
+    connector, connector_blocked_host, connector_definition, connector_endpoint, connector_folder,
+    connector_install, connector_tool,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -231,10 +239,14 @@ struct Revocation {
     done: Vec<RevocationStep>,
 }
 
-/// `connector_endpoint.source` of an origin the definition lists, and of one
-/// a sign-in found.
+/// `connector_endpoint.source` of an origin the definition lists, of one a
+/// sign-in found, and of one the user allowed a local server to reach.
 const DEFINITION_SOURCE: &str = "definition";
 const DISCOVERED_SOURCE: &str = "discovered";
+const USER_SOURCE: &str = "user";
+/// The most refused hosts kept per connector; a server that tries many
+/// replaces the oldest.
+const MAX_BLOCKED_HOSTS: usize = 100;
 
 const MAX_LABEL: usize = 40;
 const MAX_SLUG: usize = 32;
@@ -853,6 +865,270 @@ pub async fn record_revocation(
     .update(conn)
     .await?;
     Ok(())
+}
+
+/// A folder the user approved for a local connector's slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovedFolder {
+    pub name: String,
+    pub path: PathBuf,
+    pub write: bool,
+}
+
+/// Replaces connector `id`'s approved folders with `folders`, as
+/// `(slot name, path, write)`. The caller has approved each path.
+pub async fn set_folders(
+    conn: &DatabaseConnection,
+    id: &str,
+    folders: &[(String, PathBuf, bool)],
+) -> Result<(), StoreError> {
+    let txn = conn.begin().await?;
+    connector_in(&txn, id).await?;
+    connector_folder::Entity::delete_many()
+        .filter(connector_folder::Column::ConnectorId.eq(id))
+        .exec(&txn)
+        .await?;
+    for (name, path, write) in folders {
+        let path = path
+            .to_str()
+            .ok_or_else(|| StoreError::Corrupt("a folder path isn't text".into()))?;
+        connector_folder::ActiveModel {
+            connector_id: Set(id.into()),
+            name: Set(name.clone()),
+            path: Set(path.into()),
+            write: Set(*write),
+        }
+        .insert(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Connector `id`'s approved folders, by slot name.
+pub async fn folders(
+    conn: &impl ConnectionTrait,
+    id: &str,
+) -> Result<Vec<ApprovedFolder>, StoreError> {
+    let rows = connector_folder::Entity::find()
+        .filter(connector_folder::Column::ConnectorId.eq(id))
+        .order_by_asc(connector_folder::Column::Name)
+        .all(conn)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ApprovedFolder {
+            name: row.name,
+            path: PathBuf::from(row.path),
+            write: row.write,
+        })
+        .collect())
+}
+
+/// An origin a local connector's server tried to reach and was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockedHost {
+    pub origin: String,
+    pub count: u32,
+    pub last_at: DateTime<Utc>,
+}
+
+/// Counts one more refusal of `origin` for connector `id`.
+pub async fn record_blocked(
+    conn: &DatabaseConnection,
+    id: &str,
+    origin: &str,
+) -> Result<(), StoreError> {
+    let origin = normal_origin(origin)?;
+    let txn = conn.begin().await?;
+    connector_in(&txn, id).await?;
+    let now = Utc::now();
+    let row = connector_blocked_host::Entity::find_by_id((id.to_string(), origin.clone()))
+        .one(&txn)
+        .await?;
+    match row {
+        Some(row) => {
+            let count = row.count.saturating_add(1);
+            let mut row: connector_blocked_host::ActiveModel = row.into();
+            row.count = Set(count);
+            row.last_at = Set(now);
+            row.update(&txn).await?;
+        }
+        None => {
+            connector_blocked_host::ActiveModel {
+                connector_id: Set(id.into()),
+                origin: Set(origin),
+                count: Set(1),
+                last_at: Set(now),
+            }
+            .insert(&txn)
+            .await?;
+        }
+    }
+    let all = connector_blocked_host::Entity::find()
+        .filter(connector_blocked_host::Column::ConnectorId.eq(id))
+        .order_by_desc(connector_blocked_host::Column::LastAt)
+        .all(&txn)
+        .await?;
+    for old in all.into_iter().skip(MAX_BLOCKED_HOSTS) {
+        connector_blocked_host::Entity::delete_by_id((old.connector_id, old.origin))
+            .exec(&txn)
+            .await?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
+/// The origins connector `id`'s server was refused, latest first.
+pub async fn blocked_hosts(
+    conn: &impl ConnectionTrait,
+    id: &str,
+) -> Result<Vec<BlockedHost>, StoreError> {
+    let rows = connector_blocked_host::Entity::find()
+        .filter(connector_blocked_host::Column::ConnectorId.eq(id))
+        .order_by_desc(connector_blocked_host::Column::LastAt)
+        .all(conn)
+        .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(BlockedHost {
+                origin: row.origin,
+                count: u32::try_from(row.count)
+                    .map_err(|_| StoreError::Corrupt(format!("blocked count {}", row.count)))?,
+                last_at: row.last_at,
+            })
+        })
+        .collect()
+}
+
+/// The user lets local connector `id` reach `origin`: an endpoint rule of its
+/// own (`source = user`), in the definition's network class, that takes no
+/// credentials. It is no longer listed as blocked. An origin the connector
+/// already may reach is left as it is.
+pub async fn allow_endpoint(
+    conn: &DatabaseConnection,
+    id: &str,
+    origin: &str,
+) -> Result<(), StoreError> {
+    let txn = conn.begin().await?;
+    let current = connector_in(&txn, id).await?;
+    let definition = definition(&txn, &current.definition_id)
+        .await?
+        .ok_or_else(|| StoreError::DefinitionNotFound(current.definition_id.clone()))?;
+    if !matches!(definition.runtime, Runtime::McpStdio(_)) {
+        return Err(
+            DefinitionError::Invalid("only a local connector takes allowed hosts".into()).into(),
+        );
+    }
+    let class = definition.security.network_class;
+    EndpointRule::new(origin, false, class).map_err(DefinitionError::Endpoint)?;
+    let origin_text = normal_origin(origin)?;
+    let known = connector_endpoint::Entity::find()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .filter(connector_endpoint::Column::Origin.eq(origin_text.as_str()))
+        .one(&txn)
+        .await?;
+    if known.is_none() {
+        connector_endpoint::ActiveModel {
+            connector_id: Set(id.into()),
+            origin: Set(origin_text.clone()),
+            purpose: Set(name_of(&Purpose::Api)?),
+            credentials: Set(false),
+            network_class: Set(name_of(&class)?),
+            source: Set(USER_SOURCE.into()),
+            confirmed_at: Set(Utc::now()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+    }
+    connector_blocked_host::Entity::delete_many()
+        .filter(connector_blocked_host::Column::ConnectorId.eq(id))
+        .filter(connector_blocked_host::Column::Origin.eq(origin_text))
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Takes back what [`allow_endpoint`] allowed. The connector's definition
+/// origins stay.
+pub async fn remove_allowed(
+    conn: &DatabaseConnection,
+    id: &str,
+    origin: &str,
+) -> Result<(), StoreError> {
+    connector_endpoint::Entity::delete_many()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .filter(connector_endpoint::Column::Source.eq(USER_SOURCE))
+        .filter(connector_endpoint::Column::Origin.eq(normal_origin(origin)?))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+/// What was installed for a local connector: the package manager's lock of
+/// the whole tree, so a reinstall gets the same files or fails.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallLock {
+    pub text: String,
+    /// `sha256:<hex>` of `text`.
+    pub sha256: String,
+    pub installed_at: DateTime<Utc>,
+}
+
+/// Records `lock_text` as connector `id`'s install lock, replacing any.
+pub async fn save_lock(
+    conn: &DatabaseConnection,
+    id: &str,
+    lock_text: &str,
+) -> Result<(), StoreError> {
+    let txn = conn.begin().await?;
+    connector_in(&txn, id).await?;
+    connector_install::Entity::delete_by_id(id)
+        .exec(&txn)
+        .await?;
+    connector_install::ActiveModel {
+        connector_id: Set(id.into()),
+        lock_text: Set(lock_text.into()),
+        lock_sha256: Set(lock_hash(lock_text)),
+        installed_at: Set(Utc::now()),
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Connector `id`'s install lock, if it was installed. A lock that no longer
+/// matches its recorded hash is corrupt, not used.
+pub async fn lock(
+    conn: &impl ConnectionTrait,
+    id: &str,
+) -> Result<Option<InstallLock>, StoreError> {
+    let Some(row) = connector_install::Entity::find_by_id(id).one(conn).await? else {
+        return Ok(None);
+    };
+    if lock_hash(&row.lock_text) != row.lock_sha256 {
+        return Err(StoreError::Corrupt("the install lock was changed".into()));
+    }
+    Ok(Some(InstallLock {
+        text: row.lock_text,
+        sha256: row.lock_sha256,
+        installed_at: row.installed_at,
+    }))
+}
+
+/// `scheme://host:port` as stored, so one origin is one row however it was
+/// written.
+fn normal_origin(origin: &str) -> Result<String, StoreError> {
+    Url::parse(origin)
+        .map(|url| url.origin().ascii_serialization())
+        .map_err(|_| DefinitionError::Invalid(format!("{origin:?} isn't an origin")).into())
+}
+
+fn lock_hash(text: &str) -> String {
+    format!("sha256:{:x}", Sha256::digest(text.as_bytes()))
 }
 
 fn to_connector(row: connector::Model) -> Result<Connector, StoreError> {

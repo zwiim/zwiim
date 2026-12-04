@@ -1,17 +1,23 @@
+use std::path::{Path, PathBuf};
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 use super::{
-    connector, connectors, create_connector, definition, endpoint_rules, save_definition,
-    save_discovered_endpoints, save_tool_snapshot, set_status, switch_to_oauth, tools,
-    ConnectorStatus, CredentialStore, SnapshotChanges, StoreError,
+    allow_endpoint, blocked_hosts, connector, connectors, create_connector, definition,
+    endpoint_rules, folders, lock, record_blocked, remove_allowed, save_definition,
+    save_discovered_endpoints, save_lock, save_tool_snapshot, set_folders, set_status,
+    switch_to_oauth, tools, ApprovedFolder, ConnectorStatus, CredentialStore, SnapshotChanges,
+    StoreError, MAX_BLOCKED_HOSTS,
 };
 use crate::connectors::definition::{
-    from_user, Auth, Endpoint, Package, Purpose, Runtime, StateScope, StdioRuntime, UserAuth,
-    UserConnector,
+    from_user, Auth, Endpoint, FolderSlot, Package, Purpose, Runtime, StateScope, StdioRuntime,
+    UserAuth, UserConnector,
 };
 use crate::connectors::egress::{EndpointRule, NetworkClass};
 use crate::connectors::upstream::ToolDefinition;
-use crate::db::entities::connector_definition;
+use crate::db::entities::{connector_definition, connector_install};
 use crate::db::test_helpers::fresh_in_memory_db;
 
 fn user_definition(url: &str) -> crate::connectors::definition::ConnectorDefinition {
@@ -654,4 +660,210 @@ async fn a_connector_with_no_key_switches_to_signing_in_in_place() {
             .auth,
         Auth::None
     ));
+}
+
+/// A local connector, made from a stored npm definition that lists no
+/// endpoint.
+async fn local(db: &crate::db::AppDatabase) -> String {
+    let mut def = user_definition("https://mcp.linear.app/mcp");
+    def.id = "notes".into();
+    def.runtime = Runtime::McpStdio(StdioRuntime {
+        package: Package::Npm {
+            name: "notes-server".into(),
+            version: "1.0.0".into(),
+            integrity: format!("sha512-{}", BASE64.encode([1u8; 64])),
+        },
+        bin: None,
+        args: vec!["{folder:notes}".into()],
+        env: Vec::new(),
+        state_scope: StateScope::Session,
+    });
+    def.auth = Auth::None;
+    def.security.endpoints = Vec::new();
+    def.security.filesystem = vec![FolderSlot {
+        name: "notes".into(),
+        write: true,
+    }];
+    save_definition(&db.conn, &def).await.unwrap();
+    create_connector(&db.conn, &def.id, "Notes", CredentialStore::Keychain)
+        .await
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn folders_are_per_connector_and_replaced_whole() {
+    let db = fresh_in_memory_db().await;
+    let id = local(&db).await;
+    assert_eq!(folders(&db.conn, &id).await.unwrap(), []);
+
+    let notes = ("notes".to_string(), PathBuf::from("/tmp/notes"), true);
+    let docs = ("docs".to_string(), PathBuf::from("/tmp/docs"), false);
+    set_folders(&db.conn, &id, &[notes.clone(), docs])
+        .await
+        .unwrap();
+    assert_eq!(
+        folders(&db.conn, &id).await.unwrap(),
+        [
+            ApprovedFolder {
+                name: "docs".into(),
+                path: "/tmp/docs".into(),
+                write: false
+            },
+            ApprovedFolder {
+                name: "notes".into(),
+                path: "/tmp/notes".into(),
+                write: true
+            },
+        ]
+    );
+    // Setting again replaces them all.
+    let moved = ("notes".to_string(), PathBuf::from("/tmp/moved"), false);
+    set_folders(&db.conn, &id, &[moved]).await.unwrap();
+    let now = folders(&db.conn, &id).await.unwrap();
+    assert_eq!(
+        (now.len(), now[0].path.as_path()),
+        (1, Path::new("/tmp/moved"))
+    );
+    // A slot named twice stores nothing.
+    assert!(set_folders(&db.conn, &id, &[notes.clone(), notes])
+        .await
+        .is_err());
+    assert_eq!(folders(&db.conn, &id).await.unwrap().len(), 1);
+    let err = set_folders(&db.conn, "nobody", &[]).await.unwrap_err();
+    assert!(matches!(err, StoreError::ConnectorNotFound(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn blocked_host_counts_up() {
+    let db = fresh_in_memory_db().await;
+    let id = local(&db).await;
+    assert_eq!(blocked_hosts(&db.conn, &id).await.unwrap(), []);
+
+    record_blocked(&db.conn, &id, "https://api.github.com")
+        .await
+        .unwrap();
+    record_blocked(&db.conn, &id, "https://example.org:8443")
+        .await
+        .unwrap();
+    // The default port is the same origin.
+    record_blocked(&db.conn, &id, "https://api.github.com:443")
+        .await
+        .unwrap();
+    let blocked = blocked_hosts(&db.conn, &id).await.unwrap();
+    let seen: Vec<_> = blocked
+        .iter()
+        .map(|b| (b.origin.as_str(), b.count))
+        .collect();
+    // The latest first.
+    assert_eq!(
+        seen,
+        [
+            ("https://api.github.com", 2),
+            ("https://example.org:8443", 1)
+        ]
+    );
+    assert!(blocked[0].last_at >= blocked[1].last_at);
+    assert!(record_blocked(&db.conn, &id, "not an origin")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn a_server_that_tries_many_hosts_keeps_only_the_latest() {
+    let db = fresh_in_memory_db().await;
+    let id = local(&db).await;
+    for n in 0..MAX_BLOCKED_HOSTS + 5 {
+        record_blocked(&db.conn, &id, &format!("https://h{n}.example"))
+            .await
+            .unwrap();
+    }
+    let blocked = blocked_hosts(&db.conn, &id).await.unwrap();
+    assert_eq!(blocked.len(), MAX_BLOCKED_HOSTS);
+    assert_eq!(
+        blocked[0].origin,
+        format!("https://h{}.example", MAX_BLOCKED_HOSTS + 4)
+    );
+}
+
+#[tokio::test]
+async fn allowed_host_is_an_endpoint_rule() {
+    let db = fresh_in_memory_db().await;
+    let id = local(&db).await;
+    assert_eq!(endpoint_rules(&db.conn, &id).await.unwrap(), []);
+    record_blocked(&db.conn, &id, "https://api.github.com")
+        .await
+        .unwrap();
+
+    allow_endpoint(&db.conn, &id, "https://api.github.com:443")
+        .await
+        .unwrap();
+    // Twice is once; the host is no longer blocked.
+    allow_endpoint(&db.conn, &id, "https://api.github.com")
+        .await
+        .unwrap();
+    let rules = endpoint_rules(&db.conn, &id).await.unwrap();
+    assert_eq!(
+        rules,
+        [EndpointRule::new("https://api.github.com", false, NetworkClass::Public).unwrap()]
+    );
+    assert_eq!(blocked_hosts(&db.conn, &id).await.unwrap(), []);
+
+    // A private address needs a local connector, and a remote connector takes none.
+    let err = allow_endpoint(&db.conn, &id, "http://127.0.0.1:9")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Definition(_)), "{err:?}");
+    let remote = {
+        let def_id = stored(&db, "Linear").await;
+        create_connector(&db.conn, &def_id, "Work", CredentialStore::Keychain)
+            .await
+            .unwrap()
+            .id
+    };
+    let err = allow_endpoint(&db.conn, &remote, "https://api.github.com")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Definition(_)), "{err:?}");
+
+    remove_allowed(&db.conn, &id, "https://api.github.com")
+        .await
+        .unwrap();
+    assert_eq!(endpoint_rules(&db.conn, &id).await.unwrap(), []);
+    // Only what the user allowed can be removed this way.
+    remove_allowed(&db.conn, &remote, "https://mcp.linear.app")
+        .await
+        .unwrap();
+    assert_eq!(endpoint_rules(&db.conn, &remote).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn lock_round_trips() {
+    let db = fresh_in_memory_db().await;
+    let id = local(&db).await;
+    assert_eq!(lock(&db.conn, &id).await.unwrap(), None);
+
+    save_lock(&db.conn, &id, "{\"lockfileVersion\":3}")
+        .await
+        .unwrap();
+    let saved = lock(&db.conn, &id).await.unwrap().unwrap();
+    assert_eq!(saved.text, "{\"lockfileVersion\":3}");
+    assert!(saved.sha256.starts_with("sha256:") && saved.sha256.len() == 7 + 64);
+    // A new install replaces it.
+    save_lock(&db.conn, &id, "second").await.unwrap();
+    let second = lock(&db.conn, &id).await.unwrap().unwrap();
+    assert_eq!(second.text, "second");
+    assert_ne!(second.sha256, saved.sha256);
+
+    // One edited behind the Host's back is refused, not installed from.
+    connector_install::ActiveModel {
+        connector_id: Set(id.clone()),
+        lock_text: Set("tampered".into()),
+        ..Default::default()
+    }
+    .update(&db.conn)
+    .await
+    .unwrap();
+    let err = lock(&db.conn, &id).await.unwrap_err();
+    assert!(matches!(err, StoreError::Corrupt(_)), "{err:?}");
 }
