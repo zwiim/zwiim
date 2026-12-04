@@ -11,6 +11,8 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use std::path::{Component, Path, PathBuf};
+
 use chrono::{DateTime, Utc};
 use http::HeaderName;
 use serde::{Deserialize, Serialize};
@@ -745,6 +747,82 @@ fn check_env_name(name: &str, taken: &[&str]) -> Result<(), DefinitionError> {
         return Err(invalid(format!("{name} is set twice")));
     }
     Ok(())
+}
+
+/// Why a folder can't be approved for a local server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FolderError {
+    #[error("that folder doesn't exist")]
+    Missing,
+    #[error("that isn't a folder")]
+    NotAFolder,
+    #[error("a connector can't use a folder that holds keys, system files or Zwiim's own data, or is your home folder or the disk")]
+    Refused,
+}
+
+/// The folder the user picked, as a local server may be given it: `~`
+/// expanded and symlinks resolved, so what is checked is where the server
+/// would really read and write. Refused when it is the disk, the user's home
+/// folder, `~/.ssh`, `~/Library/Keychains`, `~/.gnupg`, Zwiim's data, the
+/// system, or any folder that holds one of those, or lies inside one.
+pub fn approve_folder(path: &Path) -> Result<PathBuf, FolderError> {
+    let home = dirs::home_dir().ok_or(FolderError::Refused)?;
+    let mut data = vec![crate::paths::zwiim_home_dir()];
+    data.extend(std::env::var_os("ZWIIM_DATA_DIR").map(PathBuf::from));
+    // Where the desktop app and a headless Host keep it by default.
+    data.extend(dirs::data_local_dir().map(|d| d.join("app.zwiim")));
+    data.extend(dirs::data_dir().map(|d| d.join("com.zwiim.app")));
+    approve_folder_in(path, &home, &data)
+}
+
+fn approve_folder_in(path: &Path, home: &Path, data: &[PathBuf]) -> Result<PathBuf, FolderError> {
+    let expanded = match path.strip_prefix("~") {
+        Ok(rest) => home.join(rest),
+        Err(_) => path.to_path_buf(),
+    };
+    if !expanded.is_absolute() {
+        return Err(FolderError::Missing);
+    }
+    let folder = expanded.canonicalize().map_err(|_| FolderError::Missing)?;
+    if !folder.is_dir() {
+        return Err(FolderError::NotAFolder);
+    }
+    // A path that doesn't exist (yet) is compared as written.
+    let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
+    let home = real(home.to_path_buf());
+    let sealed: Vec<PathBuf> = [
+        home.join(".ssh"),
+        home.join("Library/Keychains"),
+        home.join(".gnupg"),
+        PathBuf::from("/System"),
+        PathBuf::from("/private/var/db"),
+    ]
+    .into_iter()
+    .chain(data.iter().cloned().map(real))
+    .collect();
+    // Inside a sealed folder, or holding one (reading a folder reads what is
+    // in it), or the home folder or something that holds it, including the disk.
+    let refused = sealed
+        .iter()
+        .any(|s| contains(s, &folder) || contains(&folder, s))
+        || contains(&folder, &home);
+    if refused {
+        return Err(FolderError::Refused);
+    }
+    Ok(folder)
+}
+
+/// Whether `inner` is `outer` or inside it. Names compare without regard to
+/// case, as the Mac's disk usually does.
+fn contains(outer: &Path, inner: &Path) -> bool {
+    let names = |p: &Path| -> Vec<String> {
+        p.components()
+            .filter(|c| !matches!(c, Component::CurDir))
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect()
+    };
+    let (outer, inner) = (names(outer), names(inner));
+    inner.starts_with(&outer)
 }
 
 /// What the user enters to add a remote MCP server.

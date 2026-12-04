@@ -4,9 +4,11 @@ use serde_json::{json, Value};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 
+use std::path::Path;
+
 use super::{
-    from_user, Auth, ConnectorDefinition, DefinitionError, FolderSlot, Runtime, StateScope,
-    UserAuth, UserConnector,
+    approve_folder_in, from_user, Auth, ConnectorDefinition, DefinitionError, FolderError,
+    FolderSlot, Runtime, StateScope, UserAuth, UserConnector,
 };
 use crate::connectors::egress::NetworkClass;
 
@@ -549,4 +551,95 @@ fn the_hash_follows_what_the_user_confirms() {
         edit(&mut def);
         assert_ne!(parse(&def).unwrap().hash(), base);
     }
+}
+
+/// A stand-in home folder with the folders approval watches over.
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in [".ssh", "Library/Keychains", "notes", "Documents/work"] {
+            std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+        }
+        std::fs::write(dir.path().join("notes/todo.txt"), "x").unwrap();
+        Self { dir }
+    }
+
+    fn path(&self, sub: &str) -> std::path::PathBuf {
+        self.dir.path().join(sub)
+    }
+
+    fn approve(&self, path: &std::path::Path) -> Result<std::path::PathBuf, FolderError> {
+        let data = [self.path("zwiim-data")];
+        std::fs::create_dir_all(&data[0]).unwrap();
+        approve_folder_in(path, self.dir.path(), &data)
+    }
+}
+
+#[test]
+fn an_ordinary_folder_is_approved_as_its_real_path() {
+    let home = Home::new();
+    let real = home.path("notes").canonicalize().unwrap();
+    assert_eq!(home.approve(&home.path("notes")), Ok(real.clone()));
+    // `~` is the home folder given, and a symlink to a plain folder is fine.
+    assert_eq!(home.approve(Path::new("~/notes")), Ok(real.clone()));
+    std::os::unix::fs::symlink(home.path("notes"), home.path("Documents/link")).unwrap();
+    assert_eq!(home.approve(&home.path("Documents/link")), Ok(real));
+    assert!(home.approve(&home.path("Documents/work")).is_ok());
+}
+
+#[test]
+fn missing_or_not_a_folder_is_refused_by_name() {
+    let home = Home::new();
+    assert_eq!(home.approve(&home.path("nope")), Err(FolderError::Missing));
+    assert_eq!(home.approve(Path::new("notes")), Err(FolderError::Missing));
+    assert_eq!(
+        home.approve(&home.path("notes/todo.txt")),
+        Err(FolderError::NotAFolder)
+    );
+}
+
+#[test]
+fn folder_symlink_into_ssh_is_refused() {
+    let home = Home::new();
+    let link = home.path("Documents/innocent");
+    std::os::unix::fs::symlink(home.path(".ssh"), &link).unwrap();
+    assert_eq!(home.approve(&link), Err(FolderError::Refused));
+    // Nor a link into the Zwiim data folder, nor a folder inside a watched one.
+    let link = home.path("Documents/data");
+    std::os::unix::fs::symlink(home.path("zwiim-data"), &link).unwrap();
+    assert_eq!(home.approve(&link), Err(FolderError::Refused));
+    std::fs::create_dir(home.path(".ssh/keys")).unwrap();
+    assert_eq!(
+        home.approve(&home.path(".ssh/keys")),
+        Err(FolderError::Refused)
+    );
+    assert_eq!(home.approve(Path::new("~/.ssh")), Err(FolderError::Refused));
+}
+
+#[test]
+fn folder_home_itself_is_refused() {
+    let home = Home::new();
+    assert_eq!(home.approve(home.dir.path()), Err(FolderError::Refused));
+    assert_eq!(home.approve(Path::new("~")), Err(FolderError::Refused));
+    // The disk, a folder that holds the home folder, and one that holds a
+    // watched folder (reading it reads them), and the system.
+    assert_eq!(home.approve(Path::new("/")), Err(FolderError::Refused));
+    let parent = home.dir.path().parent().unwrap();
+    assert_eq!(home.approve(parent), Err(FolderError::Refused));
+    assert_eq!(
+        home.approve(&home.path("Library")),
+        Err(FolderError::Refused)
+    );
+    assert_eq!(
+        home.approve(Path::new("/System")),
+        Err(FolderError::Refused)
+    );
+    assert_eq!(
+        home.approve(&home.path("Library/Keychains")),
+        Err(FolderError::Refused)
+    );
 }
