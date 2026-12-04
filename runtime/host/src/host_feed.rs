@@ -2699,23 +2699,23 @@ esac
         assert_eq!(opened.payload["pr"]["merge"]["allowed"], false);
         assert!(opened.payload["error"].is_null());
 
+        // Other events (an agent list refresh, say) may land in between, so
+        // only pull request events are counted: one per change, none after.
+        let any_pr = || pr_is(f.root_id.clone(), |_| true);
+
         // Checks pass: the poll notices.
         set_pr(&gh_dir, "OPEN", "CLEAN", &[("COMPLETED", "SUCCESS")]);
-        let passed = feed.next().await;
-        assert_eq!(passed.kind, "workspace.pr_changed");
+        let passed = feed.until("passed", any_pr()).await;
         assert_eq!(passed.payload["pr"]["checks"]["passed"], 1);
         assert_eq!(passed.payload["pr"]["merge"]["allowed"], true);
         assert_eq!(passed.payload["pr"]["merge"]["method"], "squash");
 
         // Merged: published once, then no more polling.
         set_pr(&gh_dir, "MERGED", "UNKNOWN", &[("COMPLETED", "SUCCESS")]);
-        let merged = feed.next().await;
-        assert_eq!(merged.kind, "workspace.pr_changed");
+        let merged = feed.until("merged", any_pr()).await;
         assert_eq!(merged.payload["pr"]["state"], "merged");
-        assert_eq!(merged.seq, passed.seq + 1);
-        assert_eq!(passed.seq, opened.seq + 1);
         let views = pr_views(&gh_dir);
-        let after = feed.drain(1500).await;
+        let after: Vec<_> = feed.drain(1500).await.into_iter().filter(|e| any_pr()(e)).collect();
         assert!(after.is_empty(), "{after:?}");
         assert_eq!(pr_views(&gh_dir), views, "a merged pull request is not polled");
 
