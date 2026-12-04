@@ -9,6 +9,11 @@
 //          Host finds it) offers PKCE with S256 and either dynamic client
 //          registration or client ID metadata documents
 //
+// A local entry (npm or PyPI package, run on the user's computer) has no
+// address to probe. Its pin is checked against the registry instead, as the
+// Host's package resolver reads it: the exact version still exists, and its
+// npm `dist.integrity`, or the sha256 of its PyPI wheels, is the one pinned.
+//
 // Exits 1 listing the entries that changed. Needs Node 18 or later.
 //
 //   node scripts/connectors/catalog-check.mjs [catalog_id ...]
@@ -101,8 +106,36 @@ async function signInServer(mcpUrl, challenge) {
   throw new Error(`no metadata for the sign-in server ${issuer}`);
 }
 
+/** The registry's own document for one pinned version, or throws. */
+async function registryDocument(url) {
+  const res = await request(url, { headers: { accept: "application/json" } });
+  if (res.status === 404) throw new Error(`${url} has no such version`);
+  if (res.status !== 200) throw new Error(`${url} answered ${res.status}`);
+  return JSON.parse(res.text);
+}
+
+/** Checks a local entry's package pin the way the Host resolves it. */
+async function checkPackage({ type, name, version, integrity, sha256 }) {
+  if (type === "npm") {
+    const doc = await registryDocument(`https://registry.npmjs.org/${name.replace("/", "%2f")}/${version}`);
+    if (doc.name !== name || doc.version !== version) throw new Error("the registry answered another package");
+    if (doc.dist?.integrity !== integrity) throw new Error(`integrity is now ${doc.dist?.integrity ?? "missing"}`);
+    return `npm ${name}@${version}`;
+  }
+  if (type === "pypi") {
+    const doc = await registryDocument(`https://pypi.org/pypi/${name}/${version}/json`);
+    const wheels = (doc.urls ?? []).filter((file) => file.packagetype === "bdist_wheel").map((file) => file.digests?.sha256);
+    if (wheels.length === 0) throw new Error("no wheel is published for this version");
+    const missing = sha256.filter((digest) => !wheels.includes(digest));
+    if (missing.length > 0) throw new Error(`${missing.length} pinned sha256 digests aren't among its wheels`);
+    return `PyPI ${name}==${version}`;
+  }
+  throw new Error(`unknown package type ${type}`);
+}
+
 /** What was found, or throws saying what changed. */
-async function check({ id, url, auth }) {
+async function check({ id, url, auth, local }) {
+  if (local) return checkPackage(local.package);
   const res = await initialize(url);
   const want = auth.kind === "none" ? 200 : 401;
   if (res.status !== want) {

@@ -138,6 +138,52 @@
       "description": "Run actions across thousands of apps.",
       "url": "https://mcp.zapier.com/api/mcp/mcp",
       "auth": { "kind": "oauth" }
+    },
+    {
+      "id": "filesystem",
+      "name": "Filesystem",
+      "description": "Read and change files in a folder you choose.",
+      "auth": { "kind": "none" },
+      "local": {
+        "package": {
+          "type": "npm",
+          "name": "@modelcontextprotocol/server-filesystem",
+          "version": "2.4.1",
+          "integrity": "sha512-77Az42zbdj97BPS+3d0gGc74BoYxhR/tY1SodV7VjhZRbJt8PTeQtZfPOZncXXOVuUc8rY+BdFgIeaFwo8IzZg=="
+        },
+        "args": ["{folder:files}"],
+        "folders": [{ "name": "files", "write": true }]
+      }
+    },
+    {
+      "id": "fetch",
+      "name": "Fetch",
+      "description": "Read web pages and turn them into text.",
+      "auth": { "kind": "none" },
+      "local": {
+        "package": {
+          "type": "pypi",
+          "name": "mcp-server-fetch",
+          "version": "2026.11.27",
+          "sha256": ["5e7aafb9077b5d3528a82d45292ef7d7453b65eb0995286ab5f2cb01582ba4ad"]
+        }
+      }
+    },
+    {
+      "id": "memory",
+      "name": "Memory",
+      "description": "Keep notes between chats in a small knowledge graph.",
+      "auth": { "kind": "none" },
+      "local": {
+        "package": {
+          "type": "npm",
+          "name": "@modelcontextprotocol/server-memory",
+          "version": "2.2.2",
+          "integrity": "sha512-7t7Gwt7LTbYSaT1jtNXKnKEPAieo63qHKoHlfLcTmQroNZnOFpd/IpGN0milAmDdLOUBpesVmMzJhIwAipu8Ug=="
+        },
+        "env": [{ "name": "MEMORY_FILE_PATH", "value": "{folder:memory}/memory.json" }],
+        "folders": [{ "name": "memory", "write": true }]
+      }
     }
   ]
 }
