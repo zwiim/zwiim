@@ -40,6 +40,7 @@ import type {
   ResolveStarted,
   ResolveStrategy,
   NewCatalogConnector,
+  NewPackageConnector,
   NewRegistryConnector,
   NewConnector,
   PlaybookDraft,
@@ -932,9 +933,42 @@ export class HostController {
 
   /** Add a remote server by URL, a catalog service by id or a Registry server by name and version, and connect it; only on the Host itself. */
   createConnector(
-    connector: NewConnector | NewCatalogConnector | NewRegistryConnector,
+    connector: NewConnector | NewCatalogConnector | NewRegistryConnector | NewPackageConnector,
   ): Promise<OpResult<"connector.create">> {
     return this.client.request("connector.create", connector);
+  }
+
+  /** Look an npm or PyPI package up (capability `connector.stdio`); the latest version when none is named. */
+  resolveConnectorPackage(params: OpParams<"connector.package.resolve">): Promise<OpResult<"connector.package.resolve">> {
+    return this.client.request("connector.package.resolve", params);
+  }
+
+  /** Approve a local connector's folders, replacing what it had; only on the Host itself. */
+  setConnectorFolders(
+    connector_id: string,
+    folders: OpParams<"connector.folders.set">["folders"],
+  ): Promise<OpResult<"connector.folders.set">> {
+    return this.client.request("connector.folders.set", { connector_id, folders });
+  }
+
+  /** Let a local connector reach a host it was refused; only on the Host itself. */
+  allowConnectorEndpoint(connector_id: string, origin: string): Promise<OpResult<"connector.endpoint.allow">> {
+    return this.client.request("connector.endpoint.allow", { connector_id, origin });
+  }
+
+  /** Take back an allowed host; only on the Host itself. */
+  removeConnectorEndpoint(connector_id: string, origin: string): Promise<OpResult<"connector.endpoint.remove">> {
+    return this.client.request("connector.endpoint.remove", { connector_id, origin });
+  }
+
+  /** Node and uv as local connectors run on them (capability `connector.stdio`). */
+  connectorRuntimeStatus(): Promise<OpResult<"connector.runtime.status">> {
+    return this.client.request("connector.runtime.status", {});
+  }
+
+  /** Download Zwiim's own Node or uv, or resume a paused download; progress is `connector.runtime.updated`. Only on the Host itself. */
+  installConnectorRuntime(runtime: OpParams<"connector.runtime.install">["runtime"]): Promise<OpResult<"connector.runtime.install">> {
+    return this.client.request("connector.runtime.install", { runtime });
   }
 
   /** The built-in services (capability `connector.catalog`). */

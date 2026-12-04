@@ -249,4 +249,59 @@ describe("connector methods", () => {
       options: { mutating: true },
     });
   });
+
+  it("looks packages up, approves folders, allows hosts and installs runtimes", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const connector = { connector_id: "c1", status: "error" };
+
+    const resolved = {
+      package: { type: "npm", name: "notes-mcp", version: "1.0.0" },
+      bins: ["notes-mcp"],
+      description: null,
+    };
+    t.transport.handlers["connector.package.resolve"] = () => resolved;
+    expect(await t.controller.resolveConnectorPackage({ type: "npm", name: "notes-mcp" })).toEqual(resolved);
+    expect(sent()).toMatchObject({ op: "connector.package.resolve", params: { type: "npm", name: "notes-mcp" } });
+    expect(sent()?.options?.mutating).toBeFalsy();
+
+    const input = {
+      package: resolved.package as { type: "npm"; name: string; version: string },
+      args: ["{folder:notes}"],
+      folders: [{ name: "notes" }],
+      secrets: { NOTES_TOKEN: "tok" },
+    };
+    t.transport.handlers["connector.create"] = () => ({ connector, validation_error: null });
+    await t.controller.createConnector(input);
+    expect(sent()).toMatchObject({ op: "connector.create", params: input, options: { mutating: true } });
+
+    t.transport.handlers["connector.folders.set"] = () => ({ connector });
+    await t.controller.setConnectorFolders("c1", [{ name: "notes", path: "/data/notes", write: false }]);
+    expect(sent()).toMatchObject({
+      op: "connector.folders.set",
+      params: { connector_id: "c1", folders: [{ name: "notes", path: "/data/notes", write: false }] },
+      options: { mutating: true },
+    });
+
+    t.transport.handlers["connector.endpoint.allow"] = () => ({ connector });
+    await t.controller.allowConnectorEndpoint("c1", "https://api.github.com");
+    expect(sent()).toMatchObject({
+      op: "connector.endpoint.allow",
+      params: { connector_id: "c1", origin: "https://api.github.com" },
+      options: { mutating: true },
+    });
+    t.transport.handlers["connector.endpoint.remove"] = () => ({ connector });
+    await t.controller.removeConnectorEndpoint("c1", "https://api.github.com");
+    expect(sent()).toMatchObject({ op: "connector.endpoint.remove", options: { mutating: true } });
+
+    const missing = { state: "missing", version: null, source: null, need: "Node 22.21 or later", found: null, done: null, total: null, error: null };
+    t.transport.handlers["connector.runtime.status"] = () => ({ supported: true, reason: null, node: missing, uv: missing });
+    expect((await t.controller.connectorRuntimeStatus()).node.need).toBe("Node 22.21 or later");
+    expect(sent()).toMatchObject({ op: "connector.runtime.status", params: {} });
+    expect(sent()?.options?.mutating).toBeFalsy();
+
+    t.transport.handlers["connector.runtime.install"] = () => ({ runtime: "node", state: { ...missing, state: "installing", done: 0 } });
+    expect((await t.controller.installConnectorRuntime("node")).state.state).toBe("installing");
+    expect(sent()).toMatchObject({ op: "connector.runtime.install", params: { runtime: "node" }, options: { mutating: true } });
+  });
 });
