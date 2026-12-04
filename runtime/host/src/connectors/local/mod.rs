@@ -5,5 +5,7 @@
 //! proxy, which applies the connector's endpoint rules.
 
 pub mod proxy;
+pub mod runtimes;
 
 pub use proxy::{EgressProxy, ProxyLease};
+pub use runtimes::{FoundRuntime, RuntimeError, RuntimeKind, RuntimeState, Runtimes};
