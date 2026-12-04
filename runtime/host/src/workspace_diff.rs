@@ -268,8 +268,15 @@ async fn tracked(
     opts: &DiffOptions,
 ) -> Result<Vec<DiffFile>, AppCommandError> {
     let flags = diff_flags(opts);
+    // Listed without ignoring whitespace: git 2.54 and later leave a file
+    // whose only change is whitespace out of `--name-status -w`, and it
+    // should still be listed, with nothing to show.
+    let list_flags = diff_flags(&DiffOptions {
+        ignore_whitespace: false,
+        ..opts.clone()
+    });
     let mut args = vec!["diff"];
-    args.extend(&flags);
+    args.extend(&list_flags);
     args.extend(["--name-status", "-z"]);
     args.extend(range.revs());
     let status = stdout_ok(dir, "diff", &args).await?;
