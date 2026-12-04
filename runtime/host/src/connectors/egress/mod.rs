@@ -4,8 +4,9 @@
 //! checked, follows redirects only within the same origin and caps what it
 //! reads back.
 //!
-//! The one exception to "same origin only" is [`EgressHttpClient::discover`],
-//! for the uncredentialed GETs of OAuth discovery.
+//! The one exception to "same origin only" is [`EgressHttpClient::get`], for
+//! uncredentialed GETs: OAuth discovery and downloads that a release host
+//! hands on to its CDN.
 //!
 //! Not here yet: admin-blocked origins (comes with `policy.json`), and refusing
 //! the Host's own listen ports in `local` rules (checked when a connector's
@@ -483,10 +484,17 @@ impl EgressHttpClient {
     /// connects only to addresses the guard checks, and may not go from https
     /// to http. Anything else is an error and the target is never contacted.
     pub async fn discover(&self, url: Url) -> Result<EgressResponse, EgressError> {
+        self.get(url, HeaderMap::new()).await
+    }
+
+    /// [`Self::discover`] with request headers, for a download that asks for
+    /// a byte range. Headers that carry credentials are refused, as for any
+    /// request.
+    pub async fn get(&self, url: Url, headers: HeaderMap) -> Result<EgressResponse, EgressError> {
         let request = EgressRequest {
             method: Method::GET,
             url,
-            headers: HeaderMap::new(),
+            headers,
             body: None,
             credential: None,
         };
@@ -620,6 +628,12 @@ impl EgressResponse {
     pub async fn bytes(self) -> Result<Bytes, EgressError> {
         let limit = self.max_body;
         self.bytes_up_to(limit).await
+    }
+
+    /// The next piece of the body, `None` at its end. The caller caps the
+    /// total: a download streams to a file rather than into memory.
+    pub async fn chunk(&mut self) -> Result<Option<Bytes>, EgressError> {
+        self.response.chunk().await.map_err(transport_error)
     }
 
     /// [`Self::bytes`] with a lower cap for this one response.
