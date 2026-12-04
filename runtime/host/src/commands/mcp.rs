@@ -841,7 +841,17 @@ fn write_json_file(path: &Path, value: &Value) -> Result<(), AppCommandError> {
             path.display()
         ))
     })?;
-    fs::write(path, format!("{serialized}\n")).map_err(AppCommandError::io)
+    write_config_text(path, &format!("{serialized}\n"))
+}
+
+/// Replaces an agent's config file with `text` in one step: the new text goes
+/// to a temp file beside it, which is renamed over the original, so a crash or
+/// a full disk never leaves the agent a half-written file (the file's mode is
+/// kept, and no temp file is left behind on failure). A config that is a link
+/// (into a dotfiles folder, say) stays a link: the file it points at is replaced.
+fn write_config_text(path: &Path, text: &str) -> Result<(), AppCommandError> {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::commands::folders::atomic_write_text(&target, text.as_bytes())
 }
 
 fn read_codex_root_toml() -> Result<toml::Value, AppCommandError> {
@@ -875,7 +885,7 @@ fn write_codex_root_toml(root: &toml::Value) -> Result<(), AppCommandError> {
             path.display()
         ))
     })?;
-    fs::write(&path, format!("{serialized}\n")).map_err(AppCommandError::io)
+    write_config_text(&path, &format!("{serialized}\n"))
 }
 
 fn obj_as_string_map(value: Option<&Value>) -> Option<Map<String, Value>> {
@@ -2062,7 +2072,7 @@ fn remove_codex_server(id: &str) -> Result<bool, AppCommandError> {
     }
 
     if removed {
-        fs::write(&path, doc.to_string()).map_err(AppCommandError::io)?;
+        write_config_text(&path, &doc.to_string())?;
     }
 
     Ok(removed)
@@ -3731,7 +3741,7 @@ fn write_grok_root_toml_at(path: &Path, root: &toml::Value) -> Result<(), AppCom
     let serialized = toml::to_string_pretty(root).map_err(|e| {
         mcp_configuration_invalid(format!("failed to serialize TOML for {}: {e}", path.display()))
     })?;
-    fs::write(path, format!("{serialized}\n")).map_err(AppCommandError::io)
+    write_config_text(path, &format!("{serialized}\n"))
 }
 
 /// Canonical spec → a Grok `[mcp_servers.<name>]` TOML entry. Grok has no

@@ -487,6 +487,65 @@ fn removing_a_server_takes_only_it_out_of_only_its_agents_files() {
     assert!(scan_in(home.path(), &[]).find("deepwiki").is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn removing_rewrites_a_file_in_one_step_keeping_its_mode_and_links() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+
+    let home = tempfile::tempdir().unwrap();
+    fixtures(home.path());
+    // Claude's file is owner-only; Codex's is a link into a dotfiles folder.
+    let claude = home.path().join(".claude.json");
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o600)).unwrap();
+    let claude_file_before = fs::metadata(&claude).unwrap().ino();
+    let dotfiles = home.path().join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    let real_codex = dotfiles.join("codex.toml");
+    fs::rename(home.path().join(".codex/config.toml"), &real_codex).unwrap();
+    symlink(&real_codex, home.path().join(".codex/config.toml")).unwrap();
+
+    let removal = temp_env::with_vars(pinned(home.path()), || {
+        remove(
+            "deepwiki",
+            &[
+                (McpAppType::ClaudeCode, "Claude Code"),
+                (McpAppType::Codex, "Codex"),
+            ],
+        )
+    });
+    assert_eq!(removal.removed_from, ["Claude Code", "Codex"]);
+
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&claude), 0o600);
+    // A new file was renamed over the old one, not the old one overwritten.
+    assert_ne!(fs::metadata(&claude).unwrap().ino(), claude_file_before);
+    assert!(!read_json(home.path(), ".claude.json")["mcpServers"]
+        .as_object()
+        .unwrap()
+        .contains_key("deepwiki"));
+    // The link is still a link, and the file it points at has the change.
+    assert!(fs::symlink_metadata(home.path().join(".codex/config.toml"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert!(!fs::read_to_string(&real_codex)
+        .unwrap()
+        .contains("deepwiki"));
+    // No temp file is left in any folder that was written.
+    for dir in [
+        home.path().to_path_buf(),
+        home.path().join(".codex"),
+        dotfiles,
+    ] {
+        let names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(names.is_empty(), "{names:?}");
+    }
+}
+
 #[test]
 fn removing_from_an_unreadable_file_fails_and_leaves_it_as_it_was() {
     let home = tempfile::tempdir().unwrap();

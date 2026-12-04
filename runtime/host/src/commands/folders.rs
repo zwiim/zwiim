@@ -4514,7 +4514,7 @@ fn read_text_full(target: &Path, hard_limit: usize) -> Result<String, AppCommand
     Ok(String::from_utf8_lossy(&bytes).to_string())
 }
 
-fn atomic_write_text(path: &Path, bytes: &[u8]) -> Result<(), AppCommandError> {
+pub(crate) fn atomic_write_text(path: &Path, bytes: &[u8]) -> Result<(), AppCommandError> {
     let parent = path.parent().ok_or_else(|| {
         AppCommandError::invalid_input("Cannot determine parent directory for target file")
             .with_detail(path.display().to_string())
