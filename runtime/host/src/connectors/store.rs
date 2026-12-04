@@ -232,6 +232,8 @@ pub enum RevocationStep {
     UpstreamRevoked,
     /// Its secrets are gone from the credential store.
     SecretsDeleted,
+    /// A local connector's files (install, session homes) are deleted.
+    FilesWiped,
 }
 
 #[derive(Serialize, Deserialize)]

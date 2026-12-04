@@ -6,10 +6,10 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 use super::{
     allow_endpoint, blocked_hosts, connector, connectors, create_connector, definition,
-    endpoint_rules, folders, lock, record_blocked, remove_allowed, save_definition,
-    save_discovered_endpoints, save_lock, save_tool_snapshot, set_folders, set_status,
-    switch_to_oauth, tools, ApprovedFolder, ConnectorStatus, CredentialStore, SnapshotChanges,
-    StoreError, MAX_BLOCKED_HOSTS,
+    endpoint_rules, folders, lock, record_blocked, record_revocation, remove_allowed,
+    save_definition, save_discovered_endpoints, save_lock, save_tool_snapshot, set_folders,
+    set_status, switch_to_oauth, tools, ApprovedFolder, ConnectorStatus, CredentialStore,
+    RevocationStep, SnapshotChanges, StoreError, MAX_BLOCKED_HOSTS,
 };
 use crate::connectors::definition::{
     from_user, Auth, Endpoint, FolderSlot, Package, Purpose, Runtime, StateScope, StdioRuntime,
@@ -866,4 +866,18 @@ async fn lock_round_trips() {
     .unwrap();
     let err = lock(&db.conn, &id).await.unwrap_err();
     assert!(matches!(err, StoreError::Corrupt(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn files_wiped_is_a_recorded_revocation_step() {
+    let db = fresh_in_memory_db().await;
+    let id = local(&db).await;
+    let done = [RevocationStep::Stopped, RevocationStep::FilesWiped];
+    record_revocation(&db.conn, &id, &done, None).await.unwrap();
+    let read = connector(&db.conn, &id).await.unwrap().unwrap();
+    assert_eq!(read.revocation, done);
+    assert_eq!(
+        serde_json::to_value(RevocationStep::FilesWiped).unwrap(),
+        "files_wiped"
+    );
 }
