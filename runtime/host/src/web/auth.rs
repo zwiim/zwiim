@@ -113,9 +113,7 @@ pub async fn require_token(
                 if let Err(e) = trusted_devices::mark_seen(&db, &device_id).await {
                     tracing::warn!("[auth][WARN] recording device activity failed: {e}");
                 }
-                request
-                    .extensions_mut()
-                    .insert(Principal::Device(device_id));
+                request.extensions_mut().insert(Principal::Device(device_id));
                 next.run(request).await
             }
             Ok(false) => (StatusCode::UNAUTHORIZED, "Invalid or missing token").into_response(),
@@ -138,9 +136,7 @@ pub async fn require_token(
                 if let Err(e) = trusted_devices::mark_seen(&db, &device_id).await {
                     tracing::warn!("[auth][WARN] recording device activity failed: {e}");
                 }
-                request
-                    .extensions_mut()
-                    .insert(Principal::Device(device_id));
+                request.extensions_mut().insert(Principal::Device(device_id));
                 return next.run(request).await;
             }
             Ok(None) => {}
@@ -168,11 +164,7 @@ pub const WS_CLOSE_DEVICE_REVOKED: u16 = 4403;
 /// Resolves once `principal`'s device is no longer trusted; never for the
 /// host itself. Event sockets select on it so revocation ends an open
 /// connection instead of waiting for it to reconnect.
-pub async fn device_revoked(
-    principal: Option<Principal>,
-    revocations: Revocations,
-    db: DatabaseConnection,
-) {
+pub async fn device_revoked(principal: Option<Principal>, revocations: Revocations, db: DatabaseConnection) {
     let Some(Principal::Device(device_id)) = principal else {
         return std::future::pending().await;
     };
@@ -180,10 +172,7 @@ pub async fn device_revoked(
     // here is then either persisted already or still to be announced.
     let mut rx = revocations.subscribe();
     loop {
-        if !trusted_devices::is_trusted(&db, &device_id)
-            .await
-            .unwrap_or(false)
-        {
+        if !trusted_devices::is_trusted(&db, &device_id).await.unwrap_or(false) {
             return;
         }
         loop {
@@ -233,19 +222,11 @@ mod tests {
         use std::time::Duration;
 
         let db = fresh_in_memory_db().await;
-        trusted_devices::register(&db.conn, "dev-1", "One")
-            .await
-            .unwrap();
-        trusted_devices::register(&db.conn, "dev-2", "Two")
-            .await
-            .unwrap();
+        trusted_devices::register(&db.conn, "dev-1", "One").await.unwrap();
+        trusted_devices::register(&db.conn, "dev-2", "Two").await.unwrap();
         let revocations = Revocations::default();
         let watch = |principal| {
-            tokio::spawn(device_revoked(
-                principal,
-                revocations.clone(),
-                db.conn.clone(),
-            ))
+            tokio::spawn(device_revoked(principal, revocations.clone(), db.conn.clone()))
         };
         let host = watch(Some(Principal::Host));
         let one = watch(Some(Principal::Device("dev-1".into())));
@@ -254,10 +235,7 @@ mod tests {
 
         assert!(trusted_devices::revoke(&db.conn, "dev-1").await.unwrap());
         revocations.announce("dev-1");
-        tokio::time::timeout(Duration::from_secs(5), one)
-            .await
-            .unwrap()
-            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), one).await.unwrap().unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!two.is_finished());
         assert!(!host.is_finished());
@@ -265,11 +243,7 @@ mod tests {
         // Already revoked before watching (the reconnect race): resolves at once.
         tokio::time::timeout(
             Duration::from_secs(5),
-            device_revoked(
-                Some(Principal::Device("dev-1".into())),
-                revocations,
-                db.conn.clone(),
-            ),
+            device_revoked(Some(Principal::Device("dev-1".into())), revocations, db.conn.clone()),
         )
         .await
         .unwrap();

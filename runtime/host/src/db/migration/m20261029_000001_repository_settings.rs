@@ -33,11 +33,7 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .unique_key(),
                     )
-                    .col(
-                        ColumnDef::new(RepositorySettings::Settings)
-                            .text()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(RepositorySettings::Settings).text().not_null())
                     .col(
                         ColumnDef::new(RepositorySettings::UpdatedAt)
                             .timestamp_with_time_zone()

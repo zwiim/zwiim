@@ -15,11 +15,7 @@ impl MigrationTrait for Migration {
             .alter_table(
                 Table::alter()
                     .table(SessionForks::Table)
-                    .add_column(
-                        ColumnDef::new(SessionForks::WorktreeFiles)
-                            .big_integer()
-                            .null(),
-                    )
+                    .add_column(ColumnDef::new(SessionForks::WorktreeFiles).big_integer().null())
                     .to_owned(),
             )
             .await

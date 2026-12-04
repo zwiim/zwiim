@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginStatus {
@@ -298,11 +299,7 @@ fn classify_plugin(
     if modern.exists() {
         (PluginStatus::Installed, read_pkg_version(&modern), None)
     } else if legacy.exists() {
-        (
-            PluginStatus::NeedsMigration,
-            read_pkg_version(&legacy),
-            None,
-        )
+        (PluginStatus::NeedsMigration, read_pkg_version(&legacy), None)
     } else {
         (PluginStatus::Missing, None, None)
     }

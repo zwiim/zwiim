@@ -215,7 +215,11 @@ pub async fn scan_importable_sessions(
     Extension(state): Extension<Arc<AppState>>,
 ) -> Result<Json<ScanResult>, AppCommandError> {
     Ok(Json(
-        conv_commands::scan_importable_sessions_core(&state.db.conn, &state.emitter).await?,
+        conv_commands::scan_importable_sessions_core(
+            &state.db.conn,
+            &state.emitter,
+        )
+        .await?,
     ))
 }
 

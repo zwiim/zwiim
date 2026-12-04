@@ -144,11 +144,7 @@ impl CloudLink {
     pub fn new(tls: Tls, timing: Timing) -> Self {
         Self {
             settings: RwLock::new((tls, timing)),
-            status: Mutex::new(Status {
-                connection: Connection::NotEnrolled,
-                connected_since: None,
-                last_error: None,
-            }),
+            status: Mutex::new(Status { connection: Connection::NotEnrolled, connected_since: None, last_error: None }),
             task: Mutex::new(None),
             runtime: OnceLock::new(),
             relays: Arc::new(tokio::sync::Semaphore::new(MAX_RELAYS)),
@@ -208,21 +204,14 @@ impl CloudLink {
 /// Start the connector, once the host's tunnel router exists. Connects if
 /// the host is enrolled; `cloud.enroll` (re)starts it later otherwise.
 pub fn start(state: Arc<AppState>, router: Router, shutdown: Arc<ShutdownSignal>) {
-    if state
-        .cloud
-        .runtime
-        .set(Runtime { router, shutdown })
-        .is_err()
-    {
+    if state.cloud.runtime.set(Runtime { router, shutdown }).is_err() {
         return tracing::warn!("[cloud] connector already started");
     }
     restart(&state);
 }
 
 fn restart(state: &Arc<AppState>) {
-    let Some(runtime) = state.cloud.runtime.get() else {
-        return;
-    };
+    let Some(runtime) = state.cloud.runtime.get() else { return };
     let mut task = state.cloud.task.lock().unwrap();
     if let Some(old) = task.take() {
         old.abort();
@@ -236,9 +225,7 @@ fn restart(state: &Arc<AppState>) {
 
 /// `cloud.status`: enrollment and connection, no secrets.
 pub async fn status(state: &AppState) -> Result<serde_json::Value, ZwiimError> {
-    let config = config(&state.db.conn)
-        .await
-        .map_err(|_| ZwiimError::internal())?;
+    let config = config(&state.db.conn).await.map_err(|_| ZwiimError::internal())?;
     let status = state.cloud.status();
     let connection = match (&config, status.connection) {
         (None, _) => Connection::NotEnrolled,
@@ -261,10 +248,7 @@ pub async fn status(state: &AppState) -> Result<serde_json::Value, ZwiimError> {
 /// macOS), else its hostname.
 fn machine_name() -> Option<String> {
     #[cfg(target_os = "macos")]
-    if let Ok(out) = std::process::Command::new("/usr/sbin/scutil")
-        .args(["--get", "ComputerName"])
-        .output()
-    {
+    if let Ok(out) = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output() {
         let name = String::from_utf8_lossy(&out.stdout);
         if let Some(name) = out.status.success().then(|| clean_name(&name)).flatten() {
             return Some(name);
@@ -274,9 +258,7 @@ fn machine_name() -> Option<String> {
     return crate::commands::config_sync::snapshot::unix_hostname()
         .and_then(|n| clean_name(n.trim_end_matches(".local")));
     #[cfg(not(unix))]
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .and_then(|n| clean_name(&n))
+    std::env::var("COMPUTERNAME").ok().and_then(|n| clean_name(&n))
 }
 
 /// A name the Cloud accepts: trimmed, no control characters, at most 128 bytes.
@@ -296,26 +278,16 @@ pub async fn enroll(
     enrollment_token: &str,
     name: Option<String>,
 ) -> Result<serde_json::Value, ZwiimError> {
-    let origin = proto::normalize_cloud_url(cloud_url)
-        .map_err(|e| ZwiimError::invalid_input(e.to_string()))?;
+    let origin = proto::normalize_cloud_url(cloud_url).map_err(|e| ZwiimError::invalid_input(e.to_string()))?;
     let name = name.or_else(machine_name);
     let token = enrollment_token.trim();
     if token.is_empty() || token.len() > 256 {
-        return Err(ZwiimError::invalid_input(
-            "enrollment_token must be 1-256 characters",
-        ));
+        return Err(ZwiimError::invalid_input("enrollment_token must be 1-256 characters"));
     }
-    let keys = state
-        .host_keys
-        .get()
-        .ok_or_else(ZwiimError::identity_unavailable)?;
+    let keys = state.host_keys.get().ok_or_else(ZwiimError::identity_unavailable)?;
     let conn = &state.db.conn;
-    let host_id = host_identity::ensure_host_id(conn)
-        .await
-        .map_err(|_| ZwiimError::internal())?;
-    let owner = host_identity::owner(conn)
-        .await
-        .map_err(|_| ZwiimError::internal())?;
+    let host_id = host_identity::ensure_host_id(conn).await.map_err(|_| ZwiimError::internal())?;
+    let owner = host_identity::owner(conn).await.map_err(|_| ZwiimError::internal())?;
 
     let (sign_pubkey, static_pubkey) = (keys.sign_pubkey(), keys.static_pubkey());
     let message = proto::enroll_message(&origin, &host_id, &sign_pubkey, &static_pubkey, token);
@@ -344,15 +316,9 @@ pub async fn enroll(
             return Err(ZwiimError::already_exists(message))
         }
         Err(CloudError::Refused { status: 401, .. }) => {
-            return Err(ZwiimError::invalid_input(
-                "The enrollment token is invalid, used or expired",
-            ))
+            return Err(ZwiimError::invalid_input("The enrollment token is invalid, used or expired"))
         }
-        Err(CloudError::Refused {
-            status: 400,
-            message,
-            ..
-        }) => return Err(ZwiimError::invalid_input(message)),
+        Err(CloudError::Refused { status: 400, message, .. }) => return Err(ZwiimError::invalid_input(message)),
         Err(e) => return Err(cloud_error(e)),
     };
     if enrolled.host_id != host_id {
@@ -363,10 +329,7 @@ pub async fn enroll(
     // claimed by it; a claimed one was only enrolled by its owner.
     match &owner {
         None => {
-            let claimant = HostOwner {
-                user_id: enrolled.user_id.clone(),
-                email: None,
-            };
+            let claimant = HostOwner { user_id: enrolled.user_id.clone(), email: None };
             if let Claim::OwnedByOther(o) = host_identity::claim(conn, claimant)
                 .await
                 .map_err(|_| ZwiimError::internal())?
@@ -374,19 +337,11 @@ pub async fn enroll(
                 return Err(ZwiimError::host_owned(o.email));
             }
         }
-        Some(o) if o.user_id != enrolled.user_id => {
-            return Err(ZwiimError::host_owned(o.email.clone()))
-        }
+        Some(o) if o.user_id != enrolled.user_id => return Err(ZwiimError::host_owned(o.email.clone())),
         Some(_) => {}
     }
-    let config = CloudConfig {
-        url: origin,
-        user_id: enrolled.user_id,
-        enrolled_at: Utc::now(),
-    };
-    save_config(conn, &config)
-        .await
-        .map_err(|_| ZwiimError::internal())?;
+    let config = CloudConfig { url: origin, user_id: enrolled.user_id, enrolled_at: Utc::now() };
+    save_config(conn, &config).await.map_err(|_| ZwiimError::internal())?;
     tracing::info!("[cloud] enrolled with {}", config.url);
     state.cloud.set_status(Connection::Connecting, None);
     restart(state);

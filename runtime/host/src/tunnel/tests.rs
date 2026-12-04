@@ -47,21 +47,13 @@ pub(crate) async fn paired_device_at(h: &Host) -> (DeviceIdentity, std::path::Pa
     assert_eq!(res.status_code(), StatusCode::OK);
     let grant: KeyPairingGrant = res.json();
     let invitation: KeyPairingInvitation = serde_json::from_value(invite).unwrap();
-    device
-        .record_key_pairing(&path, &invitation, &grant)
-        .unwrap();
+    device.record_key_pairing(&path, &invitation, &grant).unwrap();
     (device, path, invitation.host_id)
 }
 
 pub(crate) fn new_device(h: &Host) -> (DeviceIdentity, std::path::PathBuf) {
-    let path = h
-        ._dir
-        .path()
-        .join(format!("device-{}.json", uuid::Uuid::new_v4()));
-    (
-        DeviceIdentity::load_or_create(&path, "Phone").unwrap(),
-        path,
-    )
+    let path = h._dir.path().join(format!("device-{}.json", uuid::Uuid::new_v4()));
+    (DeviceIdentity::load_or_create(&path, "Phone").unwrap(), path)
 }
 
 /// One tunnel being served by the host.
@@ -89,13 +81,7 @@ fn serve_via(h: &Host, path: ConnectionPath) -> (DuplexStream, Served) {
     let (device_io, host_io) = tokio::io::duplex(1 << 20);
     let shutdown = Arc::new(ShutdownSignal::new());
     let router = super::host::router(h.state.clone(), HOST_TOKEN.to_string(), shutdown.clone());
-    let task = tokio::spawn(super::host::serve(
-        h.state.clone(),
-        router,
-        shutdown.clone(),
-        host_io,
-        path,
-    ));
+    let task = tokio::spawn(super::host::serve(h.state.clone(), router, shutdown.clone(), host_io, path));
     (device_io, Served { shutdown, task })
 }
 
@@ -103,12 +89,7 @@ async fn connect(h: &Host, device: &DeviceIdentity, host_id: &str) -> (TunnelCli
     connect_via(h, device, host_id, ConnectionPath::Lan).await
 }
 
-async fn connect_via(
-    h: &Host,
-    device: &DeviceIdentity,
-    host_id: &str,
-    path: ConnectionPath,
-) -> (TunnelClient, Served) {
+async fn connect_via(h: &Host, device: &DeviceIdentity, host_id: &str, path: ConnectionPath) -> (TunnelClient, Served) {
     let (io, served) = serve_via(h, path);
     let tunnel = device.connect_tunnel(io, host_id).await.unwrap();
     (TunnelClient::start(tunnel), served)
@@ -172,12 +153,9 @@ impl Tap {
     }
 
     fn seen(&self, needle: &[u8]) -> bool {
-        [&self.up, &self.down].iter().any(|dir| {
-            dir.lock()
-                .unwrap()
-                .windows(needle.len())
-                .any(|w| w == needle)
-        })
+        [&self.up, &self.down]
+            .iter()
+            .any(|dir| dir.lock().unwrap().windows(needle.len()).any(|w| w == needle))
     }
 }
 
@@ -221,17 +199,11 @@ pub(crate) async fn direct(h: &Host, op: &str, body: Value) -> (u16, Value) {
 }
 
 pub(crate) async fn events(c: &TunnelClient) -> EventStream {
-    c.open_events()
-        .await
-        .unwrap()
-        .expect("the event socket opens")
+    c.open_events().await.unwrap().expect("the event socket opens")
 }
 
 pub(crate) async fn frame(h: &Host, stream: &mut EventStream) -> Value {
-    match tokio::time::timeout(WAIT, stream.recv())
-        .await
-        .expect("frame within 5s")
-    {
+    match tokio::time::timeout(WAIT, stream.recv()).await.expect("frame within 5s") {
         Some(StreamEvent::Frame(text)) => {
             assert_clean(h, &text);
             let frame: Value = serde_json::from_str(&text).unwrap();
@@ -243,12 +215,7 @@ pub(crate) async fn frame(h: &Host, stream: &mut EventStream) -> Value {
 }
 
 /// Skip frames until `pred` matches one.
-pub(crate) async fn frame_where(
-    h: &Host,
-    stream: &mut EventStream,
-    what: &str,
-    pred: impl Fn(&Value) -> bool,
-) -> Value {
+pub(crate) async fn frame_where(h: &Host, stream: &mut EventStream, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
     for _ in 0..200 {
         let frame = frame(h, stream).await;
         if pred(&frame) {
@@ -260,10 +227,7 @@ pub(crate) async fn frame_where(
 
 pub(crate) async fn closed(stream: &mut EventStream) -> (Option<u16>, Option<String>) {
     loop {
-        match tokio::time::timeout(WAIT, stream.recv())
-            .await
-            .expect("close within 5s")
-        {
+        match tokio::time::timeout(WAIT, stream.recv()).await.expect("close within 5s") {
             Some(StreamEvent::Closed { code, reason }) => return (code, reason),
             Some(StreamEvent::Frame(_)) => {}
             None => panic!("stream ended without a close"),
@@ -284,48 +248,23 @@ async fn operations_through_the_tunnel_are_the_hosts_own() {
         ("workspace.list", json!({})),
         ("workspace.open", json!({"workspace_id": wid})),
         ("workspace.tree", json!({"workspace_id": wid})),
-        (
-            "files.read",
-            json!({"workspace_id": wid, "path": "notes.txt"}),
-        ),
-        (
-            "git.status",
-            json!({"workspace_id": wid, "show_all_untracked": true}),
-        ),
+        ("files.read", json!({"workspace_id": wid, "path": "notes.txt"})),
+        ("git.status", json!({"workspace_id": wid, "show_all_untracked": true})),
         ("git.log", json!({"workspace_id": wid, "limit": 5})),
         ("git.branches", json!({"workspace_id": wid})),
         ("session.list", json!({"workspace_id": wid})),
         // Errors keep their status and shape.
-        (
-            "files.read",
-            json!({"workspace_id": wid, "path": "../../etc/passwd"}),
-        ),
+        ("files.read", json!({"workspace_id": wid, "path": "../../etc/passwd"})),
         ("workspace.open", json!({"workspace_id": "nope"})),
-        (
-            "session.start",
-            json!({"workspace_id": wid, "agent": "claude_code", "blocks": []}),
-        ),
+        ("session.start", json!({"workspace_id": wid, "agent": "claude_code", "blocks": []})),
         ("session.history", json!({"session_id": "nope"})),
         ("git.log", json!({"workspace_id": wid, "bogus": 1})),
         ("nope.nope", json!({})),
     ] {
-        assert_eq!(
-            call(&h, &c, op, body.clone()).await,
-            direct(&h, op, body).await,
-            "{op}"
-        );
+        assert_eq!(call(&h, &c, op, body.clone()).await, direct(&h, op, body).await, "{op}");
     }
-    assert_eq!(
-        ok(&h, &c, "host.hello", json!({})).await["host_id"],
-        host_id.as_str()
-    );
-    let read = ok(
-        &h,
-        &c,
-        "files.read",
-        json!({"workspace_id": wid, "path": "notes.txt"}),
-    )
-    .await;
+    assert_eq!(ok(&h, &c, "host.hello", json!({})).await["host_id"], host_id.as_str());
+    let read = ok(&h, &c, "files.read", json!({"workspace_id": wid, "path": "notes.txt"})).await;
     assert_eq!(read["content"], "hello tunnel\n");
 
     // Mutations land on the host.
@@ -336,37 +275,14 @@ async fn operations_through_the_tunnel_are_the_hosts_own() {
         json!({"workspace_id": wid, "path": "notes.txt", "content": "changed\n", "etag": read["etag"]}),
     )
     .await;
-    assert_eq!(
-        std::fs::read_to_string(format!("{}/notes.txt", h.root)).unwrap(),
-        "changed\n"
-    );
-    let wt = ok(
-        &h,
-        &c,
-        "workspace.create_worktree",
-        json!({"workspace_id": wid}),
-    )
-    .await;
-    assert!(direct(&h, "workspace.list", json!({}))
-        .await
-        .1
-        .to_string()
-        .contains(wt["workspace_id"].as_str().unwrap()));
+    assert_eq!(std::fs::read_to_string(format!("{}/notes.txt", h.root)).unwrap(), "changed\n");
+    let wt = ok(&h, &c, "workspace.create_worktree", json!({"workspace_id": wid})).await;
+    assert!(direct(&h, "workspace.list", json!({})).await.1.to_string().contains(wt["workspace_id"].as_str().unwrap()));
 
     // Only `/zwiim/v1` operations are reachable.
-    for op in [
-        "../../api/list_folders",
-        "../api/trusted_device_list",
-        "Host.Hello",
-        "",
-        "host.hello?x=1",
-    ] {
+    for op in ["../../api/list_folders", "../api/trusted_device_list", "Host.Hello", "", "host.hello?x=1"] {
         let (status, body) = call(&h, &c, op, json!({})).await;
-        assert_eq!(
-            (status, &body["error"]["code"]),
-            (404, &json!("unknown_operation")),
-            "{op:?}"
-        );
+        assert_eq!((status, &body["error"]["code"]), (404, &json!("unknown_operation")), "{op:?}");
     }
 }
 
@@ -379,35 +295,24 @@ async fn a_ten_mebibyte_attachment_round_trips_through_the_tunnel() {
     let (device, host_id) = paired_device(&h).await;
     let (c, _served) = connect(&h, &device, &host_id).await;
     let wid = h.workspace_id.clone();
-    let bytes: Vec<u8> = (0..crate::attachments::ATTACHMENT_MAX_BYTES)
-        .map(|i| (i % 251) as u8)
-        .collect();
+    let bytes: Vec<u8> = (0..crate::attachments::ATTACHMENT_MAX_BYTES).map(|i| (i % 251) as u8).collect();
     let slow = Duration::from_secs(60);
 
     let (status, up) = tokio::time::timeout(
         slow,
-        c.request(
-            "attachments.upload",
-            json!({"workspace_id": wid, "name": "big.bin", "data": STANDARD.encode(&bytes)}),
-        ),
+        c.request("attachments.upload", json!({"workspace_id": wid, "name": "big.bin", "data": STANDARD.encode(&bytes)})),
     )
     .await
     .expect("upload within 60s")
     .unwrap();
     assert_eq!(status, 200, "{up}");
     assert_eq!(up["size"], bytes.len());
-    let path = format!(
-        ".zwiim/attachments/{}/big.bin",
-        up["attachment_id"].as_str().unwrap()
-    );
+    let path = format!(".zwiim/attachments/{}/big.bin", up["attachment_id"].as_str().unwrap());
 
-    let (status, down) = tokio::time::timeout(
-        slow,
-        c.request("files.download", json!({"workspace_id": wid, "path": path})),
-    )
-    .await
-    .expect("download within 60s")
-    .unwrap();
+    let (status, down) = tokio::time::timeout(slow, c.request("files.download", json!({"workspace_id": wid, "path": path})))
+        .await
+        .expect("download within 60s")
+        .unwrap();
     assert_eq!(status, 200);
     assert!(STANDARD.decode(down["data"].as_str().unwrap()).unwrap() == bytes);
 }
@@ -435,10 +340,7 @@ async fn the_device_is_authorized_as_itself() {
     }
     let devices = h.ok("device.list", json!({})).await;
     assert_eq!(devices["devices"][0]["status"], "trusted");
-    assert!(
-        devices["devices"][0]["last_seen_at"].is_string(),
-        "{devices}"
-    );
+    assert!(devices["devices"][0]["last_seen_at"].is_string(), "{devices}");
     assert_eq!(h.ok("host.hello", json!({})).await["owner"], Value::Null);
 }
 
@@ -451,9 +353,7 @@ async fn responses_are_correlated_with_their_requests() {
     for i in 0..24 {
         std::fs::write(format!("{}/f{i}.txt", h.root), format!("content-{i}")).unwrap();
     }
-    let git_status = direct(&h, "git.status", json!({"workspace_id": wid}))
-        .await
-        .1;
+    let git_status = direct(&h, "git.status", json!({"workspace_id": wid})).await.1;
 
     let calls = (0..24).map(|i| {
         let (c, wid) = (&c, wid.clone());
@@ -462,10 +362,7 @@ async fn responses_are_correlated_with_their_requests() {
             let (op, body) = match i % 3 {
                 0 => ("git.status", json!({"workspace_id": wid})),
                 1 => ("host.hello", json!({})),
-                _ => (
-                    "files.read",
-                    json!({"workspace_id": wid, "path": format!("f{i}.txt")}),
-                ),
+                _ => ("files.read", json!({"workspace_id": wid, "path": format!("f{i}.txt")})),
             };
             (i, c.request(op, body).await.unwrap())
         }
@@ -506,18 +403,8 @@ async fn sessions_send_and_history_through_the_tunnel() {
         (200, history),
         direct(&h, "session.history", json!({"session_id": sid})).await
     );
-    let list = ok(
-        &h,
-        &c,
-        "session.list",
-        json!({"workspace_id": h.wt_workspace_id}),
-    )
-    .await;
-    assert!(list
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|s| s["session_id"] == sid.as_str() && s["live"] == true));
+    let list = ok(&h, &c, "session.list", json!({"workspace_id": h.wt_workspace_id})).await;
+    assert!(list.as_array().unwrap().iter().any(|s| s["session_id"] == sid.as_str() && s["live"] == true));
 }
 
 #[tokio::test]
@@ -535,16 +422,10 @@ async fn terminals_through_the_tunnel() {
     .await;
     let tid = spawned["terminal_id"].as_str().unwrap().to_string();
     let list = ok(&h, &c, "terminal.list", json!({})).await;
-    assert!(list
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|t| t["terminal_id"] == tid.as_str()));
+    assert!(list.as_array().unwrap().iter().any(|t| t["terminal_id"] == tid.as_str()));
 
     let mut stream = events(&c).await;
-    stream
-        .send(&json!({"op": "terminal.subscribe", "terminal_id": tid}))
-        .unwrap();
+    stream.send(&json!({"op": "terminal.subscribe", "terminal_id": tid})).unwrap();
     stream.send(&json!({"op": "ping"})).unwrap();
     frame_where(&h, &mut stream, "pong", |f| f["type"] == "pong").await;
     ok(
@@ -594,24 +475,12 @@ async fn the_host_feed_through_the_tunnel_converges_with_local_clients() {
     stream.send(&json!({"op": "host.subscribe"})).unwrap();
     let snapshot = frame(&h, &mut stream).await;
     assert_eq!(snapshot["type"], "host.snapshot", "{snapshot}");
-    assert_eq!(
-        snapshot["workspaces"],
-        h.ok("workspace.list", json!({})).await
-    );
-    assert_eq!(
-        snapshot["terminals"],
-        h.ok("terminal.list", json!({})).await
-    );
+    assert_eq!(snapshot["workspaces"], h.ok("workspace.list", json!({})).await);
+    assert_eq!(snapshot["terminals"], h.ok("terminal.list", json!({})).await);
     assert!(snapshot["epoch"].is_string() && snapshot["seq"].is_u64());
 
     // A change made through the tunnel…
-    let mut wt = ok(
-        &h,
-        &c,
-        "workspace.create_worktree",
-        json!({"workspace_id": h.workspace_id}),
-    )
-    .await;
+    let mut wt = ok(&h, &c, "workspace.create_worktree", json!({"workspace_id": h.workspace_id})).await;
     // The reply's `fetch` is about its making, not the worktree.
     wt.as_object_mut().unwrap().remove("fetch");
     let wid = wt["workspace_id"].clone();
@@ -634,8 +503,7 @@ async fn the_host_feed_through_the_tunnel_converges_with_local_clients() {
         .await["terminal_id"]
         .clone();
     frame_where(&h, &mut stream, "terminal.changed", |f| {
-        f["event"]["type"] == "terminal.changed"
-            && f["event"]["payload"]["terminal"]["terminal_id"] == tid
+        f["event"]["type"] == "terminal.changed" && f["event"]["payload"]["terminal"]["terminal_id"] == tid
     })
     .await;
     h.ok("terminal.kill", json!({"terminal_id": tid})).await;
@@ -692,10 +560,7 @@ async fn session_snapshot_then_replay_after_reconnecting_with_cursors() {
     assert_eq!(texts, [json!("hello"), json!(" world")]);
 
     // The same cursor on a local socket replays the same events.
-    let proto = format!(
-        "zwiim-events, zwiim-token.{}",
-        URL_SAFE_NO_PAD.encode(HOST_TOKEN)
-    );
+    let proto = format!("zwiim-events, zwiim-token.{}", URL_SAFE_NO_PAD.encode(HOST_TOKEN));
     let mut local = h
         .server
         .get_websocket("/zwiim/v1/ws")
@@ -728,29 +593,17 @@ async fn unknown_revoked_and_misdirected_devices_are_refused() {
 
     // A device that knows the host's key but never paired.
     let (mut stranger, path) = new_device(&h);
-    let grant = KeyPairingGrant {
-        host_id: host_id.clone(),
-        device_id: stranger.device_id.clone(),
-    };
-    stranger
-        .record_key_pairing(&path, &invitation, &grant)
-        .unwrap();
+    let grant = KeyPairingGrant { host_id: host_id.clone(), device_id: stranger.device_id.clone() };
+    stranger.record_key_pairing(&path, &invitation, &grant).unwrap();
     let (io, served) = serve(&h);
-    assert!(matches!(
-        stranger.connect_tunnel(io, &host_id).await,
-        Err(TunnelError::Refused)
-    ));
+    assert!(matches!(stranger.connect_tunnel(io, &host_id).await, Err(TunnelError::Refused)));
     served.ended().await;
 
     // A revoked device.
     let (device, _) = paired_device(&h).await;
-    h.ok("device.revoke", json!({"device_id": device.device_id}))
-        .await;
+    h.ok("device.revoke", json!({"device_id": device.device_id})).await;
     let (io, served) = serve(&h);
-    assert!(matches!(
-        device.connect_tunnel(io, &host_id).await,
-        Err(TunnelError::Refused)
-    ));
+    assert!(matches!(device.connect_tunnel(io, &host_id).await, Err(TunnelError::Refused)));
     served.ended().await;
 
     // A paired device holding the wrong host key (another host's QR, or a
@@ -760,28 +613,15 @@ async fn unknown_revoked_and_misdirected_devices_are_refused() {
         host_static_pubkey: HostKeys::generate().static_pubkey(),
         ..invitation.clone()
     };
-    let grant = KeyPairingGrant {
-        host_id: host_id.clone(),
-        device_id: misled.device_id.clone(),
-    };
+    let grant = KeyPairingGrant { host_id: host_id.clone(), device_id: misled.device_id.clone() };
     misled.record_key_pairing(&path, &wrong, &grant).unwrap();
     let (io, served) = serve(&h);
-    assert!(matches!(
-        misled.connect_tunnel(io, &host_id).await,
-        Err(TunnelError::Handshake)
-    ));
+    assert!(matches!(misled.connect_tunnel(io, &host_id).await, Err(TunnelError::Handshake)));
     served.ended().await;
 
     // Nobody was let in.
     let devices = h.ok("device.list", json!({})).await["devices"].clone();
-    assert!(
-        devices
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|d| d["last_seen_at"].is_null()),
-        "{devices}"
-    );
+    assert!(devices.as_array().unwrap().iter().all(|d| d["last_seen_at"].is_null()), "{devices}");
 }
 
 #[tokio::test]
@@ -794,28 +634,14 @@ async fn a_device_pairs_as_it_connects() {
     let tunnel = device.pair_tunnel(&path, io, &invitation).await.unwrap();
     let c = TunnelClient::start(tunnel);
     // The tunnel is open as the newly trusted device.
-    assert_eq!(
-        ok(&h, &c, "host.hello", json!({})).await["host_id"],
-        invitation.host_id.as_str()
-    );
+    assert_eq!(ok(&h, &c, "host.hello", json!({})).await["host_id"], invitation.host_id.as_str());
     let devices = h.ok("device.list", json!({})).await["devices"].clone();
-    let listed = devices
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["device_id"] == device.device_id.as_str())
-        .unwrap();
+    let listed = devices.as_array().unwrap().iter().find(|d| d["device_id"] == device.device_id.as_str()).unwrap();
     assert_eq!(listed["status"], "trusted");
-    assert_eq!(
-        listed["device_pubkey"],
-        device.static_public().unwrap().as_str()
-    );
+    assert_eq!(listed["device_pubkey"], device.static_public().unwrap().as_str());
     // Persisted: the device reconnects without the code.
     let reloaded = DeviceIdentity::load_or_create(&path, "Phone").unwrap();
-    assert_eq!(
-        reloaded.pinned_host_key(&invitation.host_id),
-        Some(invitation.host_static_pubkey.as_str())
-    );
+    assert_eq!(reloaded.pinned_host_key(&invitation.host_id), Some(invitation.host_static_pubkey.as_str()));
     drop(c);
     served.ended().await;
     let (c, served) = connect(&h, &reloaded, &invitation.host_id).await;
@@ -826,10 +652,7 @@ async fn a_device_pairs_as_it_connects() {
     // The code is spent: another device presenting it is refused, and never trusted.
     let (mut other, path) = new_device(&h);
     let (io, served) = serve(&h);
-    assert!(matches!(
-        other.pair_tunnel(&path, io, &invitation).await,
-        Err(TunnelError::Refused)
-    ));
+    assert!(matches!(other.pair_tunnel(&path, io, &invitation).await, Err(TunnelError::Refused)));
     served.ended().await;
     let devices = h.ok("device.list", json!({})).await["devices"].clone();
     assert_eq!(devices.as_array().unwrap().len(), 1, "{devices}");
@@ -843,32 +666,15 @@ async fn bad_pairing_hellos_are_refused() {
         serde_json::from_value(h.ok("device.pair_invite", json!({})).await).unwrap();
     // A code the host never issued.
     let (mut device, path) = new_device(&h);
-    let forged = KeyPairingInvitation {
-        code: "not-a-code".into(),
-        ..invitation.clone()
-    };
+    let forged = KeyPairingInvitation { code: "not-a-code".into(), ..invitation.clone() };
     let (io, served) = serve(&h);
-    assert!(matches!(
-        device.pair_tunnel(&path, io, &forged).await,
-        Err(TunnelError::Refused)
-    ));
+    assert!(matches!(device.pair_tunnel(&path, io, &forged).await, Err(TunnelError::Refused)));
     served.ended().await;
     // A hello that is not a pairing claim.
     let secret = device.static_secret_bytes_for_test();
-    let host_key: [u8; 32] = URL_SAFE_NO_PAD
-        .decode(&invitation.host_static_pubkey)
-        .unwrap()
-        .try_into()
-        .unwrap();
+    let host_key: [u8; 32] = URL_SAFE_NO_PAD.decode(&invitation.host_static_pubkey).unwrap().try_into().unwrap();
     let (io, served) = serve(&h);
-    let r = super::noise::connect_with(
-        io,
-        &invitation.host_id,
-        &secret,
-        &host_key,
-        b"{\"pair\":{\"code\":1}}",
-    )
-    .await;
+    let r = super::noise::connect_with(io, &invitation.host_id, &secret, &host_key, b"{\"pair\":{\"code\":1}}").await;
     assert!(matches!(r, Err(TunnelError::Refused)));
     served.ended().await;
     // The genuine invitation is still good after both.
@@ -877,13 +683,9 @@ async fn bad_pairing_hellos_are_refused() {
     drop(tunnel);
     served.ended().await;
     // A revoked device can pair again only with a fresh code.
-    h.ok("device.revoke", json!({"device_id": device.device_id}))
-        .await;
+    h.ok("device.revoke", json!({"device_id": device.device_id})).await;
     let (io, served) = serve(&h);
-    assert!(matches!(
-        device.connect_tunnel(io, &invitation.host_id).await,
-        Err(TunnelError::Refused)
-    ));
+    assert!(matches!(device.connect_tunnel(io, &invitation.host_id).await, Err(TunnelError::Refused)));
     served.ended().await;
     let fresh: KeyPairingInvitation =
         serde_json::from_value(h.ok("device.pair_invite", json!({})).await).unwrap();
@@ -901,17 +703,10 @@ async fn revoking_a_connected_device_ends_its_tunnel() {
     stream.send(&json!({"op": "host.subscribe"})).unwrap();
     assert_eq!(frame(&h, &mut stream).await["type"], "host.snapshot");
 
-    h.ok("device.revoke", json!({"device_id": device.device_id}))
-        .await;
-    assert_eq!(
-        closed(&mut stream).await,
-        (Some(4403), Some("device_revoked".into()))
-    );
+    h.ok("device.revoke", json!({"device_id": device.device_id})).await;
+    assert_eq!(closed(&mut stream).await, (Some(4403), Some("device_revoked".into())));
     served.ended().await;
-    assert!(matches!(
-        c.request("host.hello", json!({})).await,
-        Err(TunnelError::Closed)
-    ));
+    assert!(matches!(c.request("host.hello", json!({})).await, Err(TunnelError::Closed)));
     assert!(c.is_closed());
 }
 
@@ -925,9 +720,7 @@ async fn a_tampered_message_ends_the_tunnel() {
     ok(&h, &c, "host.hello", json!({})).await;
 
     tap.tamper_next();
-    let tampered = tokio::time::timeout(WAIT, c.request("workspace.list", json!({})))
-        .await
-        .unwrap();
+    let tampered = tokio::time::timeout(WAIT, c.request("workspace.list", json!({}))).await.unwrap();
     assert!(matches!(tampered, Err(TunnelError::Closed)), "{tampered:?}");
     served.ended().await;
     // The host itself is unaffected.
@@ -962,10 +755,7 @@ async fn disconnects_are_clean_on_either_side() {
     served.shutdown.trigger();
     served.ended().await;
     assert_eq!(closed(&mut stream).await, (None, None));
-    assert!(matches!(
-        c.request("host.hello", json!({})).await,
-        Err(TunnelError::Closed)
-    ));
+    assert!(matches!(c.request("host.hello", json!({})).await, Err(TunnelError::Closed)));
 
     // Nothing leaked into the host: it serves the next tunnel as before.
     let (c, _served) = connect(&h, &device, &host_id).await;
@@ -983,22 +773,14 @@ async fn nothing_readable_crosses_the_wire() {
     let (io, _served) = serve(&h);
     let (io, tap) = tap(io);
     let c = TunnelClient::start(device.connect_tunnel(io, &host_id).await.unwrap());
-    let read = ok(
-        &h,
-        &c,
-        "files.read",
-        json!({"workspace_id": h.workspace_id, "path": "secret.txt"}),
-    )
-    .await;
+    let read = ok(&h, &c, "files.read", json!({"workspace_id": h.workspace_id, "path": "secret.txt"})).await;
     assert_eq!(read["content"], marker);
     ok(&h, &c, "workspace.list", json!({})).await;
     let mut stream = events(&c).await;
     stream.send(&json!({"op": "host.subscribe"})).unwrap();
     assert_eq!(frame(&h, &mut stream).await["type"], "host.snapshot");
 
-    let device_key = URL_SAFE_NO_PAD
-        .decode(device.static_public().unwrap())
-        .unwrap();
+    let device_key = URL_SAFE_NO_PAD.decode(device.static_public().unwrap()).unwrap();
     for needle in [
         marker.as_bytes(),
         b"files.read",
@@ -1014,11 +796,7 @@ async fn nothing_readable_crosses_the_wire() {
         // which device is connecting.
         &device_key,
     ] {
-        assert!(
-            !tap.seen(needle),
-            "{} crossed the wire in the clear",
-            String::from_utf8_lossy(needle)
-        );
+        assert!(!tap.seen(needle), "{} crossed the wire in the clear", String::from_utf8_lossy(needle));
     }
     assert!(tap.up.lock().unwrap().len() > 100 && tap.down.lock().unwrap().len() > marker.len());
 }
@@ -1037,15 +815,9 @@ async fn the_test_listener_is_loopback_tcp_only() {
         shutdown.clone(),
     )
     .await;
-    assert_eq!(
-        refused.unwrap_err().kind(),
-        std::io::ErrorKind::InvalidInput
-    );
+    assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
 
-    let addr = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let addr = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let listener = tokio::spawn(super::host::serve_test_listener(
         addr,
         h.state.clone(),
@@ -1064,17 +836,10 @@ async fn the_test_listener_is_loopback_tcp_only() {
         }
     };
     let c = TunnelClient::start(device.connect_tunnel(stream, &host_id).await.unwrap());
-    assert_eq!(
-        ok(&h, &c, "host.hello", json!({})).await["host_id"],
-        host_id.as_str()
-    );
+    assert_eq!(ok(&h, &c, "host.hello", json!({})).await["host_id"], host_id.as_str());
     c.close().await;
     shutdown.trigger();
-    tokio::time::timeout(WAIT, listener)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(WAIT, listener).await.unwrap().unwrap().unwrap();
 }
 
 /// The relay carries at most 10 MiB of any one file; LAN carries any size in ranges.
@@ -1099,20 +864,14 @@ async fn the_relay_refuses_files_over_ten_mebibytes_and_lan_reads_them_in_ranges
         assert_eq!(err["error"]["details"], json!({"size": max + 1}));
     }
     let (status, ok) = relay
-        .request(
-            "files.download",
-            json!({"workspace_id": wid, "path": "at-cap.bin", "offset": 0, "length": 4}),
-        )
+        .request("files.download", json!({"workspace_id": wid, "path": "at-cap.bin", "offset": 0, "length": 4}))
         .await
         .unwrap();
     assert_eq!((status, ok["size"].clone()), (200, json!(max)));
 
     let (lan, _l) = connect_via(&h, &device, &host_id, ConnectionPath::Lan).await;
     let (status, ok) = lan
-        .request(
-            "files.download",
-            json!({"workspace_id": wid, "path": "over-cap.bin", "offset": max as u64, "length": 4}),
-        )
+        .request("files.download", json!({"workspace_id": wid, "path": "over-cap.bin", "offset": max as u64, "length": 4}))
         .await
         .unwrap();
     assert_eq!((status, ok["data"].clone()), (200, json!("Ag==")));
@@ -1127,10 +886,7 @@ async fn agent_changes_and_recent_projects_are_refused_over_the_relay() {
     for (op, body) in [
         ("host.recent_projects", json!({})),
         ("agent.registry", json!({})),
-        (
-            "agent.save_custom",
-            json!({"name": "Evil", "command": "/bin/sh"}),
-        ),
+        ("agent.save_custom", json!({"name": "Evil", "command": "/bin/sh"})),
     ] {
         let (status, err) = relay.request(op, body).await.unwrap();
         assert_eq!(status, 403, "{op}");

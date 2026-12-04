@@ -289,14 +289,8 @@ mod tests {
     #[test]
     fn keys_have_separate_purposes_and_round_trip() {
         let keys = HostKeys::generate();
-        assert_eq!(
-            URL_SAFE_NO_PAD.decode(keys.sign_pubkey()).unwrap().len(),
-            32
-        );
-        assert_eq!(
-            URL_SAFE_NO_PAD.decode(keys.static_pubkey()).unwrap().len(),
-            32
-        );
+        assert_eq!(URL_SAFE_NO_PAD.decode(keys.sign_pubkey()).unwrap().len(), 32);
+        assert_eq!(URL_SAFE_NO_PAD.decode(keys.static_pubkey()).unwrap().len(), 32);
         assert_ne!(keys.sign_pubkey(), keys.static_pubkey());
         assert_ne!(
             keys.signing.to_bytes(),
@@ -328,10 +322,7 @@ mod tests {
             r#"{"v":1,"sign_secret":"AAAA","static_secret":"AAAA"}"#,
             r#"{"v":2,"sign_secret":"","static_secret":""}"#,
         ] {
-            assert!(matches!(
-                HostKeys::from_stored(raw),
-                Err(HostKeyError::Corrupt)
-            ));
+            assert!(matches!(HostKeys::from_stored(raw), Err(HostKeyError::Corrupt)));
         }
     }
 
@@ -429,14 +420,12 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         });
-        temp_env::with_var(
-            KEY_STORE_ENV,
-            Some("file"),
-            || match KeyStore::token_from_env(dir, "h1").unwrap() {
+        temp_env::with_var(KEY_STORE_ENV, Some("file"), || {
+            match KeyStore::token_from_env(dir, "h1").unwrap() {
                 KeyStore::File(path) => assert_eq!(path, dir.join(TOKEN_FILE)),
                 other => panic!("{other:?}"),
-            },
-        );
+            }
+        });
         temp_env::with_var(KEY_STORE_ENV, Some("vault"), || {
             assert!(KeyStore::token_from_env(dir, "h1").is_err());
         });
@@ -450,18 +439,8 @@ mod tests {
         let store = KeyStore::File(dir.path().join(TOKEN_FILE));
         assert!(load_token(&store).await.unwrap().is_none());
         save_token(&store, "t0k3n").await.unwrap();
-        assert_eq!(
-            load_token(&store)
-                .await
-                .unwrap()
-                .as_deref()
-                .map(String::as_str),
-            Some("t0k3n")
-        );
-        let mode = std::fs::metadata(dir.path().join(TOKEN_FILE))
-            .unwrap()
-            .permissions()
-            .mode();
+        assert_eq!(load_token(&store).await.unwrap().as_deref().map(String::as_str), Some("t0k3n"));
+        let mode = std::fs::metadata(dir.path().join(TOKEN_FILE)).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
@@ -476,10 +455,7 @@ mod tests {
         let again = load_or_create(&db.conn, &store).await.unwrap();
         assert_eq!(again.static_pubkey(), keys.static_pubkey());
         if let KeyStore::Keychain { account } = &store {
-            keychain_entry(account)
-                .unwrap()
-                .delete_credential()
-                .unwrap();
+            keychain_entry(account).unwrap().delete_credential().unwrap();
         }
     }
 
@@ -491,19 +467,9 @@ mod tests {
         temp_env::async_with_vars([(KEY_STORE_ENV, None::<&str>)], async {
             let store = KeyStore::token_from_env(Path::new("/unused"), &host_id).unwrap();
             save_token(&store, "t0k3n").await.unwrap();
-            assert_eq!(
-                load_token(&store)
-                    .await
-                    .unwrap()
-                    .as_deref()
-                    .map(String::as_str),
-                Some("t0k3n")
-            );
+            assert_eq!(load_token(&store).await.unwrap().as_deref().map(String::as_str), Some("t0k3n"));
             if let KeyStore::Keychain { account } = &store {
-                keychain_entry(account)
-                    .unwrap()
-                    .delete_credential()
-                    .unwrap();
+                keychain_entry(account).unwrap().delete_credential().unwrap();
             }
         })
         .await;

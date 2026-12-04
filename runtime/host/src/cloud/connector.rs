@@ -10,8 +10,8 @@ use futures_util::StreamExt;
 use rand::Rng;
 use tokio_tungstenite::tungstenite::Message;
 use zwiim_cloud::proto::{
-    self, ControlFromCloud, ControlFromHost, RelayHello, RelayReady, CLOSE_UNAUTHENTICATED,
-    CONTROL_PATH, MAX_CONTROL_MESSAGE, MAX_RELAY_MESSAGE, RELAY_HOST_PATH,
+    self, ControlFromCloud, ControlFromHost, RelayHello, RelayReady, CLOSE_UNAUTHENTICATED, CONTROL_PATH,
+    MAX_CONTROL_MESSAGE, MAX_RELAY_MESSAGE, RELAY_HOST_PATH,
 };
 
 use super::transport::{self, CloudError, CloudSocket};
@@ -28,10 +28,7 @@ pub(super) async fn run(state: Arc<AppState>, router: Router, shutdown: Arc<Shut
             Ok(None) => return cloud.set_status(Connection::NotEnrolled, None),
             Err(e) => {
                 tracing::warn!("[cloud] reading the Cloud config failed: {e}");
-                return cloud.set_status(
-                    Connection::Offline,
-                    Some("host database unavailable".into()),
-                );
+                return cloud.set_status(Connection::Offline, Some("host database unavailable".into()));
             }
         };
         cloud.set_status(Connection::Connecting, None);
@@ -80,24 +77,19 @@ async fn session(
     };
     let tls = cloud.tls();
     let timing = cloud.timing();
-    let mut ws =
-        match transport::connect(&config.url, CONTROL_PATH, MAX_CONTROL_MESSAGE, &tls).await {
-            Ok(ws) => ws,
-            Err(e) => return (false, e.to_string()),
-        };
+    let mut ws = match transport::connect(&config.url, CONTROL_PATH, MAX_CONTROL_MESSAGE, &tls).await {
+        Ok(ws) => ws,
+        Err(e) => return (false, e.to_string()),
+    };
 
     // Challenge, signed answer, ready.
     let authenticated = async {
-        let nonce = match serde_json::from_str(&transport::recv_text(&mut ws, HELLO_TIMEOUT).await?)
-        {
+        let nonce = match serde_json::from_str(&transport::recv_text(&mut ws, HELLO_TIMEOUT).await?) {
             Ok(ControlFromCloud::Challenge { nonce }) => nonce,
             _ => return Err(CloudError::Protocol),
         };
         let signature = keys.sign(&proto::auth_message(&config.url, &host_id, &nonce));
-        let auth = ControlFromHost::Auth {
-            host_id: host_id.clone(),
-            signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
-        };
+        let auth = ControlFromHost::Auth { host_id: host_id.clone(), signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()) };
         transport::send_json(&mut ws, &auth).await?;
         match serde_json::from_str(&transport::recv_text(&mut ws, HELLO_TIMEOUT).await?) {
             Ok(ControlFromCloud::Ready) => Ok(()),
@@ -107,10 +99,7 @@ async fn session(
     match authenticated.await {
         Ok(()) => {}
         Err(CloudError::Closed(CLOSE_UNAUTHENTICATED)) => {
-            return (
-                false,
-                "the Cloud does not recognize this host; enroll it again".into(),
-            )
+            return (false, "the Cloud does not recognize this host; enroll it again".into())
         }
         Err(e) => return (false, e.to_string()),
     }
@@ -151,49 +140,25 @@ async fn session(
 
 /// Answer a dial: an outbound relay socket, served as a device tunnel. The
 /// device is authenticated inside the tunnel like any other.
-fn dial(
-    state: &Arc<AppState>,
-    router: &Router,
-    shutdown: &Arc<ShutdownSignal>,
-    url: &str,
-    rendezvous: String,
-    token: String,
-) {
+fn dial(state: &Arc<AppState>, router: &Router, shutdown: &Arc<ShutdownSignal>, url: &str, rendezvous: String, token: String) {
     let Ok(permit) = state.cloud.relays.clone().try_acquire_owned() else {
         return tracing::warn!("[cloud] refusing a dial: too many relayed tunnels");
     };
-    let (state, router, shutdown, url) = (
-        state.clone(),
-        router.clone(),
-        shutdown.clone(),
-        url.to_string(),
-    );
+    let (state, router, shutdown, url) = (state.clone(), router.clone(), shutdown.clone(), url.to_string());
     tokio::spawn(async move {
         let _permit = permit;
         let tls = state.cloud.tls();
         match relay(&url, rendezvous, token, &tls).await {
             Ok(ws) => {
                 let io = crate::tunnel::relay::stream(ws);
-                crate::tunnel::host::serve(
-                    state,
-                    router,
-                    shutdown,
-                    io,
-                    crate::web::auth::ConnectionPath::Relay,
-                )
-                .await;
+                crate::tunnel::host::serve(state, router, shutdown, io, crate::web::auth::ConnectionPath::Relay).await;
             }
             Err(e) => tracing::info!("[cloud] dial failed: {e}"),
         }
     });
 }
 
-async fn relay(
-    url: &str,
-    rendezvous: String,
-    token: String,
-    tls: &transport::Tls,
-) -> Result<CloudSocket, CloudError> {
+async fn relay(url: &str, rendezvous: String, token: String, tls: &transport::Tls) -> Result<CloudSocket, CloudError> {
     let mut ws = transport::connect(url, RELAY_HOST_PATH, MAX_RELAY_MESSAGE, tls).await?;
     transport::send_json(&mut ws, &RelayHello::Host { rendezvous, token }).await?;
     match serde_json::from_str(&transport::recv_text(&mut ws, HELLO_TIMEOUT).await?) {

@@ -281,13 +281,12 @@ pub async fn update_model_provider_and_refresh(
 
     // Every agent bound to this provider may now be on stale config (the cascade
     // rewrote their env_json + native config files). Recompute and notify.
-    let agent_types: Vec<AgentType> =
-        agent_setting_service::find_by_model_provider_id(&db.conn, id)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|setting| serde_json::from_str(&setting.agent_type).ok())
-            .collect();
+    let agent_types: Vec<AgentType> = agent_setting_service::find_by_model_provider_id(&db.conn, id)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|setting| serde_json::from_str(&setting.agent_type).ok())
+        .collect();
     let affected_running_sessions = acp::refresh_config_staleness(
         manager,
         db,
@@ -445,10 +444,7 @@ mod tests {
         db.conn
             .execute(Statement::from_string(
                 db.conn.get_database_backend(),
-                format!(
-                    "UPDATE model_provider SET api_key = 'sk-密钥abcd1234' WHERE id = {}",
-                    row.id
-                ),
+                format!("UPDATE model_provider SET api_key = 'sk-密钥abcd1234' WHERE id = {}", row.id),
             ))
             .await
             .expect("seed legacy row");

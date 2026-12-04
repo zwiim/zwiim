@@ -347,14 +347,8 @@ mod tests {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-q", "-m", "base"]);
         let origin = dir.path().join("origin.git");
-        git(
-            dir.path(),
-            &["init", "-q", "--bare", origin.to_str().unwrap()],
-        );
-        git(
-            &repo,
-            &["remote", "add", "origin", origin.to_str().unwrap()],
-        );
+        git(dir.path(), &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
         git(&repo, &["push", "-q", "-u", "origin", "main"]);
         let fetches = dir.path().join("fetches");
         let pack = dir.path().join("upload-pack");
@@ -430,10 +424,7 @@ mod tests {
         // The first check runs from the target; three triggers while it runs
         // fold into one more.
         for _ in 0..3 {
-            r.cmd
-                .send(ConflictCmd::Check("ws-root".into()))
-                .ok()
-                .unwrap();
+            r.cmd.send(ConflictCmd::Check("ws-root".into())).ok().unwrap();
         }
         let first = r.result().await;
         assert_eq!(first.workspace_id, "ws-root");
@@ -442,10 +433,7 @@ mod tests {
         r.result().await;
         r.quiet(1000).await;
         // Unknown workspaces are ignored.
-        r.cmd
-            .send(ConflictCmd::Check("ws-gone".into()))
-            .ok()
-            .unwrap();
+        r.cmd.send(ConflictCmd::Check("ws-gone".into())).ok().unwrap();
         r.quiet(300).await;
         let _ = &r.repo;
     }
@@ -455,25 +443,12 @@ mod tests {
         let mut r = rig(ConflictPolicy::default(), 0).await;
         r.result().await;
         assert_eq!(r.fetch_count(), 0, "a target's first check does not fetch");
-        r.cmd
-            .send(ConflictCmd::Fetch("ws-root".into()))
-            .ok()
-            .unwrap();
+        r.cmd.send(ConflictCmd::Fetch("ws-root".into())).ok().unwrap();
         r.result().await;
-        r.cmd
-            .send(ConflictCmd::Fetch("ws-root".into()))
-            .ok()
-            .unwrap();
+        r.cmd.send(ConflictCmd::Fetch("ws-root".into())).ok().unwrap();
         r.result().await;
-        assert_eq!(
-            r.fetch_count(),
-            1,
-            "two turn ends within the interval fetch once"
-        );
-        r.cmd
-            .send(ConflictCmd::FetchNow("ws-root".into()))
-            .ok()
-            .unwrap();
+        assert_eq!(r.fetch_count(), 1, "two turn ends within the interval fetch once");
+        r.cmd.send(ConflictCmd::FetchNow("ws-root".into())).ok().unwrap();
         r.result().await;
         assert_eq!(r.fetch_count(), 2, "a merge fetches within the interval");
 
@@ -486,10 +461,7 @@ mod tests {
         .await;
         r.result().await;
         for _ in 0..2 {
-            r.cmd
-                .send(ConflictCmd::Fetch("ws-root".into()))
-                .ok()
-                .unwrap();
+            r.cmd.send(ConflictCmd::Fetch("ws-root".into())).ok().unwrap();
             r.result().await;
         }
         assert_eq!(r.fetch_count(), 2);
@@ -499,14 +471,8 @@ mod tests {
     async fn a_failed_fetch_still_checks_local_refs() {
         let mut r = rig(ConflictPolicy::default(), 0).await;
         r.result().await;
-        git(
-            &r.repo,
-            &["remote", "set-url", "origin", "/nonexistent/origin.git"],
-        );
-        r.cmd
-            .send(ConflictCmd::Fetch("ws-root".into()))
-            .ok()
-            .unwrap();
+        git(&r.repo, &["remote", "set-url", "origin", "/nonexistent/origin.git"]);
+        r.cmd.send(ConflictCmd::Fetch("ws-root".into())).ok().unwrap();
         let after = r.result().await.check.expect("checked on local refs");
         assert_eq!(after.base, "origin/main");
     }
@@ -522,13 +488,8 @@ mod tests {
         // Working files alone move neither HEAD, the base nor the index.
         assert!(!needs_conflict_check(Some(&batch(&["src/a.rs"]))));
         assert!(!needs_conflict_check(Some(&batch(&[]))));
-        assert!(needs_conflict_check(Some(&batch(&[
-            ".git/objects/ab/cdef",
-            ".git/index"
-        ]))));
-        assert!(needs_conflict_check(Some(&batch(&[
-            ".git/refs/remotes/origin/main"
-        ]))));
+        assert!(needs_conflict_check(Some(&batch(&[".git/objects/ab/cdef", ".git/index"]))));
+        assert!(needs_conflict_check(Some(&batch(&[".git/refs/remotes/origin/main"]))));
         assert!(needs_conflict_check(Some(&batch(&[".git"]))));
         // An overflowed batch may hold anything.
         assert!(needs_conflict_check(None));

@@ -470,8 +470,8 @@ async fn async_main() -> Exit {
         clones: Arc::new(zwiim_host::workspace::clone::CloneJobs::new(
             zwiim_host::workspace::clone::RETENTION,
         )),
-        keep_awake: Default::default(),
-        downloads: zwiim_host::downloads::global(),
+           keep_awake: Default::default(),
+           downloads: zwiim_host::downloads::global(),
         playbook_changes: Arc::new(tokio::sync::watch::channel(0).0),
         engine_sessions: Default::default(),
         github_auth: Default::default(),

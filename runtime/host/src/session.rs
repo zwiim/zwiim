@@ -250,9 +250,8 @@ pub async fn history(
 /// client holding an older generation, which makes it re-read rather than
 /// miss the turn.
 pub async fn history_generation(state: &AppState, session_id: &str) -> Option<u64> {
-    let conn_id = live_connection_id(&state.db.conn, &state.connection_manager, session_id)
-        .await
-        .ok()??;
+    let conn_id =
+        live_connection_id(&state.db.conn, &state.connection_manager, session_id).await.ok()??;
     let live = state.connection_manager.get_state(&conn_id).await?;
     let generation = live.read().await.history_generation;
     Some(generation)
@@ -402,10 +401,7 @@ fn empty_prompt() -> ZwiimError {
     ZwiimError::invalid_input("Prompt must contain at least one block")
 }
 
-pub(crate) async fn session_id_of(
-    db: &AppDatabase,
-    conversation_id: i32,
-) -> Result<String, ZwiimError> {
+pub(crate) async fn session_id_of(db: &AppDatabase, conversation_id: i32) -> Result<String, ZwiimError> {
     conversation::Entity::find_by_id(conversation_id)
         .one(&db.conn)
         .await
@@ -563,16 +559,7 @@ pub async fn send<L: AgentLauncher>(
     blocks: Vec<PromptInputBlock>,
     client_message_id: Option<String>,
 ) -> Result<(), ZwiimError> {
-    send_tagged(
-        db,
-        connections,
-        launcher,
-        session_id,
-        blocks,
-        client_message_id,
-        None,
-    )
-    .await
+    send_tagged(db, connections, launcher, session_id, blocks, client_message_id, None).await
 }
 
 /// As [`send`], for a turn the Host started rather than the user typed:
@@ -833,7 +820,9 @@ pub async fn delete(
         .forget_conversation(row.id)
         .await;
     crate::commands::conversations::delete_conversation_with_cleanup_core(
-        emitter, &db.conn, row.id,
+        emitter,
+        &db.conn,
+        row.id,
     )
     .await?;
     if let Ok(Some(folder)) = crate::db::entities::folder::Entity::find_by_id(row.folder_id)
@@ -1256,13 +1245,8 @@ pub async fn respond<L: AgentLauncher>(
                 .respond_permission(&connection_id, request_id, &option_id)
                 .await?;
             if let Some(agent) = plan_exit_agent {
-                crate::session_options::sync_plan_exit(
-                    connections,
-                    &connection_id,
-                    agent,
-                    &option_id,
-                )
-                .await;
+                crate::session_options::sync_plan_exit(connections, &connection_id, agent, &option_id)
+                    .await;
             }
         }
         RequestAnswer::Question { answers, declined } => {
@@ -1364,12 +1348,7 @@ async fn hand_off<L: AgentLauncher>(
         .ok_or_else(|| ZwiimError::not_found("Session has no workspace"))?;
     let unattended = match connections.get_state(connection_id).await {
         Some(state) => {
-            let options = state
-                .read()
-                .await
-                .config_options
-                .clone()
-                .unwrap_or_default();
+            let options = state.read().await.config_options.clone().unwrap_or_default();
             crate::session_options::project(&options)
                 .mode
                 .is_some_and(|m| m.available.contains(&Mode::Unattended))
@@ -1878,11 +1857,10 @@ pub(crate) mod orchestration_tests {
                             config_id,
                             value_id,
                         } => {
-                            config_sets.lock().unwrap().push((
-                                conn.clone(),
-                                config_id.clone(),
-                                value_id.clone(),
-                            ));
+                            config_sets
+                                .lock()
+                                .unwrap()
+                                .push((conn.clone(), config_id.clone(), value_id.clone()));
                             // Like an agent: it holds the value from here on.
                             if let Some(state) = connections.get_state(&conn).await {
                                 let mut state = state.write().await;
@@ -1891,9 +1869,8 @@ pub(crate) mod orchestration_tests {
                                     .iter_mut()
                                     .flatten()
                                     .find(|o| o.id == config_id);
-                                if let Some(crate::acp::types::SessionConfigKindInfo::Select(
-                                    select,
-                                )) = option.map(|o| &mut o.kind)
+                                if let Some(crate::acp::types::SessionConfigKindInfo::Select(select)) =
+                                    option.map(|o| &mut o.kind)
                                 {
                                     select.current_value = value_id;
                                 }
@@ -2037,11 +2014,7 @@ pub(crate) mod orchestration_tests {
 
     /// End `conn`'s turn with `stop_reason` and hand the turn-end event to
     /// the checkpoint tracker, as the Host's event bus does.
-    pub(crate) async fn end_turn_observed(
-        connections: &ConnectionManager,
-        conn: &str,
-        stop_reason: &str,
-    ) {
+    pub(crate) async fn end_turn_observed(connections: &ConnectionManager, conn: &str, stop_reason: &str) {
         let (state, emitter) = connections.get_state_and_emitter(conn).await.unwrap();
         let payload = AcpEvent::TurnComplete {
             session_id: "native".into(),
@@ -2345,12 +2318,7 @@ pub(crate) mod orchestration_tests {
         finish_turn(&mgr, "fake-conn-1").await;
         let folder_id = resolve(&db.conn, &sid).await.unwrap().folder_id;
         let in_flight = || async {
-            mgr.get_state("fake-conn-1")
-                .await
-                .unwrap()
-                .read()
-                .await
-                .turn_in_flight
+            mgr.get_state("fake-conn-1").await.unwrap().read().await.turn_in_flight
         };
 
         let exclusive = crate::workspace::enter_exclusive(folder_id).await;
@@ -2362,10 +2330,7 @@ pub(crate) mod orchestration_tests {
                 .is_err(),
             "the send waits for the workspace"
         );
-        assert!(
-            !in_flight().await,
-            "no turn starts while the workspace is held"
-        );
+        assert!(!in_flight().await, "no turn starts while the workspace is held");
 
         drop(exclusive);
         sending.await.unwrap();
@@ -2394,18 +2359,12 @@ pub(crate) mod orchestration_tests {
         .unwrap();
         let busy = delete(&db, &emitter, &mgr, &sid).await.unwrap_err();
         assert_eq!(busy.code, "turn_in_progress");
-        assert!(
-            resolve(&db.conn, &sid).await.is_ok(),
-            "nothing deleted mid-turn"
-        );
+        assert!(resolve(&db.conn, &sid).await.is_ok(), "nothing deleted mid-turn");
 
         finish_turn(&mgr, "fake-conn-1").await;
         delete(&db, &emitter, &mgr, &sid).await.unwrap();
         settle().await;
-        assert!(
-            mgr.get_state("fake-conn-1").await.is_none(),
-            "agent stopped"
-        );
+        assert!(mgr.get_state("fake-conn-1").await.is_none(), "agent stopped");
         assert!(resolve(&db.conn, &sid).await.is_err());
         assert!(list_for_workspace(&db.conn, &mgr, &wid)
             .await
@@ -2634,24 +2593,10 @@ pub(crate) mod orchestration_tests {
         });
     }
 
-    async fn started(
-        db: &AppDatabase,
-        mgr: &ConnectionManager,
-        launcher: &FakeLauncher,
-        wid: &str,
-    ) -> String {
-        start(
-            db,
-            mgr,
-            launcher,
-            wid,
-            AgentType::ClaudeCode,
-            text("hi"),
-            None,
-            &Default::default(),
-        )
-        .await
-        .unwrap()
+    async fn started(db: &AppDatabase, mgr: &ConnectionManager, launcher: &FakeLauncher, wid: &str) -> String {
+        start(db, mgr, launcher, wid, AgentType::ClaudeCode, text("hi"), None, &Default::default())
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -2667,10 +2612,7 @@ pub(crate) mod orchestration_tests {
         ends_turn_on_cancel(&mgr, &launcher, "fake-conn-1");
         let at = std::time::Instant::now();
         stop(&db, &mgr, &sid).await.unwrap();
-        assert!(
-            at.elapsed() < STOP_TURN_WAIT,
-            "returned once the turn ended"
-        );
+        assert!(at.elapsed() < STOP_TURN_WAIT, "returned once the turn ended");
         settle().await;
         assert_eq!(
             launcher.commands_for("fake-conn-1"),
@@ -2680,10 +2622,7 @@ pub(crate) mod orchestration_tests {
 
         // The session stays, not live, with its transcript link.
         let after = resolve(&db.conn, &sid).await.unwrap();
-        assert_eq!(
-            (after.id, after.external_id.clone()),
-            (before.id, before.external_id.clone())
-        );
+        assert_eq!((after.id, after.external_id.clone()), (before.id, before.external_id.clone()));
         let listed = list_for_workspace(&db.conn, &mgr, &wid).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert!(!listed[0].attached);
@@ -2693,18 +2632,13 @@ pub(crate) mod orchestration_tests {
         assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
 
         // The next send resumes the agent-native session under the same id.
-        send(&db, &mgr, &launcher, &sid, text("back"), None)
-            .await
-            .unwrap();
+        send(&db, &mgr, &launcher, &sid, text("back"), None).await.unwrap();
         settle().await;
         assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
         assert_eq!(launcher.resumed.lock().unwrap()[1], before.external_id);
         assert_eq!(launcher.commands_for("fake-conn-2"), ["prompt"]);
         assert_eq!(
-            live_connection_id(&db.conn, &mgr, &sid)
-                .await
-                .unwrap()
-                .as_deref(),
+            live_connection_id(&db.conn, &mgr, &sid).await.unwrap().as_deref(),
             Some("fake-conn-2")
         );
     }
@@ -2757,19 +2691,13 @@ pub(crate) mod orchestration_tests {
             let mut s = state.write().await;
             s.background_outstanding = 1;
             s.background_activity_at = Some(Utc::now());
-            assert!(
-                s.has_active_background_work(Utc::now()),
-                "the idle sweep keeps it"
-            );
+            assert!(s.has_active_background_work(Utc::now()), "the idle sweep keeps it");
         }
 
         stop(&db, &mgr, &sid).await.unwrap();
         settle().await;
         // Idle: nothing to cancel; the disconnect ends the agent's process tree.
-        assert_eq!(
-            launcher.commands_for("fake-conn-1"),
-            ["prompt", "disconnect"]
-        );
+        assert_eq!(launcher.commands_for("fake-conn-1"), ["prompt", "disconnect"]);
         assert!(mgr.get_state("fake-conn-1").await.is_none());
         assert!(resolve(&db.conn, &sid).await.is_ok());
     }
@@ -2786,22 +2714,12 @@ pub(crate) mod orchestration_tests {
 
         stop(&db, &mgr, &first).await.unwrap();
         settle().await;
-        assert!(live_connection_id(&db.conn, &mgr, &first)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(live_connection_id(&db.conn, &mgr, &first).await.unwrap().is_none());
         assert_eq!(
-            live_connection_id(&db.conn, &mgr, &second)
-                .await
-                .unwrap()
-                .as_deref(),
+            live_connection_id(&db.conn, &mgr, &second).await.unwrap().as_deref(),
             Some("fake-conn-2")
         );
-        assert_eq!(
-            launcher.commands_for("fake-conn-2"),
-            ["prompt"],
-            "untouched mid-turn"
-        );
+        assert_eq!(launcher.commands_for("fake-conn-2"), ["prompt"], "untouched mid-turn");
         let live: Vec<_> = list_for_workspace(&db.conn, &mgr, &wid)
             .await
             .unwrap()
@@ -3219,12 +3137,7 @@ pub(crate) mod orchestration_tests {
         let launcher = FakeLauncher::new(mgr.clone_ref());
         let sid = started(&db, &mgr, &launcher, &wid).await;
         let conn = "fake-conn-1";
-        mgr.get_state(conn)
-            .await
-            .unwrap()
-            .write()
-            .await
-            .config_options = Some(options);
+        mgr.get_state(conn).await.unwrap().write().await.config_options = Some(options);
         crate::db::service::app_metadata_service::upsert_value(
             &db.conn,
             &format!("zwiim.session_options:{sid}"),
@@ -3257,23 +3170,14 @@ pub(crate) mod orchestration_tests {
 
     #[tokio::test]
     async fn plan_approve_moves_the_agent_to_auto() {
-        let set = |value: &str| {
-            (
-                "fake-conn-1".to_string(),
-                "mode".to_string(),
-                value.to_string(),
-            )
-        };
+        let set = |value: &str| ("fake-conn-1".to_string(), "mode".to_string(), value.to_string());
         assert_eq!(
             approved_mode_sets(crate::session_options::tests::claude("plan")).await,
             [set("bypassPermissions")]
         );
         assert_eq!(
-            approved_mode_sets(crate::session_options::tests::codex(
-                "workspace-write",
-                "default"
-            ))
-            .await,
+            approved_mode_sets(crate::session_options::tests::codex("workspace-write", "default"))
+                .await,
             [set("agent-full-access")]
         );
     }
@@ -3402,10 +3306,7 @@ pub(crate) mod orchestration_tests {
 
     fn revert_refs(dir: &Path, sid: &str) -> usize {
         let prefix = format!("refs/zwiim/checkpoints/{sid}/revert-");
-        zwiim_refs(dir)
-            .iter()
-            .filter(|r| r.starts_with(&prefix))
-            .count()
+        zwiim_refs(dir).iter().filter(|r| r.starts_with(&prefix)).count()
     }
 
     #[tokio::test]
@@ -3418,9 +3319,7 @@ pub(crate) mod orchestration_tests {
         std::fs::write(dir.join("new.txt"), "made by the turn\n").unwrap();
         let turns = transcript(&["first", "second"]);
 
-        let out = revert_turn(&db, &mgr, &sid, &turns, "turn-2")
-            .await
-            .unwrap();
+        let out = revert_turn(&db, &mgr, &sid, &turns, "turn-2").await.unwrap();
         assert_eq!(
             out,
             RevertOutcome {
@@ -3432,9 +3331,7 @@ pub(crate) mod orchestration_tests {
         assert_eq!(a_txt(&dir), "after first 0\n");
         assert!(!dir.join("new.txt").exists());
 
-        revert_turn(&db, &mgr, &sid, &turns, "turn-0")
-            .await
-            .unwrap();
+        revert_turn(&db, &mgr, &sid, &turns, "turn-0").await.unwrap();
         assert_eq!(a_txt(&dir), "one\n");
         assert_eq!(fixture_git(&dir, &["status", "--porcelain"]), "");
         assert_eq!(revert_refs(&dir, &sid), 2, "each revert is recoverable");
@@ -3651,12 +3548,7 @@ pub(crate) mod orchestration_tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|t| {
-                (
-                    t["role"].as_str().unwrap().to_string(),
-                    t["revertible"].clone(),
-                )
-            })
+            .map(|t| (t["role"].as_str().unwrap().to_string(), t["revertible"].clone()))
             .collect();
         let user = |b: bool| ("user".to_string(), serde_json::Value::Bool(b));
         let agent = ("assistant".to_string(), serde_json::Value::Null);
@@ -3680,13 +3572,9 @@ pub(crate) mod orchestration_tests {
         }
 
         // Each "continue" goes back to its own start.
-        revert_turn(&db, &mgr, &sid, &turns, "turn-6")
-            .await
-            .unwrap();
+        revert_turn(&db, &mgr, &sid, &turns, "turn-6").await.unwrap();
         assert_eq!(a_txt(&dir), "after continue 1\n");
-        revert_turn(&db, &mgr, &sid, &turns, "turn-4")
-            .await
-            .unwrap();
+        revert_turn(&db, &mgr, &sid, &turns, "turn-4").await.unwrap();
         assert_eq!(a_txt(&dir), "after first 0\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3885,16 +3773,7 @@ pub(crate) mod orchestration_tests {
         let mgr = ConnectionManager::new();
         let launcher = FakeLauncher::new(mgr.clone_ref());
         let prompts = ["first", "second"];
-        let sid = ran_as(
-            &db,
-            &mgr,
-            &launcher,
-            &wid,
-            &dir,
-            AgentType::Gemini,
-            &prompts,
-        )
-        .await;
+        let sid = ran_as(&db, &mgr, &launcher, &wid, &dir, AgentType::Gemini, &prompts).await;
         let turns = transcript(&prompts);
 
         let (files, chat) = BOTH;
@@ -3916,10 +3795,7 @@ pub(crate) mod orchestration_tests {
             .unwrap();
         assert_eq!(out, RevertOutcome::default());
         assert!(launcher.forks.lock().unwrap().is_empty());
-        assert_eq!(
-            row_of(&db, &sid).await.external_id.as_deref(),
-            Some("native-1")
-        );
+        assert_eq!(row_of(&db, &sid).await.external_id.as_deref(), Some("native-1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3963,9 +3839,7 @@ pub(crate) mod orchestration_tests {
         let turns = transcript(&["first", "second"]);
         let revertible = crate::session_checkpoints::revertible_turns(&dir, &sid, &turns).await;
         assert!(revertible.contains("turn-2"), "{revertible:?}");
-        revert_turn(&db, &mgr, &sid, &turns, "turn-2")
-            .await
-            .unwrap();
+        revert_turn(&db, &mgr, &sid, &turns, "turn-2").await.unwrap();
         assert_eq!(a_txt(&dir), "after first 0\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3996,10 +3870,7 @@ pub(crate) mod orchestration_tests {
         assert_eq!(a_txt(&dir), "after first 0\n");
         // The conversation was not rewound, so its checkpoints still match it.
         assert_eq!(turn_refs(&dir, &sid), phases(&[1, 2]));
-        assert_eq!(
-            row_of(&db, &sid).await.external_id.as_deref(),
-            Some("native-1")
-        );
+        assert_eq!(row_of(&db, &sid).await.external_id.as_deref(), Some("native-1"));
 
         // Chat alone has nothing else to report: the failure is the answer.
         let (files, chat) = CHAT_ONLY;

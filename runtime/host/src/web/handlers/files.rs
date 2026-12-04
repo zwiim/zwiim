@@ -12,7 +12,7 @@ use crate::app_error::{
     AppCommandError, UPLOAD_I18N_KEY_QUOTA_EXCEEDED, UPLOAD_I18N_KEY_TOO_LARGE,
 };
 use crate::commands::folders as folder_commands;
-use crate::paths::{simplify_verbatim_path, zwiim_uploads_root};
+use crate::paths::{zwiim_uploads_root, simplify_verbatim_path};
 
 use super::upload_jail;
 

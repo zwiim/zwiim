@@ -56,10 +56,7 @@ impl fmt::Debug for DeviceIdentity {
             .field("device_name", &self.device_name)
             .field("static_public", &self.static_public().ok())
             .field("paired_hosts", &self.paired_hosts)
-            .field(
-                "hosts",
-                &self.hosts.iter().map(|h| &h.host_id).collect::<Vec<_>>(),
-            )
+            .field("hosts", &self.hosts.iter().map(|h| &h.host_id).collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }
@@ -157,8 +154,7 @@ impl DeviceIdentity {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
-        let not_paired =
-            || io::Error::new(io::ErrorKind::NotFound, "not paired with this host by key");
+        let not_paired = || io::Error::new(io::ErrorKind::NotFound, "not paired with this host by key");
         let host_key: [u8; 32] = self
             .pinned_host_key(host_id)
             .and_then(|k| URL_SAFE_NO_PAD.decode(k).ok())
@@ -185,9 +181,7 @@ impl DeviceIdentity {
             .decode(&invitation.host_static_pubkey)
             .ok()
             .and_then(|k| k.try_into().ok())
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "invalid host key in invitation")
-            })?;
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid host key in invitation"))?;
         let hello = crate::tunnel::host::DeviceHello {
             pair: crate::tunnel::host::PairingHello {
                 code: invitation.code.clone(),
@@ -198,8 +192,7 @@ impl DeviceIdentity {
         let hello = serde_json::to_vec(&hello).map_err(io::Error::other)?;
         let secret = zeroize::Zeroizing::new(self.static_key()?.to_bytes());
         let tunnel =
-            crate::tunnel::noise::connect_with(io, &invitation.host_id, &secret, &host_key, &hello)
-                .await?;
+            crate::tunnel::noise::connect_with(io, &invitation.host_id, &secret, &host_key, &hello).await?;
         let grant = KeyPairingGrant {
             host_id: invitation.host_id.clone(),
             device_id: self.device_id.clone(),
@@ -325,10 +318,7 @@ mod tests {
         let secret = first.static_secret.as_ref().unwrap().0.clone();
         assert_ne!(secret, public);
         let debug = format!("{first:?}");
-        assert!(
-            debug.contains(&public) && !debug.contains(&secret),
-            "{debug}"
-        );
+        assert!(debug.contains(&public) && !debug.contains(&secret), "{debug}");
     }
 
     #[test]
@@ -364,19 +354,13 @@ mod tests {
             host_id: "host-1".into(),
             device_id: identity.device_id.clone(),
         };
-        identity
-            .record_key_pairing(&path, &invitation("k1"), &grant)
-            .unwrap();
-        identity
-            .record_key_pairing(&path, &invitation("k2"), &grant)
-            .unwrap();
+        identity.record_key_pairing(&path, &invitation("k1"), &grant).unwrap();
+        identity.record_key_pairing(&path, &invitation("k2"), &grant).unwrap();
         let wrong_host = KeyPairingGrant {
             host_id: "host-2".into(),
             device_id: identity.device_id.clone(),
         };
-        assert!(identity
-            .record_key_pairing(&path, &invitation("k3"), &wrong_host)
-            .is_err());
+        assert!(identity.record_key_pairing(&path, &invitation("k3"), &wrong_host).is_err());
 
         let reloaded = DeviceIdentity::load_or_create(&path, "Phone").unwrap();
         assert_eq!(reloaded.paired_hosts.len(), 1);

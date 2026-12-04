@@ -787,12 +787,10 @@ pub struct DownloadLocationParams {
 }
 
 async fn download_location(state: &AppState) -> Result<Value, ZwiimError> {
-    let root = crate::browser::saving::root(&state.db.conn)
-        .await
-        .map_err(|e| {
-            tracing::warn!(error = %e, "could not read the browser download folder");
-            ZwiimError::internal()
-        })?;
+    let root = crate::browser::saving::root(&state.db.conn).await.map_err(|e| {
+        tracing::warn!(error = %e, "could not read the browser download folder");
+        ZwiimError::internal()
+    })?;
     Ok(json!({ "root": root }))
 }
 
@@ -814,9 +812,7 @@ pub async fn downloads_set_location(
         Some(raw) => {
             let path = std::path::Path::new(raw);
             if !path.is_absolute() {
-                return Err(ZwiimError::invalid_input(
-                    "Choose a folder by its full path",
-                ));
+                return Err(ZwiimError::invalid_input("Choose a folder by its full path"));
             }
             let folder = path
                 .canonicalize()

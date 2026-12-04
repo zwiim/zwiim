@@ -80,11 +80,7 @@ async fn track(state: &AppState, connection_id: &str, commands: &[AvailableComma
     remember(&state.db.conn, &agent, commands).await;
 }
 
-pub(crate) async fn remember(
-    db: &DatabaseConnection,
-    agent: &str,
-    commands: &[AvailableCommandInfo],
-) {
+pub(crate) async fn remember(db: &DatabaseConnection, agent: &str, commands: &[AvailableCommandInfo]) {
     let Ok(raw) = serde_json::to_string(&project(commands)) else {
         return;
     };
@@ -110,11 +106,7 @@ mod tests {
     fn projects_to_zwiim_fields_without_host_paths() {
         let out = project(&[
             info("review", "Review a PR", Some("pr number")),
-            info(
-                "deploy",
-                "Runs /Users/a/repo/.claude/commands/deploy.md",
-                Some(""),
-            ),
+            info("deploy", "Runs /Users/a/repo/.claude/commands/deploy.md", Some("")),
         ]);
         assert_eq!(
             out[0],
@@ -125,11 +117,7 @@ mod tests {
             }
         );
         assert_eq!(out[1].hint, None);
-        assert!(
-            !out[1].description.contains("/Users/a"),
-            "{}",
-            out[1].description
-        );
+        assert!(!out[1].description.contains("/Users/a"), "{}", out[1].description);
         let json = serde_json::to_value(&out[0]).unwrap();
         let mut keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
         keys.sort();
@@ -143,10 +131,7 @@ mod tests {
         remember(&db.conn, "claude_code", &[info("compact", "Compact", None)]).await;
         remember(&db.conn, "claude_code", &[info("review", "Review", None)]).await;
         let listed = for_new_session(&db.conn, "claude_code").await.unwrap();
-        assert_eq!(
-            listed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-            ["review"]
-        );
+        assert_eq!(listed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["review"]);
         assert_eq!(for_new_session(&db.conn, "codex").await, None);
     }
 }

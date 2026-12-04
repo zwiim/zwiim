@@ -206,8 +206,7 @@ pub async fn retry_in_new_chat<L: AgentLauncher>(
         &turn.blocks,
         session_summary::SummaryKind::Unreachable,
     );
-    let stored =
-        attachments::store(root, session_summary::SUMMARY_FILE, summary.as_bytes()).await?;
+    let stored = attachments::store(root, session_summary::SUMMARY_FILE, summary.as_bytes()).await?;
     let path = attachments::resolve(root, &stored.attachment_id)?;
     let mut blocks = turn.blocks;
     blocks.push(PromptInputBlock::Text {
@@ -470,9 +469,7 @@ mod tests {
             .map(|(i, (role, t))| MessageTurn {
                 id: format!("turn-{i}"),
                 role: role.clone(),
-                blocks: vec![ContentBlock::Text {
-                    text: t.to_string(),
-                }],
+                blocks: vec![ContentBlock::Text { text: t.to_string() }],
                 timestamp: chrono::DateTime::from_timestamp_millis(base_ms + i as i64).unwrap(),
                 usage: None,
                 duration_ms: None,
@@ -524,11 +521,7 @@ mod tests {
         db: &AppDatabase,
         mgr: &ConnectionManager,
         sid: &str,
-    ) -> (
-        Option<String>,
-        Option<String>,
-        Option<crate::session_options::Mode>,
-    ) {
+    ) -> (Option<String>, Option<String>, Option<crate::session_options::Mode>) {
         let row = resolve(&db.conn, sid).await.unwrap();
         let options = crate::session_options::read(&db.conn, mgr, &row, sid)
             .await
@@ -572,12 +565,7 @@ mod tests {
             .write()
             .await
             .config_options = Some(claude_options());
-        let blocks = vec![
-            PromptInputBlock::Text {
-                text: "fix the bug".into(),
-            },
-            image(),
-        ];
+        let blocks = vec![PromptInputBlock::Text { text: "fix the bug".into() }, image()];
         save(&db, &old, blocks.clone()).await;
         let old_options = currents(&db, &mgr, &old).await;
         assert_eq!(
@@ -597,10 +585,7 @@ mod tests {
         assert_ne!(new, old);
         assert_eq!(workspace_of(&db, &new).await, Some(wid.clone()));
         let new_row = resolve(&db.conn, &new).await.unwrap();
-        assert_eq!(
-            new_row.agent_type,
-            resolve(&db.conn, &old).await.unwrap().agent_type
-        );
+        assert_eq!(new_row.agent_type, resolve(&db.conn, &old).await.unwrap().agent_type);
         assert_eq!(currents(&db, &mgr, &new).await, old_options);
 
         let sent = launcher.prompt_blocks.lock().unwrap().clone();
@@ -611,7 +596,10 @@ mod tests {
         let PromptInputBlock::Text { text: note } = &first[blocks.len()] else {
             panic!("note block: {:?}", first[blocks.len()]);
         };
-        let paths: Vec<&str> = note.lines().filter_map(|l| l.strip_prefix("- ")).collect();
+        let paths: Vec<&str> = note
+            .lines()
+            .filter_map(|l| l.strip_prefix("- "))
+            .collect();
         assert_eq!(paths.len(), 1, "{note}");
         assert!(paths[0].ends_with("/earlier-chat-summary.md"), "{note}");
         let summary = std::fs::read_to_string(paths[0]).unwrap();
@@ -619,10 +607,7 @@ mod tests {
         assert_eq!(summary.matches("fix the bug").count(), 1, "{summary}");
         assert!(summary.contains("## Claude Code"), "{summary}");
 
-        assert!(
-            record(&db, &old).await.is_some(),
-            "the old session keeps its card"
-        );
+        assert!(record(&db, &old).await.is_some(), "the old session keeps its card");
     }
 
     #[tokio::test]
@@ -667,9 +652,7 @@ mod tests {
         assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
         let workspace_dir = crate::session::workspace_dir(&db.conn, &old).await.unwrap();
         assert!(
-            !std::path::Path::new(&workspace_dir)
-                .join(".zwiim/attachments")
-                .exists(),
+            !std::path::Path::new(&workspace_dir).join(".zwiim/attachments").exists(),
             "no summary written"
         );
     }
@@ -823,10 +806,7 @@ mod tests {
         assert!(note.contains("1. [done] step 1"), "{note}");
         assert!(note.contains("2. [in progress] step 2"), "{note}");
         assert!(note.contains("3. [to do] step 3"), "{note}");
-        assert!(
-            note.contains("carry on from the first task not done"),
-            "{note}"
-        );
+        assert!(note.contains("carry on from the first task not done"), "{note}");
         assert!(record(&db, &sid).await.is_none());
     }
 
@@ -858,12 +838,7 @@ mod tests {
         conversation_service::update_title(&db.conn, old_row.id, "Fix login".into())
             .await
             .unwrap();
-        let blocks = vec![
-            PromptInputBlock::Text {
-                text: "fix the bug".into(),
-            },
-            image(),
-        ];
+        let blocks = vec![PromptInputBlock::Text { text: "fix the bug".into() }, image()];
         save(&db, &old, blocks.clone()).await;
         let plan = save_plan(&db, &old, &UNFINISHED).await;
 
@@ -881,10 +856,7 @@ mod tests {
             panic!("hand-over block: {:?}", first[blocks.len()]);
         };
         assert!(handover.contains("2. [in progress] step 2"), "{handover}");
-        let files: Vec<&str> = handover
-            .lines()
-            .filter_map(|l| l.strip_prefix("- "))
-            .collect();
+        let files: Vec<&str> = handover.lines().filter_map(|l| l.strip_prefix("- ")).collect();
         assert_eq!(files.len(), 2, "{handover}");
         assert!(files[0].ends_with("/tasks.md"), "{handover}");
         assert!(files[1].ends_with("/previous-session.md"), "{handover}");
@@ -898,10 +870,7 @@ mod tests {
             session_plans::continued_in(&db.conn, Path::new(&root), &old, &plan.plan_id).await,
             Some(new)
         );
-        assert!(
-            record(&db, &old).await.is_some(),
-            "the old session keeps its card"
-        );
+        assert!(record(&db, &old).await.is_some(), "the old session keeps its card");
     }
 
     #[tokio::test]
@@ -997,11 +966,7 @@ mod tests {
         settle().await;
 
         let sent = launcher.prompt_blocks.lock().unwrap().clone();
-        assert_eq!(
-            sent.last().unwrap().1.len(),
-            blocks.len() + 1,
-            "plan note added"
-        );
+        assert_eq!(sent.last().unwrap().1.len(), blocks.len() + 1, "plan note added");
     }
 
     #[tokio::test]
@@ -1059,10 +1024,7 @@ mod tests {
             None,
             "the old plan was not handed over"
         );
-        assert_eq!(
-            resolve(&db.conn, &new).await.unwrap().title.as_deref(),
-            Some("fix the bug")
-        );
+        assert_eq!(resolve(&db.conn, &new).await.unwrap().title.as_deref(), Some("fix the bug"));
     }
 
     async fn fresh_db() -> AppDatabase {

@@ -55,7 +55,9 @@ pub async fn set(
     let key = match (change.scope, change.workspace_id) {
         (Scope::Host, None) => None,
         (Scope::Workspace, Some(id)) if roots.contains(&id) => Some(id),
-        (Scope::Workspace, Some(_)) => return Err(ZwiimError::not_found("No such root workspace")),
+        (Scope::Workspace, Some(_)) => {
+            return Err(ZwiimError::not_found("No such root workspace"))
+        }
         (Scope::Host, Some(_)) => {
             return Err(ZwiimError::invalid_input(
                 "A host change does not name a workspace",
@@ -165,50 +167,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("instructions.json");
         let child = seed_worktree_folder(&db, "/w/feature").await;
-        let child_row = folder::Entity::find_by_id(child)
-            .one(&db.conn)
-            .await
-            .unwrap()
-            .unwrap();
+        let child_row = folder::Entity::find_by_id(child).one(&db.conn).await.unwrap().unwrap();
         let root = root_id(&db, child_row.parent_id.unwrap()).await;
         for bad in [None, Some("nope")] {
             let err = set(&db.conn, &path, change(Scope::Workspace, bad, "t"))
                 .await
                 .unwrap_err();
-            assert_eq!(
-                err.code,
-                if bad.is_none() {
-                    "invalid_input"
-                } else {
-                    "not_found"
-                }
-            );
+            assert_eq!(err.code, if bad.is_none() { "invalid_input" } else { "not_found" });
         }
         // A non-root folder holding a workspace_id is still not a root.
         let mut stray: folder::ActiveModel = child_row.into();
         stray.workspace_id = sea_orm::Set(Some("child-id".into()));
-        sea_orm::ActiveModelTrait::update(stray, &db.conn)
+        sea_orm::ActiveModelTrait::update(stray, &db.conn).await.unwrap();
+        let err = set(&db.conn, &path, change(Scope::Workspace, Some("child-id"), "t"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "not_found");
+        let saved = set(&db.conn, &path, change(Scope::Workspace, Some(&root), "Repo rule."))
             .await
             .unwrap();
-        let err = set(
-            &db.conn,
-            &path,
-            change(Scope::Workspace, Some("child-id"), "t"),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code, "not_found");
-        let saved = set(
-            &db.conn,
-            &path,
-            change(Scope::Workspace, Some(&root), "Repo rule."),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            saved.workspaces[&root].general.as_deref(),
-            Some("Repo rule.")
-        );
+        assert_eq!(saved.workspaces[&root].general.as_deref(), Some("Repo rule."));
         assert_eq!(user_instructions::load(&path), saved);
         // A host change may not name a workspace.
         let err = set(&db.conn, &path, change(Scope::Host, Some(&root), "t"))
@@ -225,20 +203,13 @@ mod tests {
         let root = root_id(&db, seed_folder(&db, "/w/a").await).await;
         let (a, b) = tokio::join!(
             set(&db.conn, &path, change(Scope::Host, None, "Host rule.")),
-            set(
-                &db.conn,
-                &path,
-                change(Scope::Workspace, Some(&root), "Repo rule.")
-            ),
+            set(&db.conn, &path, change(Scope::Workspace, Some(&root), "Repo rule.")),
         );
         a.unwrap();
         b.unwrap();
         let saved = user_instructions::load(&path);
         assert_eq!(saved.host.general.as_deref(), Some("Host rule."));
-        assert_eq!(
-            saved.workspaces[&root].general.as_deref(),
-            Some("Repo rule.")
-        );
+        assert_eq!(saved.workspaces[&root].general.as_deref(), Some("Repo rule."));
     }
 
     #[tokio::test]
@@ -249,23 +220,13 @@ mod tests {
         let gone = seed_folder(&db, "/w/gone").await;
         let gone_id = root_id(&db, gone).await;
         let kept_id = root_id(&db, seed_folder(&db, "/w/kept").await).await;
-        set(
-            &db.conn,
-            &path,
-            change(Scope::Workspace, Some(&gone_id), "Old."),
-        )
-        .await
-        .unwrap();
-        set(
-            &db.conn,
-            &path,
-            change(Scope::Workspace, Some(&kept_id), "Kept."),
-        )
-        .await
-        .unwrap();
-        folder_service::soft_delete_folder(&db.conn, gone)
+        set(&db.conn, &path, change(Scope::Workspace, Some(&gone_id), "Old."))
             .await
             .unwrap();
+        set(&db.conn, &path, change(Scope::Workspace, Some(&kept_id), "Kept."))
+            .await
+            .unwrap();
+        folder_service::soft_delete_folder(&db.conn, gone).await.unwrap();
         let saved = set(&db.conn, &path, change(Scope::Host, None, "Host rule."))
             .await
             .unwrap();

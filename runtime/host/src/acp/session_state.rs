@@ -16,9 +16,9 @@ use crate::acp::plan_approval::PendingPlanApprovalState;
 use crate::acp::question::PendingQuestionState;
 use crate::acp::types::{
     async_task_state_is_terminal, AcpEvent, AsyncTaskRecord, AvailableCommandInfo,
-    BackgroundTaskView, BackgroundView, ConfigStaleKind, ConnectionStatus, EventEnvelope,
-    GrokModelSpec, PromptCapabilitiesInfo, SessionConfigOptionInfo, SessionFailureRecord,
-    SessionModeStateInfo, ToolCallImageInfo,
+    BackgroundTaskView, BackgroundView, ConfigStaleKind, ConnectionStatus,
+    EventEnvelope, GrokModelSpec, PromptCapabilitiesInfo, SessionConfigOptionInfo,
+    SessionFailureRecord, SessionModeStateInfo, ToolCallImageInfo,
 };
 use crate::models::agent::AgentType;
 use crate::models::message::MessageRole;
@@ -38,10 +38,7 @@ pub struct LiveMessage {
 pub enum LiveContentBlock {
     /// An image in the agent's message, as base64; the protocol projection
     /// turns it into a workspace file.
-    Image {
-        data: String,
-        mime_type: String,
-    },
+    Image { data: String, mime_type: String },
     Text {
         text: String,
         /// Subagent attribution (`_meta.claudeCode.parentToolUseId`,
@@ -58,12 +55,8 @@ pub enum LiveContentBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_tool_use_id: Option<String>,
     },
-    ToolCallRef {
-        tool_call_id: String,
-    },
-    Plan {
-        entries: serde_json::Value,
-    },
+    ToolCallRef { tool_call_id: String },
+    Plan { entries: serde_json::Value },
 }
 
 /// 工具调用的运行态。turn 完成时统一 clear。
@@ -171,10 +164,7 @@ impl SubagentInfo {
     /// (`claudeCode.subagent`); the launch the Host makes for a Codex
     /// sub-agent carries `zwiim/subagent` (see `acp::codex_subagents`).
     pub fn marks_launch(meta: Option<&serde_json::Value>) -> bool {
-        if meta
-            .and_then(|m| m.get(crate::acp::codex_subagents::SUBAGENT_META))
-            .is_some()
-        {
+        if meta.and_then(|m| m.get(crate::acp::codex_subagents::SUBAGENT_META)).is_some() {
             return true;
         }
         let Some(claude) = meta.and_then(|m| m.get("claudeCode")) else {
@@ -1278,9 +1268,7 @@ impl SessionState {
         self.unreachable_candidate = None;
         if self.reconnecting {
             self.reconnecting = false;
-            derived.push(AcpEvent::ReconnectingChanged {
-                reconnecting: false,
-            });
+            derived.push(AcpEvent::ReconnectingChanged { reconnecting: false });
         }
     }
 
@@ -1478,12 +1466,10 @@ impl SessionState {
             }
             AcpEvent::ContentImage { data, mime_type } => {
                 self.settle_retry_incidents_on_progress();
-                self.ensure_live_message()
-                    .content
-                    .push(LiveContentBlock::Image {
-                        data: data.clone(),
-                        mime_type: mime_type.clone(),
-                    });
+                self.ensure_live_message().content.push(LiveContentBlock::Image {
+                    data: data.clone(),
+                    mime_type: mime_type.clone(),
+                });
             }
             AcpEvent::ToolCall {
                 tool_call_id,
@@ -3053,12 +3039,7 @@ mod tests {
         let ms = 1_760_000_000_000;
         assert_ne!(generation_seed(ms, 1), generation_seed(ms, 2));
         assert_ne!(generation_seed(ms, 7), generation_seed(ms - 3_600_000, 8));
-        for (ms, random) in [
-            (0, 0),
-            (ms, u64::MAX),
-            (u64::MAX, u64::MAX),
-            (u64::MAX, 2045),
-        ] {
+        for (ms, random) in [(0, 0), (ms, u64::MAX), (u64::MAX, u64::MAX), (u64::MAX, 2045)] {
             let seed = generation_seed(ms, random);
             assert!(seed > 0);
             // Headroom for 2^42 increments before leaving the safe range.
@@ -3142,8 +3123,7 @@ mod tests {
                     revision: 1,
                     category: "access".into(),
                     severity: severity.into(),
-                    title: "The model `gpt-5.5` does not exist or you do not have access to it."
-                        .into(),
+                    title: "The model `gpt-5.5` does not exist or you do not have access to it.".into(),
                     details: None,
                     actions: vec![],
                     resolved: false,
@@ -3152,17 +3132,13 @@ mod tests {
         }
         let mut s = fresh_state();
         s.apply_event(&failure("f-1", "warning"));
-        assert!(
-            s.to_snapshot().last_error.is_none(),
-            "a retry warning recovers on its own"
-        );
+        assert!(s.to_snapshot().last_error.is_none(), "a retry warning recovers on its own");
 
         s.apply_event(&failure("f-2", "error"));
         assert_eq!(
             s.to_snapshot().last_error,
             Some(SessionLastError {
-                message: "The model `gpt-5.5` does not exist or you do not have access to it."
-                    .into(),
+                message: "The model `gpt-5.5` does not exist or you do not have access to it.".into(),
                 code: Some("provider_access".into()),
                 details: None,
             })
@@ -3325,10 +3301,7 @@ mod tests {
         assert_eq!(row.task_type, "shell");
         assert_eq!(row.last_tool_name.as_deref(), Some("Bash"));
         assert_eq!(row.usage.as_ref().unwrap().total_tokens, 1200);
-        assert_eq!(
-            row.output_file_path.as_deref(),
-            Some("/tmp/tasks/t1.output")
-        );
+        assert_eq!(row.output_file_path.as_deref(), Some("/tmp/tasks/t1.output"));
 
         // The adapter revises a task AFTER it settles — correcting a
         // best-effort `stopped` into the real outcome, or attaching a late
@@ -3471,12 +3444,7 @@ mod tests {
             }
         }
         let mut s = fresh_state();
-        s.apply_event(&failure(
-            "t1:error",
-            5,
-            "warning",
-            "Reconnecting, attempt 5 of 5.",
-        ));
+        s.apply_event(&failure("t1:error", 5, "warning", "Reconnecting, attempt 5 of 5."));
 
         // A cancelled/failed/empty exit is NOT recovery — the incident (e.g.
         // reconnect attempts with the network still down) must stay active
@@ -3931,10 +3899,7 @@ mod tests {
             text: "Answer ".into(),
             parent_tool_use_id: None,
         });
-        s.apply_event(&AcpEvent::Thinking {
-            text: "hmm".into(),
-            parent_tool_use_id: None,
-        });
+        s.apply_event(&AcpEvent::Thinking { text: "hmm".into(), parent_tool_use_id: None });
         s.apply_event(&AcpEvent::ContentDelta {
             text: "continues here".into(),
             parent_tool_use_id: None,
@@ -4130,18 +4095,9 @@ mod tests {
     #[test]
     fn thinking_delta_creates_separate_block_from_text() {
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta {
-            text: "T".into(),
-            parent_tool_use_id: None,
-        });
-        s.apply_event(&AcpEvent::Thinking {
-            text: "X".into(),
-            parent_tool_use_id: None,
-        });
-        s.apply_event(&AcpEvent::ContentDelta {
-            text: "Y".into(),
-            parent_tool_use_id: None,
-        });
+        s.apply_event(&AcpEvent::ContentDelta { text: "T".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::Thinking { text: "X".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::ContentDelta { text: "Y".into(), parent_tool_use_id: None });
         let live = s.live_message.as_ref().unwrap();
         assert_eq!(live.content.len(), 3);
         match &live.content[0] {
@@ -4500,10 +4456,7 @@ mod tests {
     #[test]
     fn turn_complete_clears_live_and_tool_calls_and_pending_permission() {
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta {
-            text: "hi".into(),
-            parent_tool_use_id: None,
-        });
+        s.apply_event(&AcpEvent::ContentDelta { text: "hi".into(), parent_tool_use_id: None });
         s.apply_event(&AcpEvent::ToolCall {
             tool_call_id: "tc-1".into(),
             title: "x".into(),
@@ -4872,10 +4825,7 @@ mod tests {
             text: String::new(),
             parent_tool_use_id: None,
         });
-        assert!(
-            s.live_message.is_none(),
-            "empty chunk opens no live message"
-        );
+        assert!(s.live_message.is_none(), "empty chunk opens no live message");
         s.apply_event(&AcpEvent::TurnComplete {
             session_id: "ext".into(),
             stop_reason: "end_turn".into(),
@@ -4957,10 +4907,7 @@ mod tests {
         s.apply_event(&AcpEvent::PermissionQueueDepth { depth: 2 });
         let p = s.pending_permission.as_ref().expect("card still up");
         assert_eq!(p.queued, 2);
-        assert_eq!(
-            p.request_id, "p-1",
-            "depth must not change which card is up"
-        );
+        assert_eq!(p.request_id, "p-1", "depth must not change which card is up");
     }
 
     #[test]
@@ -5571,10 +5518,7 @@ mod tests {
     fn plan_update_appends_at_end_replacing_existing() {
         use crate::acp::types::PlanEntryInfo;
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta {
-            text: "A".into(),
-            parent_tool_use_id: None,
-        });
+        s.apply_event(&AcpEvent::ContentDelta { text: "A".into(), parent_tool_use_id: None });
         s.apply_event(&AcpEvent::PlanUpdate {
             entries: vec![PlanEntryInfo {
                 content: "step v1".into(),
@@ -5582,10 +5526,7 @@ mod tests {
                 status: "pending".into(),
             }],
         });
-        s.apply_event(&AcpEvent::ContentDelta {
-            text: "B".into(),
-            parent_tool_use_id: None,
-        });
+        s.apply_event(&AcpEvent::ContentDelta { text: "B".into(), parent_tool_use_id: None });
         s.apply_event(&AcpEvent::PlanUpdate {
             entries: vec![PlanEntryInfo {
                 content: "step v2".into(),
@@ -5647,10 +5588,7 @@ mod tests {
     fn turn_complete_clears_plan_and_tool_refs() {
         use crate::acp::types::PlanEntryInfo;
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta {
-            text: "x".into(),
-            parent_tool_use_id: None,
-        });
+        s.apply_event(&AcpEvent::ContentDelta { text: "x".into(), parent_tool_use_id: None });
         s.apply_event(&tool_call_event("tc-1", "ls"));
         s.apply_event(&AcpEvent::PlanUpdate {
             entries: vec![PlanEntryInfo {
@@ -5680,10 +5618,7 @@ mod tests {
         let env = EventEnvelope {
             seq: 7,
             connection_id: "conn-x".into(),
-            payload: AcpEvent::ContentDelta {
-                text: "abc".into(),
-                parent_tool_use_id: None,
-            },
+            payload: AcpEvent::ContentDelta { text: "abc".into(), parent_tool_use_id: None },
         };
         let json = serde_json::to_string(&env).unwrap();
         let back: EventEnvelope = serde_json::from_str(&json).unwrap();
@@ -5856,9 +5791,7 @@ mod tests {
         let derived = feed(&mut codex, content_delta());
         assert!(matches!(
             derived.as_slice(),
-            [AcpEvent::ReconnectingChanged {
-                reconnecting: false
-            }]
+            [AcpEvent::ReconnectingChanged { reconnecting: false }]
         ));
         assert!(!codex.reconnecting && codex.connection_retry_since.is_none());
         assert!(codex.turn_connection_retried, "the turn still saw a retry");
@@ -5982,14 +5915,13 @@ mod tests {
         }
         assert!(matches!(
             derived[1],
-            AcpEvent::ReconnectingChanged {
-                reconnecting: false
-            }
+            AcpEvent::ReconnectingChanged { reconnecting: false }
         ));
         let last = s.last_error.as_ref().expect("last_error");
         assert_eq!(last.code.as_deref(), Some("agent_unreachable"));
         assert_eq!(last.message, "Connection dropped (ECONNRESET)");
         assert!(!s.reconnecting);
+
     }
 
     fn user_hi() -> AcpEvent {
@@ -6028,9 +5960,7 @@ mod tests {
         }
         assert!(matches!(
             derived[1],
-            AcpEvent::ReconnectingChanged {
-                reconnecting: false
-            }
+            AcpEvent::ReconnectingChanged { reconnecting: false }
         ));
         assert!(s.unreachable_candidate.is_none());
     }
@@ -6114,9 +6044,7 @@ mod tests {
                 derived.as_slice(),
                 [
                     AcpEvent::TurnUnreachable { .. },
-                    AcpEvent::ReconnectingChanged {
-                        reconnecting: false
-                    }
+                    AcpEvent::ReconnectingChanged { reconnecting: false }
                 ]
             ),
             "{derived:?}"
@@ -6176,9 +6104,7 @@ mod tests {
         assert!(
             matches!(
                 derived.as_slice(),
-                [AcpEvent::ReconnectingChanged {
-                    reconnecting: false
-                }]
+                [AcpEvent::ReconnectingChanged { reconnecting: false }]
             ),
             "{derived:?}"
         );
@@ -6189,11 +6115,7 @@ mod tests {
     fn lone_connection_drop_is_not_unreachable() {
         let mut s = fresh_state();
         feed(&mut s, prompting());
-        assert!(feed(
-            &mut s,
-            error_event("API Error: Connection dropped (ECONNRESET)")
-        )
-        .is_empty());
+        assert!(feed(&mut s, error_event("API Error: Connection dropped (ECONNRESET)")).is_empty());
         assert_ne!(
             s.last_error.as_ref().and_then(|e| e.code.as_deref()),
             Some("agent_unreachable")
@@ -6206,10 +6128,7 @@ mod tests {
         feed(&mut s, prompting());
         let message = "API Error: Can't reach the API server (ENOTFOUND)";
         let derived = feed(&mut s, error_event(message));
-        assert!(matches!(
-            derived.as_slice(),
-            [AcpEvent::TurnUnreachable { .. }]
-        ));
+        assert!(matches!(derived.as_slice(), [AcpEvent::TurnUnreachable { .. }]));
 
         let derived = feed(
             &mut s,
@@ -6272,11 +6191,7 @@ mod tests {
     fn the_instructions_block_goes_once_per_agent_session() {
         let mut s = fresh_state();
         s.instructions_session_opened();
-        assert_eq!(
-            s.take_instructions(&says("hi")),
-            None,
-            "no block, nothing owed"
-        );
+        assert_eq!(s.take_instructions(&says("hi")), None, "no block, nothing owed");
         assert!(!s.owes_instructions());
 
         s.instructions_block = Some(Arc::from("BLOCK"));
@@ -6288,10 +6203,7 @@ mod tests {
         turn_end(&mut s, "end_turn");
 
         s.instructions_session_opened();
-        assert_eq!(
-            s.take_instructions(&says("resumed")).as_deref(),
-            Some("BLOCK")
-        );
+        assert_eq!(s.take_instructions(&says("resumed")).as_deref(), Some("BLOCK"));
         turn_end(&mut s, "end_turn");
         assert_eq!(s.take_instructions(&says("then")), None);
     }
@@ -6387,8 +6299,7 @@ mod tests {
         s.apply_instructions_ledger(None);
         assert!(s.take_instructions(&says("hi")).is_some());
         turn_end(&mut s, "end_turn");
-        s.take_instructions_ledger_write()
-            .expect("a record to save")
+        s.take_instructions_ledger_write().expect("a record to save")
     }
 
     /// A respawned connection resuming the agent session that already holds

@@ -173,10 +173,7 @@ mod tests {
         let wt: Value = created.json();
         assert_eq!(wt["kind"], "worktree");
         assert_eq!(wt["parent_workspace_id"], root_wid.as_str());
-        assert!(
-            wt.get("path").is_none(),
-            "absolute host paths stay internal"
-        );
+        assert!(wt.get("path").is_none(), "absolute host paths stay internal");
         let wt_wid = wt["workspace_id"].as_str().unwrap();
         let wt_folder = crate::workspace::resolve(&state_db, wt_wid).await.unwrap();
         assert!(std::path::Path::new(&wt_folder.path).starts_with(data_dir.join("worktrees")));

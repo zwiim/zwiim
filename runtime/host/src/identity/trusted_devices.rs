@@ -562,15 +562,10 @@ mod tests {
     #[tokio::test]
     async fn key_registered_device_authenticates_until_revoked() {
         let db = fresh_in_memory_db().await;
-        register_key(&db.conn, "dev-1", "Phone", &pubkey(1))
-            .await
-            .unwrap();
+        register_key(&db.conn, "dev-1", "Phone", &pubkey(1)).await.unwrap();
 
         assert_eq!(
-            authenticate_key(&db.conn, &pubkey(1))
-                .await
-                .unwrap()
-                .as_deref(),
+            authenticate_key(&db.conn, &pubkey(1)).await.unwrap().as_deref(),
             Some("dev-1")
         );
         assert!(is_trusted(&db.conn, "dev-1").await.unwrap());
@@ -586,22 +581,14 @@ mod tests {
         let devices = list::<DeviceInfo>(&db.conn).await.unwrap();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].status, STATUS_REVOKED);
-        assert_eq!(
-            devices[0].device_pubkey.as_deref(),
-            Some(pubkey(1).as_str())
-        );
+        assert_eq!(devices[0].device_pubkey.as_deref(), Some(pubkey(1).as_str()));
         assert!(devices[0].revoked_at.is_some());
 
         // Revocation is persistent: re-trusting takes a new pairing.
-        register_key(&db.conn, "dev-1", "Phone", &pubkey(3))
-            .await
-            .unwrap();
+        register_key(&db.conn, "dev-1", "Phone", &pubkey(3)).await.unwrap();
         assert_eq!(authenticate_key(&db.conn, &pubkey(1)).await.unwrap(), None);
         assert_eq!(
-            authenticate_key(&db.conn, &pubkey(3))
-                .await
-                .unwrap()
-                .as_deref(),
+            authenticate_key(&db.conn, &pubkey(3)).await.unwrap().as_deref(),
             Some("dev-1")
         );
     }
@@ -610,22 +597,14 @@ mod tests {
     async fn key_pairing_replaces_a_bearer_credential() {
         let db = fresh_in_memory_db().await;
         let credential = register(&db.conn, "dev-1", "Phone").await.unwrap();
-        register_key(&db.conn, "dev-1", "Phone", &pubkey(1))
-            .await
-            .unwrap();
+        register_key(&db.conn, "dev-1", "Phone", &pubkey(1)).await.unwrap();
         assert_eq!(authenticate(&db.conn, &credential).await.unwrap(), None);
         assert_eq!(
-            authenticate_key(&db.conn, &pubkey(1))
-                .await
-                .unwrap()
-                .as_deref(),
+            authenticate_key(&db.conn, &pubkey(1)).await.unwrap().as_deref(),
             Some("dev-1")
         );
         assert_eq!(
-            device_with_key(&db.conn, &pubkey(1))
-                .await
-                .unwrap()
-                .as_deref(),
+            device_with_key(&db.conn, &pubkey(1)).await.unwrap().as_deref(),
             Some("dev-1")
         );
     }
@@ -633,36 +612,22 @@ mod tests {
     #[tokio::test]
     async fn last_seen_is_recorded() {
         let db = fresh_in_memory_db().await;
-        register_key(&db.conn, "dev-1", "Phone", &pubkey(1))
-            .await
-            .unwrap();
-        assert_eq!(
-            list::<DeviceInfo>(&db.conn).await.unwrap()[0].last_seen_at,
-            None
-        );
+        register_key(&db.conn, "dev-1", "Phone", &pubkey(1)).await.unwrap();
+        assert_eq!(list::<DeviceInfo>(&db.conn).await.unwrap()[0].last_seen_at, None);
         mark_seen(&db.conn, "dev-1").await.unwrap();
         let seen = list::<DeviceInfo>(&db.conn).await.unwrap()[0].last_seen_at;
         assert!(seen.is_some());
         // Within the granularity window the timestamp is left alone.
         mark_seen(&db.conn, "dev-1").await.unwrap();
-        assert_eq!(
-            list::<DeviceInfo>(&db.conn).await.unwrap()[0].last_seen_at,
-            seen
-        );
+        assert_eq!(list::<DeviceInfo>(&db.conn).await.unwrap()[0].last_seen_at, seen);
     }
 
     #[test]
     fn device_pubkey_validation() {
         assert_eq!(parse_device_pubkey(&pubkey(7)), Some(pubkey(7)));
-        assert_eq!(
-            parse_device_pubkey(&format!(" {} ", pubkey(7))),
-            Some(pubkey(7))
-        );
+        assert_eq!(parse_device_pubkey(&format!(" {} ", pubkey(7))), Some(pubkey(7)));
         assert_eq!(parse_device_pubkey(&pubkey(0)), None);
-        assert_eq!(
-            parse_device_pubkey(&URL_SAFE_NO_PAD.encode([1u8; 31])),
-            None
-        );
+        assert_eq!(parse_device_pubkey(&URL_SAFE_NO_PAD.encode([1u8; 31])), None);
         assert_eq!(parse_device_pubkey("not base64!"), None);
     }
 

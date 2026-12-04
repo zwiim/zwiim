@@ -244,11 +244,7 @@ pub(crate) async fn hand_over<L: AgentLauncher>(
 }
 
 /// Save `bytes` as attachment `name` in `root`, and where it is.
-pub(crate) async fn store(
-    root: &Path,
-    name: &str,
-    bytes: &[u8],
-) -> Result<std::path::PathBuf, ZwiimError> {
+pub(crate) async fn store(root: &Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, ZwiimError> {
     let stored = attachments::store(root, name, bytes).await?;
     attachments::resolve(root, &stored.attachment_id)
 }
@@ -614,13 +610,7 @@ mod tests {
     /// An idle session holding an interrupted plan of `steps`.
     async fn stopped(
         steps: &[(&str, StepStatus)],
-    ) -> (
-        AppDatabase,
-        ConnectionManager,
-        FakeLauncher,
-        String,
-        PlanRecord,
-    ) {
+    ) -> (AppDatabase, ConnectionManager, FakeLauncher, String, PlanRecord) {
         let db = fresh_db().await;
         let mgr = ConnectionManager::new();
         let launcher = FakeLauncher::new(mgr.clone_ref());
@@ -670,17 +660,10 @@ mod tests {
         assert_eq!(files.len(), 2, "{}", sent[0]);
         assert!(files[0].ends_with("tasks.md"));
         assert!(files[1].ends_with("previous-session.md"));
-        assert!(
-            sent[0].ends_with(&crate::attachments::note(&files)),
-            "{}",
-            sent[0]
-        );
+        assert!(sent[0].ends_with(&crate::attachments::note(&files)), "{}", sent[0]);
         let previous = std::fs::read_to_string(&files[1]).unwrap();
         assert!(previous.contains("fix the leak"), "{previous}");
-        assert!(
-            previous.contains("The tasks are in tasks.md."),
-            "{previous}"
-        );
+        assert!(previous.contains("The tasks are in tasks.md."), "{previous}");
         assert_ne!(continued.session_id, sid);
     }
 

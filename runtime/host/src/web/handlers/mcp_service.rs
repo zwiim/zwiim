@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
 use crate::commands::mcp_service::{
-    set_zwiim_mcp_tool_group_core, start_zwiim_mcp_service_core, zwiim_mcp_service_status_core,
+    zwiim_mcp_service_status_core, set_zwiim_mcp_tool_group_core, start_zwiim_mcp_service_core,
     ZwiimMcpServiceStatus, ZwiimMcpStatusSources, ZwiimMcpToolGroupTargets,
 };
 

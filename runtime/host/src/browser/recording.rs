@@ -183,11 +183,9 @@ fn names_a_secret(name: &str) -> bool {
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
         .collect();
-    SECRET_WORDS.iter().any(|phrase| {
-        words
-            .windows(phrase.len())
-            .any(|w| w.iter().zip(phrase.iter()).all(|(a, b)| a == b))
-    })
+    SECRET_WORDS
+        .iter()
+        .any(|phrase| words.windows(phrase.len()).any(|w| w.iter().zip(phrase.iter()).all(|(a, b)| a == b)))
 }
 
 /// Only pages a person works on: http and https.
@@ -250,16 +248,7 @@ mod tests {
 
     #[test]
     fn a_field_named_for_a_secret_is_protected_whatever_the_page_says() {
-        for name in [
-            "Password",
-            "Card number",
-            "CVV",
-            "Security code",
-            "One-time code",
-            "Verification code",
-            "Card expiry",
-            "PIN",
-        ] {
+        for name in ["Password", "Card number", "CVV", "Security code", "One-time code", "Verification code", "Card expiry", "PIN"] {
             let s = step_from_helper(&json!({
                 "kind": "step",
                 "step": { "action": "fill", "role": "textbox", "name": name, "value": "4111 1111", "url": "https://a.test/" }
@@ -272,11 +261,7 @@ mod tests {
             "step": { "action": "fill", "role": "textbox", "name": "Spinning class", "value": "Mon", "url": "https://a.test/" }
         }))
         .unwrap();
-        assert_eq!(
-            s.action,
-            StepAction::Fill,
-            "a word inside another is no secret"
-        );
+        assert_eq!(s.action, StepAction::Fill, "a word inside another is no secret");
     }
 
     #[test]
@@ -284,10 +269,7 @@ mod tests {
         let mut r = Recording::new("t1", "https://jobs.example/");
         assert!(r.push(step(StepAction::Click, "Apply", "https://jobs.example/")));
         assert!(r.push(step(StepAction::Click, "Next", "https://jobs.example/")));
-        assert_eq!(
-            r.steps.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
-            ["Apply", "Next"]
-        );
+        assert_eq!(r.steps.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Apply", "Next"]);
         for _ in 2..MAX_STEPS {
             assert!(r.push(step(StepAction::Click, "More", "https://jobs.example/")));
         }
@@ -298,25 +280,12 @@ mod tests {
     #[test]
     fn a_new_page_is_a_navigate_step_and_the_same_page_is_not() {
         let mut r = Recording::new("t1", "https://jobs.example/search");
-        assert!(
-            !r.navigated("https://jobs.example/search"),
-            "the page it started on"
-        );
-        r.push(step(
-            StepAction::Click,
-            "Backend role",
-            "https://jobs.example/search",
-        ));
+        assert!(!r.navigated("https://jobs.example/search"), "the page it started on");
+        r.push(step(StepAction::Click, "Backend role", "https://jobs.example/search"));
         assert!(r.navigated("https://jobs.example/j/1"));
-        assert!(
-            !r.navigated("https://jobs.example/j/1"),
-            "a reload is not a new page"
-        );
+        assert!(!r.navigated("https://jobs.example/j/1"), "a reload is not a new page");
         let last = r.steps.last().unwrap();
-        assert_eq!(
-            (last.action, last.url.as_str()),
-            (StepAction::Navigate, "https://jobs.example/j/1")
-        );
+        assert_eq!((last.action, last.url.as_str()), (StepAction::Navigate, "https://jobs.example/j/1"));
     }
 
     #[test]
@@ -325,10 +294,7 @@ mod tests {
         assert!(!r.navigated("https://jobs.example/search"));
         assert_eq!(r.start_url, "https://jobs.example/search");
         assert!(r.steps.is_empty());
-        assert!(
-            r.navigated("https://jobs.example/j/1"),
-            "later pages are steps"
-        );
+        assert!(r.navigated("https://jobs.example/j/1"), "later pages are steps");
     }
 
     #[test]
@@ -339,11 +305,7 @@ mod tests {
         r.push(step(StepAction::File, "Upload CV", "https://jobs.example/"));
         assert!(r.steps[0].paths.is_empty());
         assert_eq!(r.steps[1].paths, vec!["/Users/me/ws/cv.pdf".to_string()]);
-        r.push(step(
-            StepAction::File,
-            "Cover letter",
-            "https://jobs.example/",
-        ));
+        r.push(step(StepAction::File, "Cover letter", "https://jobs.example/"));
         assert!(r.steps[2].paths.is_empty(), "used once");
     }
 }

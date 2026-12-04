@@ -26,12 +26,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .alter_table(
-                Table::alter()
-                    .table(Folder::Table)
-                    .drop_column(Folder::Port)
-                    .to_owned(),
-            )
+            .alter_table(Table::alter().table(Folder::Table).drop_column(Folder::Port).to_owned())
             .await
     }
 }

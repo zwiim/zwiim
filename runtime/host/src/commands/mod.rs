@@ -22,9 +22,9 @@ pub mod logging;
 pub mod mcp;
 pub mod mcp_service;
 pub mod model_provider;
+pub mod open_in;
 #[cfg(feature = "tauri-runtime")]
 pub mod notification;
-pub mod open_in;
 pub mod project_boot;
 pub mod question;
 #[cfg(feature = "tauri-runtime")]

@@ -8,8 +8,8 @@
 
 use tokio::io::DuplexStream;
 use zwiim_cloud::proto::{
-    self, EnrollmentTokenResponse, HostInfo, RelayHello, RelayReady, TicketResponse,
-    CLOSE_HOST_OFFLINE, ENROLLMENTS_PATH, HOSTS_PATH, MAX_RELAY_MESSAGE, RELAY_DEVICE_PATH,
+    self, EnrollmentTokenResponse, HostInfo, RelayHello, RelayReady, TicketResponse, CLOSE_HOST_OFFLINE,
+    ENROLLMENTS_PATH, HOSTS_PATH, MAX_RELAY_MESSAGE, RELAY_DEVICE_PATH,
 };
 
 use super::transport::{self, read_json, unreachable, CloudError, Tls};
@@ -27,9 +27,7 @@ pub struct CloudAccount {
 
 impl std::fmt::Debug for CloudAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CloudAccount")
-            .field("origin", &self.origin)
-            .finish_non_exhaustive()
+        f.debug_struct("CloudAccount").field("origin", &self.origin).finish_non_exhaustive()
     }
 }
 
@@ -93,13 +91,7 @@ impl CloudAccount {
 /// Present `ticket` on the device relay socket and wait for the host.
 pub async fn dial(origin: &str, ticket: &str, tls: &Tls) -> Result<DuplexStream, CloudError> {
     let mut ws = transport::connect(origin, RELAY_DEVICE_PATH, MAX_RELAY_MESSAGE, tls).await?;
-    transport::send_json(
-        &mut ws,
-        &RelayHello::Device {
-            ticket: ticket.to_string(),
-        },
-    )
-    .await?;
+    transport::send_json(&mut ws, &RelayHello::Device { ticket: ticket.to_string() }).await?;
     // The Cloud waits for the host to dial back before answering.
     match transport::recv_text(&mut ws, HELLO_TIMEOUT * 2).await {
         Ok(text) => match serde_json::from_str::<RelayReady>(&text) {

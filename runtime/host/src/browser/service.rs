@@ -81,24 +81,16 @@ pub struct TabInfo {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserEvent {
     Tab(TabInfo),
-    Removed {
-        tab_id: String,
-        owner: TabOwner,
-    },
+    Removed { tab_id: String, owner: TabOwner },
     /// A tab waits on a person (design 9).
     Ui(UiRequest),
     /// That request was answered, timed out, or its tab went.
-    UiDone {
-        request_id: String,
-        tab_id: String,
-    },
+    UiDone { request_id: String, tab_id: String },
     /// An agent is about to act on a tab (design 10.2).
     AgentAction(AgentAction),
     /// An agent's browser tool is using a tab: reading, capturing, loading
     /// or acting on it.
-    AgentWorking {
-        tab_id: String,
-    },
+    AgentWorking { tab_id: String },
     /// A page's context menu was asked for (design 9).
     Menu(PageMenu),
     /// A tab's page began a download, under the page's file name.
@@ -515,7 +507,9 @@ fn for_site(cookie: &Value, site: &str) -> bool {
         return false;
     };
     let site = site_name(site);
-    domain == site || site.ends_with(&format!(".{domain}")) || domain.ends_with(&format!(".{site}"))
+    domain == site
+        || site.ends_with(&format!(".{domain}"))
+        || domain.ends_with(&format!(".{site}"))
 }
 
 /// The site a cookie belongs to: its domain, as [`site_name`] has it.
@@ -1572,8 +1566,7 @@ impl BrowserService {
                         let Some(d) = inner.saving.remove(guid) else {
                             return;
                         };
-                        let saved =
-                            std::path::PathBuf::from(p["filePath"].as_str().unwrap_or_default());
+                        let saved = std::path::PathBuf::from(p["filePath"].as_str().unwrap_or_default());
                         tokio::task::spawn_blocking(move || {
                             let Some(dir) = saved.parent() else {
                                 return;
@@ -1703,8 +1696,7 @@ impl BrowserService {
                 if let Some(worktree) = saving::worktree_of_default(&dir) {
                     let worktree = worktree.to_path_buf();
                     tokio::spawn(async move {
-                        crate::commands::folder_links::add_to_git_exclude(&worktree, ".zwiim/")
-                            .await;
+                        crate::commands::folder_links::add_to_git_exclude(&worktree, ".zwiim/").await;
                     });
                 }
                 json!({ "behavior": "allowAndName", "browserContextId": ctx,
@@ -1728,22 +1720,14 @@ impl BrowserService {
         let (cdp, ctx) = {
             let mut inner = self.inner.lock().await;
             let cdp = self.cdp_locked(&mut inner).await?;
-            let ctx = inner
-                .contexts
-                .get(owner)
-                .cloned()
-                .ok_or_else(|| BrowserError {
-                    code: "tab_not_found",
-                    message: "no tab of this owner is loaded".into(),
-                })?;
+            let ctx = inner.contexts.get(owner).cloned().ok_or_else(|| BrowserError {
+                code: "tab_not_found",
+                message: "no tab of this owner is loaded".into(),
+            })?;
             (cdp, ctx)
         };
         for name in PERMISSIONS {
-            let setting = if granted.iter().any(|g| g == name) {
-                "granted"
-            } else {
-                "denied"
-            };
+            let setting = if granted.iter().any(|g| g == name) { "granted" } else { "denied" };
             cdp.call(
                 "Browser.setPermission",
                 json!({ "permission": { "name": name }, "setting": setting,
@@ -1843,11 +1827,7 @@ impl BrowserService {
                 tab_id.to_string(),
                 super::recording::Recording::new(tab_id, &url),
             );
-            (
-                inner.cdp.clone(),
-                session,
-                inner.helpers.get(tab_id).copied(),
-            )
+            (inner.cdp.clone(), session, inner.helpers.get(tab_id).copied())
         };
         // A page not loaded yet is armed when its helper is ready.
         if let (Some(cdp), Some(session), Some(context)) = (cdp, session, context) {
@@ -3055,11 +3035,7 @@ impl BrowserService {
         };
         let cookies: Vec<Value> = match open {
             Some(mine) => match cdp
-                .call(
-                    "Storage.getCookies",
-                    json!({ "browserContextId": mine }),
-                    None,
-                )
+                .call("Storage.getCookies", json!({ "browserContextId": mine }), None)
                 .await
             {
                 Ok(got) => got["cookies"]
@@ -3121,11 +3097,7 @@ impl BrowserService {
             }
         };
         let cookies: Vec<Value> = match cdp
-            .call(
-                "Storage.getCookies",
-                json!({ "browserContextId": ctx }),
-                None,
-            )
+            .call("Storage.getCookies", json!({ "browserContextId": ctx }), None)
             .await
         {
             Ok(got) => got["cookies"]
@@ -3957,10 +3929,7 @@ mod tests {
         assert_eq!(err.code, "not_personal");
         let mine = svc.open(TabOwner::Personal, None).await.unwrap();
         svc.record_start(&mine.id).await.unwrap();
-        assert_eq!(
-            svc.record_start(&mine.id).await.unwrap_err().code,
-            "already_recording"
-        );
+        assert_eq!(svc.record_start(&mine.id).await.unwrap_err().code, "already_recording");
     }
 
     #[tokio::test]
@@ -3980,8 +3949,7 @@ mod tests {
         assert!(fake
             .calls("Runtime.evaluate")
             .iter()
-            .any(|c| c["contextId"] == 7
-                && c["expression"] == "globalThis.__zwiimUiHelper.record(true)"));
+            .any(|c| c["contextId"] == 7 && c["expression"] == "globalThis.__zwiimUiHelper.record(true)"));
         svc.helper_said(
             &session,
             7,
@@ -4002,10 +3970,7 @@ mod tests {
         assert_eq!(recording.start_url, "https://jobs.example/search");
         let names: Vec<&str> = recording.steps.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Apply", "Next"]);
-        assert_eq!(
-            svc.record_stop(&mine.id).await.unwrap_err().code,
-            "not_recording"
-        );
+        assert_eq!(svc.record_stop(&mine.id).await.unwrap_err().code, "not_recording");
     }
 
     #[tokio::test]
@@ -4025,16 +3990,12 @@ mod tests {
         until(&svc, &mine.id, |t| t.url == "https://jobs.example/j/1").await;
         svc.helper_ready(&session, 8).await;
         // A message from the old document's helper is not this page's.
-        svc.helper_said(
-            &session,
-            7,
-            vec![a_step("click", "Stale", "https://jobs.example/search")],
-        )
-        .await;
+        svc.helper_said(&session, 7, vec![a_step("click", "Stale", "https://jobs.example/search")])
+            .await;
         let rearmed = || {
-            fake.calls("Runtime.evaluate").iter().any(|c| {
-                c["contextId"] == 8 && c["expression"] == "globalThis.__zwiimUiHelper.record(true)"
-            })
+            fake.calls("Runtime.evaluate")
+                .iter()
+                .any(|c| c["contextId"] == 8 && c["expression"] == "globalThis.__zwiimUiHelper.record(true)")
         };
         tokio::time::timeout(Duration::from_secs(5), async {
             while !rearmed() {
@@ -4045,10 +4006,7 @@ mod tests {
         .expect("the new document records too");
         let recording = svc.record_stop(&mine.id).await.unwrap();
         assert_eq!(recording.steps.len(), 1, "{:?}", recording.steps);
-        assert_eq!(
-            recording.steps[0].action,
-            super::super::recording::StepAction::Navigate
-        );
+        assert_eq!(recording.steps[0].action, super::super::recording::StepAction::Navigate);
         assert_eq!(recording.steps[0].url, "https://jobs.example/j/1");
     }
 
@@ -4088,17 +4046,10 @@ mod tests {
         )
         .await
         .unwrap();
-        svc.helper_said(
-            &session,
-            7,
-            vec![a_step("file", "Upload CV", "https://jobs.example/apply")],
-        )
-        .await;
+        svc.helper_said(&session, 7, vec![a_step("file", "Upload CV", "https://jobs.example/apply")])
+            .await;
         let recording = svc.record_stop(&mine.id).await.unwrap();
-        assert_eq!(
-            recording.steps[0].paths,
-            vec!["/Users/me/ws/cv.pdf".to_string()]
-        );
+        assert_eq!(recording.steps[0].paths, vec!["/Users/me/ws/cv.pdf".to_string()]);
     }
 
     #[tokio::test]
@@ -4109,10 +4060,7 @@ mod tests {
         let mine = svc.open(TabOwner::Personal, None).await.unwrap();
         svc.record_start(&mine.id).await.unwrap();
         svc.close(&mine.id).await.unwrap();
-        assert_eq!(
-            svc.record_stop(&mine.id).await.unwrap_err().code,
-            "not_recording"
-        );
+        assert_eq!(svc.record_stop(&mine.id).await.unwrap_err().code, "not_recording");
     }
 
     #[tokio::test]
@@ -4183,9 +4131,15 @@ mod tests {
         crate::settings::update(&db.conn, &values).await.unwrap();
         let svc = service(&fake, &db.conn).await;
 
-        let item = svc.open(lane("jobsy.example", "main"), None).await.unwrap();
+        let item = svc
+            .open(lane("jobsy.example", "main"), None)
+            .await
+            .unwrap();
         // Past the per-session cap: that cap is a chat's, not a lane's.
-        let discovery = svc.open(lane("jobsy.example", "main"), None).await.unwrap();
+        let discovery = svc
+            .open(lane("jobsy.example", "main"), None)
+            .await
+            .unwrap();
         let other_account = svc
             .open(lane("jobsy.example", "second"), None)
             .await
@@ -4302,10 +4256,7 @@ mod tests {
         let db = fresh_in_memory_db().await;
         let svc = service(&fake, &db.conn).await;
         let tab = svc
-            .open(
-                lane("jobsy.example", "main"),
-                Some("https://jobsy.example/"),
-            )
+            .open(lane("jobsy.example", "main"), Some("https://jobsy.example/"))
             .await
             .unwrap();
         let chat = svc
@@ -4336,20 +4287,13 @@ mod tests {
 
         // A session's dialog is the session's alone.
         let dialog = json!({"type": "confirm", "message": "Sure?", "url": "https://x/"});
-        fake.emit(
-            "Page.javascriptDialogOpening",
-            dialog.clone(),
-            Some(&chat_page),
-        );
+        fake.emit("Page.javascriptDialogOpening", dialog.clone(), Some(&chat_page));
         let pending = next_lane_ask(&mut events);
         fake.emit("Page.javascriptDialogOpening", dialog, Some(&page));
         assert_eq!(pending.await, lane_ask(LaneNeed::Page));
         let asked = svc.ui_requests().await;
         assert!(asked.iter().any(|r| r.tab_id == chat.id));
-        assert!(
-            asked.iter().any(|r| r.tab_id == tab.id),
-            "the Mac is asked too"
-        );
+        assert!(asked.iter().any(|r| r.tab_id == tab.id), "the Mac is asked too");
 
         let pending = next_lane_ask(&mut events);
         fake.emit(
@@ -4403,10 +4347,7 @@ mod tests {
                    "url": "https://example.com/"}),
         )
         .await;
-        assert_eq!(
-            (request.tab_id.as_str(), &request.owner),
-            (tab.id.as_str(), &session("s1"))
-        );
+        assert_eq!((request.tab_id.as_str(), &request.owner), (tab.id.as_str(), &session("s1")));
         assert_eq!(svc.ui_requests().await, vec![request.clone()]);
 
         let answer = UiAnswer::Dialog {
@@ -4421,10 +4362,7 @@ mod tests {
         assert_eq!(ui_done(&mut events).await, request.request_id);
         assert!(svc.ui_requests().await.is_empty());
         assert_eq!(
-            svc.answer(&request.request_id, &answer)
-                .await
-                .unwrap_err()
-                .code,
+            svc.answer(&request.request_id, &answer).await.unwrap_err().code,
             "request_not_found"
         );
     }
@@ -4450,10 +4388,7 @@ mod tests {
 
         let second = open_dialog(&fake, &mut events, "https://b.example/", alert).await;
         svc.expire(&second.request_id).await;
-        assert_eq!(
-            fake.calls("Page.handleJavaScriptDialog"),
-            vec![json!({"accept": false})]
-        );
+        assert_eq!(fake.calls("Page.handleJavaScriptDialog"), vec![json!({"accept": false})]);
         assert_eq!(ui_done(&mut events).await, second.request_id);
         assert!(svc.ui_requests().await.is_empty());
     }
@@ -4521,16 +4456,9 @@ mod tests {
                         {"response": "ProvideCredentials", "username": "ann", "password": "pw"}})]
         );
         assert_eq!(ui_done(&mut events).await, sign_in.request_id);
+        assert_eq!(svc.ui_requests().await, vec![dialog.clone()], "the dialog stays");
         assert_eq!(
-            svc.ui_requests().await,
-            vec![dialog.clone()],
-            "the dialog stays"
-        );
-        assert_eq!(
-            svc.answer(&dialog.request_id, &answer)
-                .await
-                .unwrap_err()
-                .code,
+            svc.answer(&dialog.request_id, &answer).await.unwrap_err().code,
             "invalid_answer"
         );
 
@@ -4974,9 +4902,7 @@ mod tests {
             refused.message,
             "The sign-in for jobsy.example has 30 browser tabs open, its most. Close one to open another."
         );
-        svc.open(lane("jobsy.example", "second"), None)
-            .await
-            .unwrap();
+        svc.open(lane("jobsy.example", "second"), None).await.unwrap();
     }
 
     /// Every owner's tabs together stop at the safety ceiling, with a message
@@ -5304,10 +5230,7 @@ mod tests {
         let behaviors = fake.calls("Browser.setDownloadBehavior");
         assert_eq!(behaviors[0]["behavior"], "allowAndName");
         assert_eq!(behaviors[0]["eventsEnabled"], true);
-        assert!(behaviors[0]["downloadPath"]
-            .as_str()
-            .unwrap()
-            .ends_with("Downloads"));
+        assert!(behaviors[0]["downloadPath"].as_str().unwrap().ends_with("Downloads"));
         assert_eq!(behaviors[1]["behavior"], "deny");
 
         let dir = tempfile::tempdir().unwrap();
@@ -5352,15 +5275,9 @@ mod tests {
             None,
         );
         listed(None).await;
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join(label)).unwrap(),
-            "new"
-        );
+        assert_eq!(std::fs::read_to_string(dir.path().join(label)).unwrap(), "new");
         assert!(!saved.exists());
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("report.pdf")).unwrap(),
-            "older"
-        );
+        assert_eq!(std::fs::read_to_string(dir.path().join("report.pdf")).unwrap(), "older");
     }
 
     #[tokio::test]

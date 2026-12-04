@@ -1140,9 +1140,7 @@ pub(crate) enum WorktreeStart<'a> {
 /// doesn't count. `None` when git can't say.
 pub(crate) async fn file_count(dir: &Path) -> Option<i64> {
     let out = crate::process::tokio_command("git")
-        .args([
-            "ls-files", "-z", "--cached", "--others", "--", ".", ":!.zwiim",
-        ])
+        .args(["ls-files", "-z", "--cached", "--others", "--", ".", ":!.zwiim"])
         .current_dir(dir)
         .output()
         .await
@@ -1561,19 +1559,8 @@ pub async fn remove(
 
     let mut archived_worktrees = Vec::new();
     for wt in &worktrees {
-        let Some(id) = wt.workspace_id.as_deref() else {
-            continue;
-        };
-        remove_worktree(
-            db,
-            emitter,
-            connections,
-            terminals,
-            id,
-            force,
-            delete_branch,
-        )
-        .await?;
+        let Some(id) = wt.workspace_id.as_deref() else { continue };
+        remove_worktree(db, emitter, connections, terminals, id, force, delete_branch).await?;
         archived_worktrees.push(id.to_string());
     }
 
@@ -2012,33 +1999,14 @@ mod tests {
         let root = row(&db, wt).await.parent_id.unwrap();
         let root_id = row(&db, root).await.workspace_id;
         assert!(root_id.is_some());
+        assert_eq!(root_workspace_id_for_dir(&db.conn, "/w/repo/pune").await.unwrap(), root_id);
         assert_eq!(
-            root_workspace_id_for_dir(&db.conn, "/w/repo/pune")
-                .await
-                .unwrap(),
+            root_workspace_id_for_dir(&db.conn, "/w/repo/pune-root").await.unwrap(),
             root_id
         );
-        assert_eq!(
-            root_workspace_id_for_dir(&db.conn, "/w/repo/pune-root")
-                .await
-                .unwrap(),
-            root_id
-        );
-        assert_eq!(
-            root_workspace_id_for_dir(&db.conn, "/w/elsewhere")
-                .await
-                .unwrap(),
-            None
-        );
-        folder_service::soft_delete_folder(&db.conn, wt)
-            .await
-            .unwrap();
-        assert_eq!(
-            root_workspace_id_for_dir(&db.conn, "/w/repo/pune")
-                .await
-                .unwrap(),
-            None
-        );
+        assert_eq!(root_workspace_id_for_dir(&db.conn, "/w/elsewhere").await.unwrap(), None);
+        folder_service::soft_delete_folder(&db.conn, wt).await.unwrap();
+        assert_eq!(root_workspace_id_for_dir(&db.conn, "/w/repo/pune").await.unwrap(), None);
     }
 
     async fn row(db: &AppDatabase, id: i32) -> folder::Model {
@@ -3742,44 +3710,24 @@ mod tests {
             "echo \"$ZWIIM_WORKSPACE_NAME $(ls)\" > '{}'; touch left-behind; echo failing; exit 4",
             marker.display()
         );
-        set_script(
-            &db,
-            &wt.workspace_id,
-            crate::repository_settings::ARCHIVE_SCRIPT,
-            Some(&script),
-        )
-        .await;
+        set_script(&db, &wt.workspace_id, crate::repository_settings::ARCHIVE_SCRIPT, Some(&script))
+            .await;
         std::fs::write(Path::new(&wt.path).join("tracked-later"), "").unwrap();
         git(Path::new(&wt.path), &["add", "tracked-later"]);
         git(Path::new(&wt.path), &["commit", "-q", "-m", "x"]);
 
         // It failed and left a file behind; the removal went on anyway.
-        let removed = remove_worktree(
-            &db,
-            &emitter,
-            &agents,
-            &terminals,
-            &wt.workspace_id,
-            false,
-            None,
-        )
-        .await
-        .expect("removed");
+        let removed = remove_worktree(&db, &emitter, &agents, &terminals, &wt.workspace_id, false, None)
+            .await
+            .expect("removed");
         assert!(!Path::new(&wt.path).exists());
-        let name = Path::new(&wt.path)
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let name = Path::new(&wt.path).file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(
             std::fs::read_to_string(&marker).unwrap(),
             format!("{name} tracked-later\n")
         );
         let ran = removed.archive_script.expect("ran");
-        assert_eq!(
-            (ran.exit_code, ran.timed_out, ran.output.as_str()),
-            (Some(4), false, "failing")
-        );
+        assert_eq!((ran.exit_code, ran.timed_out, ran.output.as_str()), (Some(4), false, "failing"));
 
         // A dirty checkout is still refused before the script runs.
         let dirty = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
@@ -3787,39 +3735,17 @@ mod tests {
             .unwrap();
         std::fs::remove_file(&marker).unwrap();
         std::fs::write(Path::new(&dirty.path).join("mine"), "").unwrap();
-        let err = remove_worktree(
-            &db,
-            &emitter,
-            &agents,
-            &terminals,
-            &dirty.workspace_id,
-            false,
-            None,
-        )
-        .await
-        .unwrap_err();
+        let err = remove_worktree(&db, &emitter, &agents, &terminals, &dirty.workspace_id, false, None)
+            .await
+            .unwrap_err();
         assert_eq!(err.code, "workspace_dirty");
         assert!(!marker.exists());
 
         // Without a script, nothing runs.
-        set_script(
-            &db,
-            &root_wid,
-            crate::repository_settings::ARCHIVE_SCRIPT,
-            None,
-        )
-        .await;
-        let removed = remove_worktree(
-            &db,
-            &emitter,
-            &agents,
-            &terminals,
-            &dirty.workspace_id,
-            true,
-            None,
-        )
-        .await
-        .unwrap();
+        set_script(&db, &root_wid, crate::repository_settings::ARCHIVE_SCRIPT, None).await;
+        let removed = remove_worktree(&db, &emitter, &agents, &terminals, &dirty.workspace_id, true, None)
+            .await
+            .unwrap();
         assert!(removed.archive_script.is_none() && !marker.exists());
     }
 
@@ -3834,15 +3760,9 @@ mod tests {
             .await
             .unwrap();
         // No script: no terminal.
-        assert!(scripts::setup_new_worktree(
-            &db.conn,
-            &terminals,
-            &emitter,
-            &wt.workspace_id,
-            None
-        )
-        .await
-        .is_none());
+        assert!(scripts::setup_new_worktree(&db.conn, &terminals, &emitter, &wt.workspace_id, None)
+            .await
+            .is_none());
 
         set_script(
             &db,
@@ -3852,36 +3772,26 @@ mod tests {
         )
         .await;
         // Only a worktree runs it, not its repository.
-        assert!(
-            scripts::setup_new_worktree(&db.conn, &terminals, &emitter, &root_wid, None)
-                .await
-                .is_none()
-        );
-        let id =
-            scripts::setup_new_worktree(&db.conn, &terminals, &emitter, &wt.workspace_id, None)
-                .await
-                .expect("started");
+        assert!(scripts::setup_new_worktree(&db.conn, &terminals, &emitter, &root_wid, None)
+            .await
+            .is_none());
+        let id = scripts::setup_new_worktree(&db.conn, &terminals, &emitter, &wt.workspace_id, None)
+            .await
+            .expect("started");
         let listed = terminals.list_with_exit_check(None);
         let setup = listed.iter().find(|t| t.id == id).expect("listed");
         assert_eq!(setup.title, "Setup");
 
         let ran = Path::new(&wt.path).join("setup-ran");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while !(ran.exists()
-            && terminals
-                .output_since(&id, 0)
-                .is_some_and(|o| o.contains("Setup finished.")))
-        {
+        while !(ran.exists() && terminals.output_since(&id, 0).is_some_and(|o| o.contains("Setup finished."))) {
             assert!(std::time::Instant::now() < deadline, "setup never finished");
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("{repo}\n"));
         // The user's shell stays on after it.
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        assert!(terminals
-            .list_with_exit_check(None)
-            .iter()
-            .any(|t| t.id == id));
+        assert!(terminals.list_with_exit_check(None).iter().any(|t| t.id == id));
         terminals.kill_all();
     }
 }

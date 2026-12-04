@@ -23,16 +23,19 @@ use crate::acp::plan_approval::PendingPlanApprovalState;
 use crate::acp::progress::Progress;
 use crate::acp::question::{PendingQuestionState, QuestionSpec};
 use crate::acp::session_state::{
-    LiveContentBlock, LiveMessage, LiveSessionSnapshot, PendingPermissionState, PendingUserMessage,
-    SubagentInfo, ToolCallOutput, ToolCallState,
-};
-use crate::acp::types::{
-    AcpEvent, BackgroundView, EventEnvelope, PermissionOptionInfo, PlanEntryInfo, UserMessageBlock,
+    LiveContentBlock, LiveMessage, LiveSessionSnapshot, PendingPermissionState,
+    PendingUserMessage, SubagentInfo, ToolCallOutput, ToolCallState,
 };
 use crate::connectors::runtime::ApprovalCard;
+use crate::acp::types::{
+    AcpEvent, BackgroundView, EventEnvelope, PermissionOptionInfo, PlanEntryInfo,
+    UserMessageBlock,
+};
 use crate::models::agent::AgentType;
-use crate::models::message::{AgentExecutionStats, ContentBlock, ImageData, MessageTurn, TurnRole};
 use crate::parsers::claude::BACKGROUND_TASK_MARKER;
+use crate::models::message::{
+    AgentExecutionStats, ContentBlock, ImageData, MessageTurn, TurnRole,
+};
 use crate::session_fork::ForkTarget;
 use crate::session_plans::PlanRecord;
 
@@ -77,10 +80,7 @@ pub(crate) fn scrub(text: &str) -> String {
 /// the root inside a longer path (a symlinked root's real path) or a sibling
 /// named like it (`/ws/repo-old`) stays as it is.
 pub(crate) fn relativize(text: &str, root: Option<&str>) -> String {
-    let Some(root) = root
-        .map(|r| r.trim_end_matches('/'))
-        .filter(|r| !r.is_empty())
-    else {
+    let Some(root) = root.map(|r| r.trim_end_matches('/')).filter(|r| !r.is_empty()) else {
         return text.to_string();
     };
     let in_path = |c: char| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '~');
@@ -243,24 +243,15 @@ fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, 
         } => (
             "agent.tool_call",
             with_images(
-                with_subagent(
-                    with_parent(
-                        with_input(
-                            json!({
-                                "tool_call_id": tool_call_id,
-                                "title": tool_title(title, root),
-                                "kind": tool_kind(Some(kind.as_str()), Some(title)),
-                                "status": status,
-                                "content": content_opt(content)
-                                    .or_else(|| command_output(raw_output.as_deref(), root)),
-                            }),
-                            tool_input(title, raw_input.as_deref()),
-                        ),
-                        tool_parent(meta.as_ref()).as_deref(),
-                    ),
-                    launch(raw_input.as_deref(), meta.as_ref()).as_ref(),
-                    root,
-                ),
+                with_subagent(with_parent(with_input(json!({
+                    "tool_call_id": tool_call_id,
+                    "title": tool_title(title, root),
+                    "kind": tool_kind(Some(kind.as_str()), Some(title)),
+                    "status": status,
+                    "content": content_opt(content)
+                        .or_else(|| command_output(raw_output.as_deref(), root)),
+                }), tool_input(title, raw_input.as_deref())), tool_parent(meta.as_ref()).as_deref()),
+                launch(raw_input.as_deref(), meta.as_ref()).as_ref(), root),
                 root,
                 images.as_deref(),
                 first_location(locations.as_ref()),
@@ -280,25 +271,14 @@ fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, 
         } => (
             "agent.tool_call_update",
             with_images(
-                with_subagent(
-                    with_parent(
-                        with_input(
-                            json!({
-                                "tool_call_id": tool_call_id,
-                                "title": title.as_deref().map(|t| tool_title(t, root)),
-                                "status": status,
-                                "content": content_opt(content)
-                                    .or_else(|| command_output(raw_output.as_deref(), root)),
-                            }),
-                            title
-                                .as_deref()
-                                .and_then(|t| tool_input(t, raw_input.as_deref())),
-                        ),
-                        tool_parent(meta.as_ref()).as_deref(),
-                    ),
-                    launch(raw_input.as_deref(), meta.as_ref()).as_ref(),
-                    root,
-                ),
+                with_subagent(with_parent(with_input(json!({
+                    "tool_call_id": tool_call_id,
+                    "title": title.as_deref().map(|t| tool_title(t, root)),
+                    "status": status,
+                    "content": content_opt(content)
+                        .or_else(|| command_output(raw_output.as_deref(), root)),
+                }), title.as_deref().and_then(|t| tool_input(t, raw_input.as_deref()))), tool_parent(meta.as_ref()).as_deref()),
+                launch(raw_input.as_deref(), meta.as_ref()).as_ref(), root),
                 root,
                 images.as_deref(),
                 first_location(locations.as_ref()),
@@ -371,10 +351,7 @@ fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, 
         // usage limit): the turn ends with no reply, so this is the reason.
         AcpEvent::SessionFailure { record } => {
             let (code, message) = record.as_error()?;
-            (
-                "agent.error",
-                json!({ "message": scrub(&message), "code": code }),
-            )
+            ("agent.error", json!({ "message": scrub(&message), "code": code }))
         }
         AcpEvent::ConversationStatusChanged { status, .. } => {
             ("session.status", json!({ "status": to_value(status) }))
@@ -425,10 +402,9 @@ fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, 
             "agent.error",
             json!({ "message": scrub(message), "code": crate::unreachable::CODE }),
         ),
-        AcpEvent::ReconnectingChanged { reconnecting } => (
-            "session.reconnecting",
-            json!({ "reconnecting": reconnecting }),
-        ),
+        AcpEvent::ReconnectingChanged { reconnecting } => {
+            ("session.reconnecting", json!({ "reconnecting": reconnecting }))
+        }
         // A native agent plan and an `update_progress` report both arrive
         // here; clients see one shape either way.
         AcpEvent::PlanUpdate { entries } => ("agent.progress", progress(entries, root)),
@@ -745,20 +721,12 @@ fn live_message(m: &LiveMessage, tool_calls: &[ToolCallState], root: Option<&str
     let mut groups: Vec<(&str, Vec<Value>)> = Vec::new();
     for block in &m.content {
         let (parent, in_content) = match block {
-            LiveContentBlock::Text {
-                parent_tool_use_id, ..
-            }
-            | LiveContentBlock::Thinking {
-                parent_tool_use_id, ..
-            } => (parent_tool_use_id.as_deref(), false),
-            LiveContentBlock::ToolCallRef { tool_call_id } => {
-                (parent_of.get(tool_call_id.as_str()).copied(), true)
-            }
+            LiveContentBlock::Text { parent_tool_use_id, .. }
+            | LiveContentBlock::Thinking { parent_tool_use_id, .. } => (parent_tool_use_id.as_deref(), false),
+            LiveContentBlock::ToolCallRef { tool_call_id } => (parent_of.get(tool_call_id.as_str()).copied(), true),
             _ => (None, true),
         };
-        let Some(value) = live_block(block, root) else {
-            continue;
-        };
+        let Some(value) = live_block(block, root) else { continue };
         let Some(parent) = parent else {
             push_joined(&mut content, value);
             continue;
@@ -828,26 +796,16 @@ fn tool_call(t: &ToolCallState, root: Option<&str>) -> Value {
         _ => None,
     };
     with_images(
-        with_subagent(
-            with_parent(
-                with_input(
-                    json!({
-                        "tool_call_id": t.id,
-                        "title": tool_title(&t.label, root),
-                        "kind": match git_tools::kind_of_title(&t.label) {
-                            Some(_) => json!("other"),
-                            None => to_value(&t.kind),
-                        },
-                        "status": to_value(&t.status),
-                        "content": t.content.as_deref().map(|c| tool_content(c, root)).or(output),
-                    }),
-                    tool_input(&t.label, t.input.as_ref().map(Value::to_string).as_deref()),
-                ),
-                t.parent_id.as_deref(),
-            ),
-            t.subagent.as_ref(),
-            root,
-        ),
+        with_subagent(with_parent(with_input(json!({
+            "tool_call_id": t.id,
+            "title": tool_title(&t.label, root),
+            "kind": match git_tools::kind_of_title(&t.label) {
+                Some(_) => json!("other"),
+                None => to_value(&t.kind),
+            },
+            "status": to_value(&t.status),
+            "content": t.content.as_deref().map(|c| tool_content(c, root)).or(output),
+        }), tool_input(&t.label, t.input.as_ref().map(Value::to_string).as_deref())), t.parent_id.as_deref()), t.subagent.as_ref(), root),
         root,
         Some(&t.images),
         first_location(t.locations.as_ref()),
@@ -946,12 +904,7 @@ fn with_subagent(mut v: Value, info: Option<&SubagentInfo>, root: Option<&str>) 
     if let Some(d) = &info.description {
         sub.insert("description".into(), json!(relativize(d, root)));
     }
-    if let Some(m) = info
-        .model
-        .as_deref()
-        .map(plain_model)
-        .filter(|m| !m.is_empty())
-    {
+    if let Some(m) = info.model.as_deref().map(plain_model).filter(|m| !m.is_empty()) {
         sub.insert("model".into(), json!(m));
     }
     if let Some(p) = &info.prompt {
@@ -1001,15 +954,8 @@ fn with_parent(mut v: Value, parent_id: Option<&str>) -> Value {
 }
 
 /// `v` with `images` set when any of `images` could be stored.
-fn with_images(
-    mut v: Value,
-    root: Option<&str>,
-    images: Option<&[ImageData]>,
-    source: Option<&str>,
-) -> Value {
-    let projected = images
-        .map(|i| crate::agent_images::project(root, i, source))
-        .unwrap_or_default();
+fn with_images(mut v: Value, root: Option<&str>, images: Option<&[ImageData]>, source: Option<&str>) -> Value {
+    let projected = images.map(|i| crate::agent_images::project(root, i, source)).unwrap_or_default();
     if !projected.is_empty() {
         v["images"] = Value::Array(projected);
     }
@@ -1027,17 +973,9 @@ fn input_files(blocks: &[ContentBlock]) -> std::collections::HashMap<&str, Strin
     blocks
         .iter()
         .filter_map(|b| match b {
-            ContentBlock::ToolUse {
-                tool_use_id: Some(id),
-                input_preview: Some(input),
-                ..
-            } => {
+            ContentBlock::ToolUse { tool_use_id: Some(id), input_preview: Some(input), .. } => {
                 let v = serde_json::from_str::<Value>(input).ok()?;
-                let path = v
-                    .get("file_path")
-                    .or_else(|| v.get("path"))?
-                    .as_str()?
-                    .to_string();
+                let path = v.get("file_path").or_else(|| v.get("path"))?.as_str()?.to_string();
                 Some((id.as_str(), path))
             }
             _ => None,
@@ -1064,12 +1002,7 @@ type Launches<'a> = HashMap<&'a str, &'a AgentExecutionStats>;
 fn launches_in<'a>(blocks: impl Iterator<Item = &'a ContentBlock>) -> Launches<'a> {
     let mut out: Launches<'a> = HashMap::new();
     for block in blocks {
-        if let ContentBlock::ToolResult {
-            tool_use_id: Some(id),
-            agent_stats: Some(stats),
-            ..
-        } = block
-        {
+        if let ContentBlock::ToolResult { tool_use_id: Some(id), agent_stats: Some(stats), .. } = block {
             let known = out.entry(id.as_str()).or_insert(stats);
             if known.transcript.is_none() && stats.transcript.is_some() {
                 *known = stats;
@@ -1116,25 +1049,15 @@ fn launch_block(
     launches: &Launches,
     attached: &mut HashSet<String>,
 ) -> Value {
-    let ContentBlock::ToolUse {
-        tool_use_id,
-        input_preview,
-        ..
-    } = block
-    else {
+    let ContentBlock::ToolUse { tool_use_id, input_preview, .. } = block else {
         return history_block(block, root);
     };
     let mut v = history_block(block, root);
-    let input = input_preview
-        .as_deref()
-        .and_then(|i| serde_json::from_str::<Value>(i).ok());
+    let input = input_preview.as_deref().and_then(|i| serde_json::from_str::<Value>(i).ok());
     let codex = input
         .as_ref()
         .and_then(Value::as_object)
-        .is_some_and(|map| {
-            map.keys()
-                .any(|k| k == "agent_id" || k.starts_with("__zwiim"))
-        });
+        .is_some_and(|map| map.keys().any(|k| k == "agent_id" || k.starts_with("__zwiim")));
     if let Some(mut input) = input.clone().filter(Value::is_object) {
         if let Some(map) = input.as_object_mut() {
             map.remove("subagent_type");
@@ -1143,9 +1066,7 @@ fn launch_block(
         }
         v["input_preview"] = json!(relativize(&input.to_string(), root));
     }
-    let stats = tool_use_id
-        .as_deref()
-        .and_then(|id| launches.get(id).copied());
+    let stats = tool_use_id.as_deref().and_then(|id| launches.get(id).copied());
     let transcript = stats.and_then(|s| s.transcript.as_ref());
     let mut info = SubagentInfo::of(input.as_ref(), None);
     info.merge(SubagentInfo {
@@ -1173,8 +1094,7 @@ fn launch_block(
     if let (Some(id), Some(t)) = (tool_use_id, transcript) {
         if !t.blocks.is_empty() && attached.insert(id.clone()) {
             let nested = launches_in(t.blocks.iter());
-            v["subagent"]["blocks"] =
-                Value::Array(agent_blocks(&t.blocks, root, &nested, attached));
+            v["subagent"]["blocks"] = Value::Array(agent_blocks(&t.blocks, root, &nested, attached));
         }
     }
     v
@@ -1193,34 +1113,14 @@ fn agent_block(
         ContentBlock::ToolUse { tool_name, .. } if is_launch(tool_name) => {
             vec![launch_block(block, root, launches, attached)]
         }
-        ContentBlock::Image {
-            data, mime_type, ..
-        } => agent_image(one(root, data, mime_type, None), None),
-        ContentBlock::ImageGeneration {
-            revised_prompt,
-            image,
-        } => match image {
-            Some(i) => agent_image(
-                one(root, &i.data, &i.mime_type, None),
-                revised_prompt.as_deref(),
-            ),
+        ContentBlock::Image { data, mime_type, .. } => agent_image(one(root, data, mime_type, None), None),
+        ContentBlock::ImageGeneration { revised_prompt, image } => match image {
+            Some(i) => agent_image(one(root, &i.data, &i.mime_type, None), revised_prompt.as_deref()),
             None => vec![], // still generating
         },
-        ContentBlock::ToolResult {
-            tool_use_id,
-            images,
-            ..
-        } => {
-            let source = tool_use_id
-                .as_deref()
-                .and_then(|id| sources.get(id))
-                .map(String::as_str);
-            vec![with_images(
-                history_block(block, root),
-                root,
-                Some(images),
-                source,
-            )]
+        ContentBlock::ToolResult { tool_use_id, images, .. } => {
+            let source = tool_use_id.as_deref().and_then(|id| sources.get(id)).map(String::as_str);
+            vec![with_images(history_block(block, root), root, Some(images), source)]
         }
         _ => vec![history_block(block, root)],
     }
@@ -1241,11 +1141,7 @@ pub fn project_history(turns: &[MessageTurn], root: Option<&str>) -> Value {
 /// [`project_history`], with `revertible` on every user turn: true when the
 /// turn's id is in `revertible`, that is, the files it started with were saved
 /// and `session.revert` can put them back.
-pub fn project_history_with(
-    turns: &[MessageTurn],
-    root: Option<&str>,
-    revertible: &HashSet<String>,
-) -> Value {
+pub fn project_history_with(turns: &[MessageTurn], root: Option<&str>, revertible: &HashSet<String>) -> Value {
     let launches = launches_in(turns.iter().flat_map(|t| &t.blocks));
     let mut attached = HashSet::new();
     Value::Array(
@@ -1257,9 +1153,7 @@ pub fn project_history_with(
                         .blocks
                         .iter()
                         .flat_map(|b| match b {
-                            ContentBlock::Text { text } => {
-                                user_text(&without_plan_tags(text), root)
-                            }
+                            ContentBlock::Text { text } => user_text(&without_plan_tags(text), root),
                             _ => vec![history_block(b, root)],
                         })
                         .collect::<Vec<_>>(),
@@ -1306,10 +1200,7 @@ fn without_plan_tags(text: &str) -> String {
     if !text.contains("<proposed_plan>") {
         return text.to_string();
     }
-    text.replace("<proposed_plan>", "")
-        .replace("</proposed_plan>", "")
-        .trim()
-        .to_string()
+    text.replace("<proposed_plan>", "").replace("</proposed_plan>", "").trim().to_string()
 }
 
 /// A tool call's input as a client reads it. The Codex parser's collab
@@ -1329,10 +1220,7 @@ fn public_input(input: &str) -> std::borrow::Cow<'_, str> {
     if !map.keys().any(|k| k.starts_with("__zwiim")) {
         return Cow::Borrowed(input);
     }
-    let op = map
-        .get("__zwiimCollabOp")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let op = map.get("__zwiimCollabOp").and_then(Value::as_str).map(str::to_owned);
     map.retain(|k, _| !k.starts_with("__zwiim"));
     if let Some(op) = op {
         map.remove("receiverThreadIds");
@@ -1420,10 +1308,7 @@ fn background_task(preview: &str) -> Option<(Option<&'static str>, Option<String
         "killed" | "stopped" | "canceled" | "cancelled" => "stopped",
         _ => "failed",
     });
-    let report = task
-        .get("result")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let report = task.get("result").and_then(Value::as_str).map(str::to_owned);
     Some((status, report))
 }
 
@@ -1509,17 +1394,19 @@ pub(crate) mod tests {
     fn a_command_reported_only_in_its_raw_result_keeps_its_output() {
         // codex-acp: the call's content is the terminal, the update carries
         // only `rawOutput`.
-        let update = |content: Option<&str>, raw_output: Option<&str>| AcpEvent::ToolCallUpdate {
-            tool_call_id: "t1".into(),
-            title: None,
-            status: Some("completed".into()),
-            content: content.map(str::to_string),
-            raw_input: None,
-            raw_output: raw_output.map(str::to_string),
-            raw_output_append: None,
-            locations: None,
-            meta: None,
-            images: None,
+        let update = |content: Option<&str>, raw_output: Option<&str>| {
+            AcpEvent::ToolCallUpdate {
+                tool_call_id: "t1".into(),
+                title: None,
+                status: Some("completed".into()),
+                content: content.map(str::to_string),
+                raw_input: None,
+                raw_output: raw_output.map(str::to_string),
+                raw_output_append: None,
+                locations: None,
+                meta: None,
+                images: None,
+            }
         };
         let raw = r#"{"formatted_output":"/w/p/a.rs\nok\n","exit_code":0}"#;
         let (_, payload) = project_event(&update(None, Some(raw)), Some("/w/p")).unwrap();
@@ -1650,27 +1537,15 @@ pub(crate) mod tests {
     #[test]
     fn relativize_only_shortens_paths_that_start_at_the_root() {
         let root = Some("/ws/repo");
-        assert_eq!(
-            relativize("Write /ws/repo/src/a.rs", root),
-            "Write src/a.rs"
-        );
-        assert_eq!(
-            relativize(r#"{"file_path":"/ws/repo/src/a.rs"}"#, root),
-            r#"{"file_path":"src/a.rs"}"#
-        );
+        assert_eq!(relativize("Write /ws/repo/src/a.rs", root), "Write src/a.rs");
+        assert_eq!(relativize(r#"{"file_path":"/ws/repo/src/a.rs"}"#, root), r#"{"file_path":"src/a.rs"}"#);
         assert_eq!(relativize("cd /ws/repo && ls", root), "cd . && ls");
         assert_eq!(relativize("/ws/repo", root), ".");
         // The root inside a longer path is not the workspace: a symlinked
         // root's real path (macOS `/tmp` is `/private/tmp`) stays whole.
-        assert_eq!(
-            relativize("Write /private/ws/repo/src/a.rs", root),
-            "Write /private/ws/repo/src/a.rs"
-        );
+        assert_eq!(relativize("Write /private/ws/repo/src/a.rs", root), "Write /private/ws/repo/src/a.rs");
         // Nor is a sibling whose name starts with the root's.
-        assert_eq!(
-            relativize("ls /ws/repo-old/x /ws/repo2", root),
-            "ls /ws/repo-old/x /ws/repo2"
-        );
+        assert_eq!(relativize("ls /ws/repo-old/x /ws/repo2", root), "ls /ws/repo-old/x /ws/repo2");
         assert_eq!(relativize("diff /ws/repo/a /ws/repo/b", root), "diff a b");
     }
 
@@ -1704,10 +1579,7 @@ pub(crate) mod tests {
             agent_message_id: None,
         }];
         let v = project_history(&turns, Some("/ws/repo"));
-        assert_eq!(
-            v[0]["blocks"][0]["input_preview"],
-            r#"{"file_path":"src/a.rs"}"#
-        );
+        assert_eq!(v[0]["blocks"][0]["input_preview"], r#"{"file_path":"src/a.rs"}"#);
         assert_eq!(v[0]["blocks"][1]["output_preview"], "updated src/a.rs");
     }
 
@@ -1821,8 +1693,7 @@ pub(crate) mod tests {
             id: "turn-0".into(),
             role: TurnRole::Assistant,
             blocks: vec![ContentBlock::Text {
-                text: "Here it is.\n\n<proposed_plan>\n**Create `hi.txt`**\n</proposed_plan>"
-                    .into(),
+                text: "Here it is.\n\n<proposed_plan>\n**Create `hi.txt`**\n</proposed_plan>".into(),
             }],
             timestamp: chrono::Utc::now(),
             usage: None,
@@ -1832,10 +1703,7 @@ pub(crate) mod tests {
             agent_message_id: None,
         }];
         let v = project_history(&turns, None);
-        assert_eq!(
-            v[0]["blocks"][0]["text"],
-            "Here it is.\n\n\n**Create `hi.txt`**"
-        );
+        assert_eq!(v[0]["blocks"][0]["text"], "Here it is.\n\n\n**Create `hi.txt`**");
     }
 
     /// The can't-reach classification reaches clients as an `agent.error` with
@@ -1847,9 +1715,7 @@ pub(crate) mod tests {
             None,
             &env(AcpEvent::TurnUnreachable {
                 message: "Can't reach the API server (ENOTFOUND), see /Users/me/.claude/log".into(),
-                blocks: vec![crate::acp::types::PromptInputBlock::Text {
-                    text: "secret".into(),
-                }],
+                blocks: vec![crate::acp::types::PromptInputBlock::Text { text: "secret".into() }],
                 conversation_id: Some(7),
             }),
         )
@@ -1859,10 +1725,7 @@ pub(crate) mod tests {
         assert_eq!(payload.len(), 2, "{payload:?}");
         assert_eq!(payload["code"], "agent_unreachable");
         let message = payload["message"].as_str().unwrap();
-        assert!(
-            message.contains("ENOTFOUND") && !message.contains("/Users/me"),
-            "{message}"
-        );
+        assert!(message.contains("ENOTFOUND") && !message.contains("/Users/me"), "{message}");
         assert!(!v.payload.to_string().contains("secret"));
     }
 
@@ -1884,15 +1747,9 @@ pub(crate) mod tests {
             "w".to_string(),
             None,
         );
-        assert_eq!(
-            project_snapshot(&state.to_snapshot(), None)["reconnecting"],
-            false
-        );
+        assert_eq!(project_snapshot(&state.to_snapshot(), None)["reconnecting"], false);
         state.apply_event(&AcpEvent::ReconnectingChanged { reconnecting: true });
-        assert_eq!(
-            project_snapshot(&state.to_snapshot(), None)["reconnecting"],
-            true
-        );
+        assert_eq!(project_snapshot(&state.to_snapshot(), None)["reconnecting"], true);
     }
 
     /// A provider's terminal failure reaches clients as `agent.error`, with the
@@ -1917,10 +1774,7 @@ pub(crate) mod tests {
         assert_eq!(v.kind, "agent.error");
         assert_eq!(v.payload["code"], "provider_access");
         let message = v.payload["message"].as_str().unwrap();
-        assert!(
-            message.contains("gpt-5.5") && !message.contains("/Users/me"),
-            "{message}"
-        );
+        assert!(message.contains("gpt-5.5") && !message.contains("/Users/me"), "{message}");
 
         assert!(project_envelope("s", None, &failure("warning")).is_none());
     }
@@ -1928,8 +1782,7 @@ pub(crate) mod tests {
     #[test]
     fn agent_errors_never_carry_an_api_key() {
         let refused = env(AcpEvent::Error {
-            message: "401 Incorrect API key provided: sk-proj-**wxyz. See your key sk-proj-Abc123"
-                .into(),
+            message: "401 Incorrect API key provided: sk-proj-**wxyz. See your key sk-proj-Abc123".into(),
             agent_type: "codex".into(),
             code: None,
             details: None,
@@ -1937,10 +1790,7 @@ pub(crate) mod tests {
         });
         let v = project_envelope("s", None, &refused).expect("projected");
         let message = v.payload["message"].as_str().unwrap();
-        assert!(
-            message.contains("Incorrect API key") && !message.contains("sk-"),
-            "{message}"
-        );
+        assert!(message.contains("Incorrect API key") && !message.contains("sk-"), "{message}");
     }
 
     fn env(payload: AcpEvent) -> EventEnvelope {
@@ -2137,42 +1987,21 @@ pub(crate) mod tests {
 
         // Other tools, and lookalikes, are left alone.
         assert_eq!(tool_title("Run git push", None), "Run git push");
-        assert_eq!(
-            tool_title("mcp__other__git_push", None),
-            "mcp__other__git_push"
-        );
-        assert_eq!(
-            tool_title("mcp__zwiim-mcp__browser_open", None),
-            "mcp__zwiim-mcp__browser_open"
-        );
-        assert_eq!(
-            tool_content(r#"{"op":"status"}"#, None),
-            r#"{"op":"status"}"#
-        );
+        assert_eq!(tool_title("mcp__other__git_push", None), "mcp__other__git_push");
+        assert_eq!(tool_title("mcp__zwiim-mcp__browser_open", None), "mcp__zwiim-mcp__browser_open");
+        assert_eq!(tool_content(r#"{"op":"status"}"#, None), r#"{"op":"status"}"#);
     }
 
     #[test]
     fn only_zwiims_own_tools_carry_their_input_live() {
         let url = r#"{"tabId":"a","url":"https://example.com/"}"#;
-        assert_eq!(
-            tool_input("mcp__zwiim-mcp__browser_navigate", Some(url)).as_deref(),
-            Some(url)
-        );
-        assert_eq!(
-            tool_input("mcp.zwiim_mcp.browser_navigate", Some(url)).as_deref(),
-            Some(url)
-        );
+        assert_eq!(tool_input("mcp__zwiim-mcp__browser_navigate", Some(url)).as_deref(), Some(url));
+        assert_eq!(tool_input("mcp.zwiim_mcp.browser_navigate", Some(url)).as_deref(), Some(url));
         // Other tools' input stays inside, and so does Git's: the Host titles it.
         assert_eq!(tool_input("Bash", Some(r#"{"command":"ls"}"#)), None);
         assert_eq!(tool_input("mcp__other__browser_navigate", Some(url)), None);
-        assert_eq!(
-            tool_input("mcp__zwiim-mcp__git_commit", Some(r#"{"message":"m"}"#)),
-            None
-        );
-        assert_eq!(
-            tool_input("mcp__zwiim-mcp__browser_list_tabs", Some(" ")),
-            None
-        );
+        assert_eq!(tool_input("mcp__zwiim-mcp__git_commit", Some(r#"{"message":"m"}"#)), None);
+        assert_eq!(tool_input("mcp__zwiim-mcp__browser_list_tabs", Some(" ")), None);
         let long = "x".repeat(TOOL_INPUT_CHARS + 10);
         let cut = tool_input("mcp__zwiim-mcp__browser_eval", Some(&long)).unwrap();
         assert_eq!(cut.chars().count(), TOOL_INPUT_CHARS);
@@ -2230,9 +2059,7 @@ pub(crate) mod tests {
             options: vec![],
             queued: 0,
         };
-        let v = project_envelope("s", Some("/ws/repo"), &env(edit))
-            .unwrap()
-            .payload;
+        let v = project_envelope("s", Some("/ws/repo"), &env(edit)).unwrap().payload;
         assert_eq!(v["title"], "Edit src/a.rs");
         assert_eq!(v["tool"]["tool_call_id"], "tc-1");
         assert_eq!(v["tool"]["kind"], "edit");
@@ -2259,9 +2086,7 @@ pub(crate) mod tests {
             options: vec![],
             queued: 0,
         };
-        let v = project_envelope("s", Some("/ws/repo"), &env(claude_plan))
-            .unwrap()
-            .payload;
+        let v = project_envelope("s", Some("/ws/repo"), &env(claude_plan)).unwrap().payload;
         assert_eq!(v["plan_markdown"], "## Plan\n1. Edit b.rs");
         // Codex: the plan rides in its raw input.
         let codex_plan = AcpEvent::PermissionRequest {
@@ -2270,9 +2095,7 @@ pub(crate) mod tests {
             options: vec![],
             queued: 0,
         };
-        let v = project_envelope("s", None, &env(codex_plan))
-            .unwrap()
-            .payload;
+        let v = project_envelope("s", None, &env(codex_plan)).unwrap().payload;
         assert_eq!(v["plan_markdown"], "- step");
     }
 
@@ -2285,14 +2108,8 @@ pub(crate) mod tests {
             ]}},
         ]))
         .unwrap();
-        let v = project_envelope(
-            "s",
-            None,
-            &env(AcpEvent::SessionConfigOptions {
-                config_options: options,
-            }),
-        )
-        .unwrap();
+        let v = project_envelope("s", None, &env(AcpEvent::SessionConfigOptions { config_options: options }))
+            .unwrap();
         assert_eq!(v.kind, "session.options");
         assert_eq!(v.payload["options"]["mode"]["current"], "unattended");
         assert_eq!(v.payload["options"]["model"], Value::Null);
@@ -2322,27 +2139,12 @@ pub(crate) mod tests {
 
     #[test]
     fn usage_events_carry_only_what_the_agent_reported() {
-        let v = project_envelope(
-            "s",
-            None,
-            &env(AcpEvent::UsageUpdate {
-                used: Some(5_000),
-                size: Some(200_000),
-            }),
-        )
-        .unwrap();
+        let v = project_envelope("s", None, &env(AcpEvent::UsageUpdate { used: Some(5_000), size: Some(200_000) }))
+            .unwrap();
         assert_eq!(v.kind, "session.usage");
         assert_eq!(v.payload, json!({"used": 5_000, "size": 200_000}));
         // A field the agent sent as null stays null, never 0.
-        let v = project_envelope(
-            "s",
-            None,
-            &env(AcpEvent::UsageUpdate {
-                used: Some(12),
-                size: None,
-            }),
-        )
-        .unwrap();
+        let v = project_envelope("s", None, &env(AcpEvent::UsageUpdate { used: Some(12), size: None })).unwrap();
         assert_eq!(v.payload, json!({"used": 12, "size": null}));
 
         let v = project_envelope(
@@ -2373,14 +2175,8 @@ pub(crate) mod tests {
 
         let mut state = SessionState::new("c".into(), AgentType::Codex, None, "w".into(), None);
         let snap = project_snapshot(&state.to_snapshot(), None);
-        assert_eq!(
-            (&snap["usage"], &snap["turn_usage"]),
-            (&Value::Null, &Value::Null)
-        );
-        state.apply_event(&AcpEvent::UsageUpdate {
-            used: Some(7),
-            size: Some(258_400),
-        });
+        assert_eq!((&snap["usage"], &snap["turn_usage"]), (&Value::Null, &Value::Null));
+        state.apply_event(&AcpEvent::UsageUpdate { used: Some(7), size: Some(258_400) });
         state.apply_event(&AcpEvent::TurnUsage {
             total_tokens: 7,
             input_tokens: 5,
@@ -2439,20 +2235,14 @@ pub(crate) mod tests {
             "w".into(),
             None,
         );
-        assert_eq!(
-            project_snapshot(&state.to_snapshot(), None)["progress"],
-            Value::Null
-        );
+        assert_eq!(project_snapshot(&state.to_snapshot(), None)["progress"], Value::Null);
         state.apply_event(&AcpEvent::PlanUpdate {
             entries: vec![plan_entry("a", "completed"), plan_entry("b", "pending")],
         });
         let snap = project_snapshot(&state.to_snapshot(), None);
         assert_eq!(snap["progress"]["total"], 2);
         assert_eq!(snap["progress"]["completed"], 1);
-        assert_eq!(
-            snap["progress"]["steps"][1],
-            json!({ "title": "b", "status": "pending" })
-        );
+        assert_eq!(snap["progress"]["steps"][1], json!({ "title": "b", "status": "pending" }));
         // The plan block itself still stays out of the live message.
         assert!(!snap["live_message"].to_string().contains("\"b\""));
     }
@@ -2570,10 +2360,7 @@ pub(crate) mod tests {
         assert_eq!(shell["state"], "running");
         assert_eq!(shell["tool_call_id"], "call_launch");
         let task_id = shell["task_id"].as_str().unwrap();
-        assert!(
-            task_id.starts_with("task-") && task_id.len() == 21,
-            "{task_id}"
-        );
+        assert!(task_id.starts_with("task-") && task_id.len() == 21, "{task_id}");
         assert_eq!(tasks[1]["label"], "Review the diff");
         assert_eq!(tasks[1]["tool_call_id"], "toolu_01Agent");
         assert_eq!(tasks[1]["tokens"], 48_210);
@@ -2584,13 +2371,7 @@ pub(crate) mod tests {
         assert_eq!(keys, ["label", "state", "task_id", "tool_call_id"]);
         assert_no_internal_keys(bg);
         let text = bg.to_string();
-        for leak in [
-            "call_bg_vendor_77",
-            "a7f3agentvendor",
-            "/home/me",
-            ".codex",
-            "npm run dev",
-        ] {
+        for leak in ["call_bg_vendor_77", "a7f3agentvendor", "/home/me", ".codex", "npm run dev"] {
             assert!(!text.contains(leak), "leaked {leak} in {text}");
         }
     }
@@ -2600,19 +2381,13 @@ pub(crate) mod tests {
         let state = background_state();
         let v = project_snapshot(&state.to_snapshot(), Some("/home/me/repo"));
         assert_background_shape(&v["background"]);
-        assert_eq!(
-            v["history_generation"].as_u64(),
-            Some(state.history_generation)
-        );
+        assert_eq!(v["history_generation"].as_u64(), Some(state.history_generation));
         assert_no_internal_keys(&v);
 
         // An idle session reports an empty background, never a missing one.
         let idle = SessionState::new("c".into(), AgentType::Codex, None, "w".into(), None);
         let v = project_snapshot(&idle.to_snapshot(), None);
-        assert_eq!(
-            v["background"],
-            json!({ "outstanding": 0, "tasks": [], "waiting_since": null })
-        );
+        assert_eq!(v["background"], json!({ "outstanding": 0, "tasks": [], "waiting_since": null }));
     }
 
     #[test]
@@ -2628,10 +2403,7 @@ pub(crate) mod tests {
         .expect("projected");
         assert_eq!(kind, "session.background");
         assert_background_shape(&payload);
-        assert_eq!(
-            payload["history_generation"].as_u64(),
-            Some(state.history_generation)
-        );
+        assert_eq!(payload["history_generation"].as_u64(), Some(state.history_generation));
         // The same task gets the same opaque id in the event and the snapshot.
         let snap = project_snapshot(&state.to_snapshot(), Some("/home/me/repo"));
         assert_eq!(payload["tasks"], snap["background"]["tasks"]);
@@ -2682,11 +2454,7 @@ pub(crate) mod tests {
     const PNG: &str = "iVBORw0KGgo=";
 
     fn img() -> crate::models::message::ImageData {
-        crate::models::message::ImageData {
-            data: PNG.into(),
-            mime_type: "image/png".into(),
-            uri: None,
-        }
+        crate::models::message::ImageData { data: PNG.into(), mime_type: "image/png".into(), uri: None }
     }
 
     #[test]
@@ -2718,16 +2486,8 @@ pub(crate) mod tests {
         // No images: no key (replace-on-update keeps the earlier ones).
         let (_, p) = project_event(
             &AcpEvent::ToolCallUpdate {
-                tool_call_id: "t1".into(),
-                title: None,
-                status: None,
-                content: None,
-                raw_input: None,
-                raw_output: None,
-                raw_output_append: None,
-                locations: None,
-                meta: None,
-                images: None,
+                tool_call_id: "t1".into(), title: None, status: None, content: None, raw_input: None,
+                raw_output: None, raw_output_append: None, locations: None, meta: None, images: None,
             },
             Some(root),
         )
@@ -2750,9 +2510,7 @@ pub(crate) mod tests {
                 locations: None,
                 meta: None,
                 images: Some(vec![crate::models::message::ImageData {
-                    data: "%%%".into(),
-                    mime_type: "image/png".into(),
-                    uri: None,
+                    data: "%%%".into(), mime_type: "image/png".into(), uri: None,
                 }]),
             },
             dir.path().to_str(),
@@ -2771,43 +2529,22 @@ pub(crate) mod tests {
         let abs = dir.path().join(".zwiim/images/shot.png");
         let (_, p) = project_event(
             &AcpEvent::ToolCallUpdate {
-                tool_call_id: "t1".into(),
-                title: None,
-                status: None,
-                content: None,
-                raw_input: None,
-                raw_output: None,
-                raw_output_append: None,
+                tool_call_id: "t1".into(), title: None, status: None, content: None, raw_input: None,
+                raw_output: None, raw_output_append: None,
                 locations: Some(json!([{ "path": abs.to_str().unwrap() }])),
-                meta: None,
-                images: Some(vec![img()]),
+                meta: None, images: Some(vec![img()]),
             },
             dir.path().to_str(),
         )
         .unwrap();
-        assert_eq!(
-            p["images"],
-            json!([{ "name": "shot.png", "mime_type": "image/png", "path": ".zwiim/images/shot.png" }])
-        );
-        assert_eq!(
-            std::fs::read_dir(dir.path().join(".zwiim/images"))
-                .unwrap()
-                .count(),
-            1,
-            "no copy"
-        );
+        assert_eq!(p["images"], json!([{ "name": "shot.png", "mime_type": "image/png", "path": ".zwiim/images/shot.png" }]));
+        assert_eq!(std::fs::read_dir(dir.path().join(".zwiim/images")).unwrap().count(), 1, "no copy");
     }
 
     #[test]
     fn snapshot_tool_call_carries_image_paths() {
         let dir = tempfile::tempdir().unwrap();
-        let mut state = SessionState::new(
-            "conn".into(),
-            AgentType::Codex,
-            Some(dir.path().to_path_buf()),
-            "w".into(),
-            None,
-        );
+        let mut state = SessionState::new("conn".into(), AgentType::Codex, Some(dir.path().to_path_buf()), "w".into(), None);
         state.apply_event(&AcpEvent::ToolCall {
             tool_call_id: "t1".into(),
             title: "Generate image".into(),
@@ -2822,10 +2559,7 @@ pub(crate) mod tests {
         });
         let v = project_snapshot(&state.to_snapshot(), dir.path().to_str());
         assert_no_internal_keys(&v);
-        assert!(v["tool_calls"][0]["images"][0]["path"]
-            .as_str()
-            .unwrap()
-            .starts_with(".zwiim/images/"));
+        assert!(v["tool_calls"][0]["images"][0]["path"].as_str().unwrap().starts_with(".zwiim/images/"));
         assert!(!v.to_string().contains(PNG));
     }
 
@@ -2839,19 +2573,9 @@ pub(crate) mod tests {
             id: "t".into(),
             role: TurnRole::Assistant,
             blocks: vec![
-                ContentBlock::Image {
-                    data: PNG.into(),
-                    mime_type: "image/png".into(),
-                    uri: None,
-                },
-                ContentBlock::ImageGeneration {
-                    revised_prompt: Some("a cat".into()),
-                    image: Some(img()),
-                },
-                ContentBlock::ImageGeneration {
-                    revised_prompt: Some("pending".into()),
-                    image: None,
-                },
+                ContentBlock::Image { data: PNG.into(), mime_type: "image/png".into(), uri: None },
+                ContentBlock::ImageGeneration { revised_prompt: Some("a cat".into()), image: Some(img()) },
+                ContentBlock::ImageGeneration { revised_prompt: Some("pending".into()), image: None },
                 ContentBlock::ToolUse {
                     tool_use_id: Some("r1".into()),
                     tool_name: "Read".into(),
@@ -2879,20 +2603,10 @@ pub(crate) mod tests {
         assert!(!v.to_string().contains(PNG));
         let blocks = v[0]["blocks"].as_array().unwrap();
         let types: Vec<_> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
-        assert_eq!(
-            types,
-            ["agent_image", "agent_image", "tool_call", "tool_result"],
-            "in-flight generation omitted"
-        );
-        assert!(blocks[0]["path"]
-            .as_str()
-            .unwrap()
-            .starts_with(".zwiim/images/"));
+        assert_eq!(types, ["agent_image", "agent_image", "tool_call", "tool_result"], "in-flight generation omitted");
+        assert!(blocks[0]["path"].as_str().unwrap().starts_with(".zwiim/images/"));
         assert_eq!(blocks[1]["revised_prompt"], "a cat");
-        assert_eq!(
-            blocks[3]["images"],
-            json!([{ "name": "a.png", "mime_type": "image/png", "path": "a.png" }])
-        );
+        assert_eq!(blocks[3]["images"], json!([{ "name": "a.png", "mime_type": "image/png", "path": "a.png" }]));
     }
 
     #[test]
@@ -2900,10 +2614,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_str();
         let (kind, p) = project_event(
-            &AcpEvent::ContentImage {
-                data: PNG.into(),
-                mime_type: "image/png".into(),
-            },
+            &AcpEvent::ContentImage { data: PNG.into(), mime_type: "image/png".into() },
             root,
         )
         .unwrap();
@@ -2911,21 +2622,9 @@ pub(crate) mod tests {
         assert!(p["path"].as_str().unwrap().starts_with(".zwiim/images/"));
         assert!(!p.to_string().contains(PNG));
 
-        let mut state = SessionState::new(
-            "conn".into(),
-            AgentType::Codex,
-            Some(dir.path().to_path_buf()),
-            "w".into(),
-            None,
-        );
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "look:".into(),
-            parent_tool_use_id: None,
-        });
-        state.apply_event(&AcpEvent::ContentImage {
-            data: PNG.into(),
-            mime_type: "image/png".into(),
-        });
+        let mut state = SessionState::new("conn".into(), AgentType::Codex, Some(dir.path().to_path_buf()), "w".into(), None);
+        state.apply_event(&AcpEvent::ContentDelta { text: "look:".into(), parent_tool_use_id: None });
+        state.apply_event(&AcpEvent::ContentImage { data: PNG.into(), mime_type: "image/png".into() });
         let v = project_snapshot(&state.to_snapshot(), root);
         let content = &v["live_message"]["content"];
         assert_eq!(content[0]["type"], "text");
@@ -2938,10 +2637,7 @@ pub(crate) mod tests {
     fn corrupt_message_image_is_dropped() {
         let dir = tempfile::tempdir().unwrap();
         assert!(project_event(
-            &AcpEvent::ContentImage {
-                data: "%%%".into(),
-                mime_type: "image/png".into()
-            },
+            &AcpEvent::ContentImage { data: "%%%".into(), mime_type: "image/png".into() },
             dir.path().to_str(),
         )
         .is_none());
@@ -2992,19 +2688,11 @@ pub(crate) mod tests {
 
     #[test]
     fn claude_child_tool_call_projects_parent_id() {
-        let (kind, p) = project_event(
-            &claude_tool_call("toolu_01Child", "Read", Some("toolu_01Agent")),
-            None,
-        )
-        .unwrap();
+        let (kind, p) = project_event(&claude_tool_call("toolu_01Child", "Read", Some("toolu_01Agent")), None).unwrap();
         assert_eq!(kind, "agent.tool_call");
         assert_eq!(p["parent_id"], "toolu_01Agent");
 
-        let (kind, p) = project_event(
-            &claude_tool_call_update("toolu_01Child", Some("toolu_01Agent")),
-            None,
-        )
-        .unwrap();
+        let (kind, p) = project_event(&claude_tool_call_update("toolu_01Child", Some("toolu_01Agent")), None).unwrap();
         assert_eq!(kind, "agent.tool_call_update");
         assert_eq!(p["parent_id"], "toolu_01Agent");
 
@@ -3012,10 +2700,7 @@ pub(crate) mod tests {
         let (_, p) = project_event(&claude_tool_call("toolu_01Agent", "Task", None), None).unwrap();
         assert!(p.get("parent_id").is_none(), "{p}");
         let (_, p) = project_event(&claude_tool_call("toolu_01X", "Read", Some("")), None).unwrap();
-        assert!(
-            p.get("parent_id").is_none(),
-            "empty parent is no parent: {p}"
-        );
+        assert!(p.get("parent_id").is_none(), "empty parent is no parent: {p}");
         let (_, p) = project_event(&claude_tool_call_update("toolu_01Agent", None), None).unwrap();
         assert!(p.get("parent_id").is_none(), "{p}");
     }
@@ -3023,57 +2708,32 @@ pub(crate) mod tests {
     #[test]
     fn parented_delta_projects_as_subagent_event() {
         let (kind, p) = project_event(
-            &AcpEvent::ContentDelta {
-                text: "child says".into(),
-                parent_tool_use_id: Some("toolu_01Agent".into()),
-            },
+            &AcpEvent::ContentDelta { text: "child says".into(), parent_tool_use_id: Some("toolu_01Agent".into()) },
             None,
         )
         .unwrap();
         assert_eq!(kind, "agent.subagent_message_delta");
-        assert_eq!(
-            p,
-            json!({ "parent_id": "toolu_01Agent", "text": "child says" })
-        );
+        assert_eq!(p, json!({ "parent_id": "toolu_01Agent", "text": "child says" }));
 
         let (kind, p) = project_event(
-            &AcpEvent::Thinking {
-                text: "child thinks".into(),
-                parent_tool_use_id: Some("toolu_01Agent".into()),
-            },
+            &AcpEvent::Thinking { text: "child thinks".into(), parent_tool_use_id: Some("toolu_01Agent".into()) },
             None,
         )
         .unwrap();
         assert_eq!(kind, "agent.subagent_thought_delta");
-        assert_eq!(
-            p,
-            json!({ "parent_id": "toolu_01Agent", "text": "child thinks" })
-        );
+        assert_eq!(p, json!({ "parent_id": "toolu_01Agent", "text": "child thinks" }));
 
         // The main thread's chunks keep their types and never name a parent.
-        let (kind, p) = project_event(
-            &AcpEvent::ContentDelta {
-                text: "main".into(),
-                parent_tool_use_id: None,
-            },
-            None,
-        )
-        .unwrap();
+        let (kind, p) = project_event(&AcpEvent::ContentDelta { text: "main".into(), parent_tool_use_id: None }, None).unwrap();
         assert_eq!(kind, "agent.message_delta");
         assert_eq!(p, json!({ "text": "main" }));
-        let (kind, p) = project_event(
-            &AcpEvent::Thinking {
-                text: "hm".into(),
-                parent_tool_use_id: None,
-            },
-            None,
-        )
-        .unwrap();
+        let (kind, p) = project_event(&AcpEvent::Thinking { text: "hm".into(), parent_tool_use_id: None }, None).unwrap();
         assert_eq!(kind, "agent.thought_delta");
         assert_eq!(p, json!({ "text": "hm" }));
     }
 
-    const AGENT_INPUT: &str = r#"{"description":"Find tests","prompt":"Look in /w/p/src","subagent_type":"Explore","model":"sonnet"}"#;
+    const AGENT_INPUT: &str =
+        r#"{"description":"Find tests","prompt":"Look in /w/p/src","subagent_type":"Explore","model":"sonnet"}"#;
 
     /// A Claude `Agent` tool call as claude-agent-acp 0.81.2 sends it: the
     /// tool input as the call's raw input (absent until it has streamed in),
@@ -3105,8 +2765,7 @@ pub(crate) mod tests {
             raw_output: None,
             raw_output_append: None,
             locations: None,
-            meta: Some(
-                json!({ "claudeCode": { "toolName": "Agent", "toolResponse": {
+            meta: Some(json!({ "claudeCode": { "toolName": "Agent", "toolResponse": {
                 "agentId": "a1b2c3",
                 "agentType": "Explore",
                 "resolvedModel": "claude-opus-5-5[1m]",
@@ -3114,19 +2773,14 @@ pub(crate) mod tests {
                 "totalTokens": 75223,
                 "totalToolUseCount": 42,
                 "status": "completed",
-            } } }),
-            ),
+            } } })),
             images: None,
         }
     }
 
     #[test]
     fn agent_tool_call_carries_subagent() {
-        let (kind, p) = project_event(
-            &claude_agent_call("toolu_01Agent", Some(AGENT_INPUT)),
-            Some("/w/p"),
-        )
-        .unwrap();
+        let (kind, p) = project_event(&claude_agent_call("toolu_01Agent", Some(AGENT_INPUT)), Some("/w/p")).unwrap();
         assert_eq!(kind, "agent.tool_call");
         assert_eq!(
             p["subagent"],
@@ -3152,11 +2806,8 @@ pub(crate) mod tests {
         assert!(p.get("subagent").is_none(), "{p}");
 
         // The snapshot keeps everything known so far, newest value winning.
-        let mut state =
-            SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
-        state.apply_event(&AcpEvent::StatusChanged {
-            status: crate::acp::types::ConnectionStatus::Prompting,
-        });
+        let mut state = SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
+        state.apply_event(&AcpEvent::StatusChanged { status: crate::acp::types::ConnectionStatus::Prompting });
         state.apply_event(&claude_agent_call("toolu_01Agent", None));
         state.apply_event(&AcpEvent::ToolCallUpdate {
             tool_call_id: "toolu_01Agent".into(),
@@ -3393,29 +3044,13 @@ pub(crate) mod tests {
     }
 
     fn claude_subagent_turn() -> SessionState {
-        let mut state =
-            SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
-        state.apply_event(&AcpEvent::StatusChanged {
-            status: crate::acp::types::ConnectionStatus::Prompting,
-        });
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "delegating".into(),
-            parent_tool_use_id: None,
-        });
+        let mut state = SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
+        state.apply_event(&AcpEvent::StatusChanged { status: crate::acp::types::ConnectionStatus::Prompting });
+        state.apply_event(&AcpEvent::ContentDelta { text: "delegating".into(), parent_tool_use_id: None });
         state.apply_event(&claude_agent_call("toolu_01Agent", Some(AGENT_INPUT)));
-        state.apply_event(&AcpEvent::Thinking {
-            text: "child thinks".into(),
-            parent_tool_use_id: Some("toolu_01Agent".into()),
-        });
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "child says".into(),
-            parent_tool_use_id: Some("toolu_01Agent".into()),
-        });
-        state.apply_event(&claude_tool_call(
-            "toolu_01Child",
-            "Read",
-            Some("toolu_01Agent"),
-        ));
+        state.apply_event(&AcpEvent::Thinking { text: "child thinks".into(), parent_tool_use_id: Some("toolu_01Agent".into()) });
+        state.apply_event(&AcpEvent::ContentDelta { text: "child says".into(), parent_tool_use_id: Some("toolu_01Agent".into()) });
+        state.apply_event(&claude_tool_call("toolu_01Child", "Read", Some("toolu_01Agent")));
         // An update that does not repeat the parent keeps it.
         state.apply_event(&AcpEvent::ToolCallUpdate {
             tool_call_id: "toolu_01Child".into(),
@@ -3457,18 +3092,9 @@ pub(crate) mod tests {
             }])
         );
         let calls = v["tool_calls"].as_array().unwrap();
-        let call = |id: &str| {
-            calls
-                .iter()
-                .find(|c| c["tool_call_id"] == id)
-                .unwrap()
-                .clone()
-        };
+        let call = |id: &str| calls.iter().find(|c| c["tool_call_id"] == id).unwrap().clone();
         assert!(call("toolu_01Agent").get("parent_id").is_none());
-        assert_eq!(
-            call("toolu_01Agent")["subagent"]["description"],
-            "Find tests"
-        );
+        assert_eq!(call("toolu_01Agent")["subagent"]["description"], "Find tests");
         assert_eq!(call("toolu_01Child")["parent_id"], "toolu_01Agent");
         assert_eq!(call("toolu_01Child")["status"], "completed");
         assert!(call("toolu_01Child").get("subagent").is_none());
@@ -3476,43 +3102,19 @@ pub(crate) mod tests {
 
     #[test]
     fn snapshot_rejoins_main_text_split_by_a_subagent() {
-        let mut state =
-            SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
-        state.apply_event(&AcpEvent::StatusChanged {
-            status: crate::acp::types::ConnectionStatus::Prompting,
-        });
+        let mut state = SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
+        state.apply_event(&AcpEvent::StatusChanged { status: crate::acp::types::ConnectionStatus::Prompting });
         let parent = Some("toolu_01Agent".to_string());
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "one ".into(),
-            parent_tool_use_id: None,
-        });
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "x".into(),
-            parent_tool_use_id: parent.clone(),
-        });
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "two".into(),
-            parent_tool_use_id: None,
-        });
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "y".into(),
-            parent_tool_use_id: parent.clone(),
-        });
-        state.apply_event(&AcpEvent::Thinking {
-            text: "z".into(),
-            parent_tool_use_id: Some("toolu_01Other".into()),
-        });
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "w".into(),
-            parent_tool_use_id: parent,
-        });
+        state.apply_event(&AcpEvent::ContentDelta { text: "one ".into(), parent_tool_use_id: None });
+        state.apply_event(&AcpEvent::ContentDelta { text: "x".into(), parent_tool_use_id: parent.clone() });
+        state.apply_event(&AcpEvent::ContentDelta { text: "two".into(), parent_tool_use_id: None });
+        state.apply_event(&AcpEvent::ContentDelta { text: "y".into(), parent_tool_use_id: parent.clone() });
+        state.apply_event(&AcpEvent::Thinking { text: "z".into(), parent_tool_use_id: Some("toolu_01Other".into()) });
+        state.apply_event(&AcpEvent::ContentDelta { text: "w".into(), parent_tool_use_id: parent });
         let v = project_snapshot(&state.to_snapshot(), None);
         // A client streaming live never splits the reply where a sub-agent
         // spoke, so the snapshot must not either.
-        assert_eq!(
-            v["live_message"]["content"],
-            json!([{ "type": "text", "text": "one two" }])
-        );
+        assert_eq!(v["live_message"]["content"], json!([{ "type": "text", "text": "one two" }]));
         assert_eq!(
             v["live_message"]["subagents"],
             json!([
@@ -3524,12 +3126,8 @@ pub(crate) mod tests {
 
     #[test]
     fn snapshot_without_subagents_has_no_subagents_field() {
-        let mut state =
-            SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
-        state.apply_event(&AcpEvent::ContentDelta {
-            text: "hi".into(),
-            parent_tool_use_id: None,
-        });
+        let mut state = SessionState::new("conn".into(), AgentType::ClaudeCode, None, "w".into(), None);
+        state.apply_event(&AcpEvent::ContentDelta { text: "hi".into(), parent_tool_use_id: None });
         let v = project_snapshot(&state.to_snapshot(), None);
         assert!(v["live_message"].get("subagents").is_none(), "{v}");
     }
@@ -3544,10 +3142,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn agent_result(
-        id: &str,
-        stats: Option<crate::models::message::AgentExecutionStats>,
-    ) -> ContentBlock {
+    fn agent_result(id: &str, stats: Option<crate::models::message::AgentExecutionStats>) -> ContentBlock {
         ContentBlock::ToolResult {
             tool_use_id: Some(id.into()),
             output_preview: Some("done".into()),
@@ -3557,9 +3152,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn stats_with(
-        transcript: Option<SubagentTranscript>,
-    ) -> crate::models::message::AgentExecutionStats {
+    fn stats_with(transcript: Option<SubagentTranscript>) -> crate::models::message::AgentExecutionStats {
         let mut stats: crate::models::message::AgentExecutionStats = serde_json::from_value(json!({
             "agent_type": "general-purpose",
             "total_duration_ms": 9999,
@@ -3581,9 +3174,7 @@ pub(crate) mod tests {
             prompt: Some("Dig".into()),
             duration_ms: Some(10),
             started_at: None,
-            blocks: vec![ContentBlock::Text {
-                text: "deep".into(),
-            }],
+            blocks: vec![ContentBlock::Text { text: "deep".into() }],
         };
         SubagentTranscript {
             description: Some("Find tests".into()),
@@ -3592,9 +3183,7 @@ pub(crate) mod tests {
             duration_ms: Some(4200),
             started_at: Some("2026-10-24T09:30:00.000Z".into()),
             blocks: vec![
-                ContentBlock::Thinking {
-                    text: "child thinks".into(),
-                },
+                ContentBlock::Thinking { text: "child thinks".into() },
                 ContentBlock::ToolUse {
                     tool_use_id: Some("toolu_01Read".into()),
                     tool_name: "Read".into(),
@@ -3609,13 +3198,8 @@ pub(crate) mod tests {
                     agent_stats: None,
                     images: vec![],
                 },
-                ContentBlock::Text {
-                    text: "child says".into(),
-                },
-                agent_tool_use(
-                    "toolu_01Nested",
-                    r#"{"description":"Go deeper","prompt":"Dig","subagent_type":"Explore"}"#,
-                ),
+                ContentBlock::Text { text: "child says".into() },
+                agent_tool_use("toolu_01Nested", r#"{"description":"Go deeper","prompt":"Dig","subagent_type":"Explore"}"#),
                 agent_result("toolu_01Nested", Some(stats_with(Some(nested)))),
             ],
         }
@@ -3637,19 +3221,9 @@ pub(crate) mod tests {
 
     fn agent_turn_with_children(root: &str) -> Vec<MessageTurn> {
         agent_turn(vec![
-            agent_tool_use(
-                "toolu_01Agent",
-                &format!(
-                    r#"{{"description":"Find tests","prompt":"Look in {root}/src","subagent_type":"Explore"}}"#
-                ),
-            ),
-            agent_result(
-                "toolu_01Agent",
-                Some(stats_with(Some(child_transcript(root)))),
-            ),
-            ContentBlock::Text {
-                text: "all done".into(),
-            },
+            agent_tool_use("toolu_01Agent", &format!(r#"{{"description":"Find tests","prompt":"Look in {root}/src","subagent_type":"Explore"}}"#)),
+            agent_result("toolu_01Agent", Some(stats_with(Some(child_transcript(root))))),
+            ContentBlock::Text { text: "all done".into() },
         ])
     }
 
@@ -3658,16 +3232,9 @@ pub(crate) mod tests {
         let v = project_history(&agent_turn_with_children("/w/p"), Some("/w/p"));
         let blocks = v[0]["blocks"].as_array().unwrap();
         let types: Vec<_> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
-        assert_eq!(
-            types,
-            ["tool_call", "tool_result", "text"],
-            "no child is a top-level block"
-        );
+        assert_eq!(types, ["tool_call", "tool_result", "text"], "no child is a top-level block");
         assert!(blocks.iter().all(|b| b.get("parent_id").is_none()));
-        assert!(
-            blocks[1].get("subagent").is_none(),
-            "the result carries no children"
-        );
+        assert!(blocks[1].get("subagent").is_none(), "the result carries no children");
 
         let agent = &blocks[0];
         assert_eq!(agent["tool_call_id"], "toolu_01Agent");
@@ -3686,10 +3253,7 @@ pub(crate) mod tests {
             "the transcript's first entry"
         );
         let children = sub["blocks"].as_array().unwrap();
-        assert_eq!(
-            children[0],
-            json!({ "type": "thought", "text": "child thinks" })
-        );
+        assert_eq!(children[0], json!({ "type": "thought", "text": "child thinks" }));
         assert_eq!(children[1]["type"], "tool_call");
         assert_eq!(children[1]["tool_call_id"], "toolu_01Read");
         assert_eq!(children[1]["title"], "Read");
@@ -3701,10 +3265,7 @@ pub(crate) mod tests {
         // A sub-agent's own sub-agent nests the same way.
         assert_eq!(children[4]["tool_call_id"], "toolu_01Nested");
         assert_eq!(children[4]["subagent"]["model"], "claude-haiku-5");
-        assert_eq!(
-            children[4]["subagent"]["blocks"],
-            json!([{ "type": "text", "text": "deep" }])
-        );
+        assert_eq!(children[4]["subagent"]["blocks"], json!([{ "type": "text", "text": "deep" }]));
         assert!(
             children[4]["subagent"].get("started_at").is_none(),
             "unknown, so absent"
@@ -3715,10 +3276,7 @@ pub(crate) mod tests {
     #[test]
     fn history_without_transcript_has_no_children() {
         let turns = agent_turn(vec![
-            agent_tool_use(
-                "toolu_01Agent",
-                r#"{"description":"Find tests","prompt":"Look in /w/p/src","subagent_type":"Explore","model":"haiku"}"#,
-            ),
+            agent_tool_use("toolu_01Agent", r#"{"description":"Find tests","prompt":"Look in /w/p/src","subagent_type":"Explore","model":"haiku"}"#),
             agent_result("toolu_01Agent", Some(stats_with(None))),
         ]);
         let v = project_history(&turns, Some("/w/p"));
@@ -3741,34 +3299,16 @@ pub(crate) mod tests {
     #[test]
     fn history_duplicate_agent_result_gives_children_once() {
         let turns = agent_turn(vec![
-            agent_tool_use(
-                "toolu_01Agent",
-                r#"{"description":"Find tests","prompt":"p","subagent_type":"Explore"}"#,
-            ),
-            agent_result(
-                "toolu_01Agent",
-                Some(stats_with(Some(child_transcript("/w/p")))),
-            ),
-            agent_result(
-                "toolu_01Agent",
-                Some(stats_with(Some(child_transcript("/w/p")))),
-            ),
+            agent_tool_use("toolu_01Agent", r#"{"description":"Find tests","prompt":"p","subagent_type":"Explore"}"#),
+            agent_result("toolu_01Agent", Some(stats_with(Some(child_transcript("/w/p"))))),
+            agent_result("toolu_01Agent", Some(stats_with(Some(child_transcript("/w/p"))))),
         ]);
         let v = project_history(&turns, Some("/w/p"));
         let blocks = v[0]["blocks"].as_array().unwrap();
         assert_eq!(blocks.len(), 3, "{v}");
-        let with_children: Vec<_> = blocks
-            .iter()
-            .filter(|b| b.get("subagent").is_some())
-            .collect();
+        let with_children: Vec<_> = blocks.iter().filter(|b| b.get("subagent").is_some()).collect();
         assert_eq!(with_children.len(), 1);
-        assert_eq!(
-            with_children[0]["subagent"]["blocks"]
-                .as_array()
-                .unwrap()
-                .len(),
-            6
-        );
+        assert_eq!(with_children[0]["subagent"]["blocks"].as_array().unwrap().len(), 6);
     }
 
     fn background_answer(id: &str, task: Value) -> ContentBlock {
@@ -3785,38 +3325,19 @@ pub(crate) mod tests {
     fn history_background_launch_says_how_it_ended_without_the_task() {
         let report = "Found it in /w/p/src/a.rs";
         let cases = [
-            (
-                json!({ "task_id": "a1", "status": null, "summary": null, "result": null }),
-                Value::Null,
-                Value::Null,
-            ),
+            (json!({ "task_id": "a1", "status": null, "summary": null, "result": null }), Value::Null, Value::Null),
             (
                 json!({ "task_id": "a1", "status": "completed", "summary": "Agent \"x\" completed", "result": report }),
                 json!("completed"),
                 json!("Found it in src/a.rs"),
             ),
-            (
-                json!({ "task_id": "a1", "status": "killed", "summary": null, "result": null }),
-                json!("stopped"),
-                Value::Null,
-            ),
-            (
-                json!({ "task_id": "a1", "status": "cancelled", "summary": null, "result": null }),
-                json!("stopped"),
-                Value::Null,
-            ),
-            (
-                json!({ "task_id": "a1", "status": "timed_out", "summary": null, "result": null }),
-                json!("failed"),
-                Value::Null,
-            ),
+            (json!({ "task_id": "a1", "status": "killed", "summary": null, "result": null }), json!("stopped"), Value::Null),
+            (json!({ "task_id": "a1", "status": "cancelled", "summary": null, "result": null }), json!("stopped"), Value::Null),
+            (json!({ "task_id": "a1", "status": "timed_out", "summary": null, "result": null }), json!("failed"), Value::Null),
         ];
         for (task, status, output) in cases {
             let turns = agent_turn(vec![
-                agent_tool_use(
-                    "toolu_01Agent",
-                    r#"{"description":"Find tests","prompt":"p","run_in_background":true}"#,
-                ),
+                agent_tool_use("toolu_01Agent", r#"{"description":"Find tests","prompt":"p","run_in_background":true}"#),
                 background_answer("toolu_01Agent", task),
             ]);
             let v = project_history(&turns, Some("/w/p"));
@@ -3825,10 +3346,7 @@ pub(crate) mod tests {
             assert_eq!(result["background"], status, "{v}");
             assert_eq!(result["output_preview"], output, "{v}");
             let text = v.to_string();
-            assert!(
-                !text.contains(BACKGROUND_TASK_MARKER) && !text.contains("a1"),
-                "{text}"
-            );
+            assert!(!text.contains(BACKGROUND_TASK_MARKER) && !text.contains("a1"), "{text}");
         }
     }
 
@@ -3836,20 +3354,11 @@ pub(crate) mod tests {
     fn history_background_answer_reads_the_same_in_a_sub_agent() {
         let mut child = child_transcript("/w/p");
         child.blocks = vec![
-            agent_tool_use(
-                "toolu_01Nested",
-                r#"{"description":"Go deeper","prompt":"Dig"}"#,
-            ),
-            background_answer(
-                "toolu_01Nested",
-                json!({ "task_id": "a2", "status": "failed", "summary": null, "result": null }),
-            ),
+            agent_tool_use("toolu_01Nested", r#"{"description":"Go deeper","prompt":"Dig"}"#),
+            background_answer("toolu_01Nested", json!({ "task_id": "a2", "status": "failed", "summary": null, "result": null })),
         ];
         let turns = agent_turn(vec![
-            agent_tool_use(
-                "toolu_01Agent",
-                r#"{"description":"Find tests","prompt":"p"}"#,
-            ),
+            agent_tool_use("toolu_01Agent", r#"{"description":"Find tests","prompt":"p"}"#),
             agent_result("toolu_01Agent", Some(stats_with(Some(child)))),
         ]);
         let v = project_history(&turns, Some("/w/p"));
@@ -3871,10 +3380,7 @@ pub(crate) mod tests {
         }]);
         let v = project_history(&broken, None);
         assert_eq!(v[0]["blocks"][0]["background"], Value::Null, "{v}");
-        assert!(
-            v[0]["blocks"][0]["output_preview"].is_null(),
-            "the marker never reaches a client: {v}"
-        );
+        assert!(v[0]["blocks"][0]["output_preview"].is_null(), "the marker never reaches a client: {v}");
     }
 
     #[test]
@@ -3886,28 +3392,15 @@ pub(crate) mod tests {
             claude_agent_call("toolu_01Agent", Some(AGENT_INPUT)),
             claude_agent_result("toolu_01Agent"),
             usage("toolu_01Agent", 4321),
-            AcpEvent::ContentDelta {
-                text: "c".into(),
-                parent_tool_use_id: Some("toolu_01Agent".into()),
-            },
-            AcpEvent::Thinking {
-                text: "c".into(),
-                parent_tool_use_id: Some("toolu_01Agent".into()),
-            },
+            AcpEvent::ContentDelta { text: "c".into(), parent_tool_use_id: Some("toolu_01Agent".into()) },
+            AcpEvent::Thinking { text: "c".into(), parent_tool_use_id: Some("toolu_01Agent".into()) },
         ] {
-            projected.push(
-                project_envelope("s", Some("/w/p"), &env(event))
-                    .map(|e| e.payload)
-                    .unwrap(),
-            );
+            projected.push(project_envelope("s", Some("/w/p"), &env(event)).map(|e| e.payload).unwrap());
         }
         let mut state = claude_subagent_turn();
         state.apply_event(&claude_agent_result("toolu_01Agent"));
         projected.push(project_snapshot(&state.to_snapshot(), Some("/w/p")));
-        projected.push(project_history(
-            &agent_turn_with_children("/w/p"),
-            Some("/w/p"),
-        ));
+        projected.push(project_history(&agent_turn_with_children("/w/p"), Some("/w/p")));
         for v in &projected {
             assert_no_internal_keys(v);
             let text = v.to_string();

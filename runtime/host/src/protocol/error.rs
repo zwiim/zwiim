@@ -139,11 +139,7 @@ impl ZwiimError {
     /// Refused: agents are still running in the worktree. `session_ids` names
     /// the sessions whose agents run there. `terminals` is always 0 — a
     /// removal kills the worktree's terminals instead of refusing.
-    pub fn workspace_busy(
-        live_sessions: usize,
-        terminals: usize,
-        session_ids: Vec<String>,
-    ) -> Self {
+    pub fn workspace_busy(live_sessions: usize, terminals: usize, session_ids: Vec<String>) -> Self {
         let mut e = Self::new(
             StatusCode::CONFLICT,
             "workspace_busy",
@@ -442,11 +438,7 @@ impl ZwiimError {
 
     /// A file name is empty once separators and control characters are removed.
     pub fn invalid_name() -> Self {
-        Self::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_name",
-            "The file name is not valid",
-        )
+        Self::new(StatusCode::BAD_REQUEST, "invalid_name", "The file name is not valid")
     }
 
     /// A file is too big to download through the protocol.
@@ -691,19 +683,10 @@ mod tests {
     fn continue_refusals_name_the_pull_request() {
         let e = ZwiimError::pr_not_merged(12, "open");
         assert_eq!((e.status, e.code), (StatusCode::CONFLICT, "pr_not_merged"));
-        assert_eq!(
-            e.details,
-            Some(serde_json::json!({"number": 12, "state": "open"}))
-        );
+        assert_eq!(e.details, Some(serde_json::json!({"number": 12, "state": "open"})));
         let e = ZwiimError::head_not_merged("abc", "def");
-        assert_eq!(
-            (e.status, e.code),
-            (StatusCode::CONFLICT, "head_not_merged")
-        );
-        assert_eq!(
-            e.details,
-            Some(serde_json::json!({"head": "abc", "pr_head": "def"}))
-        );
+        assert_eq!((e.status, e.code), (StatusCode::CONFLICT, "head_not_merged"));
+        assert_eq!(e.details, Some(serde_json::json!({"head": "abc", "pr_head": "def"})));
     }
 
     #[test]

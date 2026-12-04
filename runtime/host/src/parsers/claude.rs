@@ -220,9 +220,10 @@ enum PendingCommandVerdict {
 /// The stripping requirement excludes the `<local-command-caveat>` the CLI
 /// writes around local commands — same submission, but it instructs nothing.
 fn is_same_submission_injection(value: &serde_json::Value, prompt_id: Option<&str>) -> bool {
-    let (Some(command_prompt_id), Some(record_prompt_id)) =
-        (prompt_id, value.get("promptId").and_then(|p| p.as_str()))
-    else {
+    let (Some(command_prompt_id), Some(record_prompt_id)) = (
+        prompt_id,
+        value.get("promptId").and_then(|p| p.as_str()),
+    ) else {
         return false;
     };
     if command_prompt_id != record_prompt_id || !is_meta_message(value) {
@@ -339,9 +340,9 @@ fn pending_command_verdict(
                 .and_then(|c| c.as_array())
                 .is_some_and(|blocks| {
                     !blocks.is_empty()
-                        && blocks
-                            .iter()
-                            .all(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"))
+                        && blocks.iter().all(|b| {
+                            b.get("type").and_then(|t| t.as_str()) == Some("tool_result")
+                        })
                 });
             if tool_results_only || extract_user_content(value).is_empty() {
                 PendingCommandVerdict::Wait
@@ -520,7 +521,7 @@ fn push_goal_marker(messages: &mut Vec<UnifiedMessage>, goal: &PendingGoal) -> O
         duration_ms: None,
         model: None,
         completed_at: Some(goal.timestamp),
-        agent_message_id: None,
+    agent_message_id: None,
     });
     Some(marker.objective)
 }
@@ -871,8 +872,9 @@ fn compaction_post_tokens(turn: &MessageTurn) -> Option<u64> {
 /// usage.
 fn latest_claude_context_window_used_tokens(turns: &[MessageTurn]) -> Option<u64> {
     turns.iter().rev().find_map(|turn| {
-        compaction_post_tokens(turn)
-            .or_else(|| super::latest_turn_prompt_usage_tokens(std::slice::from_ref(turn)))
+        compaction_post_tokens(turn).or_else(|| super::latest_turn_prompt_usage_tokens(
+            std::slice::from_ref(turn),
+        ))
     })
 }
 
@@ -967,6 +969,7 @@ pub(crate) fn find_session_file_in(base_dir: &Path, session_id: &str) -> Option<
 }
 
 impl ClaudeParser {
+
     fn parse_jsonl_summary(
         &self,
         path: &PathBuf,
@@ -1595,7 +1598,7 @@ impl ClaudeRecordAccumulator {
                         duration_ms: None,
                         model: None,
                         completed_at: Some(timestamp),
-                        agent_message_id: None,
+                    agent_message_id: None,
                     },
                     prompt_id,
                 ));
@@ -1619,15 +1622,26 @@ impl ClaudeRecordAccumulator {
                     .and_then(|c| c.as_str())
                 {
                     if raw.trim_start().starts_with("<task-notification>") {
-                        if let Some(task_id) = capture_tag(task_notification_task_id_regex(), raw) {
+                        if let Some(task_id) =
+                            capture_tag(task_notification_task_id_regex(), raw)
+                        {
                             background_notifications.insert(
                                 task_id,
                                 BackgroundNotification {
-                                    status: capture_tag(task_notification_status_regex(), raw)
-                                        .unwrap_or_else(|| "completed".to_string()),
-                                    summary: capture_tag(task_notification_summary_regex(), raw),
-                                    result: capture_tag(task_notification_result_regex(), raw)
-                                        .map(|r| truncate_str(&r, BACKGROUND_RESULT_MAX_CHARS)),
+                                    status: capture_tag(
+                                        task_notification_status_regex(),
+                                        raw,
+                                    )
+                                    .unwrap_or_else(|| "completed".to_string()),
+                                    summary: capture_tag(
+                                        task_notification_summary_regex(),
+                                        raw,
+                                    ),
+                                    result: capture_tag(
+                                        task_notification_result_regex(),
+                                        raw,
+                                    )
+                                    .map(|r| truncate_str(&r, BACKGROUND_RESULT_MAX_CHARS)),
                                 },
                             );
                         }
@@ -1697,14 +1711,17 @@ impl ClaudeRecordAccumulator {
                             .and_then(|v| v.as_str())
                             .filter(|s| !s.is_empty())
                         {
-                            if let Some(ack_tool_use_id) = content.iter().find_map(|b| match b {
-                                ContentBlock::ToolResult {
-                                    tool_use_id: Some(id),
-                                    ..
-                                } => Some(id.clone()),
-                                _ => None,
-                            }) {
-                                background_acks.insert(ack_tool_use_id, task_id.to_string());
+                            if let Some(ack_tool_use_id) =
+                                content.iter().find_map(|b| match b {
+                                    ContentBlock::ToolResult {
+                                        tool_use_id: Some(id),
+                                        ..
+                                    } => Some(id.clone()),
+                                    _ => None,
+                                })
+                            {
+                                background_acks
+                                    .insert(ack_tool_use_id, task_id.to_string());
                             }
                         }
                     }
@@ -1767,7 +1784,7 @@ impl ClaudeRecordAccumulator {
                     duration_ms: None,
                     model: None,
                     completed_at: Some(timestamp),
-                    agent_message_id: None,
+                agent_message_id: None,
                 });
             }
             "assistant" => {
@@ -2013,7 +2030,7 @@ impl ClaudeRecordAccumulator {
                         duration_ms: None,
                         model: None,
                         completed_at: Some(timestamp),
-                        agent_message_id: None,
+                    agent_message_id: None,
                     });
                 }
             }
@@ -2134,7 +2151,7 @@ impl ClaudeRecordAccumulator {
                         duration_ms: None,
                         model: None,
                         completed_at: Some(timestamp),
-                        agent_message_id: None,
+                    agent_message_id: None,
                     });
                 }
             }
@@ -2230,9 +2247,7 @@ fn restore_forked_reply_time(messages: &mut [UnifiedMessage], bytes: &[u8], path
     let Some(reply) = reply else {
         return;
     };
-    let text = |value: &serde_json::Value, pointer: &str| {
-        value.pointer(pointer)?.as_str().map(String::from)
-    };
+    let text = |value: &serde_json::Value, pointer: &str| value.pointer(pointer)?.as_str().map(String::from);
     let (Some(uuid), Some(source_id), Some(source_uuid)) = (
         text(&reply, "/uuid"),
         text(&reply, "/forkedFrom/sessionId"),
@@ -2680,9 +2695,7 @@ fn read_subagent_transcript(
         _ => None,
     };
     let text_of = |v: Option<&serde_json::Value>| {
-        v.and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+        v.and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string)
     };
     let model = acc
         .model
@@ -2704,20 +2717,17 @@ fn read_subagent_transcript(
     // The first user message is the prompt it was started with. Anything the
     // user side says later is the sub-agent's tool results, which the turn
     // grouping already moved next to their calls, or harness chatter.
-    let prompt = turns
-        .iter()
-        .find(|t| matches!(t.role, TurnRole::User))
-        .and_then(|t| {
-            let text: Vec<&str> = t
-                .blocks
-                .iter()
-                .filter_map(|b| match b {
-                    ContentBlock::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect();
-            (!text.is_empty()).then(|| text.join("\n"))
-        });
+    let prompt = turns.iter().find(|t| matches!(t.role, TurnRole::User)).and_then(|t| {
+        let text: Vec<&str> = t
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        (!text.is_empty()).then(|| text.join("\n"))
+    });
     let blocks = turns
         .into_iter()
         .filter(|t| matches!(t.role, TurnRole::Assistant))
@@ -3167,7 +3177,7 @@ pub(crate) fn group_into_turns(messages: Vec<UnifiedMessage>) -> Vec<MessageTurn
                 duration_ms: None,
                 model: None,
                 completed_at: msg.completed_at,
-                agent_message_id: None,
+            agent_message_id: None,
             });
             i += 1;
         } else {
@@ -3180,7 +3190,7 @@ pub(crate) fn group_into_turns(messages: Vec<UnifiedMessage>) -> Vec<MessageTurn
                 duration_ms: None,
                 model: None,
                 completed_at: msg.completed_at,
-                agent_message_id: None,
+            agent_message_id: None,
             });
             i += 1;
         }
@@ -3229,10 +3239,7 @@ mod tests {
             .find(|t| matches!(t.role, TurnRole::Assistant))
             .unwrap();
 
-        assert_eq!(
-            reply.completed_at.unwrap().to_rfc3339(),
-            "2026-09-05T03:40:02+00:00"
-        );
+        assert_eq!(reply.completed_at.unwrap().to_rfc3339(), "2026-09-05T03:40:02+00:00");
         assert_eq!(reply.duration_ms, Some(2_000));
     }
 
@@ -3510,10 +3517,7 @@ mod tests {
         lines.extend(compact_records("1", ""));
         let shapes = turn_shapes(&parse_lines("sess-compact-replay", &lines));
         assert_eq!(
-            shapes
-                .iter()
-                .filter(|s| s.as_str() == "User:/compact")
-                .count(),
+            shapes.iter().filter(|s| s.as_str() == "User:/compact").count(),
             1,
             "got {shapes:?}"
         );
@@ -3831,8 +3835,10 @@ mod tests {
         let settled = &previews.iter().find(|(id, _)| id == "toolu_01").unwrap().1;
         assert!(settled.starts_with(BACKGROUND_TASK_MARKER));
         assert!(!settled.contains("never quote"));
-        let payload: serde_json::Value =
-            serde_json::from_str(settled.strip_prefix(BACKGROUND_TASK_MARKER).unwrap()).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(
+            settled.strip_prefix(BACKGROUND_TASK_MARKER).unwrap(),
+        )
+        .unwrap();
         assert_eq!(payload["task_id"], "abc123");
         assert_eq!(payload["status"], "completed");
         assert_eq!(payload["summary"], "Agent \"Run pnpm build\" finished");
@@ -3841,8 +3847,10 @@ mod tests {
         // Unsettled: marker present, status null (frontend must NOT claim
         // "running" from the transcript alone — CC's zombie trap).
         let unsettled = &previews.iter().find(|(id, _)| id == "toolu_02").unwrap().1;
-        let payload: serde_json::Value =
-            serde_json::from_str(unsettled.strip_prefix(BACKGROUND_TASK_MARKER).unwrap()).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(
+            unsettled.strip_prefix(BACKGROUND_TASK_MARKER).unwrap(),
+        )
+        .unwrap();
         assert_eq!(payload["task_id"], "nores99");
         assert!(payload["status"].is_null());
     }
@@ -3909,7 +3917,7 @@ mod tests {
                 duration_ms: None,
                 model: None,
                 completed_at: None,
-                agent_message_id: None,
+            agent_message_id: None,
             },
             MessageTurn {
                 id: "turn-1".to_string(),
@@ -3925,7 +3933,7 @@ mod tests {
                 duration_ms: None,
                 model: None,
                 completed_at: None,
-                agent_message_id: None,
+            agent_message_id: None,
             },
         ];
 
@@ -4474,8 +4482,10 @@ mod tests {
     }
 
     fn parse_lines_into_detail(lines: &[String]) -> crate::models::ConversationDetail {
-        let path =
-            std::env::temp_dir().join(format!("zwiim-claude-usage-{}.jsonl", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!(
+            "zwiim-claude-usage-{}.jsonl",
+            uuid::Uuid::new_v4()
+        ));
         let mut file = fs::File::create(&path).expect("create temp jsonl");
         for line in lines {
             writeln!(file, "{line}").unwrap();
@@ -4547,9 +4557,7 @@ mod tests {
             .iter()
             .filter_map(|t| t.usage.as_ref())
             .map(|u| {
-                u.input_tokens
-                    + u.output_tokens
-                    + u.cache_creation_input_tokens
+                u.input_tokens + u.output_tokens + u.cache_creation_input_tokens
                     + u.cache_read_input_tokens
             })
             .sum()
@@ -4983,10 +4991,8 @@ mod tests {
             })
             .to_string()
         };
-        let detail = parse_lines_into_detail(&[
-            line("a1", "2026-03-01T10:00:00Z"),
-            line("a2", "2026-03-01T10:00:01Z"),
-        ]);
+        let detail =
+            parse_lines_into_detail(&[line("a1", "2026-03-01T10:00:00Z"), line("a2", "2026-03-01T10:00:01Z")]);
         assert_eq!(total_usage_tokens(&detail), 30);
     }
 
@@ -5088,12 +5094,7 @@ mod tests {
             &session_launching("abc", 1),
             &[(
                 "abc",
-                vec![subagent_line(
-                    "s1",
-                    "msg_sub",
-                    "2026-03-01T10:02:00Z",
-                    7_000,
-                )],
+                vec![subagent_line("s1", "msg_sub", "2026-03-01T10:02:00Z", 7_000)],
             )],
         );
         assert_eq!(total_usage_tokens(&detail), 8_000);
@@ -5107,12 +5108,7 @@ mod tests {
             &session_launching("abc", 3),
             &[(
                 "abc",
-                vec![subagent_line(
-                    "s1",
-                    "msg_sub",
-                    "2026-03-01T10:02:00Z",
-                    7_000,
-                )],
+                vec![subagent_line("s1", "msg_sub", "2026-03-01T10:02:00Z", 7_000)],
             )],
         );
         assert_eq!(total_usage_tokens(&detail), 8_000);
@@ -5127,12 +5123,7 @@ mod tests {
             &session_launching("abc", 0),
             &[(
                 "orphan",
-                vec![subagent_line(
-                    "s1",
-                    "msg_sub",
-                    "2026-03-01T10:02:00Z",
-                    7_000,
-                )],
+                vec![subagent_line("s1", "msg_sub", "2026-03-01T10:02:00Z", 7_000)],
             )],
         );
         assert_eq!(total_usage_tokens(&detail), 8_000);
@@ -5159,12 +5150,7 @@ mod tests {
             )],
             &[(
                 "abc",
-                vec![subagent_line(
-                    "s1",
-                    "msg_sub",
-                    "2026-03-01T10:02:00Z",
-                    900_000,
-                )],
+                vec![subagent_line("s1", "msg_sub", "2026-03-01T10:02:00Z", 900_000)],
             )],
         );
         let stats = detail.session_stats.expect("session stats");
@@ -5177,13 +5163,15 @@ mod tests {
     fn sub_agent_spend_lands_on_the_turn_that_was_running_when_it_started() {
         // A session working across midnight must not report a sub-agent's
         // tokens on whichever day the session happened to end.
-        let mut lines = vec![assistant_block_line(
-            "a1",
-            "msg_before",
-            "2026-03-01T23:00:00Z",
-            json!({"type": "tool_use", "id": "tu1", "name": "Task", "input": {}}),
-            json!({"input_tokens": 10, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}),
-        )];
+        let mut lines = vec![
+            assistant_block_line(
+                "a1",
+                "msg_before",
+                "2026-03-01T23:00:00Z",
+                json!({"type": "tool_use", "id": "tu1", "name": "Task", "input": {}}),
+                json!({"input_tokens": 10, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}),
+            ),
+        ];
         lines.push(assistant_block_line(
             "a2",
             "msg_after",
@@ -5196,12 +5184,7 @@ mod tests {
             &lines,
             &[(
                 "abc",
-                vec![subagent_line(
-                    "s1",
-                    "msg_sub",
-                    "2026-03-01T23:10:00Z",
-                    5_000,
-                )],
+                vec![subagent_line("s1", "msg_sub", "2026-03-01T23:10:00Z", 5_000)],
             )],
         );
         let carrying: Vec<_> = detail
@@ -5217,19 +5200,14 @@ mod tests {
             .collect();
         assert_eq!(total_usage_tokens(&detail), 5_030);
         assert!(
-            carrying
-                .iter()
-                .any(|(ts, n)| ts.starts_with("2026-03-01") && *n == 5_010),
+            carrying.iter().any(|(ts, n)| ts.starts_with("2026-03-01") && *n == 5_010),
             "sub-agent spend belongs to the turn that launched it, got {carrying:?}"
         );
     }
 
     /// Write a session transcript plus arbitrary files in its `subagents/`
     /// directory, and parse the result.
-    fn parse_with_subagent_files(
-        lines: &[String],
-        files: &[(&str, String)],
-    ) -> crate::models::ConversationDetail {
+    fn parse_with_subagent_files(lines: &[String], files: &[(&str, String)]) -> crate::models::ConversationDetail {
         let stem = std::env::temp_dir().join(format!("zwiim-claude-sub-{}", uuid::Uuid::new_v4()));
         let path = stem.with_extension("jsonl");
         fs::write(&path, lines.join("\n")).expect("write session jsonl");
@@ -5307,10 +5285,7 @@ mod tests {
             .iter()
             .flat_map(|t| &t.blocks)
             .filter_map(|b| match b {
-                ContentBlock::ToolResult {
-                    agent_stats: Some(s),
-                    ..
-                } => Some(s.clone()),
+                ContentBlock::ToolResult { agent_stats: Some(s), .. } => Some(s.clone()),
                 _ => None,
             })
             .collect()
@@ -5324,15 +5299,8 @@ mod tests {
                 "resolvedModel": "claude-sonnet-5-5", "totalDurationMs": 8000
             })),
             &[
-                (
-                    "agent-a1b2.jsonl",
-                    sub_agent_transcript(Some("claude-sonnet-5")),
-                ),
-                (
-                    "agent-a1b2.meta.json",
-                    json!({"agentType": "Explore", "description": "Find tests", "model": "sonnet"})
-                        .to_string(),
-                ),
+                ("agent-a1b2.jsonl", sub_agent_transcript(Some("claude-sonnet-5"))),
+                ("agent-a1b2.meta.json", json!({"agentType": "Explore", "description": "Find tests", "model": "sonnet"}).to_string()),
             ],
         );
         let stats = agent_stats_of(&detail);
@@ -5354,21 +5322,10 @@ mod tests {
             .map(|b| match b {
                 ContentBlock::Thinking { text } => format!("thinking:{text}"),
                 ContentBlock::Text { text } => format!("text:{text}"),
-                ContentBlock::ToolUse {
-                    tool_use_id,
-                    tool_name,
-                    ..
-                } => {
-                    format!(
-                        "tool_use:{}:{tool_name}",
-                        tool_use_id.as_deref().unwrap_or("")
-                    )
+                ContentBlock::ToolUse { tool_use_id, tool_name, .. } => {
+                    format!("tool_use:{}:{tool_name}", tool_use_id.as_deref().unwrap_or(""))
                 }
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    output_preview,
-                    ..
-                } => format!(
+                ContentBlock::ToolResult { tool_use_id, output_preview, .. } => format!(
                     "tool_result:{}:{}",
                     tool_use_id.as_deref().unwrap_or(""),
                     output_preview.as_deref().unwrap_or("")
@@ -5390,9 +5347,7 @@ mod tests {
     #[test]
     fn sub_agent_without_its_file_has_no_transcript() {
         let detail = parse_with_subagent_files(
-            &session_with_agent(
-                json!({"agentType": "Explore", "agentId": "gone", "status": "completed"}),
-            ),
+            &session_with_agent(json!({"agentType": "Explore", "agentId": "gone", "status": "completed"})),
             &[],
         );
         let stats = agent_stats_of(&detail);
@@ -5413,10 +5368,7 @@ mod tests {
             })),
             &[
                 ("agent-bg1.jsonl", sub_agent_transcript(None)),
-                (
-                    "agent-bg1.meta.json",
-                    json!({"description": "ignored"}).to_string(),
-                ),
+                ("agent-bg1.meta.json", json!({"description": "ignored"}).to_string()),
             ],
         );
         let stats = agent_stats_of(&detail);
@@ -5443,15 +5395,10 @@ mod tests {
         ]
         .join("\n");
         let detail = parse_with_subagent_files(
-            &session_with_agent(
-                json!({"agentType": "Explore", "agentId": "outer", "status": "completed"}),
-            ),
+            &session_with_agent(json!({"agentType": "Explore", "agentId": "outer", "status": "completed"})),
             &[
                 ("agent-outer.jsonl", outer),
-                (
-                    "agent-inner.jsonl",
-                    sub_agent_transcript(Some("claude-haiku-5")),
-                ),
+                ("agent-inner.jsonl", sub_agent_transcript(Some("claude-haiku-5"))),
             ],
         );
         let stats = agent_stats_of(&detail);
@@ -5460,10 +5407,7 @@ mod tests {
             .blocks
             .iter()
             .find_map(|b| match b {
-                ContentBlock::ToolResult {
-                    agent_stats: Some(s),
-                    ..
-                } => s.transcript.as_ref(),
+                ContentBlock::ToolResult { agent_stats: Some(s), .. } => s.transcript.as_ref(),
                 _ => None,
             })
             .expect("inner transcript");
@@ -5848,10 +5792,9 @@ mod tests {
         ));
         // The hook instruction is addressed to the model, not spoken by the
         // user — it must stay out of the transcript.
-        assert!(!turns.iter().any(|t| t
-            .blocks
-            .iter()
-            .any(|b| matches!(b, ContentBlock::Text { text } if text.contains("Stop hook")))));
+        assert!(!turns.iter().any(|t| t.blocks.iter().any(
+            |b| matches!(b, ContentBlock::Text { text } if text.contains("Stop hook"))
+        )));
 
         // Mid-turn (the model is still thinking, no assistant record yet): the
         // hook injection alone must already resolve it, because the transcript
@@ -6347,10 +6290,7 @@ mod tests {
         acc.finalize_background_lifecycle();
         let cards = goal_cards(&group_into_turns(acc.messages));
         assert_eq!(
-            cards
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect::<Vec<_>>(),
+            cards.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
             vec!["create_goal", "update_goal"]
         );
         assert_eq!(cards[1].1["status"], "complete");
@@ -6568,10 +6508,9 @@ mod tests {
         acc.finalize_background_lifecycle();
         let turns = group_into_turns(acc.messages);
         assert!(
-            !turns.iter().any(|t| t
-                .blocks
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text.contains("/model")))),
+            !turns.iter().any(|t| t.blocks.iter().any(
+                |b| matches!(b, ContentBlock::Text { text } if text.contains("/model"))
+            )),
             "the cron owns that reply — the command must not claim its prompt slot"
         );
     }
@@ -6614,10 +6553,9 @@ mod tests {
         }
         acc.finalize_background_lifecycle();
         let turns = group_into_turns(acc.messages);
-        assert!(!turns.iter().any(|t| t
-            .blocks
-            .iter()
-            .any(|b| matches!(b, ContentBlock::Text { text } if text.contains("/model")))));
+        assert!(!turns.iter().any(|t| t.blocks.iter().any(
+            |b| matches!(b, ContentBlock::Text { text } if text.contains("/model"))
+        )));
     }
 
     /// A client-only command stays hidden even when the CLI writes several
@@ -6661,10 +6599,9 @@ mod tests {
         let turns = group_into_turns(acc.messages);
         let roles: Vec<_> = turns.iter().map(role_name).collect();
         assert_eq!(roles, vec!["user", "assistant"]);
-        assert!(!turns.iter().any(|t| t
-            .blocks
-            .iter()
-            .any(|b| matches!(b, ContentBlock::Text { text } if text.contains("/model")))));
+        assert!(!turns.iter().any(|t| t.blocks.iter().any(
+            |b| matches!(b, ContentBlock::Text { text } if text.contains("/model"))
+        )));
     }
 
     #[test]

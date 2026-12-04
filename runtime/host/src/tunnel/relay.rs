@@ -47,11 +47,7 @@ where
             match from_tunnel.read(&mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if sink
-                        .send(Message::Binary(buf[..n].to_vec().into()))
-                        .await
-                        .is_err()
-                    {
+                    if sink.send(Message::Binary(buf[..n].to_vec().into())).await.is_err() {
                         return;
                     }
                 }
@@ -130,9 +126,7 @@ mod tests {
         let (a, b) = tokio::io::duplex(1 << 16);
         let mut raw = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
         let mut io = stream(WebSocketStream::from_raw_socket(b, Role::Server, None).await);
-        raw.send(Message::Binary(b"ok".to_vec().into()))
-            .await
-            .unwrap();
+        raw.send(Message::Binary(b"ok".to_vec().into())).await.unwrap();
         raw.send(Message::Text("{}".into())).await.unwrap();
         let mut got = Vec::new();
         tokio::time::timeout(Duration::from_secs(5), io.read_to_end(&mut got))

@@ -270,19 +270,18 @@ async fn create_error(p: &Publish, repo: &str, e: GitError) -> ZwiimError {
         // Whatever went wrong, the repository may have landed anyway (a
         // dropped response). If not, an offline or signed-out `gh` is not
         // something another name fixes.
-        _ => {
-            match git_harness::github_repo_exists(p.gh.as_deref(), repo, &p.owner, &p.name).await {
-                Ok(true) => ZwiimError::publish_failed(true),
-                _ if matches!(
-                    e.code,
-                    GitErrorCode::Network | GitErrorCode::Timeout | GitErrorCode::AuthFailed
-                ) =>
-                {
-                    e.into()
-                }
-                _ => ZwiimError::publish_failed(false),
+        _ => match git_harness::github_repo_exists(p.gh.as_deref(), repo, &p.owner, &p.name).await
+        {
+            Ok(true) => ZwiimError::publish_failed(true),
+            _ if matches!(
+                e.code,
+                GitErrorCode::Network | GitErrorCode::Timeout | GitErrorCode::AuthFailed
+            ) =>
+            {
+                e.into()
             }
-        }
+            _ => ZwiimError::publish_failed(false),
+        },
     }
 }
 

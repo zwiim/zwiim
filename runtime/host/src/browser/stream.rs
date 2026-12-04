@@ -216,11 +216,9 @@ impl StreamHub {
         let (cdp, session) = self.browser.session(tab_id).await?;
         // A previewed tab keeps its device's size, and an automation item's
         // tab its item size; the viewer letterboxes them.
-        let fixed = self
-            .browser
-            .tab(tab_id)
-            .await
-            .is_some_and(|t| t.preview.is_some() || matches!(t.owner, TabOwner::Lane { .. }));
+        let fixed = self.browser.tab(tab_id).await.is_some_and(|t| {
+            t.preview.is_some() || matches!(t.owner, TabOwner::Lane { .. })
+        });
         if !fixed {
             set_viewport(&cdp, &session, &viewport).await?;
         }
@@ -840,11 +838,7 @@ mod tests {
     #[tokio::test]
     async fn an_item_tab_opens_narrow_and_viewers_keep_it_narrow() {
         let Setup {
-            fake,
-            browser,
-            hub,
-            tab,
-            ..
+            fake, browser, hub, tab, ..
         } = setup().await;
         let lane = TabOwner::Lane {
             site: "jobs.test".into(),
@@ -863,10 +857,7 @@ mod tests {
             scale: 1.0,
         };
         hub.open(&item.id, wide).await.unwrap();
-        assert_eq!(
-            fake.calls("Emulation.setDeviceMetricsOverride").len(),
-            before
-        );
+        assert_eq!(fake.calls("Emulation.setDeviceMetricsOverride").len(), before);
         // Any other tab still follows its viewer.
         hub.open(&tab, wide).await.unwrap();
         assert_eq!(

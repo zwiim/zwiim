@@ -37,11 +37,7 @@ pub async fn port_of(db: &DatabaseConnection, folder_id: i32) -> Option<u16> {
         .all(db)
         .await
         .ok()?;
-    let own = folder::Entity::find_by_id(folder_id)
-        .one(db)
-        .await
-        .ok()??
-        .port;
+    let own = folder::Entity::find_by_id(folder_id).one(db).await.ok()??.port;
     let taken: HashSet<i32> = held
         .iter()
         .filter(|f| f.id != folder_id)
@@ -76,9 +72,7 @@ mod tests {
     #[tokio::test]
     async fn each_worktree_keeps_its_own_free_block() {
         let db = fresh_in_memory_db().await;
-        let repo = add_folder_with_parent(&db.conn, "/tmp/zwiim-ports-repo", None)
-            .await
-            .unwrap();
+        let repo = add_folder_with_parent(&db.conn, "/tmp/zwiim-ports-repo", None).await.unwrap();
         let wt = |n: &str| {
             let path = format!("/tmp/zwiim-ports-{n}");
             let conn = &db.conn;

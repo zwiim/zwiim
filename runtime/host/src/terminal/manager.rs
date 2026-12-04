@@ -1,8 +1,8 @@
 // Modified from upstream Apache-2.0 source; see NOTICE.
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
@@ -530,13 +530,7 @@ impl TerminalManager {
     /// Seq of a live terminal's last output chunk (0 before any); `None` when
     /// it is not live. The cheap check for whether output is still arriving.
     pub fn output_seq(&self, terminal_id: &str) -> Option<u64> {
-        let buffer = self
-            .terminals
-            .lock()
-            .unwrap()
-            .get(terminal_id)?
-            .scrollback
-            .clone();
+        let buffer = self.terminals.lock().unwrap().get(terminal_id)?.scrollback.clone();
         let seq = buffer.lock().map(|s| s.seq).unwrap_or(0);
         Some(seq)
     }
@@ -544,13 +538,7 @@ impl TerminalManager {
     /// Output of a live terminal after `seq` (what scrollback still holds);
     /// `None` when it is not live.
     pub fn output_since(&self, terminal_id: &str, seq: u64) -> Option<String> {
-        let buffer = self
-            .terminals
-            .lock()
-            .unwrap()
-            .get(terminal_id)?
-            .scrollback
-            .clone();
+        let buffer = self.terminals.lock().unwrap().get(terminal_id)?.scrollback.clone();
         let data = buffer.lock().map(|s| s.since(seq)).unwrap_or_default();
         Some(data)
     }
@@ -642,8 +630,7 @@ impl TerminalManager {
                 Err(err) => {
                     tracing::error!(
                         "[TERM] failed to query child status for terminal {}: {}",
-                        id,
-                        err
+                        id, err
                     );
                     exited.push((id.clone(), None));
                 }
@@ -929,9 +916,9 @@ fn thread_name_prefix(terminal_id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_gh_path, thread_name_prefix, CommandBuilder, Scrollback};
     #[cfg(not(target_os = "windows"))]
     use super::{Arc, EventEmitter, SpawnOptions, TerminalManager};
+    use super::{append_gh_path, thread_name_prefix, CommandBuilder, Scrollback};
 
     const LIMIT: usize = 64 * 1024;
 

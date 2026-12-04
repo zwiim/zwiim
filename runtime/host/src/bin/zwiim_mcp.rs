@@ -35,7 +35,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use zwiim_host::acp::delegation::companion::{
-    drain_and_cancel_all, parse_csv_list, CompanionContext, CompanionFeatures, InflightCalls,
+    drain_and_cancel_all, CompanionContext, CompanionFeatures, InflightCalls, parse_csv_list,
 };
 use zwiim_host::acp::delegation::mcp_server;
 use zwiim_host::acp::delegation::parent_watcher::{wait_for_parent_exit, DEFAULT_POLL_INTERVAL};

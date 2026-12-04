@@ -174,13 +174,10 @@ fn select_where<'a>(
     options: &'a [SessionConfigOptionInfo],
     pred: impl Fn(&SessionConfigOptionInfo) -> bool,
 ) -> Option<Select<'a>> {
-    options
-        .iter()
-        .find(|o| pred(o))
-        .and_then(|o| match &o.kind {
-            SessionConfigKindInfo::Select(select) => Some(Select { id: &o.id, select }),
-            SessionConfigKindInfo::Boolean(_) => None,
-        })
+    options.iter().find(|o| pred(o)).and_then(|o| match &o.kind {
+        SessionConfigKindInfo::Select(select) => Some(Select { id: &o.id, select }),
+        SessionConfigKindInfo::Boolean(_) => None,
+    })
 }
 
 /// A boolean option passed through from the agent.
@@ -193,25 +190,18 @@ fn toggle_where<'a>(
     options: &'a [SessionConfigOptionInfo],
     pred: impl Fn(&SessionConfigOptionInfo) -> bool,
 ) -> Option<Toggle<'a>> {
-    options
-        .iter()
-        .find(|o| pred(o))
-        .and_then(|o| match &o.kind {
-            SessionConfigKindInfo::Boolean(b) => Some(Toggle {
-                id: &o.id,
-                current: b.current_value,
-            }),
-            SessionConfigKindInfo::Select(_) => None,
-        })
+    options.iter().find(|o| pred(o)).and_then(|o| match &o.kind {
+        SessionConfigKindInfo::Boolean(b) => Some(Toggle {
+            id: &o.id,
+            current: b.current_value,
+        }),
+        SessionConfigKindInfo::Select(_) => None,
+    })
 }
 
 /// A boolean's native value, as ACP config sets carry it.
 fn encoded(on: bool) -> &'static str {
-    if on {
-        "true"
-    } else {
-        "false"
-    }
+    if on { "true" } else { "false" }
 }
 
 struct Native<'a> {
@@ -242,30 +232,19 @@ impl<'a> Native<'a> {
 
     /// The model in effect, when the agent names one.
     fn current_model(&self) -> Option<&'a str> {
-        self.model
-            .as_ref()
-            .map(Select::current)
-            .filter(|m| !m.is_empty())
+        self.model.as_ref().map(Select::current).filter(|m| !m.is_empty())
     }
 
     fn in_collaboration_plan(&self) -> bool {
-        self.collaboration
-            .as_ref()
-            .is_some_and(|c| c.current() == PLAN)
+        self.collaboration.as_ref().is_some_and(|c| c.current() == PLAN)
     }
 
     fn plan_available(&self) -> bool {
-        self.collaboration.is_some()
-            || self
-                .mode
-                .as_ref()
-                .is_some_and(|m| m.by_kind(PLAN).is_some())
+        self.collaboration.is_some() || self.mode.as_ref().is_some_and(|m| m.by_kind(PLAN).is_some())
     }
 
     fn unattended_available(&self) -> bool {
-        self.mode
-            .as_ref()
-            .is_some_and(|m| m.by_kind(FULL_ACCESS).is_some())
+        self.mode.as_ref().is_some_and(|m| m.by_kind(FULL_ACCESS).is_some())
     }
 
     fn current_mode(&self) -> Mode {
@@ -302,11 +281,7 @@ impl<'a> Native<'a> {
             .into_iter()
             .flatten()
             .map(|s| (s.id.to_string(), s.current().to_string()))
-            .chain(
-                self.fast
-                    .iter()
-                    .map(|t| (t.id.to_string(), encoded(t.current).to_string())),
-            )
+            .chain(self.fast.iter().map(|t| (t.id.to_string(), encoded(t.current).to_string())))
             .collect()
     }
 }
@@ -395,16 +370,14 @@ pub fn resolve(
     match mode {
         Mode::Normal => {
             sets.leave_collaboration_plan(&native);
-            sets.to_normal(&native, remembered_normal)
-                .ok_or_else(unavailable)?;
+            sets.to_normal(&native, remembered_normal).ok_or_else(unavailable)?;
         }
         Mode::Plan => match (&native.mode, &native.collaboration) {
             (Some(m), _) if m.by_kind(PLAN).is_some() => {
                 sets.push(m, &m.by_kind(PLAN).expect("checked").value);
             }
             (_, Some(c)) => {
-                sets.to_normal(&native, remembered_normal)
-                    .ok_or_else(unavailable)?;
+                sets.to_normal(&native, remembered_normal).ok_or_else(unavailable)?;
                 sets.push(c, PLAN);
             }
             _ => return Err(unavailable()),
@@ -431,17 +404,12 @@ impl Sets {
 
     fn toggle(&mut self, toggle: &Toggle<'_>, on: bool) {
         if toggle.current != on {
-            self.0
-                .push((toggle.id.to_string(), encoded(on).to_string()));
+            self.0.push((toggle.id.to_string(), encoded(on).to_string()));
         }
     }
 
     fn leave_collaboration_plan(&mut self, native: &Native<'_>) {
-        if let Some(c) = native
-            .collaboration
-            .as_ref()
-            .filter(|c| c.current() == PLAN)
-        {
+        if let Some(c) = native.collaboration.as_ref().filter(|c| c.current() == PLAN) {
             if let Some(other) = c.values().find(|v| v.value != PLAN) {
                 self.push(c, &other.value);
             }
@@ -539,24 +507,16 @@ async fn write_json<T: Serialize>(db: &DatabaseConnection, key: &str, value: &T)
 }
 
 async fn load(db: &DatabaseConnection, session_id: &str) -> Stored {
-    read_json(db, &session_key(session_id))
-        .await
-        .unwrap_or_default()
+    read_json(db, &session_key(session_id)).await.unwrap_or_default()
 }
 
 /// The native values to replay when session `session_id`'s agent respawns.
-pub async fn preferred_values(
-    db: &DatabaseConnection,
-    session_id: &str,
-) -> BTreeMap<String, String> {
+pub async fn preferred_values(db: &DatabaseConnection, session_id: &str) -> BTreeMap<String, String> {
     load(db, session_id).await.values
 }
 
 /// The native options `agent` advertised most recently.
-async fn agent_catalog(
-    db: &DatabaseConnection,
-    agent: &str,
-) -> Option<Vec<SessionConfigOptionInfo>> {
+async fn agent_catalog(db: &DatabaseConnection, agent: &str) -> Option<Vec<SessionConfigOptionInfo>> {
     read_json(db, &agent_key(agent)).await
 }
 
@@ -571,17 +531,12 @@ fn model_effort_key(agent: &str) -> String {
 type ModelEfforts = BTreeMap<String, Option<SessionConfigOptionInfo>>;
 
 async fn model_efforts(db: &DatabaseConnection, agent: &str) -> ModelEfforts {
-    read_json(db, &model_effort_key(agent))
-        .await
-        .unwrap_or_default()
+    read_json(db, &model_effort_key(agent)).await.unwrap_or_default()
 }
 
 /// The effort a new session of `agent` can choose on each model that has run
 /// here (`None`: that model offers no effort).
-pub async fn effort_by_model(
-    db: &DatabaseConnection,
-    agent: &str,
-) -> BTreeMap<String, Option<ChoiceOption>> {
+pub async fn effort_by_model(db: &DatabaseConnection, agent: &str) -> BTreeMap<String, Option<ChoiceOption>> {
     model_efforts(db, agent)
         .await
         .into_iter()
@@ -597,10 +552,7 @@ pub async fn effort_by_model(
 
 /// `kept` once a session reports `reported`: the effort it reports now is
 /// what its current model offers.
-fn learn_model_effort(
-    mut kept: ModelEfforts,
-    reported: &[SessionConfigOptionInfo],
-) -> ModelEfforts {
+fn learn_model_effort(mut kept: ModelEfforts, reported: &[SessionConfigOptionInfo]) -> ModelEfforts {
     let native = Native::of(reported);
     let Some(model) = native.current_model() else {
         return kept;
@@ -621,17 +573,12 @@ fn model_fast_key(agent: &str) -> String {
 /// Fast mode belongs to the model too: per model value, whether it offers
 /// fast mode. A model not listed has not run on this host yet.
 pub async fn fast_by_model(db: &DatabaseConnection, agent: &str) -> BTreeMap<String, bool> {
-    read_json(db, &model_fast_key(agent))
-        .await
-        .unwrap_or_default()
+    read_json(db, &model_fast_key(agent)).await.unwrap_or_default()
 }
 
 /// `kept` once a session reports `reported`: whether its current model offers
 /// fast mode.
-fn learn_model_fast(
-    mut kept: BTreeMap<String, bool>,
-    reported: &[SessionConfigOptionInfo],
-) -> BTreeMap<String, bool> {
+fn learn_model_fast(mut kept: BTreeMap<String, bool>, reported: &[SessionConfigOptionInfo]) -> BTreeMap<String, bool> {
     let native = Native::of(reported);
     if let Some(model) = native.current_model() {
         kept.insert(model.to_string(), native.fast.is_some());
@@ -640,11 +587,7 @@ fn learn_model_fast(
 }
 
 /// Keep what the current model of a session reporting `reported` offers.
-async fn remember_model_report(
-    db: &DatabaseConnection,
-    agent: &str,
-    reported: &[SessionConfigOptionInfo],
-) {
+async fn remember_model_report(db: &DatabaseConnection, agent: &str, reported: &[SessionConfigOptionInfo]) {
     let efforts = learn_model_effort(model_efforts(db, agent).await, reported);
     write_json(db, &model_effort_key(agent), &efforts).await;
     let fast = learn_model_fast(fast_by_model(db, agent).await, reported);
@@ -678,11 +621,7 @@ fn with_model_effort(
 
 /// Keep what a session of `agent` reported: the agent's catalog and what its
 /// current model offers.
-pub(crate) async fn remember_agent_report(
-    db: &DatabaseConnection,
-    agent: &str,
-    reported: &[SessionConfigOptionInfo],
-) {
+pub(crate) async fn remember_agent_report(db: &DatabaseConnection, agent: &str, reported: &[SessionConfigOptionInfo]) {
     let catalog = merge_catalog(agent_catalog(db, agent).await, reported);
     write_json(db, &agent_key(agent), &catalog).await;
     remember_model_report(db, agent, reported).await;
@@ -733,10 +672,7 @@ pub fn learn_in_background(state: Arc<AppState>, agent_type: AgentType) {
     };
     {
         let mut tried = LEARN_TRIED.lock().unwrap_or_else(|e| e.into_inner());
-        if tried
-            .get(&agent_type)
-            .is_some_and(|at| at.elapsed() < LEARN_RETRY)
-        {
+        if tried.get(&agent_type).is_some_and(|at| at.elapsed() < LEARN_RETRY) {
             return;
         }
         tried.insert(agent_type, std::time::Instant::now());
@@ -747,14 +683,7 @@ pub fn learn_in_background(state: Arc<AppState>, agent_type: AgentType) {
             tracing::warn!(agent, error = %e, "[zwiim] no directory to learn agent options in");
             return;
         }
-        if let Err(e) = learn(
-            &state,
-            agent_type,
-            &agent,
-            dir.to_string_lossy().into_owned(),
-        )
-        .await
-        {
+        if let Err(e) = learn(&state, agent_type, &agent, dir.to_string_lossy().into_owned()).await {
             tracing::warn!(agent, error = %e, "[zwiim] could not learn agent options");
         }
     });
@@ -768,13 +697,8 @@ async fn learn(
 ) -> Result<(), crate::acp::error::AcpError> {
     use crate::acp::error::AcpError;
     crate::commands::acp::verify_agent_installed(agent_type).await?;
-    let env = crate::commands::acp::build_session_runtime_env(
-        &state.db,
-        agent_type,
-        None,
-        &state.data_dir,
-    )
-    .await?;
+    let env =
+        crate::commands::acp::build_session_runtime_env(&state.db, agent_type, None, &state.data_dir).await?;
     let manager = &state.connection_manager;
     let conn_id = manager
         .spawn_agent(
@@ -809,10 +733,7 @@ async fn learn_from(
     tokio::time::sleep(LEARN_GRACE).await;
     let (reported, commands) = {
         let s = session.read().await;
-        (
-            s.config_options.clone().unwrap_or_default(),
-            s.available_commands.clone(),
-        )
+        (s.config_options.clone().unwrap_or_default(), s.available_commands.clone())
     };
     if !commands.is_empty() {
         crate::session_commands::remember(db, agent, &commands).await;
@@ -847,12 +768,7 @@ async fn learn_from(
             continue;
         }
         tokio::time::sleep(LEARN_GRACE).await;
-        let now = session
-            .read()
-            .await
-            .config_options
-            .clone()
-            .unwrap_or_default();
+        let now = session.read().await.config_options.clone().unwrap_or_default();
         remember_model_report(db, agent, &now).await;
     }
     Ok(())
@@ -913,8 +829,7 @@ async fn rewinds_chat(db: &DatabaseConnection, row: &conversation::Model) -> boo
 
 /// Whether an agent of wire type `agent_type` can have a chat rewound.
 fn agent_rewinds_chat(agent_type: &str) -> bool {
-    crate::models::agent::AgentType::from_wire(agent_type)
-        .is_some_and(crate::session::can_rewind_chat)
+    crate::models::agent::AgentType::from_wire(agent_type).is_some_and(crate::session::can_rewind_chat)
 }
 
 /// `idle_options` for session `stored` of `agent`, with the effort and fast
@@ -928,10 +843,7 @@ async fn idle_view(
     model: Option<&str>,
 ) -> Option<Vec<SessionConfigOptionInfo>> {
     let options = idle_options(agent_catalog(db, agent).await?, stored);
-    let current = Native::of(&options)
-        .model
-        .as_ref()
-        .map(|m| m.current().to_string());
+    let current = Native::of(&options).model.as_ref().map(|m| m.current().to_string());
     let Some(model) = model.map(str::to_string).or(current) else {
         return Some(options);
     };
@@ -947,26 +859,17 @@ async fn idle_view(
 /// current values belong to whichever session advertised last, and a new agent
 /// never starts in another session's plan or full-access mode — then the
 /// session's own values replayed on top.
-fn idle_options(
-    mut catalog: Vec<SessionConfigOptionInfo>,
-    stored: &Stored,
-) -> Vec<SessionConfigOptionInfo> {
+fn idle_options(mut catalog: Vec<SessionConfigOptionInfo>, stored: &Stored) -> Vec<SessionConfigOptionInfo> {
     let (mode_id, normal, collaboration) = {
         let native = Native::of(&catalog);
         (
             native.mode.as_ref().map(|m| m.id.to_string()),
-            native
-                .normal_value(stored.normal_mode.as_deref())
-                .map(str::to_string),
+            native.normal_value(stored.normal_mode.as_deref()).map(str::to_string),
             native
                 .collaboration
                 .as_ref()
                 .filter(|c| c.current() == PLAN)
-                .and_then(|c| {
-                    c.values()
-                        .find(|v| v.value != PLAN)
-                        .map(|v| (c.id.to_string(), v.value.clone()))
-                }),
+                .and_then(|c| c.values().find(|v| v.value != PLAN).map(|v| (c.id.to_string(), v.value.clone()))),
         )
     };
     for option in &mut catalog {
@@ -1028,15 +931,7 @@ pub async fn change(
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
-        return apply_live(
-            connections,
-            &connection_id,
-            &state,
-            &options,
-            request,
-            stored.normal_mode.as_deref(),
-        )
-        .await;
+        return apply_live(connections, &connection_id, &state, &options, request, stored.normal_mode.as_deref()).await;
     }
     // Effort is resolved against the requested model's own.
     let options = idle_view(db, &row.agent_type, &stored, request.model.as_deref())
@@ -1049,23 +944,15 @@ pub async fn change(
     }
     remember_normal(&mut next, &options);
     // A session keeps only an effort and fast mode its model offers.
-    let view = idle_view(db, &row.agent_type, &next, None)
-        .await
-        .unwrap_or_default();
+    let view = idle_view(db, &row.agent_type, &next, None).await.unwrap_or_default();
     if Native::of(&view).fast.is_none() {
         next.values.remove(FAST_ID);
     }
     let offered = Native::of(&view).effort.map(|e| (e.id.to_string(), e));
     let catalog = agent_catalog(db, &row.agent_type).await.unwrap_or_default();
-    for effort_id in catalog
-        .iter()
-        .filter(|o| o.category.as_deref() == Some(EFFORT_CATEGORY))
-        .map(|o| &o.id)
-    {
+    for effort_id in catalog.iter().filter(|o| o.category.as_deref() == Some(EFFORT_CATEGORY)).map(|o| &o.id) {
         let kept = next.values.get(effort_id).is_some_and(|value| {
-            offered
-                .as_ref()
-                .is_some_and(|(id, e)| id == effort_id && e.find(value).is_some())
+            offered.as_ref().is_some_and(|(id, e)| id == effort_id && e.find(value).is_some())
         });
         if !kept {
             next.values.remove(effort_id);
@@ -1078,7 +965,10 @@ pub async fn change(
 /// Wait (bounded) until the agent holds every value in `sets` or stops
 /// answering, so the caller reads back what the agent actually settled on —
 /// including a value it refused.
-async fn settle(state: &tokio::sync::RwLock<crate::acp::SessionState>, sets: &[(String, String)]) {
+async fn settle(
+    state: &tokio::sync::RwLock<crate::acp::SessionState>,
+    sets: &[(String, String)],
+) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut errors_before = None;
     while std::time::Instant::now() < deadline {
@@ -1167,8 +1057,7 @@ pub async fn preferred_for_start(
             select.current_value.clear();
         }
     }
-    let mut values: BTreeMap<String, String> =
-        resolve(&catalog, request, None)?.into_iter().collect();
+    let mut values: BTreeMap<String, String> = resolve(&catalog, request, None)?.into_iter().collect();
     // A boolean has no empty value to clear: send a requested one either way.
     if let (Some(on), Some(fast)) = (request.fast, Native::of(&catalog).fast) {
         values.insert(fast.id.to_string(), encoded(on).to_string());
@@ -1179,15 +1068,8 @@ pub async fn preferred_for_start(
 /// Record the values a new session was started with, so it reads right
 /// before its agent first reports. The tracker's first report replaces them;
 /// an entry it already wrote is left alone.
-pub async fn remember_start(
-    db: &DatabaseConnection,
-    session_id: &str,
-    values: BTreeMap<String, String>,
-) {
-    if read_json::<Stored>(db, &session_key(session_id))
-        .await
-        .is_some()
-    {
+pub async fn remember_start(db: &DatabaseConnection, session_id: &str, values: BTreeMap<String, String>) {
+    if read_json::<Stored>(db, &session_key(session_id)).await.is_some() {
         return;
     }
     let stored = Stored {
@@ -1199,11 +1081,7 @@ pub async fn remember_start(
 
 /// Replace what session `session_id` holds with the `values` it starts with,
 /// for a session that moved to another agent before it ever ran.
-pub async fn restart_with(
-    db: &DatabaseConnection,
-    session_id: &str,
-    values: BTreeMap<String, String>,
-) {
+pub async fn restart_with(db: &DatabaseConnection, session_id: &str, values: BTreeMap<String, String>) {
     let stored = Stored {
         values,
         normal_mode: None,
@@ -1260,33 +1138,16 @@ async fn apply_live(
         fast: None,
         ..request.clone()
     };
-    set_all(
-        connections,
-        connection_id,
-        state,
-        &resolve(options, &rest, remembered_normal)?,
-    )
-    .await?;
+    set_all(connections, connection_id, state, &resolve(options, &rest, remembered_normal)?).await?;
     let Some(on) = request.fast else {
         return Ok(());
     };
-    let now = state
-        .read()
-        .await
-        .config_options
-        .clone()
-        .unwrap_or_default();
+    let now = state.read().await.config_options.clone().unwrap_or_default();
     let fast = OptionsRequest {
         fast: Some(on),
         ..Default::default()
     };
-    set_all(
-        connections,
-        connection_id,
-        state,
-        &resolve(&now, &fast, None)?,
-    )
-    .await
+    set_all(connections, connection_id, state, &resolve(&now, &fast, None)?).await
 }
 
 async fn set_all(
@@ -1483,10 +1344,7 @@ pub(crate) mod tests {
             can_rewind_chat: Some(false),
             ..Default::default()
         };
-        assert_eq!(
-            serde_json::to_value(known).unwrap()["can_rewind_chat"],
-            false
-        );
+        assert_eq!(serde_json::to_value(known).unwrap()["can_rewind_chat"], false);
     }
 
     #[tokio::test]
@@ -1557,21 +1415,14 @@ pub(crate) mod tests {
                     value("acceptEdits", "Accept edits", Some("standard")),
                     value("plan", "Plan", Some("plan")),
                     value("auto", "Auto", Some("auto_review")),
-                    value(
-                        "bypassPermissions",
-                        "Bypass permissions",
-                        Some("full_access"),
-                    ),
+                    value("bypassPermissions", "Bypass permissions", Some("full_access")),
                 ],
             ),
             select(
                 "model",
                 "model",
                 "opus[1m]",
-                vec![
-                    value("opus[1m]", "Opus 5", None),
-                    value("haiku", "Haiku 4.5", None),
-                ],
+                vec![value("opus[1m]", "Opus 5", None), value("haiku", "Haiku 4.5", None)],
             ),
             select(
                 "effort",
@@ -1617,17 +1468,9 @@ pub(crate) mod tests {
                 "collaboration_mode",
                 "collaboration_mode",
                 collaboration,
-                vec![
-                    value("default", "Default", None),
-                    value("plan", "Plan", None),
-                ],
+                vec![value("default", "Default", None), value("plan", "Plan", None)],
             ),
-            select(
-                "model",
-                "model",
-                "gpt-5.5",
-                vec![value("gpt-5.5", "GPT-5.5", None)],
-            ),
+            select("model", "model", "gpt-5.5", vec![value("gpt-5.5", "GPT-5.5", None)]),
         ]
     }
 
@@ -1639,10 +1482,7 @@ pub(crate) mod tests {
     }
 
     fn sets(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect()
+        pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
     }
 
     #[test]
@@ -1654,14 +1494,8 @@ pub(crate) mod tests {
         let mode = p.mode.unwrap();
         assert_eq!(mode.current, Mode::Normal);
         assert_eq!(mode.label, "Manual");
-        assert_eq!(
-            mode.available,
-            vec![Mode::Normal, Mode::Plan, Mode::Unattended]
-        );
-        assert_eq!(
-            project(&claude("bypassPermissions")).mode.unwrap().current,
-            Mode::Unattended
-        );
+        assert_eq!(mode.available, vec![Mode::Normal, Mode::Plan, Mode::Unattended]);
+        assert_eq!(project(&claude("bypassPermissions")).mode.unwrap().current, Mode::Unattended);
         assert_eq!(project(&claude("plan")).mode.unwrap().current, Mode::Plan);
         // Auto-review is the agent's own normal operation, not unattended.
         assert_eq!(project(&claude("auto")).mode.unwrap().current, Mode::Normal);
@@ -1683,10 +1517,7 @@ pub(crate) mod tests {
         assert_eq!(mode.current, Mode::Plan);
         assert_eq!(mode.label, "Plan");
         assert!(p.effort.is_none());
-        assert_eq!(
-            project(&codex("agent", "default")).mode.unwrap().current,
-            Mode::Normal
-        );
+        assert_eq!(project(&codex("agent", "default")).mode.unwrap().current, Mode::Normal);
     }
 
     #[test]
@@ -1696,9 +1527,7 @@ pub(crate) mod tests {
         let mode = project(&options).mode.unwrap();
         assert_eq!(mode.available, vec![Mode::Normal, Mode::Plan]);
         assert_eq!(
-            resolve(&options, &req(Mode::Unattended), None)
-                .unwrap_err()
-                .code,
+            resolve(&options, &req(Mode::Unattended), None).unwrap_err().code,
             "option_unavailable"
         );
     }
@@ -1712,10 +1541,7 @@ pub(crate) mod tests {
 
     #[test]
     fn resolves_claude_modes() {
-        assert_eq!(
-            resolve(&claude("default"), &req(Mode::Plan), None).unwrap(),
-            sets(&[("mode", "plan")])
-        );
+        assert_eq!(resolve(&claude("default"), &req(Mode::Plan), None).unwrap(), sets(&[("mode", "plan")]));
         assert_eq!(
             resolve(&claude("default"), &req(Mode::Unattended), None).unwrap(),
             sets(&[("mode", "bypassPermissions")])
@@ -1731,9 +1557,7 @@ pub(crate) mod tests {
             sets(&[("mode", "default")])
         );
         // Already normal: nothing to send.
-        assert!(resolve(&claude("acceptEdits"), &req(Mode::Normal), None)
-            .unwrap()
-            .is_empty());
+        assert!(resolve(&claude("acceptEdits"), &req(Mode::Normal), None).unwrap().is_empty());
     }
 
     #[test]
@@ -1743,20 +1567,12 @@ pub(crate) mod tests {
             sets(&[("collaboration_mode", "plan")])
         );
         assert_eq!(
-            resolve(
-                &codex("agent-full-access", "default"),
-                &req(Mode::Plan),
-                Some("agent")
-            )
-            .unwrap(),
+            resolve(&codex("agent-full-access", "default"), &req(Mode::Plan), Some("agent")).unwrap(),
             sets(&[("mode", "agent"), ("collaboration_mode", "plan")])
         );
         assert_eq!(
             resolve(&codex("agent", "plan"), &req(Mode::Unattended), None).unwrap(),
-            sets(&[
-                ("collaboration_mode", "default"),
-                ("mode", "agent-full-access")
-            ])
+            sets(&[("collaboration_mode", "default"), ("mode", "agent-full-access")])
         );
         assert_eq!(
             resolve(&codex("agent", "plan"), &req(Mode::Normal), None).unwrap(),
@@ -1765,12 +1581,7 @@ pub(crate) mod tests {
         // Leaving full access without a remembered mode lands on "Workspace
         // access", never on 2.x's real read-only sandbox listed before it.
         assert_eq!(
-            resolve(
-                &codex("agent-full-access", "default"),
-                &req(Mode::Normal),
-                None
-            )
-            .unwrap(),
+            resolve(&codex("agent-full-access", "default"), &req(Mode::Normal), None).unwrap(),
             sets(&[("mode", "workspace-write")])
         );
     }
@@ -1804,22 +1615,13 @@ pub(crate) mod tests {
         // The catalog was last advertised by a session running unattended.
         let catalog = claude("bypassPermissions");
         let fresh = Stored::default();
-        assert_eq!(
-            project(&idle_options(catalog.clone(), &fresh))
-                .mode
-                .unwrap()
-                .current,
-            Mode::Normal
-        );
+        assert_eq!(project(&idle_options(catalog.clone(), &fresh)).mode.unwrap().current, Mode::Normal);
         // Its own stored mode still wins.
         let own = Stored {
             values: [("mode".to_string(), "plan".to_string())].into(),
             normal_mode: None,
         };
-        assert_eq!(
-            project(&idle_options(catalog, &own)).mode.unwrap().current,
-            Mode::Plan
-        );
+        assert_eq!(project(&idle_options(catalog, &own)).mode.unwrap().current, Mode::Plan);
     }
 
     #[test]
@@ -1837,23 +1639,11 @@ pub(crate) mod tests {
     #[test]
     fn maps_claude_plan_exit_choices_to_modes() {
         let claude = AgentType::ClaudeCode;
-        assert_eq!(
-            mode_after_plan_exit(claude, "exit-plan-default"),
-            Some("default")
-        );
-        assert_eq!(
-            mode_after_plan_exit(claude, "exit-plan-accept-edits"),
-            Some("acceptEdits")
-        );
-        assert_eq!(
-            mode_after_plan_exit(claude, "exit-plan-bypass"),
-            Some("bypassPermissions")
-        );
+        assert_eq!(mode_after_plan_exit(claude, "exit-plan-default"), Some("default"));
+        assert_eq!(mode_after_plan_exit(claude, "exit-plan-accept-edits"), Some("acceptEdits"));
+        assert_eq!(mode_after_plan_exit(claude, "exit-plan-bypass"), Some("bypassPermissions"));
         assert_eq!(mode_after_plan_exit(claude, "reject"), None);
-        assert_eq!(
-            mode_after_plan_exit(AgentType::Codex, "exit-plan-default"),
-            None
-        );
+        assert_eq!(mode_after_plan_exit(AgentType::Codex, "exit-plan-default"), None);
     }
 
     #[test]
@@ -1862,10 +1652,7 @@ pub(crate) mod tests {
         stored.values = Native::of(&claude("acceptEdits")).tracked_values();
         remember_normal(&mut stored, &claude("acceptEdits"));
         assert_eq!(stored.normal_mode.as_deref(), Some("acceptEdits"));
-        assert_eq!(
-            stored.values.get("mode").map(String::as_str),
-            Some("acceptEdits")
-        );
+        assert_eq!(stored.values.get("mode").map(String::as_str), Some("acceptEdits"));
         assert_eq!(stored.values.get("fast").map(String::as_str), Some("false"));
         stored.values = Native::of(&claude("plan")).tracked_values();
         remember_normal(&mut stored, &claude("plan"));
@@ -1873,10 +1660,7 @@ pub(crate) mod tests {
     }
 
     /// `options` with fast mode switched `on`.
-    fn with_fast(
-        mut options: Vec<SessionConfigOptionInfo>,
-        on: bool,
-    ) -> Vec<SessionConfigOptionInfo> {
+    fn with_fast(mut options: Vec<SessionConfigOptionInfo>, on: bool) -> Vec<SessionConfigOptionInfo> {
         for option in &mut options {
             if let SessionConfigKindInfo::Boolean(b) = &mut option.kind {
                 b.current_value = on;
@@ -1892,23 +1676,13 @@ pub(crate) mod tests {
             ..Default::default()
         };
         assert_eq!(project(&claude("default")).fast, Some(false));
-        assert_eq!(
-            project(&with_fast(claude("default"), true)).fast,
-            Some(true)
-        );
+        assert_eq!(project(&with_fast(claude("default"), true)).fast, Some(true));
         assert_eq!(project(&codex("agent", "default")).fast, None);
 
-        assert_eq!(
-            resolve(&claude("default"), &fast(true), None).unwrap(),
-            sets(&[("fast", "true")])
-        );
-        assert!(resolve(&claude("default"), &fast(false), None)
-            .unwrap()
-            .is_empty());
+        assert_eq!(resolve(&claude("default"), &fast(true), None).unwrap(), sets(&[("fast", "true")]));
+        assert!(resolve(&claude("default"), &fast(false), None).unwrap().is_empty());
         // Off is what an agent without fast mode runs already; on is refused.
-        assert!(resolve(&codex("agent", "default"), &fast(false), None)
-            .unwrap()
-            .is_empty());
+        assert!(resolve(&codex("agent", "default"), &fast(false), None).unwrap().is_empty());
         let err = resolve(&codex("agent", "default"), &fast(true), None).unwrap_err();
         assert_eq!(err.details.unwrap()["option"], "fast");
     }
@@ -1917,10 +1691,7 @@ pub(crate) mod tests {
     fn fast_mode_is_replayed_like_the_other_values() {
         let values = Native::of(&with_fast(claude("default"), true)).tracked_values();
         assert_eq!(values.get("fast").map(String::as_str), Some("true"));
-        assert_eq!(
-            project(&overlay(claude("default"), &values)).fast,
-            Some(true)
-        );
+        assert_eq!(project(&overlay(claude("default"), &values)).fast, Some(true));
     }
 
     /// Claude on Haiku as captured live: the model switched, no effort, no fast.
@@ -1976,10 +1747,7 @@ pub(crate) mod tests {
     fn learns_the_effort_each_model_offers() {
         let efforts = learn_model_effort(ModelEfforts::new(), &claude("default"));
         let efforts = learn_model_effort(efforts, &claude_on_haiku());
-        assert_eq!(
-            efforts.get("opus[1m]").unwrap().as_ref().unwrap().id,
-            "effort"
-        );
+        assert_eq!(efforts.get("opus[1m]").unwrap().as_ref().unwrap().id, "effort");
         assert!(efforts.get("haiku").unwrap().is_none());
         // Another Opus report updates Opus only.
         let efforts = learn_model_effort(efforts, &claude("plan"));
@@ -2002,20 +1770,10 @@ pub(crate) mod tests {
 
         let listed = effort_by_model(&db.conn, "claude_code").await;
         let opus = listed.get("opus[1m]").unwrap().as_ref().unwrap();
-        assert_eq!(
-            opus.values
-                .iter()
-                .map(|v| v.value.as_str())
-                .collect::<Vec<_>>(),
-            ["low", "high"]
-        );
+        assert_eq!(opus.values.iter().map(|v| v.value.as_str()).collect::<Vec<_>>(), ["low", "high"]);
         assert_eq!(listed.get("haiku"), Some(&None));
         // The agent-wide view keeps effort for the models that have it.
-        assert!(for_new_session(&db.conn, "claude_code")
-            .await
-            .unwrap()
-            .effort
-            .is_some());
+        assert!(for_new_session(&db.conn, "claude_code").await.unwrap().effort.is_some());
 
         // Haiku with an effort is refused up front instead of silently dropped…
         let err = preferred_for_start(&db.conn, claude_code, &start("haiku", Some("low")))
@@ -2024,10 +1782,7 @@ pub(crate) mod tests {
         assert_eq!(err.code, "option_unavailable");
         assert_eq!(err.details.unwrap()["option"], "effort");
         // …Haiku alone starts, and a model with effort still gets it.
-        let haiku = preferred_for_start(&db.conn, claude_code, &start("haiku", None))
-            .await
-            .unwrap()
-            .unwrap();
+        let haiku = preferred_for_start(&db.conn, claude_code, &start("haiku", None)).await.unwrap().unwrap();
         assert_eq!(haiku.get("model").map(String::as_str), Some("haiku"));
         assert!(!haiku.contains_key("effort"));
         let opus = preferred_for_start(&db.conn, claude_code, &start("opus[1m]", Some("low")))
@@ -2056,20 +1811,11 @@ pub(crate) mod tests {
         remember_agent_report(&db.conn, "claude_code", &claude_on_haiku()).await;
 
         let listed = fast_by_model(&db.conn, "claude_code").await;
-        assert_eq!(
-            listed,
-            BTreeMap::from([("haiku".into(), false), ("opus[1m]".into(), true)])
-        );
+        assert_eq!(listed, BTreeMap::from([("haiku".into(), false), ("opus[1m]".into(), true)]));
         // The last session ran Haiku: a new one shows none, then off on Opus.
-        assert_eq!(
-            for_new_session(&db.conn, "claude_code").await.unwrap().fast,
-            None
-        );
+        assert_eq!(for_new_session(&db.conn, "claude_code").await.unwrap().fast, None);
         remember_agent_report(&db.conn, "claude_code", &with_fast(claude("default"), true)).await;
-        assert_eq!(
-            for_new_session(&db.conn, "claude_code").await.unwrap().fast,
-            Some(false)
-        );
+        assert_eq!(for_new_session(&db.conn, "claude_code").await.unwrap().fast, Some(false));
 
         // Off is sent even where the agent's last session held it off.
         remember_agent_report(&db.conn, "claude_code", &claude("default")).await;

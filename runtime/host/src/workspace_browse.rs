@@ -430,9 +430,6 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
         let made = create_folder(&home, &segs(&["locked"]), "new");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(matches!(
-            made.unwrap_err().code,
-            AppErrorCode::PermissionDenied
-        ));
+        assert!(matches!(made.unwrap_err().code, AppErrorCode::PermissionDenied));
     }
 }

@@ -663,15 +663,7 @@ mod tests {
         let emitter = EventEmitter::Noop;
 
         // Nothing outstanding yet: an ordinary event announces nothing.
-        emit_with_state(
-            &state,
-            &emitter,
-            AcpEvent::ContentDelta {
-                text: "hi".into(),
-                parent_tool_use_id: None,
-            },
-        )
-        .await;
+        emit_with_state(&state, &emitter, AcpEvent::ContentDelta { text: "hi".into(), parent_tool_use_id: None }).await;
         assert!(background_changes(&*state.read().await).is_empty());
 
         // A launch moves the count: one change event, sequenced right after it.
@@ -682,23 +674,12 @@ mod tests {
         assert_eq!(changes[0].1.outstanding, 1);
         assert_eq!(changes[0].1.tasks[0].label, "Run the build");
         assert_eq!(changes[0].1.tasks[0].state, "running");
-        assert_eq!(
-            changes[0].1.tasks[0].tool_call_id.as_deref(),
-            Some("call_launch")
-        );
+        assert_eq!(changes[0].1.tasks[0].tool_call_id.as_deref(), Some("call_launch"));
         assert_eq!(state.read().await.event_seq, 3);
 
         // Progress that changes nothing visible is not re-announced.
         emit_with_state(&state, &emitter, async_state("t1", "running")).await;
-        emit_with_state(
-            &state,
-            &emitter,
-            AcpEvent::ContentDelta {
-                text: "more".into(),
-                parent_tool_use_id: None,
-            },
-        )
-        .await;
+        emit_with_state(&state, &emitter, AcpEvent::ContentDelta { text: "more".into(), parent_tool_use_id: None }).await;
         assert_eq!(background_changes(&*state.read().await).len(), 1);
 
         // Settling drains it: one more change, back to zero.
@@ -762,9 +743,7 @@ mod tests {
             .unwrap_or_default()
             .iter()
             .filter_map(|e| match &e.payload {
-                AcpEvent::BackgroundChanged {
-                    history_generation, ..
-                } => Some(*history_generation),
+                AcpEvent::BackgroundChanged { history_generation, .. } => Some(*history_generation),
                 _ => None,
             })
             .collect()
@@ -884,10 +863,7 @@ mod tests {
         let events = s.recent_events_after(before).unwrap_or_default();
         assert_eq!(events.len(), 2, "{events:?}");
         assert_eq!(events[0].seq, before + 1);
-        assert!(matches!(
-            &events[0].payload,
-            AcpEvent::Error { code: None, .. }
-        ));
+        assert!(matches!(&events[0].payload, AcpEvent::Error { code: None, .. }));
         assert_eq!(events[1].seq, before + 2);
         assert!(matches!(
             &events[1].payload,
@@ -903,10 +879,7 @@ mod tests {
             .map(|e| crate::protocol::events::project_envelope("s", None, e).expect("projected"))
             .collect();
         assert_eq!(projected[0].kind, "agent.error");
-        assert!(projected[0]
-            .payload
-            .get("code")
-            .is_none_or(|c| c != "agent_unreachable"));
+        assert!(projected[0].payload.get("code").is_none_or(|c| c != "agent_unreachable"));
         assert_eq!(projected[1].kind, "agent.error");
         assert_eq!(projected[1].payload["code"], "agent_unreachable");
     }
@@ -918,15 +891,7 @@ mod tests {
         let state = fresh_state();
         let emitter = EventEmitter::Noop;
         state.write().await.background_outstanding = 1;
-        emit_with_state(
-            &state,
-            &emitter,
-            AcpEvent::ContentDelta {
-                text: "x".into(),
-                parent_tool_use_id: None,
-            },
-        )
-        .await;
+        emit_with_state(&state, &emitter, AcpEvent::ContentDelta { text: "x".into(), parent_tool_use_id: None }).await;
         assert!(background_changes(&*state.read().await).is_empty());
     }
 
@@ -942,35 +907,17 @@ mod tests {
 
         // A turn that ends with nothing outstanding is not waiting.
         emit_with_state(&state, &emitter, turn_end()).await;
-        assert!(state
-            .read()
-            .await
-            .to_snapshot()
-            .background
-            .waiting_since
-            .is_none());
+        assert!(state.read().await.to_snapshot().background.waiting_since.is_none());
 
         // Mid-turn launch: outstanding, but the turn is still working.
         emit_with_state(&state, &emitter, async_spawn("t1", "Run the build")).await;
-        assert!(state
-            .read()
-            .await
-            .to_snapshot()
-            .background
-            .waiting_since
-            .is_none());
+        assert!(state.read().await.to_snapshot().background.waiting_since.is_none());
 
         // The turn ends with the task outstanding: waiting from now on.
         emit_with_state(&state, &emitter, turn_end()).await;
         let view = state.read().await.to_snapshot().background;
-        let since = view
-            .waiting_since
-            .clone()
-            .expect("waiting after the turn ended");
-        assert!(
-            chrono::DateTime::parse_from_rfc3339(&since).is_ok(),
-            "{since}"
-        );
+        let since = view.waiting_since.clone().expect("waiting after the turn ended");
+        assert!(chrono::DateTime::parse_from_rfc3339(&since).is_ok(), "{since}");
         let last = background_changes(&*state.read().await).pop().unwrap().1;
         assert_eq!(last.waiting_since.as_deref(), Some(since.as_str()));
 
@@ -982,22 +929,8 @@ mod tests {
         // A new user turn also ends it.
         emit_with_state(&state, &emitter, async_spawn("t2", "Watch the logs")).await;
         emit_with_state(&state, &emitter, turn_end()).await;
-        assert!(state
-            .read()
-            .await
-            .to_snapshot()
-            .background
-            .waiting_since
-            .is_some());
-        emit_with_state(
-            &state,
-            &emitter,
-            AcpEvent::UserMessage {
-                message_id: "m2".into(),
-                blocks: vec![],
-            },
-        )
-        .await;
+        assert!(state.read().await.to_snapshot().background.waiting_since.is_some());
+        emit_with_state(&state, &emitter, AcpEvent::UserMessage { message_id: "m2".into(), blocks: vec![] }).await;
         let view = state.read().await.to_snapshot().background;
         assert_eq!(view.outstanding, 1);
         assert!(view.waiting_since.is_none());
@@ -1010,20 +943,8 @@ mod tests {
         let g0 = state.read().await.history_generation;
         assert!(g0 > 0 && g0 < 1 << 53, "a JavaScript-safe generation: {g0}");
 
-        emit_with_state(
-            &state,
-            &emitter,
-            AcpEvent::ContentDelta {
-                text: "x".into(),
-                parent_tool_use_id: None,
-            },
-        )
-        .await;
-        assert_eq!(
-            state.read().await.history_generation,
-            g0,
-            "mid-turn output leaves history alone"
-        );
+        emit_with_state(&state, &emitter, AcpEvent::ContentDelta { text: "x".into(), parent_tool_use_id: None }).await;
+        assert_eq!(state.read().await.history_generation, g0, "mid-turn output leaves history alone");
 
         emit_with_state(
             &state,
@@ -1042,29 +963,11 @@ mod tests {
         let g2 = state.read().await.history_generation;
         assert!(g2 > g1);
 
-        emit_with_state(
-            &state,
-            &emitter,
-            AcpEvent::SessionStarted {
-                session_id: "a".into(),
-            },
-        )
-        .await;
+        emit_with_state(&state, &emitter, AcpEvent::SessionStarted { session_id: "a".into() }).await;
         let g3 = state.read().await.history_generation;
         assert!(g3 > g2, "attaching to a (forked) agent session");
-        emit_with_state(
-            &state,
-            &emitter,
-            AcpEvent::SessionStarted {
-                session_id: "a".into(),
-            },
-        )
-        .await;
-        assert_eq!(
-            state.read().await.history_generation,
-            g3,
-            "a repeat of the same session"
-        );
+        emit_with_state(&state, &emitter, AcpEvent::SessionStarted { session_id: "a".into() }).await;
+        assert_eq!(state.read().await.history_generation, g3, "a repeat of the same session");
     }
 
     #[tokio::test]
@@ -1258,11 +1161,7 @@ mod tests {
         assert_eq!(p["kind"], "deleted");
         assert_eq!(p["id"], 3);
 
-        emit_event(
-            &emitter,
-            FOLDER_GROUP_CHANGED_EVENT,
-            FolderGroupChange::Layout,
-        );
+        emit_event(&emitter, FOLDER_GROUP_CHANGED_EVENT, FolderGroupChange::Layout);
         let evt = rx.try_recv().expect("layout nudge should broadcast");
         let p = &*evt.payload;
         assert_eq!(p["kind"], "layout");

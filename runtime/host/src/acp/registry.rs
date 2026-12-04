@@ -2928,7 +2928,12 @@ mod tests {
             "openclaw@2026.9.4",
             Some("24.16.0"),
         );
-        assert_npx_version(AgentType::Cline, "3.0.62", "cline@3.0.62", Some("22.0.0"));
+        assert_npx_version(
+            AgentType::Cline,
+            "3.0.62",
+            "cline@3.0.62",
+            Some("22.0.0"),
+        );
         assert_npx_version(
             AgentType::CodeBuddy,
             "2.155.0",

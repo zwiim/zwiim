@@ -37,10 +37,7 @@ pub fn read_scripts(root: &Path) -> Result<Option<BTreeMap<&'static str, String>
     let found = [
         (SETUP_SCRIPT, scripts["setup"].as_str().map(str::to_string)),
         (RUN_SCRIPT, run_script(&scripts["run"])),
-        (
-            ARCHIVE_SCRIPT,
-            scripts["archive"].as_str().map(str::to_string),
-        ),
+        (ARCHIVE_SCRIPT, scripts["archive"].as_str().map(str::to_string)),
     ];
     Ok(Some(
         found
@@ -83,9 +80,7 @@ fn shell_quote(word: &str) -> String {
 fn rename_variables(script: &str) -> String {
     VARIABLES
         .iter()
-        .fold(script.to_string(), |text, (from, to)| {
-            text.replace(from, to)
-        })
+        .fold(script.to_string(), |text, (from, to)| text.replace(from, to))
 }
 
 #[cfg(test)]
@@ -142,10 +137,7 @@ options = { cwd = "apps/web" }
         ]);
         let scripts = read_scripts(dir.path()).unwrap().unwrap();
         assert_eq!(scripts[SETUP_SCRIPT], "pnpm install");
-        assert_eq!(
-            scripts[RUN_SCRIPT],
-            r"cd 'apps/web' && pnpm 'dev' 'it'\''s'"
-        );
+        assert_eq!(scripts[RUN_SCRIPT], r"cd 'apps/web' && pnpm 'dev' 'it'\''s'");
         assert!(!scripts.contains_key(ARCHIVE_SCRIPT));
     }
 
