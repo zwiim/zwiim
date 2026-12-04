@@ -66,8 +66,8 @@ export function Tools({
   const id = connector.connector_id;
   const { run, busy } = runner;
   const [over, setOver] = useState<Over | null>(null);
-  // The tool groups opened. They start closed, so the Read / Write split shows at a glance.
-  const [openGroups, setOpenGroups] = useState<ToolGroup[]>([]);
+  // The tool groups folded away. They start open: the tools are what this tab is for.
+  const [closedGroups, setClosedGroups] = useState<ToolGroup[]>([]);
   // The custom limit being typed, while the field is open.
   const [typing, setTyping] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -248,73 +248,89 @@ export function Tools({
         </label>
       </div>
       {!tools && !failed && <p className="text-muted-foreground py-2 text-xs">Loading tools…</p>}
-      {GROUPS.map(({ group, title }) => {
-        const inGroup = shown.filter((t) => toolGroup(t) === group).sort(byWeight);
-        if (inGroup.length === 0) return null;
-        // A search shows every match.
-        const open = q !== "" || openGroups.includes(group);
-        const on = inGroup.filter((t) => t.enabled);
-        return (
-          <div key={group} className="mt-1">
-            <div className="flex h-8 items-center gap-2">
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-label={`${title}, ${inGroup.length} tool${inGroup.length === 1 ? "" : "s"}, ${on.length} on`}
-                className="text-foreground hover:text-foreground rounded-chip flex min-w-0 flex-1 items-center gap-1.5 text-ui font-semibold transition-colors duration-120"
-                onClick={() => setOpenGroups(open ? openGroups.filter((g) => g !== group) : [...openGroups, group])}
-              >
-                <ChevronRight className={cn("text-muted-foreground size-3.5 transition-transform duration-200", open && "rotate-90")} />
-                {title}
-                <span className="text-muted-foreground text-xs font-normal tabular-nums">{inGroup.length}</span>
-                <span className="text-muted-foreground ml-auto text-xs font-normal tabular-nums">
-                  {on.length} on, about {count(on.reduce((sum, t) => sum + t.estimate, 0))}
-                </span>
-              </button>
-              {/* Tools that don't say they only read count as writes: then there is nothing to allow. */}
-              {group === "read" && (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="text-brand"
-                  disabled={disabled || !grant}
-                  title={grant ? "Allow every read tool that is on" : "Allow it somewhere first"}
-                  onClick={allowRead}
-                >
-                  Allow all read
-                </Button>
-              )}
-            </div>
-            {open &&
-              inGroup.map((t) => (
-                <ToolRow
-                  key={t.name}
-                  tool={t}
-                  choice={toolChoice(t, grant)}
-                  changed={changed(t, grant)}
-                  isNew={added.includes(t.name) && !t.enabled}
-                  canAllow={grant !== null}
-                  disabled={disabled}
-                  busy={busy === t.name}
-                  opened={opened === t.name}
-                  onOpen={() => setOpened(opened === t.name ? null : t.name)}
-                  onChoose={(c) => void choose(t, c)}
-                  over={
-                    over?.tool === t.name
-                      ? {
-                          left: Math.max(0, budget - used),
-                          budget,
-                          limit: limitThatFits(t.estimate, used),
-                          onRaise: (limit) => void raise(t, over.choice, limit),
-                          onCancel: () => setOver(null),
-                        }
-                      : null
-                  }
-                />
-              ))}
-          </div>
-        );
-      })}
+      {tools && tools.length > 0 && shown.length === 0 && (
+        <p className="text-muted-foreground flex items-center gap-2 py-2 text-xs">
+          No tools match “{query.trim()}”.
+          <Button size="xs" variant="ghost" onClick={() => setQuery("")}>
+            Clear search
+          </Button>
+        </p>
+      )}
+      <div className="space-y-4">
+        {GROUPS.map(({ group, title }) => {
+          const inGroup = shown.filter((t) => toolGroup(t) === group).sort(byWeight);
+          if (inGroup.length === 0) return null;
+          // A search shows every match.
+          const open = q !== "" || !closedGroups.includes(group);
+          const on = inGroup.filter((t) => t.enabled);
+          return (
+            <section key={group}>
+              <div className="flex min-h-8 items-center gap-3">
+                <h4 className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    className="rounded-chip flex max-w-full items-baseline gap-1.5 text-left"
+                    onClick={() => setClosedGroups(open ? [...closedGroups, group] : closedGroups.filter((g) => g !== group))}
+                  >
+                    <ChevronRight
+                      aria-hidden
+                      className={cn("text-muted-foreground size-3.5 shrink-0 self-center transition-transform duration-200", open && "rotate-90")}
+                    />
+                    <span className="text-sm font-semibold">{title}</span>{" "}
+                    <span className="text-muted-foreground ms-1 truncate text-xs tabular-nums">
+                      {on.length} of {inGroup.length} on
+                      {on.length > 0 && `, about ${count(on.reduce((sum, t) => sum + t.estimate, 0))}`}
+                    </span>
+                  </button>
+                </h4>
+                {/* Tools that don't say they only read count as writes: then there is nothing to allow. */}
+                {group === "read" && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="text-brand"
+                    disabled={disabled || !grant}
+                    title={grant ? "Allow every read tool that is on" : "Allow it somewhere first"}
+                    onClick={allowRead}
+                  >
+                    Allow all read
+                  </Button>
+                )}
+              </div>
+              <div className="divide-border ms-5 divide-y">
+                {open &&
+                  inGroup.map((t) => (
+                    <ToolRow
+                      key={t.name}
+                      tool={t}
+                      choice={toolChoice(t, grant)}
+                      changed={changed(t, grant)}
+                      isNew={added.includes(t.name) && !t.enabled}
+                      canAllow={grant !== null}
+                      disabled={disabled}
+                      busy={busy === t.name}
+                      opened={opened === t.name}
+                      onOpen={() => setOpened(opened === t.name ? null : t.name)}
+                      onChoose={(c) => void choose(t, c)}
+                      over={
+                        over?.tool === t.name
+                          ? {
+                              left: Math.max(0, budget - used),
+                              budget,
+                              limit: limitThatFits(t.estimate, used),
+                              onRaise: (limit) => void raise(t, over.choice, limit),
+                              onCancel: () => setOver(null),
+                            }
+                          : null
+                      }
+                    />
+                  ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -357,8 +373,8 @@ function ToolRow({
   } | null;
 }) {
   return (
-    <div data-testid={`tool-${tool.name}`} className="hover:bg-muted rounded-control transition-colors duration-120">
-      <div className="flex min-h-10 items-center gap-2 px-2">
+    <div data-testid={`tool-${tool.name}`}>
+      <div className="flex min-h-10 items-center gap-2">
         <button
           type="button"
           className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", choice === "off" && "text-muted-foreground")}

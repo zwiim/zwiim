@@ -335,8 +335,8 @@ function connectorHost(
   return { t, state };
 }
 
-/** Groups start closed; most tests open them to reach the rows. */
-const groupHeaders = () => screen.queryAllByRole("button", { name: /^(Read|Write|Destructive), / });
+/** The Read, Write and Destructive headers, which fold their group away. */
+const groupHeaders = () => screen.queryAllByRole("button", { name: /^(Read|Write|Destructive) \d+ of / });
 
 async function mount(
   t: FakeTransport,
@@ -393,8 +393,8 @@ describe("ConnectorsDialog", () => {
     await openTools();
     expect(checked("list_issues")).toBe("Ask");
     expect(checked("delete_comment")).toBe("Off");
-    expect(screen.getByRole("button", { name: "Read, 1 tool, 1 on" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Destructive, 1 tool, 0 on" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Read 1 of 1 on, about 200" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Destructive 0 of 1 on" })).toBeTruthy();
     expect(screen.getByTestId("connector-c1").textContent).toContain("3 tools");
   });
 
@@ -404,26 +404,34 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByLabelText("Search connectors").className).not.toContain("outline-none");
   });
 
-  it("groups start closed, say what is on in each, and open on a click or a search", async () => {
+  it("groups start open as headings that say what is on in each, and fold away on a click", async () => {
     const { t } = connectorHost();
     await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("tab", { name: /^Tools/ }));
-    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
-    expect(groupHeaders().map((h) => h.getAttribute("aria-label"))).toEqual([
-      "Read, 1 tool, 1 on",
-      "Write, 1 tool, 1 on",
-      "Destructive, 1 tool, 0 on",
+    expect(screen.getAllByTestId(/^tool-/)).toHaveLength(3);
+    expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+      "2 of 3 tools on",
+      "Read 1 of 1 on, about 200",
+      "Write 1 of 1 on, about 200",
+      "Destructive 0 of 1 on",
     ]);
-    expect(groupHeaders()[0]!.textContent).toBe("Read11 on, about 200");
+    expect(groupHeaders().every((h) => h.getAttribute("aria-expanded") === "true")).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: /^Write, / }));
-    expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-create_issue"]);
-    expect(screen.getByRole("button", { name: /^Write, / }).getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: /^Write, / }));
-    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
+    const write = () => screen.getByRole("button", { name: /^Write / });
+    fireEvent.click(write());
+    expect(write().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("tool-create_issue")).toBeNull();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Search tools" }), { target: { value: "issue" } });
+    // A search shows every match, folded or not; with none, it says so.
+    const search = screen.getByRole("textbox", { name: "Search tools" });
+    fireEvent.change(search, { target: { value: "issue" } });
     expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-list_issues", "tool-create_issue"]);
+    fireEvent.change(search, { target: { value: "zebra" } });
+    expect(screen.getByText("No tools match “zebra”.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect((search as HTMLInputElement).value).toBe("");
+    fireEvent.click(write());
+    expect(screen.getAllByTestId(/^tool-/)).toHaveLength(3);
   });
 
   it("puts the heaviest tools first in each group and marks the heavy ones", async () => {
