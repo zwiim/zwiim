@@ -434,6 +434,69 @@ async fn a_blocked_host_is_recorded_and_listeners_are_told() {
 }
 
 #[tokio::test]
+async fn taking_back_a_host_closes_the_tunnel_a_child_holds_to_it() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let unit = Unit::new(None).await;
+    let origin = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = origin.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = origin.accept().await {
+            held.push(stream);
+        }
+    });
+    let rule = EndpointRule::new(
+        &format!("https://127.0.0.1:{port}"),
+        false,
+        NetworkClass::Local,
+    )
+    .unwrap();
+    unit.host.set_rules("c1", vec![rule]);
+    let cell = unit.host.rule_cell("c1");
+    let lease = unit.host.proxy.lease(
+        "c1",
+        Arc::new(move || cell.lock().unwrap().clone()) as RulesFn,
+    );
+    let proxy_url = lease.proxy_url();
+    let token = proxy_url
+        .strip_prefix("http://zwiim:")
+        .and_then(|rest| rest.split_once('@'))
+        .map(|(token, _)| token)
+        .unwrap();
+    let auth = BASE64.encode(format!("zwiim:{token}"));
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", unit.host.proxy.port()))
+        .await
+        .unwrap();
+    let target = format!("127.0.0.1:{port}");
+    stream
+        .write_all(
+            format!(
+                "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\
+                 Proxy-Authorization: Basic {auth}\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    assert!(head.starts_with(b"HTTP/1.1 200"), "{head:?}");
+
+    unit.host.set_rules("c1", Vec::new());
+
+    let mut byte = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte))
+        .await
+        .expect("the tunnel is closed");
+    assert!(matches!(read, Ok(0) | Err(_)));
+}
+
+#[tokio::test]
 async fn wipes_remove_a_session_or_the_whole_connector() {
     let unit = Unit::new(None).await;
     let dir = unit.host.dir("c1");

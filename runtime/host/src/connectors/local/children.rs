@@ -383,12 +383,14 @@ impl LocalHost {
     }
 
     /// Gives the running children of connector `id` these endpoint rules from
-    /// their next connection on, and tells listeners.
+    /// their next connection on, closes the tunnels they no longer allow, and
+    /// tells listeners.
     pub fn set_rules(&self, id: &str, rules: Vec<EndpointRule>) {
         *self
             .rule_cell(id)
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = rules;
+        self.proxy.rules_changed(id);
         self.shared.changed(id);
     }
 
@@ -472,6 +474,7 @@ impl LocalHost {
             .rule_cell(id)
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = endpoints;
+        self.proxy.rules_changed(id);
         let cell = self.rule_cell(id);
         let rules: RulesFn =
             Arc::new(move || cell.lock().unwrap_or_else(PoisonError::into_inner).clone());

@@ -325,6 +325,75 @@ async fn idle_tunnel_is_closed() {
     assert!(matches!(read, Ok(0) | Err(_)));
 }
 
+/// Whether the other end of `stream` closes, which a read answers with
+/// nothing or an error.
+async fn closes(stream: &mut TcpStream) -> bool {
+    let mut buf = [0u8; 1];
+    matches!(
+        tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf)).await,
+        Ok(Ok(0) | Err(_))
+    )
+}
+
+#[tokio::test]
+async fn dropping_lease_closes_open_tunnels() {
+    let port = echo_server().await;
+    let (proxy, _) = start(resolver(&[])).await;
+    let lease = proxy.lease(
+        "c1",
+        rules(vec![local(&format!("https://127.0.0.1:{port}"))]),
+    );
+    let request = connect_request(&format!("127.0.0.1:{port}"), Some(&basic(&token(&lease))));
+    let (mut stream, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+    stream.write_all(b"up").await.unwrap();
+    let mut echoed = [0u8; 2];
+    stream.read_exact(&mut echoed).await.unwrap();
+
+    drop(lease);
+    assert!(closes(&mut stream).await, "the tunnel outlived its lease");
+}
+
+#[tokio::test]
+async fn removing_allowed_host_closes_its_tunnel() {
+    let (kept, removed) = (echo_server().await, echo_server().await);
+    let (proxy, _) = start(resolver(&[])).await;
+    let allowed: Arc<Mutex<Vec<EndpointRule>>> = Arc::new(Mutex::new(vec![
+        local(&format!("https://127.0.0.1:{kept}")),
+        local(&format!("https://127.0.0.1:{removed}")),
+    ]));
+    let current = allowed.clone();
+    let lease = proxy.lease("c1", Arc::new(move || current.lock().unwrap().clone()));
+    let auth = basic(&token(&lease));
+    let (mut keeps, head) = send(
+        &proxy,
+        &connect_request(&format!("127.0.0.1:{kept}"), Some(&auth)),
+    )
+    .await;
+    assert_eq!(status(&head), "200", "{head}");
+    let (mut goes, head) = send(
+        &proxy,
+        &connect_request(&format!("127.0.0.1:{removed}"), Some(&auth)),
+    )
+    .await;
+    assert_eq!(status(&head), "200", "{head}");
+
+    allowed.lock().unwrap().pop();
+    // Another connector's change touches nothing here.
+    proxy.rules_changed("c2");
+    keeps.write_all(b"still").await.unwrap();
+    let mut echoed = [0u8; 5];
+    keeps.read_exact(&mut echoed).await.unwrap();
+    goes.write_all(b"still").await.unwrap();
+    goes.read_exact(&mut echoed).await.unwrap();
+
+    proxy.rules_changed("c1");
+    assert!(closes(&mut goes).await, "the tunnel outlived its rule");
+    keeps.write_all(b"still").await.unwrap();
+    keeps.read_exact(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, b"still");
+}
+
 /// An HTTP server that answers every request with `answer` and keeps the
 /// request heads it saw. Returns its port.
 async fn http_server(answer: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {

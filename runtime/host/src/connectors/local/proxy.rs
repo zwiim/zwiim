@@ -9,6 +9,9 @@
 //! Node sends even plain `http://` fetches through `CONNECT`. Plain `http://`
 //! requests are forwarded only to origins of a `local` rule, once, without
 //! following redirects. Anything else is refused.
+//!
+//! A tunnel ends with its lease, and when the connector's rules change and no
+//! longer name its origin ([`EgressProxy::rules_changed`]).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -35,6 +38,7 @@ use tokio::io::{copy_bidirectional, AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 use url::{Host, Url};
 
 use crate::connectors::egress::{EgressError, EgressGuard, EndpointRule, NetworkClass, Resolver};
@@ -69,6 +73,35 @@ struct Lease {
     connector_id: String,
     rules: RulesFn,
     tunnels: Arc<Semaphore>,
+    /// Cancelled when the lease is dropped; every tunnel's token is a child.
+    revoked: CancellationToken,
+    /// The tunnels that are open now, by number.
+    open: Mutex<HashMap<u64, OpenTunnel>>,
+    next_tunnel: AtomicU64,
+}
+
+/// Where an open tunnel goes, and how to end it.
+struct OpenTunnel {
+    url: Url,
+    cancel: CancellationToken,
+}
+
+impl Lease {
+    fn open(&self) -> std::sync::MutexGuard<'_, HashMap<u64, OpenTunnel>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Takes a tunnel off its lease's list when the tunnel ends any way.
+struct Registered {
+    lease: Arc<Lease>,
+    number: u64,
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        self.lease.open().remove(&self.number);
+    }
 }
 
 impl EgressProxy {
@@ -116,12 +149,32 @@ impl EgressProxy {
             connector_id: connector_id.to_string(),
             rules,
             tunnels: Arc::new(Semaphore::new(MAX_TUNNELS_PER_LEASE)),
+            revoked: CancellationToken::new(),
+            open: Mutex::default(),
+            next_tunnel: AtomicU64::new(0),
         });
         self.shared.leases().insert(token.clone(), lease);
         ProxyLease {
             shared: self.shared.clone(),
             port: self.port,
             token,
+        }
+    }
+}
+
+impl EgressProxy {
+    /// Connector `id`'s rules changed: closes the open tunnels of its leases
+    /// whose origin the rules no longer allow. The others go on.
+    pub fn rules_changed(&self, connector_id: &str) {
+        let leases: Vec<Arc<Lease>> = self
+            .shared
+            .leases()
+            .values()
+            .filter(|lease| lease.connector_id == connector_id)
+            .cloned()
+            .collect();
+        for lease in leases {
+            self.shared.close_disallowed(&lease);
         }
     }
 }
@@ -147,7 +200,10 @@ impl ProxyLease {
 
 impl Drop for ProxyLease {
     fn drop(&mut self) {
-        self.shared.leases().remove(&self.token);
+        let lease = self.shared.leases().remove(&self.token);
+        if let Some(lease) = lease {
+            lease.revoked.cancel();
+        }
     }
 }
 
@@ -171,18 +227,30 @@ impl Shared {
         found
     }
 
+    /// Cancels `lease`'s open tunnels whose origin its rules don't name now.
+    fn close_disallowed(&self, lease: &Lease) {
+        let guard = EgressGuard::new((lease.rules)(), self.resolver.clone());
+        for tunnel in lease.open().values() {
+            let allowed =
+                guard.check_url(&tunnel.url).is_ok() || plain_local(&guard, &tunnel.url).is_some();
+            if !allowed {
+                tunnel.cancel.cancel();
+            }
+        }
+    }
+
     async fn handle(&self, req: Request<Incoming>) -> Response<Body> {
         let Some(lease) = self.authenticate(req.headers()) else {
             return proxy_auth_required();
         };
         if req.method() == Method::CONNECT {
-            self.connect(&lease, req).await
+            self.connect(lease, req).await
         } else {
             self.forward(&lease, req).await
         }
     }
 
-    async fn connect(&self, lease: &Lease, mut req: Request<Incoming>) -> Response<Body> {
+    async fn connect(&self, lease: Arc<Lease>, mut req: Request<Incoming>) -> Response<Body> {
         let Some(url) = req.uri().authority().and_then(connect_url) else {
             return reply(StatusCode::BAD_REQUEST, "CONNECT needs host:port");
         };
@@ -191,7 +259,7 @@ impl Shared {
             Ok(_) => url,
             Err(refusal) => match plain_local(&guard, &url) {
                 Some(plain) => plain,
-                None => return self.refuse(lease, &url, refusal),
+                None => return self.refuse(&lease, &url, refusal),
             },
         };
         let Ok(permit) = lease.tunnels.clone().try_acquire_owned() else {
@@ -199,14 +267,33 @@ impl Shared {
         };
         let upstream = match connect_checked(&guard, &url).await {
             Ok(stream) => stream,
-            Err(failure) => return self.refuse(lease, &url, failure),
+            Err(failure) => return self.refuse(&lease, &url, failure),
         };
         let upgraded = hyper::upgrade::on(&mut req);
         let idle = self.idle;
+        let cancel = lease.revoked.child_token();
+        let number = lease.next_tunnel.fetch_add(1, Ordering::Relaxed);
+        lease.open().insert(
+            number,
+            OpenTunnel {
+                url,
+                cancel: cancel.clone(),
+            },
+        );
+        // The rules may have changed while the connection was made.
+        self.close_disallowed(&lease);
+        let registered = Registered { lease, number };
         tokio::spawn(async move {
             let _permit: OwnedSemaphorePermit = permit;
-            if let Ok(client) = upgraded.await {
-                tunnel(TokioIo::new(client), upstream, idle).await;
+            let _registered = registered;
+            let carry = async {
+                if let Ok(client) = upgraded.await {
+                    tunnel(TokioIo::new(client), upstream, idle).await;
+                }
+            };
+            tokio::select! {
+                _ = carry => {}
+                _ = cancel.cancelled() => {}
             }
         });
         Response::new(Body::empty())
