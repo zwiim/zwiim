@@ -38,9 +38,15 @@ const STDERR_KEEP: usize = 8 * 1024;
 /// Open files a child may have.
 #[cfg(target_os = "macos")]
 const NOFILE_LIMIT: u64 = 1024;
-/// The most files below which descriptors are marked close-on-exec.
+/// Where descriptors are marked close-on-exec at most, and where when the
+/// open ones can't be listed. A process can hold at most `kern.maxfilesperproc`
+/// (61440 on macOS).
 #[cfg(target_os = "macos")]
 const FD_SWEEP_MAX: i32 = 65_536;
+/// How far past the highest open descriptor the sweep goes, for ones opened
+/// between the look and the fork.
+#[cfg(target_os = "macos")]
+const FD_SWEEP_SLACK: i32 = 1024;
 
 /// Read-only system paths. Node starts with none of these (its libraries
 /// come from the dyld cache and the files named in its headers), so they are
@@ -647,11 +653,13 @@ fn spawn(spec: &LaunchSpec) -> Result<Child, LaunchError> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
+    // Found here, where allocating is fine: between fork and exec it isn't.
+    let sweep_to = descriptor_sweep_end();
     // SAFETY: only async-signal-safe calls (`setrlimit`, `fcntl`) run between
     // fork and exec, and nothing allocates.
     unsafe {
-        command.pre_exec(|| {
-            limit_descriptors();
+        command.pre_exec(move || {
+            limit_descriptors(sweep_to);
             Ok(())
         });
     }
@@ -675,24 +683,69 @@ fn spawn(spec: &LaunchSpec) -> Result<Child, LaunchError> {
     })
 }
 
-/// Caps open files and marks every other inherited descriptor close-on-exec,
-/// so the child sees only stdin, stdout and stderr. Marking rather than
-/// closing keeps the spawn's own error pipe working until the exec.
+/// The descriptor number below which every open descriptor of this process
+/// lies, with some room: the highest one open now, plus [`FD_SWEEP_SLACK`].
+/// Taken from the list of open descriptors, not from the limit on how many
+/// may be open, which can be lower than a descriptor opened before it was
+/// lowered. When the list can't be read, [`FD_SWEEP_MAX`].
 #[cfg(target_os = "macos")]
-fn limit_descriptors() {
+fn descriptor_sweep_end() -> i32 {
+    let size = std::mem::size_of::<libc::proc_fdinfo>() as i32;
+    // SAFETY: a null buffer asks only for the size the list needs.
+    let needed = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDLISTFDS,
+            0,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if needed <= 0 {
+        return FD_SWEEP_MAX;
+    }
+    // Room for descriptors opened since, by other threads.
+    let mut fds = vec![
+        libc::proc_fdinfo {
+            proc_fd: 0,
+            proc_fdtype: 0
+        };
+        (needed / size) as usize + 64
+    ];
+    // SAFETY: the buffer is `fds`, and its size in bytes is passed.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDLISTFDS,
+            0,
+            fds.as_mut_ptr().cast(),
+            (fds.len() as i32) * size,
+        )
+    };
+    if got <= 0 {
+        return FD_SWEEP_MAX;
+    }
+    let highest = fds[..(got / size) as usize]
+        .iter()
+        .map(|fd| fd.proc_fd)
+        .max()
+        .unwrap_or(2);
+    highest.saturating_add(FD_SWEEP_SLACK).min(FD_SWEEP_MAX)
+}
+
+/// Caps open files and marks every other inherited descriptor below
+/// `sweep_to` close-on-exec, so the child sees only stdin, stdout and stderr.
+/// Marking rather than closing keeps the spawn's own error pipe working until
+/// the exec.
+#[cfg(target_os = "macos")]
+fn limit_descriptors(sweep_to: i32) {
     let limit = libc::rlimit {
         rlim_cur: NOFILE_LIMIT,
         rlim_max: NOFILE_LIMIT,
     };
     // SAFETY: plain system calls on integers and a valid struct.
     unsafe {
-        let mut current: libc::rlimit = std::mem::zeroed();
-        let open = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut current) == 0 {
-            current.rlim_cur.min(FD_SWEEP_MAX as u64) as i32
-        } else {
-            FD_SWEEP_MAX
-        };
-        for fd in 3..open {
+        for fd in 3..sweep_to {
             libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
         }
         // Lowering the hard limit can only fail if it's already lower.

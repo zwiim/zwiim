@@ -30,6 +30,14 @@ const tools = {
       return text(`${info.isDirectory() ? "dir" : "file"} ${info.size}`);
     },
   },
+  fd_open: {
+    description: "Whether a file descriptor number is open in this process.",
+    schema: { fd: { type: "number" } },
+    run: async ({ fd }) => {
+      fs.fstatSync(fd);
+      return text("open");
+    },
+  },
   write_file: {
     description: "Writes a file.",
     schema: { path: { type: "string" }, text: { type: "string" } },

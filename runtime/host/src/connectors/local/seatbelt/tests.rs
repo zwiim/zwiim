@@ -311,7 +311,10 @@ mod real {
 
     impl Client {
         async fn start(spec: &LaunchSpec) -> Self {
-            let mut child = launch(spec).expect("launch");
+            Self::over(launch(spec).expect("launch")).await
+        }
+
+        async fn over(mut child: Child) -> Self {
             let (stdout, stdin) = child.stdio();
             let mut client = Self {
                 child,
@@ -480,6 +483,42 @@ mod real {
             .await;
         assert!(is_error && text.contains("ENOENT"), "{text}");
         client.child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn child_inherits_no_descriptor_even_above_the_soft_limit() {
+        let Some(rig) = Rig::new().await else { return };
+        // A descriptor opened without close-on-exec, then the limit on open
+        // files lowered under it, which a sweep up to the limit would miss.
+        // SAFETY: plain system calls on integers and a valid struct.
+        let (leaked, before) = unsafe {
+            let leaked = libc::fcntl(0, libc::F_DUPFD, 700);
+            assert!(leaked >= 700, "no descriptor was made");
+            let mut before: libc::rlimit = std::mem::zeroed();
+            libc::getrlimit(libc::RLIMIT_NOFILE, &mut before);
+            let lowered = libc::rlimit {
+                rlim_cur: 512,
+                rlim_max: before.rlim_max,
+            };
+            libc::setrlimit(libc::RLIMIT_NOFILE, &lowered);
+            (leaked, before)
+        };
+        let launched = launch(&rig.quiet());
+        // SAFETY: as above.
+        unsafe {
+            libc::setrlimit(libc::RLIMIT_NOFILE, &before);
+        }
+        let mut client = Client::over(launched.expect("launch")).await;
+        let (is_error, text) = client.call("fd_open", json!({ "fd": leaked })).await;
+        assert!(is_error && text.contains("EBADF"), "{text}");
+        // The three it is meant to have are there.
+        let (is_error, text) = client.call("fd_open", json!({ "fd": 1 })).await;
+        assert!(!is_error, "{text}");
+        client.child.kill().await;
+        // SAFETY: closes the descriptor made above.
+        unsafe {
+            libc::close(leaked);
+        }
     }
 
     #[tokio::test]
