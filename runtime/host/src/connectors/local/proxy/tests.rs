@@ -1,0 +1,303 @@
+//! The proxy against local TCP listeners and a resolver that answers what the
+//! test says. Nothing here touches the internet.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::*;
+use crate::connectors::egress::NetworkClass;
+
+/// Answers only the names it was given.
+struct FixedResolver(HashMap<&'static str, Vec<IpAddr>>);
+
+#[async_trait]
+impl Resolver for FixedResolver {
+    async fn lookup(&self, host: &str) -> io::Result<Vec<IpAddr>> {
+        self.0
+            .get(host)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown name"))
+    }
+}
+
+fn resolver(answers: &[(&'static str, &[&str])]) -> Arc<dyn Resolver> {
+    let map = answers
+        .iter()
+        .map(|(host, ips)| (*host, ips.iter().map(|ip| ip.parse().unwrap()).collect()))
+        .collect();
+    Arc::new(FixedResolver(map))
+}
+
+fn public(origin: &str) -> EndpointRule {
+    EndpointRule::new(origin, false, NetworkClass::Public).unwrap()
+}
+
+fn local(origin: &str) -> EndpointRule {
+    EndpointRule::new(origin, false, NetworkClass::Local).unwrap()
+}
+
+type Blocked = Arc<Mutex<Vec<(String, String)>>>;
+
+async fn start(resolver: Arc<dyn Resolver>) -> (Arc<EgressProxy>, Blocked) {
+    start_idle(resolver, IDLE_TUNNEL).await
+}
+
+async fn start_idle(resolver: Arc<dyn Resolver>, idle: Duration) -> (Arc<EgressProxy>, Blocked) {
+    let blocked = Blocked::default();
+    let seen = blocked.clone();
+    let on_blocked: OnBlocked = Arc::new(move |connector, origin| {
+        seen.lock()
+            .unwrap()
+            .push((connector.to_string(), origin.to_string()));
+    });
+    let proxy = EgressProxy::start_with(resolver, on_blocked, idle)
+        .await
+        .unwrap();
+    (proxy, blocked)
+}
+
+fn rules(rules: Vec<EndpointRule>) -> RulesFn {
+    Arc::new(move || rules.clone())
+}
+
+/// The token inside a lease's proxy URL.
+fn token(lease: &ProxyLease) -> String {
+    lease
+        .proxy_url()
+        .split(['@', ':'])
+        .nth(2)
+        .unwrap()
+        .to_string()
+}
+
+fn basic(token: &str) -> String {
+    format!("Basic {}", STANDARD.encode(format!("zwiim:{token}")))
+}
+
+/// A TCP server that echoes every byte back. Returns its port.
+async fn echo_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                while let Ok(n) = stream.read(&mut buf).await {
+                    if n == 0 || stream.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+/// Sends `head` to the proxy and reads the response head, which ends at the
+/// first blank line. The connection stays open for a tunnel.
+async fn send(proxy: &EgressProxy, head: &str) -> (TcpStream, String) {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port()))
+        .await
+        .unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    while !response.ends_with(b"\r\n\r\n") {
+        let mut byte = [0u8; 1];
+        if stream.read(&mut byte).await.unwrap() == 0 {
+            break;
+        }
+        response.push(byte[0]);
+    }
+    (stream, String::from_utf8(response).unwrap())
+}
+
+fn connect_request(target: &str, auth: Option<&str>) -> String {
+    let auth = auth
+        .map(|value| format!("Proxy-Authorization: {value}\r\n"))
+        .unwrap_or_default();
+    format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{auth}\r\n")
+}
+
+fn status(head: &str) -> &str {
+    head.split(' ').nth(1).unwrap()
+}
+
+#[tokio::test]
+async fn unknown_token_gets_407() {
+    let (proxy, blocked) = start(resolver(&[])).await;
+    let lease = proxy.lease("c1", rules(vec![local("https://127.0.0.1:9")]));
+    let target = "127.0.0.1:9";
+
+    let (_, head) = send(&proxy, &connect_request(target, None)).await;
+    assert_eq!(status(&head), "407", "{head}");
+    assert!(
+        head.contains(r#"proxy-authenticate: Basic realm="zwiim""#),
+        "{head}"
+    );
+
+    let (_, head) = send(&proxy, &connect_request(target, Some(&basic("wrong")))).await;
+    assert_eq!(status(&head), "407", "{head}");
+
+    let (_, head) = send(&proxy, &connect_request(target, Some("Bearer abc"))).await;
+    assert_eq!(status(&head), "407", "{head}");
+
+    // The real token gets past authentication (the connection then fails
+    // because nothing listens on port 9).
+    let (_, head) = send(
+        &proxy,
+        &connect_request(target, Some(&basic(&token(&lease)))),
+    )
+    .await;
+    assert_ne!(status(&head), "407", "{head}");
+    assert!(blocked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn allowed_origin_tunnels_bytes() {
+    let port = echo_server().await;
+    let (proxy, _) = start(resolver(&[("svc.test", &["127.0.0.1"])])).await;
+    let origin = format!("https://svc.test:{port}");
+    let lease = proxy.lease("c1", rules(vec![local(&origin)]));
+
+    let request = connect_request(&format!("svc.test:{port}"), Some(&basic(&token(&lease))));
+    let (mut stream, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+
+    stream.write_all(b"hello through the tunnel").await.unwrap();
+    let mut echoed = [0u8; 24];
+    stream.read_exact(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, b"hello through the tunnel");
+}
+
+#[tokio::test]
+async fn unlisted_origin_403_and_recorded() {
+    let (proxy, blocked) = start(resolver(&[("other.test", &["93.184.216.34"])])).await;
+    let lease = proxy.lease("c1", rules(vec![public("https://api.test")]));
+
+    let request = connect_request("other.test:443", Some(&basic(&token(&lease))));
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "403", "{head}");
+    assert_eq!(
+        *blocked.lock().unwrap(),
+        [("c1".to_string(), "https://other.test".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn private_address_refused_for_public_rule() {
+    let (proxy, blocked) = start(resolver(&[("api.test", &["10.0.0.5"])])).await;
+    let lease = proxy.lease("c1", rules(vec![public("https://api.test")]));
+
+    let request = connect_request("api.test:443", Some(&basic(&token(&lease))));
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "403", "{head}");
+    // The user can't fix this by allowing the host, so it isn't listed.
+    assert!(blocked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mixed_dns_answers_refused() {
+    let (proxy, _) = start(resolver(&[("api.test", &["93.184.216.34", "127.0.0.1"])])).await;
+    let lease = proxy.lease("c1", rules(vec![public("https://api.test")]));
+
+    let request = connect_request("api.test:443", Some(&basic(&token(&lease))));
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "403", "{head}");
+}
+
+#[tokio::test]
+async fn allow_takes_effect_on_next_connect() {
+    let port = echo_server().await;
+    let (proxy, blocked) = start(resolver(&[])).await;
+    let allowed: Arc<Mutex<Vec<EndpointRule>>> = Arc::default();
+    let current = allowed.clone();
+    let lease = proxy.lease("c1", Arc::new(move || current.lock().unwrap().clone()));
+    let request = connect_request(&format!("127.0.0.1:{port}"), Some(&basic(&token(&lease))));
+
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "403", "{head}");
+    assert_eq!(blocked.lock().unwrap().len(), 1);
+
+    allowed
+        .lock()
+        .unwrap()
+        .push(local(&format!("https://127.0.0.1:{port}")));
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+}
+
+#[tokio::test]
+async fn dropped_lease_token_stops_working() {
+    let port = echo_server().await;
+    let (proxy, _) = start(resolver(&[])).await;
+    let lease = proxy.lease(
+        "c1",
+        rules(vec![local(&format!("https://127.0.0.1:{port}"))]),
+    );
+    let request = connect_request(&format!("127.0.0.1:{port}"), Some(&basic(&token(&lease))));
+
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+
+    drop(lease);
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "407", "{head}");
+}
+
+#[tokio::test]
+async fn tunnels_are_limited_per_lease() {
+    let port = echo_server().await;
+    let (proxy, _) = start(resolver(&[])).await;
+    let lease = proxy.lease(
+        "c1",
+        rules(vec![local(&format!("https://127.0.0.1:{port}"))]),
+    );
+    let other = proxy.lease(
+        "c2",
+        rules(vec![local(&format!("https://127.0.0.1:{port}"))]),
+    );
+    let request = connect_request(&format!("127.0.0.1:{port}"), Some(&basic(&token(&lease))));
+
+    let mut open = Vec::new();
+    for _ in 0..MAX_TUNNELS_PER_LEASE {
+        let (stream, head) = send(&proxy, &request).await;
+        assert_eq!(status(&head), "200", "{head}");
+        open.push(stream);
+    }
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "429", "{head}");
+
+    // Another child's tunnels are counted apart.
+    let theirs = connect_request(&format!("127.0.0.1:{port}"), Some(&basic(&token(&other))));
+    let (_, head) = send(&proxy, &theirs).await;
+    assert_eq!(status(&head), "200", "{head}");
+
+    // Closing one frees a place.
+    open.pop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (_, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+}
+
+#[tokio::test]
+async fn idle_tunnel_is_closed() {
+    let port = echo_server().await;
+    let (proxy, _) = start_idle(resolver(&[]), Duration::from_millis(200)).await;
+    let lease = proxy.lease(
+        "c1",
+        rules(vec![local(&format!("https://127.0.0.1:{port}"))]),
+    );
+    let request = connect_request(&format!("127.0.0.1:{port}"), Some(&basic(&token(&lease))));
+
+    let (mut stream, head) = send(&proxy, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+    let mut buf = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf))
+        .await
+        .expect("the idle tunnel stays open");
+    assert!(matches!(read, Ok(0) | Err(_)));
+}

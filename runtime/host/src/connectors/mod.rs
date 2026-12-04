@@ -19,6 +19,7 @@ pub mod executions;
 pub mod fake_mcp;
 pub mod grants;
 pub mod import;
+pub mod local;
 pub mod mcp;
 pub mod oauth;
 pub mod policy;

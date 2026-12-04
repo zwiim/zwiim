@@ -222,6 +222,9 @@ runtime/host/src/connectors/oauth/source/tests.rs
 runtime/host/src/connectors/runtime/tests/oauth.rs
 runtime/host/src/connectors/import.rs
 runtime/host/src/connectors/import/tests.rs
+runtime/host/src/connectors/local/mod.rs
+runtime/host/src/connectors/local/proxy.rs
+runtime/host/src/connectors/local/proxy/tests.rs
 runtime/host/src/db/migration/m20261204_000001_connector_local.rs
 runtime/host/src/db/entities/connector_folder.rs
 runtime/host/src/db/entities/connector_blocked_host.rs
