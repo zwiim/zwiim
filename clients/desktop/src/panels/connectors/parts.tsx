@@ -178,13 +178,45 @@ export function Step({
   );
 }
 
+/** What a local connector is, in the words every place that adds or shows one uses. */
+export const LOCAL_LABEL = "Local · sandboxed";
+export const LOCAL_NOTE = "Runs on the Host's computer. It reaches only the folders you approve and the hosts you allow.";
+
+/** What a local server is, said once at the top of each place that adds one. */
+export function LocalNote() {
+  return (
+    <p className="text-muted-foreground text-xs">
+      <span className="text-foreground font-medium">{LOCAL_LABEL}.</span> {LOCAL_NOTE}
+    </p>
+  );
+}
+
+/** Marks a service in a list that runs on the Host's computer. */
+export function LocalTag() {
+  return <span className="bg-accent text-muted-foreground rounded-chip shrink-0 px-1.5 text-2xs font-medium">Local</span>;
+}
+
 export const INPUT =
   "bg-background ring-input focus:ring-brand text-ui rounded-control h-8 w-full px-2 font-mono ring-1 outline-none ring-inset";
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+export function Field({
+  label,
+  hint,
+  note,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  /** What a list of rows is for, said before its rows rather than after its Add button. */
+  note?: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="min-w-0 flex-1 space-y-2">
-      <div className="text-muted-foreground text-xs">{label}</div>
+      <div>
+        <div className="text-muted-foreground text-xs">{label}</div>
+        {note && <p className="text-muted-foreground text-xs">{note}</p>}
+      </div>
       {children}
       {hint && <p className="text-faint text-xs">{hint}</p>}
     </div>

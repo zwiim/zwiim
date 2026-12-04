@@ -4,7 +4,7 @@ import { hasCapability, type NewRegistryConnector, type RegistryEntry } from "@z
 import { Button } from "@/components/ui/button";
 import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
-import { Field, hostOf, INPUT, Logo } from "./parts";
+import { Field, hostOf, INPUT, LocalNote, LocalTag, Logo } from "./parts";
 import { RuntimeCard } from "./RuntimeCard";
 
 /** How long typing pauses before the Host is asked. */
@@ -135,7 +135,10 @@ function RegistryRow({ entry, onPick }: { entry: RegistryEntry; onPick(entry: Re
     <>
       <Logo name={titleOf(entry)} />
       <span className="min-w-0 flex-1">
-        <span className="text-ui block truncate font-medium">{titleOf(entry)}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="text-ui truncate font-medium">{titleOf(entry)}</span>
+          {entry.local && <LocalTag />}
+        </span>
         <span className="text-faint block truncate text-xs">{entry.description}</span>
         {blocked ? (
           <span className="text-muted-foreground block text-xs">{LOCAL_NEEDS_MACOS}</span>
@@ -228,36 +231,40 @@ export function RegistryService({
           <div className="min-w-0 flex-1">
             <div className="text-ui font-medium">{titleOf(entry)}</div>
             <div className="text-muted-foreground text-xs">{entry.description}</div>
-            <div className="text-faint truncate font-mono text-xs">
+            <div className="text-muted-foreground truncate font-mono text-xs">
               {local ? packageLine(local.package) : `${entry.url ? hostOf(entry.url) : entry.name} · ${entry.version}`}
             </div>
           </div>
         </div>
-        <p className="text-faint text-xs">
+        <p className="text-muted-foreground text-xs">
           Listed in the MCP Registry, which anyone can publish to. Zwiim hasn't checked it.
         </p>
         {local ? (
           <>
-            <p className="text-muted-foreground text-xs">
-              Local · sandboxed. Runs on the Host's computer, with no network except the hosts you allow later.
-            </p>
+            <LocalNote />
             <RuntimeCard runtime={local.package.type === "npm" ? "node" : "uv"} />
-            {local.note && <p className="text-faint text-xs">{local.note}</p>}
-            {local.env.map((v) => (
-              <Field
-                key={v.name}
-                label={v.name}
-                hint={`${v.required ? "Needed" : "Optional"}. Saved on the Host. Agents never see it.`}
-              >
-                <input
-                  type="password"
-                  aria-label={v.name}
-                  className={INPUT}
-                  value={values[v.name] ?? ""}
-                  onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
-                />
+            {local.note && <p className="text-muted-foreground text-xs">{local.note}</p>}
+            {local.env.length > 0 && (
+              <Field label="Keys and settings" note="Saved in the Host's keychain. Agents never see them.">
+                <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
+                  {local.env.map((v) => (
+                    <label key={v.name} className="flex items-center gap-2 px-4 py-2">
+                      <span className="w-40 shrink-0">
+                        <span className="text-ui block truncate font-mono">{v.name}</span>
+                        <span className="text-muted-foreground block text-xs">{v.required ? "Needed" : "Optional"}</span>
+                      </span>
+                      <input
+                        type="password"
+                        aria-label={v.name}
+                        className={INPUT}
+                        value={values[v.name] ?? ""}
+                        onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
+                      />
+                    </label>
+                  ))}
+                </div>
               </Field>
-            ))}
+            )}
           </>
         ) : needsKey ? (
           <Field label="API key" hint="Saved on the Host. Agents never see it.">

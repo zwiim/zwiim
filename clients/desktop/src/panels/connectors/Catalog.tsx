@@ -7,7 +7,7 @@ import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { asChoice, FolderRow, type FolderDraft } from "./Folders";
-import { Field, hostOf, INPUT, Logo } from "./parts";
+import { Field, hostOf, INPUT, LocalNote, LocalTag, Logo } from "./parts";
 import { RuntimeCard } from "./RuntimeCard";
 
 /** What each way of signing in says before the service is added. */
@@ -18,7 +18,6 @@ const AUTH_NOTE = {
 
 /** "Popular services": the Host's list, filtered by what is typed. */
 export function CatalogList({
-  note,
   onPick,
   onAddress,
   onRegistry,
@@ -27,7 +26,6 @@ export function CatalogList({
   onUnavailable,
   onCancel,
 }: {
-  note: React.ReactNode;
   onPick(entry: CatalogEntry): void;
   onAddress(): void;
   /** Opens the MCP Registry search; null on a Host without it. */
@@ -93,7 +91,10 @@ export function CatalogList({
             <>
               <Logo name={e.name} />
               <span className="min-w-0 flex-1">
-                <span className="text-ui block truncate font-medium">{e.name}</span>
+                <span className="flex items-center gap-1.5">
+                  <span className="text-ui truncate font-medium">{e.name}</span>
+                  {e.local && <LocalTag />}
+                </span>
                 <span className="text-faint block truncate text-xs">{e.description}</span>
                 {e.local && !canLocal && <span className="text-muted-foreground block text-xs">{LOCAL_NEEDS_MACOS}</span>}
               </span>
@@ -120,19 +121,19 @@ export function CatalogList({
           );
         })}
       </div>
-      <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
-        {note}
+      {/* Nothing is added from the list itself, so it has no "Allowed in" note: the next step says it. */}
+      <footer className="border-border flex h-14 shrink-0 items-center justify-end gap-2 border-t px-6">
         {onRegistry && (
-          <Button size="sm" variant="outline" className="ml-auto" onClick={onRegistry}>
+          <Button size="sm" variant="outline" onClick={onRegistry}>
             Search the MCP Registry
           </Button>
         )}
         {onPackage && (
-          <Button size="sm" variant="outline" className={onRegistry ? undefined : "ml-auto"} onClick={onPackage}>
-            Local package
+          <Button size="sm" variant="outline" onClick={onPackage}>
+            Add a package
           </Button>
         )}
-        <Button size="sm" variant="outline" className={onRegistry || onPackage ? undefined : "ml-auto"} onClick={onAddress}>
+        <Button size="sm" variant="outline" onClick={onAddress}>
           Add by address
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>
@@ -203,7 +204,7 @@ export function CatalogService({
           <div className="min-w-0 flex-1">
             <div className="text-ui font-medium">{entry.name}</div>
             <div className="text-muted-foreground text-xs">{entry.description}</div>
-            <div className="text-faint truncate font-mono text-xs">
+            <div className="text-muted-foreground truncate font-mono text-xs">
               {local ? packageLine(local.package) : hostOf(entry.url)}
             </div>
           </div>
@@ -211,12 +212,10 @@ export function CatalogService({
         </div>
         {local && (
           <>
-            <p className="text-muted-foreground text-xs">
-              Local · sandboxed. Runs on the Host's computer, with no network except the hosts you allow later.
-            </p>
+            <LocalNote />
             <RuntimeCard runtime={local.package.type === "npm" ? "node" : "uv"} />
             {folders.length > 0 && (
-              <Field label="Folders" hint="It sees only these folders, nothing else on this computer.">
+              <Field label="Folders" note="It sees only these folders, nothing else on this computer.">
                 <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
                   {folders.map((f, i) => (
                     <FolderRow

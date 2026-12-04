@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { ChevronRight, Loader2, Plus } from "lucide-react";
 import type { NewPackageConnector, PackageRef } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { cn } from "@/lib/utils";
 import { asChoice, FolderRow, type FolderDraft } from "./Folders";
-import { Field, INPUT } from "./parts";
+import { Field, INPUT, LocalNote } from "./parts";
 import { RuntimeCard } from "./RuntimeCard";
 
 /** How long typing pauses before the Host looks the package up. */
@@ -20,25 +21,25 @@ const shortName = (pkg: string) => pkg.split("/").pop() ?? pkg;
 /** Rows of a name and a value: settings, or keys whose values are hidden. */
 function Pairs({
   label,
-  hint,
+  note,
   secret,
   rows,
   onChange,
 }: {
   label: string;
-  hint: string;
+  note: string;
   secret: boolean;
   rows: Pair[];
   onChange(rows: Pair[]): void;
 }) {
   const set = (i: number, next: Partial<Pair>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...next } : r)));
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} note={note}>
       {rows.map((r, i) => (
         <div key={i} className="flex items-center gap-2">
           <input
             aria-label={`${label} name ${i + 1}`}
-            placeholder="NAME"
+            placeholder={secret ? "API_TOKEN" : "REGION"}
             className={INPUT}
             value={r.name}
             onChange={(e) => set(i, { name: e.target.value })}
@@ -46,7 +47,7 @@ function Pairs({
           <input
             type={secret ? "password" : "text"}
             aria-label={`${label} value ${i + 1}`}
-            placeholder="value"
+            placeholder={secret ? "" : "eu-west-1"}
             className={INPUT}
             value={r.value}
             onChange={(e) => set(i, { value: e.target.value })}
@@ -56,12 +57,20 @@ function Pairs({
           </Button>
         </div>
       ))}
-      <div>
-        <Button type="button" size="sm" variant="outline" onClick={() => onChange([...rows, { name: "", value: "" }])}>
-          Add {secret ? "key" : "setting"}
-        </Button>
-      </div>
+      <AddRow onClick={() => onChange([...rows, { name: "", value: "" }])}>Add {secret ? "key" : "setting"}</AddRow>
     </Field>
+  );
+}
+
+/** Adds a row to a list: quieter than the form's own buttons, lined up with the fields. */
+function AddRow({ onClick, children }: { onClick(): void; children: React.ReactNode }) {
+  return (
+    <div>
+      <Button type="button" size="xs" variant="ghost" className="-ml-2" onClick={onClick}>
+        <Plus />
+        {children}
+      </Button>
+    </div>
   );
 }
 
@@ -100,6 +109,7 @@ export function LocalPackage({
   const [label, setLabel] = useState("Default");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
 
   const q = pkg.trim();
   const wanted = versionTyped ? version.trim() : "";
@@ -169,30 +179,25 @@ export function LocalPackage({
   return (
     <>
       <form
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-6"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-2 pb-6"
         onSubmit={(e) => {
           e.preventDefault();
           if (ready) void submit();
         }}
       >
-        <p className="text-muted-foreground text-xs">
-          Runs a program from a package on the Host's computer, in Zwiim's sandbox. It reaches only the folders and hosts
-          you allow.
-        </p>
+        <LocalNote />
         <RuntimeCard runtime={type === "npm" ? "node" : "uv"} />
-        <div className="flex items-end gap-3">
-          <Field label="Package from">
-            <SegmentedControl<PackageRef["type"]>
-              label="Package from"
-              value={type}
-              onChange={setType}
-              options={[
-                { value: "npm", label: "npm" },
-                { value: "pypi", label: "PyPI" },
-              ]}
-            />
-          </Field>
-        </div>
+        <Field label="Package from">
+          <SegmentedControl<PackageRef["type"]>
+            label="Package from"
+            value={type}
+            onChange={setType}
+            options={[
+              { value: "npm", label: "npm" },
+              { value: "pypi", label: "PyPI" },
+            ]}
+          />
+        </Field>
         <div className="flex gap-3">
           <Field label="Package name">
             <input
@@ -203,6 +208,13 @@ export function LocalPackage({
               value={pkg}
               onChange={(e) => setPkg(e.target.value)}
             />
+            {lookupError ? (
+              <p className="text-destructive text-xs" role="alert">
+                {lookupError}
+              </p>
+            ) : (
+              found?.description && <p className="text-muted-foreground text-xs">{found.description}</p>
+            )}
           </Field>
           <Field label="Version" hint={looking ? "Looking it up…" : "Exactly this version is installed."}>
             <input
@@ -216,12 +228,6 @@ export function LocalPackage({
             />
           </Field>
         </div>
-        {lookupError && (
-          <p className="text-destructive text-xs" role="alert">
-            {lookupError}
-          </p>
-        )}
-        {found?.description && <p className="text-muted-foreground text-xs">{found.description}</p>}
         {found && found.bins.length > 1 && (
           <Field label="Command" hint="This package offers several. Pick the one to run.">
             <select aria-label="Command" className={INPUT} value={bin} onChange={(e) => setBin(e.target.value)}>
@@ -233,12 +239,15 @@ export function LocalPackage({
             </select>
           </Field>
         )}
-        <Field label="Arguments" hint="One per line. {folder:name} stands for a folder below.">
-          <Textarea aria-label="Arguments" rows={3} className="font-mono" value={args} onChange={(e) => setArgs(e.target.value)} />
-        </Field>
-        <Pairs label="Settings" hint="Plain environment settings, such as a region." secret={false} rows={env} onChange={setEnv} />
-        <Pairs label="Keys" hint="Saved in the Host's keychain. Agents never see them." secret rows={keys} onChange={setKeys} />
-        <Field label="Folders" hint="The server sees only these. Name each one, then choose it.">
+        <div className="flex gap-3">
+          <Field label="Name">
+            <input aria-label="Name" className={INPUT} value={shownName} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="Label" hint="To tell two accounts apart.">
+            <input aria-label="Label" className={INPUT} value={label} onChange={(e) => setLabel(e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Folders" note="It sees only these folders, nothing else on this computer. Name each one, then choose it.">
           {folders.length > 0 && (
             <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
               {folders.map((f, i) => (
@@ -247,7 +256,7 @@ export function LocalPackage({
                   name={
                     <input
                       aria-label={`Folder name ${i + 1}`}
-                      placeholder="name"
+                      placeholder="notes"
                       className={INPUT}
                       value={f.name}
                       onChange={(e) => setFolders(folders.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
@@ -261,19 +270,33 @@ export function LocalPackage({
               ))}
             </div>
           )}
-          <div>
-            <Button type="button" size="sm" variant="outline" onClick={() => setFolders([...folders, { name: "", path: "", write: false }])}>
-              Add folder
-            </Button>
-          </div>
+          <AddRow onClick={() => setFolders([...folders, { name: "", path: "", write: false }])}>Add folder</AddRow>
         </Field>
-        <div className="flex gap-3">
-          <Field label="Name">
-            <input aria-label="Name" className={INPUT} value={shownName} onChange={(e) => setName(e.target.value)} />
-          </Field>
-          <Field label="Label" hint="To tell two accounts apart.">
-            <input aria-label="Label" className={INPUT} value={label} onChange={(e) => setLabel(e.target.value)} />
-          </Field>
+        <Pairs label="Keys" note="Saved in the Host's keychain. Agents never see them." secret rows={keys} onChange={setKeys} />
+        <div className="space-y-4">
+          <button
+            type="button"
+            aria-expanded={more}
+            className="text-muted-foreground hover:text-foreground rounded-control -ml-1 flex items-center gap-1 px-1 text-xs transition-colors duration-120"
+            onClick={() => setMore((m) => !m)}
+          >
+            <ChevronRight className={cn("size-3.5 transition-[rotate] duration-200", more && "rotate-90")} aria-hidden />
+            More options
+          </button>
+          {more && (
+            <>
+              <Field label="Arguments" hint="One per line. {folder:notes} stands for the folder named notes.">
+                <Textarea aria-label="Arguments" rows={3} className="font-mono" value={args} onChange={(e) => setArgs(e.target.value)} />
+              </Field>
+              <Pairs
+                label="Settings"
+                note="Plain environment settings, such as a region. Use Keys for anything secret."
+                secret={false}
+                rows={env}
+                onChange={setEnv}
+              />
+            </>
+          )}
         </div>
         {error && (
           <p className="text-destructive text-xs" role="alert">

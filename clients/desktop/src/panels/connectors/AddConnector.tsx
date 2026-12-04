@@ -90,7 +90,6 @@ export function AddConnector({
       </header>
       {view.step === "list" ? (
         <CatalogList
-          note={footerNote}
           onPick={(entry) => setView({ step: "service", entry })}
           onAddress={() => setView({ step: "address" })}
           onRegistry={hasRegistry ? () => setView({ step: "registry" }) : null}
@@ -186,7 +185,7 @@ function AddByAddress({
   return (
     <>
       <form
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-6"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-2 pb-6"
         onSubmit={(e) => {
           e.preventDefault();
           if (ready) void submit();

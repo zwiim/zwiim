@@ -6,7 +6,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline, useRemoteHost } from "@/lib/host-context";
 import { asChoice, FolderRow, type FolderDraft } from "./Folders";
-import { Caption, hostOf, INPUT, Logo } from "./parts";
+import { Caption, Field, hostOf, INPUT, LocalTag, Logo } from "./parts";
 import { RuntimeCard } from "./RuntimeCard";
 
 /** "Claude Code", "Claude Code and Codex", "A, B and C". */
@@ -213,6 +213,14 @@ export function ImportAgents({
                     </Button>
                   )}
                 </Caption>
+                {!done &&
+                  (["node", "uv"] as const)
+                    .filter((r) => chosen.some((s) => s.local && (s.local.package.type === "npm" ? "node" : "uv") === r))
+                    .map((r) => (
+                      <div key={r} className="pb-2">
+                        <RuntimeCard runtime={r} />
+                      </div>
+                    ))}
                 {importable.map((s) => (
                   <ImportRow
                     key={s.key}
@@ -320,12 +328,15 @@ function ImportRow({
 }) {
   const agents = joined(server.agents);
   return (
-    <div data-testid={`import-${server.key}`} className="rounded-control hover:bg-muted px-2 py-2">
+    <div data-testid={`import-${server.key}`} className="px-2 py-2">
       <label className="flex items-center gap-3">
         <input type="checkbox" aria-label={`Import ${server.name}`} checked={checked} disabled={locked} onChange={onCheck} />
         <Logo name={server.name} />
         <span className="min-w-0 flex-1">
-          <span className="text-ui block truncate font-medium">{server.name}</span>
+          <span className="flex items-center gap-1.5">
+            <span className="text-ui truncate font-medium">{server.name}</span>
+            {server.local && <LocalTag />}
+          </span>
           <span className="text-faint block truncate text-xs">
             {server.local ? packageLine(server.local.package) : server.url ? hostOf(server.url) : server.name} · from {agents}
             {server.credential === "key" && " · has a key"}
@@ -377,48 +388,73 @@ function LocalChoices({
   locked: boolean;
   onChoice(patch: Partial<LocalChoice>): void;
 }) {
+  const missing = local.keys.filter((k) => !k.has_value);
+  const kept = local.keys.filter((k) => k.has_value);
   return (
-    <div className="space-y-2 pt-2 pl-13">
-      <p className="text-ui" role="status">
-        {choice.problem
-          ? `Couldn't look up ${local.package.name}: ${choice.problem}`
-          : choice.version
-            ? `${local.package.name} ${choice.version} — from ${local.package.type === "npm" ? "npm" : "PyPI"}`
-            : `Looking up the latest ${local.package.name}…`}
-      </p>
-      <RuntimeCard runtime={local.package.type === "npm" ? "node" : "uv"} />
+    <div className="space-y-3 pt-2 pl-13">
+      <Field label="Installs">
+        <p className="text-ui" role="status">
+          {choice.problem ? (
+            <span className="text-destructive">
+              Couldn't look up {local.package.name}: {choice.problem}
+            </span>
+          ) : choice.version ? (
+            <span className="font-mono">{`${local.package.name} ${choice.version} — from ${local.package.type === "npm" ? "npm" : "PyPI"}`}</span>
+          ) : (
+            <span className="text-muted-foreground">Looking up the latest {local.package.name}…</span>
+          )}
+        </p>
+      </Field>
       {choice.folders.length > 0 && (
-        <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
-          {choice.folders.map((f, i) => (
-            <FolderRow
-              key={f.name}
-              name={f.name}
-              draft={f}
-              canWrite
-              disabled={locked}
-              onChange={(d) => onChoice({ folders: choice.folders.map((x, j) => (j === i ? d : x)) })}
-            />
-          ))}
-        </div>
+        <Field label="Folders" note="It sees only these folders, nothing else on this computer.">
+          <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
+            {choice.folders.map((f, i) => (
+              <FolderRow
+                key={f.name}
+                name={f.name}
+                draft={f}
+                canWrite
+                disabled={locked}
+                onChange={(d) => onChoice({ folders: choice.folders.map((x, j) => (j === i ? d : x)) })}
+              />
+            ))}
+          </div>
+        </Field>
       )}
-      {local.keys.map((k) =>
-        k.has_value ? (
-          <p key={k.name} className="text-faint text-xs">
-            {k.name}: kept from the agent's settings, in the keychain.
-          </p>
-        ) : (
-          <label key={k.name} className="text-muted-foreground block space-y-1 text-xs">
-            {k.name}
-            <input
-              type="password"
-              aria-label={`${k.name} for ${server.name}`}
-              className={INPUT}
-              disabled={locked}
-              value={choice.secrets[k.name] ?? ""}
-              onChange={(e) => onChoice({ secrets: { ...choice.secrets, [k.name]: e.target.value } })}
-            />
-          </label>
-        ),
+      {local.keys.length > 0 && (
+        <Field
+          label="Keys"
+          note={
+            missing.length > 0
+              ? "Its settings name these without a value. Paste each one; it goes into the keychain."
+              : "Kept from the agent's settings, in the keychain."
+          }
+        >
+          {missing.length > 0 && (
+            <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
+              {missing.map((k) => (
+                <label key={k.name} className="flex items-center gap-2 px-4 py-2">
+                  <span className="text-ui w-28 shrink-0 truncate font-mono">{k.name}</span>
+                  <input
+                    type="password"
+                    aria-label={`${k.name} for ${server.name}`}
+                    className={INPUT}
+                    disabled={locked}
+                    value={choice.secrets[k.name] ?? ""}
+                    onChange={(e) => onChoice({ secrets: { ...choice.secrets, [k.name]: e.target.value } })}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+          {kept.length > 0 && missing.length > 0 && (
+            <p className="text-muted-foreground text-xs">
+              <span className="font-mono">{kept.map((k) => k.name).join(", ")}</span>: kept from the agent's settings, in the
+              keychain.
+            </p>
+          )}
+          {missing.length === 0 && <p className="text-ui font-mono">{kept.map((k) => k.name).join(", ")}</p>}
+        </Field>
       )}
     </div>
   );

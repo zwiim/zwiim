@@ -1937,7 +1937,7 @@ describe("local connectors", () => {
       await mount(t, "dialog", "closed");
       fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
       await tick();
-      fireEvent.click(screen.getByRole("button", { name: "Local package" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add a package" }));
     };
     const settle = () =>
       act(async () => {
@@ -2020,6 +2020,12 @@ describe("local connectors", () => {
         await settle();
         expect(ops(t, "connector.package.resolve")[1]).toEqual({ type: "pypi", name: "mcp-server-git", version: "2024.12.1" });
         fireEvent.change(screen.getByLabelText("Command"), { target: { value: "mcp-git-cli" } });
+        // Arguments and settings wait behind More options.
+        expect(screen.queryByLabelText("Arguments")).toBeNull();
+        const more = screen.getByRole("button", { name: "More options" });
+        expect(more.getAttribute("aria-expanded")).toBe("false");
+        fireEvent.click(more);
+        expect(more.getAttribute("aria-expanded")).toBe("true");
         fireEvent.change(screen.getByLabelText("Arguments"), { target: { value: "--repository\n{folder:code}\n" } });
         fireEvent.click(screen.getByRole("button", { name: "Add setting" }));
         fireEvent.change(screen.getByLabelText("Settings name 1"), { target: { value: "GIT_REGION" } });
@@ -2063,7 +2069,8 @@ describe("local connectors", () => {
         await openPackage(t);
         await tick();
         expect(screen.getByText("Needs Node 22.21 or later (found 20.11)")).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Install Node for Zwiim" })).toBeTruthy();
+        // A suggestion while adding, not the form's main button.
+        expect(screen.getByRole("button", { name: "Install Node for Zwiim" }).className).not.toContain("bg-primary");
         await typeName("@modelcontextprotocol/server-memory");
         fireEvent.click(screen.getByRole("button", { name: "Add server-memory" }));
         await tick();
@@ -2079,7 +2086,7 @@ describe("local connectors", () => {
       fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
       await tick();
       expect(screen.getByTestId("service-github")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Local package" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Add a package" })).toBeNull();
     });
   });
 
@@ -2127,6 +2134,8 @@ describe("local connectors", () => {
         return { connector: made, validation_error: null };
       };
       await openAdd(t);
+      // Rows that run on the Host's computer say so in the list.
+      expect(within(screen.getByTestId("service-filesystem")).getByText("Local")).toBeTruthy();
       fireEvent.click(screen.getByTestId("service-filesystem"));
       expect(screen.getByText("@modelcontextprotocol/server-filesystem 2025.8.21 · npm")).toBeTruthy();
       expect(screen.getByText(/Local · sandboxed/)).toBeTruthy();
@@ -2287,7 +2296,9 @@ describe("local connectors", () => {
       expect(ops(t, "connector.package.resolve")).toEqual([{ type: "npm", name: "@modelcontextprotocol/server-filesystem" }]);
       expect(screen.getByText("@modelcontextprotocol/server-filesystem 2025.8.21 — from npm")).toBeTruthy();
       expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("~/notes");
-      expect(screen.getByText(/REGION: kept from the agent's settings/)).toBeTruthy();
+      expect(within(screen.getByTestId("import-notes")).getByText(/kept from the agent's settings/).textContent).toContain(
+        "REGION: kept from the agent's settings",
+      );
       // The key the settings don't hold has to be pasted first.
       const importButton = screen.getByRole("button", { name: "Import 1" }) as HTMLButtonElement;
       expect(importButton.disabled).toBe(true);
@@ -2308,6 +2319,25 @@ describe("local connectors", () => {
           ],
         },
       ]);
+    });
+
+    it("says once what Node the ticked servers need, not on each row", async () => {
+      const { t, state } = localHost({}, {}, { node: missingNode });
+      state.connectors = [];
+      const second = candidate({ key: "memory", name: "memory" });
+      second.local = { ...second.local!, folders: [], keys: [] };
+      t.handlers["connector.import.scan"] = () => scan(candidate({}), second);
+      t.handlers["connector.package.resolve"] = (p: { name: string }) => ({
+        package: { type: "npm", name: p.name, version: "1.0.0" },
+        bins: [],
+        description: null,
+      });
+      await openImport(t);
+      expect(screen.queryByRole("button", { name: "Install Node for Zwiim" })).toBeNull();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Import notes" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Import memory" }));
+      await tick();
+      expect(screen.getAllByRole("button", { name: "Install Node for Zwiim" })).toHaveLength(1);
     });
 
     it("a version the settings name is not asked for again", async () => {
