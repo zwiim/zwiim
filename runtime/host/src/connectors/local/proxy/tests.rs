@@ -301,3 +301,103 @@ async fn idle_tunnel_is_closed() {
         .expect("the idle tunnel stays open");
     assert!(matches!(read, Ok(0) | Err(_)));
 }
+
+/// An HTTP server that answers every request with `answer` and keeps the
+/// request heads it saw. Returns its port.
+async fn http_server(answer: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heads = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let heads = heads.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0u8; 1];
+                    if stream.read(&mut byte).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                heads.lock().unwrap().push(String::from_utf8(head).unwrap());
+                let _ = stream.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    (port, seen)
+}
+
+fn get_request(url: &str, auth: &str) -> String {
+    format!("GET {url} HTTP/1.1\r\nHost: ignored\r\nProxy-Authorization: {auth}\r\nConnection: close\r\n\r\n")
+}
+
+/// Everything the proxy sends back until it closes the connection.
+async fn exchange(proxy: &EgressProxy, request: &str) -> String {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port()))
+        .await
+        .unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    String::from_utf8(response).unwrap()
+}
+
+#[tokio::test]
+async fn plain_http_only_for_local_rules() {
+    let (port, seen) = http_server(
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+    )
+    .await;
+    let (proxy, blocked) = start(resolver(&[("api.test", &["93.184.216.34"])])).await;
+    let lease = proxy.lease(
+        "c1",
+        rules(vec![
+            local(&format!("http://127.0.0.1:{port}")),
+            public("https://api.test"),
+        ]),
+    );
+    let auth = basic(&token(&lease));
+
+    // A local origin is forwarded once, and its redirect is passed back.
+    let response = exchange(
+        &proxy,
+        &get_request(&format!("http://127.0.0.1:{port}/path?q=1"), &auth),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 302"), "{response}");
+    assert!(
+        response.contains("elsewhere") && response.ends_with("ok"),
+        "{response}"
+    );
+    let heads = seen.lock().unwrap().clone();
+    assert_eq!(heads.len(), 1);
+    assert!(
+        heads[0].starts_with("GET /path?q=1 HTTP/1.1"),
+        "{}",
+        heads[0]
+    );
+    assert!(
+        !heads[0].to_lowercase().contains("proxy-authorization"),
+        "{}",
+        heads[0]
+    );
+    assert!(blocked.lock().unwrap().is_empty());
+
+    // A public origin has no plain-HTTP form.
+    let response = exchange(&proxy, &get_request("http://api.test/", &auth)).await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    // Nor does https in absolute form.
+    let response = exchange(&proxy, &get_request("https://api.test/", &auth)).await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    // An origin no rule names is refused and recorded.
+    let response = exchange(&proxy, &get_request("http://127.0.0.1:1/", &auth)).await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    assert!(blocked
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(_, origin)| origin == "http://127.0.0.1:1"));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}

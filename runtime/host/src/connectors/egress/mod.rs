@@ -136,6 +136,10 @@ impl EndpointRule {
         })
     }
 
+    pub(crate) fn network_class(&self) -> NetworkClass {
+        self.network_class
+    }
+
     /// Whether `url` is at this rule's origin.
     pub fn matches(&self, url: &Url) -> bool {
         url.scheme() == self.scheme

@@ -5,7 +5,8 @@
 //! by [`EgressGuard`], with names resolved here, so the child needs no DNS.
 //!
 //! `CONNECT host:port` becomes a byte tunnel once the address passed the
-//! guard. Anything else is refused.
+//! guard. Plain `http://` requests are forwarded only to origins of a `local`
+//! rule, once, without following redirects. Anything else is refused.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -34,7 +35,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 use url::{Host, Url};
 
-use crate::connectors::egress::{EgressError, EgressGuard, EndpointRule, Resolver};
+use crate::connectors::egress::{EgressError, EgressGuard, EndpointRule, NetworkClass, Resolver};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Open `CONNECT` tunnels one lease may hold.
@@ -168,26 +169,31 @@ impl Shared {
         found
     }
 
-    async fn handle(&self, mut req: Request<Incoming>) -> Response<Body> {
+    async fn handle(&self, req: Request<Incoming>) -> Response<Body> {
         let Some(lease) = self.authenticate(req.headers()) else {
             return proxy_auth_required();
         };
-        if req.method() != Method::CONNECT {
-            return reply(StatusCode::BAD_REQUEST, "only CONNECT is supported");
+        if req.method() == Method::CONNECT {
+            self.connect(&lease, req).await
+        } else {
+            self.forward(&lease, req).await
         }
+    }
+
+    async fn connect(&self, lease: &Lease, mut req: Request<Incoming>) -> Response<Body> {
         let Some(url) = req.uri().authority().and_then(connect_url) else {
             return reply(StatusCode::BAD_REQUEST, "CONNECT needs host:port");
         };
         let guard = EgressGuard::new((lease.rules)(), self.resolver.clone());
         if let Err(refusal) = guard.check_url(&url) {
-            return self.refuse(&lease, &url, refusal);
+            return self.refuse(lease, &url, refusal);
         }
         let Ok(permit) = lease.tunnels.clone().try_acquire_owned() else {
             return reply(StatusCode::TOO_MANY_REQUESTS, "too many open tunnels");
         };
         let upstream = match connect_checked(&guard, &url).await {
             Ok(stream) => stream,
-            Err(failure) => return self.refuse(&lease, &url, failure),
+            Err(failure) => return self.refuse(lease, &url, failure),
         };
         let upgraded = hyper::upgrade::on(&mut req);
         let idle = self.idle;
@@ -198,6 +204,38 @@ impl Shared {
             }
         });
         Response::new(Body::empty())
+    }
+
+    /// An absolute-form `http://` request, sent once to an origin of a
+    /// `local` rule. Its answer goes back as it is, redirects included.
+    async fn forward(&self, lease: &Lease, req: Request<Incoming>) -> Response<Body> {
+        let uri = req.uri().clone();
+        if uri.scheme_str() != Some("http") {
+            return match uri.scheme() {
+                Some(_) => reply(StatusCode::FORBIDDEN, "only http is forwarded"),
+                None => reply(StatusCode::BAD_REQUEST, "send an absolute URL or CONNECT"),
+            };
+        }
+        let Ok(url) = Url::parse(&uri.to_string()) else {
+            return reply(StatusCode::BAD_REQUEST, "not a URL");
+        };
+        let guard = EgressGuard::new((lease.rules)(), self.resolver.clone());
+        match guard.check_url(&url) {
+            Ok(rule) if rule.network_class() == NetworkClass::Local => {}
+            Ok(_) => return reply(StatusCode::FORBIDDEN, "plain http is for local endpoints"),
+            Err(refusal) => return self.refuse(lease, &url, refusal),
+        }
+        let upstream = match connect_checked(&guard, &url).await {
+            Ok(stream) => stream,
+            Err(failure) => return self.refuse(lease, &url, failure),
+        };
+        match send_once(upstream, &url, req).await {
+            Ok(response) => response.map(Body::new),
+            Err(e) => {
+                tracing::debug!("[connectors] proxy request failed: {e}");
+                reply(StatusCode::BAD_GATEWAY, "the request failed")
+            }
+        }
     }
 
     /// The answer to a request the guard turned down. Only an origin no rule
@@ -293,6 +331,41 @@ async fn connect_checked(guard: &EgressGuard, url: &Url) -> Result<TcpStream, Eg
     tokio::time::timeout(CONNECT_TIMEOUT, attempt)
         .await
         .unwrap_or_else(|_| Err(EgressError::Connect("timed out".into())))
+}
+
+/// Sends `req` over `upstream` as an origin-form request and returns the
+/// answer. The connection is used for this request only.
+async fn send_once(
+    upstream: TcpStream,
+    url: &Url,
+    req: Request<Incoming>,
+) -> Result<Response<Incoming>, hyper::Error> {
+    let (mut parts, body) = req.into_parts();
+    parts.uri = http::Uri::try_from(&url[url::Position::BeforePath..url::Position::AfterQuery])
+        .expect("a parsed URL's path and query make a URI");
+    for name in [
+        header::PROXY_AUTHORIZATION,
+        header::CONNECTION,
+        header::UPGRADE,
+        header::HeaderName::from_static("proxy-connection"),
+        header::HeaderName::from_static("keep-alive"),
+    ] {
+        parts.headers.remove(name);
+    }
+    let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
+    parts.headers.insert(
+        header::HOST,
+        HeaderValue::from_str(authority).expect("a parsed URL's host is a header value"),
+    );
+    parts
+        .headers
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(TokioIo::new(upstream)).await?;
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    sender.send_request(Request::from_parts(parts, body)).await
 }
 
 /// Copies both ways until either side closes or nothing moves for `idle`.
