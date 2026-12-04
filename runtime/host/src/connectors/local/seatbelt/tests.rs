@@ -460,8 +460,9 @@ mod real {
         client.child.kill().await;
     }
 
-    /// Answers every request with `200 hi` and counts the `GET`s. Something
-    /// else on this machine may probe a listening port with another method.
+    /// Answers every request with `200 hi` and counts the `GET /hello`s, the
+    /// one the fixture is asked to fetch. A browser on this machine (the Host's
+    /// own, or the user's) may probe a listening port with `GET /` or `HEAD /`.
     async fn origin() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -473,7 +474,7 @@ mod real {
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
                     let n = stream.read(&mut buf).await.unwrap_or(0);
-                    if buf[..n].starts_with(b"GET ") {
+                    if buf[..n].starts_with(b"GET /hello ") {
                         count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
                     let _ = stream
