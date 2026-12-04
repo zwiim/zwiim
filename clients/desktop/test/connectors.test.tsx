@@ -2028,4 +2028,160 @@ describe("local connectors", () => {
       expect(screen.queryByRole("button", { name: "Local package" })).toBeNull();
     });
   });
+
+  describe("catalog and Registry rows that run a package", () => {
+    const filesystem: CatalogEntry = {
+      catalog_id: "filesystem",
+      name: "Filesystem",
+      description: "Read and edit files in folders you pick.",
+      url: "",
+      auth: "none",
+      key: null,
+      added: false,
+      local: {
+        package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: "2025.8.21" },
+        folders: [{ name: "files", write: true }],
+      },
+    };
+    const fetchEntry: CatalogEntry = {
+      ...filesystem,
+      catalog_id: "fetch",
+      name: "Fetch",
+      description: "Read web pages.",
+      local: { package: { type: "pypi", name: "mcp-server-fetch", version: "2025.4.7" }, folders: [] },
+    };
+    const withCatalog = () => {
+      const host = localHost();
+      host.t.handlers["connector.catalog.list"] = () => ({ entries: [filesystem, fetchEntry] });
+      return host;
+    };
+    const openAdd = async (t: FakeTransport) => {
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+      await tick();
+    };
+    const withoutStdio = (t: FakeTransport) => {
+      t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.stdio") });
+    };
+
+    it("a local service needs its folder before it is added, and goes with it", async () => {
+      const { t, state } = withCatalog();
+      vi.mocked(pickFolder).mockResolvedValue("/Users/me/notes");
+      t.handlers["connector.create"] = () => {
+        const made = localConnector({ connector_id: "c2", name: "Filesystem" });
+        state.connectors = [made];
+        return { connector: made, validation_error: null };
+      };
+      await openAdd(t);
+      fireEvent.click(screen.getByTestId("service-filesystem"));
+      expect(screen.getByText("@modelcontextprotocol/server-filesystem 2025.8.21 · npm")).toBeTruthy();
+      expect(screen.getByText(/Local · sandboxed/)).toBeTruthy();
+      const add = screen.getByRole("button", { name: "Add Filesystem" }) as HTMLButtonElement;
+      expect(add.disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+      await tick();
+      expect(add.disabled).toBe(false);
+      fireEvent.click(add);
+      await tick();
+      expect(ops(t, "connector.create")).toEqual([
+        { catalog_id: "filesystem", label: "Default", folders: [{ name: "files", path: "/Users/me/notes", write: true }] },
+      ]);
+    });
+
+    it("a local service with no folders is just added", async () => {
+      const { t, state } = withCatalog();
+      t.handlers["connector.create"] = () => {
+        const made = localConnector({ connector_id: "c2", name: "Fetch" });
+        state.connectors = [made];
+        return { connector: made, validation_error: null };
+      };
+      await openAdd(t);
+      fireEvent.click(screen.getByTestId("service-fetch"));
+      fireEvent.click(screen.getByRole("button", { name: "Add Fetch" }));
+      await tick();
+      expect(ops(t, "connector.create")).toEqual([{ catalog_id: "fetch", label: "Default", folders: [] }]);
+    });
+
+    it("are disabled, saying Local connectors need macOS, on a Host without the capability", async () => {
+      const { t } = withCatalog();
+      withoutStdio(t);
+      await openAdd(t);
+      const row = screen.getByTestId("service-filesystem");
+      expect(row.textContent).toContain("Local connectors need macOS");
+      expect(row.tagName).not.toBe("BUTTON");
+      fireEvent.click(row);
+      expect(screen.queryByRole("button", { name: "Add Filesystem" })).toBeNull();
+      expect(screen.getByTestId("service-fetch").textContent).toContain("Local connectors need macOS");
+    });
+
+    describe("from the Registry", () => {
+      const pkg = found({
+        name: "io.example/weather",
+        title: "Weather",
+        url: null,
+        version: "1.2.0",
+        local: {
+          package: { type: "pypi", name: "weather-mcp", version: "1.2.0" },
+          env: [
+            { name: "WEATHER_API_KEY", required: true, secret: true },
+            { name: "WEATHER_UNITS", required: false, secret: false },
+          ],
+          note: null,
+        },
+      });
+      const open = async (t: FakeTransport) => {
+        t.handlers["connector.registry.search"] = () => ({ entries: [pkg], next_cursor: null });
+        await openAdd(t);
+        fireEvent.click(screen.getByRole("button", { name: "Search the MCP Registry" }));
+        fireEvent.change(screen.getByLabelText("Search the MCP Registry"), { target: { value: "weather" } });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(400);
+        });
+      };
+
+      it("asks for its keys, and sends them by name", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const { t, state } = withCatalog();
+          t.handlers["connector.create"] = () => {
+            const made = localConnector({ connector_id: "c2", name: "Weather" });
+            state.connectors = [made];
+            return { connector: made, validation_error: null };
+          };
+          await open(t);
+          fireEvent.click(screen.getByTestId("registry-io.example/weather"));
+          expect(screen.getByText("weather-mcp 1.2.0 · PyPI")).toBeTruthy();
+          const add = screen.getByRole("button", { name: "Add Weather" }) as HTMLButtonElement;
+          expect(add.disabled).toBe(true);
+          fireEvent.change(screen.getByLabelText("WEATHER_API_KEY"), { target: { value: "wk_secret" } });
+          expect(add.disabled).toBe(false);
+          fireEvent.click(add);
+          await tick();
+          expect(ops(t, "connector.create")).toEqual([
+            {
+              registry: { name: "io.example/weather", version: "1.2.0" },
+              label: "Default",
+              secrets: { WEATHER_API_KEY: "wk_secret" },
+            },
+          ]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("is disabled on a Host without the capability", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const { t } = withCatalog();
+          withoutStdio(t);
+          await open(t);
+          const row = screen.getByTestId("registry-io.example/weather");
+          expect(row.textContent).toContain("Local connectors need macOS");
+          expect(row.tagName).not.toBe("BUTTON");
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+  });
 });

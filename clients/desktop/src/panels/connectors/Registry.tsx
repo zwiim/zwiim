@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, Loader2, Search } from "lucide-react";
-import type { NewRegistryConnector, RegistryEntry } from "@zwiim/sdk";
+import { hasCapability, type NewRegistryConnector, type RegistryEntry } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
+import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { Field, hostOf, INPUT, Logo } from "./parts";
+import { RuntimeCard } from "./RuntimeCard";
 
 /** How long typing pauses before the Host is asked. */
 const DEBOUNCE_MS = 350;
@@ -127,18 +129,24 @@ export function RegistryList({
 
 /** One result: addable ones open; the others say why they can't be. */
 function RegistryRow({ entry, onPick }: { entry: RegistryEntry; onPick(entry: RegistryEntry): void }) {
+  const canLocal = useHost((s) => hasCapability(s.connection.compat, "connector.stdio"));
+  const blocked = !!entry.local && !canLocal;
   const body = (
     <>
       <Logo name={titleOf(entry)} />
       <span className="min-w-0 flex-1">
         <span className="text-ui block truncate font-medium">{titleOf(entry)}</span>
         <span className="text-faint block truncate text-xs">{entry.description}</span>
-        {!entry.available && <span className="text-muted-foreground block text-xs">{entry.reason}</span>}
+        {blocked ? (
+          <span className="text-muted-foreground block text-xs">{LOCAL_NEEDS_MACOS}</span>
+        ) : (
+          !entry.available && <span className="text-muted-foreground block text-xs">{entry.reason}</span>
+        )}
       </span>
     </>
   );
   const id = `registry-${entry.name}`;
-  if (!entry.available) {
+  if (!entry.available || blocked) {
     return (
       <div data-testid={id} className="flex w-full items-center gap-3 px-2 py-2 opacity-60">
         {body}
@@ -176,8 +184,13 @@ export function RegistryService({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const local = entry.local ?? null;
   const needsKey = takesKey(entry);
-  const ready = online && !busy && label.trim() && (!needsKey || key.trim());
+  // A local server's settings are kept as keys, each sent by its name.
+  const [values, setValues] = useState<Record<string, string>>({});
+  const filled = (name: string) => values[name]?.trim();
+  const ready =
+    online && !busy && label.trim() && (!needsKey || key.trim()) && (local?.env ?? []).every((v) => !v.required || filled(v.name));
 
   async function submit() {
     setBusy(true);
@@ -187,6 +200,9 @@ export function RegistryService({
         registry: { name: entry.name, version: entry.version },
         label: label.trim(),
         ...(needsKey ? { secret: key.trim() } : {}),
+        ...(local
+          ? { secrets: Object.fromEntries(local.env.filter((v) => filled(v.name)).map((v) => [v.name, values[v.name]!])) }
+          : {}),
       });
     } catch (e) {
       setError(errorMessage(e));
@@ -213,14 +229,37 @@ export function RegistryService({
             <div className="text-ui font-medium">{titleOf(entry)}</div>
             <div className="text-muted-foreground text-xs">{entry.description}</div>
             <div className="text-faint truncate font-mono text-xs">
-              {entry.url ? hostOf(entry.url) : entry.name} · {entry.version}
+              {local ? packageLine(local.package) : `${entry.url ? hostOf(entry.url) : entry.name} · ${entry.version}`}
             </div>
           </div>
         </div>
         <p className="text-faint text-xs">
           Listed in the MCP Registry, which anyone can publish to. Zwiim hasn't checked it.
         </p>
-        {needsKey ? (
+        {local ? (
+          <>
+            <p className="text-muted-foreground text-xs">
+              Local · sandboxed. Runs on the Host's computer, with no network except the hosts you allow later.
+            </p>
+            <RuntimeCard runtime={local.package.type === "npm" ? "node" : "uv"} />
+            {local.note && <p className="text-faint text-xs">{local.note}</p>}
+            {local.env.map((v) => (
+              <Field
+                key={v.name}
+                label={v.name}
+                hint={`${v.required ? "Needed" : "Optional"}. Saved on the Host. Agents never see it.`}
+              >
+                <input
+                  type="password"
+                  aria-label={v.name}
+                  className={INPUT}
+                  value={values[v.name] ?? ""}
+                  onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
+                />
+              </Field>
+            ))}
+          </>
+        ) : needsKey ? (
           <Field label="API key" hint="Saved on the Host. Agents never see it.">
             <input
               autoFocus

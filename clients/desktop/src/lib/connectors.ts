@@ -150,6 +150,9 @@ function localWait(local: LocalConnector | null | undefined): { text: string; to
   return null;
 }
 
+/** What a local entry says on a Host that can't sandbox it. */
+export const LOCAL_NEEDS_MACOS = "Local connectors need macOS";
+
 export const RUNTIME_NAME: Record<RuntimeName, string> = { node: "Node", uv: "uv" };
 
 /** "@scope/server 1.4.2 · npm": a package as the person reads it. */

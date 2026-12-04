@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, Loader2, Search } from "lucide-react";
-import type { CatalogEntry, NewCatalogConnector } from "@zwiim/sdk";
+import { hasCapability, type CatalogEntry, type NewCatalogConnector } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { openLink } from "@/lib/bridge";
-import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
+import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { asChoice, FolderRow, type FolderDraft } from "./Folders";
 import { Field, hostOf, INPUT, Logo } from "./parts";
+import { RuntimeCard } from "./RuntimeCard";
 
 /** What each way of signing in says before the service is added. */
 const AUTH_NOTE = {
@@ -40,6 +43,7 @@ export function CatalogList({
   const controller = useController();
   const [entries, setEntries] = useState<CatalogEntry[] | null>(null);
   const [query, setQuery] = useState("");
+  const canLocal = useHost((s) => hasCapability(s.connection.compat, "connector.stdio"));
   const unavailable = useRef(onUnavailable);
   unavailable.current = onUnavailable;
 
@@ -84,22 +88,37 @@ export function CatalogList({
         )}
         {!entries && <p className="text-faint py-2 text-xs">Loading…</p>}
         {entries && shown.length === 0 && <p className="text-muted-foreground py-2 text-xs">No service matches.</p>}
-        {shown.map((e) => (
-          <button
-            key={e.catalog_id}
-            type="button"
-            data-testid={`service-${e.catalog_id}`}
-            className="ease-std rounded-control hover:bg-muted flex w-full items-center gap-3 px-2 py-2 text-left transition-colors duration-120"
-            onClick={() => onPick(e)}
-          >
-            <Logo name={e.name} />
-            <span className="min-w-0 flex-1">
-              <span className="text-ui block truncate font-medium">{e.name}</span>
-              <span className="text-faint block truncate text-xs">{e.description}</span>
-            </span>
-            {e.added && <span className="text-faint shrink-0 text-xs">Added</span>}
-          </button>
-        ))}
+        {shown.map((e) => {
+          const body = (
+            <>
+              <Logo name={e.name} />
+              <span className="min-w-0 flex-1">
+                <span className="text-ui block truncate font-medium">{e.name}</span>
+                <span className="text-faint block truncate text-xs">{e.description}</span>
+                {e.local && !canLocal && <span className="text-muted-foreground block text-xs">{LOCAL_NEEDS_MACOS}</span>}
+              </span>
+              {e.added && <span className="text-faint shrink-0 text-xs">Added</span>}
+            </>
+          );
+          if (e.local && !canLocal) {
+            return (
+              <div key={e.catalog_id} data-testid={`service-${e.catalog_id}`} className="flex w-full items-center gap-3 px-2 py-2 opacity-60">
+                {body}
+              </div>
+            );
+          }
+          return (
+            <button
+              key={e.catalog_id}
+              type="button"
+              data-testid={`service-${e.catalog_id}`}
+              className="ease-std rounded-control hover:bg-muted flex w-full items-center gap-3 px-2 py-2 text-left transition-colors duration-120"
+              onClick={() => onPick(e)}
+            >
+              {body}
+            </button>
+          );
+        })}
       </div>
       <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
         {note}
@@ -144,13 +163,22 @@ export function CatalogService({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const takesKey = entry.auth === "key";
-  const ready = online && !busy && label.trim() && (!takesKey || key.trim());
+  const local = entry.local ?? null;
+  const [folders, setFolders] = useState<FolderDraft[]>(() =>
+    (local?.folders ?? []).map((f) => ({ name: f.name, path: "", write: f.write })),
+  );
+  const ready = online && !busy && label.trim() && (!takesKey || key.trim()) && folders.every((f) => f.path.trim());
 
   async function submit() {
     setBusy(true);
     setError(null);
     try {
-      await add({ catalog_id: entry.catalog_id, label: label.trim(), ...(takesKey ? { secret: key.trim() } : {}) });
+      await add({
+        catalog_id: entry.catalog_id,
+        label: label.trim(),
+        ...(takesKey ? { secret: key.trim() } : {}),
+        ...(local ? { folders: folders.map((f, i) => asChoice(f, local.folders[i]?.write ?? true)) } : {}),
+      });
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
@@ -175,10 +203,35 @@ export function CatalogService({
           <div className="min-w-0 flex-1">
             <div className="text-ui font-medium">{entry.name}</div>
             <div className="text-muted-foreground text-xs">{entry.description}</div>
-            <div className="text-faint truncate font-mono text-xs">{hostOf(entry.url)}</div>
+            <div className="text-faint truncate font-mono text-xs">
+              {local ? packageLine(local.package) : hostOf(entry.url)}
+            </div>
           </div>
           {entry.added && <span className="text-faint shrink-0 text-xs">Added</span>}
         </div>
+        {local && (
+          <>
+            <p className="text-muted-foreground text-xs">
+              Local · sandboxed. Runs on the Host's computer, with no network except the hosts you allow later.
+            </p>
+            <RuntimeCard runtime={local.package.type === "npm" ? "node" : "uv"} />
+            {folders.length > 0 && (
+              <Field label="Folders" hint="It sees only these folders, nothing else on this computer.">
+                <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
+                  {folders.map((f, i) => (
+                    <FolderRow
+                      key={f.name}
+                      name={f.name}
+                      draft={f}
+                      canWrite={local.folders[i]?.write ?? true}
+                      onChange={(d) => setFolders(folders.map((x, j) => (j === i ? d : x)))}
+                    />
+                  ))}
+                </div>
+              </Field>
+            )}
+          </>
+        )}
         {entry.key ? (
           <Field label="API key" hint="Saved on the Host. Agents never see it.">
             <input
@@ -192,7 +245,7 @@ export function CatalogService({
             <KeyHint hint={entry.key.hint} url={entry.key.hint_url} />
           </Field>
         ) : (
-          <p className="text-faint text-xs">{AUTH_NOTE[entry.auth as keyof typeof AUTH_NOTE]}</p>
+          !local && <p className="text-faint text-xs">{AUTH_NOTE[entry.auth as keyof typeof AUTH_NOTE]}</p>
         )}
         <div className="flex gap-3">
           <Field
