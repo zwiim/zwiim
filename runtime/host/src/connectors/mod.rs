@@ -10,6 +10,7 @@ pub mod approvals;
 #[cfg(test)]
 mod bench;
 pub mod budget;
+pub mod catalog;
 pub mod credentials;
 pub mod definition;
 pub mod egress;
@@ -17,9 +18,11 @@ pub mod executions;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod fake_mcp;
 pub mod grants;
+pub mod import;
 pub mod mcp;
 pub mod oauth;
 pub mod policy;
+pub mod registry;
 pub mod runtime;
 pub mod store;
 pub mod upstream;

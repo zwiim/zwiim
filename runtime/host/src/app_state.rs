@@ -128,6 +128,9 @@ pub struct AppState {
     /// The Agents library's registry list and keychain (see
     /// [`AppState::agent_library`]).
     pub agent_library: Arc<tokio::sync::OnceCell<Arc<crate::agent_library::AgentLibrary>>>,
+    /// The MCP Registry connectors are searched in (see
+    /// [`AppState::connector_registry`]).
+    pub connector_registry: Arc<tokio::sync::OnceCell<Arc<crate::connectors::registry::Registry>>>,
 }
 
 pub fn default_system_op_lock() -> Arc<tokio::sync::Mutex<()>> {
@@ -358,6 +361,14 @@ impl AppState {
             .clone()
     }
 
+    /// The official MCP Registry, made on first use.
+    pub async fn connector_registry(&self) -> Arc<crate::connectors::registry::Registry> {
+        self.connector_registry
+            .get_or_init(|| async { Arc::new(crate::connectors::registry::Registry::official()) })
+            .await
+            .clone()
+    }
+
     /// The Agents library's registry list and keychain, made on first use.
     pub async fn agent_library(&self) -> Arc<crate::agent_library::AgentLibrary> {
         self.agent_library
@@ -462,6 +473,7 @@ impl AppState {
             browser_streams: Default::default(),
             connectors,
             agent_library: Default::default(),
+            connector_registry: Default::default(),
         }
     }
 }

@@ -842,7 +842,70 @@ use serde::{Deserialize, Serialize};
 /// `oauth_timeout`, `oauth_client_needed`, `oauth_token` and
 /// `oauth_discovery`. Older clients never send `oauth` and ignore the new
 /// fields and event. `connector.sign_in`.
-pub const PROTOCOL_REVISION: u32 = 60;
+///
+/// 61 (connector catalog): `connector.catalog.list {}` returns `{entries:
+/// [{catalog_id, name, description, url, auth, key, added}]}`, the services Zwiim
+/// knows by name, in the order to show them. `auth` is `oauth`, `key` or
+/// `none`; `key` is `{header, format, hint, hint_url}` for a `key` entry (where
+/// the key goes and where to get one) and null otherwise; `added` says a
+/// connector that isn't revoked was added from the entry. Paired devices may
+/// list it. `connector.create {catalog_id, label?, secret?}` adds one: the
+/// Host fills in the address and sign-in from its own list, so any of `name`,
+/// `url`, `auth` or `network` beside `catalog_id` is `invalid_input`, an
+/// unknown id is `not_found`, and a `key` entry needs `secret`. `label` is
+/// `Default` when left out. An `oauth` entry waits for its sign-in like any
+/// other (`needs_reauth`, "Sign in to finish adding"). Without `catalog_id`,
+/// `name`, `url`, `auth` and `label` are required as before. `connector.catalog`.
+///
+/// The same revision adds the MCP Registry: `connector.registry.search {query,
+/// cursor?}` returns `{entries: [{name, title, description, version, url,
+/// website_url, headers: [{name, required, secret}], available, reason}],
+/// next_cursor}`, the latest version of each server in the official Registry
+/// that matches `query` (1 to 100 characters), and `invalid_input` otherwise.
+/// The Host asks the Registry, so `registry_unavailable` (502) says it can't be
+/// reached or answered badly. `available` is false, with a plain `reason`, for a
+/// server Zwiim can't add yet: it only speaks SSE, only runs a program, has an
+/// address with a part to fill in, a header that isn't a single key, or an
+/// address that isn't a public https one. A paired device may search.
+/// `connector.create {registry: {name, version}, label?, secret?}` adds one: the
+/// Host fetches exactly that version again and builds the definition from it
+/// (`trust: registry`, public network, only its address as an endpoint), so any
+/// of `name`, `url`, `auth`, `network` or `catalog_id` beside `registry` is
+/// `invalid_input`. An entry that isn't available is `invalid_input` with its
+/// reason, an unknown server or version is `not_found`, and `secret` is needed
+/// exactly when the entry asks for one key (one header marked secret); a server
+/// that asks for none is added as one that may need a sign-in.
+/// `connector.registry`.
+///
+/// The same revision adds importing the servers already set up in the Host
+/// user's agents (Claude Code, Codex, Gemini, OpenCode and the others Zwiim
+/// reads). `connector.import.scan {}` returns `{servers: [{key, agents, name,
+/// url, transport, credential, importable, reason, added_as}], warnings:
+/// [{agent, message}]}`. `key` names the server in the agents' files (with `#2`
+/// when two agents use one name for different servers); `agents` are the
+/// agents that have it; `url` has no query, fragment or user name; `transport`
+/// is `http`, `sse` or `stdio`; `credential` is `none`, `key` (one literal key
+/// in a header), `env` (a key read from an environment variable) or
+/// `unsupported` (several settings, or a fixed one that isn't a key). Only a
+/// Streamable HTTP server at a public https address, with no key or one literal
+/// key, is `importable`; any other has a plain `reason`. `added_as` is the name
+/// of a connector that isn't revoked and already reaches the address (not
+/// importable again). A key is never in the answer. A `warning` says an agent's
+/// settings couldn't be read, so its servers aren't listed. `connector.import.apply
+/// {imports: [{key, label?, remove_from_agents?}]}` returns `{results: [{key,
+/// connector_id, error, validation_error, removed_from, removal_error}]}`. The
+/// Host reads the files again and finds each `key`, so a client never sends an
+/// address or a key; each is added as a connector like one added by address
+/// (`trust: user`, source `agent:<agent>`, label `Default` when left out, no
+/// grant), a literal key going to the keychain. Imports are independent: one
+/// that fails has `error` (`not_found`, `not_importable` or the code
+/// `connector.create` would give) and the others go on. With
+/// `remove_from_agents` the server is then taken out of the settings of each
+/// agent that had it, and only that server (`removed_from` lists them; `removal_error`
+/// says why one failed, and the connector stays). Both operations are only for
+/// the Host itself (`permission_denied` for a paired device), as they read and
+/// may change its user's files. `connector.import`.
+pub const PROTOCOL_REVISION: u32 = 61;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -925,6 +988,9 @@ pub const CAPABILITIES: &[&str] = &[
     "host.recent_projects",
     "agent.manage_download",
     "connector.sign_in",
+    "connector.catalog",
+    "connector.registry",
+    "connector.import",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1160,6 +1226,24 @@ mod tests {
         assert!(PROTOCOL_REVISION >= 58);
         assert!(CAPABILITIES.contains(&"agent.custom"));
         assert!(CAPABILITIES.contains(&"host.recent_projects"));
+    }
+
+    #[test]
+    fn connector_catalog_is_revision_61() {
+        assert!(PROTOCOL_REVISION >= 61);
+        assert!(CAPABILITIES.contains(&"connector.catalog"));
+    }
+
+    #[test]
+    fn connector_registry_is_a_capability_of_revision_61() {
+        assert!(PROTOCOL_REVISION >= 61);
+        assert!(CAPABILITIES.contains(&"connector.registry"));
+    }
+
+    #[test]
+    fn connector_import_is_a_capability_of_revision_61() {
+        assert!(PROTOCOL_REVISION >= 61);
+        assert!(CAPABILITIES.contains(&"connector.import"));
     }
 
     #[test]

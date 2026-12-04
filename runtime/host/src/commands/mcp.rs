@@ -841,7 +841,22 @@ fn write_json_file(path: &Path, value: &Value) -> Result<(), AppCommandError> {
             path.display()
         ))
     })?;
-    fs::write(path, format!("{serialized}\n")).map_err(AppCommandError::io)
+    write_config_text(path, &format!("{serialized}\n"))
+}
+
+/// Replaces an agent's config file with `text` in one step: the new text goes
+/// to a temp file beside it, which is renamed over the original, so a crash or
+/// a full disk never leaves the agent a half-written file (the file's mode is
+/// kept, and no temp file is left behind on failure). A config that is a link
+/// (into a dotfiles folder, say) stays a link: the file it points at is replaced.
+/// A file its owner made read-only is left alone, as a plain write would.
+fn write_config_text(path: &Path, text: &str) -> Result<(), AppCommandError> {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if fs::metadata(&target).is_ok_and(|meta| meta.permissions().readonly()) {
+        return Err(AppCommandError::io(std::io::ErrorKind::PermissionDenied.into())
+            .with_detail(format!("{} is read-only", target.display())));
+    }
+    crate::commands::folders::atomic_write_text(&target, text.as_bytes())
 }
 
 fn read_codex_root_toml() -> Result<toml::Value, AppCommandError> {
@@ -875,7 +890,7 @@ fn write_codex_root_toml(root: &toml::Value) -> Result<(), AppCommandError> {
             path.display()
         ))
     })?;
-    fs::write(&path, format!("{serialized}\n")).map_err(AppCommandError::io)
+    write_config_text(&path, &format!("{serialized}\n"))
 }
 
 fn obj_as_string_map(value: Option<&Value>) -> Option<Map<String, Value>> {
@@ -1700,22 +1715,44 @@ fn upsert_claude_server(id: &str, spec: &Value) -> Result<(), AppCommandError> {
 }
 
 fn remove_claude_server(id: &str) -> Result<bool, AppCommandError> {
+    remove_claude_server_entry(id, false)
+}
+
+/// What to do when clearing the `<id>@local` activation marker fails after the
+/// server itself is gone. The manager reports it; an import (which only wants
+/// the server out of the agent's way) keeps the removal that worked, since the
+/// marker alone activates nothing.
+fn plugin_cleanup(best_effort: bool, cleaned: Result<(), AppCommandError>) -> Result<(), AppCommandError> {
+    match cleaned {
+        Err(err) if best_effort => {
+            tracing::warn!(
+                code = ?err.code,
+                "[MCP] removed a server but could not clear its activation marker"
+            );
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+fn remove_claude_server_entry(id: &str, best_effort_cleanup: bool) -> Result<bool, AppCommandError> {
+    let cleanup = || plugin_cleanup(best_effort_cleanup, disable_claude_local_plugin(id));
     let path = claude_config_path();
     if !path.exists() {
         // Even if `~/.claude.json` is missing, `enabledPlugins` could still
         // have a stale entry from a prior session — clean it up regardless
         // so the user doesn't end up with dangling activation markers.
-        disable_claude_local_plugin(id)?;
+        cleanup()?;
         return Ok(false);
     }
 
     let mut root = read_json_file(&path)?;
     let Some(obj) = root.as_object_mut() else {
-        disable_claude_local_plugin(id)?;
+        cleanup()?;
         return Ok(false);
     };
     let Some(servers) = obj.get_mut("mcpServers").and_then(Value::as_object_mut) else {
-        disable_claude_local_plugin(id)?;
+        cleanup()?;
         return Ok(false);
     };
 
@@ -1723,7 +1760,7 @@ fn remove_claude_server(id: &str) -> Result<bool, AppCommandError> {
     if removed {
         write_json_file(&path, &root)?;
     }
-    disable_claude_local_plugin(id)?;
+    cleanup()?;
     Ok(removed)
 }
 
@@ -1857,19 +1894,27 @@ fn upsert_codebuddy_server(id: &str, spec: &Value) -> Result<(), AppCommandError
 }
 
 fn remove_codebuddy_server(id: &str) -> Result<bool, AppCommandError> {
+    remove_codebuddy_server_entry(id, false)
+}
+
+fn remove_codebuddy_server_entry(
+    id: &str,
+    best_effort_cleanup: bool,
+) -> Result<bool, AppCommandError> {
+    let cleanup = || plugin_cleanup(best_effort_cleanup, disable_codebuddy_local_plugin(id));
     let path = codebuddy_config_path();
     if !path.exists() {
-        disable_codebuddy_local_plugin(id)?;
+        cleanup()?;
         return Ok(false);
     }
 
     let mut root = read_json_file(&path)?;
     let Some(obj) = root.as_object_mut() else {
-        disable_codebuddy_local_plugin(id)?;
+        cleanup()?;
         return Ok(false);
     };
     let Some(servers) = obj.get_mut("mcpServers").and_then(Value::as_object_mut) else {
-        disable_codebuddy_local_plugin(id)?;
+        cleanup()?;
         return Ok(false);
     };
 
@@ -1877,7 +1922,7 @@ fn remove_codebuddy_server(id: &str) -> Result<bool, AppCommandError> {
     if removed {
         write_json_file(&path, &root)?;
     }
-    disable_codebuddy_local_plugin(id)?;
+    cleanup()?;
     Ok(removed)
 }
 
@@ -1935,6 +1980,29 @@ fn disable_codebuddy_local_plugin(id: &str) -> Result<(), AppCommandError> {
 }
 
 fn read_codex_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
+    Ok(read_codex_servers_in_tables()?
+        .into_iter()
+        .map(|(id, (spec, _))| (id, spec))
+        .collect())
+}
+
+/// Which table of an agent's settings an entry sits in, for the two agents
+/// that read servers from more than one: when one name is in both, the scan
+/// shows only one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryTable {
+    /// Codex's `[mcp_servers.<name>]`.
+    CodexMcpServers,
+    /// Codex's older `[mcp.servers.<name>]`.
+    CodexLegacy,
+    /// OpenCode's `mcpServers`, which OpenCode itself doesn't read.
+    OpenCodeMcpServers,
+    /// OpenCode's `mcp`, which OpenCode reads.
+    OpenCodeMcp,
+}
+
+fn read_codex_servers_in_tables(
+) -> Result<BTreeMap<String, (Value, EntryTable)>, AppCommandError> {
     let root = read_codex_root_toml()?;
     let Some(table) = root.as_table() else {
         return Ok(BTreeMap::new());
@@ -1946,7 +2014,7 @@ fn read_codex_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
         for (id, spec) in current {
             match codex_entry_to_canonical(id, spec) {
                 Ok(normalized) => {
-                    out.insert(id.to_string(), normalized);
+                    out.insert(id.to_string(), (normalized, EntryTable::CodexMcpServers));
                 }
                 Err(err) => {
                     tracing::warn!("[MCP] skip invalid Codex mcp_servers entry id={id}: {err}");
@@ -1963,7 +2031,7 @@ fn read_codex_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
                 }
                 match codex_entry_to_canonical(id, spec) {
                     Ok(normalized) => {
-                        out.insert(id.to_string(), normalized);
+                        out.insert(id.to_string(), (normalized, EntryTable::CodexLegacy));
                     }
                     Err(err) => {
                         tracing::warn!("[MCP] skip invalid Codex mcp.servers entry id={id}: {err}");
@@ -2019,81 +2087,110 @@ fn upsert_codex_server(id: &str, spec: &Value) -> Result<(), AppCommandError> {
     write_codex_root_toml(&root)
 }
 
+/// Removes `id` from Codex's `config.toml`, editing the text in place: the
+/// comments, ordering and every other entry stay byte for byte as they were.
 fn remove_codex_server(id: &str) -> Result<bool, AppCommandError> {
-    let path = codex_config_toml_path();
-    if !path.exists() {
-        return Ok(false);
-    }
+    remove_codex_server_in(id, None)
+}
 
-    let mut root = read_codex_root_toml()?;
-    let Some(table) = root.as_table_mut() else {
+/// [`remove_codex_server`], from `only` when that is given: a name that is in
+/// both of Codex's tables leaves the one that wasn't asked for.
+fn remove_codex_server_in(id: &str, only: Option<EntryTable>) -> Result<bool, AppCommandError> {
+    let wants = |table| only.map_or(true, |only| only == table);
+    let path = codex_config_toml_path();
+    let Some(raw) = read_config_to_string(&path)? else {
         return Ok(false);
     };
+    let mut doc = raw.parse::<toml_edit::Document>().map_err(|e| {
+        mcp_configuration_invalid(format!("invalid TOML at {}: {e}", path.display()))
+    })?;
 
     let mut removed = false;
+    let table = doc.as_table_mut();
 
-    if let Some(mcp_servers) = table
+    if let Some(servers) = table
         .get_mut("mcp_servers")
-        .and_then(toml::Value::as_table_mut)
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .filter(|_| wants(EntryTable::CodexMcpServers))
     {
-        removed |= mcp_servers.remove(id).is_some();
-        if mcp_servers.is_empty() {
+        removed |= servers.remove(id).is_some();
+        if servers.is_empty() {
             table.remove("mcp_servers");
         }
     }
 
-    if let Some(legacy_mcp) = table.get_mut("mcp").and_then(toml::Value::as_table_mut) {
-        if let Some(legacy_servers) = legacy_mcp
+    if let Some(legacy) = table
+        .get_mut("mcp")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .filter(|_| wants(EntryTable::CodexLegacy))
+    {
+        if let Some(servers) = legacy
             .get_mut("servers")
-            .and_then(toml::Value::as_table_mut)
+            .and_then(toml_edit::Item::as_table_like_mut)
         {
-            removed |= legacy_servers.remove(id).is_some();
-            if legacy_servers.is_empty() {
-                legacy_mcp.remove("servers");
+            removed |= servers.remove(id).is_some();
+            if servers.is_empty() {
+                legacy.remove("servers");
             }
         }
-        if legacy_mcp.is_empty() {
+        if legacy.is_empty() {
             table.remove("mcp");
         }
     }
 
     if removed {
-        write_codex_root_toml(&root)?;
+        write_config_text(&path, &doc.to_string())?;
     }
 
     Ok(removed)
 }
 
 fn read_opencode_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
+    Ok(read_opencode_servers_in_tables(EntryTable::OpenCodeMcpServers)?
+        .into_iter()
+        .map(|(id, (spec, _))| (id, spec))
+        .collect())
+}
+
+/// OpenCode's servers with the table each came from. A name in both tables
+/// is read from `first`'s.
+fn read_opencode_servers_in_tables(
+    first: EntryTable,
+) -> Result<BTreeMap<String, (Value, EntryTable)>, AppCommandError> {
     let path = opencode_config_path();
     let root = read_json_file(&path)?;
 
-    let mut out = BTreeMap::new();
-
-    if let Some(servers) = root.get("mcpServers").and_then(Value::as_object) {
-        for (id, spec) in servers {
-            match canonicalize_spec(spec, "OpenCode mcpServers") {
-                Ok(normalized) => {
-                    out.insert(id.to_string(), normalized);
-                }
-                Err(err) => {
-                    tracing::warn!("[MCP] skip invalid OpenCode mcpServers entry id={id}: {err}");
-                }
-            }
-        }
+    let mut tables = [EntryTable::OpenCodeMcpServers, EntryTable::OpenCodeMcp];
+    if first == EntryTable::OpenCodeMcp {
+        tables.reverse();
     }
 
-    if let Some(servers) = root.get("mcp").and_then(Value::as_object) {
+    let mut out = BTreeMap::new();
+    for table in tables {
+        let key = if table == EntryTable::OpenCodeMcp {
+            "mcp"
+        } else {
+            "mcpServers"
+        };
+        let Some(servers) = root.get(key).and_then(Value::as_object) else {
+            continue;
+        };
         for (id, spec) in servers {
             if out.contains_key(id) {
                 continue;
             }
-            match canonicalize_opencode_spec(spec, "OpenCode mcp") {
+            let source = format!("OpenCode {key}");
+            let canonical = if table == EntryTable::OpenCodeMcp {
+                canonicalize_opencode_spec(spec, &source)
+            } else {
+                canonicalize_spec(spec, &source)
+            };
+            match canonical {
                 Ok(normalized) => {
-                    out.insert(id.to_string(), normalized);
+                    out.insert(id.to_string(), (normalized, table));
                 }
                 Err(err) => {
-                    tracing::warn!("[MCP] skip invalid OpenCode mcp entry id={id}: {err}");
+                    tracing::warn!("[MCP] skip invalid OpenCode {key} entry id={id}: {err}");
                 }
             }
         }
@@ -2140,6 +2237,13 @@ fn upsert_opencode_server(id: &str, spec: &Value) -> Result<(), AppCommandError>
 }
 
 fn remove_opencode_server(id: &str) -> Result<bool, AppCommandError> {
+    remove_opencode_server_in(id, None)
+}
+
+/// [`remove_opencode_server`], from `only` when that is given: a name that is
+/// in both of OpenCode's tables leaves the one that wasn't asked for.
+fn remove_opencode_server_in(id: &str, only: Option<EntryTable>) -> Result<bool, AppCommandError> {
+    let wants = |table| only.map_or(true, |only| only == table);
     let path = opencode_config_path();
     if !path.exists() {
         return Ok(false);
@@ -2152,11 +2256,19 @@ fn remove_opencode_server(id: &str) -> Result<bool, AppCommandError> {
 
     let mut removed = false;
 
-    if let Some(servers) = obj.get_mut("mcpServers").and_then(Value::as_object_mut) {
+    if let Some(servers) = obj
+        .get_mut("mcpServers")
+        .and_then(Value::as_object_mut)
+        .filter(|_| wants(EntryTable::OpenCodeMcpServers))
+    {
         removed |= servers.remove(id).is_some();
     }
 
-    if let Some(servers) = obj.get_mut("mcp").and_then(Value::as_object_mut) {
+    if let Some(servers) = obj
+        .get_mut("mcp")
+        .and_then(Value::as_object_mut)
+        .filter(|_| wants(EntryTable::OpenCodeMcp))
+    {
         removed |= servers.remove(id).is_some();
     }
 
@@ -2181,7 +2293,7 @@ fn read_gemini_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
     };
 
     for (id, spec) in servers {
-        match canonicalize_spec(spec, "Gemini config") {
+        match canonicalize_spec(&gemini_entry(spec), "Gemini config") {
             Ok(normalized) => {
                 out.insert(id.to_string(), normalized);
             }
@@ -2192,6 +2304,26 @@ fn read_gemini_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {
     }
 
     Ok(out)
+}
+
+/// Gemini names a remote server's transport by the key that holds its
+/// address: `httpUrl` is Streamable HTTP and `url` is SSE. An entry with an
+/// explicit `type` or a `command` already says what it is.
+fn gemini_entry(spec: &Value) -> Value {
+    let Some(obj) = spec.as_object() else {
+        return spec.clone();
+    };
+    if obj.contains_key("type") || obj.contains_key("command") {
+        return spec.clone();
+    }
+    let mut obj = obj.clone();
+    if let Some(address) = obj.remove("httpUrl") {
+        obj.insert("type".to_string(), Value::String("http".to_string()));
+        obj.insert("url".to_string(), address);
+    } else if obj.contains_key("url") {
+        obj.insert("type".to_string(), Value::String("sse".to_string()));
+    }
+    Value::Object(obj)
 }
 
 fn upsert_gemini_server(id: &str, spec: &Value) -> Result<(), AppCommandError> {
@@ -3099,6 +3231,33 @@ fn local_mcp_readers() -> [LocalMcpReader; 15] {
     ]
 }
 
+/// Why a source dropped out of a scan, and a log line saying so.
+///
+/// A parser's message can quote the line it choked on, and in an agent's file
+/// that line may hold a key (`http_headers = { Authorization = "Bearer …"`). So
+/// the log gets the message's first line only, which names the file and the
+/// position but never the file's text. The warning carries the whole message.
+fn unreadable_source(reader: &LocalMcpReader, err: AppCommandError) -> LocalMcpSourceWarning {
+    tracing::warn!(
+        source = reader.source,
+        app = ?reader.app,
+        code = ?err.code,
+        error = err.message.lines().next().unwrap_or_default(),
+        "[MCP] failed to scan local MCP source; skipping"
+    );
+    // A parse failure's own message names the offending file; an I/O
+    // failure's does not (`AppCommandError::io` flattens those to
+    // "Permission denied" and parks the specifics in `detail`), so
+    // carry both or the warning cannot be acted on.
+    LocalMcpSourceWarning {
+        app: reader.app,
+        message: match err.detail {
+            Some(detail) => format!("{}: {detail}", err.message),
+            None => err.message,
+        },
+    }
+}
+
 /// Merge every agent's MCP config into one list, degrading a source that cannot
 /// be read into a warning instead of failing the whole scan.
 ///
@@ -3124,23 +3283,7 @@ fn scan_local_servers_from_readers(readers: &[LocalMcpReader]) -> LocalMcpScan {
         let servers = match (reader.read)() {
             Ok(servers) => servers,
             Err(err) => {
-                tracing::warn!(
-                    source = reader.source,
-                    app = ?reader.app,
-                    error = ?err,
-                    "[MCP] failed to scan local MCP source; skipping"
-                );
-                // A parse failure's own message names the offending file; an I/O
-                // failure's does not (`AppCommandError::io` flattens those to
-                // "Permission denied" and parks the specifics in `detail`), so
-                // carry both or the warning cannot be acted on.
-                warnings.push(LocalMcpSourceWarning {
-                    app: reader.app,
-                    message: match err.detail {
-                        Some(detail) => format!("{}: {detail}", err.message),
-                        None => err.message,
-                    },
-                });
+                warnings.push(unreadable_source(reader, err));
                 continue;
             }
         };
@@ -3189,6 +3332,104 @@ fn scan_local_servers_from_readers(readers: &[LocalMcpReader]) -> LocalMcpScan {
 
 fn scan_local_servers() -> LocalMcpScan {
     scan_local_servers_from_readers(&local_mcp_readers())
+}
+
+/// A server found in one agent's own config.
+pub(crate) struct ScannedServer {
+    pub spec: Value,
+    /// The table it was read from, for an agent that has more than one.
+    pub table: Option<EntryTable>,
+}
+
+/// One agent's own servers, read from its own config alone: no merge with
+/// the other agents, so each entry is what that agent would start.
+pub(crate) struct AgentServers {
+    pub app: McpAppType,
+    /// The agent as people know it ("Claude Code").
+    pub agent: &'static str,
+    pub servers: BTreeMap<String, ScannedServer>,
+    /// Why its config couldn't be read, when it couldn't.
+    pub warning: Option<String>,
+}
+
+/// Every agent's servers, each agent read alone. DeepSeek is left out: its
+/// file is Zwiim's own record of what to send it, not the agent's settings.
+/// For OpenCode a name in both its tables is read from `mcp`, the one
+/// OpenCode itself reads.
+pub(crate) fn scan_each_agent() -> Vec<AgentServers> {
+    local_mcp_readers()
+        .into_iter()
+        .filter(|reader| reader.app != McpAppType::DeepSeek)
+        .map(|reader| {
+            let in_tables = match reader.app {
+                McpAppType::Codex => Some(read_codex_servers_in_tables()),
+                McpAppType::OpenCode => {
+                    Some(read_opencode_servers_in_tables(EntryTable::OpenCodeMcp))
+                }
+                _ => None,
+            };
+            let (servers, warning) = match in_tables {
+                Some(Ok(servers)) => (
+                    servers
+                        .into_iter()
+                        .map(|(id, (spec, table))| {
+                            (
+                                id,
+                                ScannedServer {
+                                    spec,
+                                    table: Some(table),
+                                },
+                            )
+                        })
+                        .collect(),
+                    None,
+                ),
+                Some(Err(err)) => (BTreeMap::new(), Some(unreadable_source(&reader, err).message)),
+                None => {
+                    let scan = scan_local_servers_from_readers(&[reader]);
+                    (
+                        scan.servers
+                            .into_iter()
+                            .map(|server| {
+                                (
+                                    server.id,
+                                    ScannedServer {
+                                        spec: server.spec,
+                                        table: None,
+                                    },
+                                )
+                            })
+                            .collect(),
+                        scan.warnings.into_iter().next().map(|w| w.message),
+                    )
+                }
+            };
+            AgentServers {
+                app: reader.app,
+                agent: reader.source,
+                servers,
+                warning,
+            }
+        })
+        .collect()
+}
+
+/// Removes server `id` from `app`'s own config and nothing else; from `table`
+/// only, when the scan read it from one. `true` when it was there. Taking a
+/// server out is what was asked, so a marker Claude Code or CodeBuddy keep
+/// elsewhere that can't be cleared doesn't fail it.
+pub(crate) fn remove_server_from_agent(
+    app: McpAppType,
+    id: &str,
+    table: Option<EntryTable>,
+) -> Result<bool, AppCommandError> {
+    match app {
+        McpAppType::ClaudeCode => remove_claude_server_entry(id, true),
+        McpAppType::CodeBuddy => remove_codebuddy_server_entry(id, true),
+        McpAppType::Codex => remove_codex_server_in(id, table),
+        McpAppType::OpenCode => remove_opencode_server_in(id, table),
+        _ => remove_server_for_app(app, id),
+    }
 }
 
 fn find_local_server(server_id: &str) -> Option<LocalMcpServer> {
@@ -3657,7 +3898,7 @@ fn write_grok_root_toml_at(path: &Path, root: &toml::Value) -> Result<(), AppCom
     let serialized = toml::to_string_pretty(root).map_err(|e| {
         mcp_configuration_invalid(format!("failed to serialize TOML for {}: {e}", path.display()))
     })?;
-    fs::write(path, format!("{serialized}\n")).map_err(AppCommandError::io)
+    write_config_text(path, &format!("{serialized}\n"))
 }
 
 /// Canonical spec → a Grok `[mcp_servers.<name>]` TOML entry. Grok has no

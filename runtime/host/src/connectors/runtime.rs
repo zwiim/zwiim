@@ -16,12 +16,14 @@ use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
 use url::Url;
 
+use super::catalog::CatalogEntry;
 use super::credentials::{self, CredentialError, CredentialSource, SecretStore, StaticSource};
 use super::definition::{self, Auth, ConnectorDefinition, DefinitionError, Runtime, UserConnector};
 use super::egress::{EgressGuard, EgressHttpClient, EndpointRule, Resolver};
 use super::executions::Execution;
 use super::mcp::McpUpstream;
 use super::oauth::{self, OauthError, OauthSource, TokenCell};
+use super::registry::Entry as RegistryEntry;
 use super::store::{self, ConnectorStatus, RevocationStep, SnapshotChanges, StoreError};
 use super::upstream::{ConnectorError, ShutdownReason, Upstream};
 
@@ -648,6 +650,55 @@ impl Connectors {
         secret: Option<&str>,
     ) -> Result<Created, CreateError> {
         let definition = definition::from_user(server, chrono::Utc::now())?;
+        self.create_from(definition, label, secret).await
+    }
+
+    /// Connects a service from the catalog, built by the Host from its own
+    /// list. Otherwise like [`Self::create`].
+    pub async fn create_from_catalog(
+        &self,
+        entry: &CatalogEntry,
+        label: &str,
+        secret: Option<&str>,
+    ) -> Result<Created, CreateError> {
+        let definition = entry.definition(chrono::Utc::now())?;
+        self.create_from(definition, label, secret).await
+    }
+
+    /// Connects a server from the MCP Registry, built by the Host from what
+    /// the Registry says. Otherwise like [`Self::create`].
+    pub async fn create_from_registry(
+        &self,
+        entry: &RegistryEntry,
+        label: &str,
+        secret: Option<&str>,
+    ) -> Result<Created, CreateError> {
+        let definition = entry
+            .definition(chrono::Utc::now())
+            .map_err(|reason| CreateError::Definition(DefinitionError::Invalid(reason)))?;
+        self.create_from(definition, label, secret).await
+    }
+
+    /// Connects a server found in an agent's settings. Like [`Self::create`],
+    /// but the definition records where it came from (`source_ref`).
+    pub async fn create_imported(
+        &self,
+        server: UserConnector,
+        source_ref: &str,
+        label: &str,
+        secret: Option<&str>,
+    ) -> Result<Created, CreateError> {
+        let mut definition = definition::from_user(server, chrono::Utc::now())?;
+        definition.source.reference = Some(source_ref.to_string());
+        self.create_from(definition, label, secret).await
+    }
+
+    async fn create_from(
+        &self,
+        definition: ConnectorDefinition,
+        label: &str,
+        secret: Option<&str>,
+    ) -> Result<Created, CreateError> {
         let values = secret_values(&definition.auth, secret);
         credentials::check_secrets(&definition.auth, &values).map_err(CreateError::Credential)?;
         store::save_definition(&self.db, &definition).await?;

@@ -1,7 +1,9 @@
 //! Zwiim-owned: the connector platform's `/zwiim/v1` operations (connector
 //! design r3 §10). `connector.list`, `connector.create`,
 //! `connector.validate`, `connector.set_secret`, `connector.revoke`,
-//! `connector.sign_in.start`, `connector.sign_in.cancel`, `connector.tools`, and the grants that say which sessions may use a
+//! `connector.sign_in.start`, `connector.sign_in.cancel`, `connector.tools`,
+//! `connector.catalog.list`, `connector.registry.search`,
+//! `connector.import.scan`, `connector.import.apply`, and the grants that say which sessions may use a
 //! connector: `connector.grant.list`, `connector.grant.set`,
 //! `connector.grant.remove`, `connector.tool_policy.set` and
 //! `connector.grant.allow_all`.
@@ -19,12 +21,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
 use crate::connectors::budget;
+use crate::connectors::catalog::{self, CatalogAuth};
 use crate::connectors::credentials::CredentialError;
-use crate::connectors::definition::{Auth, Runtime, UserAuth, UserConnector};
+use crate::connectors::definition::{Auth, Runtime, SourceKind, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{self, Execution, ExecutionError, ExecutionState};
 use crate::connectors::grants::{self, Fallback, Grant, GrantError, Scope, ToolPolicy};
+use crate::connectors::import::{self, Taken};
 use crate::connectors::oauth::{ManualClient, OauthError};
+use crate::connectors::registry::RegistryError;
 use crate::connectors::runtime::{
     AnswerError, ApprovalAnswer, CreateError, RevokeError, SignInError, ValidateError,
 };
@@ -386,18 +391,39 @@ pub enum NetworkParams {
     Local,
 }
 
+/// Either the form's fields (`name`, `url`, `auth`, `label`, `network`),
+/// `catalog_id` or `registry` (revision 61), never a mix.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateParams {
-    pub name: String,
-    pub url: String,
-    pub auth: AuthParams,
     #[serde(default)]
-    pub network: NetworkParams,
-    pub label: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub auth: Option<AuthParams>,
+    #[serde(default)]
+    pub network: Option<NetworkParams>,
+    #[serde(default)]
+    pub label: Option<String>,
     #[serde(default)]
     pub secret: Option<String>,
+    #[serde(default)]
+    pub catalog_id: Option<String>,
+    #[serde(default)]
+    pub registry: Option<RegistryRef>,
 }
+
+/// A server version in the MCP Registry, as `connector.registry.search` listed it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryRef {
+    pub name: String,
+    pub version: String,
+}
+
+/// What a catalog entry's connector is labelled when the client names none.
+const DEFAULT_LABEL: &str = "Default";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateResult {
@@ -407,40 +433,574 @@ pub struct CreateResult {
     pub validation_error: Option<ProblemView>,
 }
 
-/// `connector.create {name, url, auth, network?, label, secret?}` →
-/// `{connector, validation_error}`. Only on the Host itself: a key is
-/// entered where it is kept.
+/// `connector.create {name, url, auth, network?, label, secret?}`,
+/// `{catalog_id, label?, secret?}` or `{registry: {name, version}, label?,
+/// secret?}` → `{connector, validation_error}`. The Host builds a catalog or
+/// Registry definition itself (a Registry one from a fresh fetch of that
+/// version), so adding fields of the form, or `catalog_id` with `registry`,
+/// is `invalid_input`. Only on the Host itself: a key is entered
+/// where it is kept.
 pub async fn connector_create(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<CreateParams>,
 ) -> ZResult<CreateResult> {
     host_only(principal)?;
-    let server = UserConnector {
-        name: p.name,
-        url: p.url,
-        auth: match p.auth {
-            AuthParams::None => UserAuth::None,
-            AuthParams::Bearer => UserAuth::Bearer,
-            AuthParams::Header { header } => UserAuth::Header { header },
-            AuthParams::Oauth => UserAuth::Oauth,
-        },
-        network: match p.network {
-            NetworkParams::Public => NetworkClass::Public,
-            NetworkParams::Local => NetworkClass::Local,
-        },
-    };
-    let created = state
-        .connectors()
-        .await
-        .create(server, &p.label, p.secret.as_deref())
-        .await
-        .map_err(create_error)?;
+    let has_form_fields =
+        p.name.is_some() || p.url.is_some() || p.auth.is_some() || p.network.is_some();
+    let created = if let Some(reference) = &p.registry {
+        if has_form_fields || p.catalog_id.is_some() {
+            return Err(ZwiimError::invalid_input(
+                "A Registry server is added by its name and version alone",
+            ));
+        }
+        let (name, version) = (reference.name.trim(), reference.version.trim());
+        if name.is_empty() || name.len() > 200 || version.is_empty() || version.len() > 100 {
+            return Err(ZwiimError::invalid_input(
+                "Name a Registry server and version",
+            ));
+        }
+        let entry = state
+            .connector_registry()
+            .await
+            .fetch(name, version)
+            .await
+            .map_err(registry_error)?;
+        state
+            .connectors()
+            .await
+            .create_from_registry(
+                &entry,
+                p.label.as_deref().unwrap_or(DEFAULT_LABEL),
+                p.secret.as_deref(),
+            )
+            .await
+    } else if let Some(id) = &p.catalog_id {
+        if has_form_fields {
+            return Err(ZwiimError::invalid_input(
+                "A catalog service is added by its id alone",
+            ));
+        }
+        let entry = catalog::entry(id)
+            .ok_or_else(|| ZwiimError::not_found("No such service in the catalog"))?;
+        state
+            .connectors()
+            .await
+            .create_from_catalog(
+                entry,
+                p.label.as_deref().unwrap_or(DEFAULT_LABEL),
+                p.secret.as_deref(),
+            )
+            .await
+    } else {
+        let (Some(name), Some(url), Some(auth), Some(label)) = (p.name, p.url, p.auth, p.label)
+        else {
+            return Err(ZwiimError::invalid_request(
+                "name, url, auth and label are required",
+            ));
+        };
+        let server = UserConnector {
+            name,
+            url,
+            auth: match auth {
+                AuthParams::None => UserAuth::None,
+                AuthParams::Bearer => UserAuth::Bearer,
+                AuthParams::Header { header } => UserAuth::Header { header },
+                AuthParams::Oauth => UserAuth::Oauth,
+            },
+            network: match p.network.unwrap_or_default() {
+                NetworkParams::Public => NetworkClass::Public,
+                NetworkParams::Local => NetworkClass::Local,
+            },
+        };
+        state
+            .connectors()
+            .await
+            .create(server, &label, p.secret.as_deref())
+            .await
+    }
+    .map_err(create_error)?;
     let validation_error = created.validation.err().map(|e| validate_error(e).into());
     Ok(Json(CreateResult {
         connector: view_of(&state, &created.id).await?,
         validation_error,
     }))
+}
+
+// ── connector.catalog.list ───────────────────────────────────────────────
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogParams {}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogEntryView {
+    /// What `connector.create` takes as `catalog_id`: `linear`.
+    pub catalog_id: String,
+    pub name: String,
+    pub description: String,
+    pub url: String,
+    /// `oauth`, `key` or `none`.
+    pub auth: String,
+    /// Where the key goes and where to get one; only for `key`.
+    pub key: Option<CatalogKeyView>,
+    /// A connector that isn't revoked was added from this entry.
+    pub added: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogKeyView {
+    pub header: String,
+    pub format: String,
+    pub hint: String,
+    pub hint_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogResult {
+    pub entries: Vec<CatalogEntryView>,
+}
+
+/// `connector.catalog.list {}` → `{entries}`, in the order to show them.
+/// Open to paired devices too: it lists what the Host can add and holds
+/// nothing of the user's.
+pub async fn connector_catalog_list(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(_): ZJson<CatalogParams>,
+) -> ZResult<CatalogResult> {
+    let mut added = std::collections::HashSet::new();
+    for connector in store::connectors(&state.db.conn).await.map_err(internal)? {
+        if connector.status == store::ConnectorStatus::Revoked {
+            continue;
+        }
+        let definition = store::definition(&state.db.conn, &connector.definition_id)
+            .await
+            .map_err(internal)?;
+        if let Some(source) = definition.map(|d| d.source) {
+            if source.kind == SourceKind::Catalog {
+                added.extend(source.reference);
+            }
+        }
+    }
+    let entries = catalog::entries()
+        .iter()
+        .map(|e| {
+            let (auth, key) = match &e.auth {
+                CatalogAuth::Oauth => ("oauth", None),
+                CatalogAuth::None => ("none", None),
+                CatalogAuth::Key {
+                    header,
+                    format,
+                    hint,
+                    hint_url,
+                } => (
+                    "key",
+                    Some(CatalogKeyView {
+                        header: header.clone(),
+                        format: format.clone(),
+                        hint: hint.clone(),
+                        hint_url: hint_url.clone(),
+                    }),
+                ),
+            };
+            CatalogEntryView {
+                catalog_id: e.id.clone(),
+                name: e.name.clone(),
+                description: e.description.clone(),
+                url: e.url.clone(),
+                auth: auth.into(),
+                key,
+                added: added.contains(&e.id),
+            }
+        })
+        .collect();
+    Ok(Json(CatalogResult { entries }))
+}
+
+// ── connector.registry.search ────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistrySearchParams {
+    pub query: String,
+    #[serde(default)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistryEntryView {
+    /// The Registry's name for it (`ai.exa/exa`); with `version`, what
+    /// `connector.create` takes as `registry`.
+    pub name: String,
+    pub title: Option<String>,
+    pub description: String,
+    pub version: String,
+    /// The address Zwiim would connect to, if it lists one.
+    pub url: Option<String>,
+    pub website_url: Option<String>,
+    /// The headers that address asks for. A `secret` one is the key.
+    pub headers: Vec<RegistryHeaderView>,
+    /// Whether Zwiim can add it.
+    pub available: bool,
+    /// Why not, in plain words.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistryHeaderView {
+    pub name: String,
+    pub required: bool,
+    pub secret: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistrySearchResult {
+    pub entries: Vec<RegistryEntryView>,
+    pub next_cursor: Option<String>,
+}
+
+/// `connector.registry.search {query, cursor?}` → `{entries, next_cursor}`:
+/// the latest version of each server in the official MCP Registry matching
+/// `query`. The Host asks the Registry; the Cloud is never involved. Open to
+/// paired devices too, like the catalog: it holds nothing of the user's.
+pub async fn connector_registry_search(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<RegistrySearchParams>,
+) -> ZResult<RegistrySearchResult> {
+    let query = p.query.trim();
+    if query.is_empty() || query.chars().count() > 100 {
+        return Err(ZwiimError::invalid_input("Search for 1 to 100 characters"));
+    }
+    if p.cursor
+        .as_ref()
+        .is_some_and(|c| c.is_empty() || c.len() > 256)
+    {
+        return Err(ZwiimError::invalid_input(
+            "That isn't a place in the results",
+        ));
+    }
+    let page = state
+        .connector_registry()
+        .await
+        .search(query, p.cursor.as_deref())
+        .await
+        .map_err(registry_error)?;
+    let now = chrono::Utc::now();
+    let entries = page
+        .entries
+        .into_iter()
+        .map(|e| {
+            let reason = e.unavailable_reason(now);
+            RegistryEntryView {
+                available: reason.is_none(),
+                reason,
+                headers: e
+                    .headers
+                    .into_iter()
+                    .map(|h| RegistryHeaderView {
+                        name: h.name,
+                        required: h.required,
+                        secret: h.secret,
+                    })
+                    .collect(),
+                name: e.name,
+                title: e.title,
+                description: e.description,
+                version: e.version,
+                url: e.url,
+                website_url: e.website_url,
+            }
+        })
+        .collect();
+    Ok(Json(RegistrySearchResult {
+        entries,
+        next_cursor: page.next_cursor,
+    }))
+}
+
+fn registry_error(e: RegistryError) -> ZwiimError {
+    match e {
+        RegistryError::NotFound => ZwiimError::not_found("The MCP Registry has no such server"),
+        RegistryError::Unavailable(reason) => ZwiimError::new(
+            StatusCode::BAD_GATEWAY,
+            "registry_unavailable",
+            format!("Can't search the MCP Registry right now: {reason}"),
+        ),
+    }
+}
+
+// ── connector.import ─────────────────────────────────────────────────────
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportScanParams {}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportCandidateView {
+    /// What `connector.import.apply` takes.
+    pub key: String,
+    /// The agents whose settings have it, as people know them.
+    pub agents: Vec<String>,
+    pub name: String,
+    /// Its address, without a query or a user name.
+    pub url: Option<String>,
+    /// `http`, `sse` or `stdio`.
+    pub transport: String,
+    /// `none`, `key`, `env` or `unsupported`.
+    pub credential: String,
+    pub importable: bool,
+    /// Why not, in plain words.
+    pub reason: Option<String>,
+    /// The connector that already reaches this address.
+    pub added_as: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportWarningView {
+    pub agent: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportScanResult {
+    pub servers: Vec<ImportCandidateView>,
+    pub warnings: Vec<ImportWarningView>,
+}
+
+/// Servers are imported on the Host's computer, from its own files.
+fn import_host_only(principal: Option<Extension<Principal>>) -> Result<(), ZwiimError> {
+    match principal {
+        Some(Extension(Principal::Device(_))) => Err(ZwiimError::permission_denied(
+            "Servers are imported on the Host's computer, from its own files",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The connectors that aren't revoked, by the address each reaches.
+async fn taken(state: &AppState) -> Result<Vec<Taken>, ZwiimError> {
+    let mut taken = Vec::new();
+    for connector in store::connectors(&state.db.conn).await.map_err(internal)? {
+        if connector.status == store::ConnectorStatus::Revoked {
+            continue;
+        }
+        let Some(definition) = store::definition(&state.db.conn, &connector.definition_id)
+            .await
+            .map_err(internal)?
+        else {
+            continue;
+        };
+        if let Runtime::McpHttp { url, .. } = &definition.runtime {
+            if let Some(address) = import::normalize(url) {
+                taken.push(Taken {
+                    address,
+                    name: definition.display.name,
+                });
+            }
+        }
+    }
+    Ok(taken)
+}
+
+/// Reads the agents' files on a blocking thread.
+async fn read_agents(state: &AppState) -> Result<import::Read, ZwiimError> {
+    let taken = taken(state).await?;
+    tokio::task::spawn_blocking(move || import::read(&taken))
+        .await
+        .map_err(internal)
+}
+
+/// `connector.import.scan {}` → `{servers, warnings}`: the MCP servers in the
+/// Host user's agents' settings (Claude Code, Codex, Gemini, OpenCode and the
+/// rest Zwiim reads), and why each can't be imported when it can't. No key
+/// is in the answer. Only on the Host itself, because it reads the Host
+/// user's files.
+pub async fn connector_import_scan(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(_): ZJson<ImportScanParams>,
+) -> ZResult<ImportScanResult> {
+    import_host_only(principal)?;
+    let read = read_agents(&state).await?;
+    Ok(Json(ImportScanResult {
+        servers: read
+            .found
+            .into_iter()
+            .map(|f| {
+                let c = f.candidate;
+                ImportCandidateView {
+                    key: c.key,
+                    agents: c.agents,
+                    name: c.name,
+                    url: c.url,
+                    transport: c.transport.as_str().into(),
+                    credential: c.credential.as_str().into(),
+                    importable: c.importable,
+                    reason: c.reason,
+                    added_as: c.added_as,
+                }
+            })
+            .collect(),
+        warnings: read
+            .warnings
+            .into_iter()
+            .map(|w| ImportWarningView {
+                agent: w.agent,
+                message: w.message,
+            })
+            .collect(),
+    }))
+}
+
+/// The most servers one `connector.import.apply` takes.
+const MAX_IMPORTS: usize = 100;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportApplyParams {
+    pub imports: Vec<ImportItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportItem {
+    pub key: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub remove_from_agents: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportResultView {
+    pub key: String,
+    /// The connector made; null when the import failed.
+    pub connector_id: Option<String>,
+    pub error: Option<ProblemView>,
+    /// Why it couldn't connect at once; the connector is kept.
+    pub validation_error: Option<ProblemView>,
+    /// The agents whose settings it was taken out of, when asked.
+    pub removed_from: Option<Vec<String>>,
+    /// Why taking it out of an agent's settings failed. The import stands.
+    pub removal_error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportApplyResult {
+    pub results: Vec<ImportResultView>,
+}
+
+fn import_failed(key: String, code: &str, message: impl Into<String>) -> ImportResultView {
+    ImportResultView {
+        key,
+        connector_id: None,
+        error: Some(ProblemView {
+            code: code.into(),
+            message: message.into(),
+        }),
+        validation_error: None,
+        removed_from: None,
+        removal_error: None,
+    }
+}
+
+/// `connector.import.apply {imports: [{key, label?, remove_from_agents?}]}` →
+/// `{results}`. Reads the agents' files again and finds each `key` there, so a
+/// client names a server and never sends an address or a key. Each is added
+/// as `trust: user`, from `agent:<agent>`, like one added by address (`label`
+/// is `Default` when left out; nothing is granted to any session); a literal
+/// key goes to the keychain. Each import stands alone: one failing (`error`)
+/// doesn't stop the rest. With `remove_from_agents` the server is then taken
+/// out of each agent's settings that had it, and only that server; if that
+/// fails the connector stays and `removal_error` says why. Only on the Host.
+pub async fn connector_import_apply(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<ImportApplyParams>,
+) -> ZResult<ImportApplyResult> {
+    import_host_only(principal)?;
+    if p.imports.is_empty() || p.imports.len() > MAX_IMPORTS {
+        return Err(ZwiimError::invalid_input(format!(
+            "Import 1 to {MAX_IMPORTS} servers at a time"
+        )));
+    }
+    let read = read_agents(&state).await?;
+    let connectors = state.connectors().await;
+    let mut done = std::collections::HashSet::new();
+    let mut results = Vec::new();
+    for item in p.imports {
+        let key = item.key;
+        let Some(found) = read.find(&key) else {
+            results.push(import_failed(
+                key,
+                "not_found",
+                "That server isn't in your agents' settings any more",
+            ));
+            continue;
+        };
+        let Some(plan) = found.plan.as_ref().filter(|_| found.candidate.importable) else {
+            let reason = found
+                .candidate
+                .reason
+                .clone()
+                .unwrap_or_else(|| "Zwiim can't import that server".into());
+            results.push(import_failed(key, "not_importable", reason));
+            continue;
+        };
+        // Two servers at one address in one import would be one connector twice.
+        if !done.insert(found.address.clone()) {
+            results.push(import_failed(
+                key,
+                "not_importable",
+                "Another server in this import has the same address",
+            ));
+            continue;
+        }
+        let created = match connectors
+            .create_imported(
+                plan.server.clone(),
+                &found.source_ref(),
+                item.label.as_deref().unwrap_or(DEFAULT_LABEL),
+                plan.secret.as_ref().map(import::Secret::expose),
+            )
+            .await
+        {
+            Ok(created) => created,
+            Err(e) => {
+                let e = create_error(e);
+                results.push(import_failed(key, e.code, e.message));
+                continue;
+            }
+        };
+        let (removed_from, removal_error) = if item.remove_from_agents {
+            match tokio::task::spawn_blocking({
+                let (server_id, agents) = (found.server_id.clone(), found.agents.clone());
+                move || import::remove(&server_id, &agents)
+            })
+            .await
+            {
+                Ok(removal) => (Some(removal.removed_from), removal.error),
+                Err(e) => {
+                    tracing::warn!("[connectors] removing an imported server failed: {e}");
+                    (
+                        Some(Vec::new()),
+                        Some("Couldn't change the agents' settings".to_string()),
+                    )
+                }
+            }
+        } else {
+            (None, None)
+        };
+        results.push(ImportResultView {
+            key,
+            connector_id: Some(created.id),
+            error: None,
+            validation_error: created.validation.err().map(|e| validate_error(e).into()),
+            removed_from,
+            removal_error,
+        });
+    }
+    Ok(Json(ImportApplyResult { results }))
 }
 
 // ── connector.validate ───────────────────────────────────────────────────

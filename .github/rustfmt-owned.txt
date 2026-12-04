@@ -168,6 +168,10 @@ runtime/host/src/connectors/policy.rs
 runtime/host/src/connectors/policy/tests.rs
 runtime/host/src/connectors/budget.rs
 runtime/host/src/connectors/budget/tests.rs
+runtime/host/src/connectors/catalog.rs
+runtime/host/src/connectors/catalog/tests.rs
+runtime/host/src/connectors/registry.rs
+runtime/host/src/connectors/registry/tests.rs
 runtime/host/src/connectors/executions.rs
 runtime/host/src/connectors/executions/tests.rs
 runtime/host/src/db/migration/m20261125_000005_connector_executions.rs
@@ -216,3 +220,5 @@ runtime/host/src/connectors/oauth/tokens/tests.rs
 runtime/host/src/connectors/oauth/source.rs
 runtime/host/src/connectors/oauth/source/tests.rs
 runtime/host/src/connectors/runtime/tests/oauth.rs
+runtime/host/src/connectors/import.rs
+runtime/host/src/connectors/import/tests.rs

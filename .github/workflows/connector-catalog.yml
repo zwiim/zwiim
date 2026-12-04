@@ -1,0 +1,27 @@
+# The built-in connector catalog (runtime/host/src/connectors/catalog.json)
+# names real services. Each week, and on demand, this asks every one for an
+# MCP initialize with no credentials and checks it still answers the way the
+# catalog says: open services 200, key services 401, sign-in services 401 with
+# a sign-in server that offers S256 and DCR or CIMD. It never runs on pull
+# requests, since it depends on other people's servers.
+name: Connector catalog
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Each service answers as the catalog says
+        run: node scripts/connectors/catalog-check.mjs

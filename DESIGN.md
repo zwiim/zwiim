@@ -1200,6 +1200,27 @@ where one disagrees with the sections above, the sections above win.
   Allow. Activity lists the last 50 calls. Disconnect… asks in a strip under
   the header, focus on Cancel. With none, the right side is the empty state
   "Give your agents more reach" with **Add connector**.
+  **Add connector** opens "Popular services" (the Host's catalog): a filter
+  and a row per service, a 32px tile with its initial, the name, one line in
+  `faint` and "Added" at the end of one already added; **Add by address** in
+  the footer opens the form. A picked service shows its key field with the
+  link to where to get one, or says it signs in with the browser or needs
+  nothing, then **Add**. A Host without the catalog opens the form directly.
+  **Search the MCP Registry** in the same footer opens the Host's search of the
+  official Registry: a search box that asks after a pause in typing, and the
+  same rows (the title or name, one line in `faint`). A server Zwiim can't add
+  is dimmed, not clickable, with its reason under it; **Show more** pages. A
+  picked one says it is listed by anyone and unchecked, then asks for a key only
+  when it lists one, and **Add**. A Host without the capability hides the button.
+  **Import from your agents** (under the filter of Popular services, and beside
+  Add connector in the empty state) lists the servers found in the agents'
+  settings on the Host's computer in three groups: Can import (a checkbox, the
+  host in `faint`, "from Claude Code and Codex"), Already added and Not yet
+  possible (dimmed, with the reason). A ticked row offers "Also remove it from
+  ‹agents›' settings", off by default, with a line saying the agent sees the
+  server twice without it. **Import N** adds them and each row then says how it
+  went; **Done** returns to the list. A remote device says "Import on the Host's
+  computer" and asks nothing. A Host without the capability hides the buttons.
 - An image a tool row read shows as its thumbnail; opened, the picture opens
   the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra

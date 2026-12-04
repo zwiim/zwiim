@@ -2541,6 +2541,90 @@ export interface NewConnector {
   secret?: string;
 }
 
+/** What `connector.create` takes for a service from the built-in catalog (revision 61); never beside the form's fields. */
+export interface NewCatalogConnector {
+  catalog_id: string;
+  /** Tells two accounts apart; `Default` when left out. */
+  label?: string;
+  /** The key, required for a `key` entry. */
+  secret?: string;
+}
+
+/** A service the Host knows by name (revision 61, capability `connector.catalog`). */
+export interface CatalogEntry {
+  /** What `connector.create` takes as `catalog_id`, e.g. `linear`. */
+  catalog_id: string;
+  name: string;
+  /** One plain line on what an agent can do with it. */
+  description: string;
+  url: string;
+  auth: "oauth" | "key" | "none";
+  /** Where the key goes and where to get one; only for `key`. */
+  key: { header: string; format: string; hint: string; hint_url: string | null } | null;
+  /** A connector that isn't revoked was added from this entry. */
+  added: boolean;
+}
+
+/** What `connector.create` takes for a server from the MCP Registry (revision 61); never beside the form's fields or `catalog_id`. */
+export interface NewRegistryConnector {
+  /** A name and version `connector.registry.search` listed; the Host fetches that version again. */
+  registry: { name: string; version: string };
+  /** Tells two accounts apart; `Default` when left out. */
+  label?: string;
+  /** The key, required when the entry has a secret header. */
+  secret?: string;
+}
+
+/** A server in the official MCP Registry (revision 61, capability `connector.registry`). */
+export interface RegistryEntry {
+  /** The Registry's name, e.g. `ai.exa/exa`; with `version`, what `connector.create` takes as `registry`. */
+  name: string;
+  title: string | null;
+  description: string;
+  version: string;
+  /** The address Zwiim would connect to, when the entry lists one. */
+  url: string | null;
+  website_url: string | null;
+  /** What that address asks for; a `secret` one is the key. */
+  headers: { name: string; required: boolean; secret: boolean }[];
+  /** False when Zwiim can't add it yet; `reason` says why in plain words. */
+  available: boolean;
+  reason: string | null;
+}
+
+/** A server found in one of the Host user's agents' settings (revision 61, capability `connector.import`). No key is in it. */
+export interface ImportCandidate {
+  /** What `connector.import.apply` takes. Opaque: stable between scans until what it names changes, and then it names nothing (`not_found`), never another server. */
+  key: string;
+  /** The agents whose settings have it, as people know them (`Claude Code`). */
+  agents: string[];
+  name: string;
+  /** Its address, without a query or a user name; null for a program. */
+  url: string | null;
+  transport: "http" | "sse" | "stdio";
+  /** `key` is one literal key (kept in the keychain), `env` one read from an environment variable. */
+  credential: "none" | "key" | "env" | "unsupported";
+  importable: boolean;
+  /** Why not, in plain words. */
+  reason: string | null;
+  /** The connector that already reaches this address. */
+  added_as: string | null;
+}
+
+/** What importing one server came to (revision 61). */
+export interface ImportResult {
+  key: string;
+  /** The connector made; null when the import failed. */
+  connector_id: string | null;
+  error: { code: string; message: string } | null;
+  /** Why it couldn't connect at once; the connector is kept. */
+  validation_error: { code: string; message: string } | null;
+  /** The agents whose settings it was taken out of; null when not asked. */
+  removed_from: string[] | null;
+  /** Why taking it out of an agent's settings failed. The import stands. */
+  removal_error: string | null;
+}
+
 /**
  * Which sessions may use a connector, and how each tool is treated there
  * (revision 47). `workspace_id` null is every workspace; `agent` null any.
@@ -3223,11 +3307,45 @@ export interface Operations {
   /**
    * Add a remote server, keep its key in the keychain, and connect at once.
    * A first validation that fails keeps the connector as `error`, with
-   * `validation_error`. Only on the Host itself (`permission_denied`).
+   * `validation_error`. Only on the Host itself (`permission_denied`). With
+   * `catalog_id` or `registry` (revision 61) the Host fills in the address and
+   * sign-in itself; any of the form's fields beside either is `invalid_input`.
    */
   "connector.create": [
-    NewConnector,
+    NewConnector | NewCatalogConnector | NewRegistryConnector,
     { connector: Connector; validation_error: { code: string; message: string } | null },
+  ];
+  /** The built-in services, in the order to show them (revision 61, capability `connector.catalog`). */
+  "connector.catalog.list": [Record<string, never>, { entries: CatalogEntry[] }];
+  /**
+   * Search the official MCP Registry from the Host (revision 61, capability
+   * `connector.registry`): the latest version of each match, `next_cursor` for
+   * more. A Registry that can't be reached or answers badly is
+   * `registry_unavailable`. Paired devices may search.
+   */
+  "connector.registry.search": [
+    { query: string; cursor?: string },
+    { entries: RegistryEntry[]; next_cursor: string | null },
+  ];
+  /**
+   * The MCP servers in the Host user's agents' settings, and why each that
+   * can't be imported can't (revision 61, capability `connector.import`).
+   * `warnings` name an agent whose settings couldn't be read. Only on the
+   * Host itself (`permission_denied`).
+   */
+  "connector.import.scan": [
+    Record<string, never>,
+    { servers: ImportCandidate[]; warnings: { agent: string; message: string }[] },
+  ];
+  /**
+   * Add the servers `connector.import.scan` found, by `key` (revision 61). Each
+   * is independent: one that fails has `error` and the rest go on. With
+   * `remove_from_agents` the server is then taken out of the settings of each
+   * agent that had it. Only on the Host itself (`permission_denied`).
+   */
+  "connector.import.apply": [
+    { imports: { key: string; label?: string; remove_from_agents?: boolean }[] },
+    { results: ImportResult[] },
   ];
   /** Connect afresh and list the server's tools. */
   "connector.validate": [{ connector_id: string }, { connector: Connector; changes: ConnectorToolChanges }];
@@ -3683,6 +3801,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "connector.set_enabled",
   "connector.sign_in.start",
   "connector.sign_in.cancel",
+  "connector.import.apply",
   "agent.add_from_registry",
   "agent.save_custom",
   "agent.remove_custom",

@@ -130,6 +130,100 @@ describe("connector methods", () => {
     });
   });
 
+  it("lists the catalog, and adds a service from it by id as a mutating operation", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const entry = {
+      catalog_id: "linear",
+      name: "Linear",
+      description: "Find, create and update issues and projects.",
+      url: "https://mcp.linear.app/mcp",
+      auth: "oauth",
+      key: null,
+      added: false,
+    };
+    t.transport.handlers["connector.catalog.list"] = () => ({ entries: [entry] });
+    expect(await t.controller.listConnectorCatalog()).toEqual({ entries: [entry] });
+    expect(sent()).toMatchObject({ op: "connector.catalog.list", params: {} });
+
+    const connector = { connector_id: "c1", status: "needs_reauth" };
+    t.transport.handlers["connector.create"] = () => ({ connector, validation_error: null });
+    await t.controller.createConnector({ catalog_id: "linear", label: "Work" });
+    expect(sent()).toMatchObject({
+      op: "connector.create",
+      params: { catalog_id: "linear", label: "Work" },
+      options: { mutating: true },
+    });
+  });
+
+  it("searches the Registry, with a cursor only when given, and adds a server from it by name and version", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const entry = {
+      name: "ai.exa/exa",
+      title: "Exa",
+      description: "Search the web.",
+      version: "3.5.1",
+      url: "https://mcp.exa.ai/mcp",
+      website_url: "https://exa.ai",
+      headers: [],
+      available: true,
+      reason: null,
+    };
+    t.transport.handlers["connector.registry.search"] = () => ({ entries: [entry], next_cursor: "c2" });
+    expect(await t.controller.searchConnectorRegistry("exa")).toEqual({ entries: [entry], next_cursor: "c2" });
+    expect(sent()).toMatchObject({ op: "connector.registry.search", params: { query: "exa" } });
+    expect(sent()?.params).toEqual({ query: "exa" });
+    await t.controller.searchConnectorRegistry("exa", "c2");
+    expect(sent()?.params).toEqual({ query: "exa", cursor: "c2" });
+
+    const connector = { connector_id: "c1", status: "active" };
+    t.transport.handlers["connector.create"] = () => ({ connector, validation_error: null });
+    await t.controller.createConnector({ registry: { name: "ai.exa/exa", version: "3.5.1" }, label: "Work" });
+    expect(sent()).toMatchObject({
+      op: "connector.create",
+      params: { registry: { name: "ai.exa/exa", version: "3.5.1" }, label: "Work" },
+      options: { mutating: true },
+    });
+  });
+
+  it("scans the agents' settings, and imports found servers by key as a mutating operation", async () => {
+    const t = await live();
+    const sent = () => t.transport.requests.at(-1);
+    const server = {
+      key: "deepwiki",
+      agents: ["Claude Code"],
+      name: "deepwiki",
+      url: "https://mcp.deepwiki.com/mcp",
+      transport: "http",
+      credential: "none",
+      importable: true,
+      reason: null,
+      added_as: null,
+    };
+    t.transport.handlers["connector.import.scan"] = () => ({ servers: [server], warnings: [] });
+    expect(await t.controller.scanConnectorImports()).toEqual({ servers: [server], warnings: [] });
+    expect(sent()).toMatchObject({ op: "connector.import.scan", params: {} });
+    expect(sent()?.options?.mutating).toBeFalsy();
+
+    const result = {
+      key: "deepwiki",
+      connector_id: "c1",
+      error: null,
+      validation_error: null,
+      removed_from: ["Claude Code"],
+      removal_error: null,
+    };
+    t.transport.handlers["connector.import.apply"] = () => ({ results: [result] });
+    const imports = [{ key: "deepwiki", label: "Work", remove_from_agents: true }];
+    expect(await t.controller.importConnectors(imports)).toEqual({ results: [result] });
+    expect(sent()).toMatchObject({
+      op: "connector.import.apply",
+      params: { imports },
+      options: { mutating: true },
+    });
+  });
+
   it("starts and cancels a browser sign-in as mutating operations", async () => {
     const t = await live();
     const sent = () => t.transport.requests.at(-1);

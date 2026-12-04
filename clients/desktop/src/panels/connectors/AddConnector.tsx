@@ -1,11 +1,21 @@
 import { useState } from "react";
 import { Loader2, X } from "lucide-react";
-import { hasCapability, type Connector } from "@zwiim/sdk";
+import {
+  hasCapability,
+  type CatalogEntry,
+  type Connector,
+  type NewCatalogConnector,
+  type NewConnector,
+  type NewRegistryConnector,
+  type RegistryEntry,
+} from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { guessName, isLocalUrl } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { CatalogList, CatalogService } from "./Catalog";
 import { Field, INPUT } from "./parts";
+import { RegistryList, RegistryService } from "./Registry";
 
 type KeyAs = "bearer" | "x-api-key" | "custom" | "oauth";
 
@@ -18,21 +28,114 @@ const KEY_HINT: Record<KeyAs, string> = {
   oauth: "You sign in with your browser after adding, on the Host's computer. Agents never see the sign-in.",
 };
 
-/** Add a connector: its address, name, label and key; it is allowed in this workspace once added. */
+/** What the Add view shows: the Host's list of services, one of them, a search of the MCP Registry, one of its results, or the form for an address. */
+type View =
+  | { step: "list" }
+  | { step: "service"; entry: CatalogEntry }
+  | { step: "registry" }
+  | { step: "registry_service"; entry: RegistryEntry }
+  | { step: "address" };
+
+/** Add a connector: pick a service from the Host's list, or enter an address; it is allowed in this workspace once added. */
 export function AddConnector({
   root,
   rootName,
   onAdded,
   onCancel,
   onClose,
+  onImport,
 }: {
   root: string;
   rootName: string;
   onAdded(c: Connector): Promise<void>;
   onCancel(): void;
   onClose(): void;
+  /** Opens the import from the agents' settings; null on a Host without it. */
+  onImport: (() => void) | null;
 }) {
   const controller = useController();
+  const hasCatalog = useHost((s) => hasCapability(s.connection.compat, "connector.catalog"));
+  const hasRegistry = useHost((s) => hasCapability(s.connection.compat, "connector.registry"));
+  const [view, setView] = useState<View>(hasCatalog ? { step: "list" } : { step: "address" });
+
+  /** Adds the connector and allows it here; throws when the Host refuses. */
+  async function add(request: NewConnector | NewCatalogConnector | NewRegistryConnector) {
+    const r = await controller.createConnector(request);
+    await controller.setConnectorGrant({
+      connector_id: r.connector.connector_id,
+      workspace_id: root,
+      default_policy: "ask",
+      new_tools: "ask",
+    });
+    await onAdded(r.connector);
+  }
+
+  const footerNote = <span className="text-muted-foreground text-xs">Allowed in {rootName} when added</span>;
+  return (
+    <>
+      <header className="flex h-16 shrink-0 items-center gap-3 pr-3 pl-6">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-base font-semibold">Add a connector</h3>
+          <div className="text-muted-foreground text-xs">An MCP server your agents reach through this Host</div>
+        </div>
+        <Tooltip content="Close">
+          <Button size="icon-sm" variant="ghost" aria-label="Close" onClick={onClose}>
+            <X />
+          </Button>
+        </Tooltip>
+      </header>
+      {view.step === "list" ? (
+        <CatalogList
+          note={footerNote}
+          onPick={(entry) => setView({ step: "service", entry })}
+          onAddress={() => setView({ step: "address" })}
+          onRegistry={hasRegistry ? () => setView({ step: "registry" }) : null}
+          onImport={onImport}
+          onUnavailable={() => setView({ step: "address" })}
+          onCancel={onCancel}
+        />
+      ) : view.step === "service" ? (
+        <CatalogService
+          entry={view.entry}
+          note={footerNote}
+          add={add}
+          onBack={() => setView({ step: "list" })}
+          onCancel={onCancel}
+        />
+      ) : view.step === "registry" ? (
+        <RegistryList
+          note={footerNote}
+          onPick={(entry) => setView({ step: "registry_service", entry })}
+          onBack={() => setView({ step: "list" })}
+          onCancel={onCancel}
+        />
+      ) : view.step === "registry_service" ? (
+        <RegistryService
+          entry={view.entry}
+          note={footerNote}
+          add={add}
+          onBack={() => setView({ step: "registry" })}
+          onCancel={onCancel}
+        />
+      ) : (
+        <AddByAddress note={footerNote} add={add} back={hasCatalog ? () => setView({ step: "list" }) : null} onCancel={onCancel} />
+      )}
+    </>
+  );
+}
+
+/** The form for a server's address, name, label and key. */
+function AddByAddress({
+  note,
+  add,
+  back,
+  onCancel,
+}: {
+  note: React.ReactNode;
+  add(request: NewConnector): Promise<void>;
+  back: (() => void) | null;
+  onCancel(): void;
+}) {
   const online = useOnline();
   const canSignIn = useHost((s) => hasCapability(s.connection.compat, "connector.sign_in"));
   const [url, setUrl] = useState("");
@@ -48,12 +151,12 @@ export function AddConnector({
   const signIn = keyAs === "oauth";
   const ready = online && !busy && /^https?:\/\//.test(url.trim()) && shownName.trim() && label.trim() && headerReady;
 
-  async function add() {
+  async function submit() {
     setBusy(true);
     setError(null);
     try {
       const secret = key.trim();
-      const r = await controller.createConnector({
+      await add({
         name: shownName.trim(),
         url: url.trim(),
         label: label.trim(),
@@ -67,13 +170,6 @@ export function AddConnector({
               : { kind: "header", header: keyAs === "custom" ? header.trim() : "X-API-Key" },
         ...(secret && !signIn ? { secret } : {}),
       });
-      await controller.setConnectorGrant({
-        connector_id: r.connector.connector_id,
-        workspace_id: root,
-        default_policy: "ask",
-        new_tools: "ask",
-      });
-      await onAdded(r.connector);
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
@@ -82,22 +178,11 @@ export function AddConnector({
 
   return (
     <>
-      <header className="flex h-16 shrink-0 items-center gap-3 pr-3 pl-6">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-base font-semibold">Add a connector</h3>
-          <div className="text-muted-foreground text-xs">An MCP server your agents reach through this Host</div>
-        </div>
-        <Tooltip content="Close">
-          <Button size="icon-sm" variant="ghost" aria-label="Close" onClick={onClose}>
-            <X />
-          </Button>
-        </Tooltip>
-      </header>
       <form
         className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) void add();
+          if (ready) void submit();
         }}
       >
         <Field label="Server URL">
@@ -154,11 +239,16 @@ export function AddConnector({
         <button type="submit" hidden />
       </form>
       <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
-        <span className="text-muted-foreground text-xs">Allowed in {rootName} when added</span>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={onCancel}>
+        {note}
+        {back && (
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={back}>
+            Back
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" className={back ? undefined : "ml-auto"} onClick={onCancel}>
           Cancel
         </Button>
-        <Button size="sm" disabled={!ready} onClick={() => void add()}>
+        <Button size="sm" disabled={!ready} onClick={() => void submit()}>
           {busy && <Loader2 className="animate-spin" />}
           Add {shownName.trim() || "connector"}
         </Button>
