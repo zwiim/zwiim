@@ -6,6 +6,8 @@
 
 pub mod proxy;
 pub mod runtimes;
+pub mod seatbelt;
 
 pub use proxy::{EgressProxy, ProxyLease};
 pub use runtimes::{FoundRuntime, RuntimeError, RuntimeKind, RuntimeState, Runtimes};
+pub use seatbelt::{Child, Launch, LaunchError, LaunchSpec, Seatbelt};
