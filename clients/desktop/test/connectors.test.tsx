@@ -1666,7 +1666,9 @@ describe("local connectors", () => {
     );
     t.handlers["connector.runtime.install"] = () => ({ runtime: "node", state: runtime({ state: "installing", done: 0, total: 50_000_000 }) });
     await mount(t, "dialog", "closed");
-    expect(screen.getByText("Needs Node 22.21 or later (found 20.11).")).toBeTruthy();
+    expect(screen.getByText("Needs Node 22.21 or later (found 20.11)")).toBeTruthy();
+    // The page says it once, on the card: the Host's own error line isn't repeated above it.
+    expect(screen.queryByText("Node 22.21 or later is needed")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Install Node for Zwiim" }));
     await tick();
     expect(ops(t, "connector.runtime.install")).toEqual([{ runtime: "node" }]);
@@ -1698,7 +1700,7 @@ describe("local connectors", () => {
       { uv: runtime({ state: "missing", version: null, source: null, need: "uv 0.5 or later", error: "The download kept failing" }) },
     );
     await mount(t, "dialog", "closed");
-    expect(screen.getByText("Needs uv 0.5 or later.")).toBeTruthy();
+    expect(screen.getByText("Needs uv 0.5 or later")).toBeTruthy();
     expect(screen.getByText("Couldn't install it: The download kept failing")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Install uv for Zwiim" })).toBeNull();
@@ -1795,6 +1797,32 @@ describe("local connectors", () => {
       ]);
       expect(ops(t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
       expect(screen.getByTestId("connector-c9").textContent).not.toContain("needs a folder");
+      // Approved, the folder moves from the card to the connector's settings.
+      expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+      expect(within(screen.getByRole("region", { name: "Folders" })).getByLabelText("Path for notes")).toBeTruthy();
+    });
+
+    it("puts what stops it on one card, the Node it needs first, with one primary button", async () => {
+      const { t } = localHost(
+        {
+          runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" },
+          folders: [{ name: "notes", path: null, write: true, can_write: true }],
+        },
+        { status: "error", error: "Node 22.21 or later is needed" },
+        { node: missingNode },
+      );
+      await mount(t, "dialog", "closed");
+      const card = screen.getByRole("region", { name: "Needs attention" });
+      const steps = within(card).getAllByRole("status").map((s) => s.textContent ?? "");
+      expect(steps[0]).toMatch(/^Needs Node 22.21 or later \(found 20.11\)/);
+      expect(steps[1]).toMatch(/^Approve the folder it uses/);
+      const install = within(card).getByRole("button", { name: "Install Node for Zwiim" });
+      const approve = within(card).getByRole("button", { name: "Approve" });
+      expect(install.className).toContain("bg-primary");
+      expect(approve.className).not.toContain("bg-primary");
+      // Nothing about the folders is said a second time below the card.
+      expect(screen.queryByRole("region", { name: "Folders" })).toBeNull();
+      expect(screen.getAllByLabelText("Path for notes")).toHaveLength(1);
     });
 
     it("shows why the Host refused a folder, next to it, and keeps what was typed", async () => {
@@ -1818,7 +1846,33 @@ describe("local connectors", () => {
       await mount(t, "dialog", "closed");
       expect(screen.queryByRole("switch", { name: "Let docs change files" })).toBeNull();
       expect((screen.getByLabelText("Path for docs") as HTMLInputElement).value).toBe("/Users/me/docs");
-      expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+      // Approved folders are a settings section, not a step to take.
+      expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+      expect(within(screen.getByRole("region", { name: "Folders" })).queryByRole("button", { name: "Save" })).toBeNull();
+    });
+
+    it("an approved folder changed here is saved, or the change discarded", async () => {
+      const { t, state } = localHost({
+        folders: [{ name: "notes", path: "/Users/me/notes", write: false, can_write: true }],
+      });
+      const moved = [{ name: "notes", path: "/Users/me/other", write: false, can_write: true }];
+      t.handlers["connector.folders.set"] = () => {
+        state.connectors = [localConnector({}, { folders: moved })];
+        return { connector: state.connectors[0] };
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.change(screen.getByLabelText("Path for notes"), { target: { value: "/Users/me/x" } });
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("/Users/me/notes");
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+      fireEvent.change(screen.getByLabelText("Path for notes"), { target: { value: "/Users/me/other" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await tick();
+      expect(ops(t, "connector.folders.set")).toEqual([
+        { connector_id: "c9", folders: [{ name: "notes", path: "/Users/me/other", write: false }] },
+      ]);
+      // An active connector isn't started again.
+      expect(ops(t, "connector.validate")).toEqual([]);
     });
   });
 
@@ -1837,13 +1891,13 @@ describe("local connectors", () => {
         return { connector: state.connectors[0] };
       };
       await mount(t, "dialog", "closed");
-      expect(screen.getByTestId("blocked-https://api.github.com").textContent).toContain("Blocked: api.github.com · 3 times");
-      expect(screen.getByTestId("blocked-https://example.com").textContent).toContain("1 time");
+      expect(screen.getByTestId("blocked-https://api.github.com").textContent).toBe("api.github.comBlocked · tried 3 timesAllow");
+      expect(screen.getByTestId("blocked-https://example.com").textContent).toContain("tried once");
       fireEvent.click(within(screen.getByTestId("blocked-https://api.github.com")).getByRole("button", { name: "Allow" }));
       await tick();
       expect(ops(t, "connector.endpoint.allow")).toEqual([{ connector_id: "c9", origin: "https://api.github.com" }]);
       expect(screen.queryByTestId("blocked-https://api.github.com")).toBeNull();
-      expect(screen.getByTestId("allowed-https://api.github.com").textContent).toContain("Allowed: api.github.com");
+      expect(screen.getByTestId("allowed-https://api.github.com").textContent).toBe("api.github.comAllowedRemove");
     });
 
     it("lists the hosts allowed, and Remove takes one back", async () => {
@@ -2008,7 +2062,7 @@ describe("local connectors", () => {
         };
         await openPackage(t);
         await tick();
-        expect(screen.getByText("Needs Node 22.21 or later (found 20.11).")).toBeTruthy();
+        expect(screen.getByText("Needs Node 22.21 or later (found 20.11)")).toBeTruthy();
         expect(screen.getByRole("button", { name: "Install Node for Zwiim" })).toBeTruthy();
         await typeName("@modelcontextprotocol/server-memory");
         fireEvent.click(screen.getByRole("button", { name: "Add server-memory" }));

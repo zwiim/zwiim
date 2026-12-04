@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { Info } from "lucide-react";
-import type { Connector, ConnectorGrant, ConnectorTool } from "@zwiim/sdk";
+import type { Connector, ConnectorGrant, ConnectorTool, LocalConnector } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { packageLine, scopeOf, waitsForSignIn, type Scope } from "@/lib/connectors";
 import { useController, useOnline } from "@/lib/host-context";
 import type { Runner } from "./ConnectorDetail";
-import { Caption, hostOf, Row } from "./parts";
+import { Attention, hostOf, Row, Section } from "./parts";
 import { BlockedHosts } from "./BlockedHosts";
 import { Folders } from "./Folders";
-import { InstallNote, RuntimeCard } from "./RuntimeCard";
+import { InstallStep, RuntimeStep, runtimeWaits, useRuntimes } from "./RuntimeCard";
 import { SignIn } from "./SignIn";
 
 /** Where a connector is allowed, whether it is on, its key and the addresses it reaches. */
@@ -80,7 +80,7 @@ export function Overview({
     });
 
   const local = connector.local ?? null;
-  /** Starts a local connector again: after its install failed, or the Node or uv it waited for arrived. */
+  /** Starts a local connector again: after its install failed, or once the Node or uv it waited for arrived. */
   const start = () =>
     run("check", async () => {
       onConnector((await controller.validateConnector(id)).connector);
@@ -123,18 +123,14 @@ export function Overview({
   );
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-3 pb-6">
-      {connector.status === "error" && connector.error && <p className="text-destructive text-xs">{connector.error}</p>}
-      {signIn && <SignIn connector={connector} />}
-      {local && <InstallNote local={local} online={online} busy={runner.busy === "check"} onTryAgain={() => void start()} />}
-      {local?.runtime_needed && (
-        <RuntimeCard
-          runtime={local.runtime_needed.runtime}
-          need={local.runtime_needed.need}
-          found={local.runtime_needed.found}
-          onReady={() => connector.status !== "active" && void start()}
-        />
+    <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 pt-4 pb-6">
+      {connector.status === "error" && connector.error && !(local && localBlocked(local)) && (
+        <p className="text-destructive text-xs" role="alert">
+          {connector.error}
+        </p>
       )}
+      {signIn && <SignIn connector={connector} />}
+      {local && <LocalAttention connector={connector} local={local} busy={runner.busy === "check"} onStart={() => void start()} onConnector={onConnector} />}
       {refused && (
         <div className="bg-warn/10 ring-warn/30 rounded-card space-y-2 p-3 ring-1 ring-inset" role="status">
           <p className="text-ui">
@@ -144,45 +140,59 @@ export function Overview({
           {keyField}
         </div>
       )}
-      {local && <Folders key={JSON.stringify(local.folders)} connector={connector} onConnector={onConnector} />}
-      <div>
-        <Caption>Access</Caption>
-        <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
-          <Row
-            title="Enabled"
-            detail={
-              connector.enabled
-                ? `Agents allowed below can use ${connector.name}`
-                : "Agents get none of its tools. Its key and settings are kept"
-            }
-          >
-            <Switch checked={connector.enabled} label="Enabled" disabled={!online} onChange={(on) => void turn(on)} />
-          </Row>
-          <Row title="Allowed in" detail={`Agents in these workspaces can use ${connector.name}`}>
-            <SegmentedControl<Scope>
-              label="Allowed in"
-              value={scope}
-              onChange={(v) => void moveTo(v)}
-              options={(
-                [
-                  ["nowhere", "Nowhere"],
-                  ["workspace", rootName],
-                  ["all", "All workspaces"],
-                ] as const
-              ).map(([value, label]) => ({ value, label, disabled: !online, reason: "Offline" }))}
-            />
-          </Row>
-        </div>
-      </div>
-      <div>
-        <Caption>Connection</Caption>
-        <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
+      <Section title="Access">
+        <Row
+          title="Enabled"
+          detail={
+            connector.enabled
+              ? `Agents allowed below can use ${connector.name}`
+              : "Agents get none of its tools. Its key and settings are kept"
+          }
+        >
+          <Switch checked={connector.enabled} label="Enabled" disabled={!online} onChange={(on) => void turn(on)} />
+        </Row>
+        <Row title="Allowed in" detail={`Agents in these workspaces can use ${connector.name}`}>
+          <SegmentedControl<Scope>
+            label="Allowed in"
+            value={scope}
+            onChange={(v) => void moveTo(v)}
+            options={(
+              [
+                ["nowhere", "Nowhere"],
+                ["workspace", rootName],
+                ["all", "All workspaces"],
+              ] as const
+            ).map(([value, label]) => ({ value, label, disabled: !online, reason: "Offline" }))}
+          />
+        </Row>
+      </Section>
+      {local ? (
+        <>
+          {!local.folders.some((f) => f.path === null) && (
+            <Folders key={JSON.stringify(local.folders)} connector={connector} onConnector={onConnector} />
+          )}
+          <BlockedHosts connector={connector} onConnector={onConnector} />
+          <Section title="Package">
+            <Row title="Runs" detail="In Zwiim's sandbox, on the Host's computer">
+              <span className="text-muted-foreground max-w-72 truncate font-mono text-xs" title={packageLine(local.package)}>
+                {packageLine(local.package)}
+              </span>
+            </Row>
+            {local.bin && (
+              <Row title="Command" detail="The program it starts from the package">
+                <span className="text-muted-foreground max-w-72 truncate font-mono text-xs">{local.bin}</span>
+              </Row>
+            )}
+          </Section>
+        </>
+      ) : (
+        <Section title="Connection">
           {connector.auth === "oauth" && connector.issuer && (
             <Row title="Sign-in" detail="Its tokens are in the Host's system keychain; agents never see them">
               <span className="text-muted-foreground max-w-72 truncate font-mono text-xs">{hostOf(connector.issuer)}</span>
             </Row>
           )}
-          {connector.credentials !== null && !refused && !local && (
+          {connector.credentials !== null && !refused && (
             <Row
               title="Key"
               detail={
@@ -219,25 +229,80 @@ export function Overview({
               </ul>
             </Row>
           )}
-          {local ? (
-            <Row title="Runs" detail="A program from this package, in Zwiim's sandbox on the Host's computer">
-              <span className="text-muted-foreground max-w-72 truncate font-mono text-xs" title={packageLine(local.package)}>
-                {packageLine(local.package)}
-              </span>
-            </Row>
-          ) : (
-            <Row title="Address" detail="The MCP server agents reach through the Host">
-              <span className="text-muted-foreground max-w-72 truncate font-mono text-xs">{connector.url}</span>
-            </Row>
-          )}
-        </div>
-      </div>
-      {local && <BlockedHosts connector={connector} onConnector={onConnector} />}
-      <p className="text-faint flex items-start gap-1.5 px-1 text-xs">
+          <Row title="Address" detail="The MCP server agents reach through the Host">
+            <span className="text-muted-foreground max-w-72 truncate font-mono text-xs">{connector.url}</span>
+          </Row>
+        </Section>
+      )}
+      <p className="text-muted-foreground flex items-start gap-1.5 px-1 text-xs">
         <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         Open chats get changes here at once. A connector added, turned on or allowed after a chat started reaches only new
         chats.
       </p>
     </div>
+  );
+}
+
+/** Whether something keeps a local connector from starting: its install, its Node or uv, or a folder to approve. */
+const localBlocked = (local: LocalConnector) =>
+  local.install === "installing" ||
+  local.install === "failed" ||
+  local.runtime_needed !== null ||
+  local.folders.some((f) => f.path === null);
+
+/**
+ * What keeps a local connector from starting, on one card, most pressing
+ * first: its install, then the Node or uv it runs on, then the folders to
+ * approve. Only the first step's button is the primary one. Nothing once it
+ * can start.
+ */
+function LocalAttention({
+  connector,
+  local,
+  busy,
+  onStart,
+  onConnector,
+}: {
+  connector: Connector;
+  local: LocalConnector;
+  busy: boolean;
+  /** Starts it again: after its install failed, or once the Node or uv it waited for arrived. */
+  onStart(): void;
+  onConnector(c: Connector): void;
+}) {
+  const online = useOnline();
+  const needed = local.runtime_needed;
+  const { status, set } = useRuntimes((r) => r === needed?.runtime && connector.status !== "active" && onStart());
+  const install = local.install === "installing" || local.install === "failed";
+  const runtime = needed !== null && runtimeWaits(status, needed.runtime, needed.need);
+  const folders = local.folders.some((f) => f.path === null);
+  if (!install && !runtime && !folders) return null;
+  // The first step that asks something of the person carries the primary button.
+  const downloading = needed !== null && status?.[needed.runtime].state === "installing";
+  const first = local.install === "failed" ? "install" : runtime && !downloading ? "runtime" : folders ? "folders" : null;
+  return (
+    <Attention label="Needs attention" tone={local.install === "failed" ? "bad" : "warn"}>
+      {install && (
+        <InstallStep local={local} busy={busy} online={online} primary={first === "install"} onTryAgain={onStart} />
+      )}
+      {runtime && (
+        <RuntimeStep
+          runtime={needed.runtime}
+          need={needed.need}
+          found={needed.found}
+          status={status}
+          set={set}
+          primary={first === "runtime"}
+        />
+      )}
+      {folders && (
+        <Folders
+          key={JSON.stringify(local.folders)}
+          connector={connector}
+          primary={first === "folders"}
+          onConnector={onConnector}
+        />
+      )}
+    </Attention>
   );
 }

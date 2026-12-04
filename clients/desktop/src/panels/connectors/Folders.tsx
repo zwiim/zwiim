@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { pickFolder } from "@/lib/bridge";
 import { errorMessage, useController, useOnline, useRemoteHost } from "@/lib/host-context";
-import { Caption, INPUT } from "./parts";
+import { INPUT, Section, Step } from "./parts";
 
 /** A folder as it is being chosen: the name its server asks for, where it is, and whether the server may change files in it. */
 export interface FolderDraft {
@@ -55,7 +55,7 @@ export function FolderRow({
         <div className="text-ui w-28 shrink-0 truncate font-medium">{name}</div>
         <input
           aria-label={`Path for ${label}`}
-          placeholder={remote ? "Path on the Host's computer" : "Choose a folder"}
+          placeholder={`~/${draft.name || "folder"}`}
           className={INPUT}
           disabled={disabled}
           value={draft.path}
@@ -106,9 +106,20 @@ export const asChoice = (d: FolderDraft, canWrite = true): FolderChoice => ({
 /**
  * A local connector's folders: the ones its server asks for, each approved
  * with a path and a write switch. Nothing else on the computer is visible to
- * it. Approving starts a connector that was waiting for a folder.
+ * it. While one waits, they are a step on the connector's Attention card,
+ * and approving starts the connector; once all are approved, they are a
+ * section of its settings, saved when changed.
  */
-export function Folders({ connector, onConnector }: { connector: Connector; onConnector(c: Connector): void }) {
+export function Folders({
+  connector,
+  primary = false,
+  onConnector,
+}: {
+  connector: Connector;
+  /** The first step on the card: Approve is the button to press. */
+  primary?: boolean;
+  onConnector(c: Connector): void;
+}) {
   const controller = useController();
   const online = useOnline();
   const slots = connector.local?.folders ?? [];
@@ -144,37 +155,50 @@ export function Folders({ connector, onConnector }: { connector: Connector; onCo
     setBusy(false);
   }
 
-  return (
-    <div>
-      <Caption>Folders</Caption>
-      <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">
-        {slots.map((f, i) => (
-          <FolderRow
-            key={f.name}
-            name={f.name}
-            draft={drafts[i]!}
-            canWrite={f.can_write}
-            disabled={busy}
-            onChange={(d) => setDrafts((all) => all.map((x, j) => (j === i ? d : x)))}
-          />
-        ))}
-        <div className="flex items-center gap-2 px-4 py-2">
-          <p className="text-muted-foreground min-w-0 flex-1 text-xs">
-            {waiting
-              ? "It can't start until each folder is approved. It sees only these folders."
-              : "It sees only these folders, nothing else on this computer."}
+  const rows = slots.map((f, i) => (
+    <FolderRow
+      key={f.name}
+      name={f.name}
+      draft={drafts[i]!}
+      canWrite={f.can_write}
+      disabled={busy}
+      onChange={(d) => setDrafts((all) => all.map((x, j) => (j === i ? d : x)))}
+    />
+  ));
+  const button = (label: string, variant: "default" | "outline") => (
+    <Button size="sm" variant={variant} disabled={!ready} onClick={() => void approve()}>
+      {busy && <Loader2 className="animate-spin" />}
+      {label}
+    </Button>
+  );
+
+  if (waiting) {
+    return (
+      <Step
+        title={slots.length === 1 ? "Approve the folder it uses" : "Approve the folders it uses"}
+        detail="It can't start until each folder is approved. It sees only these folders, nothing else on this computer."
+      >
+        <div className="ring-border divide-border bg-background rounded-control divide-y ring-1 ring-inset">{rows}</div>
+        {error && (
+          <p className="text-destructive text-xs" role="alert">
+            {error}
           </p>
-          <Button size="sm" disabled={!ready} onClick={() => void approve()}>
-            {busy && <Loader2 className="animate-spin" />}
-            Approve
+        )}
+        {button("Approve", primary ? "default" : "outline")}
+      </Step>
+    );
+  }
+  return (
+    <Section title="Folders" note="It sees only these folders, nothing else on this computer." error={error}>
+      {rows}
+      {edited && (
+        <div className="flex items-center justify-end gap-2 px-4 py-2">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDrafts(approved())}>
+            Discard
           </Button>
+          {button("Save", "default")}
         </div>
-      </div>
-      {error && (
-        <p className="text-destructive pt-2 text-xs" role="alert">
-          {error}
-        </p>
       )}
-    </div>
+    </Section>
   );
 }

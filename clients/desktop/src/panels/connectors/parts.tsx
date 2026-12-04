@@ -76,12 +76,102 @@ export function Caption({ children }: { children: React.ReactNode }) {
 }
 
 /** A setting's row: its name and a line under it, the control on the right. */
-export function Row({ title, detail, children }: { title: string; detail: string; children: React.ReactNode }) {
+export function Row({
+  title,
+  detail,
+  testId,
+  children,
+}: {
+  title: React.ReactNode;
+  detail: React.ReactNode;
+  testId?: string;
+  children?: React.ReactNode;
+}) {
   return (
-    <div className="flex min-h-12 items-center gap-3 px-4 py-2">
+    <div className="flex min-h-12 items-center gap-3 px-4 py-2" data-testid={testId}>
       <div className="min-w-0 flex-1">
-        <div className="text-ui">{title}</div>
+        <div className="text-ui truncate">{title}</div>
         <div className="text-muted-foreground text-xs">{detail}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** One group of settings on a connector's page: its caption, what it is for, and its rows on a card. */
+export function Section({
+  title,
+  note,
+  error,
+  children,
+}: {
+  title: string;
+  /** What the group is for, under the caption. */
+  note?: React.ReactNode;
+  /** Why the last change here failed. */
+  error?: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label={title}>
+      <Caption>{title}</Caption>
+      {note && <p className="text-muted-foreground -mt-1 pb-2 text-xs">{note}</p>}
+      <div className="ring-border divide-border bg-muted rounded-card divide-y ring-1 ring-inset">{children}</div>
+      {error && (
+        <p className="text-destructive pt-2 text-xs" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * What stands between a connector and working, on one card: each thing as a
+ * step, most pressing first. Only the first step's button is the primary one.
+ */
+export function Attention({
+  label,
+  tone = "warn",
+  children,
+}: {
+  label: string;
+  /** `bad` when what leads the card is a failure. */
+  tone?: "warn" | "bad";
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      aria-label={label}
+      className={cn(
+        "rounded-card divide-y ring-1 ring-inset",
+        tone === "bad" ? "bg-destructive/5 ring-destructive/30 divide-destructive/20" : "bg-warn/10 ring-warn/30 divide-warn/20",
+      )}
+    >
+      {children}
+    </section>
+  );
+}
+
+/** One step on an `Attention` card: what is wrong or under way, a line on it, then what to do. */
+export function Step({
+  title,
+  detail,
+  role = "status",
+  label,
+  children,
+}: {
+  title: React.ReactNode;
+  detail?: React.ReactNode;
+  role?: "status" | "alert";
+  label?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-2 p-3" role={role} aria-label={label}>
+      <div>
+        <p className="text-ui font-semibold">{title}</p>
+        {detail && <p className="text-muted-foreground text-xs">{detail}</p>}
       </div>
       {children}
     </div>
