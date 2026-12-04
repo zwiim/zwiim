@@ -102,6 +102,7 @@ runtime/host/src/pr_watch.rs
 runtime/host/src/protocol/compat.rs
 runtime/host/src/protocol/connector.rs
 runtime/host/src/protocol/tests/connector.rs
+runtime/host/src/protocol/tests/local.rs
 runtime/host/src/protocol/playbook.rs
 runtime/host/src/redact.rs
 runtime/host/src/session_checkpoints.rs

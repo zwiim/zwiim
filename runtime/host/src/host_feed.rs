@@ -31,7 +31,8 @@
 //! not part of the snapshot; a client that missed some lists them with
 //! `connector.executions`. A connector's status or error changing is
 //! published as `connector.updated {connector}`, also outside the snapshot;
-//! `connector.list` is the truth.
+//! `connector.list` is the truth. Node or uv downloading for Zwiim, and its
+//! end, is published as `connector.runtime.updated {runtime, state}`.
 //!
 //! Adapter setup and health come from the adapter watch: any move publishes
 //! `agent.list_changed`, with no payload, for clients to re-read `agent.list`.
@@ -337,6 +338,7 @@ async fn start(
     let mut approvals_rx = state.playbook_changes.subscribe();
     let executions_rx = state.connectors().await.subscribe_executions();
     let connector_changes_rx = state.connectors().await.subscribe_changes();
+    let runtime_rx = state.connectors().await.subscribe_runtime();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
     let pr_cmd = pr_watch::spawn(
         state.db.conn.clone(),
@@ -353,6 +355,7 @@ async fn start(
     );
     let mut task = FeedTask {
         db: state.db.conn.clone(),
+        local: state.connectors().await.local(),
         connections: state.connection_manager.clone_ref(),
         terminals: state.terminal_manager.clone_ref(),
         emitter: state.emitter.clone(),
@@ -414,6 +417,7 @@ async fn start(
         approvals_rx,
         executions_rx,
         connector_changes_rx,
+        runtime_rx,
     ));
     Ok(shared)
 }
@@ -496,6 +500,8 @@ struct WatchedRoot {
 
 struct FeedTask {
     db: DatabaseConnection,
+    /// Where local connectors run, when this Host can run them.
+    local: Option<Arc<crate::connectors::local::LocalHost>>,
     connections: ConnectionManager,
     terminals: TerminalManager,
     emitter: EventEmitter,
@@ -610,6 +616,18 @@ fn connector_updated(connector: ConnectorView) -> (&'static str, Value) {
     ("connector.updated", json!({ "connector": connector }))
 }
 
+/// `connector.runtime.updated {runtime, state}`: Node or uv, downloading for
+/// Zwiim or done.
+fn runtime_updated(event: crate::connectors::local::RuntimeEvent) -> (&'static str, Value) {
+    (
+        "connector.runtime.updated",
+        json!({
+            "runtime": event.kind.name(),
+            "state": crate::protocol::connector::runtime_view(event.kind, event.report),
+        }),
+    )
+}
+
 fn execution_changed(execution: Execution) -> (&'static str, Value) {
     (
         "connector.execution",
@@ -651,7 +669,8 @@ impl FeedTask {
         else {
             return;
         };
-        match crate::protocol::connector::view_in(&self.db, connector).await {
+        match crate::protocol::connector::view_in(&self.db, self.local.as_deref(), connector).await
+        {
             Ok(view) => self.publish(shared, vec![connector_updated(view)]),
             Err(e) => tracing::warn!(
                 "[host feed] couldn't read connector {connector_id}: {}",
@@ -675,6 +694,7 @@ impl FeedTask {
         mut approvals_rx: tokio::sync::watch::Receiver<u64>,
         mut executions_rx: broadcast::Receiver<Execution>,
         mut connector_changes_rx: broadcast::Receiver<String>,
+        mut runtime_rx: broadcast::Receiver<crate::connectors::local::RuntimeEvent>,
     ) {
         let (recheck_tx, mut recheck_rx) = mpsc::unbounded_channel::<Recheck>();
         let mut stale = Stale::default();
@@ -749,6 +769,15 @@ impl FeedTask {
                         continue;
                     }
                     // Clients list what they missed.
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                },
+                r = runtime_rx.recv() => match r {
+                    Ok(event) => {
+                        self.publish(&shared, vec![runtime_updated(event)]);
+                        continue;
+                    }
+                    // Clients ask `connector.runtime.status` again.
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return,
                 },

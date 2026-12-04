@@ -1002,6 +1002,12 @@ impl Connectors {
         }
     }
 
+    /// Tells listeners connector `id` changed in a way its status doesn't
+    /// show (its folders).
+    pub fn announce(&self, id: &str) {
+        let _ = self.changes.send(id.to_string());
+    }
+
     /// Lets local connector `id` reach `origin`, from the child's next
     /// connection on. It is no longer listed as blocked.
     pub async fn allow_endpoint(&self, id: &str, origin: &str) -> Result<(), StoreError> {

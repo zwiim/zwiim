@@ -628,7 +628,7 @@ pub fn release_info() -> Value {
             "major": 1,
             "revision": crate::protocol::compat::PROTOCOL_REVISION,
             "min_client_revision": crate::protocol::compat::MIN_CLIENT_REVISION,
-            "capabilities": crate::protocol::compat::CAPABILITIES,
+            "capabilities": crate::protocol::compat::capabilities(),
         },
         "adapters": adapters,
         "release_key": signature::release_key().map(|k| k.is_ok()),

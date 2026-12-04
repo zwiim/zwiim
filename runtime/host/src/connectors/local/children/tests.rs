@@ -478,7 +478,7 @@ mod real;
 
 /// Runtimes whose only download is an address the guard refuses, so an
 /// install fails at once and offline.
-fn runtimes_that_cannot_download(base: &Path) -> Runtimes {
+pub(crate) fn runtimes_that_cannot_download(base: &Path) -> Runtimes {
     let pin = |kind: &str| {
         format!(
             r#""{kind}": {{"version": "26.1.0", "test": {{"url": "http://127.0.0.1:9/{kind}.tgz", "sha256": "{}"}}}}"#,

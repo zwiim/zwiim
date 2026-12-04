@@ -86,7 +86,15 @@ impl Rig {
         let db = fresh_in_memory_db().await;
         let secrets = Arc::new(MemorySecrets::default());
         let local = if sandbox {
-            Some(LocalHost::for_test(db.conn.clone(), secrets.clone(), tmp.path(), path).await)
+            Some(
+                LocalHost::for_test(
+                    db.conn.clone(),
+                    secrets.clone(),
+                    tmp.path(),
+                    crate::connectors::local::Runtimes::new(tmp.path().join("runtimes"), path),
+                )
+                .await,
+            )
         } else {
             None
         };

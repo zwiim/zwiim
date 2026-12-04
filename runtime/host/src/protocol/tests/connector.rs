@@ -1420,7 +1420,7 @@ async fn the_catalog_lists_each_service_with_how_it_signs_in() {
     let (h, _) = connected_host().await;
     let list = ok(&h, "connector.catalog.list", json!({})).await;
     let entries = list["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 19);
+    assert_eq!(entries.len(), 22);
     assert_eq!(entries[0]["catalog_id"], "github");
     assert!(entries.iter().all(|e| e["added"] == false));
 
@@ -1429,6 +1429,7 @@ async fn the_catalog_lists_each_service_with_how_it_signs_in() {
     assert_eq!(linear["url"], "https://mcp.linear.app/mcp");
     assert_eq!(linear["auth"], "oauth");
     assert_eq!(linear["key"], Value::Null);
+    assert_eq!(linear["local"], Value::Null);
     assert_eq!(listed(&list, "exa")["auth"], "none");
     assert_eq!(
         listed(&list, "github")["key"],
@@ -1600,7 +1601,7 @@ async fn a_paired_device_lists_the_catalog_but_adds_nothing_from_it() {
         .call_as(&device, "connector.catalog.list", json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["entries"].as_array().unwrap().len(), 19);
+    assert_eq!(body["entries"].as_array().unwrap().len(), 22);
     let (status, body) = h
         .call_as(&device, "connector.create", from_catalog("linear"))
         .await;
@@ -1669,6 +1670,7 @@ async fn a_registry_search_lists_what_zwiim_can_add_and_why_not_the_rest() {
     assert_eq!(
         entries[0],
         json!({
+            "local": null,
             "name": "com.example/open",
             "title": "open",
             "description": "com.example/open does things.",
@@ -2386,7 +2388,7 @@ async fn each_import_stands_alone() {
     assert!(results[1]["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("local servers"));
+        .contains("Local connectors"));
     assert_eq!(code(2).as_deref(), Some("not_importable"));
     assert_eq!(code(3).as_deref(), Some("not_importable"));
     // An empty label is refused by the same rule as adding by address.

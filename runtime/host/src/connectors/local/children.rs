@@ -648,13 +648,13 @@ impl LocalHost {
 
 #[cfg(test)]
 impl LocalHost {
-    /// A host over `base` that starts nothing: its runtimes are looked up on
-    /// `path`, and packages resolve through `registry` once a test sets one.
+    /// A host over `base` that starts nothing, on `runtimes`; packages resolve
+    /// through `registry` once a test sets one.
     pub(crate) async fn for_test(
         db: DatabaseConnection,
         secrets: Arc<dyn SecretStore>,
         base: &Path,
-        path: Option<std::ffi::OsString>,
+        runtimes: Runtimes,
     ) -> Arc<Self> {
         let shared = Arc::new(Shared::default());
         let proxy = EgressProxy::start(
@@ -668,7 +668,7 @@ impl LocalHost {
             secrets,
             Arc::new(crate::connectors::egress::SystemResolver),
             proxy,
-            Arc::new(Runtimes::new(base.join("runtimes"), path)),
+            Arc::new(runtimes),
             Arc::new(Seatbelt),
             base.join("connectors"),
             shared,
