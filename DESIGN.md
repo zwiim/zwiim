@@ -1220,10 +1220,22 @@ where one disagrees with the sections above, the sections above win.
   **Agents**: Allowed in (Nowhere / {root} / All workspaces) and Turned on
   (`Switch`). Under the rail, for a local connector, "Runs ‹package› from npm
   in Zwiim's sandbox on the Host's computer", and the note on open chats.
-  Tools has the search, the heavy count, the limit meter and select, then
-  Read / Write / Destructive groups in sentence case (Allow all read on
-  Read), each row a chevron, the name, its tags, the description, `~estimate`
-  and Off / Ask / Allow. Activity lists the last 50 calls. Disconnect… asks
+  **Tools** opens with "8 of 11 tools on" (`sm`/600), the meter and "About
+  3,680 of 4,000" at the end, and one line on why tools take room in an
+  agent's context; what is on is added up from the same list the groups
+  show. Then one 32px row that stays at the top while the list scrolls: the
+  search (224 wide) and, at the end, "Up to" with a compact menu (2,000,
+  4,000, 8,000, 16,000, a custom amount when one is set, Custom…; one below
+  what is on is listed with why and can't be picked). Custom… puts the
+  field, Set and Cancel in the menu's place, with the range under them.
+  Read / Write / Destructive start open, each a heading with "6 of 7 on,
+  about 3,220" beside its name, the way a Reach lane has its summary, and
+  Allow all read at the end of Read. Rows split by hairlines: a chevron, the
+  name (cut last), its tags, the description, `~estimate` and Off / Ask /
+  Allow. Heavy (`warn`) is read out and shown on hover as more than 2,000
+  on its own, and an opened heavy tool says so in words. A tool that
+  doesn't fit asks under its row with "Raise to …". Activity lists the last
+  50 calls. Disconnect… asks
   in a strip under the header, focus on Cancel. With none, the right side is
   the empty state "Give your agents more reach" with **Add connector** and
   Import from your agents.
