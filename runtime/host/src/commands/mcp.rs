@@ -849,8 +849,13 @@ fn write_json_file(path: &Path, value: &Value) -> Result<(), AppCommandError> {
 /// a full disk never leaves the agent a half-written file (the file's mode is
 /// kept, and no temp file is left behind on failure). A config that is a link
 /// (into a dotfiles folder, say) stays a link: the file it points at is replaced.
+/// A file its owner made read-only is left alone, as a plain write would.
 fn write_config_text(path: &Path, text: &str) -> Result<(), AppCommandError> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if fs::metadata(&target).is_ok_and(|meta| meta.permissions().readonly()) {
+        return Err(AppCommandError::io(std::io::ErrorKind::PermissionDenied.into())
+            .with_detail(format!("{} is read-only", target.display())));
+    }
     crate::commands::folders::atomic_write_text(&target, text.as_bytes())
 }
 
