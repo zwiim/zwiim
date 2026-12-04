@@ -174,6 +174,56 @@ fn bin_choice_ambiguous() {
     ));
 }
 
+const LOCK: &str = "\
+fixture-mcp==1.0.0 \\
+    --hash=sha256:aaaa \\
+    --hash=sha256:bbbb \\
+    --hash=sha256:cccc
+helper-lib==2.0 \\
+    --hash=sha256:dddd
+";
+
+#[test]
+fn pin_lock_keeps_only_pinned_hashes_of_the_package() {
+    let pinned = ["bbbb".to_string(), "cccc".to_string(), "zzzz".to_string()];
+    let out = pin_lock(LOCK, "Fixture_MCP", "1.0.0", &pinned).unwrap();
+    assert_eq!(
+        out,
+        "fixture-mcp==1.0.0 \\\n    --hash=sha256:bbbb \\\n    --hash=sha256:cccc\n\
+         helper-lib==2.0 \\\n    --hash=sha256:dddd\n"
+    );
+    // Pinning what is already pinned changes nothing.
+    assert_eq!(
+        pin_lock(&out, "fixture-mcp", "1.0.0", &pinned).unwrap(),
+        out
+    );
+}
+
+#[test]
+fn pin_lock_refuses_what_isnt_the_pin() {
+    let pinned = ["bbbb".to_string()];
+    let refused = |lock: &str, name: &str, version: &str, pinned: &[String]| {
+        matches!(
+            pin_lock(lock, name, version, pinned),
+            Err(PackageError::Mismatch(_))
+        )
+    };
+    // No hash of the package is pinned.
+    assert!(refused(LOCK, "fixture-mcp", "1.0.0", &["eeee".to_string()]));
+    // Another version, or another package.
+    assert!(refused(LOCK, "fixture-mcp", "1.0.1", &pinned));
+    assert!(refused(LOCK, "missing", "1.0.0", &pinned));
+    // A dependency's hashes are nobody's pin.
+    assert!(refused(LOCK, "helper-lib", "2.0", &pinned));
+}
+
+#[test]
+fn console_scripts_are_read_from_entry_points() {
+    let points = "[gui_scripts]\nwindowed = a:b\n\n[console_scripts]\n# comment\nserve = a:main\nadmin=a:admin\n\n[other]\nx = y\n";
+    assert_eq!(console_scripts_of(points), ["admin", "serve"]);
+    assert!(console_scripts_of("").is_empty());
+}
+
 /// Installs through the real sandbox, from a registry this test serves.
 #[cfg(target_os = "macos")]
 mod install {
@@ -243,57 +293,37 @@ mod install {
         ])
     }
 
-    /// A tiny npm registry for one package. `requests` records every path.
-    struct Registry {
+    /// A tiny HTTP server for fixtures. `answer` gets the port and the path
+    /// and returns the content type and body, or `None` for a 404.
+    /// `requests` records every path.
+    struct Server {
         port: u16,
         requests: Arc<Mutex<Vec<String>>>,
     }
 
-    impl Registry {
-        /// Serves `tarball` and says its integrity is `claimed`.
-        async fn start(tarball: Vec<u8>, claimed: String) -> Self {
+    type Answer = dyn Fn(u16, &str) -> Option<(&'static str, Vec<u8>)> + Send + Sync;
+
+    impl Server {
+        async fn start(answer: Arc<Answer>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
             let requests = Arc::new(Mutex::new(Vec::new()));
             let seen = requests.clone();
-            let file = format!("{NAME}-{VERSION}.tgz");
-            let packument = json!({
-                "name": NAME,
-                "dist-tags": { "latest": VERSION },
-                "versions": { VERSION: {
-                    "name": NAME,
-                    "version": VERSION,
-                    "bin": { NAME: "cli.js" },
-                    "dist": {
-                        "tarball": format!("http://127.0.0.1:{port}/{NAME}/-/{file}"),
-                        "integrity": claimed,
-                    },
-                }},
-            })
-            .to_string();
             tokio::spawn(async move {
                 loop {
                     let Ok((mut stream, _)) = listener.accept().await else {
                         return;
                     };
-                    let (tarball, packument, file, seen) = (
-                        tarball.clone(),
-                        packument.clone(),
-                        file.clone(),
-                        seen.clone(),
-                    );
+                    let (answer, seen) = (answer.clone(), seen.clone());
                     tokio::spawn(async move {
                         let mut buf = vec![0u8; 8192];
                         let n = stream.read(&mut buf).await.unwrap_or(0);
                         let head = String::from_utf8_lossy(&buf[..n]).into_owned();
                         let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                         seen.lock().unwrap().push(path.clone());
-                        let (status, kind, body) = if path.ends_with(&file) {
-                            ("200 OK", "application/octet-stream", tarball)
-                        } else if path == format!("/{NAME}") {
-                            ("200 OK", "application/json", packument.into_bytes())
-                        } else {
-                            ("404 Not Found", "text/plain", b"no".to_vec())
+                        let (status, kind, body) = match answer(port, &path) {
+                            Some((kind, body)) => ("200 OK", kind, body),
+                            None => ("404 Not Found", "text/plain", b"no".to_vec()),
                         };
                         let head = format!(
                             "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -307,12 +337,59 @@ mod install {
             Self { port, requests }
         }
 
-        fn sources(&self) -> Sources {
+        fn origin_rule(&self) -> EndpointRule {
             let origin = format!("http://127.0.0.1:{}", self.port);
+            EndpointRule::new(&origin, false, NetworkClass::Local).unwrap()
+        }
+
+        fn requests_ending(&self, suffix: &str) -> usize {
+            self.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|path| path.ends_with(suffix))
+                .count()
+        }
+    }
+
+    /// A registry for one npm package.
+    struct Registry(Server);
+
+    impl Registry {
+        /// Serves `tarball` and says its integrity is `claimed`.
+        async fn start(tarball: Vec<u8>, claimed: String) -> Self {
+            let file = format!("{NAME}-{VERSION}.tgz");
+            Self(
+                Server::start(Arc::new(move |port, path| {
+                    if path.ends_with(&file) {
+                        return Some(("application/octet-stream", tarball.clone()));
+                    }
+                    (path == format!("/{NAME}")).then(|| {
+                        let packument = json!({
+                            "name": NAME,
+                            "dist-tags": { "latest": VERSION },
+                            "versions": { VERSION: {
+                                "name": NAME,
+                                "version": VERSION,
+                                "bin": { NAME: "cli.js" },
+                                "dist": {
+                                    "tarball": format!("http://127.0.0.1:{port}/{NAME}/-/{file}"),
+                                    "integrity": claimed,
+                                },
+                            }},
+                        });
+                        ("application/json", packument.to_string().into_bytes())
+                    })
+                }))
+                .await,
+            )
+        }
+
+        fn sources(&self) -> Sources {
             Sources {
-                npm_registry: format!("{origin}/"),
+                npm_registry: format!("http://127.0.0.1:{}/", self.0.port),
                 pypi_index: String::new(),
-                rules: vec![EndpointRule::new(&origin, false, NetworkClass::Local).unwrap()],
+                rules: vec![self.0.origin_rule()],
                 // A tarball that fails its integrity check is retried with long
                 // waits; a test doesn't wait for them.
                 env: vec![("npm_config_fetch_retries".into(), "0".into())],
@@ -321,12 +398,7 @@ mod install {
         }
 
         fn tarball_requests(&self) -> usize {
-            self.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|path| path.ends_with(".tgz"))
-                .count()
+            self.0.requests_ending(".tgz")
         }
     }
 
@@ -580,5 +652,354 @@ mod install {
         .await
         .unwrap_err();
         assert!(matches!(error, PackageError::WrongRuntime(..)), "{error:?}");
+    }
+
+    // -- PyPI, with uv --
+
+    const DIST: &str = "fixture-mcp";
+    const WHEEL: &str = "fixture_mcp-1.0.0-py3-none-any.whl";
+
+    /// A wheel with one module and one command.
+    fn wheel() -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let info = "fixture_mcp-1.0.0.dist-info";
+        let files = [
+            (
+                "fixture_mcp/__init__.py".to_string(),
+                "def main():\n    print('hi')\n".to_string(),
+            ),
+            (
+                format!("{info}/METADATA"),
+                format!("Metadata-Version: 2.1\nName: {DIST}\nVersion: 1.0.0\n"),
+            ),
+            (
+                format!("{info}/WHEEL"),
+                "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+                    .to_string(),
+            ),
+            (
+                format!("{info}/entry_points.txt"),
+                format!("[console_scripts]\n{DIST} = fixture_mcp:main\n"),
+            ),
+            (format!("{info}/RECORD"), String::new()),
+        ];
+        for (path, contents) in files {
+            zip.start_file(path, options).unwrap();
+            zip.write_all(contents.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    /// A simple index for the one package, which says its wheel has `claimed`
+    /// as its hash.
+    async fn index(wheel: Vec<u8>, claimed: String) -> Server {
+        Server::start(Arc::new(move |port, path| {
+            if path == format!("/simple/{DIST}/") {
+                let page = format!(
+                    "<!DOCTYPE html><html><body><a href=\"http://127.0.0.1:{port}/files/{WHEEL}#sha256={claimed}\">{WHEEL}</a></body></html>"
+                );
+                return Some(("text/html", page.into_bytes()));
+            }
+            path.ends_with(WHEEL)
+                .then(|| ("application/octet-stream", wheel.clone()))
+        }))
+        .await
+    }
+
+    struct UvRig {
+        rig: Rig,
+        uv: FoundRuntime,
+        sources: Sources,
+    }
+
+    impl UvRig {
+        /// `None`, with the reason printed, unless a uv (`ZWIIM_TEST_UV`) and
+        /// a Python (`ZWIIM_TEST_PYTHON`, else Homebrew's) are at hand. The
+        /// test's uv is pointed at that Python, so nothing is downloaded.
+        async fn new(index: &Server) -> Option<Self> {
+            let rig = Rig::new().await?;
+            let Some(uv_bin) = std::env::var_os("ZWIIM_TEST_UV").map(PathBuf::from) else {
+                eprintln!("skipped: set ZWIIM_TEST_UV to a uv binary to run this");
+                return None;
+            };
+            let python = std::env::var_os("ZWIIM_TEST_PYTHON")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+                        .iter()
+                        .map(PathBuf::from)
+                        .find(|path| path.exists())
+                });
+            let Some(python) = python else {
+                eprintln!("skipped: set ZWIIM_TEST_PYTHON to a Python 3 to run this");
+                return None;
+            };
+            let prefix = std::process::Command::new(&python)
+                .args(["-c", "import sys; print(sys.base_prefix)"])
+                .output()
+                .ok()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string());
+            let Some(prefix) = prefix.filter(|prefix| !prefix.is_empty()) else {
+                eprintln!("skipped: {} doesn't run", python.display());
+                return None;
+            };
+            let runtimes = Runtimes::new(
+                rig.dir.root.join("uv-runtimes"),
+                uv_bin.parent().map(|dir| dir.as_os_str().to_owned()),
+            );
+            let RuntimeState::Ready(uv) = runtimes.state(RuntimeKind::Uv).await else {
+                eprintln!("skipped: {} isn't a usable uv", uv_bin.display());
+                return None;
+            };
+            let sources = Sources {
+                npm_registry: String::new(),
+                pypi_index: format!("http://127.0.0.1:{}/simple", index.port),
+                rules: vec![index.origin_rule()],
+                env: vec![(
+                    "UV_PYTHON".into(),
+                    std::fs::canonicalize(&python)
+                        .unwrap()
+                        .display()
+                        .to_string(),
+                )],
+                read: vec![PathBuf::from(prefix)],
+            };
+            Some(Self { rig, uv, sources })
+        }
+
+        async fn install(
+            &self,
+            sha256: Vec<String>,
+            lock: Option<&str>,
+        ) -> Result<Installed, PackageError> {
+            let pin = Package::Pypi {
+                name: DIST.into(),
+                version: "1.0.0".into(),
+                sha256,
+            };
+            install_from(
+                &self.sources,
+                &self.rig.dir,
+                &self.uv,
+                &pin,
+                None,
+                lock,
+                &Seatbelt,
+                &self.rig.proxy,
+            )
+            .await
+        }
+    }
+
+    #[tokio::test]
+    async fn pypi_install_pins_and_locks() {
+        let bytes = wheel();
+        let hash = sha256_hex(&bytes);
+        let index = index(bytes, hash.clone()).await;
+        let Some(rig) = UvRig::new(&index).await else {
+            return;
+        };
+
+        let installed = rig.install(vec![hash.clone()], None).await.unwrap();
+
+        let pkg = rig.rig.dir.pkg();
+        assert_eq!(installed.bin_path, pkg.join("venv/bin").join(DIST));
+        assert!(installed.bin_path.is_file());
+        assert_eq!(installed.interpreter, pkg.join("venv/bin/python"));
+        assert_eq!(installed.read, [pkg, rig.rig.dir.python()]);
+        assert!(
+            installed
+                .lock_text
+                .contains(&format!("--hash=sha256:{hash}")),
+            "{}",
+            installed.lock_text
+        );
+        assert!(installed.lock_text.starts_with(&format!("{DIST}==1.0.0")));
+        assert!(!rig.rig.dir.root.join("cache").exists());
+    }
+
+    #[tokio::test]
+    async fn pypi_wheel_that_isnt_the_pin_fails_and_leaves_nothing() {
+        let bytes = wheel();
+        let index = index(bytes.clone(), sha256_hex(&bytes)).await;
+        let Some(rig) = UvRig::new(&index).await else {
+            return;
+        };
+
+        let error = rig
+            .install(vec![sha256_hex(b"what the user confirmed")], None)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, PackageError::Mismatch(_)), "{error:?}");
+        assert!(!rig.rig.dir.pkg().exists());
+    }
+
+    #[tokio::test]
+    async fn pypi_reinstall_from_lock_is_identical() {
+        let bytes = wheel();
+        let hash = sha256_hex(&bytes);
+        let index = index(bytes, hash.clone()).await;
+        let Some(rig) = UvRig::new(&index).await else {
+            return;
+        };
+        let first = rig.install(vec![hash.clone()], None).await.unwrap();
+
+        rig.rig.dir.wipe().await.unwrap();
+        let again = rig
+            .install(vec![hash.clone()], Some(&first.lock_text))
+            .await
+            .unwrap();
+
+        assert_eq!(again.lock_text, first.lock_text);
+        assert_eq!(again.lock_sha256, first.lock_sha256);
+
+        // The lock names a file the user didn't confirm.
+        rig.rig.dir.wipe().await.unwrap();
+        let other = first.lock_text.replace(&hash, &sha256_hex(b"other"));
+        assert!(rig.install(vec![hash], Some(&other)).await.is_err());
+        assert!(!rig.rig.dir.pkg().exists());
+    }
+
+    /// The real thing, for a maintainer: resolves `mcp-server-fetch` on PyPI,
+    /// installs it with a uv-fetched Python through the real proxy rules, and
+    /// starts it under the sandbox. Needs the internet, so it runs only with
+    /// `ZWIIM_TEST_REAL_REGISTRY=1` and `ZWIIM_TEST_UV` (a uv binary).
+    #[tokio::test]
+    async fn real_pypi_install_runs_in_the_sandbox() {
+        use crate::connectors::local::seatbelt::{child_env, Launch, LaunchSpec};
+
+        let uv_bin = std::env::var_os("ZWIIM_TEST_UV").map(PathBuf::from);
+        let (true, Some(uv_bin)) = (
+            std::env::var_os("ZWIIM_TEST_REAL_REGISTRY").is_some(),
+            uv_bin,
+        ) else {
+            eprintln!(
+                "skipped: set ZWIIM_TEST_REAL_REGISTRY=1 and ZWIIM_TEST_UV to use the internet"
+            );
+            return;
+        };
+        let Some(rig) = Rig::new().await else { return };
+        let runtimes = Runtimes::new(
+            rig.dir.root.join("uv-runtimes"),
+            uv_bin.parent().map(|dir| dir.as_os_str().to_owned()),
+        );
+        let RuntimeState::Ready(uv) = runtimes.state(RuntimeKind::Uv).await else {
+            panic!("{} isn't a usable uv", uv_bin.display());
+        };
+        let http = registry_client(Arc::new(SystemResolver)).unwrap();
+        let resolved = resolve(&http, PackageKind::Pypi, "mcp-server-fetch", None)
+            .await
+            .unwrap();
+
+        let installed = install(
+            &rig.dir,
+            &uv,
+            &resolved.package,
+            None,
+            None,
+            &Seatbelt,
+            &rig.proxy,
+        )
+        .await
+        .unwrap();
+        eprintln!("installed {:?}", installed.bin_path);
+
+        let home = rig.dir.root.join("run-home");
+        let tmp = rig.dir.root.join("run-tmp");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let spec = LaunchSpec {
+            program: installed.interpreter.clone(),
+            args: vec![installed.bin_path.display().to_string(), "--help".into()],
+            cwd: home.clone(),
+            read: installed.read.clone(),
+            read_write: vec![home.clone(), tmp.clone()],
+            read_only_folders: Vec::new(),
+            proxy_port: rig.proxy.port(),
+            env: child_env(&home, &tmp, &[], "http://127.0.0.1:9", &[]),
+        };
+        let mut child = Seatbelt.launch(&spec).unwrap();
+        let status = child.wait().await.unwrap();
+        assert!(status.success(), "{status}: {}", child.stderr_tail());
+
+        // And its Python can speak TLS through the proxy: the roots it
+        // verifies against have to be readable inside the sandbox.
+        let pypi = EndpointRule::new("https://pypi.org", false, NetworkClass::Public).unwrap();
+        let lease = rig.proxy.lease("c1", Arc::new(move || vec![pypi.clone()]));
+        let fetch = "import urllib.request; print(urllib.request.urlopen('https://pypi.org/simple/', timeout=20).status)";
+        let mut spec = spec;
+        spec.args = vec!["-c".into(), fetch.into()];
+        spec.env = child_env(&home, &tmp, &[], &lease.proxy_url(), &[]);
+        let mut child = Seatbelt.launch(&spec).unwrap();
+        let status = child.wait().await.unwrap();
+        assert!(status.success(), "{status}: {}", child.stderr_tail());
+    }
+
+    /// The same for npm: `@modelcontextprotocol/server-memory` from the real
+    /// registry over HTTPS through the proxy, started under the sandbox.
+    /// Runs only with `ZWIIM_TEST_REAL_REGISTRY=1`.
+    #[tokio::test]
+    async fn real_npm_install_runs_in_the_sandbox() {
+        use crate::connectors::local::seatbelt::{child_env, Launch, LaunchSpec};
+
+        if std::env::var_os("ZWIIM_TEST_REAL_REGISTRY").is_none() {
+            eprintln!("skipped: set ZWIIM_TEST_REAL_REGISTRY=1 to use the internet");
+            return;
+        }
+        let Some(rig) = Rig::new().await else { return };
+        let http = registry_client(Arc::new(SystemResolver)).unwrap();
+        let resolved = resolve(
+            &http,
+            PackageKind::Npm,
+            "@modelcontextprotocol/server-memory",
+            None,
+        )
+        .await
+        .unwrap();
+
+        let installed = install(
+            &rig.dir,
+            &rig.node,
+            &resolved.package,
+            None,
+            None,
+            &Seatbelt,
+            &rig.proxy,
+        )
+        .await
+        .unwrap();
+
+        let home = rig.dir.root.join("run-home");
+        let tmp = rig.dir.root.join("run-tmp");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut read = installed.read.clone();
+        read.push(rig.node.root.clone());
+        let spec = LaunchSpec {
+            program: installed.interpreter.clone(),
+            args: vec![installed.bin_path.display().to_string()],
+            cwd: home.clone(),
+            read,
+            read_write: vec![home.clone(), tmp.clone()],
+            read_only_folders: Vec::new(),
+            proxy_port: rig.proxy.port(),
+            env: child_env(&home, &tmp, &[], "http://127.0.0.1:9", &[]),
+        };
+        let mut child = Seatbelt.launch(&spec).unwrap();
+        // The server reads requests from stdin and ends when it closes.
+        let (_stdout, stdin) = child.stdio();
+        drop(stdin);
+        let status = tokio::time::timeout(Duration::from_secs(20), child.wait())
+            .await
+            .expect("the server ends when its input does")
+            .unwrap();
+        assert!(status.success(), "{status}: {}", child.stderr_tail());
     }
 }

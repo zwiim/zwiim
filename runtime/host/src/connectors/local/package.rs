@@ -436,8 +436,9 @@ impl Sources {
                 origin(NPM_REGISTRY),
                 origin(PYPI),
                 origin("https://files.pythonhosted.org"),
-                // uv downloads a Python from GitHub, which sends it on to
-                // its release host.
+                // uv downloads a Python from Astral's mirror, or from GitHub,
+                // which sends it on to its release host.
+                origin("https://releases.astral.sh"),
                 origin("https://github.com"),
                 origin("https://release-assets.githubusercontent.com"),
                 origin("https://objects.githubusercontent.com"),
@@ -901,14 +902,196 @@ impl Job<'_> {
 
     async fn pypi(
         &self,
-        _name: &str,
-        _version: &str,
-        _sha256: &[String],
-        _bin: Option<&str>,
-        _lock: Option<&str>,
+        name: &str,
+        version: &str,
+        sha256: &[String],
+        bin: Option<&str>,
+        lock: Option<&str>,
     ) -> Result<Built, PackageError> {
-        Err(PackageError::NoTool("uv"))
+        let uv = self.rt.bin.clone();
+        let pythons = self.root.join("python");
+        let extra: Vec<(String, String)> = [
+            // Only the Pythons uv fetched itself: they sit in the connector's
+            // folder, where the sandbox can read them, and a machine's own
+            // Python (often a stub) is never tried.
+            ("UV_PYTHON_INSTALL_DIR", path_text(&pythons)?),
+            ("UV_PYTHON_PREFERENCE", "only-managed".to_string()),
+            ("UV_PYTHON_DOWNLOADS", "automatic".to_string()),
+            ("UV_DEFAULT_INDEX", self.sources.pypi_index.clone()),
+            ("UV_NO_PROGRESS", "1".to_string()),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect();
+        let step = |args: &[&str]| {
+            let args = args.iter().map(|arg| arg.to_string()).collect();
+            self.spec(uv.clone(), args, std::slice::from_ref(&pythons))
+        };
+
+        self.run("uv venv", step(&["venv", "venv"]), extra.clone())
+            .await?;
+        let locked = match lock {
+            Some(lock) => {
+                // The saved lock is the pinned one: it has to come out of
+                // the pinning below unchanged.
+                if pin_lock(lock, name, version, sha256)? != lock {
+                    return Err(PackageError::LockChanged);
+                }
+                write(self.work, "lock.txt", lock).await?;
+                lock.to_string()
+            }
+            None => {
+                write(self.work, "req.in", &format!("{name}=={version}\n")).await?;
+                let compile = step(&[
+                    "pip",
+                    "compile",
+                    "req.in",
+                    "--generate-hashes",
+                    "--only-binary",
+                    ":all:",
+                    "--no-header",
+                    "--no-annotate",
+                    "--python",
+                    "venv/bin/python",
+                    "-o",
+                    "lock.txt",
+                ]);
+                self.run("uv pip compile", compile, extra.clone()).await?;
+                let compiled = read(self.work, "lock.txt").await?;
+                let pinned = pin_lock(&compiled, name, version, sha256)?;
+                write(self.work, "lock.txt", &pinned).await?;
+                pinned
+            }
+        };
+        let install = step(&[
+            "pip",
+            "install",
+            "--python",
+            "venv/bin/python",
+            "--require-hashes",
+            "--only-binary",
+            ":all:",
+            "-r",
+            "lock.txt",
+        ]);
+        self.run("uv pip install", install, extra).await?;
+
+        let bins = self.console_scripts(name).await?;
+        let bin = choose_bin(name, &bins, bin)?;
+        let rel = PathBuf::from("venv/bin").join(&bin);
+        self.inside_work(&rel).await?;
+        Ok(Built {
+            bin: rel,
+            python: true,
+            lock: locked,
+        })
     }
+
+    /// The commands the installed distribution declares.
+    async fn console_scripts(&self, name: &str) -> Result<Vec<String>, PackageError> {
+        let lib = self.work.join("venv/lib");
+        let mut versions = tokio::fs::read_dir(&lib).await?;
+        while let Some(python) = versions.next_entry().await? {
+            let site = python.path().join("site-packages");
+            let Ok(mut dists) = tokio::fs::read_dir(&site).await else {
+                continue;
+            };
+            while let Some(dist) = dists.next_entry().await? {
+                let file = dist.file_name().to_string_lossy().into_owned();
+                // `<name>-<version>.dist-info`, with no `-` inside the name.
+                let Some(stem) = file.strip_suffix(".dist-info") else {
+                    continue;
+                };
+                if stem
+                    .split('-')
+                    .next()
+                    .is_some_and(|n| same_distribution(n, name))
+                {
+                    let points = tokio::fs::read_to_string(dist.path().join("entry_points.txt"))
+                        .await
+                        .unwrap_or_default();
+                    return Ok(console_scripts_of(&points));
+                }
+            }
+        }
+        Err(PackageError::Mismatch(format!(
+            "{name} isn't among the installed packages"
+        )))
+    }
+}
+
+/// The names in the `[console_scripts]` section of an `entry_points.txt`.
+fn console_scripts_of(entry_points: &str) -> Vec<String> {
+    let mut in_section = false;
+    let mut names = Vec::new();
+    for line in entry_points.lines().map(str::trim) {
+        if let Some(section) = line.strip_prefix('[') {
+            in_section = section.trim_end_matches(']') == "console_scripts";
+        } else if in_section && !line.is_empty() && !line.starts_with(['#', ';']) {
+            if let Some((name, _)) = line.split_once('=') {
+                names.push(name.trim().to_string());
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+/// `lock` with the top-level package's hashes cut to the pinned ones, so uv
+/// can only install a file the user confirmed. The package must be in the
+/// lock at the pinned version with at least one pinned hash. Everything else
+/// is as it was.
+fn pin_lock(
+    lock: &str,
+    name: &str,
+    version: &str,
+    pinned: &[String],
+) -> Result<String, PackageError> {
+    let mismatch = |why: &str| PackageError::Mismatch(why.to_string());
+    let mut out: Vec<String> = Vec::new();
+    let mut found = false;
+    let mut lines = lock.split('\n').peekable();
+    while let Some(first) = lines.next() {
+        let mut entry = vec![first];
+        while entry.last().is_some_and(|line| line.ends_with('\\')) {
+            match lines.next() {
+                Some(next) => entry.push(next),
+                None => break,
+            }
+        }
+        let requirement = first.trim_end_matches('\\').trim();
+        let is_package = requirement
+            .split_once("==")
+            .is_some_and(|(n, _)| same_distribution(n.trim(), name));
+        if !is_package {
+            out.extend(entry.iter().map(|line| line.to_string()));
+            continue;
+        }
+        found = true;
+        if requirement.split_once("==").map(|(_, v)| v.trim()) != Some(version) {
+            return Err(mismatch("the lock has another version of the package"));
+        }
+        let kept: Vec<&str> = entry[1..]
+            .iter()
+            .map(|line| line.trim().trim_end_matches('\\').trim())
+            .filter(|hash| {
+                hash.strip_prefix("--hash=sha256:")
+                    .is_some_and(|hex| pinned.iter().any(|pin| pin == hex))
+            })
+            .collect();
+        if kept.is_empty() {
+            return Err(mismatch("none of the package's files is the pinned one"));
+        }
+        out.push(format!("{requirement} \\"));
+        for (at, hash) in kept.iter().enumerate() {
+            let more = if at + 1 < kept.len() { " \\" } else { "" };
+            out.push(format!("    {hash}{more}"));
+        }
+    }
+    if !found {
+        return Err(mismatch("the package isn't in the lock"));
+    }
+    Ok(out.join("\n"))
 }
 
 fn path_text(path: &Path) -> Result<String, PackageError> {
