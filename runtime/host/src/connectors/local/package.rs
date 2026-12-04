@@ -592,7 +592,7 @@ pub(crate) async fn install_from(
         tokio::fs::create_dir_all(folder).await?;
     }
 
-    let lease = proxy.lease(&dir.id, {
+    let lease = proxy.install_lease(&dir.id, {
         let rules = sources.rules.clone();
         Arc::new(move || rules.clone()) as RulesFn
     });

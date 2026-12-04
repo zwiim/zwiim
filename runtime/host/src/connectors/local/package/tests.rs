@@ -407,6 +407,8 @@ pub(crate) mod install {
         dir: ConnectorDir,
         node: FoundRuntime,
         proxy: Arc<EgressProxy>,
+        /// Hosts the proxy reported as refused.
+        blocked: Arc<Mutex<Vec<String>>>,
     }
 
     impl Rig {
@@ -419,14 +421,20 @@ pub(crate) mod install {
                 eprintln!("skipped: no Node at the minimum version on PATH");
                 return None;
             };
-            let proxy = EgressProxy::start(Arc::new(SystemResolver), Arc::new(|_, _| {}))
-                .await
-                .unwrap();
+            let blocked: Arc<Mutex<Vec<String>>> = Arc::default();
+            let seen = blocked.clone();
+            let proxy = EgressProxy::start(
+                Arc::new(SystemResolver),
+                Arc::new(move |_, origin| seen.lock().unwrap().push(origin.to_string())),
+            )
+            .await
+            .unwrap();
             Some(Self {
                 dir: ConnectorDir::at("c1", base.join("connectors").join("c1")),
                 _tmp: tmp,
                 node,
                 proxy,
+                blocked,
             })
         }
 
@@ -542,6 +550,30 @@ pub(crate) mod install {
             "{:?}",
             rig.entries()
         );
+    }
+
+    #[tokio::test]
+    async fn a_host_an_install_is_refused_is_not_listed_as_blocked() {
+        let Some(rig) = Rig::new().await else { return };
+        let bytes = package_tarball();
+        let registry = Registry::start(bytes.clone(), integrity(&bytes)).await;
+        // No rule names the registry, so the proxy refuses npm's requests.
+        let mut sources = registry.sources();
+        sources.rules.clear();
+        let pin = Package::Npm {
+            name: NAME.into(),
+            version: VERSION.into(),
+            integrity: integrity(&bytes),
+        };
+
+        let error = install_from(
+            &sources, &rig.dir, &rig.node, &pin, None, None, &Seatbelt, &rig.proxy,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(error, PackageError::Step { .. }), "{error:?}");
+        assert!(rig.blocked.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

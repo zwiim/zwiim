@@ -254,6 +254,22 @@ async fn allow_takes_effect_on_next_connect() {
 }
 
 #[tokio::test]
+async fn an_install_lease_refuses_without_reporting_the_host() {
+    let (proxy, blocked) = start(resolver(&[])).await;
+    let request =
+        |lease: &ProxyLease| connect_request("unlisted.test:443", Some(&basic(&token(lease))));
+    let install = proxy.install_lease("c1", rules(Vec::new()));
+    let (_, head) = send(&proxy, &request(&install)).await;
+    assert_eq!(status(&head), "403", "{head}");
+    assert!(blocked.lock().unwrap().is_empty());
+    // A server's lease still reports it, which is what lets the person allow it.
+    let server = proxy.lease("c1", rules(Vec::new()));
+    let (_, head) = send(&proxy, &request(&server)).await;
+    assert_eq!(status(&head), "403", "{head}");
+    assert_eq!(blocked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn dropped_lease_token_stops_working() {
     let port = echo_server().await;
     let (proxy, _) = start(resolver(&[])).await;

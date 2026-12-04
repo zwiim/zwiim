@@ -72,6 +72,8 @@ struct Shared {
 struct Lease {
     connector_id: String,
     rules: RulesFn,
+    /// Whether a refused host is reported to the connector's list.
+    report_blocked: bool,
     tunnels: Arc<Semaphore>,
     /// Cancelled when the lease is dropped; every tunnel's token is a child.
     revoked: CancellationToken,
@@ -140,14 +142,27 @@ impl EgressProxy {
 
     /// Registers a child. `rules` is read for every request, so an endpoint
     /// the user allows works from the child's next connection on. The token
-    /// stops working when the returned lease is dropped.
+    /// stops working when the returned lease is dropped. A host it is refused
+    /// is reported to `on_blocked`, for the person to allow.
     pub fn lease(&self, connector_id: &str, rules: RulesFn) -> ProxyLease {
+        self.lease_with(connector_id, rules, true)
+    }
+
+    /// A lease for an install. A host it is refused is logged, not reported:
+    /// allowing it later can't help an install, whose hosts are the
+    /// registries' alone.
+    pub fn install_lease(&self, connector_id: &str, rules: RulesFn) -> ProxyLease {
+        self.lease_with(connector_id, rules, false)
+    }
+
+    fn lease_with(&self, connector_id: &str, rules: RulesFn, report_blocked: bool) -> ProxyLease {
         let mut bytes = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut bytes);
         let token = URL_SAFE_NO_PAD.encode(bytes);
         let lease = Arc::new(Lease {
             connector_id: connector_id.to_string(),
             rules,
+            report_blocked,
             tunnels: Arc::new(Semaphore::new(MAX_TUNNELS_PER_LEASE)),
             revoked: CancellationToken::new(),
             open: Mutex::default(),
@@ -335,6 +350,13 @@ impl Shared {
     /// names is recorded as blocked: that is the one the user can allow.
     fn refuse(&self, lease: &Lease, url: &Url, error: EgressError) -> Response<Body> {
         match error {
+            EgressError::NotAllowed { origin } if !lease.report_blocked => {
+                tracing::info!(
+                    "[connectors] an install of {} was refused {origin}",
+                    lease.connector_id
+                );
+                reply(StatusCode::FORBIDDEN, "not an endpoint of this install")
+            }
             EgressError::NotAllowed { origin } => {
                 (self.on_blocked)(&lease.connector_id, &origin);
                 reply(StatusCode::FORBIDDEN, "not an endpoint of this connector")
