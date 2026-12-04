@@ -5,6 +5,10 @@
 //! leads its own process group, and it is never started without the profile:
 //! where Seatbelt is missing or refuses, the launch fails.
 //!
+//! What a child may look at is named path by path: the metadata of the folders
+//! above what it may read, so a path can be looked up, and nothing else. The
+//! profile never allows metadata everywhere, so `stat ~/.ssh` is refused.
+//!
 //! Libraries the program links outside the system folders (a Homebrew Node
 //! loads its dylibs from `/opt/homebrew`) are found in the program's Mach-O
 //! headers, so only those files are readable, not the whole prefix. The rest
@@ -14,7 +18,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitStatus;
 #[cfg(target_os = "macos")]
 use std::process::Stdio;
@@ -44,6 +48,10 @@ const FD_SWEEP_MAX: i32 = 65_536;
 /// bundle a Python looks for. None holds user data.
 const SYSTEM_READ: &[&str] = &["/usr/lib", "/System/Library", "/private/etc/ssl"];
 
+/// Paths looked at, never read: the shared cache of system libraries dyld
+/// checks for, and `/etc`, the link that `/etc/ssl` is found through.
+const LOOKED_AT: &[&str] = &["/System/Cryptexes/OS", "/etc"];
+
 /// Single files a Homebrew OpenSSL reads: its configuration when Node starts,
 /// which Node stops with an error without, and its CA bundle, which a Node
 /// built on it checks servers' certificates against. Without the bundle every
@@ -51,6 +59,9 @@ const SYSTEM_READ: &[&str] = &["/usr/lib", "/System/Library", "/private/etc/ssl"
 const OPENSSL_CONFIG: &[&str] = &[
     "/opt/homebrew/etc/openssl@3/openssl.cnf",
     "/usr/local/etc/openssl@3/openssl.cnf",
+    // A link to the bundle below, which is where OpenSSL looks first.
+    "/opt/homebrew/etc/openssl@3/cert.pem",
+    "/usr/local/etc/openssl@3/cert.pem",
     "/opt/homebrew/etc/ca-certificates/cert.pem",
     "/usr/local/etc/ca-certificates/cert.pem",
 ];
@@ -226,6 +237,69 @@ fn filters<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<String> {
     paths.into_iter().filter_map(|path| filter(path)).collect()
 }
 
+/// The folders above `paths`, up to and including `/`, under the names given
+/// and with symlinks resolved. A library is loaded by a name like
+/// `/opt/homebrew/opt/libuv/lib/libuv.dylib`, where `libuv` is a link, and the
+/// loader looks at the link itself.
+fn ancestors<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> HashSet<PathBuf> {
+    let mut above = HashSet::new();
+    for path in paths {
+        for path in [path.clone(), canonical(path)] {
+            above.extend(path.ancestors().skip(1).map(Path::to_path_buf));
+        }
+    }
+    above
+}
+
+/// The links met on the way through `path`, each as the path it was found at,
+/// the way the system resolves it: a link inside a link's target counts too.
+fn symlinks_in(path: &Path) -> Vec<PathBuf> {
+    let mut links = Vec::new();
+    if !path.is_absolute() {
+        return links;
+    }
+    let mut todo: Vec<OsString> = path
+        .components()
+        .skip(1)
+        .map(|c| c.as_os_str().to_os_string())
+        .collect();
+    todo.reverse();
+    let mut at = PathBuf::from("/");
+    while let Some(name) = todo.pop() {
+        if name == ".." {
+            at.pop();
+            continue;
+        }
+        if name == "." {
+            continue;
+        }
+        at.push(&name);
+        let is_link = std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink());
+        if !is_link {
+            continue;
+        }
+        links.push(at.clone());
+        if links.len() > MAX_LINKS {
+            break;
+        }
+        let Ok(target) = std::fs::read_link(&at) else {
+            break;
+        };
+        at.pop();
+        if target.is_absolute() {
+            at = PathBuf::from("/");
+        }
+        let mut names: Vec<OsString> = target
+            .components()
+            .filter(|c| !matches!(c, Component::RootDir | Component::Prefix(_)))
+            .map(|c| c.as_os_str().to_os_string())
+            .collect();
+        names.reverse();
+        todo.extend(names);
+    }
+    links
+}
+
 /// `(allow <operation> <filters>)`, or nothing when there are no filters.
 fn allow(out: &mut String, operation: &str, filters: &[String]) {
     if filters.is_empty() {
@@ -272,13 +346,59 @@ pub fn profile(spec: &LaunchSpec) -> String {
             .chain(std::iter::once(&spec.program)),
     );
     read.extend(filters(&libraries));
+    // A path may be named through links (a library is loaded by one like
+    // `/opt/homebrew/opt/libuv/lib/libuv.dylib`); each link is looked at and
+    // read as the name is walked. The links themselves, not what they lead to.
+    for path in spec
+        .read
+        .iter()
+        .chain(&spec.read_write)
+        .chain(&spec.read_only_folders)
+        .chain(std::iter::once(&spec.program))
+        .chain(&libraries)
+    {
+        read.extend(
+            symlinks_in(path)
+                .iter()
+                .filter_map(|link| quote(link).map(|q| format!("(literal {q})"))),
+        );
+    }
     read.sort();
     read.dedup();
     allow(&mut out, "file-read*", &read);
 
-    // Looking a path up needs its parents' metadata and the root's listing;
-    // neither shows anything inside a folder.
-    out.push_str("(allow file-read-metadata)\n");
+    // Looking a path up needs the metadata of the folders above it. They are
+    // named one by one, literally: that tells whether the folder is there,
+    // not what is in it, and `~/.ssh` is not above anything allowed.
+    let system_paths: Vec<PathBuf> = SYSTEM_READ
+        .iter()
+        .chain(OPENSSL_CONFIG)
+        .chain(LOOKED_AT)
+        .map(PathBuf::from)
+        .collect();
+    let mut above: Vec<String> = ancestors(
+        spec.read
+            .iter()
+            .chain(&spec.read_write)
+            .chain(&spec.read_only_folders)
+            .chain(std::iter::once(&spec.program))
+            .chain(&libraries)
+            .chain(&system_paths),
+    )
+    .into_iter()
+    .filter_map(|path| quote(&path).map(|q| format!("(literal {q})")))
+    .collect();
+    above.extend(
+        LOOKED_AT
+            .iter()
+            .filter_map(|path| quote(Path::new(path)).map(|q| format!("(literal {q})"))),
+    );
+    above.sort();
+    above.dedup();
+    allow(&mut out, "file-read-metadata", &above);
+    // Node aborts at start without being able to open `/`. That shows the
+    // names directly in the root (`Users`, `opt`) and nothing inside any of
+    // them.
     out.push_str("(allow file-read-data (literal \"/\"))\n");
 
     let mut write = filters(&spec.read_write);
@@ -309,6 +429,8 @@ const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
 const LC_LOAD_UPWARD_DYLIB: u32 = 0x8000_0023;
 /// The most images followed, so a hostile or odd file can't make this loop.
 const MAX_IMAGES: usize = 512;
+/// The most links followed in one path.
+const MAX_LINKS: usize = 40;
 
 fn host_cpu() -> u32 {
     if cfg!(target_arch = "aarch64") {

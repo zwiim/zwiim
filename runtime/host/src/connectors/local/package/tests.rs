@@ -780,19 +780,28 @@ pub(crate) mod install {
                 eprintln!("skipped: {} isn't a usable uv", uv_bin.display());
                 return None;
             };
-            let sources = Sources {
-                npm_registry: String::new(),
-                pypi_index: format!("http://127.0.0.1:{}/simple", index.port),
-                rules: vec![index.origin_rule()],
-                env: vec![(
-                    "UV_PYTHON".into(),
-                    std::fs::canonicalize(&python)
-                        .unwrap()
-                        .display()
-                        .to_string(),
-                )],
-                read: vec![PathBuf::from(prefix)],
-            };
+            let sources =
+                Sources {
+                    npm_registry: String::new(),
+                    pypi_index: format!("http://127.0.0.1:{}/simple", index.port),
+                    rules: vec![index.origin_rule()],
+                    env: vec![(
+                        "UV_PYTHON".into(),
+                        std::fs::canonicalize(&python)
+                            .unwrap()
+                            .display()
+                            .to_string(),
+                    )],
+                    // Its folders, and the interpreter by the name it is found
+                    // by, whose links uv follows, and the folder of links a
+                    // Homebrew one points at, which uv looks into.
+                    read: [PathBuf::from(prefix), python.clone()]
+                        .into_iter()
+                        .chain(std::fs::read_link(&python).ok().and_then(|link| {
+                            python.parent()?.join(link).parent()?.canonicalize().ok()
+                        }))
+                        .collect(),
+                };
             Some(Self { rig, uv, sources })
         }
 

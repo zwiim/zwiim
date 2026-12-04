@@ -60,11 +60,48 @@ fn profile_golden_snippet() {
   (subpath "/private/etc/ssl")
   (literal "/opt/homebrew/etc/openssl@3/openssl.cnf")
   (literal "/usr/local/etc/openssl@3/openssl.cnf")
+  (literal "/opt/homebrew/etc/openssl@3/cert.pem")
+  (literal "/usr/local/etc/openssl@3/cert.pem")
   (literal "/opt/homebrew/etc/ca-certificates/cert.pem")
   (literal "/usr/local/etc/ca-certificates/cert.pem")
 )
 "#;
     assert!(text.contains(expected), "{text}");
+}
+
+/// The `(allow file-read-metadata ...)` block of a profile.
+fn metadata_rules(text: &str) -> &str {
+    let block = text.split("(allow file-read-metadata\n").nth(1).unwrap();
+    block.split("\n)\n").next().unwrap()
+}
+
+#[test]
+fn metadata_is_allowed_for_the_folders_above_what_is_allowed_and_nothing_else() {
+    let text = profile(&spec_with(&["/rt/node"], &["/work/home"], &["/data/notes"]));
+    // Never for everything, and `/` is not listed beyond the root's own name.
+    assert!(!text.contains("(allow file-read-metadata)"), "{text}");
+    let rules = metadata_rules(&text);
+    for above in [
+        "/",
+        "/rt",
+        "/work",
+        "/data",
+        "/usr",
+        "/System",
+        "/private/etc",
+    ] {
+        assert!(
+            rules.contains(&format!("(literal \"{above}\")")),
+            "{above}: {rules}"
+        );
+    }
+    // Literal only: no folder's contents come with it.
+    assert!(!rules.contains("subpath"), "{rules}");
+    // What is allowed is read as a whole elsewhere; `/work/home`'s own
+    // siblings, the user's folders and keys are not named.
+    for other in ["/work/other", "/Users", ".ssh", "/data/notes/"] {
+        assert!(!rules.contains(other), "{other}: {rules}");
+    }
 }
 
 #[test]
@@ -389,6 +426,59 @@ mod real {
                 assert!(is_error);
             }
         }
+        client.child.kill().await;
+    }
+
+    #[tokio::test]
+    async fn child_cannot_stat_outside_allowed() {
+        let Some(rig) = Rig::new().await else { return };
+        // A file in a folder beside the child's own, one in another temp
+        // folder, and the places a thief looks first.
+        let beside = rig.root.join("beside");
+        std::fs::create_dir(&beside).unwrap();
+        std::fs::write(beside.join("file.txt"), "x").unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let elsewhere = std::fs::canonicalize(outside.path()).unwrap();
+        std::fs::write(elsewhere.join("secret.txt"), "x").unwrap();
+        let mut refused = vec![
+            beside.join("file.txt"),
+            beside,
+            elsewhere.join("secret.txt"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = Path::new(&home);
+            // The home folder itself may be above the fixture, so a lookup
+            // passes through it; what is in it is not.
+            refused.extend([home.join(".ssh"), home.join("Library/Keychains")]);
+        }
+        let mut client = Client::start(&rig.quiet()).await;
+        for path in refused {
+            let (is_error, text) = client
+                .call("stat", json!({"path": path.display().to_string()}))
+                .await;
+            assert!(is_error && text.contains("EPERM"), "{path:?}: {text}");
+        }
+        // Its own folder, the folders above it that a lookup passes through,
+        // and a name that isn't there, which is told apart from a refusal.
+        std::fs::write(rig.home().join("own.txt"), "abc").unwrap();
+        for (path, shows) in [
+            (rig.home().join("own.txt"), "file 3"),
+            (rig.home(), "dir"),
+            (rig.root.clone(), "dir"),
+            (PathBuf::from("/"), "dir"),
+        ] {
+            let (is_error, text) = client
+                .call("stat", json!({"path": path.display().to_string()}))
+                .await;
+            assert!(!is_error && text.starts_with(shows), "{path:?}: {text}");
+        }
+        let (is_error, text) = client
+            .call(
+                "stat",
+                json!({"path": rig.home().join("missing").display().to_string()}),
+            )
+            .await;
+        assert!(is_error && text.contains("ENOENT"), "{text}");
         client.child.kill().await;
     }
 

@@ -22,6 +22,14 @@ const tools = {
     schema: { path: { type: "string" } },
     run: async ({ path }) => text(fs.readFileSync(path, "utf8")),
   },
+  stat: {
+    description: "The type and size of a path, or the error.",
+    schema: { path: { type: "string" } },
+    run: async ({ path }) => {
+      const info = fs.statSync(path);
+      return text(`${info.isDirectory() ? "dir" : "file"} ${info.size}`);
+    },
+  },
   write_file: {
     description: "Writes a file.",
     schema: { path: { type: "string" }, text: { type: "string" } },
