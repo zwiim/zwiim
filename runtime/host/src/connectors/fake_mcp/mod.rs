@@ -19,6 +19,7 @@
 //! to fall back from.
 
 mod http;
+mod oauth;
 mod stream;
 
 use std::collections::HashMap;
@@ -29,6 +30,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 pub use http::HttpServer;
+pub use oauth::{FakeAuthServer, IssParam, Revocation, Switches, TokenRequest};
 pub use stream::StreamServer;
 
 /// The 2026-07-28 revision: no `initialize`, no `ping`, per-request metadata.

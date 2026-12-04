@@ -14,7 +14,7 @@ import { FakeCloud, FakeHost, waitFor } from "./relay-fakes";
 
 const NOW = Date.parse("2026-09-26T12:00:00Z");
 const valid = {
-  v: 2,
+  v: 2 as const,
   host_id: "host-1",
   host_static_pubkey: encodeKey(new Uint8Array(32).fill(7)),
   code: "abc123",

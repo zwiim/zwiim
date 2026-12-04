@@ -609,3 +609,161 @@ async fn sse_events_are_capped_one_at_a_time() {
     let items = sse_items(&["data: a\ndata: b\n\n"], 10).await;
     assert_eq!(items, vec![Err(EgressError::BodyTooLarge { limit: 10 })]);
 }
+
+/// Two servers: `/start` on the first sends its caller to `to`.
+async fn redirecting_to(to: String) -> (String, String) {
+    let router = Router::new()
+        .route("/start", get(move || async move { redirect(&to) }))
+        .route("/mcp", post(|| async { "mcp" }));
+    let addr = serve(router).await;
+    let origin = format!("http://127.0.0.1:{}", addr.port());
+    (format!("{origin}/start"), origin)
+}
+
+#[tokio::test]
+async fn discovery_follows_a_cross_origin_redirect_once_checked() {
+    let other = serve(Router::new().route("/meta", get(|| async { "metadata" }))).await;
+    let other_origin = format!("http://127.0.0.1:{}", other.port());
+    let (start, origin) = redirecting_to(format!("{other_origin}/meta")).await;
+    let guard = EgressGuard::new(vec![local(&origin)], resolver(&[]));
+
+    // The second origin isn't this connector's: refused until a sign-in
+    // has found it.
+    let alone = EgressHttpClient::new(Arc::new(guard.with_discovery(vec![]))).unwrap();
+    assert!(matches!(
+        alone.discover(url(&start)).await,
+        Err(EgressError::Redirect { status: 307, .. })
+    ));
+
+    let found = guard.with_discovery(vec![local(&other_origin)]);
+    let client = EgressHttpClient::new(Arc::new(found)).unwrap();
+    let response = client.discover(url(&start)).await.unwrap();
+    assert_eq!(response.bytes().await.unwrap(), Bytes::from("metadata"));
+    // What discovery found belongs to that sign-in's guard only.
+    assert!(guard
+        .check_url(&url(&format!("{other_origin}/meta")))
+        .is_err());
+}
+
+#[tokio::test]
+async fn discovery_stops_after_three_redirects() {
+    let hops = Arc::new(AtomicUsize::new(0));
+    let count = hops.clone();
+    let router = Router::new().route(
+        "/loop",
+        get(move || async move {
+            count.fetch_add(1, Ordering::SeqCst);
+            redirect("/loop")
+        }),
+    );
+    let addr = serve(router).await;
+    let origin = format!("http://127.0.0.1:{}", addr.port());
+    let client = client(vec![local(&origin)], &[]);
+    let err = client
+        .discover(url(&format!("{origin}/loop")))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, EgressError::Redirect { .. }), "{err:?}");
+    assert_eq!(hops.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn discovery_refuses_a_redirect_to_a_private_address() {
+    // A public name that answers with a private address is never connected
+    // to, even when discovery found it.
+    let (private, accepted) = counting_listener().await;
+    let found_origin = format!("https://auth.example.test:{}", private.port());
+    let (start, origin) = redirecting_to(format!("{found_origin}/meta")).await;
+    let guard = EgressGuard::new(
+        vec![local(&origin)],
+        resolver(&[("auth.example.test", &["10.0.0.5"])]),
+    );
+    let client =
+        EgressHttpClient::new(Arc::new(guard.with_discovery(vec![public(&found_origin)]))).unwrap();
+    let err = client.discover(url(&start)).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            EgressError::Transport(_) | EgressError::RefusedAddress { .. }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(accepted.load(Ordering::SeqCst), 0);
+
+    // And an address that isn't any origin's is not a hop at all.
+    let (start, origin) = redirecting_to("http://10.0.0.5/meta".into()).await;
+    let client = client_for(&origin);
+    let err = client.discover(url(&start)).await.unwrap_err();
+    assert!(matches!(err, EgressError::Redirect { .. }), "{err:?}");
+}
+
+fn client_for(origin: &str) -> EgressHttpClient {
+    client(vec![local(origin)], &[])
+}
+
+#[test]
+fn discovery_refuses_an_https_to_http_redirect() {
+    let https = url("https://auth.example.com/meta");
+    let http = url("http://auth.example.com/meta");
+    assert!(downgrades(&https, &http));
+    assert!(!downgrades(&https, &url("https://other.example.com/meta")));
+    // http to http, and http up to https, are fine.
+    assert!(!downgrades(&http, &http));
+    assert!(!downgrades(&http, &https));
+}
+
+#[tokio::test]
+async fn a_credentialed_request_still_follows_no_redirect() {
+    let other = serve(Router::new().route("/mcp", post(|| async { "stolen" }))).await;
+    let other_origin = format!("http://127.0.0.1:{}", other.port());
+    let (_, origin) = redirecting_to(format!("{other_origin}/mcp")).await;
+    let router = Router::new().route("/mcp", post(|| async { redirect("/mcp/") }));
+    let same = serve(router).await;
+    let same_origin = format!("http://127.0.0.1:{}", same.port());
+    // Even an origin that discovery found isn't reached by a request that
+    // carries a credential.
+    let guard = EgressGuard::new(vec![local(&origin)], resolver(&[]))
+        .with_discovery(vec![local(&other_origin), local(&same_origin)]);
+    let client = EgressHttpClient::new(Arc::new(guard)).unwrap();
+
+    let mut request = get_request(&format!("{origin}/start"));
+    request.credential = Some(credential("Bearer s3cret"));
+    let err = client.send(request).await.unwrap_err();
+    assert!(
+        matches!(err, EgressError::Redirect { status: 307, .. }),
+        "{err:?}"
+    );
+
+    // A request that must not be redirected at all, even within its origin.
+    let mut request = get_request(&format!("{same_origin}/mcp"));
+    request.method = Method::POST;
+    let err = client.send_no_redirects(request).await.unwrap_err();
+    assert!(
+        matches!(err, EgressError::Redirect { status: 307, .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn an_origin_listed_for_several_purposes_may_take_credentials_if_one_says_so() {
+    let guard = EgressGuard::new(
+        vec![
+            EndpointRule::new("https://auth.example.com", false, NetworkClass::Public).unwrap(),
+            EndpointRule::new("https://auth.example.com", true, NetworkClass::Public).unwrap(),
+            EndpointRule::new("https://other.example.com", false, NetworkClass::Public).unwrap(),
+        ],
+        resolver(&[]),
+    );
+    assert!(
+        guard
+            .check_url(&url("https://auth.example.com/token"))
+            .unwrap()
+            .credentials
+    );
+    assert!(
+        !guard
+            .check_url(&url("https://other.example.com/x"))
+            .unwrap()
+            .credentials
+    );
+}

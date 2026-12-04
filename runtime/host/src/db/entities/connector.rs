@@ -25,6 +25,8 @@ pub struct Model {
     pub tool_budget: i32,
     /// The user's switch: off, agents are shown none of its tools.
     pub enabled: bool,
+    /// The authorization server its OAuth tokens belong to.
+    pub oauth_issuer: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

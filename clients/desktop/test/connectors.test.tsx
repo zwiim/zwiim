@@ -10,7 +10,8 @@ import {
   type ConnectorTool,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { HostProvider } from "@/lib/host-context";
+import { openLink } from "@/lib/bridge";
+import { HostProvider, RemoteHostContext } from "@/lib/host-context";
 import {
   byWeight,
   callOutcome,
@@ -29,7 +30,15 @@ import { ConnectorsButton } from "@/panels/connectors/ConnectorsButton";
 import { ConnectorsDialog } from "@/panels/connectors/ConnectorsDialog";
 import { FakeTransport, tick } from "./fakes";
 
-afterEach(cleanup);
+vi.mock("@/lib/bridge", async (actual) => ({
+  ...(await actual<typeof import("@/lib/bridge")>()),
+  openLink: vi.fn(async () => {}),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.mocked(openLink).mockClear();
+});
 
 const workspace = (id: string, parent: string | null = null): WorkspaceInfo => ({
   workspace_id: id,
@@ -269,14 +278,21 @@ function connectorHost(
 /** Groups start closed; most tests open them to reach the rows. */
 const groupHeaders = () => screen.queryAllByRole("button", { name: /^(Read|Write|Destructive) · / });
 
-async function mount(t: FakeTransport, ui: "dialog" | "button" = "dialog", groups: "open" | "closed" = "open") {
+async function mount(
+  t: FakeTransport,
+  ui: "dialog" | "button" = "dialog",
+  groups: "open" | "closed" = "open",
+  remote = false,
+) {
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
   client.start();
   await tick();
   render(
     <HostProvider value={controller}>
-      {ui === "dialog" ? <ConnectorsDialog workspaceId="w2" onClose={() => {}} /> : <ConnectorsButton workspaceId="w2" />}
+      <RemoteHostContext.Provider value={remote}>
+        {ui === "dialog" ? <ConnectorsDialog workspaceId="w2" onClose={() => {}} /> : <ConnectorsButton workspaceId="w2" />}
+      </RemoteHostContext.Provider>
     </HostProvider>,
   );
   await tick();
@@ -575,7 +591,7 @@ describe("ConnectorsDialog", () => {
   });
 
   it("shows why a connector can't connect, without asking for a key", async () => {
-    const reason = "the service needs a sign-in (OAuth), which Zwiim doesn't support yet";
+    const reason = "could not reach the service";
     const { t } = connectorHost({ connectors: [connector({ status: "error", error: reason, credentials: null })] });
     await mount(t);
     expect(screen.getByText(reason)).toBeTruthy();
@@ -811,5 +827,225 @@ describe("ConnectorsDialog", () => {
     await mount(t, "button");
     await act(async () => {});
     expect(screen.queryByRole("button", { name: /Connectors/ })).toBeNull();
+  });
+});
+
+describe("signing in", () => {
+  const waiting = (extra: Partial<Connector> = {}) =>
+    connector({
+      auth: "oauth",
+      issuer: null,
+      status: "needs_reauth",
+      error: "Sign in to finish adding",
+      credentials: null,
+      tool_count: 0,
+      tools_used: 0,
+      ...extra,
+    });
+  const started = {
+    authorize_url: "https://auth.linear.app/authorize?state=s",
+    issuer: "https://auth.linear.app",
+    origins: ["https://auth.linear.app", "https://mcp.linear.app"],
+    expires_at: "2026-12-03T10:10:00Z",
+  };
+
+  it("adds a connector that signs in, with no key", async () => {
+    const { t, state } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.create"] = (p) => {
+      const made = waiting({ connector_id: "c2", name: p.name, url: p.url });
+      state.connectors = [made];
+      return { connector: made, validation_error: null };
+    };
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.linear.app/mcp" } });
+    fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "oauth" } });
+    expect(screen.queryByLabelText("API key")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add Linear" }));
+    await tick();
+    expect(ops(t, "connector.create")).toEqual([
+      { name: "Linear", url: "https://mcp.linear.app/mcp", label: "Default", network: "public", auth: { kind: "oauth" } },
+    ]);
+    // The new connector waits for its sign-in.
+    expect(screen.getByText("Linear needs a sign-in.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(screen.getByTestId("connector-c2").textContent).toContain("needs a sign-in");
+  });
+
+  it("shows where it signs in before the browser opens, then waits until the Host says it is done", async () => {
+    const { t, state } = connectorHost({ connectors: [waiting()] });
+    t.handlers["connector.sign_in.start"] = () => started;
+    t.handlers["connector.sign_in.cancel"] = () => ({});
+    await mount(t, "dialog", "closed");
+    expect(screen.queryByLabelText("New key")).toBeNull();
+    expect(screen.queryByText(/Enter a new key|refused the key/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await tick();
+    expect(ops(t, "connector.sign_in.start")).toEqual([{ connector_id: "c1" }]);
+    expect(screen.getByText("https://auth.linear.app, https://mcp.linear.app")).toBeTruthy();
+    expect(openLink).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+    expect(openLink).toHaveBeenCalledWith(started.authorize_url);
+    expect(screen.getByText("Waiting for the browser…")).toBeTruthy();
+
+    const signedIn = connector({ auth: "oauth", issuer: started.issuer, credentials: null });
+    state.connectors = [signedIn];
+    await t.feedEvent("connector.updated", { connector: signedIn });
+    await tick();
+    expect(screen.queryByText("Waiting for the browser…")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("3 tools");
+    expect(screen.getByText("auth.linear.app")).toBeTruthy();
+    expect(screen.queryByLabelText("Key saved")).toBeNull();
+  });
+
+  it("Cancel ends the sign-in on the Host", async () => {
+    const { t } = connectorHost({ connectors: [waiting()] });
+    t.handlers["connector.sign_in.start"] = () => started;
+    t.handlers["connector.sign_in.cancel"] = () => ({});
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(ops(t, "connector.sign_in.cancel")).toEqual([{ connector_id: "c1" }]);
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  });
+
+  it("says why a sign-in failed and offers it again", async () => {
+    const { t } = connectorHost({ connectors: [waiting()] });
+    t.handlers["connector.sign_in.start"] = () => started;
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+    await t.feedEvent("connector.updated", { connector: waiting({ error: "The sign-in was denied" }) });
+    await tick();
+    expect(screen.queryByText("Waiting for the browser…")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("The sign-in was denied");
+    // Never signed in, so it is still Sign in.
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+    expect(screen.queryByLabelText("New key")).toBeNull();
+  });
+
+  it("an ended sign-in says to sign in again, never to enter a key", async () => {
+    const { t } = connectorHost({
+      connectors: [waiting({ issuer: "https://auth.linear.app", error: "Sign in again" })],
+    });
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Linear needs you to sign in again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+    expect(screen.queryByLabelText("New key")).toBeNull();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("needs a sign-in");
+  });
+
+  it("asks for a client ID when the service registers none, then signs in with it", async () => {
+    const { t } = connectorHost({ connectors: [waiting()] });
+    let tries = 0;
+    t.handlers["connector.sign_in.start"] = () => {
+      if (tries++ === 0) {
+        throw new ZwiimClientError("oauth_client_needed", "This sign-in server doesn't register apps by itself", 409);
+      }
+      return started;
+    };
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await tick();
+    const id = screen.getByLabelText("Client ID");
+    expect((screen.getByRole("button", { name: "Sign in" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(id, { target: { value: "zwiim-app" } });
+    fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "shh" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await tick();
+    expect(ops(t, "connector.sign_in.start")).toEqual([
+      { connector_id: "c1" },
+      { connector_id: "c1", client: { client_id: "zwiim-app", client_secret: "shh" } },
+    ]);
+    expect(screen.getByRole("button", { name: "Open browser" })).toBeTruthy();
+  });
+
+  it("shows another failure's message and keeps the button", async () => {
+    const { t } = connectorHost({ connectors: [waiting()] });
+    t.handlers["connector.sign_in.start"] = () => {
+      throw new ZwiimClientError("oauth_no_s256", "The sign-in server doesn't support PKCE", 400);
+    };
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await tick();
+    expect(screen.getByRole("alert").textContent).toBe("The sign-in server doesn't support PKCE");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  });
+
+  it("signs a keyless connector whose service wants a sign-in in place, with no key to enter", async () => {
+    const keyless = connector({
+      auth: "none",
+      issuer: null,
+      credentials: null,
+      status: "needs_reauth",
+      error: "The service needs a sign-in",
+    });
+    const { t, state } = connectorHost({ connectors: [keyless] });
+    t.handlers["connector.sign_in.start"] = () => started;
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("This service wants a sign-in.")).toBeTruthy();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("needs a sign-in");
+    expect(screen.queryByLabelText("New key")).toBeNull();
+    expect(screen.queryByText(/refused the key/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await tick();
+    // The same connector: nothing revoked, created or granted again.
+    expect(ops(t, "connector.sign_in.start")).toEqual([{ connector_id: "c1" }]);
+    expect(ops(t, "connector.revoke")).toEqual([]);
+    expect(ops(t, "connector.create")).toEqual([]);
+    expect(ops(t, "connector.grant.set")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+
+    // The Host switched it to signing in once the browser answered.
+    const signedIn = connector({ auth: "oauth", issuer: started.issuer, credentials: null });
+    state.connectors = [signedIn];
+    await t.feedEvent("connector.updated", { connector: signedIn });
+    await tick();
+    expect(screen.queryByText("This service wants a sign-in.")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByText("auth.linear.app")).toBeTruthy();
+  });
+
+  it("decides what a connector needs from its fields, not from what the Host wrote", async () => {
+    const odd = (extra: Partial<Connector>) =>
+      connector({ credentials: null, status: "needs_reauth", error: "Something else entirely", ...extra });
+    const { t } = connectorHost({
+      connectors: [
+        odd({ connector_id: "a", slug: "a", name: "A", auth: "oauth", issuer: null }),
+        odd({ connector_id: "b", slug: "b", name: "B", auth: "oauth", issuer: "https://auth.b.example" }),
+        odd({ connector_id: "c", slug: "c", name: "C", auth: "none", issuer: null }),
+      ],
+    });
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("A needs a sign-in.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("connector-b"));
+    expect(screen.getByText("B needs you to sign in again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("connector-c"));
+    expect(screen.getByText("This service wants a sign-in.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  });
+
+  it("a connector with a key that errors is left alone", async () => {
+    const { t } = connectorHost({
+      connectors: [connector({ auth: "key", status: "error", error: "the service needs a sign-in" })],
+    });
+    await mount(t, "dialog", "closed");
+    expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();
+  });
+
+  it("off the Host's computer, says to sign in there and offers no button", async () => {
+    const { t } = connectorHost({ connectors: [waiting()] });
+    await mount(t, "dialog", "closed", true);
+    expect(screen.getByText("Sign in on the Host's computer")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    expect(ops(t, "connector.sign_in.start")).toEqual([]);
   });
 });

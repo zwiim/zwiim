@@ -7,18 +7,24 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
-use super::super::tests::{service, setup, Setup};
+use super::super::tests::oauth::signed_in;
+use super::super::tests::{service, setup, setup_with, Setup};
 use super::super::{
     AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, Connectors, McpFactory,
     NoCards, UpstreamFactory,
 };
 
 use crate::connectors::approvals::{self, ApprovalStatus};
-use crate::connectors::definition::ConnectorDefinition;
-use crate::connectors::egress::{Credential, EndpointRule, SystemResolver};
+use crate::connectors::credentials::{self, CredentialSource};
+use crate::connectors::definition::{ConnectorDefinition, UserAuth};
+use crate::connectors::egress::{EgressGuard, EgressHttpClient, EndpointRule, SystemResolver};
 use crate::connectors::executions::{executions, Execution, ExecutionState};
 use crate::connectors::fake_mcp::{tool, CallBehaviour, Era, FakeMcp};
 use crate::connectors::grants::{self, Fallback, Scope, ToolPolicy};
+use crate::connectors::oauth::{
+    self,
+    support::{rig, Rig},
+};
 use crate::connectors::store;
 use crate::connectors::upstream::{
     CallFailure, CallOutput, ConnectorError, DispatchMark, ShutdownReason, ToolListing, Upstream,
@@ -340,15 +346,26 @@ impl UpstreamFactory for Unsent {
         &self,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
-        credential: Option<Credential>,
+        source: Arc<dyn CredentialSource>,
     ) -> Result<Arc<dyn Upstream>, ConnectorError> {
-        let inner = self.inner.open(definition, endpoints, credential).await?;
+        let inner = self.inner.open(definition, endpoints, source).await?;
         let n = self.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Arc::new(FailsFirst {
             inner,
             failed: AtomicBool::new(n >= self.failing),
             down: self.down.clone(),
         }))
+    }
+
+    fn egress(
+        &self,
+        endpoints: Vec<EndpointRule>,
+    ) -> Result<Arc<EgressHttpClient>, ConnectorError> {
+        self.inner.egress(endpoints)
+    }
+
+    fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard> {
+        self.inner.guard(endpoints)
     }
 }
 
@@ -1256,4 +1273,195 @@ async fn a_tool_that_is_off_is_never_sent() {
         outcomes(&setup).await,
         [(ExecutionState::Rejected, Some("not_exposed".into()))]
     );
+}
+
+/// A signed-in connector, validated, whose every tool every session may run.
+async fn active_signed_in(rig: &Rig) -> Setup {
+    let setup = signed_in(rig).await;
+    setup.connectors.validate(&setup.connector).await.unwrap();
+    let grant = granted(&setup).await;
+    grants::allow_all(&setup.db.conn, grant).await.unwrap();
+    setup
+}
+
+#[tokio::test]
+async fn a_locked_keychain_during_refresh_says_unlock() {
+    let rig = rig().await;
+    // Every token it issues is about to expire, so each request refreshes.
+    rig.auth.configure(|s| s.expires_in = 30);
+    let setup = active_signed_in(&rig).await;
+    let id = &setup.connector;
+    let kept = setup.secrets.names();
+
+    setup
+        .secrets
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let before = calls(&rig.fake);
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert!(text(&output).contains("Unlock it"), "{}", text(&output));
+    assert_eq!(calls(&rig.fake), before, "the call wasn't sent");
+    // Not a sign-out: the connector is as it was and its tokens are kept.
+    let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::Active);
+    assert_eq!(setup.secrets.names(), kept);
+
+    setup
+        .secrets
+        .broken
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(!output.is_error, "{output:?}");
+    assert_eq!(text(&output), "hi");
+}
+
+#[tokio::test]
+async fn a_token_echoed_by_the_service_is_redacted() {
+    let rig = rig().await;
+    let setup = active_signed_in(&rig).await;
+    let id = &setup.connector;
+    let tokens = oauth::token_values(&*setup.secrets, id);
+    assert_eq!(tokens.len(), 2, "an access token and a refresh token");
+    for token in &tokens {
+        rig.fake.on_call(
+            "echo",
+            CallBehaviour::RpcError {
+                code: -32000,
+                message: format!("not allowed for {token}"),
+            },
+        );
+        let output = setup
+            .connectors
+            .call(&anyone(), id, "echo", args("hi"))
+            .await;
+        assert!(output.is_error);
+        assert!(text(&output).contains("[redacted]"), "{}", text(&output));
+        assert!(!text(&output).contains(token.as_str()), "{}", text(&output));
+    }
+    // The same on the record of a failed validation.
+    let auth = store::definition_auth(
+        &setup.db.conn,
+        &store::connector(&setup.db.conn, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .definition_id,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let shown = credentials::redact(&*setup.secrets, id, &auth, &format!("sent {}", tokens[0]));
+    assert_eq!(shown, "sent [redacted]");
+}
+
+#[tokio::test]
+async fn a_refused_refresh_during_a_call_asks_for_a_new_sign_in_once() {
+    let rig = rig().await;
+    // Every token it issues is about to expire, so each request refreshes.
+    rig.auth.configure(|s| s.expires_in = 30);
+    let setup = active_signed_in(&rig).await;
+    let id = &setup.connector;
+    let mut updated = setup.connectors.subscribe_changes();
+    rig.auth.configure(|s| s.fail_next_refresh = true);
+    let refreshes = |rig: &Rig| {
+        rig.auth
+            .token_requests()
+            .iter()
+            .filter(|r| r.form["grant_type"] == "refresh_token")
+            .count()
+    };
+    let before = (refreshes(&rig), calls(&rig.fake));
+
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert_eq!(
+        (refreshes(&rig) - before.0, calls(&rig.fake) - before.1),
+        (1, 0),
+        "one refresh, and nothing sent to the service"
+    );
+    let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::NeedsReauth);
+    assert_eq!(connector.last_error.as_deref(), Some("Sign in again"));
+    assert_eq!(updated.try_recv().ok().as_deref(), Some(id.as_str()));
+}
+
+#[tokio::test]
+async fn an_expired_token_with_no_refresh_token_asks_for_a_new_sign_in() {
+    let rig = rig().await;
+    let setup = signed_in(&rig).await;
+    let id = &setup.connector;
+    let mut stored = oauth::load_tokens(&*setup.secrets, id, &rig.auth.issuer()).unwrap();
+    setup.connectors.validate(id).await.unwrap();
+    grants::allow_all(&setup.db.conn, granted(&setup).await)
+        .await
+        .unwrap();
+    // Then the token is kept with nothing to refresh it, and has expired.
+    stored.tokens.refresh_token = None;
+    stored.tokens.expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(5));
+    oauth::save_tokens(&*setup.secrets, id, &stored).unwrap();
+    // The upstream in use is the one holding the old expiry: open afresh.
+    setup
+        .connectors
+        .runtime(id)
+        .replace(None, ShutdownReason::Idle)
+        .await;
+
+    let before = calls(&rig.fake);
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert_eq!(calls(&rig.fake), before);
+    let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::NeedsReauth);
+}
+
+#[tokio::test]
+async fn a_service_that_starts_asking_for_a_sign_in_is_told_plainly_and_waits_for_one() {
+    const OAUTH: &str = r#"Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp""#;
+    let fake = FakeMcp::new(Era::Modern);
+    let server = fake.serve_http().await;
+    let setup = setup_with(&server.url(), UserAuth::None, None).await;
+    let id = &setup.connector;
+    setup.connectors.validate(id).await.unwrap();
+    grants::allow_all(&setup.db.conn, granted(&setup).await)
+        .await
+        .unwrap();
+    // After a Host restart nothing is open, and the service now wants a sign-in.
+    setup
+        .connectors
+        .runtime(id)
+        .replace(None, ShutdownReason::Idle)
+        .await;
+    server.challenge_with(OAUTH);
+    let mut updated = setup.connectors.subscribe_changes();
+
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "echo", args("hi"))
+        .await;
+    assert!(output.is_error);
+    assert_eq!(
+        text(&output),
+        "The fake_work connector's service needs a sign-in, which only the person can do."
+    );
+    assert_eq!(calls(&fake), 0);
+    let connector = store::connector(&setup.db.conn, id).await.unwrap().unwrap();
+    assert_eq!(connector.status, store::ConnectorStatus::NeedsReauth);
+    assert_eq!(
+        connector.last_error.as_deref(),
+        Some("The service needs a sign-in")
+    );
+    assert_eq!(updated.try_recv().ok().as_deref(), Some(id.as_str()));
 }

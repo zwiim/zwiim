@@ -39,7 +39,7 @@ import { bootHost, type BootOptions, type BootPhase } from "@/lib/boot";
 import { openLink, VoiceContext, type NativeBridge } from "@/lib/bridge";
 import { draggedFile } from "@/lib/file-drag";
 import { sessionState, STATE_DOT } from "@/lib/session-state";
-import { errorMessage, HostProvider, useController, useHost, useOnline } from "@/lib/host-context";
+import { errorMessage, HostProvider, RemoteHostContext, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   connectionMode,
   hostChoice,
@@ -1224,7 +1224,9 @@ export function Workbench({
           onShowBrowser={() => setPane("workspace")}
           onReview={() => setPane("automations")}
         >
-          <TerminalActionsContext.Provider value={terminalActions}>{view}</TerminalActionsContext.Provider>
+          <RemoteHostContext.Provider value={remote}>
+            <TerminalActionsContext.Provider value={terminalActions}>{view}</TerminalActionsContext.Provider>
+          </RemoteHostContext.Provider>
         </RecordingProvider>
         </OpenAgentsContext.Provider>
       </OpenSettingsContext.Provider>

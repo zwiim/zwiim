@@ -71,7 +71,8 @@ export function ConnectorDetail({
     return () => {
       live = false;
     };
-  }, [controller, id]);
+    // Signing in turns a connector active: its tools are read again.
+  }, [controller, id, connector.status]);
 
   async function run(what: string, fn: () => Promise<void>) {
     if (busy !== null) return;

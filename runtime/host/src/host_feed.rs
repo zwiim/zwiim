@@ -29,7 +29,9 @@
 //! Connector calls come from the connectors service: each call's record as
 //! it starts and as it ends is published as `connector.execution`. It is
 //! not part of the snapshot; a client that missed some lists them with
-//! `connector.executions`.
+//! `connector.executions`. A connector's status or error changing is
+//! published as `connector.updated {connector}`, also outside the snapshot;
+//! `connector.list` is the truth.
 //!
 //! Adapter setup and health come from the adapter watch: any move publishes
 //! `agent.list_changed`, with no payload, for clients to re-read `agent.list`.
@@ -54,7 +56,7 @@ use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
 use crate::downloads::{Download, Downloads};
 use crate::connectors::executions::Execution;
-use crate::protocol::connector::ExecutionView;
+use crate::protocol::connector::{ConnectorView, ExecutionView};
 use crate::conflict_watch::{
     self, ConflictCmd, ConflictResult, ConflictTarget, ConflictWatchConfig,
 };
@@ -322,6 +324,7 @@ async fn start(
     let mut adapters_rx = crate::adapters::changes();
     let mut approvals_rx = state.playbook_changes.subscribe();
     let executions_rx = state.connectors().await.subscribe_executions();
+    let connector_changes_rx = state.connectors().await.subscribe_changes();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
     let pr_cmd = pr_watch::spawn(state.db.conn.clone(), state.data_dir.clone(), prs, pr_results);
     let (conflict_results, conflict_rx) = mpsc::unbounded_channel();
@@ -393,6 +396,7 @@ async fn start(
         adapters_rx,
         approvals_rx,
         executions_rx,
+        connector_changes_rx,
     ));
     Ok(shared)
 }
@@ -582,6 +586,11 @@ fn is_merged(entry: &PrEntry) -> bool {
         .is_some_and(|pr| pr.state == PrLifecycle::Merged)
 }
 
+/// `connector.updated {connector}`: a connector's status or error changed.
+fn connector_updated(connector: ConnectorView) -> (&'static str, Value) {
+    ("connector.updated", json!({ "connector": connector }))
+}
+
 fn execution_changed(execution: Execution) -> (&'static str, Value) {
     (
         "connector.execution",
@@ -618,6 +627,17 @@ fn clone_events(old: &[CloneJob], new: &[CloneJob]) -> Vec<(&'static str, Value)
 }
 
 impl FeedTask {
+    async fn apply_connector_changed(&mut self, shared: &Shared, connector_id: &str) {
+        let Ok(Some(connector)) = crate::connectors::store::connector(&self.db, connector_id).await
+        else {
+            return;
+        };
+        match crate::protocol::connector::view_in(&self.db, connector).await {
+            Ok(view) => self.publish(shared, vec![connector_updated(view)]),
+            Err(e) => tracing::warn!("[host feed] couldn't read connector {connector_id}: {}", e.message),
+        }
+    }
+
     async fn run(
         mut self,
         shared: Arc<Shared>,
@@ -632,6 +652,7 @@ impl FeedTask {
         mut adapters_rx: tokio::sync::watch::Receiver<u64>,
         mut approvals_rx: tokio::sync::watch::Receiver<u64>,
         mut executions_rx: broadcast::Receiver<Execution>,
+        mut connector_changes_rx: broadcast::Receiver<String>,
     ) {
         let (recheck_tx, mut recheck_rx) = mpsc::unbounded_channel::<Recheck>();
         let mut stale = Stale::default();
@@ -706,6 +727,15 @@ impl FeedTask {
                         continue;
                     }
                     // Clients list what they missed.
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                },
+                r = connector_changes_rx.recv() => match r {
+                    Ok(connector_id) => {
+                        self.apply_connector_changed(&shared, &connector_id).await;
+                        continue;
+                    }
+                    // Clients list the connectors again.
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return,
                 },

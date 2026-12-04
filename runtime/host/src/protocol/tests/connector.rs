@@ -11,7 +11,9 @@ use super::{bearer_device, event_is, host, Host};
 use crate::connectors::credentials::MemorySecrets;
 use crate::connectors::egress::SystemResolver;
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
-use crate::connectors::runtime::{CallSession, Connectors, McpFactory, NoCards};
+use crate::connectors::oauth::support::{rig, Rig};
+use crate::connectors::oauth::CALLBACK_DEADLINE;
+use crate::connectors::runtime::{CallSession, Connectors, McpFactory, NoCards, SERVICE_TIMEOUT};
 
 const KEY: &str = "k3y-9d1e";
 
@@ -849,4 +851,551 @@ async fn a_connector_turned_off_keeps_its_settings_and_only_the_host_switches_it
     let (status, body) = h.call_as(&device, "connector.set_enabled", off).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["code"], "permission_denied");
+}
+
+// ── signing in with OAuth, against the fake authorization server ─────────
+
+/// A connector to the rig's service that signs in with OAuth.
+async fn oauth_connector(h: &Host, rig: &Rig) -> String {
+    let body = ok(
+        h,
+        "connector.create",
+        json!({
+            "name": "Fake",
+            "url": rig.auth.mcp_url(),
+            "auth": { "kind": "oauth" },
+            "network": "local",
+            "label": "Work",
+        }),
+    )
+    .await;
+    body["connector"]["connector_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+async fn sign_in_started(h: &Host, id: &str) -> Value {
+    ok(h, "connector.sign_in.start", json!({ "connector_id": id })).await
+}
+
+/// What the person does: opens the address, agrees, and the browser lands on
+/// the callback.
+async fn browser(rig: &Rig, authorize_url: &str) {
+    let back = rig.auth.consent(authorize_url).await;
+    reqwest::get(back).await.unwrap();
+}
+
+/// Waits until the one connector is `active`.
+async fn active(h: &Host, changes: &mut tokio::sync::broadcast::Receiver<String>) {
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let list = ok(h, "connector.list", json!({})).await;
+            if list["connectors"][0]["status"] == "active" {
+                return;
+            }
+            changes.recv().await.expect("the connectors stopped");
+        }
+    })
+    .await
+    .expect("the connector never became active");
+}
+
+fn redirect_of(authorize_url: &str) -> String {
+    url::Url::parse(authorize_url)
+        .unwrap()
+        .query_pairs()
+        .find(|(name, _)| name == "redirect_uri")
+        .unwrap()
+        .1
+        .into_owned()
+}
+
+#[tokio::test]
+async fn signing_in_makes_the_connector_active() {
+    let rig = rig().await;
+    let (h, secrets) = connected_host_over(true).await;
+    let created = ok(
+        &h,
+        "connector.create",
+        json!({
+            "name": "Fake",
+            "url": rig.auth.mcp_url(),
+            "auth": { "kind": "oauth" },
+            "network": "local",
+            "label": "Work",
+        }),
+    )
+    .await;
+    let connector = &created["connector"];
+    assert_eq!(created["validation_error"], Value::Null);
+    assert_eq!(connector["auth"], "oauth");
+    assert_eq!(connector["status"], "needs_reauth");
+    assert_eq!(connector["error"], "Sign in to finish adding");
+    assert_eq!(connector["issuer"], Value::Null);
+    assert_eq!(connector["credentials"], Value::Null);
+    assert!(secrets.names().is_empty());
+    let id = connector["connector_id"].as_str().unwrap().to_string();
+    let (mut feed, _) = h.feed().await;
+
+    let started = sign_in_started(&h, &id).await;
+    let url = started["authorize_url"].as_str().unwrap();
+    assert!(
+        url.starts_with(&format!("{}/authorize?", rig.auth.issuer())),
+        "{url}"
+    );
+    for part in [
+        "response_type=code",
+        "code_challenge_method=S256",
+        "scope=read",
+        "resource=",
+    ] {
+        assert!(url.contains(part), "{part} missing from {url}");
+    }
+    assert_eq!(started["issuer"], rig.auth.issuer().as_str());
+    let origins = started["origins"].as_array().unwrap();
+    assert!(origins.contains(&json!(rig.auth.issuer())), "{origins:?}");
+    assert!(
+        origins.contains(&json!(rig.auth.resource_origin())),
+        "{origins:?}"
+    );
+    assert!(chrono::DateTime::parse_from_rfc3339(started["expires_at"].as_str().unwrap()).is_ok());
+    // Nothing is kept until the browser answers.
+    assert!(secrets.names().is_empty());
+
+    browser(&rig, url).await;
+    let event = h
+        .host_event(
+            &mut feed,
+            "the connector active",
+            event_is("connector.updated", |p| {
+                p["connector"]["connector_id"] == id.as_str()
+                    && p["connector"]["status"] == "active"
+            }),
+        )
+        .await;
+    assert_eq!(event["event"]["payload"]["connector"]["error"], Value::Null);
+
+    let list = ok(&h, "connector.list", json!({})).await;
+    let connector = &list["connectors"][0];
+    assert_eq!(connector["status"], "active");
+    assert_eq!(connector["issuer"], rig.auth.issuer().as_str());
+    assert_eq!(connector["tool_count"], 1);
+    let tools = ok(&h, "connector.tools", json!({ "connector_id": id })).await;
+    assert_eq!(tools["tools"][0]["name"], "echo");
+    assert_eq!(secrets.names(), [format!("connector:{id}:oauth")]);
+    let text = list.to_string() + &event.to_string();
+    assert!(
+        !text.contains("access-") && !text.contains("refresh-"),
+        "a token came back"
+    );
+    assert!(rig
+        .fake
+        .received()
+        .into_iter()
+        .filter(|r| !r.method.starts_with("HTTP"))
+        .all(|r| r
+            .header("authorization")
+            .is_some_and(|h| h.starts_with("Bearer access-"))));
+}
+
+#[tokio::test]
+async fn a_paired_device_cannot_start_a_sign_in() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let device = bearer_device(&h, "dev-1").await;
+    for (op, body) in [
+        ("connector.sign_in.start", json!({ "connector_id": id })),
+        ("connector.sign_in.cancel", json!({ "connector_id": id })),
+    ] {
+        let (status, body) = h.call_as(&device, op, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{op}: {body}");
+        assert_eq!(body["error"]["code"], "permission_denied");
+    }
+    assert!(
+        rig.auth.registrations().is_empty(),
+        "nothing was asked of the server"
+    );
+    let (status, body) = h.call_as(&device, "connector.list", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["connectors"][0]["status"], "needs_reauth");
+}
+
+#[tokio::test]
+async fn starting_again_cancels_the_first_sign_in() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let first = sign_in_started(&h, &id).await;
+    let second = sign_in_started(&h, &id).await;
+    // The first one's listener was closed before the second bound, so the
+    // registered port was free again.
+    let (one, two) = (
+        redirect_of(first["authorize_url"].as_str().unwrap()),
+        redirect_of(second["authorize_url"].as_str().unwrap()),
+    );
+    assert_eq!(one, two);
+    let mut changes = h.state.connectors().await.subscribe_changes();
+    browser(&rig, second["authorize_url"].as_str().unwrap()).await;
+    active(&h, &mut changes).await;
+    assert_eq!(rig.auth.token_requests().len(), 1, "one sign-in finished");
+    assert_eq!(
+        rig.auth.registrations().len(),
+        1,
+        "one client was registered"
+    );
+}
+
+/// A connector added with no key to the rig's service, which asks for a sign-in.
+async fn keyless_connector(h: &Host, rig: &Rig) -> Value {
+    let body = ok(
+        h,
+        "connector.create",
+        json!({
+            "name": "Fake",
+            "url": rig.auth.mcp_url(),
+            "auth": { "kind": "none" },
+            "network": "local",
+            "label": "Work",
+        }),
+    )
+    .await;
+    body["connector"].clone()
+}
+
+#[tokio::test]
+async fn a_service_with_no_key_that_asks_for_a_sign_in_waits_for_one() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let connector = keyless_connector(&h, &rig).await;
+    assert_eq!(connector["auth"], "none");
+    assert_eq!(connector["status"], "needs_reauth");
+    assert_eq!(connector["error"], "The service needs a sign-in");
+    assert_eq!(connector["issuer"], Value::Null);
+}
+
+#[tokio::test]
+async fn signing_in_to_a_keyless_connector_switches_the_same_connector_to_oauth() {
+    let rig = rig().await;
+    let (h, secrets) = connected_host().await;
+    let before = keyless_connector(&h, &rig).await;
+    let id = before["connector_id"].as_str().unwrap().to_string();
+    let grant = ok(
+        &h,
+        "connector.grant.set",
+        json!({ "connector_id": id, "default_policy": "ask", "new_tools": "ask" }),
+    )
+    .await["grant"]
+        .clone();
+    let mut changes = h.state.connectors().await.subscribe_changes();
+
+    let started = sign_in_started(&h, &id).await;
+    // Nothing changes until the browser has answered.
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"][0]["auth"], "none");
+    assert!(secrets.names().is_empty());
+
+    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    active(&h, &mut changes).await;
+    let list = ok(&h, "connector.list", json!({})).await;
+    let after = &list["connectors"][0];
+    assert_eq!(after["auth"], "oauth");
+    assert_eq!(after["issuer"], rig.auth.issuer().as_str());
+    for field in ["connector_id", "slug", "label", "name", "url"] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+    let grants = ok(&h, "connector.grant.list", json!({ "connector_id": id })).await;
+    assert_eq!(grants["grants"], json!([grant]));
+    assert_eq!(secrets.names(), [format!("connector:{id}:oauth")]);
+    // The sign-in is the confirmed definition: nothing asks to connect again.
+    ok(&h, "connector.validate", json!({ "connector_id": id })).await;
+}
+
+#[tokio::test]
+async fn a_sign_in_to_a_keyless_connector_that_isnt_finished_leaves_it_keyless() {
+    let rig = rig().await;
+    let (h, secrets) = connected_host_over(true).await;
+    let id = keyless_connector(&h, &rig).await["connector_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (mut feed, _) = h.feed().await;
+
+    // Started and abandoned.
+    sign_in_started(&h, &id).await;
+    ok(
+        &h,
+        "connector.sign_in.cancel",
+        json!({ "connector_id": id }),
+    )
+    .await;
+    // Started and refused in the browser.
+    rig.auth.configure(|s| s.deny_consent = true);
+    let started = sign_in_started(&h, &id).await;
+    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    h.host_event(
+        &mut feed,
+        "the reason",
+        event_is("connector.updated", |p| {
+            p["connector"]["connector_id"] == id.as_str()
+                && p["connector"]["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("denied"))
+        }),
+    )
+    .await;
+
+    let list = ok(&h, "connector.list", json!({})).await;
+    let connector = &list["connectors"][0];
+    assert_eq!(
+        (
+            &connector["auth"],
+            &connector["status"],
+            &connector["issuer"]
+        ),
+        (&json!("none"), &json!("needs_reauth"), &Value::Null)
+    );
+    assert!(secrets.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_connector_that_takes_a_key_cannot_sign_in() {
+    let fake = FakeMcp::new(Era::Modern);
+    let server = fake.serve_http().await;
+    let (h, _) = connected_host().await;
+    let id = created(&h, &server).await;
+    let (status, code) = h
+        .err("connector.sign_in.start", json!({ "connector_id": id }))
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_server_that_never_answers_ends_the_start_with_a_plain_error() {
+    let rig = rig().await;
+    rig.auth.configure(|s| s.stall_metadata = true);
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let start = h.call("connector.sign_in.start", json!({ "connector_id": id }));
+    let give_up = async {
+        // Waiting on it, then the clock moves past what it may take.
+        rig.auth.stalled().await;
+        tokio::time::pause();
+        tokio::time::advance(SERVICE_TIMEOUT + std::time::Duration::from_secs(1)).await;
+        // Back to the real clock, so the database isn't mistaken for idle time.
+        tokio::time::resume();
+    };
+    let ((status, body), ()) = tokio::join!(start, give_up);
+    assert!(!status.is_success(), "{body}");
+    assert_eq!(body["error"]["code"], "oauth_discovery");
+    assert_eq!(
+        body["error"]["message"],
+        "the sign-in server didn't answer in time"
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_started_while_another_is_starting_ends_it() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let connectors = h.state.connectors().await;
+    // The first is held in discovery, past the point where a start ends the
+    // sign-in before it, so the second can't end it.
+    rig.auth.configure(|s| s.stall_metadata = true);
+    let first = {
+        let (connectors, id) = (connectors.clone(), id.clone());
+        tokio::spawn(async move { connectors.sign_in_start(&id, None).await })
+    };
+    rig.auth.stalled().await;
+    rig.auth.configure(|s| s.stall_metadata = false);
+    let second = connectors.sign_in_start(&id, None).await.unwrap();
+    rig.auth.release_stalled();
+    let first = first.await.unwrap().unwrap();
+    // They did overlap: each had its own listener.
+    assert_ne!(
+        redirect_of(&first.authorize_url),
+        redirect_of(&second.authorize_url)
+    );
+
+    // The one recorded last is the one waiting; the other was ended.
+    let back = rig.auth.consent(&second.authorize_url).await;
+    assert!(
+        reqwest::get(back).await.is_err(),
+        "the first start was left running"
+    );
+    // And it can be cancelled.
+    connectors.sign_in_cancel(&id).await;
+    let back = rig.auth.consent(&first.authorize_url).await;
+    assert!(reqwest::get(back).await.is_err(), "nothing was cancelled");
+}
+
+#[tokio::test]
+async fn cancelling_closes_the_listener_and_a_new_sign_in_still_works() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let started = sign_in_started(&h, &id).await;
+    let url = started["authorize_url"].as_str().unwrap();
+    let body = ok(
+        &h,
+        "connector.sign_in.cancel",
+        json!({ "connector_id": id }),
+    )
+    .await;
+    assert_eq!(body, json!({}));
+    let back = rig.auth.consent(url).await;
+    assert!(
+        reqwest::get(back).await.is_err(),
+        "nothing listens any more"
+    );
+    // Cancelling again, with none waiting, is fine; the connector is as it was.
+    ok(
+        &h,
+        "connector.sign_in.cancel",
+        json!({ "connector_id": id }),
+    )
+    .await;
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"][0]["status"], "needs_reauth");
+
+    let mut changes = h.state.connectors().await.subscribe_changes();
+    let again = sign_in_started(&h, &id).await;
+    browser(&rig, again["authorize_url"].as_str().unwrap()).await;
+    active(&h, &mut changes).await;
+    let (status, code) = h
+        .err(
+            "connector.sign_in.cancel",
+            json!({ "connector_id": "nope" }),
+        )
+        .await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::NOT_FOUND, "not_found")
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_left_for_ten_minutes_expires_and_says_so() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    let id = oauth_connector(&h, &rig).await;
+    let mut changes = h.state.connectors().await.subscribe_changes();
+    let started = sign_in_started(&h, &id).await;
+    let expires =
+        chrono::DateTime::parse_from_rfc3339(started["expires_at"].as_str().unwrap()).unwrap();
+    let left = expires.signed_duration_since(chrono::Utc::now());
+    assert!(
+        left > chrono::Duration::minutes(9) && left <= chrono::Duration::minutes(10),
+        "{left}"
+    );
+
+    // The wait is under way before the clock moves.
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
+    tokio::time::pause();
+    tokio::time::advance(CALLBACK_DEADLINE + std::time::Duration::from_secs(1)).await;
+    // Back to the real clock, so the database isn't mistaken for idle time.
+    tokio::time::resume();
+    let changed = tokio::time::timeout(std::time::Duration::from_secs(20), changes.recv())
+        .await
+        .expect("the sign-in gave up")
+        .unwrap();
+    assert_eq!(changed, id);
+
+    let list = ok(&h, "connector.list", json!({})).await;
+    let connector = &list["connectors"][0];
+    assert_eq!(connector["status"], "needs_reauth");
+    assert!(
+        connector["error"].as_str().unwrap().contains("in time"),
+        "{connector}"
+    );
+    assert_eq!(connector["issuer"], Value::Null);
+
+    // The listener is gone, and signing in again works.
+    let again = sign_in_started(&h, &id).await;
+    browser(&rig, again["authorize_url"].as_str().unwrap()).await;
+    active(&h, &mut changes).await;
+}
+
+#[tokio::test]
+async fn a_denied_consent_leaves_the_connector_waiting_with_the_reason() {
+    let rig = rig().await;
+    rig.auth.configure(|s| s.deny_consent = true);
+    let (h, secrets) = connected_host_over(true).await;
+    let id = oauth_connector(&h, &rig).await;
+    let (mut feed, _) = h.feed().await;
+    let started = sign_in_started(&h, &id).await;
+    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    let event = h
+        .host_event(
+            &mut feed,
+            "the reason",
+            event_is("connector.updated", |p| {
+                p["connector"]["connector_id"] == id.as_str()
+                    && p["connector"]["error"]
+                        .as_str()
+                        .is_some_and(|e| e.contains("denied"))
+            }),
+        )
+        .await;
+    assert_eq!(
+        event["event"]["payload"]["connector"]["status"],
+        "needs_reauth"
+    );
+    assert!(rig.auth.token_requests().is_empty(), "no code was traded");
+    assert_eq!(secrets.names(), Vec::<String>::new());
+    let list = ok(&h, "connector.list", json!({})).await;
+    assert_eq!(list["connectors"][0]["issuer"], Value::Null);
+
+    // Agreeing the next time works.
+    rig.auth.configure(|s| s.deny_consent = false);
+    let again = sign_in_started(&h, &id).await;
+    browser(&rig, again["authorize_url"].as_str().unwrap()).await;
+    h.host_event(
+        &mut feed,
+        "the connector active",
+        event_is("connector.updated", |p| {
+            p["connector"]["connector_id"] == id.as_str() && p["connector"]["status"] == "active"
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn older_clients_still_list_oauth_connectors() {
+    let rig = rig().await;
+    let (h, _) = connected_host().await;
+    oauth_connector(&h, &rig).await;
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, body) = h.call_as(&device, "connector.list", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let connector = body["connectors"][0].as_object().unwrap();
+    // Everything a client of revision 59 reads is still there, as it was.
+    for field in [
+        "connector_id",
+        "name",
+        "label",
+        "slug",
+        "url",
+        "status",
+        "error",
+        "last_validated_at",
+        "created_at",
+        "credentials",
+        "endpoints",
+        "tool_count",
+        "tool_budget",
+        "tools_used",
+        "enabled",
+    ] {
+        assert!(connector.contains_key(field), "{field} is gone");
+    }
+    assert_eq!(connector["status"], "needs_reauth");
+    assert_eq!(connector["credentials"], Value::Null);
+    assert_eq!(connector["tool_count"], 0);
 }

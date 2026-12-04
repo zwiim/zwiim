@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{Connectors, McpFactory, UpstreamFactory, ValidateError};
-use crate::connectors::credentials::{save_secrets, MemorySecrets};
+use crate::connectors::credentials::{save_secrets, MemorySecrets, StaticSource};
 use crate::connectors::definition::{from_user, Runtime, UserAuth, UserConnector};
 use crate::connectors::egress::{NetworkClass, SystemResolver};
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
@@ -18,6 +18,8 @@ use crate::db::test_helpers::fresh_in_memory_db;
 use crate::db::AppDatabase;
 use sea_orm::EntityTrait;
 
+pub(super) mod oauth;
+
 pub(super) struct Setup {
     pub(super) db: AppDatabase,
     pub(super) secrets: Arc<MemorySecrets>,
@@ -26,13 +28,31 @@ pub(super) struct Setup {
     _server: Option<HttpServer>,
 }
 
+impl Setup {
+    /// A setup with no server of its own.
+    pub(super) fn new(
+        db: AppDatabase,
+        secrets: Arc<MemorySecrets>,
+        connectors: Connectors,
+        connector: String,
+    ) -> Self {
+        Self {
+            db,
+            secrets,
+            connectors,
+            connector,
+            _server: None,
+        }
+    }
+}
+
 /// A stored connector to `url` with bearer key `key` saved, if any.
 pub(super) async fn setup_at(url: &str, key: Option<&str>) -> Setup {
     setup_with(url, UserAuth::Bearer, key).await
 }
 
 /// A stored connector to `url` taking `auth`, with `key` saved, if any.
-async fn setup_with(url: &str, auth: UserAuth, key: Option<&str>) -> Setup {
+pub(super) async fn setup_with(url: &str, auth: UserAuth, key: Option<&str>) -> Setup {
     let db = fresh_in_memory_db().await;
     let input = UserConnector {
         name: "Fake".into(),
@@ -214,8 +234,8 @@ async fn a_sign_in_challenge_says_so_without_a_key_and_is_a_refused_key_with_one
         assert_eq!(
             status(&keyless).await,
             (
-                ConnectorStatus::Error,
-                Some("the service needs a sign-in (OAuth), which Zwiim doesn't support yet".into())
+                ConnectorStatus::NeedsReauth,
+                Some("The service needs a sign-in".into())
             ),
             "{era:?}"
         );
@@ -229,6 +249,27 @@ async fn a_sign_in_challenge_says_so_without_a_key_and_is_a_refused_key_with_one
         assert!(matches!(err, ValidateError::KeyRefused), "{era:?}: {err}");
         assert_eq!(status(&keyed).await.0, ConnectorStatus::NeedsReauth);
     }
+}
+
+#[tokio::test]
+async fn a_service_that_refuses_a_connector_with_no_key_is_one_it_cannot_connect_to() {
+    let fake = FakeMcp::new(Era::Modern);
+    let server = fake.serve_http().await;
+    server.challenge_with(r#"Bearer realm="mcp""#);
+    let keyless = setup_with(&server.url(), UserAuth::None, None).await;
+    keyless
+        .connectors
+        .validate(&keyless.connector)
+        .await
+        .unwrap_err();
+    // There is no key to replace and no sign-in on offer.
+    assert_eq!(
+        status(&keyless).await,
+        (
+            ConnectorStatus::Error,
+            Some("The service refused the request, and this connector sends no key".into())
+        )
+    );
 }
 
 #[tokio::test]
@@ -335,7 +376,11 @@ async fn the_factory_refuses_local_servers() {
         rest: serde_json::Map::new(),
     };
     let factory = McpFactory::new(Arc::new(SystemResolver));
-    let err = factory.open(&def, Vec::new(), None).await.err().unwrap();
+    let err = factory
+        .open(&def, Vec::new(), StaticSource::shared(None))
+        .await
+        .err()
+        .unwrap();
     assert!(err.to_string().contains("sandbox"), "{err}");
 }
 
@@ -420,6 +465,36 @@ async fn a_locked_keychain_leaves_the_revocation_waiting_until_it_opens() {
     assert_eq!(revoked.status, ConnectorStatus::Revoked);
     assert_eq!(revoked.revocation, ALL_STEPS);
     assert!(setup.secrets.names().is_empty());
+}
+
+/// Each change of the connector's status or error is told to whoever listens.
+fn told(changes: &mut tokio::sync::broadcast::Receiver<String>) -> usize {
+    std::iter::from_fn(|| changes.try_recv().ok()).count()
+}
+
+#[tokio::test]
+async fn revoking_tells_listeners_as_it_starts_waits_and_ends() {
+    let fake = FakeMcp::new(Era::Modern);
+    let setup = setup(&fake).await;
+    setup.connectors.validate(&setup.connector).await.unwrap();
+    let mut changes = setup.connectors.subscribe_changes();
+    setup
+        .secrets
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // Revoking, then waiting for the keychain.
+    setup.connectors.revoke(&setup.connector).await.unwrap_err();
+    assert_eq!(told(&mut changes), 2);
+
+    // Still waiting, then revoked.
+    setup
+        .secrets
+        .broken
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    setup.connectors.revoke(&setup.connector).await.unwrap();
+    assert_eq!(told(&mut changes), 1);
+    assert_eq!(connector(&setup).await.status, ConnectorStatus::Revoked);
 }
 
 /// A Host that exited after the first step: the next start resumes from

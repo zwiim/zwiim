@@ -808,7 +808,41 @@ use serde::{Deserialize, Serialize};
 /// adapter's state, like `agent.setup`, and need local authority. A paired
 /// device's `agent.list` carries no added agent's `definition` (null).
 /// `agent.manage_download`.
-pub const PROTOCOL_REVISION: u32 = 59;
+///
+/// 60 (connector sign-in): a connector can sign in with OAuth in a browser on
+/// the Host's computer (connector design r3 §5.7). `connector.create` takes
+/// `auth {kind: "oauth"}` (no `secret`) and keeps the connector as
+/// `needs_reauth`, `error` "Sign in to finish adding", until it is signed in.
+/// `connector.sign_in.start {connector_id, client?: {client_id,
+/// client_secret?}}` finds the service's sign-in server and returns
+/// `{authorize_url, issuer, origins, expires_at}`: the client shows `origins`
+/// (every address the sign-in contacts), then opens `authorize_url` on the
+/// Host's computer. Zwiim waits for the browser's answer for 10 minutes
+/// (`expires_at`), then the connector becomes `active` with its tools listed,
+/// or keeps its status with `error` saying why (denied, not finished in time,
+/// refused by the server). `client` is for a sign-in server that registers no
+/// client by itself, after `oauth_client_needed`. Starting again ends the
+/// earlier sign-in; `connector.sign_in.cancel {connector_id}` returns `{}` and
+/// ends the one waiting. Both only on the Host itself (`permission_denied`),
+/// since the browser's answer comes back to the Host's loopback. Each
+/// connector gains `auth` (`none`, `key` or `oauth`) and `issuer` (the sign-in
+/// server it signed in with, else null). The host feed publishes
+/// `connector.updated {connector}` whenever a connector's status or error
+/// changes; it is not in the snapshot. A token that stops working makes the
+/// connector `needs_reauth`, "Sign in again". Revoking asks the sign-in
+/// server to revoke the tokens (best effort) before deleting them. A
+/// connector added with `auth {kind: "none"}` whose service answers with a
+/// sign-in challenge becomes `needs_reauth` ("The service needs a sign-in");
+/// `connector.sign_in.start` takes it too (a connector that takes a key is
+/// `invalid_input`), and once the browser has answered, the same connector
+/// (id, slug, grants, tool policies) becomes an `oauth` one; a sign-in that is
+/// abandoned or fails leaves it as it was. A keyless connector whose service
+/// refuses it with no sign-in on offer is `error`, not `needs_reauth`. New error
+/// codes: `oauth_no_s256`, `oauth_state`, `oauth_issuer`, `oauth_denied`,
+/// `oauth_timeout`, `oauth_client_needed`, `oauth_token` and
+/// `oauth_discovery`. Older clients never send `oauth` and ignore the new
+/// fields and event. `connector.sign_in`.
+pub const PROTOCOL_REVISION: u32 = 60;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -890,6 +924,7 @@ pub const CAPABILITIES: &[&str] = &[
     "agent.custom",
     "host.recent_projects",
     "agent.manage_download",
+    "connector.sign_in",
 ];
 
 /// What a client says about itself. Every field is optional so a partial or
@@ -1125,6 +1160,12 @@ mod tests {
         assert!(PROTOCOL_REVISION >= 58);
         assert!(CAPABILITIES.contains(&"agent.custom"));
         assert!(CAPABILITIES.contains(&"host.recent_projects"));
+    }
+
+    #[test]
+    fn connector_sign_in_is_revision_60() {
+        assert!(PROTOCOL_REVISION >= 60);
+        assert!(CAPABILITIES.contains(&"connector.sign_in"));
     }
 
     #[test]

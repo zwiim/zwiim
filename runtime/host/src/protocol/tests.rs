@@ -209,6 +209,8 @@ const OPS: &[&str] = &[
     "connector.tool.set_enabled",
     "connector.tool_budget.set",
     "connector.set_enabled",
+    "connector.sign_in.start",
+    "connector.sign_in.cancel",
 ];
 
 pub(crate) fn git(dir: &std::path::Path, args: &[&str]) {

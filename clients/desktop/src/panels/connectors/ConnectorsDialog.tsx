@@ -54,6 +54,16 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
   const update = useCallback((c: Connector) => {
     setData((d) => d && { ...d, connectors: d.connectors.map((x) => (x.connector_id === c.connector_id ? c : x)) });
   }, []);
+  // The Host says when a sign-in finishes or fails, and when a check changes a connector.
+  useEffect(
+    () =>
+      controller.client.subscribe({
+        feed: (u) => {
+          if (u.type === "event" && u.event.type === "connector.updated") update(u.event.payload.connector);
+        },
+      }),
+    [controller, update],
+  );
   const updateGrants = useCallback((id: string, grants: ConnectorGrant[]) => {
     setData((d) => d && { ...d, grants: { ...d.grants, [id]: grants } });
   }, []);

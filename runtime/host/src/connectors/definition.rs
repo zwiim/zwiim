@@ -97,7 +97,8 @@ pub enum Auth {
     Static {
         fields: Vec<StaticField>,
     },
-    /// Recognized only so it can be refused by name until OAuth (Phase 4).
+    /// A sign-in the person finishes in a browser; the tokens live in the
+    /// credential store.
     Oauth {
         #[serde(flatten)]
         rest: Map<String, Value>,
@@ -177,8 +178,6 @@ pub enum DefinitionError {
     UnsupportedVersion(u32),
     #[error("local connectors need Zwiim's sandbox, which isn't available yet")]
     StdioRequiresSandbox,
-    #[error("connectors that sign in with OAuth aren't available yet")]
-    OauthNotAvailable,
     #[error("invalid endpoint: {0}")]
     Endpoint(EgressError),
     #[error("{0}")]
@@ -190,7 +189,6 @@ impl DefinitionError {
         match self {
             Self::UnsupportedVersion(_) => "unsupported_zcd_version",
             Self::StdioRequiresSandbox => "stdio_requires_sandbox",
-            Self::OauthNotAvailable => "oauth_not_available",
             Self::Endpoint(_) => "invalid_endpoint",
             Self::Invalid(_) => "invalid_definition",
         }
@@ -236,6 +234,18 @@ impl ConnectorDefinition {
             "auth": self.auth,
             "security": self.security,
         }))
+    }
+
+    /// Makes this definition one that signs in with OAuth: a server added
+    /// without a key whose service then asked for a sign-in. Its mcp
+    /// endpoint now takes credentials.
+    pub fn sign_in_with_oauth(&mut self) {
+        self.auth = oauth_auth();
+        for endpoint in &mut self.security.endpoints {
+            if endpoint.purpose == Purpose::Mcp {
+                endpoint.credentials = true;
+            }
+        }
     }
 
     /// The egress rules for this definition's endpoints.
@@ -289,9 +299,6 @@ impl ConnectorDefinition {
                 "the server URL can't carry credentials or a fragment",
             ));
         }
-        if let Auth::Oauth { .. } = self.auth {
-            return Err(DefinitionError::OauthNotAvailable);
-        }
         if !self.security.filesystem.is_empty() {
             return Err(invalid("filesystem paths are only for local connectors"));
         }
@@ -316,6 +323,13 @@ impl ConnectorDefinition {
             .find(|(rule, e)| e.purpose == Purpose::Mcp && rule.matches(&url))
             .map(|(_, endpoint)| endpoint)
             .ok_or_else(|| invalid("the server URL's origin isn't an mcp endpoint"))?;
+        if let Auth::Oauth { .. } = &self.auth {
+            if !mcp.credentials {
+                return Err(invalid(
+                    "a sign-in needs an mcp endpoint that may receive credentials",
+                ));
+            }
+        }
         if let Auth::Static { fields } = &self.auth {
             // Egress sends one credential header per request.
             if fields.len() != 1 {
@@ -368,6 +382,8 @@ pub enum UserAuth {
     Header {
         header: String,
     },
+    /// A sign-in the person finishes in a browser.
+    Oauth,
 }
 
 /// The definition for a server the user added by URL.
@@ -380,6 +396,7 @@ pub fn from_user(
         UserAuth::None => (false, Auth::None),
         UserAuth::Bearer => (true, static_auth("Authorization", "Bearer {}")),
         UserAuth::Header { header } => (true, static_auth(header.trim(), "{}")),
+        UserAuth::Oauth => (true, oauth_auth()),
     };
     let definition = ConnectorDefinition {
         zcd_version: ZCD_VERSION,
@@ -414,6 +431,12 @@ pub fn from_user(
     };
     definition.validate()?;
     Ok(definition)
+}
+
+fn oauth_auth() -> Auth {
+    let mut rest = Map::new();
+    rest.insert("oauth".into(), json!({ "discovery": "mcp" }));
+    Auth::Oauth { rest }
 }
 
 fn static_auth(header: &str, format: &str) -> Auth {

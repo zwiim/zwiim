@@ -8,7 +8,7 @@
 //! MCP sessions per Zwiim session) come with the gateway that serves agents.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,16 +16,20 @@ use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
 use url::Url;
 
-use super::credentials::{self, CredentialError, SecretStore};
+use super::credentials::{self, CredentialError, CredentialSource, SecretStore, StaticSource};
 use super::definition::{self, Auth, ConnectorDefinition, DefinitionError, Runtime, UserConnector};
-use super::egress::{Credential, EgressGuard, EgressHttpClient, EndpointRule, Resolver};
+use super::egress::{EgressGuard, EgressHttpClient, EndpointRule, Resolver};
 use super::executions::Execution;
 use super::mcp::McpUpstream;
+use super::oauth::{self, OauthError, OauthSource, TokenCell};
 use super::store::{self, ConnectorStatus, RevocationStep, SnapshotChanges, StoreError};
 use super::upstream::{ConnectorError, ShutdownReason, Upstream};
 
 /// How long connecting to a service, or one listing, may take.
-const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a sign-in server may take to answer a revocation.
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Opens upstreams. The only place that matches on [`Runtime`].
 #[async_trait]
@@ -34,8 +38,16 @@ pub trait UpstreamFactory: Send + Sync {
         &self,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
-        credential: Option<Credential>,
+        source: Arc<dyn CredentialSource>,
     ) -> Result<Arc<dyn Upstream>, ConnectorError>;
+
+    /// The egress client for `endpoints`, which a refresh of an OAuth sign-in
+    /// sends its requests through.
+    fn egress(&self, endpoints: Vec<EndpointRule>)
+        -> Result<Arc<EgressHttpClient>, ConnectorError>;
+
+    /// The guard for `endpoints`, which a sign-in's discovery starts from.
+    fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard>;
 }
 
 /// Remote MCP over Streamable HTTP, through the connector's egress rules.
@@ -56,22 +68,32 @@ impl UpstreamFactory for McpFactory {
         &self,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
-        credential: Option<Credential>,
+        source: Arc<dyn CredentialSource>,
     ) -> Result<Arc<dyn Upstream>, ConnectorError> {
         match &definition.runtime {
             Runtime::McpHttp { url, .. } => {
                 let url = Url::parse(url).map_err(|e| ConnectorError::Protocol(e.to_string()))?;
-                let guard = Arc::new(EgressGuard::new(endpoints, self.resolver.clone()));
-                let egress = EgressHttpClient::new(guard)
-                    .map_err(|e| ConnectorError::Transport(e.to_string()))?;
-                let upstream =
-                    McpUpstream::connect_http(&url, Arc::new(egress), credential).await?;
+                let egress = self.egress(endpoints)?;
+                let upstream = McpUpstream::connect_http(&url, egress, source).await?;
                 Ok(Arc::new(upstream))
             }
             Runtime::McpStdio { .. } => Err(ConnectorError::Protocol(
                 "local connectors need Zwiim's sandbox, which isn't available yet".into(),
             )),
         }
+    }
+
+    fn egress(
+        &self,
+        endpoints: Vec<EndpointRule>,
+    ) -> Result<Arc<EgressHttpClient>, ConnectorError> {
+        EgressHttpClient::new(self.guard(endpoints))
+            .map(Arc::new)
+            .map_err(|e| ConnectorError::Transport(e.to_string()))
+    }
+
+    fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard> {
+        Arc::new(EgressGuard::new(endpoints, self.resolver.clone()))
     }
 }
 
@@ -88,12 +110,16 @@ pub struct ConnectorRuntime {
     /// tools, whether it is usable, or a grant. Every connector shares it,
     /// so one change makes every proxy list again. Proxies wait on it.
     revision: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The OAuth tokens in use, shared by every upstream this connector
+    /// opens, so a refresh is done once.
+    oauth: Arc<TokenCell>,
 }
 
 impl ConnectorRuntime {
     fn new(revision: Arc<tokio::sync::watch::Sender<u64>>) -> Self {
         Self {
             shared: Default::default(),
+            oauth: Default::default(),
             breaker: Default::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(gateway::CALL_SLOTS)),
             blocked: Default::default(),
@@ -182,6 +208,10 @@ pub enum ValidateError {
     /// `needs_reauth`, so the user is asked for a new one.
     #[error("the service refused the key")]
     KeyRefused,
+    /// A connector sent no key and its service asks for a sign-in; recorded
+    /// on the connector as `needs_reauth`.
+    #[error("the service needs a sign-in")]
+    SignInRequired,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -193,7 +223,7 @@ impl ValidateError {
             Self::Unavailable(_) => "connector_unavailable",
             Self::DefinitionChanged => "definition_changed",
             Self::Credential(e) => e.code(),
-            Self::Failed(_) | Self::KeyRefused => "connection_failed",
+            Self::Failed(_) | Self::KeyRefused | Self::SignInRequired => "connection_failed",
             Self::Store(_) => "internal",
         }
     }
@@ -251,6 +281,20 @@ impl RevokeError {
     }
 }
 
+/// A credential store that wouldn't open while a request needed it.
+fn locked() -> CredentialError {
+    CredentialError::StoreUnavailable("the keychain is locked".into())
+}
+
+/// Shown on a connector added with a sign-in, until it is signed in.
+const SIGN_IN_TO_FINISH: &str = "Sign in to finish adding";
+
+/// Shown on a connector that sends no key, when its service asks for a sign-in.
+const SIGN_IN_WANTED: &str = "The service needs a sign-in";
+
+/// Shown on a connector that sends no key, when its service refuses it.
+const NO_KEY_REFUSED: &str = "The service refused the request, and this connector sends no key";
+
 /// Shown on a connector whose secrets couldn't be deleted yet.
 const WAITING_FOR_STORE: &str = "Waiting for the keychain to remove credentials";
 
@@ -266,6 +310,11 @@ pub struct Connectors {
     asking: Arc<ask::Asking>,
     /// What agents see, shared by every [`ConnectorRuntime`].
     revision: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The id of each connector whose status or error just changed.
+    changes: tokio::sync::broadcast::Sender<String>,
+    /// The sign-ins waiting for a browser, one per connector.
+    sign_ins: Mutex<HashMap<String, sign_in::Running>>,
+    next_sign_in: AtomicU64,
 }
 
 /// The Host's connectors, made on first use and shared with whatever
@@ -289,7 +338,16 @@ impl Connectors {
             executions: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
             asking: Arc::default(),
             revision: Arc::new(tokio::sync::watch::channel(0).0),
+            changes: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
+            sign_ins: Mutex::default(),
+            next_sign_in: AtomicU64::new(1),
         }
+    }
+
+    /// The id of each connector as its status or error changes. A listener
+    /// that falls behind lists the connectors again.
+    pub fn subscribe_changes(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.changes.subscribe()
     }
 
     /// What agents may see changed outside a connector's own runtime (a
@@ -336,6 +394,14 @@ impl Connectors {
                 self.refused(&connector).await?;
                 return Err(ValidateError::KeyRefused);
             }
+            Err(ValidateError::SignInRequired) => {
+                self.wants_sign_in(&connector).await?;
+                return Err(ValidateError::SignInRequired);
+            }
+            Err(ValidateError::Credential(CredentialError::NeedsReauth)) => {
+                self.refused(&connector).await?;
+                return Err(ValidateError::Credential(CredentialError::NeedsReauth));
+            }
             Err(e) => {
                 // A credential store that won't open may only be locked.
                 let recorded = match &e {
@@ -357,6 +423,20 @@ impl Connectors {
                 let _ = upstream.shutdown(ShutdownReason::Idle).await;
                 self.refused(&connector).await?;
                 return Err(ValidateError::KeyRefused);
+            }
+            Err(ConnectorError::SignInRequired) => {
+                let _ = upstream.shutdown(ShutdownReason::Idle).await;
+                self.wants_sign_in(&connector).await?;
+                return Err(ValidateError::SignInRequired);
+            }
+            Err(ConnectorError::NeedsReauth) => {
+                let _ = upstream.shutdown(ShutdownReason::Idle).await;
+                self.refused(&connector).await?;
+                return Err(ValidateError::Credential(CredentialError::NeedsReauth));
+            }
+            Err(ConnectorError::CredentialStore) => {
+                let _ = upstream.shutdown(ShutdownReason::Idle).await;
+                return Err(ValidateError::Credential(locked()));
             }
             Err(e) => {
                 let _ = upstream.shutdown(ShutdownReason::Idle).await;
@@ -426,13 +506,19 @@ impl Connectors {
         if definition.hash() != connector.definition_hash {
             return Err(ValidateError::DefinitionChanged);
         }
-        let credential = credentials::credential(&*self.secrets, &connector.id, &definition.auth)
-            .map_err(ValidateError::Credential)?;
         let endpoints = store::endpoint_rules(&self.db, &connector.id).await?;
-        timeout(self.factory.open(&definition, endpoints, credential))
+        let source = self
+            .credential_source(connector, &definition, &endpoints)
+            .await?;
+        timeout(self.factory.open(&definition, endpoints, source))
             .await
             .map_err(|e| match e {
                 ConnectorError::KeyRefused => ValidateError::KeyRefused,
+                ConnectorError::SignInRequired => ValidateError::SignInRequired,
+                ConnectorError::NeedsReauth => {
+                    ValidateError::Credential(CredentialError::NeedsReauth)
+                }
+                ConnectorError::CredentialStore => ValidateError::Credential(locked()),
                 e => ValidateError::Failed(credentials::redact(
                     &*self.secrets,
                     &connector.id,
@@ -442,11 +528,82 @@ impl Connectors {
             })
     }
 
-    /// Marks `connector` as needing a new key: its service refused this one.
-    async fn refused(&self, connector: &store::Connector) -> Result<(), StoreError> {
-        let message = ValidateError::KeyRefused.to_string();
-        self.set_status(connector, ConnectorStatus::NeedsReauth, Some(&message))
+    /// Where `connector`'s requests get their credential: its key, or its
+    /// OAuth sign-in, which has to exist and be with the issuer it was made
+    /// with, and is refreshed as the client it was made as.
+    async fn credential_source(
+        &self,
+        connector: &store::Connector,
+        definition: &ConnectorDefinition,
+        endpoints: &[EndpointRule],
+    ) -> Result<Arc<dyn CredentialSource>, ValidateError> {
+        if !matches!(definition.auth, Auth::Oauth { .. }) {
+            let credential =
+                credentials::credential(&*self.secrets, &connector.id, &definition.auth)
+                    .map_err(ValidateError::Credential)?;
+            return Ok(StaticSource::shared(credential));
+        }
+        let needs_sign_in = || ValidateError::Credential(CredentialError::NeedsReauth);
+        let issuer = connector
+            .oauth_issuer
+            .as_deref()
+            .ok_or_else(needs_sign_in)?;
+        let stored = oauth::load_tokens(&*self.secrets, &connector.id, issuer)
+            .map_err(ValidateError::Credential)?;
+        let client = oauth::signed_in_client(&self.db, &*self.secrets, &stored)
             .await
+            .map_err(|e| match e {
+                OauthError::ClientNeeded => needs_sign_in(),
+                OauthError::StoreUnavailable(cause) => {
+                    ValidateError::Credential(CredentialError::StoreUnavailable(cause))
+                }
+                other => ValidateError::Failed(other.to_string()),
+            })?;
+        let egress = self
+            .factory
+            .egress(endpoints.to_vec())
+            .map_err(|e| ValidateError::Failed(e.to_string()))?;
+        let source = OauthSource::open(
+            self.runtime(&connector.id).oauth.clone(),
+            self.secrets.clone(),
+            &connector.id,
+            issuer,
+            egress,
+            client,
+        )
+        .await
+        .map_err(ValidateError::Credential)?;
+        Ok(source)
+    }
+
+    /// Marks `connector` as needing a new key, or a new sign-in: its service
+    /// refused this one. A connector that sends no key has none to replace,
+    /// so a service that refuses it is just one it can't connect to.
+    async fn refused(&self, connector: &store::Connector) -> Result<(), StoreError> {
+        let auth = store::definition_auth(&self.db, &connector.definition_id).await?;
+        let (status, message) = match auth {
+            Some(Auth::Oauth { .. }) => (
+                ConnectorStatus::NeedsReauth,
+                CredentialError::NeedsReauth.to_string(),
+            ),
+            Some(Auth::None) => (ConnectorStatus::Error, NO_KEY_REFUSED.to_string()),
+            _ => (
+                ConnectorStatus::NeedsReauth,
+                ValidateError::KeyRefused.to_string(),
+            ),
+        };
+        self.set_status(connector, status, Some(&message)).await
+    }
+
+    /// Marks `connector`, which sends no key, as waiting for a sign-in: its
+    /// service asked for one. Signing in switches it to OAuth.
+    async fn wants_sign_in(&self, connector: &store::Connector) -> Result<(), StoreError> {
+        self.set_status(
+            connector,
+            ConnectorStatus::NeedsReauth,
+            Some(SIGN_IN_WANTED),
+        )
+        .await
     }
 
     /// `text` without `connector`'s secrets.
@@ -471,6 +628,7 @@ impl Connectors {
         last_error: Option<&str>,
     ) -> Result<(), StoreError> {
         store::set_status(&self.db, &connector.id, status, last_error).await?;
+        let _ = self.changes.send(connector.id.clone());
         if (connector.status == ConnectorStatus::Active) != (status == ConnectorStatus::Active) {
             self.runtime(&connector.id).changed();
         }
@@ -509,6 +667,19 @@ impl Connectors {
             self.discard(&definition.id, Some(&connector.id), &definition.auth)
                 .await;
             return Err(CreateError::Credential(e));
+        }
+        if matches!(definition.auth, Auth::Oauth { .. }) {
+            // Nothing to connect with until the person signs in.
+            self.set_status(
+                &connector,
+                ConnectorStatus::NeedsReauth,
+                Some(SIGN_IN_TO_FINISH),
+            )
+            .await?;
+            return Ok(Created {
+                id: connector.id,
+                validation: Ok(SnapshotChanges::default()),
+            });
         }
         let validation = self.validate(&connector.id).await;
         Ok(Created {
@@ -580,11 +751,13 @@ impl Connectors {
         // In memory first, so nothing in flight can start using it again.
         runtime.block();
         runtime.changed();
+        self.sign_in_cancel(id).await;
         self.end_approvals_for(id).await;
-        let mut done = connector.revocation;
+        let mut done = connector.revocation.clone();
         if !done.contains(&RevocationStep::Blocked) {
             if connector.status != ConnectorStatus::Revoking {
-                store::set_status(&self.db, id, ConnectorStatus::Revoking, None).await?;
+                self.set_status(&connector, ConnectorStatus::Revoking, None)
+                    .await?;
             }
             self.finished(id, &mut done, RevocationStep::Blocked)
                 .await?;
@@ -595,8 +768,11 @@ impl Connectors {
                 .await?;
         }
         if !done.contains(&RevocationStep::UpstreamRevoked) {
-            // Static keys have nothing to revoke at the service; OAuth
-            // token revocation (RFC 7009) comes with OAuth.
+            // Static keys have nothing to revoke at the service.
+            if let Err(e) = self.revoke_at_service(&connector).await {
+                self.waiting(id, &done).await?;
+                return Err(e);
+            }
             self.finished(id, &mut done, RevocationStep::UpstreamRevoked)
                 .await?;
         }
@@ -605,13 +781,67 @@ impl Connectors {
                 .await?
                 .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
             if let Err(e) = credentials::delete_secrets(&*self.secrets, id, &auth) {
-                store::record_revocation(&self.db, id, &done, Some(WAITING_FOR_STORE)).await?;
+                self.waiting(id, &done).await?;
                 return Err(RevokeError::WaitingForStore(e.to_string()));
             }
             self.finished(id, &mut done, RevocationStep::SecretsDeleted)
                 .await?;
         }
-        store::set_status(&self.db, id, ConnectorStatus::Revoked, None).await?;
+        self.set_status(&connector, ConnectorStatus::Revoked, None)
+            .await?;
+        Ok(())
+    }
+
+    /// Records that revocation of `id` waits for the credential store, and
+    /// says so.
+    async fn waiting(&self, id: &str, done: &[RevocationStep]) -> Result<(), StoreError> {
+        store::record_revocation(&self.db, id, done, Some(WAITING_FOR_STORE)).await?;
+        let _ = self.changes.send(id.to_string());
+        Ok(())
+    }
+
+    /// Asks the sign-in server to revoke `connector`'s tokens (RFC 7009), if
+    /// it signed in and the server has a place for it. The user asked for the
+    /// connector to be gone, so a server that can't be reached or says no is
+    /// only logged. A credential store that won't open is the one thing that
+    /// waits: the tokens can't be read to revoke, or deleted after.
+    async fn revoke_at_service(&self, connector: &store::Connector) -> Result<(), RevokeError> {
+        let Some(issuer) = connector.oauth_issuer.as_deref() else {
+            return Ok(());
+        };
+        let stored = match oauth::load_tokens(&*self.secrets, &connector.id, issuer) {
+            Ok(stored) => stored,
+            Err(CredentialError::StoreUnavailable(cause)) => {
+                return Err(RevokeError::WaitingForStore(cause))
+            }
+            // Nothing kept, or kept for another sign-in server: nothing to revoke.
+            Err(_) => return Ok(()),
+        };
+        let Some(endpoint) = stored.revocation_endpoint.as_deref() else {
+            return Ok(());
+        };
+        let asked = async {
+            let client = oauth::signed_in_client(&self.db, &*self.secrets, &stored)
+                .await
+                .map_err(|e| e.to_string())?;
+            let endpoints = store::endpoint_rules(&self.db, &connector.id)
+                .await
+                .map_err(|e| e.to_string())?;
+            let egress = self.factory.egress(endpoints).map_err(|e| e.to_string())?;
+            tokio::time::timeout(
+                REVOKE_TIMEOUT,
+                oauth::revoke(&egress, &client, endpoint, &stored.tokens),
+            )
+            .await
+            .map_err(|_| "it didn't answer in time".to_string())?
+        }
+        .await;
+        if let Err(why) = asked {
+            tracing::warn!(
+                "[connectors] couldn't revoke {}'s tokens at its sign-in server: {why}",
+                connector.id
+            );
+        }
         Ok(())
     }
 
@@ -652,9 +882,11 @@ mod ask;
 mod breaker;
 mod gateway;
 mod offer;
+mod sign_in;
 
 pub use ask::{AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, NoCards};
 pub use offer::Offered;
+pub use sign_in::{SignIn, SignInError};
 
 #[cfg(test)]
 mod tests;

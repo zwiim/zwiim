@@ -25,7 +25,8 @@ use crate::connectors::grants;
 use crate::connectors::policy::{self, AllowedBy, Decision, DenyReason, Facts, ToolState};
 use crate::connectors::store::{self, ConnectorStatus};
 use crate::connectors::upstream::{
-    CallFailure, CallOutput, DispatchMark, ToolDefinition, UnknownCause, Upstream, UpstreamCall,
+    CallFailure, CallOutput, ConnectorError, DispatchMark, ToolDefinition, UnknownCause, Upstream,
+    UpstreamCall,
 };
 
 /// Calls one connector may have in flight; another is refused at once.
@@ -254,6 +255,12 @@ impl Connectors {
                 // connection can't run the tool twice (r3 §8 recovery 1).
                 Err(CallFailure::NotSent(e)) => {
                     self.runtime(&connector.id).forget(&upstream).await;
+                    // A sign-in that has ended isn't mended by a fresh
+                    // connection: ask for a new one, don't try again.
+                    if e == ConnectorError::NeedsReauth {
+                        self.sign_in_ended(connector).await;
+                        return Err(CallFailure::NotSent(e));
+                    }
                     match self.shared_upstream(connector).await {
                         Ok(fresh) => fresh.call(call, &record.mark).await,
                         Err(_) => Err(CallFailure::NotSent(e)),
@@ -381,20 +388,10 @@ impl Connectors {
         if let Some(upstream) = shared.as_ref() {
             return Ok(upstream.clone());
         }
-        let upstream = self.open(connector).await.map_err(|e| match e {
-            ValidateError::Failed(message) => (
-                RejectReason::NotSent,
-                format!("Couldn't reach the service: {message}"),
-            ),
-            ValidateError::Credential(CredentialError::StoreUnavailable(cause)) => {
-                tracing::warn!("[connectors] credential store unavailable: {cause}");
-                (RejectReason::Unavailable, KEYCHAIN_LOCKED.into())
-            }
-            other => (
-                RejectReason::Unavailable,
-                format!("The connector can't be used: {other}"),
-            ),
-        })?;
+        let upstream = match self.open(connector).await {
+            Ok(upstream) => upstream,
+            Err(e) => return Err(self.not_opened(connector, e).await),
+        };
         if runtime.is_blocked() {
             let _ = upstream
                 .shutdown(crate::connectors::upstream::ShutdownReason::Revoked)
@@ -408,6 +405,64 @@ impl Connectors {
         drop(shared);
         self.follow(&connector.id, &upstream);
         Ok(upstream)
+    }
+
+    /// Why no upstream could be opened for a call, as the agent is told.
+    async fn not_opened(
+        &self,
+        connector: &store::Connector,
+        error: ValidateError,
+    ) -> (RejectReason, String) {
+        match error {
+            ValidateError::Failed(message) => (
+                RejectReason::NotSent,
+                format!("Couldn't reach the service: {message}"),
+            ),
+            ValidateError::Credential(CredentialError::StoreUnavailable(cause)) => {
+                tracing::warn!("[connectors] credential store unavailable: {cause}");
+                (RejectReason::Unavailable, KEYCHAIN_LOCKED.into())
+            }
+            ValidateError::Credential(CredentialError::NeedsReauth) => {
+                self.sign_in_ended(connector).await;
+                (
+                    RejectReason::Unavailable,
+                    format!(
+                        "The {} connector needs to be signed in again, which only the person can do.",
+                        connector.slug
+                    ),
+                )
+            }
+            ValidateError::SignInRequired => {
+                if let Err(e) = self.wants_sign_in(connector).await {
+                    tracing::warn!(
+                        "[connectors] couldn't record {}'s sign-in: {e}",
+                        connector.id
+                    );
+                }
+                (
+                    RejectReason::Unavailable,
+                    format!(
+                        "The {} connector's service needs a sign-in, which only the person can do.",
+                        connector.slug
+                    ),
+                )
+            }
+            other => (
+                RejectReason::Unavailable,
+                format!("The connector can't be used: {other}"),
+            ),
+        }
+    }
+
+    /// The connector's sign-in has ended: it waits for a new one, and the
+    /// person is told.
+    async fn sign_in_ended(&self, connector: &store::Connector) {
+        if let Err(e) = self.refused(connector).await {
+            tracing::warn!(
+                "[connectors] couldn't record {}'s sign-in end: {e}",
+                connector.id
+            );
+        }
     }
 
     async fn redacted(&self, connector: &store::Connector, text: &str) -> String {

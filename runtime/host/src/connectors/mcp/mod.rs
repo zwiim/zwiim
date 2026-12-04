@@ -28,7 +28,8 @@ use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 use url::Url;
 
-use crate::connectors::egress::{Credential, EgressHttpClient};
+use crate::connectors::credentials::CredentialSource;
+use crate::connectors::egress::EgressHttpClient;
 use crate::connectors::upstream::{
     CallFailure, CallOutput, ConnectorError, DispatchMark, ShutdownReason, ToolListing,
     UnknownCause, Upstream, UpstreamCall,
@@ -91,7 +92,7 @@ impl McpUpstream {
     pub async fn connect_http(
         url: &Url,
         egress: Arc<EgressHttpClient>,
-        credential: Option<Credential>,
+        source: Arc<dyn CredentialSource>,
     ) -> Result<Self, ConnectorError> {
         let transport = || {
             let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
@@ -100,11 +101,11 @@ impl McpUpstream {
             config.retry_config = Arc::new(NeverRetry::default());
             config.reinit_on_expired_session = false;
             StreamableHttpClientTransport::with_client(
-                McpHttpClient::new(egress.clone(), credential.clone()),
+                McpHttpClient::new(egress.clone(), source.clone()),
                 config,
             )
         };
-        let keyed = credential.is_some();
+        let keyed = source.is_keyed();
         let refusal = |e| about_key(e, keyed);
         let upstream = Self::connect(transport).await.map_err(refusal)?;
         Ok(Self { keyed, ..upstream })

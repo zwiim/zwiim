@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::budget;
-use super::definition::{ConnectorDefinition, DefinitionError, Purpose, Runtime, Trust};
+use super::definition::{
+    Auth, ConnectorDefinition, DefinitionError, Endpoint, Purpose, Runtime, Trust,
+};
 use super::egress::{EndpointRule, NetworkClass};
 use super::upstream::ToolDefinition;
 use crate::db::entities::{connector, connector_definition, connector_endpoint, connector_tool};
@@ -51,7 +53,7 @@ pub enum StoreError {
 /// Stores `definition`, replacing an earlier one with the same id. Only a
 /// definition that passes [`ConnectorDefinition::validate`] is written.
 pub async fn save_definition(
-    conn: &DatabaseConnection,
+    conn: &impl ConnectionTrait,
     definition: &ConnectorDefinition,
 ) -> Result<(), StoreError> {
     definition.validate()?;
@@ -107,7 +109,7 @@ pub async fn definition_auth(
 /// The stored definition `id`, validated again on the way out: a record
 /// written before a rule existed is refused, not used.
 pub async fn definition(
-    conn: &DatabaseConnection,
+    conn: &impl ConnectionTrait,
     id: &str,
 ) -> Result<Option<ConnectorDefinition>, StoreError> {
     let Some(row) = connector_definition::Entity::find_by_id(id.to_string())
@@ -204,6 +206,9 @@ pub struct Connector {
     /// The user's switch: off, agents are shown none of its tools and its
     /// calls are refused. Its key, tools and grants are kept.
     pub enabled: bool,
+    /// The authorization server its OAuth tokens belong to, once it has
+    /// signed in.
+    pub oauth_issuer: Option<String>,
 }
 
 /// One step of revoking a connector (design r3 §4.4). Each is recorded once
@@ -225,6 +230,11 @@ pub enum RevocationStep {
 struct Revocation {
     done: Vec<RevocationStep>,
 }
+
+/// `connector_endpoint.source` of an origin the definition lists, and of one
+/// a sign-in found.
+const DEFINITION_SOURCE: &str = "definition";
+const DISCOVERED_SOURCE: &str = "discovered";
 
 const MAX_LABEL: usize = 40;
 const MAX_SLUG: usize = 32;
@@ -283,6 +293,7 @@ pub async fn create_connector(
         updated_at: Set(now),
         tool_budget: Set(budget::DEFAULT as i32),
         enabled: Set(true),
+        oauth_issuer: Set(None),
     }
     .insert(&txn)
     .await?;
@@ -296,7 +307,7 @@ pub async fn create_connector(
             purpose: Set(name_of(&endpoint.purpose)?),
             credentials: Set(endpoint.credentials),
             network_class: Set(name_of(&definition.security.network_class)?),
-            source: Set("definition".into()),
+            source: Set(DEFINITION_SOURCE.into()),
             confirmed_at: Set(now),
             ..Default::default()
         }
@@ -398,6 +409,77 @@ pub async fn endpoint_rules(
                 .map_err(|e| StoreError::Corrupt(e.to_string()))
         })
         .collect()
+}
+
+/// Records the origins a sign-in found (`source = discovered`) as connector
+/// `id`'s own, confirmed now, in place of any it found before. Each is
+/// checked as a rule, in the connector's network class, before anything is
+/// written. Only sign-in endpoints are taken, and one the definition already
+/// lists is left as it is.
+pub async fn save_discovered_endpoints(
+    conn: &DatabaseConnection,
+    id: &str,
+    endpoints: &[Endpoint],
+) -> Result<(), StoreError> {
+    let txn = conn.begin().await?;
+    connector_in(&txn, id).await?;
+    let existing = connector_endpoint::Entity::find()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .all(&txn)
+        .await?;
+    let class = existing
+        .iter()
+        .find(|row| row.source == DEFINITION_SOURCE)
+        .map(|row| parse_name::<NetworkClass>(&row.network_class))
+        .transpose()?
+        .ok_or_else(|| StoreError::Corrupt("a connector without endpoints".into()))?;
+    let mut rows = Vec::new();
+    for endpoint in endpoints {
+        if !matches!(
+            endpoint.purpose,
+            Purpose::OauthMetadata | Purpose::Authorize | Purpose::OauthToken
+        ) {
+            return Err(
+                DefinitionError::Invalid("discovery finds sign-in endpoints only".into()).into(),
+            );
+        }
+        EndpointRule::new(&endpoint.origin, endpoint.credentials, class)
+            .map_err(DefinitionError::Endpoint)?;
+        let origin = Url::parse(&endpoint.origin)
+            .map(|url| url.origin().ascii_serialization())
+            .map_err(|_| StoreError::Corrupt(format!("endpoint {:?}", endpoint.origin)))?;
+        let purpose = name_of(&endpoint.purpose)?;
+        let listed =
+            |row: &connector_endpoint::Model| row.origin == origin && row.purpose == purpose;
+        let kept = existing
+            .iter()
+            .any(|row| row.source == DEFINITION_SOURCE && listed(row));
+        if !kept && !rows.iter().any(|(o, p, _)| *o == origin && *p == purpose) {
+            rows.push((origin, purpose, endpoint.credentials));
+        }
+    }
+    connector_endpoint::Entity::delete_many()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .filter(connector_endpoint::Column::Source.eq(DISCOVERED_SOURCE))
+        .exec(&txn)
+        .await?;
+    let now = Utc::now();
+    for (origin, purpose, credentials) in rows {
+        connector_endpoint::ActiveModel {
+            connector_id: Set(id.into()),
+            origin: Set(origin),
+            purpose: Set(purpose),
+            credentials: Set(credentials),
+            network_class: Set(name_of(&class)?),
+            source: Set(DISCOVERED_SOURCE.into()),
+            confirmed_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    Ok(())
 }
 
 /// What a new listing changed in a connector's snapshot, by tool name.
@@ -652,6 +734,88 @@ pub async fn set_enabled(
     connector_in(conn, id).await
 }
 
+/// Records the authorization server connector `id` signed in with, or
+/// clears it.
+pub async fn set_oauth_issuer(
+    conn: &DatabaseConnection,
+    id: &str,
+    issuer: Option<&str>,
+) -> Result<Connector, StoreError> {
+    let done = connector::Entity::update_many()
+        .col_expr(
+            connector::Column::OauthIssuer,
+            Expr::value(issuer.map(str::to_string)),
+        )
+        .col_expr(connector::Column::UpdatedAt, Expr::value(Utc::now()))
+        .filter(connector::Column::Id.eq(id))
+        .exec(conn)
+        .await?;
+    if done.rows_affected == 0 {
+        return Err(StoreError::ConnectorNotFound(id.into()));
+    }
+    connector_in(conn, id).await
+}
+
+/// Changes connector `id`, which was added with no key, to sign in with
+/// OAuth, in place: the same connector with its slug, grants and tool
+/// policies, its definition now an OAuth one, its mcp endpoint taking
+/// credentials, and the new definition confirmed (its hash recorded with the
+/// connector) as the person asked for this by signing in. All or nothing. A
+/// connector that already signs in is left as it is; one that takes a key,
+/// or shares its definition with another connector, is refused.
+pub async fn switch_to_oauth(conn: &DatabaseConnection, id: &str) -> Result<(), StoreError> {
+    let txn = conn.begin().await?;
+    let current = connector_in(&txn, id).await?;
+    let mut definition = definition(&txn, &current.definition_id)
+        .await?
+        .ok_or_else(|| StoreError::DefinitionNotFound(current.definition_id.clone()))?;
+    match definition.auth {
+        Auth::Oauth { .. } => return Ok(()),
+        Auth::None => {}
+        Auth::Static { .. } => {
+            return Err(DefinitionError::Invalid("the connector takes a key".into()).into())
+        }
+    }
+    let sharing = connector::Entity::find()
+        .filter(connector::Column::DefinitionId.eq(current.definition_id.as_str()))
+        .all(&txn)
+        .await?
+        .len();
+    if sharing > 1 {
+        return Err(
+            DefinitionError::Invalid("another connector uses this definition".into()).into(),
+        );
+    }
+    definition.sign_in_with_oauth();
+    save_definition(&txn, &definition).await?;
+    connector::ActiveModel {
+        id: Set(id.into()),
+        definition_hash: Set(definition.hash()),
+        updated_at: Set(Utc::now()),
+        ..Default::default()
+    }
+    .update(&txn)
+    .await?;
+    for endpoint in &definition.security.endpoints {
+        let origin = Url::parse(&endpoint.origin)
+            .map(|url| url.origin().ascii_serialization())
+            .map_err(|_| StoreError::Corrupt(format!("endpoint {:?}", endpoint.origin)))?;
+        connector_endpoint::Entity::update_many()
+            .col_expr(
+                connector_endpoint::Column::Credentials,
+                Expr::value(endpoint.credentials),
+            )
+            .filter(connector_endpoint::Column::ConnectorId.eq(id))
+            .filter(connector_endpoint::Column::Source.eq(DEFINITION_SOURCE))
+            .filter(connector_endpoint::Column::Origin.eq(origin))
+            .filter(connector_endpoint::Column::Purpose.eq(name_of(&endpoint.purpose)?))
+            .exec(&txn)
+            .await?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
 /// When connector `id` first listed `tool`, if it lists it now.
 pub async fn first_seen(
     conn: &DatabaseConnection,
@@ -717,6 +881,7 @@ fn to_connector(row: connector::Model) -> Result<Connector, StoreError> {
         tool_budget: u32::try_from(row.tool_budget)
             .map_err(|_| StoreError::Corrupt(format!("tool budget {}", row.tool_budget)))?,
         enabled: row.enabled,
+        oauth_issuer: row.oauth_issuer,
     })
 }
 

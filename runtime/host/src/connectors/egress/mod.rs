@@ -4,8 +4,10 @@
 //! checked, follows redirects only within the same origin and caps what it
 //! reads back.
 //!
-//! Not here yet: cross-origin redirects for uncredentialed OAuth discovery
-//! (comes with OAuth), admin-blocked origins (comes with `policy.json`), and refusing
+//! The one exception to "same origin only" is [`EgressHttpClient::discover`],
+//! for the uncredentialed GETs of OAuth discovery.
+//!
+//! Not here yet: admin-blocked origins (comes with `policy.json`), and refusing
 //! the Host's own listen ports in `local` rules (checked when a connector's
 //! endpoints are validated).
 
@@ -23,8 +25,11 @@ use http::header::{self, HeaderMap, HeaderName, HeaderValue};
 use http::Method;
 use url::{Host, Url};
 
+use super::credentials::CredentialError;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Same-origin redirects followed for one request.
+/// Redirects followed for one request: same-origin ones, or, for discovery,
+/// any that pass the guard.
 const MAX_REDIRECTS: usize = 3;
 /// Largest whole response body read into memory.
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -60,6 +65,9 @@ pub enum EgressError {
         status: u16,
         location: Option<String>,
     },
+    /// The request's credential couldn't be had, so nothing was sent.
+    #[error(transparent)]
+    Credential(CredentialError),
     #[error("the response is larger than {limit} bytes")]
     BodyTooLarge { limit: usize },
     #[error("{0}")]
@@ -174,6 +182,18 @@ impl EgressGuard {
         Self { rules, resolver }
     }
 
+    /// A guard for one sign-in: this guard's rules plus `origins`, which
+    /// discovery found. They count only for what uses the returned guard, so
+    /// a sign-in that is abandoned leaves nothing allowed.
+    pub fn with_discovery(&self, origins: Vec<EndpointRule>) -> Self {
+        let mut rules = self.rules.clone();
+        rules.extend(origins);
+        Self {
+            rules,
+            resolver: self.resolver.clone(),
+        }
+    }
+
     /// The rule `url` falls under. An IP literal is checked here, since it is
     /// never resolved. The `url` crate has already normalized decimal, octal
     /// and hex IPv4 spellings.
@@ -182,10 +202,13 @@ impl EgressGuard {
         if !url.username().is_empty() || url.password().is_some() {
             return Err(EgressError::NotAllowed { origin });
         }
+        // An origin may be listed once for each purpose, and it may take
+        // credentials if any of them says so.
         let rule = self
             .rules
             .iter()
-            .find(|rule| rule.matches(url))
+            .filter(|rule| rule.matches(url))
+            .max_by_key(|rule| rule.credentials)
             .ok_or(EgressError::NotAllowed { origin })?;
         if let Some(ip) = literal_ip(&rule.host) {
             check_addr(&rule.host.to_string(), ip, rule.network_class)?;
@@ -352,7 +375,7 @@ impl reqwest::dns::Resolve for GuardResolver {
 
 /// A secret sent as one request header, only to origins whose rule allows
 /// credentials.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credential {
     header: HeaderName,
     value: HeaderValue,
@@ -438,6 +461,39 @@ impl EgressHttpClient {
     /// followed only for GET. Any other 3xx, including every redirect to
     /// another origin, is an error and its target is never contacted.
     pub async fn send(&self, request: EgressRequest) -> Result<EgressResponse, EgressError> {
+        self.send_following(request, Redirects::SameOrigin).await
+    }
+
+    /// [`Self::send`] where any 3xx is an error: for requests that carry
+    /// what a redirect must not be trusted with, like the token endpoint's.
+    pub async fn send_no_redirects(
+        &self,
+        request: EgressRequest,
+    ) -> Result<EgressResponse, EgressError> {
+        self.send_following(request, Redirects::Never).await
+    }
+
+    /// An uncredentialed GET for OAuth discovery. It follows up to
+    /// [`MAX_REDIRECTS`] redirects, to other origins too, but each hop must be
+    /// an origin of this guard (the connector's, or one found by discovery),
+    /// connects only to addresses the guard checks, and may not go from https
+    /// to http. Anything else is an error and the target is never contacted.
+    pub async fn discover(&self, url: Url) -> Result<EgressResponse, EgressError> {
+        let request = EgressRequest {
+            method: Method::GET,
+            url,
+            headers: HeaderMap::new(),
+            body: None,
+            credential: None,
+        };
+        self.send_following(request, Redirects::Discovery).await
+    }
+
+    async fn send_following(
+        &self,
+        request: EgressRequest,
+        follow: Redirects,
+    ) -> Result<EgressResponse, EgressError> {
         let rule = self.guard.check_url(&request.url)?;
         if request.credential.is_some() && !rule.credentials {
             return Err(EgressError::CredentialsNotAllowed {
@@ -490,7 +546,12 @@ impl EgressHttpClient {
             let next = location
                 .as_deref()
                 .and_then(|location| url.join(location).ok())
-                .filter(|next| next.origin() == url.origin() && self.guard.check_url(next).is_ok());
+                .filter(|next| match follow {
+                    Redirects::Never => false,
+                    Redirects::SameOrigin => next.origin() == url.origin(),
+                    Redirects::Discovery => !downgrades(&url, next),
+                })
+                .filter(|next| self.guard.check_url(next).is_ok());
             match next {
                 Some(next) if keeps_method && redirects < MAX_REDIRECTS => {
                     redirects += 1;
@@ -500,6 +561,20 @@ impl EgressHttpClient {
             }
         }
     }
+}
+
+/// Which redirects a request follows.
+#[derive(Clone, Copy)]
+enum Redirects {
+    Never,
+    SameOrigin,
+    /// Any origin the guard allows, never from https to http.
+    Discovery,
+}
+
+/// Whether going from `from` to `to` would leave https for http.
+fn downgrades(from: &Url, to: &Url) -> bool {
+    from.scheme() == "https" && to.scheme() != "https"
 }
 
 /// reqwest wraps the guard's refusal from inside the resolver; dig it out so
