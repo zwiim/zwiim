@@ -1182,45 +1182,92 @@ where one disagrees with the sections above, the sections above win.
   of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
   top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the
   count, so the badge is never the only sign.
-- The plug opens the Connectors dialog (spec §7.7, mockup v29), 900 wide on
-  the shared `Dialog`. On the left, on `sidebar`: "Connectors", a search box
-  with + beside it, then "In {root} · n" and "Other workspaces · n", each
-  connector a 32px tile with its initial and a status dot on the corner, its
-  name and a line (tools and what they take, or what is wrong in its tone),
-  and at the foot where keys are kept. On the right, a 64px header (a 40px
-  tile, the name, the address in mono and the status), Check again, ⋯ (a
-  `Menu`: Activity, Check again, Disconnect…) and close; then the tabs
-  Overview, Tools (with its count) and Activity, underlined like the panel's.
-  Overview groups Access (Enabled `Switch`, Allowed in `SegmentedControl`)
-  and Connection (the key, masked, with Replace; the addresses it reaches;
-  the server's address); a refused key gets an amber banner with the field.
-  Tools has the search, the heavy count, the limit meter and select, then the
-  Read / Write / Destructive groups (Allow all read on Read), each row a
-  chevron, the name, its tags, the description, `~estimate` and Off / Ask /
-  Allow. Activity lists the last 50 calls. Disconnect… asks in a strip under
-  the header, focus on Cancel. With none, the right side is the empty state
-  "Give your agents more reach" with **Add connector**.
-  **Add connector** opens "Popular services" (the Host's catalog): a filter
-  and a row per service, a 32px tile with its initial, the name, one line in
-  `faint` and "Added" at the end of one already added; **Add by address** in
-  the footer opens the form. A picked service shows its key field with the
-  link to where to get one, or says it signs in with the browser or needs
-  nothing, then **Add**. A Host without the catalog opens the form directly.
-  **Search the MCP Registry** in the same footer opens the Host's search of the
-  official Registry: a search box that asks after a pause in typing, and the
-  same rows (the title or name, one line in `faint`). A server Zwiim can't add
-  is dimmed, not clickable, with its reason under it; **Show more** pages. A
-  picked one says it is listed by anyone and unchecked, then asks for a key only
-  when it lists one, and **Add**. A Host without the capability hides the button.
-  **Import from your agents** (under the filter of Popular services, and beside
-  Add connector in the empty state) lists the servers found in the agents'
-  settings on the Host's computer in three groups: Can import (a checkbox, the
-  host in `faint`, "from Claude Code and Codex"), Already added and Not yet
-  possible (dimmed, with the reason). A ticked row offers "Also remove it from
-  ‹agents›' settings", off by default, with a line saying the agent sees the
-  server twice without it. **Import N** adds them and each row then says how it
-  went; **Done** returns to the list. A remote device says "Import on the Host's
-  computer" and asks nothing. A Host without the capability hides the buttons.
+- The plug opens the Connectors dialog (spec §7.7, mockup v29; redesigned
+  2026-12-05), 900 wide on the shared `Dialog`. On the left, on `sidebar`:
+  "Connectors", a search box with + beside it, then "In {root}" and "Other
+  workspaces", each heading in sentence case with its count in `faint` (no
+  caps captions anywhere in the dialog), each connector a 32px tile with its
+  initial and a status dot on the corner, its name and one line ("3 tools",
+  or what is wrong in its tone: "Needs Node", "Needs a key"), and at the foot
+  where keys are kept.
+- **A connector's page.** A header: the 40px tile, the name (`lg`/600) and its
+  state as one plain sentence with the status dot ("Ready for agents in
+  zwiim.", "Waiting for Node.", "Linear refused its key.", "Turned off.
+  Agents get none of its tools."), then Check again, ⋯ (Activity, Turn off /
+  Turn on, Check again, Disconnect…) and close. Under it, only when something
+  stops the connector, one strip with the one thing to do, the most pressing
+  only: install failed (Try again), installing, its Node or uv (Install Node
+  for Zwiim, the download's progress, Resume, Try again), sign in (the
+  browser flow in place), a refused key (the key field and Save), a failed
+  connection (Check again), turned off (Turn on). The strip is `brand-soft`
+  with a `brand` ring for what needs you and `destructive` 5% for a failure;
+  its button is the only primary one on the page. Then the tabs **Reach**,
+  Tools (with its count) and Activity, underlined like the panel's.
+- **Reach** is the connector's memorable element: everything it can touch on
+  one rail. Each lane is a 32px round icon on a 1px `border` rail joining the
+  lanes (Folder, Globe, KeyRound, Bot), its name (`sm`/600) and a short
+  summary in `muted`, then its items as rows split by hairlines, each with at
+  most one action. **Folders** (local): name, path in mono, Read only / Read &
+  write, Change; one not chosen yet is open to choose (path, Choose…, a
+  Read only / Read & write `SegmentedControl` when the server may write) with
+  Approve, which is primary only when nothing else stops the connector.
+  **Sites**: a local connector's allowed sites with Remove, then "2 sites
+  tried and were blocked" with Review, which unfolds each with Allow; a
+  remote connector's addresses ("Gets the key" on the one that does) and its
+  MCP server. **Keys**: names only, never values, `••••••••` and **Replace
+  key** per key (a local connector's keys are its environment variables,
+  each replaced by name); a browser sign-in says where it signed in.
+  **Agents**: Allowed in (Nowhere / {root} / All workspaces) and Turned on
+  (`Switch`). Under the rail, for a local connector, "Runs ‹package› from npm
+  in Zwiim's sandbox on the Host's computer", and the note on open chats.
+  Tools has the search, the heavy count, the limit meter and select, then
+  Read / Write / Destructive groups in sentence case (Allow all read on
+  Read), each row a chevron, the name, its tags, the description, `~estimate`
+  and Off / Ask / Allow. Activity lists the last 50 calls. Disconnect… asks
+  in a strip under the header, focus on Cancel. With none, the right side is
+  the empty state "Give your agents more reach" with **Add connector** and
+  Import from your agents.
+- **Add connector is one search.** "Add a connector", then one 44px search
+  box (`rounded-card`, autofocused) over everything that can be added,
+  grouped by source: **In your agents** first (the servers in the agents'
+  settings on the Host's computer, each with where it is and which agents
+  have it; one Zwiim can't import is dimmed with why; **Import all** at the
+  group's end when there are two or more), **Popular** (the Host's catalog;
+  "Added" at the end of one already added; "On this computer" tag on one
+  that runs locally), then **MCP Registry** as the person types ("Anyone can
+  publish here"; a search after a pause; Show more pages). ↑ and ↓ walk from
+  the box through the results. The ways out are a quiet line at the end, not
+  footer buttons: "Not listed? Paste its address or enter a package name."
+  (the second only on a Host that runs packages), carrying what was typed
+  when it is an address or a package name. With nothing matching: "Nothing
+  matches “…”." and the same line. A Host with none of catalog, Registry or
+  import opens the address setup directly.
+- **Setup is one sheet for every entry point** (a popular service, a Registry
+  server, a package, an address, one server from the agents): ← back to the
+  search, the 40px tile, the name, one line on it and its package or
+  address in mono; a line on where it comes from when that matters (the
+  Registry is unchecked; a local server runs in the sandbox); then its steps;
+  at the foot "Agents in {root} can use it once it's added" and one primary
+  button that keeps the name of what it does ("Add Filesystem", "Import
+  filesystem"). Steps are numbered only when there are two or more (a real
+  sequence): a 24px circle with the number, a `done` check when finished.
+  Steps Zwiim settles (Get Node, Check the version) are always one line with
+  their own action and never hold the person up ("Can wait until after
+  adding"). Of the steps that ask something, only the first not yet done is
+  open, on `card` with a `border` ring and **Continue**; a done one folds to
+  its summary with **Change**; later ones show their title only. The last
+  has no Continue: the sheet's button finishes it, and that button works as
+  soon as everything is filled. A single step shows as plain fields. Label,
+  name, arguments and settings sit under **More options** (open, with "give
+  this one its own label", for a service already added).
+- **Import all** opens "Import from your agents": the agents' servers that
+  can be imported, all ticked (Select none / Select all), each ticked local
+  one with its steps inline and "Also remove it from ‹agents›' settings" (off
+  by default, "Without this, it shows up twice in ‹agents›."), then Already
+  added and Not yet possible with the reasons. **Import N** adds them and each
+  row then says how it went; **Done** returns to the list. A remote device
+  says "Import on the Host's computer" and asks nothing. A Host without the
+  capability hides the group and the buttons.
 - An image a tool row read shows as its thumbnail; opened, the picture opens
   the preview panel. A workspace image linked in the agent's text shows
   nothing. An image with no row (a message's own image part, a result's extra
@@ -1564,3 +1611,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-11-17 | Agent icons are the one place colored tiles are allowed (user call) | User call. Agents must be told apart at a glance in the chip and the strip. The glyphs are Zwiim's own, not vendor logos. |
 | 2026-11-17 | Mobile session redesign: one-row header, desktop-like composer, one-page Agent & model sheet with sliding Effort and Mode switches | The two-row header repeated the open tab's title and kept a red Stop agent on screen; both move to `⋯`. Stop for the turn moves onto send, as on Desktop. The picker's pages became one page a thumb can work. User-approved exception: Effort's highlight heats from blue through violet and pink to fire orange (with glow, shine and edge sparks) so a higher level reads as more; those colours appear only inside that switch and never carry status. "Unattended" reads "Auto", as on Desktop |
 | 2026-11-29 | Desktop revamp: Warm default palette, desktop sections rewritten from the revamp spec | Warm (paper-and-ink neutrals, Cool kept as today's Tide) becomes the default, picked in Settings › Appearance. Contrast rules decide values over the mockup: Warm `done` is #2E7350 and Warm light `card` is a step lighter than the sidebar. Amber means risk only; Auto mode stays brand blue by the user's choice. `## Desktop alignment` became `## Desktop`, so later revamp plans cite one source |
+| 2026-12-05 | Desktop Connectors redesigned: one search to add, one setup sheet with steps, Reach on a connector's page | The user rejected two passes as not user friendly and scattered. Four unequal ways to add (a list, an inline Import button, three footer buttons acting as navigation) became one search grouped by source, with the address and the package as a quiet line at the end. Every way of adding uses the same sheet with real, numbered steps and one primary button that keeps its name. A connector's page reads as a sentence and one action, then Reach puts everything it can touch (folders, sites, keys, agents) on one rail instead of four settings sections. Deviations from the desktop rules, for the connectors dialog only: no caps captions (section caps 11/600 is not used here; headings are sentence case with the count beside), and the blocker strip uses `brand-soft` for what needs you instead of amber, since amber means risk. No shared token or component changed |
