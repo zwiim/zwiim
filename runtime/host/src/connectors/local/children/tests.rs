@@ -220,6 +220,10 @@ struct Unit {
 
 impl Unit {
     async fn new(path: Option<OsString>) -> Self {
+        Self::with(|base| Runtimes::new(base.join("runtimes"), path)).await
+    }
+
+    async fn with(runtimes: impl FnOnce(&Path) -> Runtimes) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let db = fresh_in_memory_db().await;
@@ -232,7 +236,7 @@ impl Unit {
             Arc::new(MemorySecrets::default()),
             Arc::new(SystemResolver),
             proxy,
-            Arc::new(Runtimes::new(base.join("runtimes"), path)),
+            Arc::new(runtimes(&base)),
             Arc::new(Seatbelt),
             base.join("connectors"),
             shared.clone(),
@@ -391,7 +395,7 @@ async fn a_blocked_host_is_recorded_and_listeners_are_told() {
     let def = stdio_definition("c1", |_| {});
     let id = unit.connector(&def).await;
     let (changes, mut told) = tokio::sync::broadcast::channel(8);
-    unit.host.attach(changes);
+    unit.host.attach(changes, broadcast::channel(8).0);
 
     let lease = unit.host.proxy.lease(&id, Arc::new(Vec::new) as RulesFn);
     let proxy_url = lease.proxy_url();
@@ -469,3 +473,80 @@ async fn sessions_a_host_exit_cut_short_are_removed_at_start() {
 
 #[cfg(target_os = "macos")]
 mod real;
+
+// -- installing a runtime ---------------------------------------------------
+
+/// Runtimes whose only download is an address the guard refuses, so an
+/// install fails at once and offline.
+fn runtimes_that_cannot_download(base: &Path) -> Runtimes {
+    let pin = |kind: &str| {
+        format!(
+            r#""{kind}": {{"version": "26.1.0", "test": {{"url": "http://127.0.0.1:9/{kind}.tgz", "sha256": "{}"}}}}"#,
+            "0".repeat(64)
+        )
+    };
+    let pins: crate::connectors::local::runtimes::Pins =
+        serde_json::from_str(&format!("{{{}, {}}}", pin("node"), pin("uv"))).unwrap();
+    Runtimes::with_pins(base.join("runtimes"), Some(OsString::new()), pins, "test")
+}
+
+#[tokio::test]
+async fn a_runtime_install_that_fails_says_why_and_the_next_one_starts_clean() {
+    let unit = Unit::with(runtimes_that_cannot_download).await;
+    let (changes, _) = broadcast::channel(8);
+    let (events, mut moved) = broadcast::channel(8);
+    unit.host.attach(changes, events);
+
+    let started = unit.host.start_runtime_install(RuntimeKind::Node).await;
+    assert_eq!(
+        started.state,
+        RuntimeState::Installing {
+            done: 0,
+            total: None
+        }
+    );
+    // The end is told: missing again, with why.
+    let end = loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), moved.recv())
+            .await
+            .expect("told in time")
+            .unwrap();
+        assert_eq!(event.kind, RuntimeKind::Node);
+        if matches!(event.report.state, RuntimeState::Missing { .. }) {
+            break event.report;
+        }
+    };
+    let why = end.error.expect("a reason");
+    assert!(why.starts_with("Couldn't download node"), "{why}");
+    assert_eq!(
+        unit.host.runtime_report(RuntimeKind::Node).await.error,
+        Some(why)
+    );
+    // The other runtime is untouched.
+    assert_eq!(unit.host.runtime_report(RuntimeKind::Uv).await.error, None);
+
+    // Starting again forgets the reason until it fails again.
+    unit.host.start_runtime_install(RuntimeKind::Node).await;
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), moved.recv())
+            .await
+            .expect("told in time")
+            .unwrap();
+        if matches!(event.report.state, RuntimeState::Missing { .. }) {
+            assert!(event.report.error.is_some());
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_runtime_that_is_there_installs_nothing() {
+    let (_dir, path) = path_with("node", "v24.6.0");
+    let unit = Unit::new(Some(path)).await;
+    let (events, mut moved) = broadcast::channel(8);
+    unit.host.attach(broadcast::channel(8).0, events);
+    let report = unit.host.start_runtime_install(RuntimeKind::Node).await;
+    assert!(matches!(report.state, RuntimeState::Ready(_)));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(moved.try_recv().is_err());
+}

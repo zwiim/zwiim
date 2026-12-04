@@ -23,15 +23,18 @@ use crate::app_state::AppState;
 use crate::connectors::budget;
 use crate::connectors::catalog::{self, CatalogAuth};
 use crate::connectors::credentials::CredentialError;
-use crate::connectors::definition::{Auth, Runtime, SourceKind, UserAuth, UserConnector};
+use crate::connectors::definition::{
+    Auth, DefinitionError, Runtime, SourceKind, UserAuth, UserConnector,
+};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{self, Execution, ExecutionError, ExecutionState};
 use crate::connectors::grants::{self, Fallback, Grant, GrantError, Scope, ToolPolicy};
 use crate::connectors::import::{self, Taken};
+use crate::connectors::local::seatbelt;
 use crate::connectors::oauth::{ManualClient, OauthError};
 use crate::connectors::registry::RegistryError;
 use crate::connectors::runtime::{
-    AnswerError, ApprovalAnswer, CreateError, RevokeError, SignInError, ValidateError,
+    AnswerError, ApprovalAnswer, CreateError, LocalChoices, RevokeError, SignInError, ValidateError,
 };
 use crate::connectors::store::{
     self, Connector, CredentialStore, ListedTool, SnapshotChanges, StoreError,
@@ -300,6 +303,16 @@ fn validate_error(e: ValidateError) -> ZwiimError {
 
 fn create_error(e: CreateError) -> ZwiimError {
     match e {
+        CreateError::Definition(DefinitionError::StdioRequiresSandbox) => ZwiimError::new(
+            StatusCode::CONFLICT,
+            "stdio_requires_sandbox",
+            seatbelt::supported()
+                .err()
+                .map_or("Local connectors aren't available on this Host", |why| {
+                    why.0
+                }),
+        ),
+        CreateError::Folder(e) => ZwiimError::invalid_input(e.to_string()),
         CreateError::Definition(e) | CreateError::Store(StoreError::Definition(e)) => {
             ZwiimError::invalid_input(e.to_string())
         }
@@ -495,6 +508,7 @@ pub async fn connector_create(
                 entry,
                 p.label.as_deref().unwrap_or(DEFAULT_LABEL),
                 p.secret.as_deref(),
+                LocalChoices::default(),
             )
             .await
     } else {

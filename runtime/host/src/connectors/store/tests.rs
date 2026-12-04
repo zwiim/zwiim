@@ -5,8 +5,8 @@ use base64::Engine;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 use super::{
-    allow_endpoint, blocked_hosts, connector, connectors, create_connector, definition,
-    endpoint_rules, folders, lock, record_blocked, record_revocation, remove_allowed,
+    allow_endpoint, allowed_hosts, blocked_hosts, connector, connectors, create_connector,
+    definition, endpoint_rules, folders, lock, record_blocked, record_revocation, remove_allowed,
     save_definition, save_discovered_endpoints, save_lock, save_tool_snapshot, set_folders,
     set_status, switch_to_oauth, tools, ApprovedFolder, ConnectorStatus, CredentialStore,
     RevocationStep, SnapshotChanges, StoreError, MAX_BLOCKED_HOSTS,
@@ -809,6 +809,11 @@ async fn allowed_host_is_an_endpoint_rule() {
     );
     assert_eq!(blocked_hosts(&db.conn, &id).await.unwrap(), []);
 
+    assert_eq!(
+        allowed_hosts(&db.conn, &id).await.unwrap(),
+        ["https://api.github.com"]
+    );
+
     // A private address needs a local connector, and a remote connector takes none.
     let err = allow_endpoint(&db.conn, &id, "http://127.0.0.1:9")
         .await
@@ -830,6 +835,7 @@ async fn allowed_host_is_an_endpoint_rule() {
         .await
         .unwrap();
     assert_eq!(endpoint_rules(&db.conn, &id).await.unwrap(), []);
+    assert!(allowed_hosts(&db.conn, &id).await.unwrap().is_empty());
     // Only what the user allowed can be removed this way.
     remove_allowed(&db.conn, &remote, "https://mcp.linear.app")
         .await

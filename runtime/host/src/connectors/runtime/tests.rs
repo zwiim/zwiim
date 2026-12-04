@@ -20,6 +20,7 @@ use crate::db::test_helpers::fresh_in_memory_db;
 use crate::db::AppDatabase;
 use sea_orm::EntityTrait;
 
+mod create;
 pub(super) mod oauth;
 mod stdio;
 

@@ -7,8 +7,9 @@ use base64::Engine;
 use std::path::Path;
 
 use super::{
-    approve_folder_in, from_user, Auth, ConnectorDefinition, DefinitionError, FolderError,
-    FolderSlot, Runtime, StateScope, UserAuth, UserConnector,
+    approve_folder_in, from_local, from_user, Auth, ConnectorDefinition, DefinitionError, EnvVar,
+    FolderError, FolderSlot, LocalConnector, Package, Placement, Runtime, SourceKind, StateScope,
+    Trust, UserAuth, UserConnector,
 };
 use crate::connectors::egress::NetworkClass;
 
@@ -641,5 +642,100 @@ fn folder_home_itself_is_refused() {
     assert_eq!(
         home.approve(&home.path("Library/Keychains")),
         Err(FolderError::Refused)
+    );
+}
+
+fn local_server() -> LocalConnector {
+    LocalConnector {
+        name: " Notes ".into(),
+        description: None,
+        package: Package::Npm {
+            name: "notes-mcp".into(),
+            version: "1.2.3".into(),
+            integrity: integrity(),
+        },
+        bin: None,
+        args: vec!["{folder:notes}".into()],
+        env: vec![EnvVar {
+            name: "LOG_LEVEL".into(),
+            value: "info".into(),
+        }],
+        folders: vec![FolderSlot {
+            name: "notes".into(),
+            write: false,
+        }],
+        keys: vec!["API_TOKEN".into(), "OTHER_KEY".into()],
+        trust: Trust::User,
+        source: SourceKind::User,
+        source_ref: Some("agent:claude_code".into()),
+    }
+}
+
+#[test]
+fn a_local_server_gets_a_definition_with_no_network_and_a_key_per_variable() {
+    let def = from_local(local_server(), now()).unwrap();
+    assert_eq!(def.display.name, "Notes");
+    assert_eq!(def.trust, Trust::User);
+    assert!(def.id.starts_with("local_"));
+    assert!(def.security.endpoints.is_empty());
+    assert_eq!(def.security.filesystem[0].name, "notes");
+    let Runtime::McpStdio(stdio) = &def.runtime else {
+        panic!("a package");
+    };
+    assert_eq!(stdio.state_scope, StateScope::Session);
+    let Auth::Static { fields } = &def.auth else {
+        panic!("keys");
+    };
+    assert_eq!(
+        fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.placement, f.env.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("API_TOKEN", Placement::Env, Some("API_TOKEN")),
+            ("OTHER_KEY", Placement::Env, Some("OTHER_KEY"))
+        ]
+    );
+    // Stored and read back, it is the same definition.
+    let again = ConnectorDefinition::parse(&serde_json::to_string(&def).unwrap()).unwrap();
+    assert_eq!(again, def);
+}
+
+#[test]
+fn a_local_server_without_keys_takes_none_and_a_bad_one_is_refused() {
+    let mut open = local_server();
+    open.keys.clear();
+    assert_eq!(from_local(open, now()).unwrap().auth, Auth::None);
+
+    let mut range = local_server();
+    range.package = Package::Npm {
+        name: "notes-mcp".into(),
+        version: "^1.2.3".into(),
+        integrity: integrity(),
+    };
+    assert_eq!(
+        from_local(range, now()).unwrap_err().code(),
+        "package_unpinned"
+    );
+
+    let mut path = local_server();
+    path.args = vec!["/Users/x".into()];
+    assert_eq!(from_local(path, now()).unwrap_err().code(), "literal_path");
+
+    let mut proxy = local_server();
+    proxy.keys = vec!["HTTPS_PROXY".into()];
+    assert_eq!(
+        from_local(proxy, now()).unwrap_err().code(),
+        "invalid_definition"
+    );
+
+    let mut scope = local_server();
+    scope.env.push(EnvVar {
+        name: "API_TOKEN".into(),
+        value: "x".into(),
+    });
+    assert_eq!(
+        from_local(scope, now()).unwrap_err().code(),
+        "invalid_definition"
     );
 }

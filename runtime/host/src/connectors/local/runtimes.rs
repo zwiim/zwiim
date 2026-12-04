@@ -67,7 +67,7 @@ impl RuntimeKind {
     }
 
     /// What the user is told a connector needs.
-    fn need(self) -> &'static str {
+    pub fn need(self) -> &'static str {
         match self {
             RuntimeKind::Node => "Node 22.21 or later",
             RuntimeKind::Uv => "uv 0.5 or later",
@@ -154,7 +154,7 @@ pub enum RuntimeError {
 }
 
 #[derive(Deserialize)]
-struct Pins {
+pub(crate) struct Pins {
     node: Pin,
     uv: Pin,
 }
@@ -257,7 +257,7 @@ impl Runtimes {
         Self::with_pins(root, path_env, pins, host_platform())
     }
 
-    fn with_pins(
+    pub(crate) fn with_pins(
         root: PathBuf,
         path_env: Option<OsString>,
         pins: Pins,

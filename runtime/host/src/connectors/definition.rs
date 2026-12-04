@@ -249,7 +249,7 @@ pub enum SourceKind {
 pub enum DefinitionError {
     #[error("connector definition version {0} isn't supported")]
     UnsupportedVersion(u32),
-    #[error("local connectors need Zwiim's sandbox, which isn't available yet")]
+    #[error("local connectors need Zwiim's sandbox, which this computer doesn't have")]
     StdioRequiresSandbox,
     #[error("the version {0:?} isn't one exact version")]
     PackageUnpinned(String),
@@ -888,6 +888,82 @@ pub fn from_user(
         source: Source {
             kind: SourceKind::User,
             reference: None,
+            imported_at: now,
+        },
+    };
+    definition.validate()?;
+    Ok(definition)
+}
+
+/// What the user enters to add a local server from npm or PyPI, or what an
+/// import or a Registry entry made of one. The package is already pinned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalConnector {
+    pub name: String,
+    pub description: Option<String>,
+    pub package: Package,
+    pub bin: Option<String>,
+    pub args: Vec<String>,
+    pub env: Vec<EnvVar>,
+    /// The folders the server may be given, by name.
+    pub folders: Vec<FolderSlot>,
+    /// Environment variables whose values the user keeps in the keychain.
+    pub keys: Vec<String>,
+    pub trust: Trust,
+    pub source: SourceKind,
+    pub source_ref: Option<String>,
+}
+
+/// The definition for a local server. It starts with no network at all: the
+/// hosts it asks for are shown as blocked and allowed one by one.
+pub fn from_local(
+    input: LocalConnector,
+    now: DateTime<Utc>,
+) -> Result<ConnectorDefinition, DefinitionError> {
+    let auth = if input.keys.is_empty() {
+        Auth::None
+    } else {
+        Auth::Static {
+            fields: input
+                .keys
+                .iter()
+                .map(|name| StaticField {
+                    name: name.clone(),
+                    placement: Placement::Env,
+                    header: None,
+                    format: None,
+                    env: Some(name.clone()),
+                })
+                .collect(),
+        }
+    };
+    let definition = ConnectorDefinition {
+        zcd_version: ZCD_VERSION,
+        id: format!("local_{}", uuid::Uuid::new_v4().simple()),
+        version: "1".into(),
+        display: Display {
+            name: input.name.trim().to_string(),
+            description: input.description,
+            icon: None,
+        },
+        publisher: None,
+        trust: input.trust,
+        runtime: Runtime::McpStdio(StdioRuntime {
+            package: input.package,
+            bin: input.bin,
+            args: input.args,
+            env: input.env,
+            state_scope: StateScope::Session,
+        }),
+        auth,
+        security: Security {
+            endpoints: Vec::new(),
+            filesystem: input.folders,
+            network_class: NetworkClass::Public,
+        },
+        source: Source {
+            kind: input.source,
+            reference: input.source_ref,
             imported_at: now,
         },
     };

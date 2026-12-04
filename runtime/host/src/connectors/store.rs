@@ -1053,6 +1053,21 @@ pub async fn allow_endpoint(
     Ok(())
 }
 
+/// The origins the user allowed connector `id` to reach, in the order they
+/// were allowed.
+pub async fn allowed_hosts(
+    conn: &impl ConnectionTrait,
+    id: &str,
+) -> Result<Vec<String>, StoreError> {
+    let rows = connector_endpoint::Entity::find()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .filter(connector_endpoint::Column::Source.eq(USER_SOURCE))
+        .order_by_asc(connector_endpoint::Column::Id)
+        .all(conn)
+        .await?;
+    Ok(rows.into_iter().map(|row| row.origin).collect())
+}
+
 /// Takes back what [`allow_endpoint`] allowed. The connector's definition
 /// origins stay.
 pub async fn remove_allowed(

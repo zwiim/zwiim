@@ -10,7 +10,7 @@ pub mod proxy;
 pub mod runtimes;
 pub mod seatbelt;
 
-pub use children::{InstallState, LocalHost, StdioUpstream};
+pub use children::{InstallState, LocalHost, RuntimeEvent, RuntimeReport, StdioUpstream};
 pub use package::{
     entry, install, resolve, ConnectorDir, Entry, Installed, PackageError, PackageKind, Resolved,
 };

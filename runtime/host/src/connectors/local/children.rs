@@ -27,7 +27,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
-use super::package::{self, ConnectorDir, Entry};
+use super::package::{self, ConnectorDir, Entry, PackageError, PackageKind, Resolved};
 use super::proxy::{EgressProxy, OnBlocked, ProxyLease, RulesFn};
 use super::runtimes::{FoundRuntime, RuntimeError, RuntimeKind, RuntimeState, Runtimes};
 use super::seatbelt::{self, child_env, Launch, LaunchError, LaunchSpec, Seatbelt};
@@ -78,13 +78,35 @@ enum Install {
 #[derive(Default)]
 struct Shared {
     changes: OnceLock<broadcast::Sender<String>>,
+    runtime_events: OnceLock<broadcast::Sender<RuntimeEvent>>,
     installs: Mutex<HashMap<String, Install>>,
+}
+
+/// A runtime as the person is told of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeReport {
+    pub state: RuntimeState,
+    /// Why the last install failed, until the next one starts.
+    pub error: Option<String>,
+}
+
+/// A runtime's state moved: download progress, or the end of an install.
+#[derive(Clone, Debug)]
+pub struct RuntimeEvent {
+    pub kind: RuntimeKind,
+    pub report: RuntimeReport,
 }
 
 impl Shared {
     fn changed(&self, id: &str) {
         if let Some(changes) = self.changes.get() {
             let _ = changes.send(id.to_string());
+        }
+    }
+
+    fn runtime_moved(&self, kind: RuntimeKind, report: RuntimeReport) {
+        if let Some(events) = self.runtime_events.get() {
+            let _ = events.send(RuntimeEvent { kind, report });
         }
     }
 
@@ -146,9 +168,18 @@ pub struct LocalHost {
     /// One install at a time per connector.
     installs: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     limits: Limits,
+    /// Why each runtime's last install failed.
+    runtime_errors: Mutex<HashMap<RuntimeKind, String>>,
     #[cfg(test)]
     sources: Option<package::Sources>,
+    /// Stands in for the registries when a test resolves a package.
+    #[cfg(test)]
+    pub(crate) registry: Mutex<Option<TestRegistry>>,
 }
+
+#[cfg(test)]
+pub(crate) type TestRegistry =
+    Box<dyn Fn(PackageKind, &str, Option<&str>) -> Result<Resolved, PackageError> + Send + Sync>;
 
 impl LocalHost {
     /// The Host's local connectors, or `None` where the sandbox isn't
@@ -218,15 +249,23 @@ impl LocalHost {
                 memory: MEMORY_LIMIT,
                 every: MEMORY_CHECK_EVERY,
             },
+            runtime_errors: Mutex::default(),
             #[cfg(test)]
             sources: None,
+            #[cfg(test)]
+            registry: Mutex::default(),
         }
     }
 
     /// Where the Host is told that a connector changed (its install, or a
     /// host it blocked). Set once, by the service that lists connectors.
-    pub(crate) fn attach(&self, changes: broadcast::Sender<String>) {
+    pub(crate) fn attach(
+        &self,
+        changes: broadcast::Sender<String>,
+        runtime_events: broadcast::Sender<RuntimeEvent>,
+    ) {
         let _ = self.shared.changes.set(changes);
+        let _ = self.shared.runtime_events.set(runtime_events);
     }
 
     pub fn dir(&self, id: &str) -> ConnectorDir {
@@ -263,6 +302,84 @@ impl LocalHost {
     ) -> Result<FoundRuntime, RuntimeError> {
         let http = super::runtimes::download_client(self.resolver.clone())?;
         self.runtimes.install(kind, Arc::new(http), progress).await
+    }
+
+    /// Looks `name` up in its registry: the pin an install is checked against.
+    pub async fn resolve(
+        &self,
+        kind: PackageKind,
+        name: &str,
+        version: Option<&str>,
+    ) -> Result<Resolved, PackageError> {
+        #[cfg(test)]
+        if let Some(registry) = &*self.registry.lock().unwrap_or_else(PoisonError::into_inner) {
+            return registry(kind, name, version);
+        }
+        let http = package::registry_client(self.resolver.clone())?;
+        package::resolve(&http, kind, name, version).await
+    }
+
+    /// How runtime `kind` stands, with why its last install failed.
+    pub async fn runtime_report(&self, kind: RuntimeKind) -> RuntimeReport {
+        let state = self.runtimes.state(kind).await;
+        let error = match state {
+            RuntimeState::Missing { .. } => self
+                .runtime_errors
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&kind)
+                .cloned(),
+            _ => None,
+        };
+        RuntimeReport { state, error }
+    }
+
+    /// Starts downloading runtime `kind` in the background, or continues a
+    /// paused download, and answers how it stands now. Progress and the end
+    /// are told as [`RuntimeEvent`]s. Nothing starts for a runtime that is
+    /// ready or already being installed.
+    pub async fn start_runtime_install(self: &Arc<Self>, kind: RuntimeKind) -> RuntimeReport {
+        let report = self.runtime_report(kind).await;
+        let (done, total) = match report.state {
+            RuntimeState::Ready(_) | RuntimeState::Installing { .. } => return report,
+            RuntimeState::Paused { done, total } => (done, total),
+            RuntimeState::Missing { .. } => (0, None),
+        };
+        self.runtime_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&kind);
+        let host = self.clone();
+        tokio::spawn(async move {
+            let shared = host.shared.clone();
+            let result = host
+                .install_runtime(kind, |done, total| {
+                    shared.runtime_moved(
+                        kind,
+                        RuntimeReport {
+                            state: RuntimeState::Installing { done, total },
+                            error: None,
+                        },
+                    );
+                })
+                .await;
+            match result {
+                Ok(_) | Err(RuntimeError::Paused { .. }) => {}
+                Err(e) => {
+                    tracing::warn!("[connectors] installing {} failed: {e}", kind.name());
+                    host.runtime_errors
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(kind, format!("Couldn't download {}: {e}", kind.name()));
+                }
+            }
+            let report = host.runtime_report(kind).await;
+            host.shared.runtime_moved(kind, report);
+        });
+        RuntimeReport {
+            state: RuntimeState::Installing { done, total },
+            error: None,
+        }
     }
 
     /// Gives the running children of connector `id` these endpoint rules from
@@ -526,6 +643,36 @@ impl LocalHost {
             &self.proxy,
         )
         .await
+    }
+}
+
+#[cfg(test)]
+impl LocalHost {
+    /// A host over `base` that starts nothing: its runtimes are looked up on
+    /// `path`, and packages resolve through `registry` once a test sets one.
+    pub(crate) async fn for_test(
+        db: DatabaseConnection,
+        secrets: Arc<dyn SecretStore>,
+        base: &Path,
+        path: Option<std::ffi::OsString>,
+    ) -> Arc<Self> {
+        let shared = Arc::new(Shared::default());
+        let proxy = EgressProxy::start(
+            Arc::new(crate::connectors::egress::SystemResolver),
+            record_blocked(&db, &shared),
+        )
+        .await
+        .expect("the proxy listens on loopback");
+        Arc::new(Self::new(
+            db,
+            secrets,
+            Arc::new(crate::connectors::egress::SystemResolver),
+            proxy,
+            Arc::new(Runtimes::new(base.join("runtimes"), path)),
+            Arc::new(Seatbelt),
+            base.join("connectors"),
+            shared,
+        ))
     }
 }
 

@@ -27,7 +27,7 @@ use super::definition::{
 };
 use super::egress::{EgressGuard, EgressHttpClient, EndpointRule, Resolver};
 use super::executions::Execution;
-use super::local::{seatbelt, LocalHost};
+use super::local::{seatbelt, LocalHost, RuntimeEvent};
 use super::mcp::McpUpstream;
 use super::oauth::{self, OauthError, OauthSource, TokenCell};
 use super::registry::Entry as RegistryEntry;
@@ -433,6 +433,9 @@ pub enum CreateError {
     Definition(#[from] DefinitionError),
     #[error(transparent)]
     Credential(CredentialError),
+    /// A folder the person chose can't be given to a server.
+    #[error(transparent)]
+    Folder(#[from] definition::FolderError),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -442,10 +445,29 @@ impl CreateError {
         match self {
             Self::Definition(e) | Self::Store(StoreError::Definition(e)) => e.code(),
             Self::Credential(e) => e.code(),
+            Self::Folder(_) => "folder_refused",
             Self::Store(StoreError::InvalidLabel) => "invalid_label",
             Self::Store(_) => "internal",
         }
     }
+}
+
+/// What the person chose when adding a local connector, beside what its
+/// definition says.
+#[derive(Clone, Debug, Default)]
+pub struct LocalChoices {
+    /// The folders for the definition's slots. A slot with no entry, or no
+    /// path, is left for the person to approve later.
+    pub folders: Vec<FolderChoice>,
+    /// The keys, by the name of the environment variable each is given as.
+    pub secrets: HashMap<String, String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FolderChoice {
+    pub name: String,
+    pub path: Option<std::path::PathBuf>,
+    pub write: bool,
 }
 
 /// A new connector and how its first validation went. A validation that
@@ -516,6 +538,8 @@ pub struct Connectors {
     revision: Arc<tokio::sync::watch::Sender<u64>>,
     /// The id of each connector whose status or error just changed.
     changes: tokio::sync::broadcast::Sender<String>,
+    /// A Node or uv download's progress and end.
+    runtime_events: tokio::sync::broadcast::Sender<RuntimeEvent>,
     /// The sign-ins waiting for a browser, one per connector.
     sign_ins: Mutex<HashMap<String, sign_in::Running>>,
     next_sign_in: AtomicU64,
@@ -536,8 +560,9 @@ impl Connectors {
     ) -> Self {
         let changes = tokio::sync::broadcast::channel(EXECUTION_EVENTS).0;
         // Local connectors tell listeners of an install or a blocked host.
+        let runtime_events = tokio::sync::broadcast::channel(EXECUTION_EVENTS).0;
         if let Some(local) = factory.local() {
-            local.attach(changes.clone());
+            local.attach(changes.clone(), runtime_events.clone());
         }
         Self {
             db,
@@ -548,6 +573,7 @@ impl Connectors {
             asking: Arc::default(),
             revision: Arc::new(tokio::sync::watch::channel(0).0),
             changes,
+            runtime_events,
             sign_ins: Mutex::default(),
             next_sign_in: AtomicU64::new(1),
         }
@@ -563,6 +589,11 @@ impl Connectors {
     /// that falls behind lists the connectors again.
     pub fn subscribe_changes(&self) -> tokio::sync::broadcast::Receiver<String> {
         self.changes.subscribe()
+    }
+
+    /// A Node or uv download's progress, and how it ended.
+    pub fn subscribe_runtime(&self) -> tokio::sync::broadcast::Receiver<RuntimeEvent> {
+        self.runtime_events.subscribe()
     }
 
     /// What agents may see changed outside a connector's own runtime (a
@@ -1010,7 +1041,8 @@ impl Connectors {
         secret: Option<&str>,
     ) -> Result<Created, CreateError> {
         let definition = definition::from_user(server, chrono::Utc::now())?;
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, LocalChoices::default())
+            .await
     }
 
     /// Connects a service from the catalog, built by the Host from its own
@@ -1020,9 +1052,10 @@ impl Connectors {
         entry: &CatalogEntry,
         label: &str,
         secret: Option<&str>,
+        local: LocalChoices,
     ) -> Result<Created, CreateError> {
         let definition = entry.definition(chrono::Utc::now())?;
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, local).await
     }
 
     /// Connects a server from the MCP Registry, built by the Host from what
@@ -1036,7 +1069,8 @@ impl Connectors {
         let definition = entry
             .definition(chrono::Utc::now())
             .map_err(|reason| CreateError::Definition(DefinitionError::Invalid(reason)))?;
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, LocalChoices::default())
+            .await
     }
 
     /// Connects a server found in an agent's settings. Like [`Self::create`],
@@ -1050,7 +1084,20 @@ impl Connectors {
     ) -> Result<Created, CreateError> {
         let mut definition = definition::from_user(server, chrono::Utc::now())?;
         definition.source.reference = Some(source_ref.to_string());
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, LocalChoices::default())
+            .await
+    }
+
+    /// Connects a local server from npm or PyPI, its package already pinned
+    /// by the Host: the user's form, an import, or a Registry entry.
+    pub async fn create_local(
+        &self,
+        server: definition::LocalConnector,
+        label: &str,
+        local: LocalChoices,
+    ) -> Result<Created, CreateError> {
+        let definition = definition::from_local(server, chrono::Utc::now())?;
+        self.create_from(definition, label, None, local).await
     }
 
     async fn create_from(
@@ -1058,9 +1105,25 @@ impl Connectors {
         definition: ConnectorDefinition,
         label: &str,
         secret: Option<&str>,
+        local: LocalChoices,
     ) -> Result<Created, CreateError> {
-        let values = secret_values(&definition.auth, secret);
+        let stdio = matches!(definition.runtime, Runtime::McpStdio(_));
+        if stdio && self.local().is_none() {
+            return Err(DefinitionError::StdioRequiresSandbox.into());
+        }
+        if !stdio && (!local.folders.is_empty() || !local.secrets.is_empty()) {
+            return Err(DefinitionError::Invalid(
+                "folders and environment keys are for local connectors".into(),
+            )
+            .into());
+        }
+        let values = if stdio {
+            local.secrets
+        } else {
+            secret_values(&definition.auth, secret)
+        };
         credentials::check_secrets(&definition.auth, &values).map_err(CreateError::Credential)?;
+        let folders = approved_folders(&definition, &local.folders)?;
         store::save_definition(&self.db, &definition).await?;
         let connector =
             match store::create_connector(&self.db, &definition.id, label, self.secrets.kind())
@@ -1078,6 +1141,13 @@ impl Connectors {
             self.discard(&definition.id, Some(&connector.id), &definition.auth)
                 .await;
             return Err(CreateError::Credential(e));
+        }
+        if !folders.is_empty() {
+            if let Err(e) = store::set_folders(&self.db, &connector.id, &folders).await {
+                self.discard(&definition.id, Some(&connector.id), &definition.auth)
+                    .await;
+                return Err(e.into());
+            }
         }
         if matches!(definition.auth, Auth::Oauth { .. }) {
             // Nothing to connect with until the person signs in.
@@ -1130,6 +1200,43 @@ impl Connectors {
             tracing::warn!("[connectors] couldn't discard definition {definition_id}: {e}");
         }
     }
+}
+
+/// The folders the person chose, each checked as one a server may be given
+/// and named by a slot of the definition. A slot with no path isn't approved
+/// yet and is left out.
+fn approved_folders(
+    definition: &ConnectorDefinition,
+    choices: &[FolderChoice],
+) -> Result<Vec<(String, std::path::PathBuf, bool)>, CreateError> {
+    let mut approved = Vec::new();
+    for choice in choices {
+        if !definition
+            .security
+            .filesystem
+            .iter()
+            .any(|slot| slot.name == choice.name)
+        {
+            return Err(DefinitionError::Invalid(format!(
+                "the server has no folder named {:?}",
+                choice.name
+            ))
+            .into());
+        }
+        if approved.iter().any(|(name, _, _)| name == &choice.name) {
+            return Err(
+                DefinitionError::Invalid(format!("{:?} is chosen twice", choice.name)).into(),
+            );
+        }
+        if let Some(path) = &choice.path {
+            approved.push((
+                choice.name.clone(),
+                definition::approve_folder(path)?,
+                choice.write,
+            ));
+        }
+    }
+    Ok(approved)
 }
 
 /// `secret` as the value of `auth`'s one credential field.

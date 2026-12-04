@@ -220,6 +220,7 @@ runtime/host/src/connectors/oauth/tokens/tests.rs
 runtime/host/src/connectors/oauth/source.rs
 runtime/host/src/connectors/oauth/source/tests.rs
 runtime/host/src/connectors/runtime/tests/oauth.rs
+runtime/host/src/connectors/runtime/tests/create.rs
 runtime/host/src/connectors/runtime/tests/stdio.rs
 runtime/host/src/connectors/import.rs
 runtime/host/src/connectors/import/tests.rs
