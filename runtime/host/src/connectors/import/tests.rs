@@ -387,6 +387,52 @@ fn a_file_that_cannot_be_read_is_a_warning_that_quotes_nothing() {
     assert!(candidate(&read, "github").importable);
 }
 
+#[test]
+fn a_file_that_cannot_be_read_puts_none_of_its_text_in_the_log() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    fixtures(home.path());
+    put(
+        home.path(),
+        ".codex/config.toml",
+        "[mcp_servers.x]\nurl = \"https://x.example.com\"\nhttp_headers = { Authorization = \"Bearer CODEXSECRET\" \n",
+    );
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer({
+            let captured = captured.clone();
+            move || captured.clone()
+        })
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    // Install it inside the test-wide environment lock: another test's scan
+    // registering the same log call while this one is being installed would
+    // leave it switched off.
+    let read = temp_env::with_vars(pinned(home.path()), || {
+        tracing::subscriber::with_default(subscriber, || read(&[]))
+    });
+
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    // The scan did log that Codex's file was skipped, and said where.
+    assert!(log.contains("failed to scan local MCP source"), "{log}");
+    assert!(log.contains("Codex"), "{log}");
+    assert!(!log.contains("CODEXSECRET"), "{log}");
+    assert!(!read.warnings[0].message.contains("CODEXSECRET"));
+}
+
 fn read_json(home: &Path, relative: &str) -> serde_json::Value {
     serde_json::from_str(&fs::read_to_string(home.join(relative)).unwrap()).unwrap()
 }

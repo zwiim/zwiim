@@ -3123,6 +3123,33 @@ fn local_mcp_readers() -> [LocalMcpReader; 15] {
     ]
 }
 
+/// Why a source dropped out of a scan, and a log line saying so.
+///
+/// A parser's message can quote the line it choked on, and in an agent's file
+/// that line may hold a key (`http_headers = { Authorization = "Bearer …"`). So
+/// the log gets the message's first line only, which names the file and the
+/// position but never the file's text. The warning carries the whole message.
+fn unreadable_source(reader: &LocalMcpReader, err: AppCommandError) -> LocalMcpSourceWarning {
+    tracing::warn!(
+        source = reader.source,
+        app = ?reader.app,
+        code = ?err.code,
+        error = err.message.lines().next().unwrap_or_default(),
+        "[MCP] failed to scan local MCP source; skipping"
+    );
+    // A parse failure's own message names the offending file; an I/O
+    // failure's does not (`AppCommandError::io` flattens those to
+    // "Permission denied" and parks the specifics in `detail`), so
+    // carry both or the warning cannot be acted on.
+    LocalMcpSourceWarning {
+        app: reader.app,
+        message: match err.detail {
+            Some(detail) => format!("{}: {detail}", err.message),
+            None => err.message,
+        },
+    }
+}
+
 /// Merge every agent's MCP config into one list, degrading a source that cannot
 /// be read into a warning instead of failing the whole scan.
 ///
@@ -3148,23 +3175,7 @@ fn scan_local_servers_from_readers(readers: &[LocalMcpReader]) -> LocalMcpScan {
         let servers = match (reader.read)() {
             Ok(servers) => servers,
             Err(err) => {
-                tracing::warn!(
-                    source = reader.source,
-                    app = ?reader.app,
-                    error = ?err,
-                    "[MCP] failed to scan local MCP source; skipping"
-                );
-                // A parse failure's own message names the offending file; an I/O
-                // failure's does not (`AppCommandError::io` flattens those to
-                // "Permission denied" and parks the specifics in `detail`), so
-                // carry both or the warning cannot be acted on.
-                warnings.push(LocalMcpSourceWarning {
-                    app: reader.app,
-                    message: match err.detail {
-                        Some(detail) => format!("{}: {detail}", err.message),
-                        None => err.message,
-                    },
-                });
+                warnings.push(unreadable_source(reader, err));
                 continue;
             }
         };
