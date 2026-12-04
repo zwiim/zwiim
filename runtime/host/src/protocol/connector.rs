@@ -824,7 +824,7 @@ async fn taken(state: &AppState) -> Result<Vec<Taken>, ZwiimError> {
 /// Reads the agents' files on a blocking thread.
 async fn read_agents(state: &AppState) -> Result<import::Read, ZwiimError> {
     let taken = taken(state).await?;
-    tokio::task::spawn_blocking(move || import::read(&taken))
+    tokio::task::spawn_blocking(move || import::read(&taken, seatbelt::supported().map_err(|why| why.0)))
         .await
         .map_err(internal)
 }

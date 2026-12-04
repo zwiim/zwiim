@@ -729,7 +729,7 @@ fn reserved_env(name: &str) -> bool {
         || upper.starts_with("LD_")
 }
 
-fn check_env_name(name: &str, taken: &[&str]) -> Result<(), DefinitionError> {
+pub(crate) fn check_env_name(name: &str, taken: &[&str]) -> Result<(), DefinitionError> {
     let valid = name
         .chars()
         .next()

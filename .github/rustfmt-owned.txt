@@ -224,6 +224,7 @@ runtime/host/src/connectors/runtime/tests/create.rs
 runtime/host/src/connectors/runtime/tests/stdio.rs
 runtime/host/src/connectors/import.rs
 runtime/host/src/connectors/import/tests.rs
+runtime/host/src/connectors/import/stdio.rs
 runtime/host/src/connectors/local/mod.rs
 runtime/host/src/connectors/local/children.rs
 runtime/host/src/connectors/local/children/tests.rs
