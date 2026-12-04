@@ -88,7 +88,9 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>, 
     if r.read(&mut len[..1]).await? == 0 {
         return Ok(None);
     }
-    r.read_exact(&mut len[1..]).await.map_err(eof_is_truncation)?;
+    r.read_exact(&mut len[1..])
+        .await
+        .map_err(eof_is_truncation)?;
     let len = u16::from_be_bytes(len) as usize;
     if len == 0 {
         return Err(TunnelError::Malformed);
@@ -138,13 +140,17 @@ where
         .and_then(|b| b.build_initiator())
         .map_err(|_| TunnelError::Handshake)?;
     let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
-    let n = hs.write_message(hello, &mut buf).map_err(|_| TunnelError::Handshake)?;
+    let n = hs
+        .write_message(hello, &mut buf)
+        .map_err(|_| TunnelError::Handshake)?;
     write_frame(&mut io, &buf[..n]).await?;
 
     // A host that cannot read the first message (wrong key or host id) ends
     // the stream without answering.
     let reply = read_frame(&mut io).await?.ok_or(TunnelError::Handshake)?;
-    let n = hs.read_message(&reply, &mut buf).map_err(|_| TunnelError::Handshake)?;
+    let n = hs
+        .read_message(&reply, &mut buf)
+        .map_err(|_| TunnelError::Handshake)?;
     let verdict: Verdict = serde_json::from_slice(&buf[..n]).map_err(|_| TunnelError::Handshake)?;
     if !verdict.ok {
         return Err(TunnelError::Refused);
@@ -173,7 +179,9 @@ where
         .map_err(|_| TunnelError::Handshake)?;
     let first = read_frame(&mut io).await?.ok_or(TunnelError::Closed)?;
     let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
-    let n = hs.read_message(&first, &mut buf).map_err(|_| TunnelError::Handshake)?;
+    let n = hs
+        .read_message(&first, &mut buf)
+        .map_err(|_| TunnelError::Handshake)?;
     let hello = buf[..n].to_vec();
     let device_key: [u8; 32] = hs
         .get_remote_static()
@@ -182,7 +190,9 @@ where
 
     let peer = authorize(device_key, hello).await;
     let verdict = serde_json::to_vec(&Verdict { ok: peer.is_some() }).expect("verdict serializes");
-    let n = hs.write_message(&verdict, &mut buf).map_err(|_| TunnelError::Handshake)?;
+    let n = hs
+        .write_message(&verdict, &mut buf)
+        .map_err(|_| TunnelError::Handshake)?;
     write_frame(&mut io, &buf[..n]).await?;
     match peer {
         Some(peer) => Ok((Tunnel::new(io, hs)?, peer)),
@@ -203,7 +213,9 @@ impl<S: AsyncRead + AsyncWrite> Tunnel<S> {
     fn new(io: S, hs: HandshakeState) -> Result<Self, TunnelError> {
         Ok(Self {
             io,
-            transport: hs.into_transport_mode().map_err(|_| TunnelError::Handshake)?,
+            transport: hs
+                .into_transport_mode()
+                .map_err(|_| TunnelError::Handshake)?,
         })
     }
 
@@ -280,7 +292,11 @@ impl<W: AsyncWrite + Unpin> TunnelWriter<W> {
         loop {
             let chunk = chunks.next().unwrap_or_default();
             plain.clear();
-            plain.push(if chunks.peek().is_some() { CHUNK_MORE } else { CHUNK_FINAL });
+            plain.push(if chunks.peek().is_some() {
+                CHUNK_MORE
+            } else {
+                CHUNK_FINAL
+            });
             plain.extend_from_slice(chunk);
             let n = self
                 .transport
@@ -327,7 +343,9 @@ mod tests {
             })
             .await
         });
-        let device = connect(d, HOST_ID, &device_secret, &host_public).await.unwrap();
+        let device = connect(d, HOST_ID, &device_secret, &host_public)
+            .await
+            .unwrap();
         let (host, peer) = host.await.unwrap().unwrap();
         assert_eq!(peer, "dev-1");
         (device, host)
@@ -336,7 +354,12 @@ mod tests {
     /// One final chunk carrying `message`, encrypted as `w` would send it.
     fn seal<W>(w: &mut TunnelWriter<W>, flag: u8, message: &[u8]) -> Vec<u8> {
         let plain = [&[flag][..], message].concat();
-        let n = w.transport.lock().unwrap().write_message(&plain, &mut w.buf).unwrap();
+        let n = w
+            .transport
+            .lock()
+            .unwrap()
+            .write_message(&plain, &mut w.buf)
+            .unwrap();
         w.buf[..n].to_vec()
     }
 
@@ -349,10 +372,18 @@ mod tests {
             let message: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             let (sent, received) = tokio::join!(dw.send(&message), hr.recv());
             sent.unwrap();
-            assert_eq!(received.unwrap().unwrap(), message, "{len} bytes to the host");
+            assert_eq!(
+                received.unwrap().unwrap(),
+                message,
+                "{len} bytes to the host"
+            );
             let (sent, received) = tokio::join!(hw.send(&message), dr.recv());
             sent.unwrap();
-            assert_eq!(received.unwrap().unwrap(), message, "{len} bytes to the device");
+            assert_eq!(
+                received.unwrap().unwrap(),
+                message,
+                "{len} bytes to the device"
+            );
         }
     }
 
@@ -381,7 +412,10 @@ mod tests {
             received
         };
         let ((), received) = tokio::join!(flood, received);
-        assert!(matches!(received, Err(TunnelError::TooLarge)), "{received:?}");
+        assert!(
+            matches!(received, Err(TunnelError::TooLarge)),
+            "{received:?}"
+        );
     }
 
     #[tokio::test]
@@ -454,11 +488,15 @@ mod tests {
         let attempt = |host_id: &'static str, pinned: [u8; 32], trusted: bool| async move {
             let (d, h) = tokio::io::duplex(1 << 16);
             let host = tokio::spawn(async move {
-                accept(h, HOST_ID, &host_secret, |_, _| async move { trusted.then_some(()) })
-                    .await
-                    .map(|_| ())
+                accept(h, HOST_ID, &host_secret, |_, _| async move {
+                    trusted.then_some(())
+                })
+                .await
+                .map(|_| ())
             });
-            let device = connect(d, host_id, &device_secret, &pinned).await.map(|_| ());
+            let device = connect(d, host_id, &device_secret, &pinned)
+                .await
+                .map(|_| ());
             (device, host.await.unwrap())
         };
 
@@ -484,21 +522,35 @@ mod tests {
         let (device_secret, device_public) = keypair();
         let (d, h) = tokio::io::duplex(1 << 16);
         let host = tokio::spawn(async move {
-            accept(h, HOST_ID, &host_secret, |key, hello| async move { Some((key, hello)) })
-                .await
-                .map(|(_, peer)| peer)
+            accept(h, HOST_ID, &host_secret, |key, hello| async move {
+                Some((key, hello))
+            })
+            .await
+            .map(|(_, peer)| peer)
         });
-        connect_with(d, HOST_ID, &device_secret, &host_public, b"{\"pair\":1}").await.unwrap();
-        assert_eq!(host.await.unwrap().unwrap(), (device_public, b"{\"pair\":1}".to_vec()));
+        connect_with(d, HOST_ID, &device_secret, &host_public, b"{\"pair\":1}")
+            .await
+            .unwrap();
+        assert_eq!(
+            host.await.unwrap().unwrap(),
+            (device_public, b"{\"pair\":1}".to_vec())
+        );
 
         // A plain connect says nothing.
         let (d, h) = tokio::io::duplex(1 << 16);
         let host = tokio::spawn(async move {
-            accept(h, HOST_ID, &host_secret, |_, hello| async move { Some(hello) })
-                .await
-                .map(|(_, hello)| hello)
+            accept(
+                h,
+                HOST_ID,
+                &host_secret,
+                |_, hello| async move { Some(hello) },
+            )
+            .await
+            .map(|(_, hello)| hello)
         });
-        connect(d, HOST_ID, &device_secret, &host_public).await.unwrap();
+        connect(d, HOST_ID, &device_secret, &host_public)
+            .await
+            .unwrap();
         assert!(host.await.unwrap().unwrap().is_empty());
     }
 }

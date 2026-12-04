@@ -105,7 +105,11 @@ impl MigrationTrait for Migration {
 }
 
 /// Give every row selected by `select_ids` its own fresh UUID via `update`.
-async fn backfill(manager: &SchemaManager<'_>, select_ids: &str, update: &str) -> Result<(), DbErr> {
+async fn backfill(
+    manager: &SchemaManager<'_>,
+    select_ids: &str,
+    update: &str,
+) -> Result<(), DbErr> {
     let db = manager.get_connection();
     let backend = db.get_database_backend();
     let rows = db

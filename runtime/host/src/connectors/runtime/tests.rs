@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use super::{Connectors, McpFactory, UpstreamFactory, ValidateError};
 use crate::connectors::credentials::{save_secrets, MemorySecrets, StaticSource};
-use crate::connectors::definition::{from_user, Runtime, UserAuth, UserConnector};
+use crate::connectors::definition::{
+    from_user, Package, Runtime, StateScope, StdioRuntime, UserAuth, UserConnector,
+};
 use crate::connectors::egress::{NetworkClass, SystemResolver};
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
 use crate::connectors::store::{
@@ -372,9 +374,17 @@ async fn the_factory_refuses_local_servers() {
         .await
         .unwrap()
         .unwrap();
-    def.runtime = Runtime::McpStdio {
-        rest: serde_json::Map::new(),
-    };
+    def.runtime = Runtime::McpStdio(StdioRuntime {
+        package: Package::Npm {
+            name: "x".into(),
+            version: "1.0.0".into(),
+            integrity: String::new(),
+        },
+        bin: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        state_scope: StateScope::Session,
+    });
     let factory = McpFactory::new(Arc::new(SystemResolver));
     let err = factory
         .open(&def, Vec::new(), StaticSource::shared(None))

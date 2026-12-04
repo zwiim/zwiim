@@ -145,14 +145,19 @@ pub async fn get(db: &DatabaseConnection) -> Result<Map<String, Value>, ZwiimErr
 
 /// Set each key in `values` to its value, or clear it for `null`. Every value
 /// is checked before any is written.
-pub async fn update(db: &DatabaseConnection, values: &Map<String, Value>) -> Result<(), ZwiimError> {
+pub async fn update(
+    db: &DatabaseConnection,
+    values: &Map<String, Value>,
+) -> Result<(), ZwiimError> {
     for (key, value) in values {
         check(key, value)?;
     }
     for (key, value) in values {
         let stored = storage_key(key);
         if value.is_null() {
-            app_metadata_service::delete_value(db, &stored).await.map_err(db_error)?;
+            app_metadata_service::delete_value(db, &stored)
+                .await
+                .map_err(db_error)?;
         } else {
             app_metadata_service::upsert_value(db, &stored, &value.to_string())
                 .await
@@ -167,7 +172,9 @@ pub async fn update(db: &DatabaseConnection, values: &Map<String, Value>) -> Res
 
 fn check(key: &str, value: &Value) -> Result<(), ZwiimError> {
     let Some((_, kind)) = KEYS.iter().find(|(k, _)| *k == key) else {
-        return Err(ZwiimError::invalid_input(format!("Unknown setting `{key}`")));
+        return Err(ZwiimError::invalid_input(format!(
+            "Unknown setting `{key}`"
+        )));
     };
     if value.is_null() {
         return Ok(());
@@ -198,7 +205,9 @@ fn check(key: &str, value: &Value) -> Result<(), ZwiimError> {
     if valid {
         Ok(())
     } else {
-        Err(ZwiimError::invalid_input(format!("Not a valid value for `{key}`")))
+        Err(ZwiimError::invalid_input(format!(
+            "Not a valid value for `{key}`"
+        )))
     }
 }
 
@@ -237,7 +246,9 @@ pub async fn playbooks_enabled(db: &DatabaseConnection) -> bool {
 }
 
 async fn read_value(db: &DatabaseConnection, key: &str) -> Option<Value> {
-    let raw = app_metadata_service::get_value(db, &storage_key(key)).await.ok()??;
+    let raw = app_metadata_service::get_value(db, &storage_key(key))
+        .await
+        .ok()??;
     serde_json::from_str(&raw).ok()
 }
 
@@ -335,7 +346,10 @@ pub async fn delete_branch_on_remove(db: &DatabaseConnection) -> bool {
 /// unless turned off: a worktree's branch is made from a commit, so it has
 /// none, and a push without one fails.
 pub async fn push_sets_upstream(db: &DatabaseConnection) -> bool {
-    !matches!(read_value(db, PUSH_SETS_UPSTREAM).await, Some(Value::Bool(false)))
+    !matches!(
+        read_value(db, PUSH_SETS_UPSTREAM).await,
+        Some(Value::Bool(false))
+    )
 }
 
 /// How much output each terminal keeps, in bytes, when the user chose.
@@ -393,7 +407,10 @@ pub async fn agent_defaults(db: &DatabaseConnection, agent: &str) -> AgentDefaul
             true => read_text(db, &effort_key).await,
             false => None,
         },
-        mode: read_text(db, DEFAULT_MODE).await.as_deref().and_then(mode_of),
+        mode: read_text(db, DEFAULT_MODE)
+            .await
+            .as_deref()
+            .and_then(mode_of),
     }
 }
 
@@ -433,10 +450,17 @@ pub fn offered(
         .effort
         .clone()
         .filter(|e| offers(effort_on(options, efforts, start_model), e));
-    let mode = chosen
-        .mode
-        .filter(|m| options.mode.as_ref().is_some_and(|o| o.available.contains(m)));
-    AgentDefaults { model, effort, mode }
+    let mode = chosen.mode.filter(|m| {
+        options
+            .mode
+            .as_ref()
+            .is_some_and(|o| o.available.contains(m))
+    });
+    AgentDefaults {
+        model,
+        effort,
+        mode,
+    }
 }
 
 /// `options` and `efforts` as a new session starts with `defaults` (already
@@ -454,7 +478,10 @@ pub fn apply(
         }
     }
     if let Some(effort) = &defaults.effort {
-        let choices = options.effort.iter_mut().chain(efforts.values_mut().flatten());
+        let choices = options
+            .effort
+            .iter_mut()
+            .chain(efforts.values_mut().flatten());
         for choice in choices {
             if choice.values.iter().any(|v| &v.value == effort) {
                 choice.current = effort.clone();
@@ -555,10 +582,18 @@ mod tests {
         assert!(check("git.delete_branch_on_remove", &Value::from(true)).is_ok());
         assert!(check("git.delete_branch_on_remove", &Value::from("true")).is_err());
         assert!(check("defaults.mode", &Value::from(true)).is_err());
-        assert!(check("prompts.pull_request", &Value::from("Draft PRs only.\nKeep it short.")).is_ok());
+        assert!(check(
+            "prompts.pull_request",
+            &Value::from("Draft PRs only.\nKeep it short.")
+        )
+        .is_ok());
         assert!(check("prompts.pull_request", &Value::from(" \n ")).is_err());
         assert!(check("prompts.branch_name", &Value::from("x".repeat(MAX_PROMPT))).is_ok());
-        assert!(check("prompts.branch_name", &Value::from("x".repeat(MAX_PROMPT + 1))).is_err());
+        assert!(check(
+            "prompts.branch_name",
+            &Value::from("x".repeat(MAX_PROMPT + 1))
+        )
+        .is_err());
         assert!(check("prompts.branch_name", &Value::from(false)).is_err());
         // General and conflict instructions are `host.instructions`.
         assert!(check("prompts.general", &Value::from("x")).is_err());
@@ -613,17 +648,29 @@ mod tests {
     #[test]
     fn offered_drops_what_the_agent_does_not_offer() {
         let (options, efforts) = claude();
-        let got = offered(&chosen(Some("sonnet"), Some("high"), Some(Mode::Unattended)), &options, &efforts);
+        let got = offered(
+            &chosen(Some("sonnet"), Some("high"), Some(Mode::Unattended)),
+            &options,
+            &efforts,
+        );
         assert_eq!(got, chosen(None, Some("high"), None));
         // Haiku offers no effort, so a default effort does not apply on it.
-        let got = offered(&chosen(Some("haiku"), Some("low"), Some(Mode::Plan)), &options, &efforts);
+        let got = offered(
+            &chosen(Some("haiku"), Some("low"), Some(Mode::Plan)),
+            &options,
+            &efforts,
+        );
         assert_eq!(got, chosen(Some("haiku"), None, Some(Mode::Plan)));
     }
 
     #[test]
     fn apply_makes_the_defaults_current() {
         let (mut options, mut efforts) = claude();
-        apply(&mut options, &mut efforts, &chosen(Some("haiku"), None, Some(Mode::Plan)));
+        apply(
+            &mut options,
+            &mut efforts,
+            &chosen(Some("haiku"), None, Some(Mode::Plan)),
+        );
         assert_eq!(options.model.as_ref().unwrap().current, "haiku");
         assert_eq!(options.effort, None, "the default model's own effort");
         assert_eq!(options.mode.as_ref().unwrap().current, Mode::Plan);

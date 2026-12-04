@@ -72,31 +72,58 @@ mod tests {
     fn wire_shape() {
         let cases = [
             (
-                Envelope::Req { id: 1, op: "workspace.list".into(), body: json!({}) },
+                Envelope::Req {
+                    id: 1,
+                    op: "workspace.list".into(),
+                    body: json!({}),
+                },
                 json!({"t": "req", "id": 1, "op": "workspace.list", "body": {}}),
             ),
             (
-                Envelope::Res { id: 1, status: 200, body: json!([]) },
+                Envelope::Res {
+                    id: 1,
+                    status: 200,
+                    body: json!([]),
+                },
                 json!({"t": "res", "id": 1, "status": 200, "body": []}),
             ),
             (
-                Envelope::WsOpen { id: 2, status: None, body: None },
+                Envelope::WsOpen {
+                    id: 2,
+                    status: None,
+                    body: None,
+                },
                 json!({"t": "ws.open", "id": 2}),
             ),
             (
-                Envelope::WsOpen { id: 2, status: Some(101), body: None },
+                Envelope::WsOpen {
+                    id: 2,
+                    status: Some(101),
+                    body: None,
+                },
                 json!({"t": "ws.open", "id": 2, "status": 101}),
             ),
             (
-                Envelope::WsMsg { id: 2, data: "{\"op\":\"ping\"}".into() },
+                Envelope::WsMsg {
+                    id: 2,
+                    data: "{\"op\":\"ping\"}".into(),
+                },
                 json!({"t": "ws.msg", "id": 2, "data": "{\"op\":\"ping\"}"}),
             ),
             (
-                Envelope::WsClose { id: 2, code: Some(4403), reason: Some("device_revoked".into()) },
+                Envelope::WsClose {
+                    id: 2,
+                    code: Some(4403),
+                    reason: Some("device_revoked".into()),
+                },
                 json!({"t": "ws.close", "id": 2, "code": 4403, "reason": "device_revoked"}),
             ),
             (
-                Envelope::WsClose { id: 2, code: None, reason: None },
+                Envelope::WsClose {
+                    id: 2,
+                    code: None,
+                    reason: None,
+                },
                 json!({"t": "ws.close", "id": 2}),
             ),
         ];
@@ -110,7 +137,11 @@ mod tests {
     fn a_request_body_defaults_to_an_empty_object() {
         assert_eq!(
             Envelope::decode(br#"{"t":"req","id":7,"op":"host.hello"}"#),
-            Some(Envelope::Req { id: 7, op: "host.hello".into(), body: json!({}) })
+            Some(Envelope::Req {
+                id: 7,
+                op: "host.hello".into(),
+                body: json!({})
+            })
         );
     }
 
@@ -124,7 +155,12 @@ mod tests {
             br#"{"t":"ws.msg","id":1,"data":{"op":"ping"}}"#,
             b"not json",
         ] {
-            assert_eq!(Envelope::decode(bytes), None, "{}", String::from_utf8_lossy(bytes));
+            assert_eq!(
+                Envelope::decode(bytes),
+                None,
+                "{}",
+                String::from_utf8_lossy(bytes)
+            );
         }
     }
 }

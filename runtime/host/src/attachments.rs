@@ -86,8 +86,10 @@ pub fn mime_for(name: &str) -> &'static str {
         Some("yaml" | "yml") => "application/yaml",
         Some("toml") => "application/toml",
         Some("js" | "mjs" | "cjs") => "text/javascript",
-        Some("ts" | "tsx" | "jsx" | "py" | "rs" | "go" | "java" | "kt" | "swift" | "c" | "h"
-            | "cpp" | "hpp" | "rb" | "sh" | "sql") => "text/plain",
+        Some(
+            "ts" | "tsx" | "jsx" | "py" | "rs" | "go" | "java" | "kt" | "swift" | "c" | "h" | "cpp"
+            | "hpp" | "rb" | "sh" | "sql",
+        ) => "text/plain",
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
@@ -221,7 +223,10 @@ pub fn block_of_path(path: &str, root: Option<&str>) -> Option<Value> {
             if &path[..at] != root {
                 return None;
             }
-            std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len())
+            std::fs::metadata(path)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
         }
         None => None,
     };
@@ -340,8 +345,14 @@ mod tests {
     #[test]
     fn mime_follows_the_extension() {
         assert_eq!(mime_for("a.pdf"), "application/pdf");
-        assert_eq!(mime_for("A.XLSX"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-        assert_eq!(mime_for("a.docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        assert_eq!(
+            mime_for("A.XLSX"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+        assert_eq!(
+            mime_for("a.docx"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        );
         assert_eq!(mime_for("a.csv"), "text/csv");
         assert_eq!(mime_for("a.html"), "text/html");
         assert_eq!(mime_for("a.png"), "image/png");
@@ -353,7 +364,9 @@ mod tests {
     #[tokio::test]
     async fn store_writes_the_file_and_resolve_finds_it() {
         let dir = tempfile::tempdir().unwrap();
-        let stored = store(dir.path(), "../report.pdf", b"%PDF-1.7").await.unwrap();
+        let stored = store(dir.path(), "../report.pdf", b"%PDF-1.7")
+            .await
+            .unwrap();
         assert!(valid_id(&stored.attachment_id));
         assert_eq!(stored.name, "report.pdf");
         assert_eq!(stored.size, 8);
@@ -392,7 +405,10 @@ mod tests {
     fn resolve_refuses_bad_and_unknown_ids() {
         let dir = tempfile::tempdir().unwrap();
         for id in ["../../etc", "short", "k3F9a2Q-", "k3F9a2Qx"] {
-            assert_eq!(resolve(dir.path(), id).unwrap_err().code, "attachment_not_found");
+            assert_eq!(
+                resolve(dir.path(), id).unwrap_err().code,
+                "attachment_not_found"
+            );
         }
     }
 
@@ -402,7 +418,11 @@ mod tests {
             .current_dir(dir)
             .output()
             .unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8(out.stdout).unwrap()
     }
 
@@ -412,9 +432,32 @@ mod tests {
         let repo = tmp.path().join("repo");
         std::fs::create_dir(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
-        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
         let wt = tmp.path().join("wt");
-        git(&repo, &["worktree", "add", "-q", "-b", "feature", wt.to_str().unwrap()]);
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feature",
+                wt.to_str().unwrap(),
+            ],
+        );
 
         store(&wt, "a.csv", b"a,b").await.unwrap();
         store(&wt, "b.csv", b"a,b").await.unwrap();
@@ -430,7 +473,9 @@ mod tests {
     fn note_round_trips_through_split() {
         let root = tempfile::tempdir().unwrap();
         let root_str = root.path().to_str().unwrap();
-        let a = root.path().join(".zwiim/attachments/k3F9a2Qx/Screenshot 2026 at 10.50 PM.png");
+        let a = root
+            .path()
+            .join(".zwiim/attachments/k3F9a2Qx/Screenshot 2026 at 10.50 PM.png");
         let b = root.path().join(".zwiim/attachments/Zp81QaLm/résumé.pdf");
         std::fs::create_dir_all(a.parent().unwrap()).unwrap();
         std::fs::write(&a, b"png!").unwrap();
@@ -459,7 +504,9 @@ mod tests {
                 }),
             ]
         );
-        assert!(!serde_json::to_string(&split.attachments).unwrap().contains(root_str));
+        assert!(!serde_json::to_string(&split.attachments)
+            .unwrap()
+            .contains(root_str));
     }
 
     #[test]

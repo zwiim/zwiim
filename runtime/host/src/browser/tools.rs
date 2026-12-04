@@ -205,7 +205,15 @@ impl BrowserToolAccess for HostBrowserTools {
         if own_tab(&browser, session.caller(), tab_id).await.is_none() {
             return Err(no_such_tab(tab_id));
         }
-        attach_file(&browser, &self.worlds, tab_id, generation, element_ref, path).await?;
+        attach_file(
+            &browser,
+            &self.worlds,
+            tab_id,
+            generation,
+            element_ref,
+            path,
+        )
+        .await?;
         record(
             &browser,
             session.caller(),
@@ -1017,7 +1025,9 @@ async fn attach_file(
     path: &std::path::Path,
 ) -> Result<(), String> {
     let stale = || {
-        format!("{element_ref} does not name an element on the page as it is now; take a new snapshot")
+        format!(
+            "{element_ref} does not name an element on the page as it is now; take a new snapshot"
+        )
     };
     let context = worlds.current(tab_id).await.ok_or_else(stale)?;
     let (cdp, session) = browser.session(tab_id).await.map_err(|e| e.message)?;

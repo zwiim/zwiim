@@ -218,7 +218,10 @@ fn static_field(raw: Value) -> (String, String) {
     let Auth::Static { fields } = definition_of(raw).unwrap().auth else {
         panic!("static auth");
     };
-    (fields[0].header.clone(), fields[0].format.clone())
+    (
+        fields[0].header.clone().unwrap(),
+        fields[0].format.clone().unwrap(),
+    )
 }
 
 fn with_headers(headers: Value) -> Value {

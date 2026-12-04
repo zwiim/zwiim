@@ -6,7 +6,8 @@ use super::{
     ConnectorStatus, CredentialStore, SnapshotChanges, StoreError,
 };
 use crate::connectors::definition::{
-    from_user, Auth, Endpoint, Purpose, Runtime, UserAuth, UserConnector,
+    from_user, Auth, Endpoint, Package, Purpose, Runtime, StateScope, StdioRuntime, UserAuth,
+    UserConnector,
 };
 use crate::connectors::egress::{EndpointRule, NetworkClass};
 use crate::connectors::upstream::ToolDefinition;
@@ -77,12 +78,20 @@ async fn saving_again_replaces_the_record_and_keeps_its_creation_time() {
 async fn an_invalid_definition_is_never_written() {
     let db = fresh_in_memory_db().await;
     let mut def = user_definition("https://mcp.linear.app/mcp");
-    def.runtime = Runtime::McpStdio {
-        rest: serde_json::Map::new(),
-    };
+    def.runtime = Runtime::McpStdio(StdioRuntime {
+        package: Package::Npm {
+            name: "x".into(),
+            version: "^1.0.0".into(),
+            integrity: String::new(),
+        },
+        bin: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        state_scope: StateScope::Session,
+    });
     let err = save_definition(&db.conn, &def).await.unwrap_err();
     assert!(
-        matches!(&err, StoreError::Definition(e) if e.code() == "stdio_requires_sandbox"),
+        matches!(&err, StoreError::Definition(e) if e.code() == "package_unpinned"),
         "{err:?}"
     );
     assert_eq!(definition(&db.conn, &def.id).await.unwrap(), None);
@@ -96,7 +105,8 @@ async fn a_stored_record_that_fails_validation_is_refused_on_read() {
     let def = user_definition("https://mcp.linear.app/mcp");
     save_definition(&db.conn, &def).await.unwrap();
     let mut json = serde_json::to_value(&def).unwrap();
-    json["runtime"] = serde_json::json!({ "kind": "mcp_stdio", "args": [] });
+    json["runtime"] = serde_json::json!({ "kind": "mcp_stdio", "package": {
+        "type": "pypi", "name": "x", "version": ">=1", "sha256": ["ab".repeat(32)] } });
     let row = connector_definition::ActiveModel {
         id: Set(def.id.clone()),
         definition_json: Set(json.to_string()),
@@ -106,7 +116,7 @@ async fn a_stored_record_that_fails_validation_is_refused_on_read() {
 
     let err = definition(&db.conn, &def.id).await.unwrap_err();
     assert!(
-        matches!(&err, StoreError::Definition(e) if e.code() == "stdio_requires_sandbox"),
+        matches!(&err, StoreError::Definition(e) if e.code() == "package_unpinned"),
         "{err:?}"
     );
 }

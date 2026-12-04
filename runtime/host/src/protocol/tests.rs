@@ -3167,8 +3167,11 @@ async fn git_discard_drops_one_files_uncommitted_changes() {
 
     // Nothing uncommitted is left to discard.
     assert_eq!(
-        h.ok("git.discard", json!({"workspace_id": wid, "file": "kept.txt"}))
-            .await,
+        h.ok(
+            "git.discard",
+            json!({"workspace_id": wid, "file": "kept.txt"})
+        )
+        .await,
         json!({"discarded": false})
     );
     // A folder, or a path out of the workspace, is refused and changes nothing.
@@ -4952,7 +4955,11 @@ async fn host_feed_snapshot_frame_carries_the_whole_snapshot() {
     ] {
         assert!(snapshot.get(key).is_some(), "{key} missing: {snapshot}");
     }
-    assert_eq!(snapshot["runs"].as_array().map(Vec::len), Some(1), "{snapshot}");
+    assert_eq!(
+        snapshot["runs"].as_array().map(Vec::len),
+        Some(1),
+        "{snapshot}"
+    );
 }
 
 #[tokio::test]
@@ -5620,7 +5627,9 @@ async fn agent_download_control_is_for_host_managed_adapters_only() {
         );
     }
     // Nothing downloading: a cancel changes nothing and answers the state.
-    let status = h.ok("agent.cancel_setup", json!({"agent": "claude_code"})).await;
+    let status = h
+        .ok("agent.cancel_setup", json!({"agent": "claude_code"}))
+        .await;
     assert!(status["setup"]["state"].is_string(), "{status}");
 }
 
@@ -6719,11 +6728,22 @@ async fn the_tree_hides_ignored_and_hidden_files_unless_asked() {
         tree.as_array()
             .unwrap()
             .iter()
-            .map(|n| (n["name"].as_str().unwrap().to_string(), n["ignored"] == true))
+            .map(|n| {
+                (
+                    n["name"].as_str().unwrap().to_string(),
+                    n["ignored"] == true,
+                )
+            })
             .collect()
     };
     // A caller from before the rules, sending neither, lists everything as it did.
-    let old = names(&h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1})).await);
+    let old = names(
+        &h.ok(
+            "workspace.tree",
+            json!({"workspace_id": wid, "max_depth": 1}),
+        )
+        .await,
+    );
     assert!(old.contains(&("build".into(), false)), "{old:?}");
     assert!(old.contains(&(".env".into(), false)), "{old:?}");
     let plain = names(
@@ -6733,14 +6753,28 @@ async fn the_tree_hides_ignored_and_hidden_files_unless_asked() {
         )
         .await,
     );
-    assert!(!plain.iter().any(|(n, _)| n == "build" || n.starts_with('.')), "{plain:?}");
+    assert!(
+        !plain
+            .iter()
+            .any(|(n, _)| n == "build" || n.starts_with('.')),
+        "{plain:?}"
+    );
     // One rule given: the other is as before, all listed.
     let hidden_only = names(
-        &h.ok("workspace.tree", json!({"workspace_id": wid, "max_depth": 1, "include_hidden": false}))
-            .await,
+        &h.ok(
+            "workspace.tree",
+            json!({"workspace_id": wid, "max_depth": 1, "include_hidden": false}),
+        )
+        .await,
     );
-    assert!(hidden_only.contains(&("build".into(), true)), "{hidden_only:?}");
-    assert!(!hidden_only.iter().any(|(n, _)| n.starts_with('.')), "{hidden_only:?}");
+    assert!(
+        hidden_only.contains(&("build".into(), true)),
+        "{hidden_only:?}"
+    );
+    assert!(
+        !hidden_only.iter().any(|(n, _)| n.starts_with('.')),
+        "{hidden_only:?}"
+    );
     let all = names(
         &h.ok(
             "workspace.tree",
@@ -6766,12 +6800,22 @@ async fn find_and_search_list_matches_and_stay_inside_the_workspace() {
     std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
 
     let found = h
-        .ok("files.find", json!({"workspace_id": wid, "query": "needle", "query_id": "panel"}))
+        .ok(
+            "files.find",
+            json!({"workspace_id": wid, "query": "needle", "query_id": "panel"}),
+        )
         .await;
-    assert_eq!(found["files"], json!([{"name": "needle.txt", "path": "src/needle.txt"}]), "{found}");
+    assert_eq!(
+        found["files"],
+        json!([{"name": "needle.txt", "path": "src/needle.txt"}]),
+        "{found}"
+    );
     assert_eq!(found["truncated"], false);
     let hits = h
-        .ok("files.search", json!({"workspace_id": wid, "query": "NEEDLE"}))
+        .ok(
+            "files.search",
+            json!({"workspace_id": wid, "query": "NEEDLE"}),
+        )
         .await;
     assert_eq!(
         hits["matches"],
@@ -6779,7 +6823,10 @@ async fn find_and_search_list_matches_and_stay_inside_the_workspace() {
         "{hits}"
     );
     let scoped = h
-        .ok("files.search", json!({"workspace_id": wid, "query": "needle", "path": "src", "limit": 1}))
+        .ok(
+            "files.search",
+            json!({"workspace_id": wid, "query": "needle", "path": "src", "limit": 1}),
+        )
         .await;
     assert_eq!(scoped["matches"].as_array().unwrap().len(), 1);
 
@@ -6787,7 +6834,10 @@ async fn find_and_search_list_matches_and_stay_inside_the_workspace() {
     for op in ["files.find", "files.search"] {
         for path in ["../", outside_path.as_str(), "away", "src/../.."] {
             let (status, _) = h
-                .err(op, json!({"workspace_id": wid, "query": "needle", "path": path}))
+                .err(
+                    op,
+                    json!({"workspace_id": wid, "query": "needle", "path": path}),
+                )
                 .await;
             assert!(status.is_client_error(), "{op} {path}: {status}");
         }
@@ -6798,9 +6848,12 @@ async fn find_and_search_list_matches_and_stay_inside_the_workspace() {
         );
     }
     assert_eq!(
-        h.err("files.search", json!({"workspace_id": wid, "query": "(", "regex": true}))
-            .await
-            .1,
+        h.err(
+            "files.search",
+            json!({"workspace_id": wid, "query": "(", "regex": true})
+        )
+        .await
+        .1,
         "invalid_input"
     );
 }
@@ -6815,19 +6868,28 @@ async fn rename_and_delete_stay_inside_the_workspace() {
     std::fs::write(wt.join("b.txt"), "b").unwrap();
 
     let renamed = h
-        .ok("files.rename", json!({"workspace_id": wid, "path": "dir/sub/a.txt", "new_name": "c.txt"}))
+        .ok(
+            "files.rename",
+            json!({"workspace_id": wid, "path": "dir/sub/a.txt", "new_name": "c.txt"}),
+        )
         .await;
     assert_eq!(renamed["path"], "dir/sub/c.txt");
     assert!(wt.join("dir/sub/c.txt").is_file() && !wt.join("dir/sub/a.txt").exists());
     assert_eq!(
-        h.err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "dir"}))
-            .await
-            .1,
+        h.err(
+            "files.rename",
+            json!({"workspace_id": wid, "path": "b.txt", "new_name": "dir"})
+        )
+        .await
+        .1,
         "already_exists"
     );
     for new_name in ["../b.txt", "x/y", "", ".git"] {
         let (status, _) = h
-            .err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": new_name}))
+            .err(
+                "files.rename",
+                json!({"workspace_id": wid, "path": "b.txt", "new_name": new_name}),
+            )
             .await;
         assert!(status.is_client_error(), "{new_name}: {status}");
     }
@@ -6850,7 +6912,10 @@ async fn rename_and_delete_stay_inside_the_workspace() {
     ] {
         for (op, body) in [
             ("files.delete", json!({"workspace_id": wid, "path": path})),
-            ("files.rename", json!({"workspace_id": wid, "path": path, "new_name": "z"})),
+            (
+                "files.rename",
+                json!({"workspace_id": wid, "path": path, "new_name": "z"}),
+            ),
         ] {
             let (status, _) = h.err(op, body).await;
             assert!(status.is_client_error(), "{op} {path}: {status}");
@@ -6863,35 +6928,51 @@ async fn rename_and_delete_stay_inside_the_workspace() {
     {
         std::os::unix::fs::symlink(wt.join("nowhere"), wt.join("dangling")).unwrap();
         assert_eq!(
-            h.err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "dangling"}))
-                .await
-                .1,
+            h.err(
+                "files.rename",
+                json!({"workspace_id": wid, "path": "b.txt", "new_name": "dangling"})
+            )
+            .await
+            .1,
             "already_exists"
         );
-        assert!(std::fs::symlink_metadata(wt.join("dangling")).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(wt.join("dangling"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert!(wt.join("b.txt").is_file());
     }
     // Changing only a name's case works, on a case-insensitive disk too.
     let renamed = h
-        .ok("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "B.txt"}))
+        .ok(
+            "files.rename",
+            json!({"workspace_id": wid, "path": "b.txt", "new_name": "B.txt"}),
+        )
         .await;
     assert_eq!(renamed["path"], "B.txt");
     let listed: Vec<String> = std::fs::read_dir(wt)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert!(listed.contains(&"B.txt".to_string()) && !listed.contains(&"b.txt".to_string()), "{listed:?}");
+    assert!(
+        listed.contains(&"B.txt".to_string()) && !listed.contains(&"b.txt".to_string()),
+        "{listed:?}"
+    );
 
     // A link goes, never what it points at.
     #[cfg(unix)]
     {
-        h.ok("files.delete", json!({"workspace_id": wid, "path": "away"})).await;
+        h.ok("files.delete", json!({"workspace_id": wid, "path": "away"}))
+            .await;
         assert!(!wt.join("away").exists() && outside.join("precious.txt").is_file());
     }
-    h.ok("files.delete", json!({"workspace_id": wid, "path": "dir"})).await;
+    h.ok("files.delete", json!({"workspace_id": wid, "path": "dir"}))
+        .await;
     assert!(!wt.join("dir").exists());
     assert_eq!(
-        h.err("files.delete", json!({"workspace_id": wid, "path": "dir"})).await.1,
+        h.err("files.delete", json!({"workspace_id": wid, "path": "dir"}))
+            .await
+            .1,
         "not_found"
     );
 }
@@ -8172,7 +8253,14 @@ async fn lane_tabs_show_on_the_mac_only_and_runs_alone_open_them() {
         site: "jobsy.example".into(),
         account: "main".into(),
     };
-    let tab = h.state.browser().await.unwrap().open(lane, None).await.unwrap();
+    let tab = h
+        .state
+        .browser()
+        .await
+        .unwrap()
+        .open(lane, None)
+        .await
+        .unwrap();
 
     let listed = h.ok("browser.tabs.list", json!({})).await;
     assert_eq!(listed["tabs"][0]["tab_id"], tab.id.as_str());
@@ -8673,7 +8761,9 @@ async fn playbook_operations_are_off_until_the_labs_switch() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"]["code"], "playbooks_disabled");
 
-    let (status, body) = h.call("run.start", json!({ "playbook_id": pb.public_id })).await;
+    let (status, body) = h
+        .call("run.start", json!({ "playbook_id": pb.public_id }))
+        .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"]["code"], "playbooks_disabled");
 }
@@ -8825,9 +8915,7 @@ async fn runs_list_newest_first_per_playbook() {
     assert_eq!(page["runs"].as_array().unwrap().len(), 4);
     assert_eq!(page["runs"][2]["run_id"], b1);
 
-    let (status, body) = h
-        .call("run.list", json!({ "playbook_id": "nope" }))
-        .await;
+    let (status, body) = h.call("run.list", json!({ "playbook_id": "nope" })).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "not_found");
 }
@@ -8853,7 +8941,10 @@ async fn runs_page_without_gaps_when_times_tie() {
         assert_eq!(status, StatusCode::OK);
         let runs = page["runs"].as_array().unwrap();
         sizes.push(runs.len());
-        seen.extend(runs.iter().map(|r| r["run_id"].as_str().unwrap().to_string()));
+        seen.extend(
+            runs.iter()
+                .map(|r| r["run_id"].as_str().unwrap().to_string()),
+        );
         cursor = page["next_cursor"].clone();
         if cursor.is_null() {
             break;
@@ -9151,19 +9242,23 @@ async fn a_playbook_is_created_from_valid_text_only() {
     let h = host(false).await;
     seed_playbook(&h).await;
     let (status, body) = h
-        .call("playbook.create", json!({ "source": "format: 1\nname: \n" }))
+        .call(
+            "playbook.create",
+            json!({ "source": "format: 1\nname: \n" }),
+        )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["error"]["code"], "playbook_invalid");
 
     let source = crate::automation::playbook_format::EXAMPLE_PLAYBOOK;
-    let (status, body) = h
-        .call("playbook.create", json!({ "source": source }))
-        .await;
+    let (status, body) = h.call("playbook.create", json!({ "source": source })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["playbook"]["name"], "Apply to fixture jobs");
     assert_eq!(body["playbook"]["version"], 1);
-    let id = body["playbook"]["playbook_id"].as_str().unwrap().to_string();
+    let id = body["playbook"]["playbook_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let (_, body) = h.call("playbook.get", json!({ "playbook_id": id })).await;
     assert_eq!(body["source"], source);
     let (_, body) = h.call("playbook.list", json!({})).await;
@@ -9305,11 +9400,18 @@ async fn a_second_approval_answer_is_approval_not_pending() {
         }],
         submit_target: Target::new("button", "Submit"),
     };
-    let a = crate::automation::approvals::create(&h.state.db.conn, run_row_id(&h, &run_id).await, item.id, &decl)
-        .await
-        .unwrap();
+    let a = crate::automation::approvals::create(
+        &h.state.db.conn,
+        run_row_id(&h, &run_id).await,
+        item.id,
+        &decl,
+    )
+    .await
+    .unwrap();
 
-    let (status, body) = h.call("run.approve", json!({ "approval_id": a.public_id })).await;
+    let (status, body) = h
+        .call("run.approve", json!({ "approval_id": a.public_id }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "approved");
     // The item continued to `working` (the Host click comes next).
@@ -9321,7 +9423,9 @@ async fn a_second_approval_answer_is_approval_not_pending() {
     assert_eq!(row.status, "working");
 
     // The second answer loses.
-    let (status, body) = h.call("run.reject", json!({ "approval_id": a.public_id })).await;
+    let (status, body) = h
+        .call("run.reject", json!({ "approval_id": a.public_id }))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"]["code"], "approval_not_pending");
     assert_eq!(body["error"]["details"]["state"], "approved");
@@ -9361,34 +9465,52 @@ async fn an_answer_puts_the_waiting_item_back_in_the_queue() {
     .exec_with_returning(&h.state.db.conn)
     .await
     .unwrap();
-    crate::automation::knowledge::ask(&h.state.db.conn, pb.id, "indeed.com", item.id, "Expected salary?")
-        .await
-        .unwrap();
+    crate::automation::knowledge::ask(
+        &h.state.db.conn,
+        pb.id,
+        "indeed.com",
+        item.id,
+        "Expected salary?",
+    )
+    .await
+    .unwrap();
 
     let (status, body) = h.call("run.items", json!({ "run_id": run_id })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"][0]["question"], "Expected salary?");
 
     let (status, body) = h
-        .call("run.answer", json!({ "item_id": item.public_id, "answer": " " }))
+        .call(
+            "run.answer",
+            json!({ "item_id": item.public_id, "answer": " " }),
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = h
-        .call("run.answer", json!({ "item_id": item.public_id, "answer": "20 LPA" }))
+        .call(
+            "run.answer",
+            json!({ "item_id": item.public_id, "answer": "20 LPA" }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["requeued"], true);
     let answers = crate::automation::knowledge::answers(&h.state.db.conn, pb.id, "indeed.com")
         .await
         .unwrap();
-    assert_eq!(answers, [("Expected salary?".to_string(), "20 LPA".to_string())]);
+    assert_eq!(
+        answers,
+        [("Expected salary?".to_string(), "20 LPA".to_string())]
+    );
     let (_, body) = h.call("run.items", json!({ "run_id": run_id })).await;
     assert_eq!(body["items"][0]["status"], "queued");
     assert!(body["items"][0].get("question").is_none());
 
     // Nothing left to answer.
     let (status, body) = h
-        .call("run.answer", json!({ "item_id": item.public_id, "answer": "20 LPA" }))
+        .call(
+            "run.answer",
+            json!({ "item_id": item.public_id, "answer": "20 LPA" }),
+        )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "no_open_question");
@@ -9473,34 +9595,59 @@ async fn a_may_have_been_sent_item_is_resolved_by_the_person() {
     let skip = seed_waiting_item(&h, &run_id, pb.id, "job-skip", "check_failed", true).await;
 
     let (_, body) = h.call("run.items", json!({ "run_id": run_id })).await;
-    assert!(body["items"].as_array().unwrap().iter().all(|i| i["may_have_sent"] == true), "{body}");
+    assert!(
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["may_have_sent"] == true),
+        "{body}"
+    );
 
     let (status, body) = h
-        .call("run.resolve", json!({ "item_id": sent.public_id, "choice": "sent" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": sent.public_id, "choice": "sent" }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "done");
     assert_eq!(ledger_state(&h, "job-sent").await.as_deref(), Some("done"));
 
     let (status, body) = h
-        .call("run.resolve", json!({ "item_id": redo.public_id, "choice": "not_sent" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": redo.public_id, "choice": "not_sent" }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "queued");
     assert_eq!(ledger_state(&h, "job-redo").await, None);
 
     let (status, body) = h
-        .call("run.resolve", json!({ "item_id": skip.public_id, "choice": "skip" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": skip.public_id, "choice": "skip" }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "skipped");
-    assert_eq!(ledger_state(&h, "job-skip").await.as_deref(), Some("reserved"));
+    assert_eq!(
+        ledger_state(&h, "job-skip").await.as_deref(),
+        Some("reserved")
+    );
     let store = crate::automation::PlaybookStore::new(h.state.db.conn.clone());
-    assert!(store.is_skipped(pb.id, "indeed.com", "main", "job-skip").await.unwrap());
+    assert!(store
+        .is_skipped(pb.id, "indeed.com", "main", "job-skip")
+        .await
+        .unwrap());
 
     // Resolved once: a second answer finds it no longer waiting.
     let (status, body) = h
-        .call("run.resolve", json!({ "item_id": sent.public_id, "choice": "not_sent" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": sent.public_id, "choice": "not_sent" }),
+        )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "item_not_waiting");
@@ -9522,21 +9669,33 @@ async fn an_item_with_nothing_sent_tries_again() {
     assert_eq!(body["items"][0]["may_have_sent"], false, "{body}");
 
     let (status, body) = h
-        .call("run.resolve", json!({ "item_id": item.public_id, "choice": "sent" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": item.public_id, "choice": "sent" }),
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = h
-        .call("run.resolve", json!({ "item_id": item.public_id, "choice": "not_sent" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": item.public_id, "choice": "not_sent" }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "queued");
 
     let (status, _) = h
-        .call("run.resolve", json!({ "item_id": "nope", "choice": "skip" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": "nope", "choice": "skip" }),
+        )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = h
-        .call("run.resolve", json!({ "item_id": item.public_id, "choice": "maybe" }))
+        .call(
+            "run.resolve",
+            json!({ "item_id": item.public_id, "choice": "maybe" }),
+        )
         .await;
     assert_ne!(status, StatusCode::OK);
 }
@@ -9582,9 +9741,14 @@ async fn seed_parked_item(h: &Host) -> (String, i32, String) {
         }],
         submit_target: Target::new("button", "Submit"),
     };
-    let a = crate::automation::approvals::create(&h.state.db.conn, run_row_id(h, &run_id).await, item.id, &decl)
-        .await
-        .unwrap();
+    let a = crate::automation::approvals::create(
+        &h.state.db.conn,
+        run_row_id(h, &run_id).await,
+        item.id,
+        &decl,
+    )
+    .await
+    .unwrap();
     (run_id, item.id, a.public_id)
 }
 
@@ -9628,7 +9792,9 @@ async fn an_approval_is_not_used_up_when_its_item_has_moved_on() {
         .exec(&h.state.db.conn)
         .await
         .unwrap();
-    let (status, body) = h.call("run.approve", json!({ "approval_id": approval_id })).await;
+    let (status, body) = h
+        .call("run.approve", json!({ "approval_id": approval_id }))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "approval_not_pending");
     assert_eq!(body["error"]["details"]["state"], "stopped");
@@ -9644,7 +9810,9 @@ async fn an_approval_given_while_paused_acts_on_resume() {
     let (run_id, item_id, approval_id) = seed_parked_item(&h).await;
     let (status, body) = h.call("run.pause", json!({ "run_id": run_id })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = h.call("run.approve", json!({ "approval_id": approval_id })).await;
+    let (status, body) = h
+        .call("run.approve", json!({ "approval_id": approval_id }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(approval_state(&h, &approval_id).await, "approved");
     assert_eq!(item_status(&h, item_id).await, "waiting_approval");
@@ -9660,7 +9828,8 @@ async fn a_repeated_resume_still_releases_approvals_given_while_paused() {
     let h = host(false).await;
     let (run_id, item_id, approval_id) = seed_parked_item(&h).await;
     h.call("run.pause", json!({ "run_id": run_id })).await;
-    h.call("run.approve", json!({ "approval_id": approval_id })).await;
+    h.call("run.approve", json!({ "approval_id": approval_id }))
+        .await;
     crate::automation::AutomationEngine::new(h.state.db.conn.clone())
         .transition_run(
             run_row_id(&h, &run_id).await,
@@ -9680,7 +9849,9 @@ async fn a_repeated_resume_still_releases_approvals_given_while_paused() {
 async fn answering_an_unknown_approval_is_not_found() {
     let h = host(false).await;
     seed_playbook(&h).await;
-    let (status, body) = h.call("run.approve", json!({ "approval_id": "no-such-approval" })).await;
+    let (status, body) = h
+        .call("run.approve", json!({ "approval_id": "no-such-approval" }))
+        .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
@@ -9692,7 +9863,9 @@ async fn turning_playbooks_off_pauses_active_runs() {
     let store = crate::automation::PlaybookStore::new(h.state.db.conn.clone());
     let discovering = seed_playbook(&h).await;
     let running = store.create("Post", "goal: post").await.unwrap().public_id;
-    let (_, a) = h.call("run.start", json!({ "playbook_id": discovering.public_id })).await;
+    let (_, a) = h
+        .call("run.start", json!({ "playbook_id": discovering.public_id }))
+        .await;
     let (_, b) = h.call("run.start", json!({ "playbook_id": running })).await;
     let (a, b) = (
         run_row_id(&h, a["run_id"].as_str().unwrap()).await,
@@ -9784,7 +9957,10 @@ async fn an_edited_approval_binds_to_the_edited_text() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(row.hash, crate::automation::approvals::binding_hash(&approved));
+    assert_eq!(
+        row.hash,
+        crate::automation::approvals::binding_hash(&approved)
+    );
 }
 
 #[tokio::test]
@@ -9812,7 +9988,9 @@ async fn answering_an_approval_tells_the_feed() {
     let h = host(false).await;
     let (_, _, approval_id) = seed_parked_item(&h).await;
     let before = *h.state.playbook_changes.borrow();
-    let (status, body) = h.call("run.reject", json!({ "approval_id": approval_id })).await;
+    let (status, body) = h
+        .call("run.reject", json!({ "approval_id": approval_id }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(*h.state.playbook_changes.borrow() > before);
 }
@@ -9867,7 +10045,9 @@ async fn playbooks_runs_items_and_approvals_have_public_ids() {
         .call("run.items", json!({ "run_id": run_id, "cursor": "nope" }))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    let (status, body) = h.call("run.approve", json!({ "approval_id": approval_id })).await;
+    let (status, body) = h
+        .call("run.approve", json!({ "approval_id": approval_id }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(is_public_id(&body["approval_id"]), "{body}");
     // A row id is not an id a client can use.
@@ -9889,7 +10069,10 @@ async fn file_playbook(h: &Host, source: &str) -> String {
     seed_playbook(h).await;
     let (status, body) = h.call("playbook.create", json!({ "source": source })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    body["playbook"]["playbook_id"].as_str().unwrap().to_string()
+    body["playbook"]["playbook_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn a_file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> String {
@@ -9903,13 +10086,19 @@ async fn source_of(h: &Host, id: &str) -> crate::automation::PlaybookDoc {
     crate::automation::validate_playbook(body["source"].as_str().unwrap()).unwrap()
 }
 
-fn stored(doc: &crate::automation::PlaybookDoc, name: &str) -> (Option<String>, Option<String>, Option<String>) {
+fn stored(
+    doc: &crate::automation::PlaybookDoc,
+    name: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
     doc.inputs
         .iter()
         .find_map(|i| match i {
-            crate::automation::playbook_format::Input::File { name: n, path, file, sha256 } if n == name => {
-                Some((path.clone(), file.clone(), sha256.clone()))
-            }
+            crate::automation::playbook_format::Input::File {
+                name: n,
+                path,
+                file,
+                sha256,
+            } if n == name => Some((path.clone(), file.clone(), sha256.clone())),
             _ => None,
         })
         .expect("file input")
@@ -9933,7 +10122,10 @@ async fn setting_a_file_stores_it_and_saves_a_version() {
     assert_eq!(body["file"]["size"], 2);
     let sha = body["file"]["sha256"].as_str().unwrap().to_string();
     let doc = source_of(&h, &id).await;
-    assert_eq!(stored(&doc, "Resume"), (None, Some("resume.pdf".into()), Some(sha.clone())));
+    assert_eq!(
+        stored(&doc, "Resume"),
+        (None, Some("resume.pdf".into()), Some(sha.clone()))
+    );
     // Everything else is as it was.
     let before = crate::automation::validate_playbook(FILE_PLAYBOOK).unwrap();
     assert_eq!(doc.steps, before.steps);
@@ -9942,9 +10134,14 @@ async fn setting_a_file_stores_it_and_saves_a_version() {
     // The Host keeps the bytes, so the original may go.
     std::fs::remove_file(&path).unwrap();
     let store = crate::automation::input_files::InputFileStore::new(&h.state.data_dir);
-    assert_eq!(std::fs::read(store.path_of(&sha, "resume.pdf")).unwrap(), b"v1");
+    assert_eq!(
+        std::fs::read(store.path_of(&sha, "resume.pdf")).unwrap(),
+        b"v1"
+    );
 
-    let (status, body) = h.call("playbook.inputs", json!({ "playbook_id": id })).await;
+    let (status, body) = h
+        .call("playbook.inputs", json!({ "playbook_id": id }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["files"][0]["input_name"], "Resume");
     assert_eq!(body["files"][0]["file"], "resume.pdf");
@@ -9989,7 +10186,9 @@ async fn a_path_input_becomes_a_stored_file_on_set() {
         "  - type: file\n    name: Resume\n    path: ~/old/resume.pdf\nsteps:",
     );
     let id = file_playbook(&h, &with_path).await;
-    let (_, body) = h.call("playbook.inputs", json!({ "playbook_id": id })).await;
+    let (_, body) = h
+        .call("playbook.inputs", json!({ "playbook_id": id }))
+        .await;
     assert_eq!(body["files"][0]["path"], "~/old/resume.pdf");
     assert!(body["files"][0]["sha256"].is_null());
     let src = tempfile::tempdir().unwrap();
@@ -10009,13 +10208,12 @@ async fn a_path_input_becomes_a_stored_file_on_set() {
 #[tokio::test]
 async fn a_file_a_step_uses_cannot_be_removed() {
     let h = host(false).await;
-    let with_step = FILE_PLAYBOOK.replace(
-        "steps:\n",
-        "steps:\n  - Attach input Resume to \"CV\"\n",
-    ).replace(
-        "steps:",
-        "  - type: file\n    name: Resume\n    path: ~/resume.pdf\nsteps:",
-    );
+    let with_step = FILE_PLAYBOOK
+        .replace("steps:\n", "steps:\n  - Attach input Resume to \"CV\"\n")
+        .replace(
+            "steps:",
+            "  - type: file\n    name: Resume\n    path: ~/resume.pdf\nsteps:",
+        );
     let id = file_playbook(&h, &with_step).await;
     let (status, body) = h
         .call(
@@ -10025,7 +10223,9 @@ async fn a_file_a_step_uses_cannot_be_removed() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "input_in_use");
-    let (_, body) = h.call("playbook.inputs", json!({ "playbook_id": id })).await;
+    let (_, body) = h
+        .call("playbook.inputs", json!({ "playbook_id": id }))
+        .await;
     assert_eq!(body["files"][0]["used_by_steps"], json!([0]));
 }
 
@@ -10047,7 +10247,9 @@ async fn an_unused_file_is_removed() {
     assert_eq!(body["playbook"]["version"], 2);
     let doc = source_of(&h, &id).await;
     assert_eq!(doc.inputs.len(), 1);
-    let (_, body) = h.call("playbook.inputs", json!({ "playbook_id": id })).await;
+    let (_, body) = h
+        .call("playbook.inputs", json!({ "playbook_id": id }))
+        .await;
     assert_eq!(body["files"], json!([]));
 }
 
@@ -10093,16 +10295,26 @@ async fn a_tab_of_ones_own_records_and_stops() {
         )
         .await;
     let tab_id = mine["tab_id"].as_str().unwrap().to_string();
-    h.ok("browser.record.start", json!({ "tab_id": tab_id })).await;
-    let (status, body) = h.call("browser.record.start", json!({ "tab_id": tab_id })).await;
+    h.ok("browser.record.start", json!({ "tab_id": tab_id }))
+        .await;
+    let (status, body) = h
+        .call("browser.record.start", json!({ "tab_id": tab_id }))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "already_recording");
-    let stopped = h.ok("browser.record.stop", json!({ "tab_id": tab_id })).await;
+    let stopped = h
+        .ok("browser.record.stop", json!({ "tab_id": tab_id }))
+        .await;
     assert_eq!(stopped["recording"]["tab_id"], tab_id.as_str());
     assert_eq!(stopped["recording"]["steps"], json!([]));
-    assert_eq!(stopped["draft"]["source"], json!({ "type": "list", "urls": ["https://jobs.example/search"] }));
+    assert_eq!(
+        stopped["draft"]["source"],
+        json!({ "type": "list", "urls": ["https://jobs.example/search"] })
+    );
     assert!(stopped["draft"]["send_step"].is_null());
-    let (status, body) = h.call("browser.record.stop", json!({ "tab_id": tab_id })).await;
+    let (status, body) = h
+        .call("browser.record.stop", json!({ "tab_id": tab_id }))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], "not_recording");
 }
@@ -10155,19 +10367,28 @@ async fn a_draft_becomes_a_playbook_with_stored_files() {
     let src = tempfile::tempdir().unwrap();
     let cv = a_file(src.path(), "cv.pdf", b"my cv");
     let (status, body) = h
-        .call("playbook.create_from_draft", json!({ "draft": reviewed_draft(&cv) }))
+        .call(
+            "playbook.create_from_draft",
+            json!({ "draft": reviewed_draft(&cv) }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["playbook"]["name"], "Apply on jobs.test");
     assert_eq!(body["playbook"]["version"], 1);
-    let id = body["playbook"]["playbook_id"].as_str().unwrap().to_string();
+    let id = body["playbook"]["playbook_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let doc = source_of(&h, &id).await;
     assert_eq!(doc.steps[2], "Click \"Submit\" (the send)");
     let (path, file, sha) = stored(&doc, "CV");
     assert_eq!((path, file.as_deref()), (None, Some("cv.pdf")));
     std::fs::remove_file(&cv).unwrap();
     let store = crate::automation::input_files::InputFileStore::new(&h.state.data_dir);
-    assert_eq!(std::fs::read(store.path_of(&sha.unwrap(), "cv.pdf")).unwrap(), b"my cv");
+    assert_eq!(
+        std::fs::read(store.path_of(&sha.unwrap(), "cv.pdf")).unwrap(),
+        b"my cv"
+    );
 }
 
 #[tokio::test]
@@ -10177,13 +10398,17 @@ async fn a_draft_without_a_send_or_a_file_is_refused() {
     let src = tempfile::tempdir().unwrap();
     let mut draft = reviewed_draft(&a_file(src.path(), "cv.pdf", b"cv"));
     draft["send_step"] = json!(null);
-    let (status, body) = h.call("playbook.create_from_draft", json!({ "draft": draft })).await;
+    let (status, body) = h
+        .call("playbook.create_from_draft", json!({ "draft": draft }))
+        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"]["code"], "invalid_input");
     assert_eq!(body["error"]["message"], "Choose which step sends.");
     let mut draft = reviewed_draft("");
     draft["steps"][1]["value"]["path"] = json!(null);
-    let (status, body) = h.call("playbook.create_from_draft", json!({ "draft": draft })).await;
+    let (status, body) = h
+        .call("playbook.create_from_draft", json!({ "draft": draft }))
+        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["error"]["message"], "Pick the file for CV.");
     let (_, list) = h.call("playbook.list", json!({})).await;
@@ -10254,7 +10479,9 @@ async fn a_playbooks_success_check_is_listed_and_set() {
 async fn a_playbooks_facts_are_listed_and_set() {
     let h = host(false).await;
     let id = file_playbook(&h, FILE_PLAYBOOK).await;
-    let (status, body) = h.call("playbook.inputs", json!({ "playbook_id": id })).await;
+    let (status, body) = h
+        .call("playbook.inputs", json!({ "playbook_id": id }))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body["facts"],
@@ -10324,7 +10551,10 @@ async fn git_diff_takes_scopes_renames_whitespace_whole_files_and_images() {
     assert!(all.get("commit").is_none());
     // Without `renames`, as before: no file says renamed or has an old path.
     let plain = h
-        .ok("git.diff", json!({"workspace_id": wid, "scope": "uncommitted"}))
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "uncommitted"}),
+        )
         .await;
     assert!(plain["files"]
         .as_array()
@@ -10343,16 +10573,25 @@ async fn git_diff_takes_scopes_renames_whitespace_whole_files_and_images() {
     assert_eq!(one["images"]["after"], "iVBORw0KGgoAYg==");
 
     let last = h
-        .ok("git.diff", json!({"workspace_id": wid, "scope": "last_commit"}))
+        .ok(
+            "git.diff",
+            json!({"workspace_id": wid, "scope": "last_commit"}),
+        )
         .await;
     assert_eq!(last["commit"]["subject"], "Add old", "{last}");
-    let paths: Vec<_> = last["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect();
+    let paths: Vec<_> = last["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].clone())
+        .collect();
     assert_eq!(paths, [json!("old.txt"), json!("pic.png")]);
 
     // Scopes are names, never commits or refs.
     for scope in [json!("HEAD~1"), json!("branch"), json!(1)] {
         assert_eq!(
-            h.err("git.diff", json!({"workspace_id": wid, "scope": scope})).await,
+            h.err("git.diff", json!({"workspace_id": wid, "scope": scope}))
+                .await,
             (StatusCode::BAD_REQUEST, "invalid_request".into()),
             "{scope}"
         );
@@ -10364,7 +10603,10 @@ async fn git_log_carries_parents_and_refs_for_the_branch_or_all_branches() {
     let h = host(false).await;
     let wid = h.wt_workspace_id.clone();
     let wt = std::path::Path::new(&h.wt);
-    git(wt, &["commit", "-q", "--allow-empty", "-m", "on the branch"]);
+    git(
+        wt,
+        &["commit", "-q", "--allow-empty", "-m", "on the branch"],
+    );
     let head = String::from_utf8(
         std::process::Command::new("git")
             .args(["rev-parse", "HEAD"])
@@ -10379,7 +10621,10 @@ async fn git_log_carries_parents_and_refs_for_the_branch_or_all_branches() {
     git(wt, &["tag", "v-test"]);
     git(wt, &["branch", "elsewhere", "HEAD~1"]);
     git(wt, &["switch", "-q", "elsewhere"]);
-    git(wt, &["commit", "-q", "--allow-empty", "-m", "only elsewhere"]);
+    git(
+        wt,
+        &["commit", "-q", "--allow-empty", "-m", "only elsewhere"],
+    );
     git(wt, &["switch", "-q", "-"]);
 
     // The call as older clients make it: today's rows, for the branch only.
@@ -10398,7 +10643,10 @@ async fn git_log_carries_parents_and_refs_for_the_branch_or_all_branches() {
     assert_eq!(top["parents"].as_array().unwrap().len(), 1);
     let refs = top["refs"].as_array().unwrap();
     assert!(refs.iter().any(|r| r["kind"] == "head"), "{top}");
-    assert!(refs.contains(&json!({"name": "v-test", "kind": "tag"})), "{top}");
+    assert!(
+        refs.contains(&json!({"name": "v-test", "kind": "tag"})),
+        "{top}"
+    );
 
     let all = h
         .ok(
@@ -10412,7 +10660,10 @@ async fn git_log_carries_parents_and_refs_for_the_branch_or_all_branches() {
         .iter()
         .find(|e| e["message"] == "only elsewhere")
         .expect("all branches lists the other branch");
-    assert_eq!(only["refs"], json!([{"name": "elsewhere", "kind": "local"}]));
+    assert_eq!(
+        only["refs"],
+        json!([{"name": "elsewhere", "kind": "local"}])
+    );
     assert_eq!(only["files"], json!([]));
 }
 

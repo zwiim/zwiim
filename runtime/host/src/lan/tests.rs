@@ -17,7 +17,9 @@ use crate::identity::pairing::{KeyPairingGrant, KeyPairingInvitation};
 use crate::protocol::tests::{host, Host, HOST_TOKEN};
 use crate::tunnel::client::TunnelClient;
 use crate::tunnel::noise::TunnelError;
-use crate::tunnel::tests::{call, closed, direct, events, frame, new_device, ok, paired_device, paired_device_at, WAIT};
+use crate::tunnel::tests::{
+    call, closed, direct, events, frame, new_device, ok, paired_device, paired_device_at, WAIT,
+};
 use crate::web::shutdown::ShutdownSignal;
 
 /// A host with its LAN access runtime started (switched off), not
@@ -26,7 +28,8 @@ async fn lan_host(advertise: bool) -> (Host, Arc<ShutdownSignal>) {
     let h = host(false).await;
     h.state.lan.configure(Settings { port: 0, advertise });
     let shutdown = Arc::new(ShutdownSignal::new());
-    let router = crate::tunnel::host::router(h.state.clone(), HOST_TOKEN.to_string(), shutdown.clone());
+    let router =
+        crate::tunnel::host::router(h.state.clone(), HOST_TOKEN.to_string(), shutdown.clone());
     super::start(h.state.clone(), router, shutdown.clone());
     (h, shutdown)
 }
@@ -40,7 +43,10 @@ async fn enable(h: &Host) -> u16 {
 }
 
 async fn dial(addr: SocketAddr) -> TcpStream {
-    tokio::time::timeout(WAIT, TcpStream::connect(addr)).await.expect("connect within 5s").unwrap()
+    tokio::time::timeout(WAIT, TcpStream::connect(addr))
+        .await
+        .expect("connect within 5s")
+        .unwrap()
 }
 
 /// A device tunnel over a fresh connection. On macOS, a new test binary's
@@ -50,7 +56,11 @@ async fn tunnel(device: &DeviceIdentity, host_id: &str, addr: SocketAddr) -> Tun
     let stream = dial(addr).await;
     let noise = tokio::time::timeout(WAIT, device.connect_tunnel(stream, host_id))
         .await
-        .unwrap_or_else(|_| panic!("no handshake over {addr} within 5s (is this test binary allowed by the firewall?)"));
+        .unwrap_or_else(|_| {
+            panic!(
+                "no handshake over {addr} within 5s (is this test binary allowed by the firewall?)"
+            )
+        });
     TunnelClient::start(noise.unwrap())
 }
 
@@ -61,17 +71,28 @@ fn loopback(port: u16) -> SocketAddr {
 /// A non-loopback IPv4 address of this machine, as another device on the
 /// network would reach it.
 fn lan_address() -> Option<Ipv4Addr> {
-    if_addrs::get_if_addrs().ok()?.into_iter().find_map(|i| match i.ip() {
-        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
-        _ => None,
-    })
+    if_addrs::get_if_addrs()
+        .ok()?
+        .into_iter()
+        .find_map(|i| match i.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
+            _ => None,
+        })
 }
 
 /// The peer closed without sending a byte.
 async fn closed_silently(mut stream: TcpStream) {
     let mut buf = [0u8; 64];
-    let n = tokio::time::timeout(WAIT, stream.read(&mut buf)).await.expect("closed within 5s").unwrap_or(0);
-    assert_eq!(n, 0, "the host answered: {:?}", String::from_utf8_lossy(&buf[..n]));
+    let n = tokio::time::timeout(WAIT, stream.read(&mut buf))
+        .await
+        .expect("closed within 5s")
+        .unwrap_or(0);
+    assert_eq!(
+        n,
+        0,
+        "the host answered: {:?}",
+        String::from_utf8_lossy(&buf[..n])
+    );
 }
 
 #[tokio::test]
@@ -86,13 +107,24 @@ async fn lan_access_is_off_until_the_operator_turns_it_on() {
     assert_eq!(super::config(&h.state.db.conn).await.unwrap().enabled, true);
 
     // Operator only: no credential, a wrong one, or bad input are refused.
-    let res = h.server.post("/zwiim/v1/lan.set").json(&json!({"enabled": false})).await;
+    let res = h
+        .server
+        .post("/zwiim/v1/lan.set")
+        .json(&json!({"enabled": false}))
+        .await;
     assert_eq!(res.status_code().as_u16(), 401);
     let (status, body) = direct(&h, "lan.set", json!({"enabled": "yes"})).await;
-    assert_eq!((status, body["error"]["code"].as_str()), (400, Some("invalid_request")), "{body}");
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (400, Some("invalid_request")),
+        "{body}"
+    );
 
     let status = h.ok("lan.set", json!({"enabled": false})).await;
-    assert_eq!((status["enabled"].clone(), status["listening"].clone()), (json!(false), json!(false)));
+    assert_eq!(
+        (status["enabled"].clone(), status["listening"].clone()),
+        (json!(false), json!(false))
+    );
     let refused = TcpStream::connect(loopback(port)).await;
     assert!(refused.is_err(), "still listening on {port}");
 }
@@ -100,13 +132,20 @@ async fn lan_access_is_off_until_the_operator_turns_it_on() {
 #[tokio::test]
 async fn a_host_that_was_left_on_starts_listening_by_itself() {
     let h = host(false).await;
-    h.state.lan.configure(Settings { port: 0, advertise: false });
+    h.state.lan.configure(Settings {
+        port: 0,
+        advertise: false,
+    });
     // Stored before the runtime exists, as by an earlier run of the host.
     let status = h.ok("lan.set", json!({"enabled": true})).await;
-    assert_eq!((status["enabled"].clone(), status["listening"].clone()), (json!(true), json!(false)));
+    assert_eq!(
+        (status["enabled"].clone(), status["listening"].clone()),
+        (json!(true), json!(false))
+    );
 
     let shutdown = Arc::new(ShutdownSignal::new());
-    let router = crate::tunnel::host::router(h.state.clone(), HOST_TOKEN.to_string(), shutdown.clone());
+    let router =
+        crate::tunnel::host::router(h.state.clone(), HOST_TOKEN.to_string(), shutdown.clone());
     super::start(h.state.clone(), router, shutdown.clone());
     let deadline = tokio::time::Instant::now() + WAIT;
     while h.state.lan.listening().port.is_none() {
@@ -114,7 +153,12 @@ async fn a_host_that_was_left_on_starts_listening_by_itself() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let (device, host_id) = paired_device(&h).await;
-    let c = tunnel(&device, &host_id, loopback(h.state.lan.listening().port.unwrap())).await;
+    let c = tunnel(
+        &device,
+        &host_id,
+        loopback(h.state.lan.listening().port.unwrap()),
+    )
+    .await;
     ok(&h, &c, "host.hello", json!({})).await;
 
     // Host shutdown ends LAN tunnels and the listener.
@@ -132,14 +176,19 @@ async fn a_host_that_was_left_on_starts_listening_by_itself() {
 async fn a_paired_device_learns_where_to_dial_the_host() {
     let (h, _shutdown) = lan_host(false).await;
     // Off: nothing to dial.
-    assert_eq!(direct(&h, "host.lan_endpoint", json!({})).await, (200, json!({"endpoint": null})));
+    assert_eq!(
+        direct(&h, "host.lan_endpoint", json!({})).await,
+        (200, json!({"endpoint": null}))
+    );
 
     let port = enable(&h).await;
     let (device, host_id) = paired_device(&h).await;
     let c = tunnel(&device, &host_id, loopback(port)).await;
     let reply = ok(&h, &c, "host.lan_endpoint", json!({})).await;
     if lan_address().is_some() {
-        let endpoint = reply["endpoint"].as_object().unwrap_or_else(|| panic!("an endpoint: {reply}"));
+        let endpoint = reply["endpoint"]
+            .as_object()
+            .unwrap_or_else(|| panic!("an endpoint: {reply}"));
         assert_eq!(endpoint.len(), 2, "port and addresses only: {reply}");
         assert_eq!(endpoint["port"], port);
         let addresses = endpoint["addresses"].as_array().unwrap();
@@ -152,7 +201,10 @@ async fn a_paired_device_learns_where_to_dial_the_host() {
 
     // Off again: withdrawn.
     h.ok("lan.set", json!({"enabled": false})).await;
-    assert_eq!(direct(&h, "host.lan_endpoint", json!({})).await, (200, json!({"endpoint": null})));
+    assert_eq!(
+        direct(&h, "host.lan_endpoint", json!({})).await,
+        (200, json!({"endpoint": null}))
+    );
 }
 
 #[tokio::test]
@@ -166,11 +218,18 @@ async fn paired_devices_use_the_host_over_the_lan_port() {
     addrs.extend(lan_address().map(|ip| SocketAddr::from((ip, port))));
     for addr in addrs {
         let c = tunnel(&device, &host_id, addr).await;
-        assert_eq!(ok(&h, &c, "host.hello", json!({})).await["host_id"], host_id.as_str(), "{addr}");
+        assert_eq!(
+            ok(&h, &c, "host.hello", json!({})).await["host_id"],
+            host_id.as_str(),
+            "{addr}"
+        );
         for (op, params) in [
             ("workspace.list", json!({})),
             ("git.status", json!({"workspace_id": h.workspace_id})),
-            ("files.read", json!({"workspace_id": h.workspace_id, "path": "nope.txt"})),
+            (
+                "files.read",
+                json!({"workspace_id": h.workspace_id, "path": "nope.txt"}),
+            ),
         ] {
             let over_lan = call(&h, &c, op, params.clone()).await;
             assert_eq!(over_lan, direct(&h, op, params).await, "{op} over {addr}");
@@ -182,11 +241,19 @@ async fn paired_devices_use_the_host_over_the_lan_port() {
         // Still a device, not the operator; nothing but `/zwiim/v1`.
         for op in ["lan.set", "lan.status", "device.list", "cloud.status"] {
             let (status, body) = call(&h, &c, op, json!({"enabled": true})).await;
-            assert_eq!((status, body["error"]["code"].as_str()), (403, Some("permission_denied")), "{op}");
+            assert_eq!(
+                (status, body["error"]["code"].as_str()),
+                (403, Some("permission_denied")),
+                "{op}"
+            );
         }
         for op in ["../../api/list_folders", "../api/trusted_device_list"] {
             let (status, body) = call(&h, &c, op, json!({})).await;
-            assert_eq!((status, body["error"]["code"].as_str()), (404, Some("unknown_operation")), "{op}");
+            assert_eq!(
+                (status, body["error"]["code"].as_str()),
+                (404, Some("unknown_operation")),
+                "{op}"
+            );
         }
         c.close().await;
     }
@@ -202,24 +269,50 @@ async fn unknown_revoked_and_misled_devices_are_refused_on_the_lan() {
 
     // Knows the host's key and is on the network, but never paired.
     let (mut stranger, path) = new_device(&h);
-    let grant = KeyPairingGrant { host_id: host_id.clone(), device_id: stranger.device_id.clone() };
-    stranger.record_key_pairing(&path, &invitation, &grant).unwrap();
-    assert!(matches!(stranger.connect_tunnel(dial(addr).await, &host_id).await, Err(TunnelError::Refused)));
+    let grant = KeyPairingGrant {
+        host_id: host_id.clone(),
+        device_id: stranger.device_id.clone(),
+    };
+    stranger
+        .record_key_pairing(&path, &invitation, &grant)
+        .unwrap();
+    assert!(matches!(
+        stranger.connect_tunnel(dial(addr).await, &host_id).await,
+        Err(TunnelError::Refused)
+    ));
 
     // Revoked.
     let (device, _) = paired_device(&h).await;
-    h.ok("device.revoke", json!({"device_id": device.device_id})).await;
-    assert!(matches!(device.connect_tunnel(dial(addr).await, &host_id).await, Err(TunnelError::Refused)));
+    h.ok("device.revoke", json!({"device_id": device.device_id}))
+        .await;
+    assert!(matches!(
+        device.connect_tunnel(dial(addr).await, &host_id).await,
+        Err(TunnelError::Refused)
+    ));
 
     // Pinned another key (a host impersonating this one): no answer at all.
     let (mut misled, path, _) = paired_device_at(&h).await;
-    let wrong = KeyPairingInvitation { host_static_pubkey: HostKeys::generate().static_pubkey(), ..invitation };
-    let grant = KeyPairingGrant { host_id: host_id.clone(), device_id: misled.device_id.clone() };
+    let wrong = KeyPairingInvitation {
+        host_static_pubkey: HostKeys::generate().static_pubkey(),
+        ..invitation
+    };
+    let grant = KeyPairingGrant {
+        host_id: host_id.clone(),
+        device_id: misled.device_id.clone(),
+    };
     misled.record_key_pairing(&path, &wrong, &grant).unwrap();
-    assert!(matches!(misled.connect_tunnel(dial(addr).await, &host_id).await, Err(TunnelError::Handshake)));
+    assert!(matches!(
+        misled.connect_tunnel(dial(addr).await, &host_id).await,
+        Err(TunnelError::Handshake)
+    ));
 
     let devices = h.ok("device.list", json!({})).await["devices"].clone();
-    let seen = devices.as_array().unwrap().iter().filter(|d| !d["last_seen_at"].is_null()).count();
+    let seen = devices
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| !d["last_seen_at"].is_null())
+        .count();
     assert_eq!(seen, 0, "{devices}");
 }
 
@@ -233,10 +326,20 @@ async fn revoking_a_device_ends_its_lan_tunnel() {
     stream.send(&json!({"op": "host.subscribe"})).unwrap();
     assert_eq!(frame(&h, &mut stream).await["type"], "host.snapshot");
 
-    h.ok("device.revoke", json!({"device_id": device.device_id})).await;
-    assert_eq!(closed(&mut stream).await, (Some(4403), Some("device_revoked".into())));
-    assert!(matches!(c.request("host.hello", json!({})).await, Err(TunnelError::Closed)));
-    assert!(matches!(device.connect_tunnel(dial(addr).await, &host_id).await, Err(TunnelError::Refused)));
+    h.ok("device.revoke", json!({"device_id": device.device_id}))
+        .await;
+    assert_eq!(
+        closed(&mut stream).await,
+        (Some(4403), Some("device_revoked".into()))
+    );
+    assert!(matches!(
+        c.request("host.hello", json!({})).await,
+        Err(TunnelError::Closed)
+    ));
+    assert!(matches!(
+        device.connect_tunnel(dial(addr).await, &host_id).await,
+        Err(TunnelError::Refused)
+    ));
 }
 
 #[tokio::test]
@@ -265,7 +368,10 @@ async fn disabling_lan_access_ends_its_tunnels() {
 
     h.ok("lan.set", json!({"enabled": false})).await;
     assert_eq!(closed(&mut stream).await, (None, None));
-    assert!(matches!(c.request("host.hello", json!({})).await, Err(TunnelError::Closed)));
+    assert!(matches!(
+        c.request("host.hello", json!({})).await,
+        Err(TunnelError::Closed)
+    ));
     // Local clients are unaffected.
     h.ok("host.hello", json!({})).await;
 
@@ -295,7 +401,9 @@ async fn connections_beyond_the_limit_are_closed_on_arrival() {
                 ok(&h, &TunnelClient::start(t), "host.hello", json!({})).await;
                 break;
             }
-            Err(_) if tokio::time::Instant::now() < deadline => tokio::time::sleep(Duration::from_millis(50)).await,
+            Err(_) if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await
+            }
             Err(e) => panic!("{e:?}"),
         }
     }
@@ -317,7 +425,11 @@ fn the_advertisement_is_the_host_id_port_and_key_only() {
     txt.sort();
     assert_eq!(
         txt,
-        [("id".into(), host_id.clone()), ("pk".into(), keys.static_pubkey()), ("v".into(), "1".into())]
+        [
+            ("id".into(), host_id.clone()),
+            ("pk".into(), keys.static_pubkey()),
+            ("v".into(), "1".into())
+        ]
     );
 }
 
@@ -345,14 +457,31 @@ async fn the_host_is_found_over_mdns_and_reached_at_the_advertised_address() {
     let _ = browser.shutdown();
 
     assert_eq!(found.get_port(), port);
-    let mut txt: Vec<(String, String)> =
-        found.txt_properties.iter().map(|p| (p.key().to_string(), p.val_str().to_string())).collect();
+    let mut txt: Vec<(String, String)> = found
+        .txt_properties
+        .iter()
+        .map(|p| (p.key().to_string(), p.val_str().to_string()))
+        .collect();
     txt.sort();
     let pk = h.state.host_keys.get().unwrap().static_pubkey();
-    assert_eq!(txt, [("id".into(), host_id.clone()), ("pk".into(), pk), ("v".into(), "1".into())]);
-    let ip = found.get_addresses_v4().into_iter().next().expect("an IPv4 address");
+    assert_eq!(
+        txt,
+        [
+            ("id".into(), host_id.clone()),
+            ("pk".into(), pk),
+            ("v".into(), "1".into())
+        ]
+    );
+    let ip = found
+        .get_addresses_v4()
+        .into_iter()
+        .next()
+        .expect("an IPv4 address");
     let c = tunnel(&device, &host_id, SocketAddr::from((ip, port))).await;
-    assert_eq!(ok(&h, &c, "host.hello", json!({})).await["host_id"], host_id.as_str());
+    assert_eq!(
+        ok(&h, &c, "host.hello", json!({})).await["host_id"],
+        host_id.as_str()
+    );
 
     // Turning LAN access off withdraws the advertisement.
     h.ok("lan.set", json!({"enabled": false})).await;

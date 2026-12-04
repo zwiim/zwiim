@@ -83,7 +83,10 @@ fn github_takes_a_bearer_token_and_open_services_take_none() {
         panic!("static auth");
     };
     assert_eq!(
-        (fields[0].header.as_str(), fields[0].format.as_str()),
+        (
+            fields[0].header.as_deref().unwrap(),
+            fields[0].format.as_deref().unwrap()
+        ),
         ("Authorization", "Bearer {}")
     );
 

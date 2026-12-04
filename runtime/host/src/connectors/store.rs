@@ -943,7 +943,7 @@ fn trust(trust: Trust) -> &'static str {
 fn runtime_kind(runtime: &Runtime) -> &'static str {
     match runtime {
         Runtime::McpHttp { .. } => "mcp_http",
-        Runtime::McpStdio { .. } => "mcp_stdio",
+        Runtime::McpStdio(_) => "mcp_stdio",
     }
 }
 

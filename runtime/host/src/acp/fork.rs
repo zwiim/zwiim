@@ -545,7 +545,11 @@ mod tests {
     #[test]
     fn other_agents_have_no_fork_point() {
         let turns = vec![turn("turn-1", TurnRole::Assistant, "hello", Some("msg_01"))];
-        for agent in [AgentType::Gemini, AgentType::Grok, AgentType::Custom("acme")] {
+        for agent in [
+            AgentType::Gemini,
+            AgentType::Grok,
+            AgentType::Custom("acme"),
+        ] {
             assert!(resolve_fork_point(&turns, "turn-1", agent).is_none());
         }
     }
@@ -574,7 +578,10 @@ mod tests {
             AcpError::ForkPointRejected(_)
         ));
         // A fork at the tail has no point to refuse.
-        assert!(matches!(fork_error(invalid(), false), AcpError::Protocol(_)));
+        assert!(matches!(
+            fork_error(invalid(), false),
+            AcpError::Protocol(_)
+        ));
         assert!(matches!(
             fork_error(sacp::Error::method_not_found(), true),
             AcpError::Protocol(_)

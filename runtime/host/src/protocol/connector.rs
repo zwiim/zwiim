@@ -170,7 +170,7 @@ pub async fn view_in(
     let tools = store::listed(conn, &connector.id).await.map_err(internal)?;
     let url = match &definition.runtime {
         Runtime::McpHttp { url, .. } => url.clone(),
-        Runtime::McpStdio { .. } => String::new(),
+        Runtime::McpStdio(_) => String::new(),
     };
     let auth = match &definition.auth {
         Auth::None => "none",

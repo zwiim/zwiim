@@ -291,9 +291,13 @@ mod tests {
         .to_string();
         let messages = parse(&raw);
         assert_eq!(messages.len(), 2, "{messages:?}");
-        let HelperMessage::Step(click) = &messages[0] else { panic!("{messages:?}") };
+        let HelperMessage::Step(click) = &messages[0] else {
+            panic!("{messages:?}")
+        };
         assert_eq!(click.name, "Apply");
-        let HelperMessage::Step(password) = &messages[1] else { panic!("{messages:?}") };
+        let HelperMessage::Step(password) = &messages[1] else {
+            panic!("{messages:?}")
+        };
         assert_eq!(password.value, None);
     }
 

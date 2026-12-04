@@ -50,10 +50,9 @@ pub(super) async fn copy_ignored_files(root: &Path, worktree: &Path, patterns: &
         }
     };
     let (root, worktree) = (root.to_path_buf(), worktree.to_path_buf());
-    if let Err(e) = tokio::task::spawn_blocking(move || {
-        copy_listed(&root, &worktree, &listing, &selected)
-    })
-    .await
+    if let Err(e) =
+        tokio::task::spawn_blocking(move || copy_listed(&root, &worktree, &listing, &selected))
+            .await
     {
         tracing::warn!("[worktree] copying ignored files did not finish: {e}");
     }

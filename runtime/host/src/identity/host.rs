@@ -97,7 +97,10 @@ mod tests {
             user_id: "u-alice".into(),
             email: Some("alice@example.com".into()),
         };
-        assert!(matches!(claim(&db.conn, alice.clone()).await.unwrap(), Claim::Owned(_)));
+        assert!(matches!(
+            claim(&db.conn, alice.clone()).await.unwrap(),
+            Claim::Owned(_)
+        ));
         let bob = HostOwner {
             user_id: "u-bob".into(),
             email: None,
@@ -110,7 +113,10 @@ mod tests {
             email: Some("alice@new.example".into()),
             ..alice
         };
-        assert!(matches!(claim(&db.conn, renamed.clone()).await.unwrap(), Claim::Owned(_)));
+        assert!(matches!(
+            claim(&db.conn, renamed.clone()).await.unwrap(),
+            Claim::Owned(_)
+        ));
         assert_eq!(owner(&db.conn).await.unwrap(), Some(renamed));
     }
 }

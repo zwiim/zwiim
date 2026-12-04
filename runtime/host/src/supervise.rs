@@ -132,7 +132,10 @@ pub fn run() -> ! {
         let bundled = crate::update::install::in_app_bundle(&runtime::self_exe());
         std::process::Command::new(&exe)
             .args(&args)
-            .env(crate::update::install::ENV_BUNDLED, if bundled { "1" } else { "0" })
+            .env(
+                crate::update::install::ENV_BUNDLED,
+                if bundled { "1" } else { "0" },
+            )
             .env(runtime::ENV_SUPERVISED, "1")
             .env(runtime::ENV_RESTART_DELAY_MS, delay.to_string())
             .spawn()
@@ -150,8 +153,12 @@ pub fn run() -> ! {
             // killed at its deadline; the exit then rolls it back.
             std::thread::spawn(move || {
                 std::thread::sleep(trial_deadline());
-                if WORKER_PID.load(Ordering::SeqCst) == pid && crate::update::install::upgrade_staged() {
-                    tracing::error!("[supervise] new version did not prove itself in time; stopping it");
+                if WORKER_PID.load(Ordering::SeqCst) == pid
+                    && crate::update::install::upgrade_staged()
+                {
+                    tracing::error!(
+                        "[supervise] new version did not prove itself in time; stopping it"
+                    );
                     unsafe {
                         libc::kill(pid, libc::SIGKILL);
                     }
@@ -286,8 +293,7 @@ pub fn run() -> ! {
             // is no longer on_trial, so a second failure propagates).
             // Another Host owns the data directory: not a broken upgrade,
             // so never a reason to roll back.
-            let already_running =
-                code == i32::from(crate::host_lifecycle::EXIT_ALREADY_RUNNING);
+            let already_running = code == i32::from(crate::host_lifecycle::EXIT_ALREADY_RUNNING);
             if on_trial
                 && !already_running
                 && crate::update::install::upgrade_staged()
@@ -361,7 +367,10 @@ pub fn run() -> ! {
         let bundled = crate::update::install::in_app_bundle(&runtime::self_exe());
         let mut child = std::process::Command::new(worker_exe())
             .args(&args)
-            .env(crate::update::install::ENV_BUNDLED, if bundled { "1" } else { "0" })
+            .env(
+                crate::update::install::ENV_BUNDLED,
+                if bundled { "1" } else { "0" },
+            )
             .env(runtime::ENV_SUPERVISED, "1")
             .env(runtime::ENV_RESTART_DELAY_MS, delay.to_string())
             .spawn()

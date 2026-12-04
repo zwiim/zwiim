@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use http::HeaderName;
 
-use super::definition::{Auth, StaticField};
+use super::definition::{Auth, Placement, StaticField};
 use super::egress::Credential;
 use super::oauth;
 use super::store::CredentialStore;
@@ -199,8 +199,21 @@ fn fields(auth: &Auth) -> &[StaticField] {
 
 fn header(field: &StaticField, value: &str) -> Result<Credential, CredentialError> {
     let invalid = || CredentialError::Invalid(field.name.clone());
-    let name = HeaderName::try_from(field.header.as_str()).map_err(|_| invalid())?;
-    Credential::new(name, &field.format.replacen("{}", value, 1)).map_err(|_| invalid())
+    let (Some(name), Some(format)) = (&field.header, &field.format) else {
+        return Err(invalid());
+    };
+    let name = HeaderName::try_from(name.as_str()).map_err(|_| invalid())?;
+    Credential::new(name, &format.replacen("{}", value, 1)).map_err(|_| invalid())
+}
+
+/// Whether `value` can be what `field` carries: a header value, or an
+/// environment variable of a local server's child.
+fn fits(field: &StaticField, value: &str) -> Result<(), CredentialError> {
+    match field.placement {
+        Placement::Header => header(field, value).map(drop),
+        Placement::Env if !value.contains('\0') => Ok(()),
+        Placement::Env => Err(CredentialError::Invalid(field.name.clone())),
+    }
 }
 
 /// Stores the values the user entered for `auth`'s fields. Every value is
@@ -244,7 +257,7 @@ fn checked<'a>(
             .map(|v| v.trim())
             .filter(|v| !v.is_empty())
             .ok_or_else(|| CredentialError::Missing(field.name.clone()))?;
-        header(field, value)?;
+        fits(field, value)?;
         checked.push((field, value));
     }
     Ok(checked)
@@ -257,7 +270,11 @@ pub fn credential(
     connector_id: &str,
     auth: &Auth,
 ) -> Result<Option<Credential>, CredentialError> {
-    let Some(field) = fields(auth).first() else {
+    // Environment fields go to a local server's child, not onto a request.
+    let Some(field) = fields(auth)
+        .iter()
+        .find(|f| f.placement == Placement::Header)
+    else {
         return Ok(None);
     };
     let value = store

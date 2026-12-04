@@ -79,7 +79,7 @@ impl UpstreamFactory for McpFactory {
                 let upstream = McpUpstream::connect_http(&url, egress, source).await?;
                 Ok(Arc::new(upstream))
             }
-            Runtime::McpStdio { .. } => Err(ConnectorError::Protocol(
+            Runtime::McpStdio(_) => Err(ConnectorError::Protocol(
                 "local connectors need Zwiim's sandbox, which isn't available yet".into(),
             )),
         }

@@ -75,7 +75,10 @@ fn save_bytes(root: &Path, data_b64: &str, mime_type: &str) -> Option<Value> {
     let dest = root.join(&path);
     if !dest.is_file() {
         if let Err(e) = write(root, &dest, &name, &bytes) {
-            warn!("[agent-images] image omitted: could not write {}: {e}", dest.display());
+            warn!(
+                "[agent-images] image omitted: could not write {}: {e}",
+                dest.display()
+            );
             return None;
         }
     }
@@ -106,7 +109,12 @@ fn write(root: &Path, dest: &Path, name: &str, bytes: &[u8]) -> std::io::Result<
 
 fn exclude_zwiim(root: &Path) {
     let Ok(out) = crate::process::std_command("git")
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"])
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+        ])
         .current_dir(root)
         .output()
     else {
@@ -126,7 +134,11 @@ fn exclude_zwiim(root: &Path) {
 /// it names an image file really inside `root`; symlinks are resolved first.
 pub fn source_in(root: &Path, path: &str) -> Option<String> {
     let p = Path::new(path);
-    let rel = if p.is_absolute() { p.strip_prefix(root).ok()? } else { p };
+    let rel = if p.is_absolute() {
+        p.strip_prefix(root).ok()?
+    } else {
+        p
+    };
     if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return None;
     }
@@ -143,7 +155,12 @@ pub fn source_in(root: &Path, path: &str) -> Option<String> {
 
 /// One image as a block: from its source file when that is in the
 /// workspace, else a copy.
-pub fn one(root: Option<&str>, data_b64: &str, mime_type: &str, source: Option<&str>) -> Option<Value> {
+pub fn one(
+    root: Option<&str>,
+    data_b64: &str,
+    mime_type: &str,
+    source: Option<&str>,
+) -> Option<Value> {
     let Some(root) = root else {
         warn!("[agent-images] image omitted: session has no workspace");
         return None;
@@ -160,7 +177,10 @@ pub fn one(root: Option<&str>, data_b64: &str, mime_type: &str, source: Option<&
 /// exactly one (a multi-page PDF read returns one image per page).
 pub fn project(root: Option<&str>, images: &[ImageData], source: Option<&str>) -> Vec<Value> {
     let source = if images.len() == 1 { source } else { None };
-    images.iter().filter_map(|i| one(root, &i.data, &i.mime_type, source)).collect()
+    images
+        .iter()
+        .filter_map(|i| one(root, &i.data, &i.mime_type, source))
+        .collect()
 }
 
 #[cfg(test)]
@@ -183,7 +203,11 @@ mod tests {
             .env("GIT_COMMITTER_EMAIL", "t@example.com")
             .output()
             .unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
@@ -192,7 +216,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = save(dir.path(), PNG, "image/png").expect("saved");
         let path = a["path"].as_str().unwrap().to_string();
-        assert!(path.starts_with(".zwiim/images/") && path.ends_with(".png"), "{path}");
+        assert!(
+            path.starts_with(".zwiim/images/") && path.ends_with(".png"),
+            "{path}"
+        );
         assert_eq!(a["name"].as_str().unwrap().len(), 16 + 4);
         assert_eq!(a["mime_type"], "image/png");
         let file = dir.path().join(&path);
@@ -200,9 +227,16 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         let b = save(dir.path(), PNG, "image/png").expect("saved again");
         assert_eq!(a, b);
-        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), before, "not rewritten");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            before,
+            "not rewritten"
+        );
         // No .part left behind.
-        let names: Vec<_> = std::fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let names: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert_eq!(names.len(), 1, "{names:?}");
     }
 
@@ -213,7 +247,10 @@ mod tests {
         let file = dir.path().join(first["path"].as_str().unwrap());
         std::fs::remove_file(&file).unwrap();
         // Another subscriber's in-flight temp file sits where a shared name would go.
-        std::fs::create_dir(file.with_file_name(format!(".{}.part", first["name"].as_str().unwrap()))).unwrap();
+        std::fs::create_dir(
+            file.with_file_name(format!(".{}.part", first["name"].as_str().unwrap())),
+        )
+        .unwrap();
         let threads: Vec<_> = (0..8)
             .map(|_| {
                 let root = dir.path().to_path_buf();
@@ -223,7 +260,12 @@ mod tests {
         for t in threads {
             assert_eq!(t.join().unwrap().as_ref(), Some(&first));
         }
-        assert_eq!(std::fs::read(&file).unwrap(), base64::engine::general_purpose::STANDARD.decode(PNG).unwrap());
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            base64::engine::general_purpose::STANDARD
+                .decode(PNG)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -238,7 +280,9 @@ mod tests {
     async fn saving_on_a_runtime_worker_succeeds() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
-        let v = tokio::spawn(async move { save(&root, PNG, "image/png") }).await.unwrap();
+        let v = tokio::spawn(async move { save(&root, PNG, "image/png") })
+            .await
+            .unwrap();
         assert!(v.is_some());
     }
 
@@ -276,12 +320,21 @@ mod tests {
         let abs = dir.path().join("shots/a.png");
         let root = dir.path().to_str().unwrap();
         let v = one(Some(root), PNG, "image/png", abs.to_str()).unwrap();
-        assert_eq!(v, serde_json::json!({"name": "a.png", "mime_type": "image/png", "path": "shots/a.png"}));
+        assert_eq!(
+            v,
+            serde_json::json!({"name": "a.png", "mime_type": "image/png", "path": "shots/a.png"})
+        );
         assert!(!dir.path().join(".zwiim/images").exists(), "no copy");
         // The same read from outside the worktree is copied.
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("b.png"), b"x").unwrap();
-        let v = one(Some(root), PNG, "image/png", outside.path().join("b.png").to_str()).unwrap();
+        let v = one(
+            Some(root),
+            PNG,
+            "image/png",
+            outside.path().join("b.png").to_str(),
+        )
+        .unwrap();
         assert!(v["path"].as_str().unwrap().starts_with(".zwiim/images/"));
     }
 
@@ -292,11 +345,19 @@ mod tests {
         std::fs::write(outside.path().join("o.png"), b"x").unwrap();
         std::fs::write(dir.path().join("notes.txt"), b"x").unwrap();
         #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.path().join("o.png"), dir.path().join("link.png")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("o.png"), dir.path().join("link.png"))
+            .unwrap();
         let root = dir.path();
         assert_eq!(source_in(root, "../o.png"), None);
-        assert_eq!(source_in(root, outside.path().join("o.png").to_str().unwrap()), None);
-        assert_eq!(source_in(root, "link.png"), None, "symlink out of the worktree");
+        assert_eq!(
+            source_in(root, outside.path().join("o.png").to_str().unwrap()),
+            None
+        );
+        assert_eq!(
+            source_in(root, "link.png"),
+            None,
+            "symlink out of the worktree"
+        );
         assert_eq!(source_in(root, "notes.txt"), None, "not an image");
         assert_eq!(source_in(root, "absent.png"), None, "not a file");
     }
@@ -310,8 +371,14 @@ mod tests {
         git(&repo, &["init", "-q", "-b", "main"]);
         git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
         let wt = dir.path().join("wt");
-        git(&repo, &["worktree", "add", "-q", "-b", "w", wt.to_str().unwrap()]);
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "w", wt.to_str().unwrap()],
+        );
         save(&wt, PNG, "image/png").expect("saved");
-        assert_eq!(git(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        assert_eq!(
+            git(&wt, &["status", "--porcelain", "--untracked-files=all"]),
+            ""
+        );
     }
 }

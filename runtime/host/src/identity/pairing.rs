@@ -133,7 +133,11 @@ impl PairingInvitations {
         }
     }
 
-    pub fn create_for_key(&self, host_id: String, host_static_pubkey: String) -> KeyPairingInvitation {
+    pub fn create_for_key(
+        &self,
+        host_id: String,
+        host_static_pubkey: String,
+    ) -> KeyPairingInvitation {
         self.create_for_key_at(host_id, host_static_pubkey, Utc::now())
     }
 
@@ -290,21 +294,37 @@ mod tests {
         let payload = serde_json::to_value(&inv).unwrap();
         let mut fields: Vec<_> = payload.as_object().unwrap().keys().cloned().collect();
         fields.sort();
-        assert_eq!(fields, ["code", "expires_at", "host_id", "host_static_pubkey", "v"]);
+        assert_eq!(
+            fields,
+            ["code", "expires_at", "host_id", "host_static_pubkey", "v"]
+        );
 
         let claim = key_claim(&inv, "dev-1", 1);
         let key = claim.device_pubkey.clone();
-        let grant = pair_device(&db.conn, &invitations, "host".into(), claim).await.unwrap();
-        assert_eq!((grant.host_id.as_str(), grant.device_id.as_str()), ("host", "dev-1"));
+        let grant = pair_device(&db.conn, &invitations, "host".into(), claim)
+            .await
+            .unwrap();
         assert_eq!(
-            trusted_devices::authenticate_key(&db.conn, &key).await.unwrap().as_deref(),
+            (grant.host_id.as_str(), grant.device_id.as_str()),
+            ("host", "dev-1")
+        );
+        assert_eq!(
+            trusted_devices::authenticate_key(&db.conn, &key)
+                .await
+                .unwrap()
+                .as_deref(),
             Some("dev-1")
         );
 
         // Reused code.
-        let err = pair_device(&db.conn, &invitations, "host".into(), key_claim(&inv, "dev-2", 2))
-            .await
-            .unwrap_err();
+        let err = pair_device(
+            &db.conn,
+            &invitations,
+            "host".into(),
+            key_claim(&inv, "dev-2", 2),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err.code, AppErrorCode::PermissionDenied));
         assert_eq!(
             trusted_devices::authenticate_key(&db.conn, &key_claim(&inv, "dev-2", 2).device_pubkey)
@@ -321,9 +341,15 @@ mod tests {
         let now = Utc::now();
         let inv = invitations.create_for_key_at("host".into(), "k".into(), now);
         let later = now + Duration::seconds(INVITATION_TTL_SECS);
-        let err = pair_device_at(&db.conn, &invitations, "host".into(), key_claim(&inv, "dev-1", 1), later)
-            .await
-            .unwrap_err();
+        let err = pair_device_at(
+            &db.conn,
+            &invitations,
+            "host".into(),
+            key_claim(&inv, "dev-1", 1),
+            later,
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err.code, AppErrorCode::PermissionDenied));
     }
 
@@ -334,11 +360,16 @@ mod tests {
 
         // A v2 code cannot mint a bearer credential…
         let v2 = key_invitation(&invitations);
-        let err = claim(&db.conn, &invitations, "host".into(), PairingClaim {
-            code: v2.code.clone(),
-            device_id: "dev-1".into(),
-            device_name: None,
-        })
+        let err = claim(
+            &db.conn,
+            &invitations,
+            "host".into(),
+            PairingClaim {
+                code: v2.code.clone(),
+                device_id: "dev-1".into(),
+                device_name: None,
+            },
+        )
         .await
         .unwrap_err();
         assert!(matches!(err.code, AppErrorCode::PermissionDenied));
@@ -347,7 +378,9 @@ mod tests {
         let v1 = invitations.create("host".into(), vec![]);
         let mut via_v1 = key_claim(&v2, "dev-1", 1);
         via_v1.code = v1.code;
-        let err = pair_device(&db.conn, &invitations, "host".into(), via_v1).await.unwrap_err();
+        let err = pair_device(&db.conn, &invitations, "host".into(), via_v1)
+            .await
+            .unwrap_err();
         assert!(matches!(err.code, AppErrorCode::PermissionDenied));
     }
 
@@ -359,26 +392,48 @@ mod tests {
 
         let mut bad_key = key_claim(&inv, "dev-1", 1);
         bad_key.device_pubkey = "short".into();
-        let err = pair_device(&db.conn, &invitations, "host".into(), bad_key).await.unwrap_err();
-        assert!(matches!(err.code, AppErrorCode::InvalidInput));
-        let err = pair_device(&db.conn, &invitations, "host".into(), key_claim(&inv, "bad id", 1))
+        let err = pair_device(&db.conn, &invitations, "host".into(), bad_key)
             .await
             .unwrap_err();
+        assert!(matches!(err.code, AppErrorCode::InvalidInput));
+        let err = pair_device(
+            &db.conn,
+            &invitations,
+            "host".into(),
+            key_claim(&inv, "bad id", 1),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err.code, AppErrorCode::InvalidInput));
 
         // A key already paired as another device is refused, also without
         // burning the invitation.
-        trusted_devices::register_key(&db.conn, "dev-0", "Old", &key_claim(&inv, "x", 1).device_pubkey)
-            .await
-            .unwrap();
-        let err = pair_device(&db.conn, &invitations, "host".into(), key_claim(&inv, "dev-1", 1))
-            .await
-            .unwrap_err();
+        trusted_devices::register_key(
+            &db.conn,
+            "dev-0",
+            "Old",
+            &key_claim(&inv, "x", 1).device_pubkey,
+        )
+        .await
+        .unwrap();
+        let err = pair_device(
+            &db.conn,
+            &invitations,
+            "host".into(),
+            key_claim(&inv, "dev-1", 1),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err.code, AppErrorCode::AlreadyExists));
 
-        pair_device(&db.conn, &invitations, "host".into(), key_claim(&inv, "dev-1", 2))
-            .await
-            .unwrap();
+        pair_device(
+            &db.conn,
+            &invitations,
+            "host".into(),
+            key_claim(&inv, "dev-1", 2),
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

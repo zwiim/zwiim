@@ -19,7 +19,11 @@ impl MigrationTrait for Migration {
             .alter_table(
                 Table::alter()
                     .table(SessionForks::Table)
-                    .add_column(ColumnDef::new(SessionForks::PendingTranscript).string().null())
+                    .add_column(
+                        ColumnDef::new(SessionForks::PendingTranscript)
+                            .string()
+                            .null(),
+                    )
                     .to_owned(),
             )
             .await?;
@@ -112,8 +116,16 @@ mod tests {
         .expect("a link from before");
 
         Migration.up(&manager).await.expect("run migration up");
-        for column in ["pending_transcript", "transcript_sent", "notice_owed", "pending_options"] {
-            assert!(manager.has_column("session_forks", column).await.expect("has column"));
+        for column in [
+            "pending_transcript",
+            "transcript_sent",
+            "notice_owed",
+            "pending_options",
+        ] {
+            assert!(manager
+                .has_column("session_forks", column)
+                .await
+                .expect("has column"));
         }
         let owes = conn
             .execute_unprepared(
@@ -126,7 +138,10 @@ mod tests {
         assert_eq!(owes.rows_affected(), 1);
 
         Migration.down(&manager).await.expect("run migration down");
-        assert!(!manager.has_column("session_forks", "notice_owed").await.expect("has column"));
+        assert!(!manager
+            .has_column("session_forks", "notice_owed")
+            .await
+            .expect("has column"));
         let links = conn
             .execute_unprepared("UPDATE session_forks SET source_turn_id = source_turn_id")
             .await

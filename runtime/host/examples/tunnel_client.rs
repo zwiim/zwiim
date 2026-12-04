@@ -89,24 +89,37 @@ async fn pair(device: &mut DeviceIdentity, path: &PathBuf) -> Result<String, Err
         .json()
         .await?;
     device.record_key_pairing(path, &invite, &grant)?;
-    println!("paired as device {} with host {}", device.device_id, invite.host_id);
+    println!(
+        "paired as device {} with host {}",
+        device.device_id, invite.host_id
+    );
     Ok(invite.host_id)
 }
 
 /// The account, when the tunnel goes through Zwiim Cloud.
 fn cloud() -> Result<Option<CloudAccount>, Error> {
-    let Ok(url) = std::env::var("ZWIIM_CLOUD_URL") else { return Ok(None) };
+    let Ok(url) = std::env::var("ZWIIM_CLOUD_URL") else {
+        return Ok(None);
+    };
     let tls = Tls::from_env()?;
-    Ok(Some(CloudAccount::new(&url, &env("ZWIIM_CLOUD_JWT")?, tls)?))
+    Ok(Some(CloudAccount::new(
+        &url,
+        &env("ZWIIM_CLOUD_JWT")?,
+        tls,
+    )?))
 }
 
 async fn connect(device: &DeviceIdentity, host_id: &str) -> Result<TunnelClient, Error> {
     if let Some(account) = cloud()? {
         let io = account.connect(host_id).await?;
-        return Ok(TunnelClient::start(device.connect_tunnel(io, host_id).await?));
+        return Ok(TunnelClient::start(
+            device.connect_tunnel(io, host_id).await?,
+        ));
     }
     let stream = tokio::net::TcpStream::connect(env("ZWIIM_TUNNEL_ADDR")?).await?;
-    Ok(TunnelClient::start(device.connect_tunnel(stream, host_id).await?))
+    Ok(TunnelClient::start(
+        device.connect_tunnel(stream, host_id).await?,
+    ))
 }
 
 struct Session<'a> {
@@ -119,19 +132,25 @@ impl Session<'_> {
         let (status, body) = self.client.request(op, body).await?;
         let text = body.to_string();
         if leaks_a_path(&text) {
-            self.report.check(&format!("{op} leaks no host path"), false, &text);
+            self.report
+                .check(&format!("{op} leaks no host path"), false, &text);
         }
         Ok((status, body))
     }
 
     async fn ok(&mut self, op: &str, body: Value) -> Result<Value, Error> {
         let (status, body) = self.call(op, body).await?;
-        self.report.check(op, status == 200, format!("{status} {body}"));
+        self.report
+            .check(op, status == 200, format!("{status} {body}"));
         Ok(body)
     }
 }
 
-async fn next_frame(stream: &mut EventStream, report: &mut Report, secs: u64) -> Result<Value, Error> {
+async fn next_frame(
+    stream: &mut EventStream,
+    report: &mut Report,
+    secs: u64,
+) -> Result<Value, Error> {
     match tokio::time::timeout(Duration::from_secs(secs), stream.recv()).await {
         Ok(Some(StreamEvent::Frame(text))) => {
             if leaks_a_path(&text) {
@@ -148,7 +167,10 @@ async fn next_frame(stream: &mut EventStream, report: &mut Report, secs: u64) ->
 }
 
 /// Frames until the agent's turn completes; returns the text and last seq.
-async fn run_turn(stream: &mut EventStream, report: &mut Report) -> Result<(String, u64, String), Error> {
+async fn run_turn(
+    stream: &mut EventStream,
+    report: &mut Report,
+) -> Result<(String, u64, String), Error> {
     let (mut text, mut seq) = (String::new(), 0);
     loop {
         let frame = next_frame(stream, report, 120).await?;
@@ -158,9 +180,14 @@ async fn run_turn(stream: &mut EventStream, report: &mut Report) -> Result<(Stri
         let event = &frame["event"];
         seq = event["seq"].as_u64().unwrap_or(seq);
         match event["type"].as_str() {
-            Some("agent.message_delta") => text.push_str(event["payload"]["text"].as_str().unwrap_or("")),
+            Some("agent.message_delta") => {
+                text.push_str(event["payload"]["text"].as_str().unwrap_or(""))
+            }
             Some("agent.turn_complete") => {
-                let stop = event["payload"]["stop_reason"].as_str().unwrap_or("").to_string();
+                let stop = event["payload"]["stop_reason"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
                 return Ok((text, seq, stop));
             }
             Some("agent.error") => return Err(format!("agent error: {event}").into()),
@@ -190,12 +217,22 @@ async fn main() -> Result<(), Error> {
     }
     let client = connect(&device, &host_id).await?;
     report.check("noise handshake", true, "");
-    let mut s = Session { client: &client, report: &mut report };
+    let mut s = Session {
+        client: &client,
+        report: &mut report,
+    };
 
     let hello = s.ok("host.hello", json!({})).await?;
-    s.report.check("host.hello host_id", hello["host_id"] == host_id.as_str(), &hello);
+    s.report.check(
+        "host.hello host_id",
+        hello["host_id"] == host_id.as_str(),
+        &hello,
+    );
     let workspaces = s.ok("workspace.list", json!({})).await?;
-    let wid = workspaces[0]["workspace_id"].as_str().ok_or("no workspace")?.to_string();
+    let wid = workspaces[0]["workspace_id"]
+        .as_str()
+        .ok_or("no workspace")?
+        .to_string();
     s.ok("workspace.open", json!({"workspace_id": wid})).await?;
     let tree = s.ok("workspace.tree", json!({"workspace_id": wid})).await?;
     let file = tree
@@ -204,31 +241,57 @@ async fn main() -> Result<(), Error> {
         .and_then(|e| e["path"].as_str())
         .map(str::to_string);
     if let Some(file) = file {
-        let read = s.ok("files.read", json!({"workspace_id": wid, "path": file})).await?;
-        s.report.check("files.read content", read["content"].is_string(), &read);
+        let read = s
+            .ok("files.read", json!({"workspace_id": wid, "path": file}))
+            .await?;
+        s.report
+            .check("files.read content", read["content"].is_string(), &read);
     }
     s.ok("git.status", json!({"workspace_id": wid})).await?;
-    let log = s.ok("git.log", json!({"workspace_id": wid, "limit": 3})).await?;
-    s.report.check("git.log entries", log["entries"].is_array(), &log);
+    let log = s
+        .ok("git.log", json!({"workspace_id": wid, "limit": 3}))
+        .await?;
+    s.report
+        .check("git.log entries", log["entries"].is_array(), &log);
     let (status, denied) = s.call("device.list", json!({})).await?;
-    s.report.check("device.list needs local host authority", status == 403, format!("{status} {denied}"));
+    s.report.check(
+        "device.list needs local host authority",
+        status == 403,
+        format!("{status} {denied}"),
+    );
     let (status, unknown) = s.call("../../api/list_folders", json!({})).await?;
-    s.report.check("legacy /api unreachable", status == 404, format!("{status} {unknown}"));
+    s.report.check(
+        "legacy /api unreachable",
+        status == 404,
+        format!("{status} {unknown}"),
+    );
 
     // Host feed + terminal events.
-    let mut feed = client.open_events().await?.map_err(|(s, b)| format!("{s} {b}"))?;
+    let mut feed = client
+        .open_events()
+        .await?
+        .map_err(|(s, b)| format!("{s} {b}"))?;
     feed.send(&json!({"op": "host.subscribe"}))?;
     let snapshot = next_frame(&mut feed, s.report, 10).await?;
-    s.report.check("host.snapshot", snapshot["type"] == "host.snapshot", &snapshot);
+    s.report.check(
+        "host.snapshot",
+        snapshot["type"] == "host.snapshot",
+        &snapshot,
+    );
     let tid = s
-        .ok("terminal.spawn", json!({"workspace_id": wid, "shell": "/bin/sh"}))
+        .ok(
+            "terminal.spawn",
+            json!({"workspace_id": wid, "shell": "/bin/sh"}),
+        )
         .await?["terminal_id"]
         .as_str()
         .ok_or("no terminal_id")?
         .to_string();
     loop {
         let f = next_frame(&mut feed, s.report, 10).await?;
-        if f["event"]["type"] == "terminal.changed" && f["event"]["payload"]["terminal"]["terminal_id"] == tid.as_str() {
+        if f["event"]["type"] == "terminal.changed"
+            && f["event"]["payload"]["terminal"]["terminal_id"] == tid.as_str()
+        {
             s.report.check("host.event terminal.changed", true, "");
             break;
         }
@@ -236,7 +299,11 @@ async fn main() -> Result<(), Error> {
     feed.send(&json!({"op": "terminal.subscribe", "terminal_id": tid}))?;
     feed.send(&json!({"op": "ping"}))?;
     while next_frame(&mut feed, s.report, 10).await?["type"] != "pong" {}
-    s.ok("terminal.write", json!({"terminal_id": tid, "data": "echo zw-$((40+2)); exit\n"})).await?;
+    s.ok(
+        "terminal.write",
+        json!({"terminal_id": tid, "data": "echo zw-$((40+2)); exit\n"}),
+    )
+    .await?;
     let mut output = String::new();
     loop {
         let f = next_frame(&mut feed, s.report, 10).await?;
@@ -248,7 +315,11 @@ async fn main() -> Result<(), Error> {
             _ => {}
         }
     }
-    s.report.check("terminal output through the tunnel", output.contains("zw-42"), &output);
+    s.report.check(
+        "terminal output through the tunnel",
+        output.contains("zw-42"),
+        &output,
+    );
     feed.close();
 
     // A real agent session, then a reconnect that resumes from its cursors.
@@ -259,19 +330,35 @@ async fn main() -> Result<(), Error> {
                 json!({"workspace_id": wid, "agent": agent, "blocks": [{"type": "text", "text": "Reply with exactly the single word: pong"}]}),
             )
             .await?;
-        let sid = start["session_id"].as_str().ok_or("no session_id")?.to_string();
-        let mut events = client.open_events().await?.map_err(|(s, b)| format!("{s} {b}"))?;
-        events.send(&json!({"op": "session.subscribe", "subscription_id": "a", "session_id": sid}))?;
+        let sid = start["session_id"]
+            .as_str()
+            .ok_or("no session_id")?
+            .to_string();
+        let mut events = client
+            .open_events()
+            .await?
+            .map_err(|(s, b)| format!("{s} {b}"))?;
+        events
+            .send(&json!({"op": "session.subscribe", "subscription_id": "a", "session_id": sid}))?;
         let snap = next_frame(&mut events, s.report, 10).await?;
-        s.report.check("session snapshot", snap["type"] == "snapshot", &snap);
+        s.report
+            .check("session snapshot", snap["type"] == "snapshot", &snap);
         let epoch = snap["epoch"].as_str().unwrap_or("").to_string();
         let (text, _, stop) = run_turn(&mut events, s.report).await?;
-        s.report.check("session.start turn", text.to_lowercase().contains("pong"), format!("{stop} {text:?}"));
+        s.report.check(
+            "session.start turn",
+            text.to_lowercase().contains("pong"),
+            format!("{stop} {text:?}"),
+        );
 
         s.ok("session.send", json!({"session_id": sid, "blocks": [{"type": "text", "text": "Reply with exactly the single word: again"}]}))
             .await?;
         let (text, seq, stop) = run_turn(&mut events, s.report).await?;
-        s.report.check("session.send turn", text.to_lowercase().contains("again"), format!("{stop} {text:?}"));
+        s.report.check(
+            "session.send turn",
+            text.to_lowercase().contains("again"),
+            format!("{stop} {text:?}"),
+        );
         let history = s.ok("session.history", json!({"session_id": sid})).await?;
         s.report.check(
             "session.history",
@@ -283,7 +370,10 @@ async fn main() -> Result<(), Error> {
         drop(events);
         client.close().await;
         let client = connect(&device, &host_id).await?;
-        let mut events = client.open_events().await?.map_err(|(s, b)| format!("{s} {b}"))?;
+        let mut events = client
+            .open_events()
+            .await?
+            .map_err(|(s, b)| format!("{s} {b}"))?;
         let since = seq.saturating_sub(3);
         events.send(&json!({"op": "session.subscribe", "subscription_id": "b", "session_id": sid, "since_seq": since, "epoch": epoch}))?;
         let replay = next_frame(&mut events, &mut report, 10).await?;
@@ -295,7 +385,11 @@ async fn main() -> Result<(), Error> {
         );
         events.send(&json!({"op": "session.subscribe", "subscription_id": "c", "session_id": sid, "since_seq": since, "epoch": "0000000000000000"}))?;
         let stale = next_frame(&mut events, &mut report, 10).await?;
-        report.check("stale epoch falls back to a snapshot", stale["type"] == "snapshot", &stale["type"]);
+        report.check(
+            "stale epoch falls back to a snapshot",
+            stale["type"] == "snapshot",
+            &stale["type"],
+        );
         events.close();
         client.close().await;
     } else {

@@ -28,7 +28,9 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
-use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, protocol::CloseFrame, Message};
+use tokio_tungstenite::tungstenite::{
+    self, client::IntoClientRequest, protocol::CloseFrame, Message,
+};
 use tower::ServiceExt;
 
 use super::envelope::Envelope;
@@ -37,7 +39,9 @@ use crate::app_state::AppState;
 use crate::identity::pairing::{self, KeyPairingClaim};
 use crate::identity::trusted_devices;
 use crate::protocol::error::ZwiimError;
-use crate::web::auth::{device_revoked, ConnectionPath, Principal, TunnelPeer, WS_CLOSE_DEVICE_REVOKED};
+use crate::web::auth::{
+    device_revoked, ConnectionPath, Principal, TunnelPeer, WS_CLOSE_DEVICE_REVOKED,
+};
 use crate::web::shutdown::ShutdownSignal;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -67,7 +71,10 @@ pub struct PairingHello {
 /// The `/zwiim/v1` router alone, with the extensions its handlers need.
 pub fn router(state: Arc<AppState>, token: String, shutdown: Arc<ShutdownSignal>) -> Router {
     Router::new()
-        .nest("/zwiim/v1", crate::protocol::router(token, state.db.conn.clone()))
+        .nest(
+            "/zwiim/v1",
+            crate::protocol::router(token, state.db.conn.clone()),
+        )
         .layer(Extension(state))
         .layer(Extension(shutdown))
 }
@@ -138,7 +145,9 @@ pub async fn serve<S>(
 
     tracing::info!("[tunnel] device {device_id} connected");
     let router = router
-        .layer(Extension(TunnelPeer { device_id: device_id.clone() }))
+        .layer(Extension(TunnelPeer {
+            device_id: device_id.clone(),
+        }))
         .layer(Extension(path));
     let revoked = device_revoked(
         Some(Principal::Device(device_id.clone())),
@@ -256,7 +265,9 @@ async fn run<S>(
 fn is_operation(op: &str) -> bool {
     !op.is_empty()
         && op.len() <= 64
-        && op.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+        && op
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
 }
 
 fn error_body(e: ZwiimError) -> (u16, Value) {
@@ -307,7 +318,9 @@ async fn event_stream(
     });
     let _abort_connection = AbortOnDrop(connection);
 
-    let mut upgrade = EVENTS_PATH.into_client_request().expect("valid events request");
+    let mut upgrade = EVENTS_PATH
+        .into_client_request()
+        .expect("valid events request");
     upgrade.headers_mut().insert(
         http::header::SEC_WEBSOCKET_PROTOCOL,
         http::HeaderValue::from_static(crate::protocol::ws::ZWIIM_EVENTS_PROTOCOL),
@@ -320,17 +333,37 @@ async fn event_stream(
                 .body()
                 .as_deref()
                 .and_then(|b| serde_json::from_slice(b).ok());
-            let _ = out.send(Envelope::WsOpen { id, status: Some(status), body }).await;
+            let _ = out
+                .send(Envelope::WsOpen {
+                    id,
+                    status: Some(status),
+                    body,
+                })
+                .await;
             return;
         }
         Err(e) => {
             tracing::info!("[tunnel] event stream failed to open: {e}");
             let (status, body) = error_body(ZwiimError::internal());
-            let _ = out.send(Envelope::WsOpen { id, status: Some(status), body: Some(body) }).await;
+            let _ = out
+                .send(Envelope::WsOpen {
+                    id,
+                    status: Some(status),
+                    body: Some(body),
+                })
+                .await;
             return;
         }
     };
-    if out.send(Envelope::WsOpen { id, status: Some(101), body: None }).await.is_err() {
+    if out
+        .send(Envelope::WsOpen {
+            id,
+            status: Some(101),
+            body: None,
+        })
+        .await
+        .is_err()
+    {
         return;
     }
 

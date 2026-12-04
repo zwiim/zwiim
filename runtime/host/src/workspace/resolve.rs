@@ -475,7 +475,12 @@ mod tests {
 
         assert_eq!(
             next_prompt(&r, &mgr, &launcher, &sid).await,
-            next_with(&[unresolved_notice("origin/main", None, &[], &["a.txt".into()])])
+            next_with(&[unresolved_notice(
+                "origin/main",
+                None,
+                &[],
+                &["a.txt".into()]
+            )])
         );
         // The merge tree reads clean, but the markers keep the workspace
         // showing conflicts.

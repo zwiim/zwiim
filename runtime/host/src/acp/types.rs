@@ -232,7 +232,10 @@ impl AsyncTaskDelta {
     pub fn to_record(&self) -> AsyncTaskRecord {
         AsyncTaskRecord {
             task_id: self.task_id.clone(),
-            name: self.name.clone().unwrap_or_else(|| "Background task".into()),
+            name: self
+                .name
+                .clone()
+                .unwrap_or_else(|| "Background task".into()),
             task_type: self.task_type.clone().unwrap_or_else(|| "task".into()),
             description: self.description.clone().unwrap_or_default(),
             show_in_transcript: self.show_in_transcript.unwrap_or(true),
@@ -329,10 +332,7 @@ pub fn async_task_state_is_terminal(state: &str) -> bool {
 pub enum AcpEvent {
     /// An image the agent put in its message (an ACP `agent_message_chunk`
     /// with image content). Main thread only; sub-agent images are dropped.
-    ContentImage {
-        data: String,
-        mime_type: String,
-    },
+    ContentImage { data: String, mime_type: String },
     /// Agent returned text content (streaming delta)
     ContentDelta {
         text: String,
@@ -642,7 +642,10 @@ pub enum AcpEvent {
     AvailableCommands { commands: Vec<AvailableCommandInfo> },
     /// Session usage/context window updated during conversation. `None`: the
     /// agent sent `null` for that field (Zwiim: not reported, never 0).
-    UsageUpdate { used: Option<u64>, size: Option<u64> },
+    UsageUpdate {
+        used: Option<u64>,
+        size: Option<u64>,
+    },
     /// The token counts the agent reported for the turn that just ended (the
     /// ACP prompt response's `usage`). Optional fields: not reported.
     TurnUsage {
@@ -850,10 +853,7 @@ pub enum AcpEvent {
     /// clear its "restart to apply" banner. Carried into `SessionState` so a
     /// snapshot attach (web reconnect, window refresh, new tile) recovers the
     /// staleness the one-shot event won't replay for it.
-    SessionConfigStale {
-        stale: bool,
-        kind: ConfigStaleKind,
-    },
+    SessionConfigStale { stale: bool, kind: ConfigStaleKind },
 }
 
 /// One background task settled by a `<task-notification>` transcript record,

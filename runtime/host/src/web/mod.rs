@@ -927,7 +927,7 @@ pub(crate) async fn do_start_web_server_tauri(
         clones: Arc::new(crate::workspace::clone::CloneJobs::new(
             crate::workspace::clone::RETENTION,
         )),
-           keep_awake: Default::default(),
+        keep_awake: Default::default(),
         github_auth: Default::default(),
     });
 
@@ -1047,7 +1047,7 @@ mod local_address_tests {
         assert!(!is_advertisable_ipv4(Ipv4Addr::LOCALHOST)); // 127.0.0.1
         assert!(!is_advertisable_ipv4(Ipv4Addr::new(169, 254, 3, 4))); // link-local
         assert!(!is_advertisable_ipv4(Ipv4Addr::UNSPECIFIED)); // 0.0.0.0
-        // Accepted: ordinary private/LAN addresses the user may want to share.
+                                                               // Accepted: ordinary private/LAN addresses the user may want to share.
         assert!(is_advertisable_ipv4(Ipv4Addr::new(192, 168, 1, 5)));
         assert!(is_advertisable_ipv4(Ipv4Addr::new(10, 0, 0, 4)));
         assert!(is_advertisable_ipv4(Ipv4Addr::new(172, 16, 0, 9)));

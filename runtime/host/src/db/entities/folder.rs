@@ -125,7 +125,8 @@ impl ActiveModelBehavior for ActiveModel {
         // at insert, so this is the only point the decision is made.
         if insert && self.workspace_id.is_not_set() {
             let user_facing = matches!(self.kind.try_as_ref(), Some(FolderKind::Regular));
-            self.workspace_id = sea_orm::ActiveValue::Set(user_facing.then(|| uuid::Uuid::new_v4().to_string()));
+            self.workspace_id =
+                sea_orm::ActiveValue::Set(user_facing.then(|| uuid::Uuid::new_v4().to_string()));
         }
         Ok(self)
     }

@@ -22,7 +22,10 @@ pub enum StreamEvent {
     /// A text frame from `/zwiim/v1/ws`, verbatim.
     Frame(String),
     /// The socket closed. `code` is absent when the tunnel itself ended.
-    Closed { code: Option<u16>, reason: Option<String> },
+    Closed {
+        code: Option<u16>,
+        reason: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -85,7 +88,9 @@ impl TunnelClient {
         let reader_routes = routes.clone();
         let reader = tokio::spawn(async move {
             while let Ok(Some(message)) = reader.recv().await {
-                let Some(envelope) = Envelope::decode(&message) else { break };
+                let Some(envelope) = Envelope::decode(&message) else {
+                    break;
+                };
                 let mut routes = reader_routes.lock().unwrap();
                 match envelope {
                     Envelope::Res { id, status, body } => {
@@ -95,7 +100,10 @@ impl TunnelClient {
                     }
                     Envelope::WsOpen { id, status, body } => {
                         if let Some(tx) = routes.streams.get(&id) {
-                            let _ = tx.send(Inbound::Opened { status: status.unwrap_or(0), body });
+                            let _ = tx.send(Inbound::Opened {
+                                status: status.unwrap_or(0),
+                                body,
+                            });
                         }
                     }
                     Envelope::WsMsg { id, data } => {
@@ -116,7 +124,10 @@ impl TunnelClient {
             routes.closed = true;
             routes.pending.clear();
             for (_, tx) in routes.streams.drain() {
-                let _ = tx.send(Inbound::Event(StreamEvent::Closed { code: None, reason: None }));
+                let _ = tx.send(Inbound::Event(StreamEvent::Closed {
+                    code: None,
+                    reason: None,
+                }));
             }
         });
 
@@ -152,7 +163,11 @@ impl TunnelClient {
             }
             routes.pending.insert(id, tx);
         }
-        self.send(Envelope::Req { id, op: op.to_string(), body })?;
+        self.send(Envelope::Req {
+            id,
+            op: op.to_string(),
+            body,
+        })?;
         rx.await.map_err(|_| TunnelError::Closed)
     }
 
@@ -167,7 +182,11 @@ impl TunnelClient {
             }
             routes.streams.insert(id, tx);
         }
-        self.send(Envelope::WsOpen { id, status: None, body: None })?;
+        self.send(Envelope::WsOpen {
+            id,
+            status: None,
+            body: None,
+        })?;
         match rx.recv().await {
             Some(Inbound::Opened { status: 101, .. }) => Ok(Ok(EventStream {
                 id,
@@ -211,7 +230,10 @@ impl Drop for TunnelClient {
         routes.closed = true;
         routes.pending.clear();
         for (_, tx) in routes.streams.drain() {
-            let _ = tx.send(Inbound::Event(StreamEvent::Closed { code: None, reason: None }));
+            let _ = tx.send(Inbound::Event(StreamEvent::Closed {
+                code: None,
+                reason: None,
+            }));
         }
     }
 }
@@ -228,7 +250,10 @@ impl EventStream {
     /// Send one text frame (a `/zwiim/v1/ws` client message).
     pub fn send(&self, frame: &Value) -> Result<(), TunnelError> {
         self.out
-            .send(Envelope::WsMsg { id: self.id, data: frame.to_string() })
+            .send(Envelope::WsMsg {
+                id: self.id,
+                data: frame.to_string(),
+            })
             .map_err(|_| TunnelError::Closed)
     }
 
@@ -244,6 +269,10 @@ impl EventStream {
 
     pub fn close(self) {
         self.routes.lock().unwrap().streams.remove(&self.id);
-        let _ = self.out.send(Envelope::WsClose { id: self.id, code: None, reason: None });
+        let _ = self.out.send(Envelope::WsClose {
+            id: self.id,
+            code: None,
+            reason: None,
+        });
     }
 }

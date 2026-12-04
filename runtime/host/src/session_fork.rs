@@ -32,7 +32,9 @@ use crate::protocol::error::ZwiimError;
 use crate::session::{history, resolve, row_busy, session_lock, StartingGuard};
 use crate::session_checkpoints::match_turns;
 use crate::session_continue::{remove_attachments, store};
-use crate::session_options::{apply_on_start, preferred_for_start, remember_start, restart_with, OptionsRequest};
+use crate::session_options::{
+    apply_on_start, preferred_for_start, remember_start, restart_with, OptionsRequest,
+};
 use crate::session_retry::carried_options;
 use crate::session_summary::{self, SummaryKind};
 use crate::terminal::manager::TerminalManager;
@@ -131,7 +133,10 @@ pub(crate) async fn fork_targets(
     turns: &[MessageTurn],
 ) -> HashMap<String, Vec<ForkTarget>> {
     let mut targets = HashMap::new();
-    let Ok(Some(folder)) = folder::Entity::find_by_id(row.folder_id).one(&db.conn).await else {
+    let Ok(Some(folder)) = folder::Entity::find_by_id(row.folder_id)
+        .one(&db.conn)
+        .await
+    else {
         return targets;
     };
     let Some(session_id) = row.session_id.as_deref() else {
@@ -139,7 +144,9 @@ pub(crate) async fn fork_targets(
     };
     let root = workspace::root_workspace_id_for_dir(&db.conn, &folder.path).await;
     let checkpoints = match root {
-        Ok(Some(_)) => checkpoint::list(Path::new(&folder.path), session_id).await.ok(),
+        Ok(Some(_)) => checkpoint::list(Path::new(&folder.path), session_id)
+            .await
+            .ok(),
         _ => None,
     };
     for exchange in exchanges(turns) {
@@ -165,8 +172,14 @@ pub(crate) async fn fork_targets(
 /// source that is gone keeps its id and loses its title. A fork to a new
 /// worktree also says what was created.
 pub(crate) async fn forked_from(conn: &DatabaseConnection, session_id: &str) -> Option<Value> {
-    let link = session_fork::Entity::find_by_id(session_id).one(conn).await.ok()??;
-    let title = resolve(conn, &link.source_session_id).await.ok().and_then(|row| row.title);
+    let link = session_fork::Entity::find_by_id(session_id)
+        .one(conn)
+        .await
+        .ok()??;
+    let title = resolve(conn, &link.source_session_id)
+        .await
+        .ok()
+        .and_then(|row| row.title);
     let mut from = json!({ "session_id": link.source_session_id, "title": title });
     if let Some(files) = link.worktree_files {
         if let Some(worktree) = new_worktree(conn, session_id, files).await {
@@ -179,8 +192,14 @@ pub(crate) async fn forked_from(conn: &DatabaseConnection, session_id: &str) -> 
 /// The worktree session `session_id` was forked into, holding `files` files.
 async fn new_worktree(conn: &DatabaseConnection, session_id: &str, files: i64) -> Option<Value> {
     let row = resolve(conn, session_id).await.ok()?;
-    let worktree = folder::Entity::find_by_id(row.folder_id).one(conn).await.ok()??;
-    let repository = folder::Entity::find_by_id(worktree.parent_id?).one(conn).await.ok()??;
+    let worktree = folder::Entity::find_by_id(row.folder_id)
+        .one(conn)
+        .await
+        .ok()??;
+    let repository = folder::Entity::find_by_id(worktree.parent_id?)
+        .one(conn)
+        .await
+        .ok()??;
     Some(json!({
         "repository": repository.name,
         "branch": workspace::current_branch(&worktree.path).await,
@@ -199,7 +218,10 @@ pub(crate) async fn pending_transcript(
     root: Option<&str>,
 ) -> Option<Value> {
     let session_id = row.session_id.as_deref()?;
-    let link = session_fork::Entity::find_by_id(session_id).one(conn).await.ok()??;
+    let link = session_fork::Entity::find_by_id(session_id)
+        .one(conn)
+        .await
+        .ok()??;
     let path = link.pending_transcript?;
     if link.transcript_sent && row_busy(connections, row).await {
         return None;
@@ -246,7 +268,10 @@ pub async fn remove_transcript(
     removed.pending_transcript = Set(None);
     removed.transcript_sent = Set(false);
     removed.notice_owed = Set(false);
-    removed.update(&db.conn).await.map_err(|_| ZwiimError::internal())?;
+    removed
+        .update(&db.conn)
+        .await
+        .map_err(|_| ZwiimError::internal())?;
     remove_attachments(&[path]).await;
     // The summary holds no transcript, and devices only reread the history
     // when the summary differs.
@@ -275,7 +300,11 @@ pub async fn set_agent(
         .await
         .map_err(|_| ZwiimError::internal())?
         .ok_or_else(ZwiimError::agent_fixed)?;
-    if row.external_id.is_some() || crate::session::connection_for(connections, &row).await.is_some() {
+    if row.external_id.is_some()
+        || crate::session::connection_for(connections, &row)
+            .await
+            .is_some()
+    {
         return Err(ZwiimError::agent_fixed());
     }
     let preferred = preferred_for_start(&db.conn, agent, options).await?;
@@ -289,14 +318,20 @@ pub async fn set_agent(
         .ok_or_else(ZwiimError::internal)?;
     conversation::Entity::update_many()
         .col_expr(conversation::Column::AgentType, Expr::value(wire))
-        .col_expr(conversation::Column::Model, Expr::value(options.model.clone()))
+        .col_expr(
+            conversation::Column::Model,
+            Expr::value(options.model.clone()),
+        )
         .filter(conversation::Column::Id.eq(row.id))
         .exec(&db.conn)
         .await
         .map_err(|_| ZwiimError::internal())?;
     let mut moved = link_of(&link);
     moved.pending_options = Set(held);
-    moved.update(&db.conn).await.map_err(|_| ZwiimError::internal())?;
+    moved
+        .update(&db.conn)
+        .await
+        .map_err(|_| ZwiimError::internal())?;
     restart_with(&db.conn, session_id, preferred.unwrap_or_default()).await;
     Ok(())
 }
@@ -518,8 +553,9 @@ async fn record_link(
 /// turn for its first message to carry. Returns its `session_id`.
 async fn carry_over(host: &ForkHost<'_>, transfer: &Transfer<'_>) -> Result<String, ZwiimError> {
     let row = transfer.row;
-    let agent: AgentType = serde_json::from_value(serde_json::Value::String(row.agent_type.clone()))
-        .map_err(|_| ZwiimError::internal())?;
+    let agent: AgentType =
+        serde_json::from_value(serde_json::Value::String(row.agent_type.clone()))
+            .map_err(|_| ZwiimError::internal())?;
     let source_session_id = row.session_id.as_deref().ok_or_else(ZwiimError::internal)?;
     let options = carried_options(host.db, host.connections, row, source_session_id).await;
     let title = match &row.title {
@@ -587,7 +623,8 @@ async fn open_idle(
         .await
         .map_err(|_| ZwiimError::internal())?;
     let filled = async {
-        conversation_service::update_status(conn, row.id, ConversationStatus::PendingReview).await?;
+        conversation_service::update_status(conn, row.id, ConversationStatus::PendingReview)
+            .await?;
         conversation_service::lock_title(conn, row.id).await?;
         if let Some(model) = &options.model {
             conversation_service::seed_model_if_empty(conn, row.id, model).await?;
@@ -649,7 +686,9 @@ pub(crate) async fn prepare_message(
             let mut gone = link_of(&link);
             gone.pending_transcript = Set(None);
             gone.transcript_sent = Set(false);
-            gone.update(&db.conn).await.map_err(|_| ZwiimError::internal())?;
+            gone.update(&db.conn)
+                .await
+                .map_err(|_| ZwiimError::internal())?;
             return Err(ZwiimError::transcript_missing());
         }
         if takes {
@@ -660,7 +699,9 @@ pub(crate) async fn prepare_message(
         if link.transcript_sent != takes {
             let mut sent = link_of(&link);
             sent.transcript_sent = Set(takes);
-            sent.update(&db.conn).await.map_err(|_| ZwiimError::internal())?;
+            sent.update(&db.conn)
+                .await
+                .map_err(|_| ZwiimError::internal())?;
         }
     }
     let notice = takes && link.notice_owed;
@@ -685,7 +726,11 @@ fn link_of(link: &session_fork::Model) -> session_fork::ActiveModel {
 
 /// Apply the options held for the agent just spawned on `connection_id`. A
 /// failure is logged: a stale option must not hold up the message.
-pub(crate) async fn apply_held_options(connections: &ConnectionManager, connection_id: &str, owed: &Owed) {
+pub(crate) async fn apply_held_options(
+    connections: &ConnectionManager,
+    connection_id: &str,
+    owed: &Owed,
+) {
     let Some(options) = &owed.options else {
         return;
     };
@@ -696,7 +741,12 @@ pub(crate) async fn apply_held_options(connections: &ConnectionManager, connecti
 
 /// The message `prepare_message` readied is on its way, on an agent this send
 /// `spawned` or not. A failure is logged: the worst left is a second copy.
-pub(crate) async fn message_sent(db: &AppDatabase, row: &conversation::Model, owed: &Owed, spawned: bool) {
+pub(crate) async fn message_sent(
+    db: &AppDatabase,
+    row: &conversation::Model,
+    owed: &Owed,
+    spawned: bool,
+) {
     let settled = spawned && owed.options.is_some();
     let Some(session_id) = row.session_id.clone().filter(|_| owed.notice || settled) else {
         return;
@@ -720,7 +770,9 @@ pub(crate) async fn message_sent(db: &AppDatabase, row: &conversation::Model, ow
 /// carried reached the agent for good. A failed turn leaves the transcript for
 /// the next message. A failure is logged: the worst left is a second copy.
 pub(crate) async fn turn_ended_well(conn: &DatabaseConnection, conversation_id: i32) {
-    let row = conversation::Entity::find_by_id(conversation_id).one(conn).await;
+    let row = conversation::Entity::find_by_id(conversation_id)
+        .one(conn)
+        .await;
     let session_id = match row {
         Ok(row) => row.and_then(|row| row.session_id),
         Err(e) => {
@@ -732,7 +784,10 @@ pub(crate) async fn turn_ended_well(conn: &DatabaseConnection, conversation_id: 
         return;
     };
     let cleared = session_fork::Entity::update_many()
-        .col_expr(session_fork::Column::PendingTranscript, Expr::value(None::<String>))
+        .col_expr(
+            session_fork::Column::PendingTranscript,
+            Expr::value(None::<String>),
+        )
         .col_expr(session_fork::Column::TranscriptSent, Expr::value(false))
         .filter(session_fork::Column::SessionId.eq(session_id))
         .filter(session_fork::Column::TranscriptSent.eq(true))
@@ -813,7 +868,8 @@ mod tests {
     use crate::db::test_helpers::{fresh_in_memory_db, seed_folder};
     use crate::models::agent::AgentType;
     use crate::session::orchestration_tests::{
-        checkpoint_ref, end_turn_observed, fixture_git, ran, ran_as, settle, text, transcript, FakeLauncher,
+        checkpoint_ref, end_turn_observed, fixture_git, ran, ran_as, settle, text, transcript,
+        FakeLauncher,
     };
     use crate::session::send;
     use crate::session_options::tests::claude;
@@ -853,11 +909,14 @@ mod tests {
             &["worktree", "add", "-q", "-b", "wt-1", wt.to_str().unwrap()],
         );
         let root_folder = seed_folder(&db, root.to_str().unwrap()).await;
-        let wt_folder =
-            folder_service::add_folder_with_parent(&db.conn, wt.to_str().unwrap(), Some(root_folder))
-                .await
-                .unwrap()
-                .id;
+        let wt_folder = folder_service::add_folder_with_parent(
+            &db.conn,
+            wt.to_str().unwrap(),
+            Some(root_folder),
+        )
+        .await
+        .unwrap()
+        .id;
         let wid = workspace::workspace_id_of(&db.conn, wt_folder)
             .await
             .unwrap()
@@ -943,7 +1002,9 @@ mod tests {
                 agent_type: "codex".into(),
             },
         };
-        handle_event(&f.db.conn, &f.mgr, &envelope, None).await.unwrap();
+        handle_event(&f.db.conn, &f.mgr, &envelope, None)
+            .await
+            .unwrap();
     }
 
     /// A fork of `turn_id` in the same worktree.
@@ -982,23 +1043,38 @@ mod tests {
             ..Default::default()
         };
 
-        set_agent(&f.db, &f.mgr, &forked.session_id, AgentType::ClaudeCode, &model)
-            .await
-            .unwrap();
+        set_agent(
+            &f.db,
+            &f.mgr,
+            &forked.session_id,
+            AgentType::ClaudeCode,
+            &model,
+        )
+        .await
+        .unwrap();
         let row = resolve(&f.db.conn, &forked.session_id).await.unwrap();
         assert_eq!(row.agent_type, "claude_code");
         assert_eq!(row.model.as_deref(), Some("opus"));
         // Claude has never said what it takes here, so its first launch applies them.
-        let held = link(&f, &forked.session_id).await.pending_options.expect("held");
+        let held = link(&f, &forked.session_id)
+            .await
+            .pending_options
+            .expect("held");
         assert!(held.contains("opus"), "{held}");
         assert!(pending(&f, &forked.session_id).await.is_some());
 
         say(&f, &forked.session_id, "go on").await.unwrap();
         assert_eq!(
-            set_agent(&f.db, &f.mgr, &forked.session_id, AgentType::Codex, &OptionsRequest::default())
-                .await
-                .unwrap_err()
-                .code,
+            set_agent(
+                &f.db,
+                &f.mgr,
+                &forked.session_id,
+                AgentType::Codex,
+                &OptionsRequest::default()
+            )
+            .await
+            .unwrap_err()
+            .code,
             "agent_fixed"
         );
     }
@@ -1015,14 +1091,20 @@ mod tests {
 
         assert_eq!(forked.workspace_id, f.wid);
         assert_ne!(forked.session_id, sid);
-        assert!(f.mgr.get_state("fake-conn-2").await.is_none(), "no agent yet");
+        assert!(
+            f.mgr.get_state("fake-conn-2").await.is_none(),
+            "no agent yet"
+        );
 
         let new_row = resolve(&f.db.conn, &forked.session_id).await.unwrap();
         assert_eq!(new_row.folder_id, source.folder_id);
         assert_eq!(new_row.external_id, None);
         assert_eq!(
             new_row.title,
-            source.title.as_ref().map(|title| format!("Fork of {title}"))
+            source
+                .title
+                .as_ref()
+                .map(|title| format!("Fork of {title}"))
         );
         let path = pending(&f, &forked.session_id).await.unwrap();
         assert!(path.starts_with(f.wt.to_str().unwrap()), "{path}");
@@ -1158,15 +1240,33 @@ mod tests {
     async fn transcript_shows_as_an_attachment_until_a_turn_delivers_it() {
         let f = forkable().await;
         let forked = idle_fork(&f, "turn-3").await;
-        let block = waiting(&f, &forked.session_id, &forked.workspace_id).await.unwrap();
+        let block = waiting(&f, &forked.session_id, &forked.workspace_id)
+            .await
+            .unwrap();
         assert_eq!(block["type"], "attachment");
         assert_eq!(block["mime_type"], "text/markdown");
-        assert!(block["name"].as_str().unwrap().starts_with("Transcript of "), "{block}");
-        assert!(block["path"].as_str().unwrap().starts_with(".zwiim/attachments/"), "{block}");
+        assert!(
+            block["name"]
+                .as_str()
+                .unwrap()
+                .starts_with("Transcript of "),
+            "{block}"
+        );
+        assert!(
+            block["path"]
+                .as_str()
+                .unwrap()
+                .starts_with(".zwiim/attachments/"),
+            "{block}"
+        );
         assert!(block["size"].as_u64().unwrap() > 0, "{block}");
 
         say(&f, &forked.session_id, "go on").await.unwrap();
-        assert_eq!(waiting(&f, &forked.session_id, &forked.workspace_id).await, None, "on its way");
+        assert_eq!(
+            waiting(&f, &forked.session_id, &forked.workspace_id).await,
+            None,
+            "on its way"
+        );
         finish_turn(&f, "fake-conn-2", "refusal").await;
         assert_eq!(
             waiting(&f, &forked.session_id, &forked.workspace_id).await,
@@ -1176,7 +1276,10 @@ mod tests {
 
         say(&f, &forked.session_id, "again").await.unwrap();
         finish_turn(&f, "fake-conn-2", "end_turn").await;
-        assert_eq!(waiting(&f, &forked.session_id, &forked.workspace_id).await, None);
+        assert_eq!(
+            waiting(&f, &forked.session_id, &forked.workspace_id).await,
+            None
+        );
     }
 
     #[tokio::test]
@@ -1188,12 +1291,24 @@ mod tests {
             .unwrap();
         let path = pending(&f, &forked.session_id).await.unwrap();
 
-        remove_transcript(&f.db, &f.mgr, &forked.session_id).await.unwrap();
-        remove_transcript(&f.db, &f.mgr, &forked.session_id).await.unwrap();
+        remove_transcript(&f.db, &f.mgr, &forked.session_id)
+            .await
+            .unwrap();
+        remove_transcript(&f.db, &f.mgr, &forked.session_id)
+            .await
+            .unwrap();
 
         assert_eq!(pending(&f, &forked.session_id).await, None);
         assert!(!Path::new(&path).exists(), "the file goes with it");
-        let nothing = send(&f.db, &f.mgr, &f.launcher, &forked.session_id, Vec::new(), None).await;
+        let nothing = send(
+            &f.db,
+            &f.mgr,
+            &f.launcher,
+            &forked.session_id,
+            Vec::new(),
+            None,
+        )
+        .await;
         assert_eq!(nothing.unwrap_err().code, "invalid_input");
 
         say(&f, &forked.session_id, "start over").await.unwrap();
@@ -1240,7 +1355,10 @@ mod tests {
         let new_row = resolve(&f.db.conn, &forked.session_id).await.unwrap();
 
         assert!(link(&f, &forked.session_id).await.notice_owed);
-        assert!(f.mgr.pending_notices(new_row.id).is_empty(), "a restart keeps it");
+        assert!(
+            f.mgr.pending_notices(new_row.id).is_empty(),
+            "a restart keeps it"
+        );
 
         say(&f, &forked.session_id, "go on").await.unwrap();
         assert!(!link(&f, &forked.session_id).await.notice_owed);
@@ -1281,7 +1399,16 @@ mod tests {
     /// fork can't work out its native values yet.
     async fn on_plan_mode(f: &Fixture) -> (String, Vec<MessageTurn>) {
         let prompts = ["one", "two"];
-        let sid = ran_as(&f.db, &f.mgr, &f.launcher, &f.wid, &f.wt, AgentType::ClaudeCode, &prompts).await;
+        let sid = ran_as(
+            &f.db,
+            &f.mgr,
+            &f.launcher,
+            &f.wid,
+            &f.wt,
+            AgentType::ClaudeCode,
+            &prompts,
+        )
+        .await;
         let state = f.mgr.get_state("fake-conn-1").await.unwrap();
         state.write().await.config_options = Some(claude("plan"));
         (sid, transcript(&prompts))
@@ -1300,7 +1427,10 @@ mod tests {
         say(&f, &forked.session_id, "go on").await.unwrap();
 
         let sets = f.launcher.config_sets.lock().unwrap().clone();
-        assert_eq!(sets, vec![("fake-conn-2".into(), "mode".into(), "plan".into())]);
+        assert_eq!(
+            sets,
+            vec![("fake-conn-2".into(), "mode".into(), "plan".into())]
+        );
         assert_eq!(link(&f, &forked.session_id).await.pending_options, None);
     }
 
@@ -1323,7 +1453,12 @@ mod tests {
     async fn options_of_a_known_agent_are_remembered_for_the_launch() {
         let f = forkable().await;
         let (sid, turns) = on_plan_mode(&f).await;
-        crate::session_options::remember_agent_report(&f.db.conn, "claude_code", &claude("default")).await;
+        crate::session_options::remember_agent_report(
+            &f.db.conn,
+            "claude_code",
+            &claude("default"),
+        )
+        .await;
 
         let forked = fork_it(&f, &sid, &turns, "turn-3", ForkTarget::NewWorktree)
             .await
@@ -1424,9 +1559,16 @@ mod tests {
         let from = forked_from(&f.db.conn, &forked.session_id).await.unwrap();
         let worktree = &from["worktree"];
         assert_eq!(worktree["repository"], "repo", "{from}");
-        assert_eq!(worktree["name"], target.alias.unwrap_or(target.name), "{from}");
+        assert_eq!(
+            worktree["name"],
+            target.alias.unwrap_or(target.name),
+            "{from}"
+        );
         assert!(worktree["branch"].is_string(), "{from}");
-        assert_eq!(worktree["files"], 1, "only a.txt, and not Zwiim's own folder: {from}");
+        assert_eq!(
+            worktree["files"], 1,
+            "only a.txt, and not Zwiim's own folder: {from}"
+        );
     }
 
     #[tokio::test]

@@ -8,8 +8,9 @@ fn bearer() -> Auth {
         fields: vec![StaticField {
             name: "api_key".into(),
             placement: Placement::Header,
-            header: "Authorization".into(),
-            format: "Bearer {}".into(),
+            header: Some("Authorization".into()),
+            format: Some("Bearer {}".into()),
+            env: None,
         }],
     }
 }
@@ -40,6 +41,36 @@ fn a_saved_key_comes_back_as_its_header() {
     assert!(value.is_sensitive());
     // The secret never shows in a debug print.
     assert!(!format!("{sent:?}").contains("lin_123"));
+}
+
+#[test]
+fn an_environment_key_is_stored_but_never_a_header() {
+    let auth = Auth::Static {
+        fields: ["token", "org"]
+            .map(|name| StaticField {
+                name: name.into(),
+                placement: Placement::Env,
+                header: None,
+                format: None,
+                env: Some(name.to_uppercase()),
+            })
+            .to_vec(),
+    };
+    let store = MemorySecrets::default();
+    let input = values(&[("token", "tok_1"), ("org", "acme")]);
+    save_secrets(&store, "c1", &auth, &input).unwrap();
+    assert_eq!(store.names(), ["connector:c1:org", "connector:c1:token"]);
+    assert!(credential(&store, "c1", &auth).unwrap().is_none());
+    assert_eq!(redact(&store, "c1", &auth, "got tok_1"), "got [redacted]");
+    assert!(save_secrets(
+        &store,
+        "c2",
+        &auth,
+        &values(&[("token", "a\0b"), ("org", "x")])
+    )
+    .is_err());
+    delete_secrets(&store, "c1", &auth).unwrap();
+    assert!(store.names().is_empty());
 }
 
 #[test]

@@ -72,9 +72,12 @@ struct Taps {
 
 impl Taps {
     fn seen(&self, needle: &[u8]) -> bool {
-        [&self.up, &self.down]
-            .iter()
-            .any(|dir| dir.lock().unwrap().windows(needle.len()).any(|w| w == needle))
+        [&self.up, &self.down].iter().any(|dir| {
+            dir.lock()
+                .unwrap()
+                .windows(needle.len())
+                .any(|w| w == needle)
+        })
     }
 }
 
@@ -103,7 +106,11 @@ impl TestCloud {
         Self::start_on(listener, format!("https://localhost:{port}"), tls)
     }
 
-    fn start_on(listener: tokio::net::TcpListener, url: String, tls: Option<(String, String)>) -> Self {
+    fn start_on(
+        listener: tokio::net::TcpListener,
+        url: String,
+        tls: Option<(String, String)>,
+    ) -> Self {
         let mut cloud = Self {
             dir: tempfile::tempdir().unwrap(),
             addr: listener.local_addr().unwrap(),
@@ -165,7 +172,8 @@ impl TestCloud {
 fn start_link(h: &Host, tls: Tls) -> Arc<ShutdownSignal> {
     let shutdown = Arc::new(ShutdownSignal::new());
     h.state.cloud.configure(tls, host_timing());
-    let router = crate::tunnel::host::router(h.state.clone(), HOST_TOKEN.to_string(), shutdown.clone());
+    let router =
+        crate::tunnel::host::router(h.state.clone(), HOST_TOKEN.to_string(), shutdown.clone());
     super::start(h.state.clone(), router, shutdown.clone());
     shutdown
 }
@@ -173,22 +181,36 @@ fn start_link(h: &Host, tls: Tls) -> Arc<ShutdownSignal> {
 async fn wait_for(what: &str, mut check: impl AsyncFnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + WAIT;
     while !check().await {
-        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
 async fn wait_connection(h: &Host, connection: &str) {
-    wait_for(connection, async || h.ok("cloud.status", json!({})).await["connection"] == connection).await;
+    wait_for(connection, async || {
+        h.ok("cloud.status", json!({})).await["connection"] == connection
+    })
+    .await;
 }
 
 /// A fresh host, enrolled into `user`'s account and online.
 async fn enrolled(cloud: &TestCloud, user: &str) -> (Host, Arc<ShutdownSignal>) {
     let h = host(false).await;
     let shutdown = start_link(&h, Tls::default());
-    let token = cloud.account(user).enrollment_token().await.unwrap().enrollment_token;
-    h.ok("cloud.enroll", json!({"cloud_url": cloud.url, "enrollment_token": token, "name": "Studio"}))
-        .await;
+    let token = cloud
+        .account(user)
+        .enrollment_token()
+        .await
+        .unwrap()
+        .enrollment_token;
+    h.ok(
+        "cloud.enroll",
+        json!({"cloud_url": cloud.url, "enrollment_token": token, "name": "Studio"}),
+    )
+    .await;
     wait_connection(&h, "online").await;
     (h, shutdown)
 }
@@ -212,17 +234,41 @@ async fn enrollment_registers_the_host_and_keeps_it_present() {
     let token = alice.enrollment_token().await.unwrap().enrollment_token;
     // Refused before anything is sent: an insecure Cloud URL, a bad token.
     for (body, code) in [
-        (json!({"cloud_url": "http://cloud.example.com", "enrollment_token": token}), "invalid_input"),
-        (json!({"cloud_url": "https://cloud.example.com/v1", "enrollment_token": token}), "invalid_input"),
-        (json!({"cloud_url": cloud.url, "enrollment_token": ""}), "invalid_input"),
-        (json!({"cloud_url": cloud.url, "enrollment_token": "not-a-token"}), "invalid_input"),
-        (json!({"cloud_url": cloud.url, "enrollment_token": token, "extra": 1}), "invalid_request"),
+        (
+            json!({"cloud_url": "http://cloud.example.com", "enrollment_token": token}),
+            "invalid_input",
+        ),
+        (
+            json!({"cloud_url": "https://cloud.example.com/v1", "enrollment_token": token}),
+            "invalid_input",
+        ),
+        (
+            json!({"cloud_url": cloud.url, "enrollment_token": ""}),
+            "invalid_input",
+        ),
+        (
+            json!({"cloud_url": cloud.url, "enrollment_token": "not-a-token"}),
+            "invalid_input",
+        ),
+        (
+            json!({"cloud_url": cloud.url, "enrollment_token": token, "extra": 1}),
+            "invalid_request",
+        ),
     ] {
         let (status, body) = direct(&h, "cloud.enroll", body).await;
-        assert_eq!((status, body["error"]["code"].as_str()), (400, Some(code)), "{body}");
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (400, Some(code)),
+            "{body}"
+        );
     }
 
-    let enrolled = h.ok("cloud.enroll", json!({"cloud_url": cloud.url, "enrollment_token": token})).await;
+    let enrolled = h
+        .ok(
+            "cloud.enroll",
+            json!({"cloud_url": cloud.url, "enrollment_token": token}),
+        )
+        .await;
     assert_eq!(enrolled["enrolled"], true);
     assert_eq!(enrolled["cloud_url"], cloud.url.as_str());
     assert_eq!(enrolled["user_id"], "u-alice");
@@ -236,30 +282,56 @@ async fn enrollment_registers_the_host_and_keeps_it_present() {
     let hosts = alice.hosts().await.unwrap();
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0].host_id, hello["host_id"].as_str().unwrap());
-    assert_eq!(hosts[0].static_pubkey, h.state.host_keys.get().unwrap().static_pubkey());
+    assert_eq!(
+        hosts[0].static_pubkey,
+        h.state.host_keys.get().unwrap().static_pubkey()
+    );
     assert!(hosts[0].online);
     // Enrolled without a name: it goes by the computer's.
-    assert!(hosts[0].name.as_deref().is_some_and(|n| !n.is_empty()), "{:?}", hosts[0].name);
+    assert!(
+        hosts[0].name.as_deref().is_some_and(|n| !n.is_empty()),
+        "{:?}",
+        hosts[0].name
+    );
     // …which heartbeats keep alive well past the Cloud's presence timeout.
     tokio::time::sleep(cloud_timing().presence_timeout * 3).await;
     assert!(alice.hosts().await.unwrap()[0].online);
     let status = h.ok("cloud.status", json!({})).await;
     assert_eq!(status["connection"], "online");
-    assert!(status["connected_since"].is_string() && status["last_error"].is_null(), "{status}");
+    assert!(
+        status["connected_since"].is_string() && status["last_error"].is_null(),
+        "{status}"
+    );
 
     // Another account neither sees nor can take the host.
     let bob = cloud.account("u-bob");
     assert!(bob.hosts().await.unwrap().is_empty());
     let host_id = hosts[0].host_id.clone();
-    assert!(matches!(bob.ticket(&host_id).await, Err(CloudError::Refused { status: 404, .. })));
+    assert!(matches!(
+        bob.ticket(&host_id).await,
+        Err(CloudError::Refused { status: 404, .. })
+    ));
     let token = bob.enrollment_token().await.unwrap().enrollment_token;
-    let (status, body) = direct(&h, "cloud.enroll", json!({"cloud_url": cloud.url, "enrollment_token": token})).await;
-    assert_eq!((status, body["error"]["code"].as_str()), (409, Some("host_owned")), "{body}");
+    let (status, body) = direct(
+        &h,
+        "cloud.enroll",
+        json!({"cloud_url": cloud.url, "enrollment_token": token}),
+    )
+    .await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (409, Some("host_owned")),
+        "{body}"
+    );
     assert_eq!(h.ok("cloud.status", json!({})).await["user_id"], "u-alice");
 
     // The owner may enroll again (a new token each time).
     let token = alice.enrollment_token().await.unwrap().enrollment_token;
-    h.ok("cloud.enroll", json!({"cloud_url": cloud.url, "enrollment_token": token})).await;
+    h.ok(
+        "cloud.enroll",
+        json!({"cloud_url": cloud.url, "enrollment_token": token}),
+    )
+    .await;
     wait_connection(&h, "online").await;
     assert_eq!(alice.hosts().await.unwrap().len(), 1);
 }
@@ -271,7 +343,10 @@ async fn a_remote_device_uses_the_host_through_the_relay() {
     let (device, host_id) = paired_device(&h).await;
     let alice = cloud.account("u-alice");
     let hosts = alice.hosts().await.unwrap();
-    assert_eq!((hosts[0].host_id.as_str(), hosts[0].online), (host_id.as_str(), true));
+    assert_eq!(
+        (hosts[0].host_id.as_str(), hosts[0].online),
+        (host_id.as_str(), true)
+    );
 
     let c = relayed(&alice, &device, &host_id).await;
     let wid = h.workspace_id.clone();
@@ -283,13 +358,32 @@ async fn a_remote_device_uses_the_host_through_the_relay() {
         ("host.hello", json!({})),
         ("workspace.list", json!({})),
         ("workspace.tree", json!({"workspace_id": wid})),
-        ("files.read", json!({"workspace_id": wid, "path": "notes.txt"})),
-        ("git.status", json!({"workspace_id": wid, "show_all_untracked": true})),
-        ("files.read", json!({"workspace_id": wid, "path": "../../etc/passwd"})),
+        (
+            "files.read",
+            json!({"workspace_id": wid, "path": "notes.txt"}),
+        ),
+        (
+            "git.status",
+            json!({"workspace_id": wid, "show_all_untracked": true}),
+        ),
+        (
+            "files.read",
+            json!({"workspace_id": wid, "path": "../../etc/passwd"}),
+        ),
     ] {
-        assert_eq!(call(&h, &c, op, body.clone()).await, direct(&h, op, body).await, "{op}");
+        assert_eq!(
+            call(&h, &c, op, body.clone()).await,
+            direct(&h, op, body).await,
+            "{op}"
+        );
     }
-    let read = ok(&h, &c, "files.read", json!({"workspace_id": wid, "path": "notes.txt"})).await;
+    let read = ok(
+        &h,
+        &c,
+        "files.read",
+        json!({"workspace_id": wid, "path": "notes.txt"}),
+    )
+    .await;
     assert_eq!(read["content"], marker);
     ok(
         &h,
@@ -298,7 +392,10 @@ async fn a_remote_device_uses_the_host_through_the_relay() {
         json!({"workspace_id": wid, "path": "notes.txt", "content": "changed\n", "etag": read["etag"]}),
     )
     .await;
-    assert_eq!(std::fs::read_to_string(format!("{}/notes.txt", h.root)).unwrap(), "changed\n");
+    assert_eq!(
+        std::fs::read_to_string(format!("{}/notes.txt", h.root)).unwrap(),
+        "changed\n"
+    );
 
     // Sessions: send and history.
     let (sid, mut rx) = h.live_session().await;
@@ -315,18 +412,35 @@ async fn a_remote_device_uses_the_host_through_the_relay() {
         Some(ConnectionCommand::Prompt { .. })
     ));
     let history = ok(&h, &c, "session.history", json!({"session_id": sid})).await;
-    assert_eq!((200, history), direct(&h, "session.history", json!({"session_id": sid})).await);
+    assert_eq!(
+        (200, history),
+        direct(&h, "session.history", json!({"session_id": sid})).await
+    );
 
     // A terminal, with its output streamed back; terminals never run in the root.
-    let tid = ok(&h, &c, "terminal.spawn", json!({"workspace_id": h.wt_workspace_id, "shell": "/bin/sh"})).await["terminal_id"]
+    let tid = ok(
+        &h,
+        &c,
+        "terminal.spawn",
+        json!({"workspace_id": h.wt_workspace_id, "shell": "/bin/sh"}),
+    )
+    .await["terminal_id"]
         .as_str()
         .unwrap()
         .to_string();
     let mut stream = events(&c).await;
-    stream.send(&json!({"op": "terminal.subscribe", "terminal_id": tid})).unwrap();
+    stream
+        .send(&json!({"op": "terminal.subscribe", "terminal_id": tid}))
+        .unwrap();
     stream.send(&json!({"op": "ping"})).unwrap();
     frame_where(&h, &mut stream, "pong", |f| f["type"] == "pong").await;
-    ok(&h, &c, "terminal.write", json!({"terminal_id": tid, "data": "echo zw-$((40+2)); exit\n"})).await;
+    ok(
+        &h,
+        &c,
+        "terminal.write",
+        json!({"terminal_id": tid, "data": "echo zw-$((40+2)); exit\n"}),
+    )
+    .await;
     let mut output = String::new();
     loop {
         let f = frame(&h, &mut stream).await;
@@ -340,16 +454,27 @@ async fn a_remote_device_uses_the_host_through_the_relay() {
 
     // The device is still only a device: no host authority, no legacy API.
     for (op, body) in [
-        ("cloud.enroll", json!({"cloud_url": cloud.url, "enrollment_token": "x"})),
+        (
+            "cloud.enroll",
+            json!({"cloud_url": cloud.url, "enrollment_token": "x"}),
+        ),
         ("cloud.status", json!({})),
         ("device.list", json!({})),
     ] {
         let (status, body) = call(&h, &c, op, body).await;
-        assert_eq!((status, body["error"]["code"].as_str()), (403, Some("permission_denied")), "{op}");
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (403, Some("permission_denied")),
+            "{op}"
+        );
     }
     for op in ["../../api/list_folders", "../api/trusted_device_list"] {
         let (status, body) = call(&h, &c, op, json!({})).await;
-        assert_eq!((status, body["error"]["code"].as_str()), (404, Some("unknown_operation")), "{op}");
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (404, Some("unknown_operation")),
+            "{op}"
+        );
     }
 
     // The Cloud carried all of it and could read none of it.
@@ -379,9 +504,15 @@ async fn a_remote_device_uses_the_host_through_the_relay() {
         h.root.as_bytes(),
         &device_key,
     ] {
-        assert!(!cloud.taps.seen(needle), "{} crossed the relay in the clear", String::from_utf8_lossy(needle));
+        assert!(
+            !cloud.taps.seen(needle),
+            "{} crossed the relay in the clear",
+            String::from_utf8_lossy(needle)
+        );
     }
-    assert!(cloud.taps.up.lock().unwrap().len() > 500 && cloud.taps.down.lock().unwrap().len() > 500);
+    assert!(
+        cloud.taps.up.lock().unwrap().len() > 500 && cloud.taps.down.lock().unwrap().len() > 500
+    );
 }
 
 #[tokio::test]
@@ -396,29 +527,50 @@ async fn the_host_decides_who_gets_in() {
     // A device that knows the host's key but never paired: the account can
     // reach the host, the host refuses the device.
     let (mut stranger, path) = new_device(&h);
-    let grant = KeyPairingGrant { host_id: host_id.clone(), device_id: stranger.device_id.clone() };
-    stranger.record_key_pairing(&path, &invitation, &grant).unwrap();
+    let grant = KeyPairingGrant {
+        host_id: host_id.clone(),
+        device_id: stranger.device_id.clone(),
+    };
+    stranger
+        .record_key_pairing(&path, &invitation, &grant)
+        .unwrap();
     let io = alice.connect(&host_id).await.unwrap();
-    assert!(matches!(stranger.connect_tunnel(io, &host_id).await, Err(TunnelError::Refused)));
+    assert!(matches!(
+        stranger.connect_tunnel(io, &host_id).await,
+        Err(TunnelError::Refused)
+    ));
 
     // A paired device works until it is revoked; then its tunnel ends and
     // no new one opens.
     let (device, _, _) = paired_device_at(&h).await;
     let c = relayed(&alice, &device, &host_id).await;
     ok(&h, &c, "host.hello", json!({})).await;
-    h.ok("device.revoke", json!({"device_id": device.device_id})).await;
+    h.ok("device.revoke", json!({"device_id": device.device_id}))
+        .await;
     wait_for("the revoked tunnel to end", async || {
-        matches!(c.request("host.hello", json!({})).await, Err(TunnelError::Closed))
+        matches!(
+            c.request("host.hello", json!({})).await,
+            Err(TunnelError::Closed)
+        )
     })
     .await;
     let io = alice.connect(&host_id).await.unwrap();
-    assert!(matches!(device.connect_tunnel(io, &host_id).await, Err(TunnelError::Refused)));
+    assert!(matches!(
+        device.connect_tunnel(io, &host_id).await,
+        Err(TunnelError::Refused)
+    ));
     let devices = h.ok("device.list", json!({})).await["devices"].clone();
-    assert!(devices.as_array().unwrap().iter().all(|d| d["device_id"] != stranger.device_id.as_str()));
+    assert!(devices
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|d| d["device_id"] != stranger.device_id.as_str()));
 
     // A ticket is single-use: presenting it twice gets nowhere.
     let ticket = alice.ticket(&host_id).await.unwrap().ticket;
-    let io = super::device::dial(alice.origin(), &ticket, &Tls::default()).await.unwrap();
+    let io = super::device::dial(alice.origin(), &ticket, &Tls::default())
+        .await
+        .unwrap();
     drop(io);
     assert!(matches!(
         super::device::dial(alice.origin(), &ticket, &Tls::default()).await,
@@ -435,7 +587,10 @@ async fn within_two_seconds(h: &Host, what: &str, check: impl Fn(&serde_json::Va
         if check(&status) {
             return;
         }
-        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for {what}: {status}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}: {status}"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -448,15 +603,23 @@ async fn a_nudge_redials_at_once() {
     assert!(since.is_string(), "{since}");
 
     h.state.cloud.nudge();
-    within_two_seconds(&h, "a fresh connection", |s| s["connection"] == "online" && s["connected_since"] != since)
-        .await;
+    within_two_seconds(&h, "a fresh connection", |s| {
+        s["connection"] == "online" && s["connected_since"] != since
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn a_nudge_cuts_the_backoff_short() {
     let cloud = TestCloud::start().await;
     let (h, _shutdown) = enrolled(&cloud, "u-alice").await;
-    h.state.cloud.configure(Tls::default(), Timing { backoff_min: Duration::from_secs(10), ..host_timing() });
+    h.state.cloud.configure(
+        Tls::default(),
+        Timing {
+            backoff_min: Duration::from_secs(10),
+            ..host_timing()
+        },
+    );
 
     // The first nudge drops the connection; the connector now waits 5–10 s.
     h.state.cloud.nudge();
@@ -476,10 +639,19 @@ async fn an_unreachable_host_is_reported_offline() {
 
     // The host stops: the Cloud notices at once and says so.
     shutdown.trigger();
-    wait_for("the host to go offline", async || !alice.hosts().await.unwrap()[0].online).await;
+    wait_for("the host to go offline", async || {
+        !alice.hosts().await.unwrap()[0].online
+    })
+    .await;
     assert!(alice.hosts().await.unwrap()[0].last_seen_at.is_some());
-    assert!(matches!(alice.ticket(&host_id).await, Err(CloudError::HostOffline)));
-    assert!(matches!(alice.connect(&host_id).await, Err(CloudError::HostOffline)));
+    assert!(matches!(
+        alice.ticket(&host_id).await,
+        Err(CloudError::HostOffline)
+    ));
+    assert!(matches!(
+        alice.connect(&host_id).await,
+        Err(CloudError::HostOffline)
+    ));
     drop(device);
 }
 
@@ -496,16 +668,25 @@ async fn the_host_outlives_the_cloud_and_reconnects() {
     cloud.stop().await;
     wait_connection(&h, "offline").await;
     wait_for("the relayed tunnel to end", async || {
-        matches!(c.request("host.hello", json!({})).await, Err(TunnelError::Closed))
+        matches!(
+            c.request("host.hello", json!({})).await,
+            Err(TunnelError::Closed)
+        )
     })
     .await;
     let status = h.ok("cloud.status", json!({})).await;
-    assert!(status["last_error"].is_string() && status["enrolled"] == true, "{status}");
+    assert!(
+        status["last_error"].is_string() && status["enrolled"] == true,
+        "{status}"
+    );
 
     // …and keeps working locally.
     std::fs::write(format!("{}/local.txt", h.root), "still here").unwrap();
     let read = h
-        .ok("files.read", json!({"workspace_id": h.workspace_id, "path": "local.txt"}))
+        .ok(
+            "files.read",
+            json!({"workspace_id": h.workspace_id, "path": "local.txt"}),
+        )
         .await;
     assert_eq!(read["content"], "still here");
     let (sid, mut rx) = h.live_session().await;
@@ -522,7 +703,13 @@ async fn the_host_outlives_the_cloud_and_reconnects() {
     wait_connection(&h, "online").await;
     assert!(alice.hosts().await.unwrap()[0].online);
     let c = relayed(&alice, &device, &host_id).await;
-    let read = ok(&h, &c, "files.read", json!({"workspace_id": h.workspace_id, "path": "local.txt"})).await;
+    let read = ok(
+        &h,
+        &c,
+        "files.read",
+        json!({"workspace_id": h.workspace_id, "path": "local.txt"}),
+    )
+    .await;
     assert_eq!(read["content"], "still here");
 }
 
@@ -593,15 +780,24 @@ async fn a_cut_relay_resumes_from_the_devices_cursors_without_duplicates() {
     // and nothing retries it.
     let send = json!({"session_id": sid, "blocks": [{"type": "text", "text": "once"}], "client_message_id": "m1"});
     let (sent, ()) = tokio::join!(c.request("session.send", send), async { proxy.cut() });
-    assert!(matches!(sent, Ok((200, _)) | Err(TunnelError::Closed)), "{sent:?}");
+    assert!(
+        matches!(sent, Ok((200, _)) | Err(TunnelError::Closed)),
+        "{sent:?}"
+    );
     wait_for("the tunnel to end", async || {
-        matches!(c.request("host.hello", json!({})).await, Err(TunnelError::Closed))
+        matches!(
+            c.request("host.hello", json!({})).await,
+            Err(TunnelError::Closed)
+        )
     })
     .await;
     // Events keep happening on the host meanwhile; it stayed online.
     h.emit(delta("two")).await;
     h.emit(delta("three")).await;
-    assert_eq!(h.ok("cloud.status", json!({})).await["connection"], "online");
+    assert_eq!(
+        h.ok("cloud.status", json!({})).await["connection"],
+        "online"
+    );
 
     // A new relayed tunnel resumes from the cursor: every missed event,
     // once, in order.
@@ -621,12 +817,18 @@ async fn a_cut_relay_resumes_from_the_devices_cursors_without_duplicates() {
         .collect();
     assert_eq!(texts, [json!("two"), json!("three")]);
     let seqs: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
-    assert!(seqs.first().is_some_and(|s| *s > cursor) && seqs.windows(2).all(|w| w[0] < w[1]), "{seqs:?}");
+    assert!(
+        seqs.first().is_some_and(|s| *s > cursor) && seqs.windows(2).all(|w| w[0] < w[1]),
+        "{seqs:?}"
+    );
 
     // Live again: the next event arrives once.
     h.emit(delta("four")).await;
     let four = frame(&h, &mut stream).await;
-    assert_eq!((four["type"].as_str(), &four["event"]["payload"]["text"]), (Some("event"), &json!("four")));
+    assert_eq!(
+        (four["type"].as_str(), &four["event"]["payload"]["text"]),
+        (Some("event"), &json!("four"))
+    );
     stream.send(&json!({"op": "ping"})).unwrap();
     assert_eq!(frame(&h, &mut stream).await["type"], "pong");
 
@@ -644,16 +846,21 @@ async fn a_cut_relay_resumes_from_the_devices_cursors_without_duplicates() {
 
 /// A private CA and a `localhost` certificate it signed.
 fn test_pki() -> (String, String, String) {
-    use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
+    use rcgen::{
+        BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair,
+        KeyUsagePurpose,
+    };
     let ca_key = KeyPair::generate().unwrap();
     let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
-    ca.distinguished_name.push(DnType::CommonName, "Zwiim Test CA");
+    ca.distinguished_name
+        .push(DnType::CommonName, "Zwiim Test CA");
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     let ca_cert = ca.self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate().unwrap();
     let mut leaf = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
-    leaf.distinguished_name.push(DnType::CommonName, "localhost");
+    leaf.distinguished_name
+        .push(DnType::CommonName, "localhost");
     leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let leaf_cert = leaf.signed_by(&leaf_key, &ca_cert, &ca_key).unwrap();
     (ca_cert.pem(), leaf_cert.pem(), leaf_key.serialize_pem())
@@ -670,15 +877,31 @@ async fn the_cloud_is_reached_over_tls_only_when_trusted() {
     // A host that does not trust the Cloud's certificate does not talk to it.
     let h = host(false).await;
     let _shutdown = start_link(&h, Tls::default());
-    let (status, body) = direct(&h, "cloud.enroll", json!({"cloud_url": cloud.url, "enrollment_token": token})).await;
-    assert_eq!((status, body["error"]["code"].as_str()), (502, Some("cloud_unavailable")), "{body}");
+    let (status, body) = direct(
+        &h,
+        "cloud.enroll",
+        json!({"cloud_url": cloud.url, "enrollment_token": token}),
+    )
+    .await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (502, Some("cloud_unavailable")),
+        "{body}"
+    );
     assert_eq!(h.ok("cloud.status", json!({})).await["enrolled"], false);
 
     // Trusted: https enrollment, a wss control connection and relay.
     h.state.cloud.configure(trusted, host_timing());
-    h.ok("cloud.enroll", json!({"cloud_url": cloud.url, "enrollment_token": token})).await;
+    h.ok(
+        "cloud.enroll",
+        json!({"cloud_url": cloud.url, "enrollment_token": token}),
+    )
+    .await;
     wait_connection(&h, "online").await;
     let (device, host_id) = paired_device(&h).await;
     let c = relayed(&alice, &device, &host_id).await;
-    assert_eq!(ok(&h, &c, "host.hello", json!({})).await["host_id"], host_id.as_str());
+    assert_eq!(
+        ok(&h, &c, "host.hello", json!({})).await["host_id"],
+        host_id.as_str()
+    );
 }

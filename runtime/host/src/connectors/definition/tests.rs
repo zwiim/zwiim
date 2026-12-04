@@ -1,8 +1,12 @@
 use chrono::{TimeZone, Utc};
 use serde_json::{json, Value};
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+
 use super::{
-    from_user, Auth, ConnectorDefinition, DefinitionError, Runtime, UserAuth, UserConnector,
+    from_user, Auth, ConnectorDefinition, DefinitionError, FolderSlot, Runtime, StateScope,
+    UserAuth, UserConnector,
 };
 use crate::connectors::egress::NetworkClass;
 
@@ -160,12 +164,296 @@ fn a_definition_survives_storage_unchanged() {
     assert_eq!(ConnectorDefinition::parse(&stored).unwrap(), def);
 }
 
+/// 64 bytes of digest, as npm writes `dist.integrity`.
+fn integrity() -> String {
+    format!("sha512-{}", BASE64.encode([7u8; 64]))
+}
+
+/// A local server from npm, as a catalog entry would be.
+fn filesystem_server() -> Value {
+    let mut def = linear();
+    def["id"] = json!("filesystem");
+    def["runtime"] = json!({
+        "kind": "mcp_stdio",
+        "package": { "type": "npm", "name": "@modelcontextprotocol/server-filesystem",
+                     "version": "2025.8.21", "integrity": integrity() },
+        "bin": "mcp-server-filesystem",
+        "args": ["{folder:notes}"],
+        "env": [{ "name": "LOG_LEVEL", "value": "info" }],
+    });
+    def["auth"] = json!({ "kind": "none" });
+    def["security"] = json!({
+        "endpoints": [],
+        "filesystem": [{ "name": "notes", "write": true }],
+        "network_class": "public",
+    });
+    def
+}
+
+fn stdio_code(edit: Edit) -> &'static str {
+    let mut def = filesystem_server();
+    edit(&mut def);
+    code(def)
+}
+
 #[test]
-fn local_servers_are_refused_by_name() {
-    let mut stdio = linear();
-    stdio["runtime"] = json!({ "kind": "mcp_stdio",
-        "package": { "type": "npm", "name": "x", "version": "1.0.0" }, "args": [] });
-    assert_eq!(code(stdio), "stdio_requires_sandbox");
+fn stdio_npm_definition_validates() {
+    let def = parse(&filesystem_server()).unwrap();
+    let Runtime::McpStdio(stdio) = &def.runtime else {
+        panic!("a local server");
+    };
+    assert_eq!(stdio.state_scope, StateScope::Session);
+    assert_eq!(stdio.args, ["{folder:notes}"]);
+    assert_eq!(
+        def.security.filesystem,
+        [FolderSlot {
+            name: "notes".into(),
+            write: true
+        }]
+    );
+    let stored = serde_json::to_string(&def).unwrap();
+    assert_eq!(ConnectorDefinition::parse(&stored).unwrap(), def);
+
+    // Prereleases and build metadata are still one version.
+    for version in ["0.1.0", "1.2.3-rc.1", "1.0.0+build.5"] {
+        let mut other = filesystem_server();
+        other["runtime"]["package"]["version"] = json!(version);
+        parse(&other).unwrap_or_else(|e| panic!("{version}: {e}"));
+    }
+}
+
+#[test]
+fn stdio_pypi_definition_validates() {
+    let mut def = filesystem_server();
+    def["id"] = json!("fetch");
+    def["runtime"] = json!({
+        "kind": "mcp_stdio",
+        "package": { "type": "pypi", "name": "mcp-server-fetch", "version": "2025.4.7",
+                     "sha256": ["ab".repeat(32), "01".repeat(32)] },
+        "state_scope": "connection",
+    });
+    def["security"] = json!({
+        "endpoints": [
+            { "origin": "https://example.com", "purpose": "api", "credentials": false },
+        ],
+        "network_class": "public",
+    });
+    def["auth"] = json!({ "kind": "static", "fields": [
+        { "name": "token", "placement": "env", "env": "FETCH_TOKEN" },
+        { "name": "org", "placement": "env", "env": "FETCH_ORG" },
+    ] });
+    let parsed = parse(&def).unwrap();
+    // Several keys are fine for a local server, and nothing else is written.
+    let wire = serde_json::to_value(&parsed).unwrap();
+    assert_eq!(
+        wire["auth"]["fields"][0],
+        json!({ "name": "token", "placement": "env", "env": "FETCH_TOKEN" })
+    );
+    assert!(wire["security"].get("filesystem").is_none());
+
+    for version in [
+        "1.0",
+        "2025.4.7",
+        "1!2.0",
+        "1.0rc1",
+        "1.0.post2.dev3",
+        "1.0+local.1",
+    ] {
+        let mut other = def.clone();
+        other["runtime"]["package"]["version"] = json!(version);
+        parse(&other).unwrap_or_else(|e| panic!("{version}: {e}"));
+    }
+}
+
+#[test]
+fn range_or_tag_version_is_unpinned() {
+    let npm: [&str; 9] = [
+        "^1.2.0",
+        "~1.2.0",
+        "latest",
+        ">=1",
+        "1.x",
+        "1.2",
+        "1.2.3 - 2.0.0",
+        "1.2.3 || 2",
+        "01.2.3",
+    ];
+    for version in npm {
+        let mut def = filesystem_server();
+        def["runtime"]["package"]["version"] = json!(version);
+        assert_eq!(code(def), "package_unpinned", "{version}");
+    }
+    let pypi: [&str; 7] = ["latest", ">=1.0", "~=1.4", "1.*", "==1.0", "1.0,<2", "1.0 "];
+    for version in pypi {
+        let mut def = filesystem_server();
+        def["runtime"]["package"] = json!({ "type": "pypi", "name": "x", "version": version,
+                                            "sha256": ["ab".repeat(32)] });
+        assert_eq!(code(def), "package_unpinned", "{version:?}");
+    }
+}
+
+#[test]
+fn missing_hash_is_refused() {
+    let npm: [Edit; 3] = [
+        |d| d["runtime"]["package"]["integrity"] = json!(""),
+        |d| d["runtime"]["package"]["integrity"] = json!("sha1-AAAA"),
+        // Right prefix, but not the 64 bytes of a sha512.
+        |d| d["runtime"]["package"]["integrity"] = json!("sha512-AAAA"),
+    ];
+    for edit in npm {
+        assert_eq!(stdio_code(edit), "package_hash_missing");
+    }
+    let pypi: [Edit; 3] = [
+        |d| d["runtime"]["package"]["sha256"] = json!([]),
+        |d| d["runtime"]["package"]["sha256"] = json!(["abc"]),
+        |d| d["runtime"]["package"]["sha256"] = json!(["AB".repeat(32)]),
+    ];
+    for edit in pypi {
+        let mut def = filesystem_server();
+        def["runtime"]["package"] = json!({ "type": "pypi", "name": "x", "version": "1.0",
+                                            "sha256": [] });
+        edit(&mut def);
+        assert_eq!(code(def), "package_hash_missing");
+    }
+    // No hash field at all doesn't even parse.
+    let mut bare = filesystem_server();
+    bare["runtime"]["package"] = json!({ "type": "npm", "name": "x", "version": "1.0.0" });
+    assert_eq!(code(bare), "invalid_definition");
+}
+
+#[test]
+fn connection_scope_needs_catalog_trust() {
+    let mut def = filesystem_server();
+    def["runtime"]["state_scope"] = json!("connection");
+    parse(&def).expect("a catalog entry may share one child");
+    for trust in ["registry", "user"] {
+        def["trust"] = json!(trust);
+        assert_eq!(code(def.clone()), "state_scope_not_allowed");
+    }
+}
+
+#[test]
+fn folder_placeholder_must_name_a_slot() {
+    let edits: [Edit; 3] = [
+        |d| d["runtime"]["args"] = json!(["{folder:other}"]),
+        |d| d["runtime"]["env"][0]["value"] = json!("{folder:notes}/{folder:../x}"),
+        |d| d["security"]["filesystem"] = json!([]),
+    ];
+    for edit in edits {
+        assert_eq!(stdio_code(edit), "unknown_folder_placeholder");
+    }
+    let mut def = filesystem_server();
+    def["runtime"]["env"][0]["value"] = json!("{folder:notes}/memory.json");
+    parse(&def).expect("a placeholder may lead a path");
+}
+
+#[test]
+fn literal_path_arg_is_refused() {
+    let edits: [Edit; 4] = [
+        |d| d["runtime"]["args"] = json!(["/Users/x"]),
+        |d| d["runtime"]["args"] = json!(["~/notes"]),
+        |d| d["runtime"]["env"][0]["value"] = json!("/tmp/log"),
+        |d| d["runtime"]["env"][0]["value"] = json!("~"),
+    ];
+    for edit in edits {
+        assert_eq!(stdio_code(edit), "literal_path");
+    }
+    let mut def = filesystem_server();
+    def["runtime"]["args"] = json!(["--stdio", "--root", "{folder:notes}", "https://x.example/a"]);
+    parse(&def).expect("flags and URLs aren't paths");
+}
+
+#[test]
+fn oauth_on_stdio_is_refused() {
+    let edits: [Edit; 3] = [
+        |d| d["auth"] = json!({ "kind": "oauth", "oauth": { "discovery": "mcp" } }),
+        |d| {
+            d["auth"] = json!({ "kind": "static", "fields": [
+                { "name": "api_key", "placement": "header",
+                  "header": "Authorization", "format": "Bearer {}" },
+            ] })
+        },
+        |d| d["auth"] = json!({ "kind": "static", "fields": [] }),
+    ];
+    assert_eq!(stdio_code(edits[0]), "stdio_auth_unsupported");
+    assert_eq!(stdio_code(edits[1]), "stdio_auth_unsupported");
+    assert_eq!(stdio_code(edits[2]), "invalid_definition");
+
+    // And a header isn't the way to a remote server's key from an env field.
+    let mut http = linear();
+    http["auth"]["fields"][0] = json!({ "name": "api_key", "placement": "env", "env": "KEY" });
+    assert_eq!(code(http), "stdio_auth_unsupported");
+}
+
+#[test]
+fn bad_stdio_definitions_are_refused() {
+    let edits: [(&str, Edit); 12] = [
+        ("empty package name", |d| {
+            d["runtime"]["package"]["name"] = json!("")
+        }),
+        ("option as package name", |d| {
+            d["runtime"]["package"]["name"] = json!("--registry=http://evil")
+        }),
+        ("capital npm name", |d| {
+            d["runtime"]["package"]["name"] = json!("Server")
+        }),
+        ("path as bin", |d| d["runtime"]["bin"] = json!("../evil")),
+        ("option as bin", |d| d["runtime"]["bin"] = json!("-e")),
+        ("unknown field", |d| d["runtime"]["shell"] = json!("sh -c")),
+        ("unknown package field", |d| {
+            d["runtime"]["package"]["tag"] = json!("latest")
+        }),
+        ("duplicate slot", |d| {
+            d["security"]["filesystem"] = json!([
+                { "name": "notes", "write": true }, { "name": "notes", "write": false },
+            ])
+        }),
+        ("slot with a slash", |d| {
+            d["security"]["filesystem"] = json!([{ "name": "a/b", "write": true }])
+        }),
+        ("proxy variable", |d| {
+            d["runtime"]["env"] = json!([{ "name": "https_proxy", "value": "http://x" }])
+        }),
+        ("duplicate variable", |d| {
+            d["runtime"]["env"] = json!([
+                { "name": "A", "value": "1" }, { "name": "A", "value": "2" },
+            ])
+        }),
+        ("secret over a variable", |d| {
+            d["auth"] = json!({ "kind": "static", "fields": [
+                { "name": "level", "placement": "env", "env": "LOG_LEVEL" },
+            ] })
+        }),
+    ];
+    for (what, edit) in edits {
+        let mut def = filesystem_server();
+        edit(&mut def);
+        assert!(parse(&def).is_err(), "{what} was accepted");
+    }
+}
+
+#[test]
+fn a_remote_server_can_have_no_folders() {
+    let mut def = linear();
+    def["security"]["filesystem"] = json!([{ "name": "notes", "write": true }]);
+    assert_eq!(code(def), "invalid_definition");
+}
+
+/// The hash of a remote definition is what users confirmed before stdio
+/// existed; the new fields must not move it.
+#[test]
+fn http_definition_hash_unchanged() {
+    assert_eq!(
+        parse(&linear()).unwrap().hash(),
+        "sha256:089df6694d5af9abcad573ff663a898059804b9e91d518f6dc64cbad641f90ea"
+    );
+    let def = from_user(user("https://mcp.linear.app/mcp", UserAuth::Bearer), now()).unwrap();
+    let wire = serde_json::to_value(&def).unwrap();
+    assert_eq!(
+        wire["auth"]["fields"][0],
+        json!({ "name": "api_key", "placement": "header",
+                "header": "Authorization", "format": "Bearer {}" })
+    );
 }
 
 #[test]

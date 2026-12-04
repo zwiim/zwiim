@@ -294,7 +294,10 @@ pub fn parse_claude_exit_plan_request(req: &RequestPermissionRequest) -> Option<
 /// Only Approve leaves plan mode, into unattended when the request offers it
 /// (`bypass_offered`); every other decision keeps planning (hand-off and
 /// adjustments continue from the Host, not inside this turn).
-pub fn claude_exit_plan_option(decision: PlanApprovalDecision, bypass_offered: bool) -> &'static str {
+pub fn claude_exit_plan_option(
+    decision: PlanApprovalDecision,
+    bypass_offered: bool,
+) -> &'static str {
     match decision {
         PlanApprovalDecision::Approve if bypass_offered => CLAUDE_EXIT_PLAN_BYPASS,
         PlanApprovalDecision::Approve => CLAUDE_EXIT_PLAN_DEFAULT,
@@ -321,7 +324,12 @@ pub fn is_codex_plan_review_request(req: &RequestPermissionRequest) -> bool {
         .and_then(|m| m.get("codex"))
         .and_then(|codex| codex.get("kind"))
         .and_then(Value::as_str);
-    kind == Some("plan_review") || req.tool_call.tool_call_id.to_string().starts_with("plan-review:")
+    kind == Some("plan_review")
+        || req
+            .tool_call
+            .tool_call_id
+            .to_string()
+            .starts_with("plan-review:")
 }
 
 /// The plan markdown of a Codex plan-review permission request, or `None` when
@@ -394,8 +402,7 @@ mod tests {
         assert_eq!(plan, "");
         assert_eq!(tc, "call-42");
         // Missing planContent + toolCallId → empty strings, still Ok.
-        let (plan, tc) =
-            parse_grok_exit_plan_request(&json!({ "sessionId": "s-1" })).unwrap();
+        let (plan, tc) = parse_grok_exit_plan_request(&json!({ "sessionId": "s-1" })).unwrap();
         assert!(plan.is_empty());
         assert!(tc.is_empty());
     }
@@ -421,7 +428,10 @@ mod tests {
             decision: PlanApprovalDecision::Approve,
             feedback: None,
         };
-        assert_eq!(build_grok_exit_plan_response(&approve)["outcome"], "approved");
+        assert_eq!(
+            build_grok_exit_plan_response(&approve)["outcome"],
+            "approved"
+        );
         assert_eq!(build_grok_exit_plan_response(&approve)["feedback"], "");
         // The obsolete `decision` field must be gone (it was silently defaulted).
         assert!(build_grok_exit_plan_response(&approve)
@@ -671,7 +681,10 @@ mod tests {
         // codex-acp 2.x sends no request `_meta`; the `plan-review:` id marks it.
         let mut no_meta = codex_plan_review("plan", CODEX_1_13_1_OPTIONS);
         no_meta.meta = None;
-        assert_eq!(parse_codex_plan_review_request(&no_meta).as_deref(), Some("plan"));
+        assert_eq!(
+            parse_codex_plan_review_request(&no_meta).as_deref(),
+            Some("plan")
+        );
         no_meta.tool_call.tool_call_id = "switch-1".to_string().into();
         assert!(parse_codex_plan_review_request(&no_meta).is_none());
         let mut other_kind = codex_plan_review("plan", CODEX_1_13_1_OPTIONS);

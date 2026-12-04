@@ -136,7 +136,11 @@ async fn handle_ws_connection(
     let mut lag_throttle = LagLogThrottle::new(LAG_LOG_WINDOW);
 
     // A revoked device loses this socket at once, not at its next reconnect.
-    let revoked = device_revoked(principal, state.device_revocations.clone(), state.db.conn.clone());
+    let revoked = device_revoked(
+        principal,
+        state.device_revocations.clone(),
+        state.db.conn.clone(),
+    );
     tokio::pin!(revoked);
 
     loop {

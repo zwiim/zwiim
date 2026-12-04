@@ -45,7 +45,10 @@ pub async fn fresh_disk_db(dir: &Path) -> AppDatabase {
 /// every query and hides races between connections.
 pub async fn fresh_disk_pool(dir: &Path) -> sea_orm::DatabaseConnection {
     fresh_disk_db(dir).await.conn.close().await.expect("close");
-    let url = format!("sqlite:{}?mode=rwc", dir.join("source.db").to_string_lossy());
+    let url = format!(
+        "sqlite:{}?mode=rwc",
+        dir.join("source.db").to_string_lossy()
+    );
     let mut opts = sea_orm::ConnectOptions::new(url);
     opts.max_connections(5).sqlx_logging(false);
     Database::connect(opts).await.expect("open disk pool")

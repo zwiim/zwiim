@@ -702,7 +702,13 @@ pub async fn agent_list(
                     crate::session_commands::for_new_session(&state.db.conn, &name).await,
                     crate::settings::agent_defaults(&state.db.conn, &name).await,
                 ),
-                None => (None, Default::default(), Default::default(), None, Default::default()),
+                None => (
+                    None,
+                    Default::default(),
+                    Default::default(),
+                    None,
+                    Default::default(),
+                ),
             };
         let defaults = match options.as_mut() {
             Some(o) => {
@@ -1352,7 +1358,8 @@ pub async fn workspace_previews(
     ZJson(p): ZJson<PreviewsParams>,
 ) -> ZResult<Value> {
     let previews =
-        workspace::previews::previews(&state.db.conn, &state.terminal_manager, &p.workspace_id).await?;
+        workspace::previews::previews(&state.db.conn, &state.terminal_manager, &p.workspace_id)
+            .await?;
     Ok(Json(json!({ "previews": previews })))
 }
 
@@ -1650,9 +1657,11 @@ pub async fn workspace_tree(
     };
     let root = std::path::PathBuf::from(root);
     let depth = p.max_depth;
-    let tree = tokio::task::spawn_blocking(move || file_search::filter_tree(&root, &dir, tree, rules, depth))
-        .await
-        .map_err(|_| ZwiimError::internal())?;
+    let tree = tokio::task::spawn_blocking(move || {
+        file_search::filter_tree(&root, &dir, tree, rules, depth)
+    })
+    .await
+    .map_err(|_| ZwiimError::internal())?;
     Ok(Json(tree))
 }
 
@@ -1697,7 +1706,11 @@ pub struct FileDownloadParams {
 /// Whether `target`, what `path` resolved to under `root`, is hidden when
 /// `path` doesn't say so. Page code can't see that from the path alone: a repo
 /// can commit `notes.txt -> .env`.
-pub(super) fn link_reaches_hidden(root: &std::path::Path, target: &std::path::Path, path: &str) -> bool {
+pub(super) fn link_reaches_hidden(
+    root: &std::path::Path,
+    target: &std::path::Path,
+    path: &str,
+) -> bool {
     let Ok(resolved) = target.strip_prefix(root) else {
         return true;
     };
@@ -1761,13 +1774,26 @@ pub async fn files_download(
 
     let offset = p.offset.unwrap_or(0);
     if offset > size {
-        return Err(ZwiimError::invalid_input("offset is past the end of the file"));
+        return Err(ZwiimError::invalid_input(
+            "offset is past the end of the file",
+        ));
     }
-    let want = p.length.unwrap_or(RANGE_MAX_BYTES).min(RANGE_MAX_BYTES).min(size - offset);
-    let mut file = tokio::fs::File::open(&target).await.map_err(|_| not_found())?;
-    file.seek(std::io::SeekFrom::Start(offset)).await.map_err(|_| not_found())?;
+    let want = p
+        .length
+        .unwrap_or(RANGE_MAX_BYTES)
+        .min(RANGE_MAX_BYTES)
+        .min(size - offset);
+    let mut file = tokio::fs::File::open(&target)
+        .await
+        .map_err(|_| not_found())?;
+    file.seek(std::io::SeekFrom::Start(offset))
+        .await
+        .map_err(|_| not_found())?;
     let mut bytes = Vec::with_capacity(want as usize);
-    file.take(want).read_to_end(&mut bytes).await.map_err(|_| not_found())?;
+    file.take(want)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| not_found())?;
     Ok(Json(json!({
         "mime_type": mime_type,
         "name": name,
@@ -1865,7 +1891,9 @@ fn refuse_git_dir(path: &str) -> Result<(), ZwiimError> {
         // Any case: APFS and NTFS take `.GIT` for `.git`.
         .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
     {
-        return Err(ZwiimError::invalid_input("Git's own files can't be changed here"));
+        return Err(ZwiimError::invalid_input(
+            "Git's own files can't be changed here",
+        ));
     }
     Ok(())
 }
@@ -1949,12 +1977,20 @@ pub async fn files_find(
         include_ignored: p.include_ignored,
         include_hidden: p.include_hidden,
     };
-    let limit = p.limit.unwrap_or(file_search::FIND_LIMIT).clamp(1, file_search::RESULT_LIMIT_MAX);
-    let run = file_search::Run::start(p.query_id.map(|id| format!("files.find:{}:{id}", p.workspace_id)));
+    let limit = p
+        .limit
+        .unwrap_or(file_search::FIND_LIMIT)
+        .clamp(1, file_search::RESULT_LIMIT_MAX);
+    let run = file_search::Run::start(
+        p.query_id
+            .map(|id| format!("files.find:{}:{id}", p.workspace_id)),
+    );
     let stop = run.stop_flag();
-    let found = tokio::task::spawn_blocking(move || file_search::find(&root, &dir, &p.query, rules, limit, stop))
-        .await
-        .map_err(|_| ZwiimError::internal())?;
+    let found = tokio::task::spawn_blocking(move || {
+        file_search::find(&root, &dir, &p.query, rules, limit, stop)
+    })
+    .await
+    .map_err(|_| ZwiimError::internal())?;
     drop(run);
     Ok(Json(found))
 }
@@ -2004,12 +2040,20 @@ pub async fn files_search(
         include_ignored: p.include_ignored,
         include_hidden: p.include_hidden,
     };
-    let limit = p.limit.unwrap_or(file_search::SEARCH_LIMIT).clamp(1, file_search::RESULT_LIMIT_MAX);
-    let run = file_search::Run::start(p.query_id.map(|id| format!("files.search:{}:{id}", p.workspace_id)));
+    let limit = p
+        .limit
+        .unwrap_or(file_search::SEARCH_LIMIT)
+        .clamp(1, file_search::RESULT_LIMIT_MAX);
+    let run = file_search::Run::start(
+        p.query_id
+            .map(|id| format!("files.search:{}:{id}", p.workspace_id)),
+    );
     let stop = run.stop_flag();
-    let found = tokio::task::spawn_blocking(move || file_search::search(&root, &dir, &re, rules, limit, stop))
-        .await
-        .map_err(|_| ZwiimError::internal())?;
+    let found = tokio::task::spawn_blocking(move || {
+        file_search::search(&root, &dir, &re, rules, limit, stop)
+    })
+    .await
+    .map_err(|_| ZwiimError::internal())?;
     drop(run);
     Ok(Json(found))
 }
@@ -2268,7 +2312,8 @@ pub async fn git_pr_merge(
     workspace::resolve(&state.db.conn, &p.workspace_id).await?;
     let caller = GitCaller::new(Some(p.workspace_id.clone()), None)?;
     let host = GitHost::new(&state.db.conn, &state.data_dir);
-    let result = git_harness::merge_pr(&host, &caller, p.number, &p.head_sha, p.method, p.admin).await;
+    let result =
+        git_harness::merge_pr(&host, &caller, p.number, &p.head_sha, p.method, p.admin).await;
     let by = match principal.as_deref() {
         Some(Principal::Device(id)) => id.as_str(),
         Some(Principal::Host) => "host",
@@ -2542,7 +2587,9 @@ pub async fn terminal_spawn(
         Some(agent) => {
             use crate::adapters::ManagedAdapter;
             let adapter = ManagedAdapter::for_agent(agent).ok_or_else(|| {
-                ZwiimError::invalid_request("only Claude Code, Codex and OpenCode run in a terminal")
+                ZwiimError::invalid_request(
+                    "only Claude Code, Codex and OpenCode run in a terminal",
+                )
             })?;
             // Claude Code runs a slash command given as its first prompt;
             // Codex would send it to the model, so it is pasted in instead.
@@ -2837,7 +2884,11 @@ pub async fn session_start(
     ZJson(p): ZJson<SessionStartParams>,
 ) -> ZResult<Value> {
     let root = if has_attachments(&p.blocks) {
-        Some(workspace::resolve(&state.db.conn, &p.workspace_id).await?.path)
+        Some(
+            workspace::resolve(&state.db.conn, &p.workspace_id)
+                .await?
+                .path,
+        )
     } else {
         None
     };
@@ -3002,7 +3053,14 @@ pub async fn session_follow_up_edit(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<FollowUpEditParams>,
 ) -> ZResult<Value> {
-    crate::follow_ups::edit(&state.db, &state.emitter, &p.session_id, &p.follow_up_id, p.text).await?;
+    crate::follow_ups::edit(
+        &state.db,
+        &state.emitter,
+        &p.session_id,
+        &p.follow_up_id,
+        p.text,
+    )
+    .await?;
     ok()
 }
 
@@ -3349,8 +3407,11 @@ pub async fn session_continue_plan(
     .await?;
     // The old session now says where its plan went; the new one has its
     // "(continued)" title.
-    announce_sessions_changed(&state, &[p.session_id.as_str(), continued.session_id.as_str()])
-        .await;
+    announce_sessions_changed(
+        &state,
+        &[p.session_id.as_str(), continued.session_id.as_str()],
+    )
+    .await;
     Ok(Json(json!({
         "session_id": continued.session_id,
         "plan_id": continued.plan_id,
@@ -3402,7 +3463,8 @@ pub async fn session_transcript_remove(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<SessionParams>,
 ) -> ZResult<Value> {
-    crate::session_fork::remove_transcript(&state.db, &state.connection_manager, &p.session_id).await?;
+    crate::session_fork::remove_transcript(&state.db, &state.connection_manager, &p.session_id)
+        .await?;
     announce_sessions_changed(&state, &[&p.session_id]).await;
     ok()
 }

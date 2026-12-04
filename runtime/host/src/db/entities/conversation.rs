@@ -127,7 +127,8 @@ impl ActiveModelBehavior for ActiveModel {
                 self.kind.try_as_ref(),
                 Some(ConversationKind::Regular | ConversationKind::Chat)
             );
-            self.session_id = sea_orm::ActiveValue::Set(client_facing.then(|| uuid::Uuid::new_v4().to_string()));
+            self.session_id =
+                sea_orm::ActiveValue::Set(client_facing.then(|| uuid::Uuid::new_v4().to_string()));
         }
         Ok(self)
     }

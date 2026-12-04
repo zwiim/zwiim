@@ -7,10 +7,12 @@ pub mod browser_tools;
 pub mod chat_authoring;
 pub mod claude_tool_frames;
 pub mod codex_catalog_source;
-pub mod codex_subagents;
 pub mod codex_goal;
 pub mod codex_model_catalog;
+pub mod codex_subagents;
 pub mod connection;
+pub mod connector_cards;
+pub mod connector_proxies;
 pub mod cursor_acp_retry_compat;
 pub mod custom_registry;
 pub mod delegation;
@@ -27,8 +29,6 @@ pub mod lifecycle;
 pub mod manager;
 pub mod opencode_catalog;
 pub mod opencode_plugins;
-pub mod connector_cards;
-pub mod connector_proxies;
 pub mod plan_approval;
 pub mod preflight;
 pub mod progress;
@@ -38,8 +38,8 @@ pub mod registry;
 pub mod remote_registry;
 pub mod scratch_dir;
 pub mod session_info;
-pub mod session_title;
 pub mod session_state;
+pub mod session_title;
 pub mod stderr_tail;
 pub mod temp_reclaim;
 pub mod terminal_runtime;
@@ -77,7 +77,10 @@ pub use types::{
 /// Empty — and free — for every built-in agent: their history lives in the
 /// agent's own store, Zwiim records no transcript, and so nothing can ever be
 /// carried forward. Only custom agents can produce a non-empty answer.
-pub fn continued_session_ids(agent_type: crate::models::AgentType, session_id: &str) -> Vec<String> {
+pub fn continued_session_ids(
+    agent_type: crate::models::AgentType,
+    session_id: &str,
+) -> Vec<String> {
     if agent_type.custom_id().is_none() {
         return Vec::new();
     }

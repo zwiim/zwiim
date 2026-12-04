@@ -30,7 +30,10 @@ impl ActiveModelBehavior for ActiveModel {
         C: ConnectionTrait,
     {
         if let sea_orm::ActiveValue::Set(token) = &self.token {
-            crate::db::plaintext_secrets::refuse_credential("remote_workspace_connection.token", token)?;
+            crate::db::plaintext_secrets::refuse_credential(
+                "remote_workspace_connection.token",
+                token,
+            )?;
         }
         Ok(self)
     }

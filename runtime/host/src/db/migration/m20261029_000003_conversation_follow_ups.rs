@@ -85,15 +85,11 @@ mod tests {
             .await
             .expect("query rows");
         assert_eq!(rows.len(), 1);
-        let saved: Option<String> = rows[0]
-            .try_get("", "follow_ups")
-            .expect("follow_ups col");
+        let saved: Option<String> = rows[0].try_get("", "follow_ups").expect("follow_ups col");
         assert!(saved.is_none(), "existing rows have nothing queued");
 
         Migration.down(&manager).await.expect("run migration down");
-        assert!(!columns(&conn)
-            .await
-            .contains(&"follow_ups".to_string()));
+        assert!(!columns(&conn).await.contains(&"follow_ups".to_string()));
         assert!(columns(&conn).await.contains(&"title".to_string()));
     }
 }

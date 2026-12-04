@@ -40,7 +40,14 @@ pub const ENV: &str = "env";
 pub const PREVIEW_URLS: &str = "preview.urls";
 
 /// Every repository setting.
-const KEYS: &[&str] = &[SETUP_SCRIPT, RUN_SCRIPT, ARCHIVE_SCRIPT, FILES_TO_COPY, ENV, PREVIEW_URLS];
+const KEYS: &[&str] = &[
+    SETUP_SCRIPT,
+    RUN_SCRIPT,
+    ARCHIVE_SCRIPT,
+    FILES_TO_COPY,
+    ENV,
+    PREVIEW_URLS,
+];
 
 /// In a row, where [`ENV`]'s values are kept: the keychain entry's name.
 const ENV_REF: &str = "env.ref";
@@ -91,7 +98,10 @@ async fn stored(db: &DatabaseConnection, folder_id: i32) -> Result<Map<String, V
 }
 
 /// Every setting of the repository of `workspace_id`, `null` when unset.
-pub async fn get(db: &DatabaseConnection, workspace_id: &str) -> Result<Map<String, Value>, ZwiimError> {
+pub async fn get(
+    db: &DatabaseConnection,
+    workspace_id: &str,
+) -> Result<Map<String, Value>, ZwiimError> {
     let mut values = stored(db, repository_of(db, workspace_id).await?).await?;
     let env = match values.remove(ENV_REF) {
         Some(Value::String(entry)) => read_env(entry).await?.map(Value::Object),
@@ -179,18 +189,25 @@ pub async fn import_conductor(
         .map(|(key, script)| (key.to_string(), Value::String(script.clone())))
         .collect();
     update(db, workspace_id, &values).await?;
-    Ok(scripts.into_keys().filter(|key| values.contains_key(*key)).collect())
+    Ok(scripts
+        .into_keys()
+        .filter(|key| values.contains_key(*key))
+        .collect())
 }
 
 fn check(key: &str, value: &Value) -> Result<(), ZwiimError> {
     if !KEYS.contains(&key) {
-        return Err(ZwiimError::invalid_input(format!("Unknown setting `{key}`")));
+        return Err(ZwiimError::invalid_input(format!(
+            "Unknown setting `{key}`"
+        )));
     }
     let valid = match (key, value) {
         (_, Value::Null) => true,
         (FILES_TO_COPY, Value::Array(patterns)) => {
             patterns.len() <= MAX_PATTERNS
-                && patterns.iter().all(|p| p.as_str().is_some_and(valid_pattern))
+                && patterns
+                    .iter()
+                    .all(|p| p.as_str().is_some_and(valid_pattern))
         }
         (ENV, Value::Object(vars)) => {
             let bytes: usize = vars
@@ -214,7 +231,9 @@ fn check(key: &str, value: &Value) -> Result<(), ZwiimError> {
     if valid {
         Ok(())
     } else {
-        Err(ZwiimError::invalid_input(format!("Not a valid value for `{key}`")))
+        Err(ZwiimError::invalid_input(format!(
+            "Not a valid value for `{key}`"
+        )))
     }
 }
 
@@ -226,14 +245,18 @@ fn valid_pattern(p: &str) -> bool {
         && p.trim() == p
         && !p.starts_with('#')
         && !p.contains(['\0', '\n', '\r'])
-        && ignore::gitignore::GitignoreBuilder::new("/").add_line(None, p).is_ok()
+        && ignore::gitignore::GitignoreBuilder::new("/")
+            .add_line(None, p)
+            .is_ok()
 }
 
 /// A name a shell can export and the Host's own `ZWIIM_*` don't use.
 fn valid_env_name(name: &str) -> bool {
     let mut chars = name.chars();
     name.len() <= MAX_ENV_NAME
-        && chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !name.to_ascii_uppercase().starts_with("ZWIIM_")
 }
@@ -244,12 +267,15 @@ fn valid_preview(v: &Value) -> bool {
         return false;
     };
     let one_line = |s: &str| !s.chars().any(char::is_control);
-    let url = preview.get("url").and_then(Value::as_str).is_some_and(|u| {
-        u.len() <= MAX_PREVIEW_URL && one_line(u) && is_web_url(u)
-    });
+    let url = preview
+        .get("url")
+        .and_then(Value::as_str)
+        .is_some_and(|u| u.len() <= MAX_PREVIEW_URL && one_line(u) && is_web_url(u));
     let name = match preview.get("name") {
         None | Some(Value::Null) => true,
-        Some(Value::String(n)) => !n.trim().is_empty() && n.len() <= MAX_PREVIEW_NAME && one_line(n),
+        Some(Value::String(n)) => {
+            !n.trim().is_empty() && n.len() <= MAX_PREVIEW_NAME && one_line(n)
+        }
         _ => false,
     };
     url && name && preview.keys().all(|k| k == "url" || k == "name")
@@ -258,7 +284,10 @@ fn valid_preview(v: &Value) -> bool {
 /// `http://` or `https://` and something after it.
 pub fn is_web_url(url: &str) -> bool {
     ["http://", "https://"].iter().any(|scheme| {
-        url.len() > scheme.len() && url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme))
+        url.len() > scheme.len()
+            && url
+                .get(..scheme.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
     })
 }
 
@@ -270,10 +299,14 @@ fn valid_env_value(value: &str) -> bool {
 /// Keep `value`, a checked [`ENV`], in the keychain entry the row names,
 /// making one on the first save; `null` or no variables removes it.
 async fn keep_env(settings: &mut Map<String, Value>, value: &Value) -> Result<(), ZwiimError> {
-    let existing = settings.get(ENV_REF).and_then(Value::as_str).map(str::to_owned);
+    let existing = settings
+        .get(ENV_REF)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     match value.as_object().filter(|vars| !vars.is_empty()) {
         Some(vars) => {
-            let entry = existing.unwrap_or_else(|| format!("repository-env:{}", uuid::Uuid::new_v4()));
+            let entry =
+                existing.unwrap_or_else(|| format!("repository-env:{}", uuid::Uuid::new_v4()));
             let json = Value::Object(vars.clone()).to_string();
             let name = entry.clone();
             blocking(move || keychain::set(&name, &json)).await?;
@@ -337,7 +370,10 @@ mod keychain {
         Ok(ENTRIES.lock().unwrap().get(name).cloned())
     }
     pub fn set(name: &str, value: &str) -> Result<(), String> {
-        ENTRIES.lock().unwrap().insert(name.to_string(), value.to_string());
+        ENTRIES
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), value.to_string());
         Ok(())
     }
     pub fn delete(name: &str) -> Result<(), String> {
@@ -358,24 +394,41 @@ pub async fn script(db: &DatabaseConnection, folder_id: i32, key: &str) -> Optio
 /// The patterns of the files to copy into a new worktree of repository
 /// `folder_id`. Unreadable is unset.
 pub async fn files_to_copy(db: &DatabaseConnection, folder_id: i32) -> Vec<String> {
-    match stored(db, folder_id).await.ok().and_then(|mut s| s.remove(FILES_TO_COPY)) {
+    match stored(db, folder_id)
+        .await
+        .ok()
+        .and_then(|mut s| s.remove(FILES_TO_COPY))
+    {
         Some(Value::Array(patterns)) => patterns
             .into_iter()
             .filter_map(|p| p.as_str().map(str::to_owned))
             .collect(),
-        _ => DEFAULT_FILES_TO_COPY.iter().map(|p| p.to_string()).collect(),
+        _ => DEFAULT_FILES_TO_COPY
+            .iter()
+            .map(|p| p.to_string())
+            .collect(),
     }
 }
 
 /// The preview URLs of repository `folder_id`, as `(name, url)`, in order.
 /// Unreadable is unset.
-pub async fn preview_urls(db: &DatabaseConnection, folder_id: i32) -> Vec<(Option<String>, String)> {
-    match stored(db, folder_id).await.ok().and_then(|mut s| s.remove(PREVIEW_URLS)) {
+pub async fn preview_urls(
+    db: &DatabaseConnection,
+    folder_id: i32,
+) -> Vec<(Option<String>, String)> {
+    match stored(db, folder_id)
+        .await
+        .ok()
+        .and_then(|mut s| s.remove(PREVIEW_URLS))
+    {
         Some(Value::Array(urls)) => urls
             .into_iter()
             .filter_map(|p| {
                 let url = p.get("url")?.as_str()?.to_owned();
-                Some((p.get("name").and_then(Value::as_str).map(str::to_owned), url))
+                Some((
+                    p.get("name").and_then(Value::as_str).map(str::to_owned),
+                    url,
+                ))
             })
             .collect(),
         _ => Vec::new(),
@@ -386,7 +439,11 @@ pub async fn preview_urls(db: &DatabaseConnection, folder_id: i32) -> Vec<(Optio
 /// in one of its workspaces. Unreadable is none, logged: a variable is never a
 /// reason to refuse starting an agent or a terminal.
 pub async fn env(db: &DatabaseConnection, folder_id: i32) -> HashMap<String, String> {
-    let entry = match stored(db, folder_id).await.ok().and_then(|mut s| s.remove(ENV_REF)) {
+    let entry = match stored(db, folder_id)
+        .await
+        .ok()
+        .and_then(|mut s| s.remove(ENV_REF))
+    {
         Some(Value::String(entry)) => entry,
         _ => return HashMap::new(),
     };
@@ -429,7 +486,9 @@ mod tests {
         )
         .unwrap();
         let id = repository(&db, dir.path().to_str().unwrap()).await;
-        update(&db.conn, &id, &values(json!({ "scripts.run": "mine" }))).await.unwrap();
+        update(&db.conn, &id, &values(json!({ "scripts.run": "mine" })))
+            .await
+            .unwrap();
 
         let imported = import_conductor(&db.conn, &id).await.unwrap();
 
@@ -469,9 +528,13 @@ mod tests {
                 "preview.urls": null,
             }))
         );
-        update(&db.conn, &a, &values(json!({ "scripts.setup": "bun install" })))
-            .await
-            .unwrap();
+        update(
+            &db.conn,
+            &a,
+            &values(json!({ "scripts.setup": "bun install" })),
+        )
+        .await
+        .unwrap();
         update(
             &db.conn,
             &a,
@@ -490,10 +553,18 @@ mod tests {
                 "preview.urls": null,
             }))
         );
-        assert_eq!(get(&db.conn, &b).await.unwrap()["scripts.setup"], Value::Null);
+        assert_eq!(
+            get(&db.conn, &b).await.unwrap()["scripts.setup"],
+            Value::Null
+        );
 
-        update(&db.conn, &a, &values(json!({ "scripts.setup": null }))).await.unwrap();
-        assert_eq!(get(&db.conn, &a).await.unwrap()["scripts.setup"], Value::Null);
+        update(&db.conn, &a, &values(json!({ "scripts.setup": null })))
+            .await
+            .unwrap();
+        assert_eq!(
+            get(&db.conn, &a).await.unwrap()["scripts.setup"],
+            Value::Null
+        );
         assert_eq!(
             get(&db.conn, &a).await.unwrap()["scripts.archive"],
             json!("docker compose down")
@@ -541,7 +612,10 @@ mod tests {
             let err = update(&db.conn, &repo, &values(bad)).await.unwrap_err();
             assert_eq!(err.code, "invalid_input");
         }
-        assert_eq!(get(&db.conn, &repo).await.unwrap()["scripts.setup"], Value::Null);
+        assert_eq!(
+            get(&db.conn, &repo).await.unwrap()["scripts.setup"],
+            Value::Null
+        );
         assert!(update(&db.conn, "nope", &values(json!({}))).await.is_err());
         let id = repository_of(&db.conn, &repo).await.unwrap();
         assert!(stored(&db.conn, id).await.unwrap().is_empty());
@@ -555,9 +629,13 @@ mod tests {
             { "url": "http://localhost:$ZWIIM_PORT" },
             { "name": "Storybook", "url": "HTTPS://localhost:$((ZWIIM_PORT + 1))/docs" },
         ]);
-        update(&db.conn, &repo, &values(json!({ "preview.urls": urls.clone() })))
-            .await
-            .unwrap();
+        update(
+            &db.conn,
+            &repo,
+            &values(json!({ "preview.urls": urls.clone() })),
+        )
+        .await
+        .unwrap();
         assert_eq!(get(&db.conn, &repo).await.unwrap()["preview.urls"], urls);
         let id = repository_of(&db.conn, &repo).await.unwrap();
         assert_eq!(
@@ -570,7 +648,9 @@ mod tests {
                 ),
             ]
         );
-        update(&db.conn, &repo, &values(json!({ "preview.urls": null }))).await.unwrap();
+        update(&db.conn, &repo, &values(json!({ "preview.urls": null })))
+            .await
+            .unwrap();
         assert!(preview_urls(&db.conn, id).await.is_empty());
     }
 
@@ -582,18 +662,26 @@ mod tests {
         assert_eq!(files_to_copy(&db.conn, id).await, vec![".env*"]);
 
         let patterns = json!(["config/*.local.json", "!.env.example", "/secrets/"]);
-        update(&db.conn, &repo, &values(json!({ "files.copy": patterns.clone() })))
-            .await
-            .unwrap();
+        update(
+            &db.conn,
+            &repo,
+            &values(json!({ "files.copy": patterns.clone() })),
+        )
+        .await
+        .unwrap();
         assert_eq!(get(&db.conn, &repo).await.unwrap()["files.copy"], patterns);
         assert_eq!(
             files_to_copy(&db.conn, id).await,
             vec!["config/*.local.json", "!.env.example", "/secrets/"]
         );
 
-        update(&db.conn, &repo, &values(json!({ "files.copy": [] }))).await.unwrap();
+        update(&db.conn, &repo, &values(json!({ "files.copy": [] })))
+            .await
+            .unwrap();
         assert!(files_to_copy(&db.conn, id).await.is_empty());
-        update(&db.conn, &repo, &values(json!({ "files.copy": null }))).await.unwrap();
+        update(&db.conn, &repo, &values(json!({ "files.copy": null })))
+            .await
+            .unwrap();
         assert_eq!(files_to_copy(&db.conn, id).await, vec![".env*"]);
     }
 
@@ -605,7 +693,9 @@ mod tests {
         assert!(env(&db.conn, id).await.is_empty());
 
         let vars = json!({ "API_TOKEN": "s3cr3t-value", "EMPTY": "", "_Mixed1": "a=b c" });
-        update(&db.conn, &repo, &values(json!({ "env": vars.clone() }))).await.unwrap();
+        update(&db.conn, &repo, &values(json!({ "env": vars.clone() })))
+            .await
+            .unwrap();
         assert_eq!(get(&db.conn, &repo).await.unwrap()["env"], vars);
         assert_eq!(env(&db.conn, id).await["API_TOKEN"], "s3cr3t-value");
         assert_eq!(env(&db.conn, id).await["_Mixed1"], "a=b c");
@@ -618,7 +708,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!row.settings.contains("s3cr3t") && !row.settings.contains("API_TOKEN"));
-        let entry = stored(&db.conn, id).await.unwrap()[ENV_REF].as_str().unwrap().to_owned();
+        let entry = stored(&db.conn, id).await.unwrap()[ENV_REF]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert!(keychain::ENTRIES.lock().unwrap()[&entry].contains("s3cr3t-value"));
 
         // Agents a delegating agent starts find them by their working folder,
@@ -633,24 +726,39 @@ mod tests {
         let at = |dir| crate::workspace::scripts::workspace_env_at(&db.conn, dir);
         let found = at(Some("/tmp/zwiim-repo-settings-env-wt")).await;
         assert_eq!(found["API_TOKEN"], "s3cr3t-value");
-        assert_eq!(found["ZWIIM_WORKSPACE_PATH"], "/tmp/zwiim-repo-settings-env-wt");
+        assert_eq!(
+            found["ZWIIM_WORKSPACE_PATH"],
+            "/tmp/zwiim-repo-settings-env-wt"
+        );
         assert!(found["ZWIIM_PORT"].parse::<u16>().is_ok());
         assert!(at(Some("/tmp/elsewhere")).await.is_empty() && at(None).await.is_empty());
 
         // A save replaces every variable, in the same entry.
-        update(&db.conn, &repo, &values(json!({ "env": { "ONLY": "1" } }))).await.unwrap();
-        assert_eq!(get(&db.conn, &repo).await.unwrap()["env"], json!({ "ONLY": "1" }));
+        update(&db.conn, &repo, &values(json!({ "env": { "ONLY": "1" } })))
+            .await
+            .unwrap();
+        assert_eq!(
+            get(&db.conn, &repo).await.unwrap()["env"],
+            json!({ "ONLY": "1" })
+        );
         assert_eq!(stored(&db.conn, id).await.unwrap()[ENV_REF], json!(entry));
 
         // No variables removes the entry.
-        update(&db.conn, &repo, &values(json!({ "env": {} }))).await.unwrap();
+        update(&db.conn, &repo, &values(json!({ "env": {} })))
+            .await
+            .unwrap();
         assert_eq!(get(&db.conn, &repo).await.unwrap()["env"], Value::Null);
         assert!(!keychain::ENTRIES.lock().unwrap().contains_key(&entry));
         assert!(stored(&db.conn, id).await.unwrap().get(ENV_REF).is_none());
 
         // An entry gone from the keychain reads as unset.
-        update(&db.conn, &repo, &values(json!({ "env": { "B": "2" } }))).await.unwrap();
-        let entry = stored(&db.conn, id).await.unwrap()[ENV_REF].as_str().unwrap().to_owned();
+        update(&db.conn, &repo, &values(json!({ "env": { "B": "2" } })))
+            .await
+            .unwrap();
+        let entry = stored(&db.conn, id).await.unwrap()[ENV_REF]
+            .as_str()
+            .unwrap()
+            .to_owned();
         keychain::ENTRIES.lock().unwrap().remove(&entry);
         assert_eq!(get(&db.conn, &repo).await.unwrap()["env"], Value::Null);
         assert!(env(&db.conn, id).await.is_empty());

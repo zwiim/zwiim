@@ -86,20 +86,29 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { port: 0, advertise: true }
+        Self {
+            port: 0,
+            advertise: true,
+        }
     }
 }
 
 impl Settings {
     /// `ZWIIM_LAN_PORT` (optional).
     pub fn from_env() -> Result<Self, String> {
-        let port = match std::env::var("ZWIIM_LAN_PORT").ok().filter(|s| !s.is_empty()) {
+        let port = match std::env::var("ZWIIM_LAN_PORT")
+            .ok()
+            .filter(|s| !s.is_empty())
+        {
             None => 0,
             Some(raw) => raw
                 .parse::<u16>()
                 .map_err(|_| format!("ZWIIM_LAN_PORT must be a port number, got {raw:?}"))?,
         };
-        Ok(Self { port, advertise: true })
+        Ok(Self {
+            port,
+            advertise: true,
+        })
     }
 }
 
@@ -202,13 +211,18 @@ pub fn start(state: Arc<AppState>, router: Router, shutdown: Arc<ShutdownSignal>
 /// Make the running listener match the stored configuration.
 async fn apply(state: &Arc<AppState>) -> Result<(), ZwiimError> {
     let _guard = state.lan.apply_lock.lock().await;
-    let enabled = config(&state.db.conn).await.map_err(|_| ZwiimError::internal())?.enabled;
+    let enabled = config(&state.db.conn)
+        .await
+        .map_err(|_| ZwiimError::internal())?
+        .enabled;
     let link = &state.lan;
     if let Some(stopping) = link.stop() {
         let _ = tokio::time::timeout(Duration::from_secs(5), stopping).await;
     }
     *link.listening.lock().unwrap() = Listening::default();
-    let Some(runtime) = link.runtime.get() else { return Ok(()) };
+    let Some(runtime) = link.runtime.get() else {
+        return Ok(());
+    };
     if !enabled {
         return Ok(());
     }
@@ -256,7 +270,8 @@ async fn run(
             _ = tokio::time::sleep(Duration::from_millis(200)) => {}
         }
     };
-    let listener = match tokio::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, settings.port)).await {
+    let listener = match tokio::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, settings.port)).await
+    {
         Ok(listener) => listener,
         Err(e) => return fail(format!("cannot listen on port {}: {e}", settings.port)),
     };
@@ -351,15 +366,28 @@ impl Drop for Advertisement {
 /// The advertised record: instance `<host_id>`, host name `<host_id>.local.`
 /// (not the machine's name), the interfaces' addresses, and TXT `v`, `id`,
 /// `pk`. Nothing else.
-pub fn service_info(host_id: &str, static_pubkey: &str, port: u16) -> Result<ServiceInfo, mdns_sd::Error> {
+pub fn service_info(
+    host_id: &str,
+    static_pubkey: &str,
+    port: u16,
+) -> Result<ServiceInfo, mdns_sd::Error> {
     let txt = [("v", TXT_VERSION), ("id", host_id), ("pk", static_pubkey)];
-    Ok(ServiceInfo::new(SERVICE_TYPE, host_id, &format!("{host_id}.local."), (), port, &txt[..])?
-        .enable_addr_auto())
+    Ok(ServiceInfo::new(
+        SERVICE_TYPE,
+        host_id,
+        &format!("{host_id}.local."),
+        (),
+        port,
+        &txt[..],
+    )?
+    .enable_addr_auto())
 }
 
 /// `lan.status`.
 pub async fn status(state: &AppState) -> Result<serde_json::Value, ZwiimError> {
-    let config = config(&state.db.conn).await.map_err(|_| ZwiimError::internal())?;
+    let config = config(&state.db.conn)
+        .await
+        .map_err(|_| ZwiimError::internal())?;
     let listening = state.lan.listening();
     Ok(serde_json::json!({
         "enabled": config.enabled,
@@ -386,8 +414,8 @@ const MAX_ENDPOINT_ADDRESSES: usize = 4;
 /// Interfaces no other device on the network dials: loopback, VPN and
 /// tunnel, container and VM bridges, and Apple's peer-to-peer links.
 const VIRTUAL_INTERFACES: &[&str] = &[
-    "lo", "utun", "tun", "tap", "ppp", "ipsec", "wg", "bridge", "br-", "docker", "veth", "vmnet", "vboxnet", "virbr",
-    "awdl", "llw", "anpi",
+    "lo", "utun", "tun", "tap", "ppp", "ipsec", "wg", "bridge", "br-", "docker", "veth", "vmnet",
+    "vboxnet", "virbr", "awdl", "llw", "anpi",
 ];
 
 /// The machine's IPv4 addresses a device on the same network can dial,
@@ -397,7 +425,11 @@ fn interface_addresses() -> Vec<String> {
     let mut addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
-        .filter(|i| !VIRTUAL_INTERFACES.iter().any(|prefix| i.name.starts_with(prefix)))
+        .filter(|i| {
+            !VIRTUAL_INTERFACES
+                .iter()
+                .any(|prefix| i.name.starts_with(prefix))
+        })
         .filter_map(|i| match i.ip() {
             IpAddr::V4(ip)
                 if !ip.is_loopback()
@@ -422,7 +454,10 @@ pub async fn set(state: &Arc<AppState>, enabled: bool) -> Result<serde_json::Val
     save_config(&state.db.conn, &LanConfig { enabled })
         .await
         .map_err(|_| ZwiimError::internal())?;
-    tracing::info!("[lan] access {}", if enabled { "enabled" } else { "disabled" });
+    tracing::info!(
+        "[lan] access {}",
+        if enabled { "enabled" } else { "disabled" }
+    );
     apply(state).await?;
     status(state).await
 }

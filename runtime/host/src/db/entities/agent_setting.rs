@@ -28,7 +28,10 @@ impl ActiveModelBehavior for ActiveModel {
         C: ConnectionTrait,
     {
         if let sea_orm::ActiveValue::Set(env_json) = &self.env_json {
-            crate::db::plaintext_secrets::refuse_secret_env("agent_setting.env_json", env_json.as_deref())?;
+            crate::db::plaintext_secrets::refuse_secret_env(
+                "agent_setting.env_json",
+                env_json.as_deref(),
+            )?;
         }
         Ok(self)
     }

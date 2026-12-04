@@ -20,7 +20,10 @@ pub(super) async fn prepare(worktree: &Path) {
     folder_links::add_to_git_exclude(worktree, ".zwiim/").await;
     for dir in [ATTACHMENTS, IMAGES] {
         if let Err(e) = tokio::fs::create_dir_all(worktree.join(dir)).await {
-            tracing::warn!("[worktree] could not create {dir} in {}: {e}", worktree.display());
+            tracing::warn!(
+                "[worktree] could not create {dir} in {}: {e}",
+                worktree.display()
+            );
         }
     }
 }

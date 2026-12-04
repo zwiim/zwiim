@@ -29,7 +29,11 @@ pub enum CloudError {
     Unreachable(String),
     /// An HTTP error from the Cloud, with its error code.
     #[error("the Cloud refused the request: {code}")]
-    Refused { status: u16, code: String, message: String },
+    Refused {
+        status: u16,
+        code: String,
+        message: String,
+    },
     #[error("the host is offline")]
     HostOffline,
     #[error("the Cloud closed the connection ({0})")]
@@ -46,13 +50,16 @@ pub struct Tls {
 
 impl std::fmt::Debug for Tls {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Tls").field("extra_ca", &self.extra_ca.is_some()).finish()
+        f.debug_struct("Tls")
+            .field("extra_ca", &self.extra_ca.is_some())
+            .finish()
     }
 }
 
 impl Tls {
     pub fn with_ca_pem(pem: &[u8]) -> Result<Self, String> {
-        let ca = native_tls::Certificate::from_pem(pem).map_err(|e| format!("Cloud CA certificate: {e}"))?;
+        let ca = native_tls::Certificate::from_pem(pem)
+            .map_err(|e| format!("Cloud CA certificate: {e}"))?;
         Ok(Self { extra_ca: Some(ca) })
     }
 
@@ -68,7 +75,9 @@ impl Tls {
     }
 
     fn connector(&self) -> Result<Option<Connector>, CloudError> {
-        let Some(ca) = &self.extra_ca else { return Ok(None) };
+        let Some(ca) = &self.extra_ca else {
+            return Ok(None);
+        };
         native_tls::TlsConnector::builder()
             .add_root_certificate(ca.clone())
             .build()
@@ -81,23 +90,34 @@ impl Tls {
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none());
         if let Some(ca) = &self.extra_ca {
-            let der = ca.to_der().map_err(|e| CloudError::Unreachable(e.to_string()))?;
-            let cert = reqwest::Certificate::from_der(&der).map_err(|e| CloudError::Unreachable(e.to_string()))?;
+            let der = ca
+                .to_der()
+                .map_err(|e| CloudError::Unreachable(e.to_string()))?;
+            let cert = reqwest::Certificate::from_der(&der)
+                .map_err(|e| CloudError::Unreachable(e.to_string()))?;
             builder = builder.add_root_certificate(cert);
         }
-        builder.build().map_err(|e| CloudError::Unreachable(e.to_string()))
+        builder
+            .build()
+            .map_err(|e| CloudError::Unreachable(e.to_string()))
     }
 }
 
 /// Open a WebSocket to `path` on the Cloud at `origin`, accepting messages
 /// up to `max_message` bytes.
-pub async fn connect(origin: &str, path: &str, max_message: usize, tls: &Tls) -> Result<CloudSocket, CloudError> {
+pub async fn connect(
+    origin: &str,
+    path: &str,
+    max_message: usize,
+    tls: &Tls,
+) -> Result<CloudSocket, CloudError> {
     let origin = zwiim_cloud::proto::normalize_cloud_url(origin)?;
     let url = zwiim_cloud::proto::ws_url(&origin, path);
     let config = WebSocketConfig::default()
         .max_message_size(Some(max_message))
         .max_frame_size(Some(max_message));
-    let connecting = tokio_tungstenite::connect_async_tls_with_config(url, Some(config), true, tls.connector()?);
+    let connecting =
+        tokio_tungstenite::connect_async_tls_with_config(url, Some(config), true, tls.connector()?);
     match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
         Ok(Ok((ws, _))) => Ok(ws),
         Ok(Err(e)) => Err(CloudError::Unreachable(e.to_string())),
@@ -114,7 +134,9 @@ pub async fn recv_text(ws: &mut CloudSocket, timeout: Duration) -> Result<String
                 Some(Ok(Message::Text(text))) => return Ok(text.to_string()),
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                 Some(Ok(Message::Close(frame))) => {
-                    return Err(CloudError::Closed(frame.map(|f| u16::from(f.code)).unwrap_or(1005)))
+                    return Err(CloudError::Closed(
+                        frame.map(|f| u16::from(f.code)).unwrap_or(1005),
+                    ))
                 }
                 Some(Ok(_)) => return Err(CloudError::Protocol),
                 Some(Err(e)) => return Err(CloudError::Unreachable(e.to_string())),
@@ -127,7 +149,10 @@ pub async fn recv_text(ws: &mut CloudSocket, timeout: Duration) -> Result<String
         .map_err(|_| CloudError::Unreachable("the Cloud did not answer in time".into()))?
 }
 
-pub async fn send_json<T: serde::Serialize>(ws: &mut CloudSocket, msg: &T) -> Result<(), CloudError> {
+pub async fn send_json<T: serde::Serialize>(
+    ws: &mut CloudSocket,
+    msg: &T,
+) -> Result<(), CloudError> {
     use futures_util::SinkExt;
     let text = serde_json::to_string(msg).expect("serializable");
     ws.send(Message::Text(text.into()))
@@ -136,7 +161,9 @@ pub async fn send_json<T: serde::Serialize>(ws: &mut CloudSocket, msg: &T) -> Re
 }
 
 /// Turn a Cloud HTTP response into its body or a [`CloudError`].
-pub async fn read_json<T: serde::de::DeserializeOwned>(res: reqwest::Response) -> Result<T, CloudError> {
+pub async fn read_json<T: serde::de::DeserializeOwned>(
+    res: reqwest::Response,
+) -> Result<T, CloudError> {
     let status = res.status().as_u16();
     if (200..300).contains(&status) {
         return res.json().await.map_err(|_| CloudError::Protocol);
@@ -148,7 +175,11 @@ pub async fn read_json<T: serde::de::DeserializeOwned>(res: reqwest::Response) -
     if code == "host_offline" {
         return Err(CloudError::HostOffline);
     }
-    Err(CloudError::Refused { status, code, message })
+    Err(CloudError::Refused {
+        status,
+        code,
+        message,
+    })
 }
 
 pub fn unreachable(e: reqwest::Error) -> CloudError {

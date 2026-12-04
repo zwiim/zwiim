@@ -79,7 +79,11 @@ impl ScriptEnv {
 
     /// [`Self::of`] with the worktree's ports and the variables of
     /// repository `root`.
-    pub async fn load(db: &DatabaseConnection, root: &folder::Model, worktree: &folder::Model) -> Self {
+    pub async fn load(
+        db: &DatabaseConnection,
+        root: &folder::Model,
+        worktree: &folder::Model,
+    ) -> Self {
         Self {
             port: super::ports::port_of(db, worktree.id).await,
             repository: repository_settings::env(db, root.id).await,
@@ -92,8 +96,14 @@ impl ScriptEnv {
     fn vars(&self) -> HashMap<String, String> {
         let mut vars = self.repository.clone();
         vars.extend([
-            ("ZWIIM_WORKSPACE_NAME".to_string(), self.workspace_name.clone()),
-            ("ZWIIM_WORKSPACE_PATH".to_string(), self.workspace_path.clone()),
+            (
+                "ZWIIM_WORKSPACE_NAME".to_string(),
+                self.workspace_name.clone(),
+            ),
+            (
+                "ZWIIM_WORKSPACE_PATH".to_string(),
+                self.workspace_path.clone(),
+            ),
             ("ZWIIM_ROOT_PATH".to_string(), self.root_path.clone()),
         ]);
         if let Some(base) = &self.base_branch {
@@ -104,7 +114,12 @@ impl ScriptEnv {
         }
         if self.push_sets_upstream {
             let inherited = std::env::var("GIT_CONFIG_COUNT").ok();
-            add_git_config(&mut vars, inherited.as_deref(), "push.autoSetupRemote", "true");
+            add_git_config(
+                &mut vars,
+                inherited.as_deref(),
+                "push.autoSetupRemote",
+                "true",
+            );
         }
         vars
     }
@@ -115,8 +130,16 @@ impl ScriptEnv {
 /// by the Host's own environment. Nothing is written to a config file. When
 /// the count already given is not a number, git would refuse it whatever is
 /// added, so nothing is.
-fn add_git_config(vars: &mut HashMap<String, String>, inherited: Option<&str>, key: &str, value: &str) {
-    let given = vars.get("GIT_CONFIG_COUNT").map(String::as_str).or(inherited);
+fn add_git_config(
+    vars: &mut HashMap<String, String>,
+    inherited: Option<&str>,
+    key: &str,
+    value: &str,
+) {
+    let given = vars
+        .get("GIT_CONFIG_COUNT")
+        .map(String::as_str)
+        .or(inherited);
     let Ok(n) = given.map_or(Ok(0), |c| c.trim().parse::<usize>()) else {
         return;
     };
@@ -127,7 +150,10 @@ fn add_git_config(vars: &mut HashMap<String, String>, inherited: Option<&str>, k
 
 /// The variables everything started in `workspace` gets: a worktree's
 /// [`ScriptEnv`], a repository folder's own variables.
-pub async fn workspace_env(db: &DatabaseConnection, workspace: &folder::Model) -> HashMap<String, String> {
+pub async fn workspace_env(
+    db: &DatabaseConnection,
+    workspace: &folder::Model,
+) -> HashMap<String, String> {
     let Some(parent) = workspace.parent_id else {
         return repository_settings::env(db, workspace.id).await;
     };
@@ -139,7 +165,10 @@ pub async fn workspace_env(db: &DatabaseConnection, workspace: &folder::Model) -
 
 /// [`workspace_env`] of the live workspace at `working_dir`, for agents
 /// started by path; none elsewhere.
-pub async fn workspace_env_at(db: &DatabaseConnection, working_dir: Option<&str>) -> HashMap<String, String> {
+pub async fn workspace_env_at(
+    db: &DatabaseConnection,
+    working_dir: Option<&str>,
+) -> HashMap<String, String> {
     let Some(dir) = working_dir else {
         return HashMap::new();
     };
@@ -260,7 +289,15 @@ fn start(
     }
     #[cfg(not(unix))]
     {
-        let _ = (terminals, emitter, script, command, env, extra_env, resolve_shell);
+        let _ = (
+            terminals,
+            emitter,
+            script,
+            command,
+            env,
+            extra_env,
+            resolve_shell,
+        );
         Err("scripts don't run on this platform yet".to_string())
     }
 }
@@ -410,7 +447,9 @@ async fn run_unix(script: &str, env: &ScriptEnv, limit: Duration) -> ScriptRun {
     let reader = {
         let tail = tail.clone();
         tokio::spawn(async move {
-            let Some(stdout) = stdout.as_mut() else { return };
+            let Some(stdout) = stdout.as_mut() else {
+                return;
+            };
             let mut buf = [0u8; 4096];
             while let Ok(n @ 1..) = stdout.read(&mut buf).await {
                 let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
@@ -499,7 +538,10 @@ mod tests {
             ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
             ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
         ]);
-        let on = ScriptEnv { push_sets_upstream: true, ..off.clone() };
+        let on = ScriptEnv {
+            push_sets_upstream: true,
+            ..off.clone()
+        };
         let ran = run_archive(script, &on, ARCHIVE_LIMIT).await;
         assert_eq!(ran.output, "true");
         let ran = run_archive(script, &off, ARCHIVE_LIMIT).await;
@@ -518,8 +560,17 @@ mod tests {
         assert_eq!(ran.exit_code, Some(3));
         assert!(!ran.timed_out && !ran.succeeded());
         let canonical = dir.path().canonicalize().unwrap();
-        assert!(ran.output.contains(&*canonical.to_string_lossy()), "{}", ran.output);
-        assert!(ran.output.contains("pune /repo main 40000 http://localhost:4000\n"), "{}", ran.output);
+        assert!(
+            ran.output.contains(&*canonical.to_string_lossy()),
+            "{}",
+            ran.output
+        );
+        assert!(
+            ran.output
+                .contains("pune /repo main 40000 http://localhost:4000\n"),
+            "{}",
+            ran.output
+        );
         assert!(ran.output.ends_with("oops"), "{}", ran.output);
     }
 

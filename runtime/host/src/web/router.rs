@@ -459,10 +459,7 @@ pub fn build_router(
         .route("/git_pull", post(handlers::git::git_pull))
         .route("/git_push", post(handlers::git::git_push))
         .route("/git_fetch", post(handlers::git::git_fetch))
-        .route(
-            "/git_update_branch",
-            post(handlers::git::git_update_branch),
-        )
+        .route("/git_update_branch", post(handlers::git::git_update_branch))
         .route("/git_commit", post(handlers::git::git_commit))
         .route("/git_fetch_remote", post(handlers::git::git_fetch_remote))
         .route("/git_delete_branch", post(handlers::git::git_delete_branch))
@@ -724,10 +721,7 @@ pub fn build_router(
             "/acp_set_config_option",
             post(handlers::acp::acp_set_config_option),
         )
-        .route(
-            "/acp_goal_control",
-            post(handlers::acp::acp_goal_control),
-        )
+        .route("/acp_goal_control", post(handlers::acp::acp_goal_control))
         .route(
             "/acp_describe_agent_options",
             post(handlers::acp::acp_describe_agent_options),
@@ -1102,7 +1096,6 @@ pub fn build_router(
         // code in the body is what authorizes this call.
         .route("/pairing_claim", post(handlers::identity::pairing_claim));
 
-
     // Wrap every API request in an `http` span (method, path, request id) so a
     // single request's logs — including auth rejections — are correlatable in
     // the viewer. `.instrument()` the downstream future; never `.enter()` across
@@ -1211,10 +1204,10 @@ async fn api_not_found(uri: axum::http::Uri) -> impl IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::build_router;
-    use axum::http::StatusCode;
     use crate::app_state::AppState;
     use crate::db::test_helpers::fresh_in_memory_db;
     use crate::web::shutdown::ShutdownSignal;
+    use axum::http::StatusCode;
     use axum_test::TestServer;
     use std::sync::Arc;
 
