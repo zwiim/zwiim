@@ -173,7 +173,10 @@ impl LocalHost {
         };
         let runtimes = Arc::new(Runtimes::new(
             crate::paths::zwiim_runtimes_root(),
-            std::env::var_os("PATH"),
+            Some(super::runtimes::search_path(
+                std::env::var_os("PATH"),
+                dirs::home_dir().as_deref(),
+            )),
         ));
         let host = Self::new(
             db,

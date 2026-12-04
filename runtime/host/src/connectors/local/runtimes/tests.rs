@@ -67,6 +67,31 @@ async fn user_node_too_old_is_missing_with_found() {
     );
 }
 
+#[test]
+fn search_path_adds_the_usual_places_after_path_and_only_the_newest_nvm_node() {
+    let home = tempfile::tempdir().unwrap();
+    for version in ["v18.20.0", "v22.9.0", "v22.21.1", "not-a-version"] {
+        std::fs::create_dir_all(home.path().join(".nvm/versions/node").join(version)).unwrap();
+    }
+    let joined = search_path(Some("/first:/second".into()), Some(home.path()));
+    let dirs: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+    let at = |dir: &str| dirs.iter().position(|d| d == Path::new(dir)).unwrap();
+    assert_eq!(
+        &dirs[..2],
+        [PathBuf::from("/first"), PathBuf::from("/second")]
+    );
+    assert!(at("/second") < at("/opt/homebrew/bin"));
+    assert!(at("/opt/homebrew/bin") < at("/usr/local/bin"));
+    for under_home in [".local/bin", ".cargo/bin", ".volta/bin"] {
+        assert!(dirs.contains(&home.path().join(under_home)), "{under_home}");
+    }
+    let nvm: Vec<_> = dirs
+        .iter()
+        .filter(|d| d.starts_with(home.path().join(".nvm")))
+        .collect();
+    assert_eq!(nvm, [&home.path().join(".nvm/versions/node/v22.21.1/bin")]);
+}
+
 #[tokio::test]
 async fn nothing_on_path_is_missing_without_found() {
     let (_root, runtimes) = runtimes_on(OsString::new());

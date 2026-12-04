@@ -741,6 +741,37 @@ impl Runtimes {
     }
 }
 
+/// Where the user's own `node` and `uv` are looked for: `path`, then the
+/// folders package managers put them in. A Host started from the desktop app
+/// doesn't get the `PATH` a terminal does, so Homebrew, nvm, Volta and the
+/// like wouldn't be seen otherwise. No login shell is run to find out.
+pub fn search_path(path: Option<OsString>, home: Option<&Path>) -> OsString {
+    let mut dirs: Vec<PathBuf> = path
+        .as_deref()
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    if let Some(home) = home {
+        dirs.extend([".local/bin", ".cargo/bin", ".volta/bin"].map(|d| home.join(d)));
+        dirs.extend(newest_nvm_node(home));
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
+/// `bin` of the newest Node nvm installed (`~/.nvm/versions/node/v22.11.0`).
+fn newest_nvm_node(home: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(home.join(".nvm/versions/node"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let version = Version::parse(name.to_str()?.strip_prefix('v')?).ok()?;
+            Some((version, e.path().join("bin")))
+        })
+        .max()
+        .map(|(_, bin)| bin)
+}
+
 /// Clears a runtime's activity when it goes out of scope.
 struct Installing<'a>(&'a Runtimes, RuntimeKind);
 
