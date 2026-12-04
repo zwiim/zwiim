@@ -319,11 +319,7 @@ export function tauriBridge(): NativeBridge {
       const { invoke } = await import("@tauri-apps/api/core");
       return invoke<string>("host_startup_log");
     },
-    async pickFolder() {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const picked = await open({ directory: true, multiple: false });
-      return typeof picked === "string" ? picked : null;
-    },
+    pickFolder,
     async pickFile() {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const picked = await open({ directory: false, multiple: false });
@@ -553,6 +549,14 @@ function devBrowserBridge(): NativeBridge {
       window.localStorage.removeItem(DEV_ACCOUNT);
     },
   };
+}
+
+/** Ask for a folder on this computer; null when cancelled, and outside the native app. */
+export async function pickFolder(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ directory: true, multiple: false });
+  return typeof picked === "string" ? picked : null;
 }
 
 /** Web and mail links; anything else a conversation links to stays shut. */

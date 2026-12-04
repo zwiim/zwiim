@@ -9,6 +9,8 @@ import {
   type RegistryEntry,
   type ImportCandidate,
   type Connector,
+  type LocalConnector,
+  type RuntimeState,
   type ConnectorGrant,
   type ConnectorExecution,
   type ConnectorTool,
@@ -1585,5 +1587,172 @@ describe("Import from your agents", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await tick();
     expect(screen.queryByRole("button", { name: "Import from your agents" })).toBeNull();
+  });
+});
+
+describe("local connectors", () => {
+  const local = (extra: Partial<LocalConnector> = {}): LocalConnector => ({
+    package: { type: "npm", name: "@modelcontextprotocol/server-memory", version: "2025.8.4" },
+    bin: null,
+    state_scope: "session",
+    install: "installed",
+    install_error: null,
+    folders: [],
+    blocked_hosts: [],
+    allowed_hosts: [],
+    runtime_needed: null,
+    ...extra,
+  });
+  const localConnector = (extra: Partial<Connector> = {}, inner: Partial<LocalConnector> = {}) =>
+    connector({
+      connector_id: "c9",
+      name: "Memory",
+      slug: "memory",
+      url: "",
+      credentials: null,
+      local: local(inner),
+      ...extra,
+    });
+  const runtime = (extra: Partial<RuntimeState> = {}): RuntimeState => ({
+    state: "ready",
+    version: "22.21.0",
+    source: "user",
+    need: null,
+    found: null,
+    done: null,
+    total: null,
+    error: null,
+    ...extra,
+  });
+  const missingNode = runtime({ state: "missing", version: null, source: null, need: "Node 22.21 or later", found: "20.11.0" });
+  /** A Host with one local connector and the runtimes as given. */
+  function localHost(
+    inner: Partial<LocalConnector> = {},
+    extra: Partial<Connector> = {},
+    runtimes: { node?: RuntimeState; uv?: RuntimeState } = {},
+  ) {
+    const host = connectorHost({ connectors: [localConnector(extra, inner)] });
+    const status = { supported: true, reason: null, node: runtimes.node ?? runtime(), uv: runtimes.uv ?? runtime() };
+    host.t.handlers["connector.runtime.status"] = () => ({ ...status });
+    return { ...host, status };
+  }
+
+  it("is labelled Local · sandboxed, and says what package it runs instead of an address", async () => {
+    const { t } = localHost();
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Local · sandboxed")).toBeTruthy();
+    expect(screen.getByText("@modelcontextprotocol/server-memory 2025.8.4 · npm")).toBeTruthy();
+    expect(screen.queryByText("Address")).toBeNull();
+    expect(screen.queryByText("Key")).toBeNull();
+  });
+
+  it("says what it waits for in the list", async () => {
+    const { t } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" } },
+      { status: "error", error: "Node 22.21 or later is needed" },
+    );
+    await mount(t, "dialog", "closed");
+    expect(screen.getByTestId("connector-c9").textContent).toContain("needs Node");
+  });
+
+  it("shows what Node needs and what was found, and has Zwiim install its own", async () => {
+    const { t, status } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" } },
+      { status: "error", error: "Node 22.21 or later is needed" },
+      { node: missingNode },
+    );
+    t.handlers["connector.runtime.install"] = () => ({ runtime: "node", state: runtime({ state: "installing", done: 0, total: 50_000_000 }) });
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Needs Node 22.21 or later (found 20.11).")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Install Node for Zwiim" }));
+    await tick();
+    expect(ops(t, "connector.runtime.install")).toEqual([{ runtime: "node" }]);
+    expect(screen.getByText("Downloading Node for Zwiim…")).toBeTruthy();
+
+    await t.feedEvent("connector.runtime.updated", {
+      runtime: "node",
+      state: runtime({ state: "installing", done: 23_000_000, total: 50_000_000 }),
+    });
+    expect(screen.getByText("23 of 50 MB")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("46");
+
+    // A stopped download says how far it got and carries on from there.
+    await t.feedEvent("connector.runtime.updated", {
+      runtime: "node",
+      state: runtime({ state: "paused", done: 23_000_000, total: 50_000_000 }),
+    });
+    expect(screen.getByText(/Downloaded 23 of 50 MB/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await tick();
+    expect(ops(t, "connector.runtime.install")).toEqual([{ runtime: "node" }, { runtime: "node" }]);
+    expect(status.node.state).toBe("missing");
+  });
+
+  it("a failed download says why and offers Try again", async () => {
+    const { t } = localHost(
+      { runtime_needed: { runtime: "uv", need: "uv 0.5 or later", found: null }, package: { type: "pypi", name: "mcp-server-fetch", version: "2025.4.7" } },
+      { status: "error", error: "uv is needed" },
+      { uv: runtime({ state: "missing", version: null, source: null, need: "uv 0.5 or later", error: "The download kept failing" }) },
+    );
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Needs uv 0.5 or later.")).toBeTruthy();
+    expect(screen.getByText("Couldn't install it: The download kept failing")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Install uv for Zwiim" })).toBeNull();
+  });
+
+  it("when a runtime becomes ready the connectors are listed again and the connector starts", async () => {
+    const { t, state, status } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: null } },
+      { status: "error", error: "Node is needed" },
+      { node: missingNode },
+    );
+    t.handlers["connector.validate"] = () => {
+      state.connectors = [localConnector({}, {})];
+      return { connector: state.connectors[0], changes: { added: [], removed: [], changed: [] } };
+    };
+    await mount(t, "dialog", "closed");
+    const listed = ops(t, "connector.list").length;
+    status.node = runtime({ version: "22.22.0", source: "zwiim" });
+    await t.feedEvent("connector.runtime.updated", { runtime: "node", state: status.node });
+    await tick();
+    expect(ops(t, "connector.list").length).toBe(listed + 1);
+    expect(ops(t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
+    expect(screen.queryByRole("button", { name: "Install Node for Zwiim" })).toBeNull();
+  });
+
+  it("looks again when the window gets focus", async () => {
+    const { t, status } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" } },
+      { status: "error", error: "Node is needed" },
+      { node: missingNode },
+    );
+    await mount(t, "dialog", "closed");
+    expect(ops(t, "connector.runtime.status")).toHaveLength(1);
+    status.node = runtime();
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await tick();
+    expect(ops(t, "connector.runtime.status")).toHaveLength(2);
+    expect(screen.queryByText(/^Needs Node/)).toBeNull();
+  });
+
+  it("shows a package install underway, and why one failed with Try again", async () => {
+    const { t } = localHost({ install: "installing" });
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Installing @modelcontextprotocol/server-memory 2025.8.4…")).toBeTruthy();
+    cleanup();
+
+    const failed = localHost({ install: "failed", install_error: "The registry could not be reached" }, { status: "error" });
+    failed.t.handlers["connector.validate"] = () => ({
+      connector: localConnector({}, {}),
+      changes: { added: [], removed: [], changed: [] },
+    });
+    await mount(failed.t, "dialog", "closed");
+    expect(screen.getByRole("alert").textContent).toContain("The registry could not be reached");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await tick();
+    expect(ops(failed.t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
   });
 });

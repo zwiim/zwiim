@@ -4,10 +4,11 @@ import type { Connector, ConnectorGrant, ConnectorTool } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { scopeOf, waitsForSignIn, type Scope } from "@/lib/connectors";
+import { packageLine, scopeOf, waitsForSignIn, type Scope } from "@/lib/connectors";
 import { useController, useOnline } from "@/lib/host-context";
 import type { Runner } from "./ConnectorDetail";
 import { Caption, hostOf, Row } from "./parts";
+import { InstallNote, RuntimeCard } from "./RuntimeCard";
 import { SignIn } from "./SignIn";
 
 /** Where a connector is allowed, whether it is on, its key and the addresses it reaches. */
@@ -76,6 +77,13 @@ export function Overview({
       onGrants([...grants.filter((g) => g.grant_id !== grant?.grant_id && g.grant_id !== made.grant_id), made]);
     });
 
+  const local = connector.local ?? null;
+  /** Starts a local connector again: after its install failed, or the Node or uv it waited for arrived. */
+  const start = () =>
+    run("check", async () => {
+      onConnector((await controller.validateConnector(id)).connector);
+    });
+
   const saveKey = () =>
     run("key", async () => {
       const r = await controller.setConnectorSecret(id, key);
@@ -116,6 +124,15 @@ export function Overview({
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-3 pb-6">
       {connector.status === "error" && connector.error && <p className="text-destructive text-xs">{connector.error}</p>}
       {signIn && <SignIn connector={connector} />}
+      {local && <InstallNote local={local} online={online} busy={runner.busy === "check"} onTryAgain={() => void start()} />}
+      {local?.runtime_needed && (
+        <RuntimeCard
+          runtime={local.runtime_needed.runtime}
+          need={local.runtime_needed.need}
+          found={local.runtime_needed.found}
+          onReady={() => connector.status !== "active" && void start()}
+        />
+      )}
       {refused && (
         <div className="bg-warn/10 ring-warn/30 rounded-card space-y-2 p-3 ring-1 ring-inset" role="status">
           <p className="text-ui">
@@ -162,7 +179,7 @@ export function Overview({
               <span className="text-muted-foreground max-w-72 truncate font-mono text-xs">{hostOf(connector.issuer)}</span>
             </Row>
           )}
-          {connector.credentials !== null && !refused && (
+          {connector.credentials !== null && !refused && !local && (
             <Row
               title="Key"
               detail={
@@ -199,9 +216,17 @@ export function Overview({
               </ul>
             </Row>
           )}
-          <Row title="Address" detail="The MCP server agents reach through the Host">
-            <span className="text-muted-foreground max-w-72 truncate font-mono text-xs">{connector.url}</span>
-          </Row>
+          {local ? (
+            <Row title="Runs" detail="A program from this package, in Zwiim's sandbox on the Host's computer">
+              <span className="text-muted-foreground max-w-72 truncate font-mono text-xs" title={packageLine(local.package)}>
+                {packageLine(local.package)}
+              </span>
+            </Row>
+          ) : (
+            <Row title="Address" detail="The MCP server agents reach through the Host">
+              <span className="text-muted-foreground max-w-72 truncate font-mono text-xs">{connector.url}</span>
+            </Row>
+          )}
         </div>
       </div>
       <p className="text-faint flex items-start gap-1.5 px-1 text-xs">

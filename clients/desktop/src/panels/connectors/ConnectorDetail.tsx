@@ -120,7 +120,12 @@ export function ConnectorDetail({
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-base font-semibold">{display(connector)}</h3>
           <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="truncate font-mono">{hostOf(connector.url)}</span>·
+            {connector.local ? (
+              <span className="truncate">Local · sandboxed</span>
+            ) : (
+              <span className="truncate font-mono">{hostOf(connector.url)}</span>
+            )}
+            ·
             <span className={cn("inline-flex shrink-0 items-center gap-1", TONE_TEXT[status.tone])}>
               <span className={cn("size-1.5 rounded-full", TONE_DOT[status.tone])} aria-hidden />
               {status.text}

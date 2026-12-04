@@ -5,7 +5,15 @@
 // on the grant shown, the one for this workspace or else the one for every
 // workspace. A grant made for one agent is left alone here.
 
-import type { Connector, ConnectorExecution, ConnectorGrant, ConnectorTool, WorkspaceInfo } from "@zwiim/sdk";
+import type {
+  Connector,
+  ConnectorExecution,
+  ConnectorGrant,
+  ConnectorTool,
+  LocalConnector,
+  RuntimeName,
+  WorkspaceInfo,
+} from "@zwiim/sdk";
 
 export type ToolChoice = "off" | "ask" | "allow";
 export type ToolGroup = "read" | "write" | "destructive";
@@ -115,6 +123,8 @@ export type Tone = "ok" | "brand" | "bad" | "faint";
 
 /** The connector's state in a few words, and its dot's colour. */
 export function statusLine(c: Connector): { text: string; tone: Tone } {
+  const waiting = c.status === "active" ? null : localWait(c.local);
+  if (waiting) return waiting;
   switch (c.status) {
     case "active":
       return c.enabled ? { text: "connected", tone: "ok" } : { text: "turned off", tone: "faint" };
@@ -129,6 +139,26 @@ export function statusLine(c: Connector): { text: string; tone: Tone } {
       return { text: "disconnecting", tone: "faint" };
   }
 }
+
+/** What a local connector waits for before it can start, when it does. */
+function localWait(local: LocalConnector | null | undefined): { text: string; tone: Tone } | null {
+  if (!local) return null;
+  if (local.install === "installing") return { text: "installing", tone: "faint" };
+  if (local.runtime_needed) return { text: `needs ${RUNTIME_NAME[local.runtime_needed.runtime]}`, tone: "brand" };
+  if (local.folders.some((f) => f.path === null)) return { text: "needs a folder", tone: "brand" };
+  if (local.install === "failed") return { text: "install failed", tone: "bad" };
+  return null;
+}
+
+export const RUNTIME_NAME: Record<RuntimeName, string> = { node: "Node", uv: "uv" };
+
+/** "@scope/server 1.4.2 · npm": a package as the person reads it. */
+export function packageLine(p: { type: "npm" | "pypi"; name: string; version: string | null }): string {
+  return `${p.name}${p.version ? ` ${p.version}` : ""} · ${p.type === "npm" ? "npm" : "PyPI"}`;
+}
+
+/** "20.11.0" → "20.11": the part of a version a person compares. */
+export const shortVersion = (v: string) => v.replace(/^v/, "").split(".").slice(0, 2).join(".");
 
 /** What the Host says when it adds an OAuth connector that hasn't signed in yet. */
 export const SIGN_IN_TO_FINISH = "Sign in to finish adding";

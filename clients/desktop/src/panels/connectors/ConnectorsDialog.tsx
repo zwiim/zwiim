@@ -61,10 +61,13 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
     () =>
       controller.client.subscribe({
         feed: (u) => {
-          if (u.type === "event" && u.event.type === "connector.updated") update(u.event.payload.connector);
+          if (u.type !== "event") return;
+          if (u.event.type === "connector.updated") update(u.event.payload.connector);
+          // A connector that waited for Node or uv may start now.
+          if (u.event.type === "connector.runtime.updated" && u.event.payload.state.state === "ready") void reload();
         },
       }),
-    [controller, update],
+    [controller, update, reload],
   );
   const updateGrants = useCallback((id: string, grants: ConnectorGrant[]) => {
     setData((d) => d && { ...d, grants: { ...d.grants, [id]: grants } });
