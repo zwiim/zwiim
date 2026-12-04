@@ -104,8 +104,10 @@ pub struct FoundRuntime {
     pub version: Version,
     /// The executable, symlinks resolved.
     pub bin: PathBuf,
-    /// What the sandbox may read and execute: the install folder, or for a
-    /// uv of the user's, the binary itself.
+    /// What the sandbox may read and execute: Zwiim's own install folder, or
+    /// for a runtime of the user's the binary itself. A prefix like
+    /// `/usr/local` or a home folder is never handed over whole; what else a
+    /// Node needs (its libraries, npm) is named where it is used.
     pub root: PathBuf,
     /// Zwiim's own copy rather than the user's.
     pub private: bool,
@@ -702,6 +704,20 @@ impl Runtimes {
         })
     }
 
+    /// Whether the folder holding `bin` is one the sandbox may be given a
+    /// file of: not the disk, `/usr`, the home folder or what holds it, and
+    /// not the user's keys or Zwiim's data.
+    fn placed_safely(&self, bin: &Path) -> bool {
+        let Some(home) = dirs::home_dir() else {
+            return false;
+        };
+        placed_safely(
+            bin,
+            &home,
+            &crate::connectors::definition::zwiim_data_dirs(),
+        )
+    }
+
     /// The runtime on `PATH`, and whether it is new enough. A usable one wins
     /// over an older one earlier on the `PATH`.
     async fn find_user(&self, kind: RuntimeKind) -> Option<(FoundRuntime, bool)> {
@@ -713,23 +729,19 @@ impl Runtimes {
             let Some(version) = run_version(kind, &bin).await else {
                 continue;
             };
-            let root = match kind {
-                RuntimeKind::Uv => bin.clone(),
-                // `<root>/bin/node`
-                RuntimeKind::Node => bin
-                    .parent()
-                    .filter(|bin_dir| bin_dir.file_name().is_some_and(|n| n == "bin"))
-                    .and_then(Path::parent)
-                    .or(bin.parent())
-                    .unwrap_or(&bin)
-                    .to_path_buf(),
-            };
+            if !self.placed_safely(&bin) {
+                tracing::warn!(
+                    "[connectors] not using {}: it is in a place the sandbox must not read from",
+                    bin.display()
+                );
+                continue;
+            }
             let ok = kind.accepts(&version);
             let found = FoundRuntime {
                 kind,
                 version,
+                root: bin.clone(),
                 bin,
-                root,
                 private: false,
             };
             if ok {
@@ -739,6 +751,16 @@ impl Runtimes {
         }
         first
     }
+}
+
+fn placed_safely(bin: &Path, home: &Path, data: &[PathBuf]) -> bool {
+    let Some(dir) = bin.parent() else {
+        return false;
+    };
+    if dir == Path::new("/") || dir == Path::new("/usr") {
+        return false;
+    }
+    crate::connectors::definition::approve_folder_in(dir, home, data).is_ok()
 }
 
 /// Where the user's own `node` and `uv` are looked for: `path`, then the

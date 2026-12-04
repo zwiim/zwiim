@@ -767,15 +767,24 @@ pub enum FolderError {
 /// system, or any folder that holds one of those, or lies inside one.
 pub fn approve_folder(path: &Path) -> Result<PathBuf, FolderError> {
     let home = dirs::home_dir().ok_or(FolderError::Refused)?;
+    approve_folder_in(path, &home, &zwiim_data_dirs())
+}
+
+/// Where Zwiim keeps its own data.
+pub(crate) fn zwiim_data_dirs() -> Vec<PathBuf> {
     let mut data = vec![crate::paths::zwiim_home_dir()];
     data.extend(std::env::var_os("ZWIIM_DATA_DIR").map(PathBuf::from));
     // Where the desktop app and a headless Host keep it by default.
     data.extend(dirs::data_local_dir().map(|d| d.join("app.zwiim")));
     data.extend(dirs::data_dir().map(|d| d.join("com.zwiim.app")));
-    approve_folder_in(path, &home, &data)
+    data
 }
 
-fn approve_folder_in(path: &Path, home: &Path, data: &[PathBuf]) -> Result<PathBuf, FolderError> {
+pub(crate) fn approve_folder_in(
+    path: &Path,
+    home: &Path,
+    data: &[PathBuf],
+) -> Result<PathBuf, FolderError> {
     let expanded = match path.strip_prefix("~") {
         Ok(rest) => home.join(rest),
         Err(_) => path.to_path_buf(),

@@ -50,8 +50,81 @@ async fn user_node_new_enough_is_used() {
     assert!(!found.private);
     let real = dir.path().canonicalize().unwrap();
     assert_eq!(found.bin, real.join("bin").join("node"));
-    // The sandbox may read the folder that holds `bin/`.
-    assert_eq!(found.root, real);
+    // The sandbox is given the binary, not the prefix it sits in, which for
+    // `/usr/local/bin/node` would be all of `/usr/local`.
+    assert_eq!(found.root, found.bin);
+}
+
+#[tokio::test]
+async fn a_node_in_a_shared_prefix_gets_only_its_own_file() {
+    let (dir, path) = path_with("node", "v24.6.0");
+    // What else a prefix like `/usr/local` holds.
+    let prefix = dir.path();
+    for other in [
+        "lib/node_modules/npm",
+        "share/doc",
+        "include/node",
+        "bin/tool",
+    ] {
+        let at = prefix.join(other);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "x").ok();
+    }
+    let (_root, runtimes) = runtimes_on(path);
+    let RuntimeState::Ready(found) = runtimes.state(RuntimeKind::Node).await else {
+        panic!("not ready");
+    };
+    assert!(found.root.is_file());
+    assert!(!found
+        .root
+        .starts_with(prefix.canonicalize().unwrap().join("lib")));
+    assert_eq!(found.root, prefix.canonicalize().unwrap().join("bin/node"));
+}
+
+#[test]
+fn a_runtime_in_the_home_folder_or_the_disk_or_usr_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap().join("home");
+    let data = tmp.path().canonicalize().unwrap().join("zwiim-data");
+    for dir in [
+        ".ssh",
+        "Library/Keychains",
+        ".gnupg",
+        "bin",
+        ".nvm/versions/node/v22/bin",
+    ] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    std::fs::create_dir_all(&data).unwrap();
+    let data = [data];
+    let node = |dir: &Path| dir.join("node");
+
+    // The usual places, under the home folder or not.
+    assert!(placed_safely(&node(&home.join("bin")), &home, &data));
+    assert!(placed_safely(
+        &node(&home.join(".nvm/versions/node/v22/bin")),
+        &home,
+        &data
+    ));
+    let elsewhere = tmp.path().canonicalize().unwrap().join("opt/bin");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    assert!(placed_safely(&node(&elsewhere), &home, &data));
+    // The home folder itself, what holds it, the disk, and `/usr`.
+    assert!(!placed_safely(&node(&home), &home, &data));
+    assert!(!placed_safely(&node(home.parent().unwrap()), &home, &data));
+    assert!(!placed_safely(Path::new("/node"), &home, &data));
+    assert!(!placed_safely(Path::new("/usr/node"), &home, &data));
+    // Keys, and Zwiim's own data.
+    assert!(!placed_safely(&node(&home.join(".ssh")), &home, &data));
+    assert!(!placed_safely(
+        &node(&home.join("Library/Keychains")),
+        &home,
+        &data
+    ));
+    assert!(!placed_safely(&node(&home.join(".gnupg")), &home, &data));
+    assert!(!placed_safely(&node(&data[0]), &home, &data));
+    // A relative path has no place at all.
+    assert!(!placed_safely(Path::new("node"), &home, &data));
 }
 
 #[tokio::test]
