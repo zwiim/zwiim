@@ -99,11 +99,22 @@ export function useAppView(
     let frame = 0;
     let placed: Box | null = null;
     let bridge: AppBridge | null = null;
+    // Folding or closing: out of sight now, not where it last was until it closes.
+    let hidden = false;
+    const hide = () => {
+      hidden = true;
+      placed = null;
+      void appViewPlace(instanceId, null).catch(() => {});
+    };
     const me = { shown: () => placed !== null, fold: () => folds.current() };
     live.push(me);
     if (live.length > MAX_OPEN_APPS) (live.find((a) => a !== me && !a.shown()) ?? live[0]).fold();
     const chat = slot.current?.closest("[data-transcript-viewport]");
-    const onIntent = (e: Event) => chat && scrollsChat(e, chat) && folds.current();
+    const onIntent = (e: Event) => {
+      if (!chat || !scrollsChat(e, chat)) return;
+      hide();
+      folds.current();
+    };
     const intents = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
     for (const type of intents) chat?.addEventListener(type, onIntent, { passive: true });
     const follow = () => {
@@ -114,7 +125,7 @@ export function useAppView(
       if (el && viewport) {
         const at = appBounds(boxOf(el.getBoundingClientRect()), boxOf(viewport.getBoundingClientRect()), openOverlays());
         const f = zoom();
-        next = at && !covered(el) ? { x: at.x * f, y: at.y * f, width: at.width * f, height: at.height * f } : null;
+        next = at && !hidden && !covered(el) ? { x: at.x * f, y: at.y * f, width: at.width * f, height: at.height * f } : null;
       }
       if (!same(next, placed)) {
         placed = next;
@@ -158,6 +169,7 @@ export function useAppView(
       asking?.(false);
       gone = true;
       cancelAnimationFrame(frame);
+      hide();
       // After an open still on its way, so none outlives the card; the app
       // gets to finish first.
       const closed = opening

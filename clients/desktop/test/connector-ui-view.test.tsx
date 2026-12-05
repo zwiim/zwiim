@@ -291,10 +291,11 @@ describe("an MCP App's card", () => {
     });
     expect(header.getAttribute("aria-expanded")).toBe("true");
 
-    await act(async () => {
-      fireEvent.wheel(chat, { deltaY: 40 });
-      await tick();
-    });
+    views.appViewPlace.mockClear();
+    fireEvent.wheel(chat, { deltaY: 40 });
+    // Out of sight at once, not left where it was while it closes.
+    expect(views.appViewPlace).toHaveBeenCalledWith("app-1", null);
+    await act(() => tick());
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
   });
