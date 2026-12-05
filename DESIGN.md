@@ -1178,6 +1178,20 @@ where one disagrees with the sections above, the sections above win.
   question's Enter answers it), Esc denies (declines a question, backs out
   of abandoning a plan). Keys typed in a box (the composer steering) and keys
   from another panel are never taken.
+- An **MCP App** a connector showed is a tile in the chat after the turn it
+  came in (ADR 0002): a 40px row with a chevron, `AppWindow` and its name,
+  on `card` with a `rounded-card` border, folded until opened. Open, the app
+  runs in a sandboxed frame under the row, as tall as it asks within bounds,
+  with **Expand** (`Maximize2`, ghost icon) at the row's end. Expanded, the
+  same frame fills the window less 24px on a `dialog`-radius box with
+  `--pop-shadow` over the `--scrim`, a 40px header with its name and
+  **Collapse** (`Minimize2`, focused); Collapse, Esc or folding bring it back,
+  a click outside doesn't, and the app never reloads. At most three apps are
+  open; opening a fourth folds the one open longest. A link the app asks for
+  is a row under it (inside it when expanded): "This app wants to open", the
+  address in mono, **Don't open** and **Open link**. A message the app sends
+  goes into the composer for the person to send. Outside the desktop app the
+  slot says "This app shows in the Zwiim desktop app."
 - The composer's connectors control is an icon only: the plug, with the count
   of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
   top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the
@@ -1214,7 +1228,9 @@ where one disagrees with the sections above, the sections above win.
   **Sites**: a local connector's allowed sites with Remove, then "2 sites
   tried and were blocked" with Review, which unfolds each with Allow; a
   remote connector's addresses ("Gets the key" on the one that does) and its
-  MCP server. **Keys**: names only, never values, `••••••••` and **Replace
+  MCP server, then **App sites** when its apps declared any: the sites
+  allowed for its apps with Remove, and the ones they were refused with
+  Review and Allow, reached by apps opened next. **Keys**: names only, never values, `••••••••` and **Replace
   key** per key (a local connector's keys are its environment variables,
   each replaced by name); a browser sign-in says where it signed in.
   **Agents**: Allowed in (Nowhere / {root} / All workspaces) and Turned on
@@ -1624,3 +1640,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-11-17 | Mobile session redesign: one-row header, desktop-like composer, one-page Agent & model sheet with sliding Effort and Mode switches | The two-row header repeated the open tab's title and kept a red Stop agent on screen; both move to `⋯`. Stop for the turn moves onto send, as on Desktop. The picker's pages became one page a thumb can work. User-approved exception: Effort's highlight heats from blue through violet and pink to fire orange (with glow, shine and edge sparks) so a higher level reads as more; those colours appear only inside that switch and never carry status. "Unattended" reads "Auto", as on Desktop |
 | 2026-11-29 | Desktop revamp: Warm default palette, desktop sections rewritten from the revamp spec | Warm (paper-and-ink neutrals, Cool kept as today's Tide) becomes the default, picked in Settings › Appearance. Contrast rules decide values over the mockup: Warm `done` is #2E7350 and Warm light `card` is a step lighter than the sidebar. Amber means risk only; Auto mode stays brand blue by the user's choice. `## Desktop alignment` became `## Desktop`, so later revamp plans cite one source |
 | 2026-12-05 | Desktop Connectors redesigned: one search to add, one setup sheet with steps, Reach on a connector's page | The user rejected two passes as not user friendly and scattered. Four unequal ways to add (a list, an inline Import button, three footer buttons acting as navigation) became one search grouped by source, with the address and the package as a quiet line at the end. Every way of adding uses the same sheet with real, numbered steps and one primary button that keeps its name. A connector's page reads as a sentence and one action, then Reach puts everything it can touch (folders, sites, keys, agents) on one rail instead of four settings sections. Deviations from the desktop rules, for the connectors dialog only: no caps captions (section caps 11/600 is not used here; headings are sentence case with the count beside), and the blocker strip uses `brand-soft` for what needs you instead of amber, since amber means risk. No shared token or component changed |
+| 2026-12-05 | Desktop: MCP Apps are sandboxed iframes in the chat, folded until opened, with Expand | The native child webview couldn't scroll, clip or sit under menus with the chat. An iframe is part of the page, so scrolling is smooth and Expand moves only its box into the top layer, never the frame, so the app keeps its state. Folded by default and three open at most keep a long chat light. Links and messages the app sends wait for the person. Where an app sits (inline tile or a side panel) is still the user's call at the final review |
