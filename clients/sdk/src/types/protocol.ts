@@ -2687,6 +2687,8 @@ export interface NewRegistryConnector {
   secret?: string;
   /** For an entry that runs a package: its keys by variable name (`local.env`); revision 62. */
   secrets?: Record<string, string>;
+  /** For an entry that runs a package: its folders (`local.folders`), where the user approved them; revision 62. */
+  folders?: FolderChoice[];
 }
 
 /** A server in the official MCP Registry (revision 61, capability `connector.registry`). */
