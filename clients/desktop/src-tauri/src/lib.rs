@@ -16,6 +16,7 @@
 //! to a discovered host, carrying the same tunnel.
 
 pub mod account;
+pub mod app_view;
 pub mod cloud;
 pub mod device;
 pub mod download;
@@ -414,7 +415,11 @@ pub fn run() {
         voice::voice_stop,
         voice::voice_cancel,
         voice::voice_unload_after,
-        window_zoom
+        window_zoom,
+        app_view::app_view_supported,
+        app_view::app_view_open,
+        app_view::app_view_place,
+        app_view::app_view_close
     ];
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -424,6 +429,7 @@ pub fn run() {
             let previews = ctx.app_handle().state::<preview::Previews>();
             previews.ask_with(request.method().as_str(), request.uri(), move |_, res| responder.respond(res));
         })
+        .register_uri_scheme_protocol("zwiim-app", app_view::scheme)
         .setup(|app| {
             // Built here rather than from the config so new windows (a
             // preview's `target=_blank` links) go to the system browser.
@@ -455,6 +461,7 @@ pub fn run() {
         .manage(lan::Links::default())
         .manage(download::Downloads::default())
         .manage(preview::Previews::default())
+        .manage(app_view::AppViews::default())
         .manage(menu::AppMenu::default())
         .manage(pair_link::PairLinks::default())
         .on_menu_event(menu::on_menu_event)

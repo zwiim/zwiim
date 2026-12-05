@@ -1007,6 +1007,8 @@ function OpenSession({
           // The rows keep the view in place as they are measured; the browser does not as well.
           className="relative min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
           data-testid="transcript"
+          // MCP Apps show only while their whole slot is inside it.
+          data-transcript-viewport=""
         >
           <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-6 pt-4 pb-6">
             {view?.history === null && (

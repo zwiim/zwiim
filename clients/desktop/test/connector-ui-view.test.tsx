@@ -1,0 +1,83 @@
+// An MCP App's card opens the app's own webview on the Host's computer, and
+// says why not anywhere else.
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HostClient, HostController } from "@zwiim/sdk";
+import { HostProvider } from "@/lib/host-context";
+import { AppCard } from "@/panels/connector-ui/AppCard";
+import { FakeTransport, tick } from "./fakes";
+
+const shell = vi.hoisted(() => ({ tauri: true }));
+vi.mock("@/lib/bridge", async (o) => ({ ...(await o<typeof import("@/lib/bridge")>()), isTauri: () => shell.tauri }));
+const views = vi.hoisted(() => ({
+  appViewSupported: vi.fn(async () => true),
+  appViewOpen: vi.fn(async () => {}),
+  appViewPlace: vi.fn(async () => {}),
+  appViewClose: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/app-view-host", () => views);
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  shell.tauri = true;
+});
+
+const card = { instance_id: "app-1", connector_id: "c1", tool_name: "create_view", title: "Draw", after_turn: null };
+const opened = (proxy: string | null) => ({
+  instance_id: "app-1",
+  session_id: "s1",
+  connector_id: "c1",
+  tool_name: "create_view",
+  resource_uri: "ui://draw/app",
+  html: "<html>draw</html>",
+  input: {},
+  result: { content: [] },
+  proxy,
+});
+
+async function show(t: FakeTransport) {
+  const client = new HostClient({ transport: t });
+  const controller = new HostController(client);
+  client.start();
+  await tick();
+  const view = render(
+    <HostProvider value={controller}>
+      <AppCard card={card} />
+    </HostProvider>,
+  );
+  await act(() => tick());
+  return view;
+}
+
+describe("an MCP App's card", () => {
+  it("opens the app's webview with its page and proxy, and closes both when it goes", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
+    t.handlers["connector.ui.close"] = () => ({});
+    const view = await show(t);
+    expect(views.appViewOpen).toHaveBeenCalledWith("app-1", "<html>draw</html>", "http://127.0.0.1:53111");
+
+    view.unmount();
+    await act(() => tick());
+    expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+    expect(t.calls.some((c) => c.op === "connector.ui.close" && c.params.instance_id === "app-1")).toBe(true);
+  });
+
+  it("says to open it on the Host's computer when the Host gives no proxy", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened(null);
+    t.handlers["connector.ui.close"] = () => ({});
+    await show(t);
+    expect(views.appViewOpen).not.toHaveBeenCalled();
+    expect(screen.getByTestId("app-card").textContent).toContain("Host's computer");
+  });
+
+  it("says what it needs on a Mac before macOS 14, and asks the Host nothing", async () => {
+    views.appViewSupported.mockResolvedValueOnce(false);
+    const t = new FakeTransport();
+    await show(t);
+    expect(t.calls.some((c) => c.op === "connector.ui.open")).toBe(false);
+    expect(screen.getByTestId("app-card").textContent).toContain("macOS 14");
+  });
+});

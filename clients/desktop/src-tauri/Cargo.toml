@@ -14,7 +14,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# `unstable`: child webviews (MCP Apps); `macos-proxy`: their own proxy.
+tauri = { version = "2", features = ["unstable", "macos-proxy"] }
 tauri-plugin-dialog = "2"
 # Desktop self-update from signed GitHub Releases (see src/update.rs).
 tauri-plugin-updater = "2"
