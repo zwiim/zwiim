@@ -3,6 +3,8 @@
 // The app gets what its tool was given and returned once it says it is
 // ready; its tool calls and reads go to its own connector through the Host.
 
+import { isOpenableLink } from "@/lib/bridge";
+
 /** What the bridge reaches: the app, the Host, the card. */
 export interface AppBridgeHost {
   /** Delivers one message to the app. */
@@ -11,6 +13,8 @@ export interface AppBridgeHost {
   call(method: "tools/call" | "resources/read", params: Record<string, unknown>): Promise<unknown>;
   /** The app's content is `height` CSS pixels tall. */
   resize(height: number): void;
+  /** Opens a web or mail link the person agrees to; whether they did. */
+  openLink(url: string): Promise<boolean>;
 }
 
 /** What the app was shown for. */
@@ -58,7 +62,7 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
         return answer(id, {
           protocolVersion: PROTOCOL_VERSION,
           hostInfo: { name: "Zwiim", version: "1" },
-          hostCapabilities: { serverTools: {}, serverResources: {} },
+          hostCapabilities: { serverTools: {}, serverResources: {}, openLinks: {} },
           hostContext: {
             theme: context.theme,
             displayMode: "inline",
@@ -72,6 +76,15 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
         return answer(id, {});
       case "ui/request-display-mode":
         return answer(id, { mode: "inline" });
+      case "ui/open-link": {
+        if (!isObject(params) || typeof params.url !== "string") return fail(id, -32602, "Invalid params");
+        if (!isOpenableLink(params.url)) return fail(id, -32000, "Invalid URL");
+        host.openLink(params.url).then(
+          (opened) => (opened ? answer(id, {}) : fail(id, -32000, "Link opening denied by user")),
+          () => fail(id, -32000, "Link opening denied by user"),
+        );
+        return;
+      }
       case "tools/call":
       case "resources/read": {
         const ok = checked(method, params);

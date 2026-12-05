@@ -7,8 +7,12 @@ import { HostProvider } from "@/lib/host-context";
 import { AppCard } from "@/panels/connector-ui/AppCard";
 import { FakeTransport, tick } from "./fakes";
 
-const shell = vi.hoisted(() => ({ tauri: true }));
-vi.mock("@/lib/bridge", async (o) => ({ ...(await o<typeof import("@/lib/bridge")>()), isTauri: () => shell.tauri }));
+const shell = vi.hoisted(() => ({ tauri: true, openLink: vi.fn(async (_url: string) => {}) }));
+vi.mock("@/lib/bridge", async (o) => ({
+  ...(await o<typeof import("@/lib/bridge")>()),
+  isTauri: () => shell.tauri,
+  openLink: shell.openLink,
+}));
 const views = vi.hoisted(() => ({
   appViewSupported: vi.fn(async () => true),
   appViewOpen: vi.fn(async (_id: string, _html: string, _proxy: string, _onMessage: (m: unknown) => void) => {}),
@@ -133,6 +137,42 @@ describe("an MCP App's card", () => {
     expect(screen.getByTestId("app-card").querySelector("[data-app-slot]")?.getAttribute("style")).toContain(
       "height: 720px",
     );
+  });
+
+  it("asks the person before opening a link the app asks for, and tells the app what they chose", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
+    t.handlers["connector.ui.close"] = () => ({});
+    await show(t);
+    const post = views.appViewOpen.mock.calls[0][3];
+
+    await act(async () => {
+      post({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url: "https://example.com/a" } });
+      await tick();
+    });
+    expect(screen.getByText("https://example.com/a")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Open link" }));
+      await tick();
+    });
+    expect(shell.openLink).toHaveBeenCalledWith("https://example.com/a");
+    expect(views.appViewSend).toHaveBeenCalledWith("app-1", { jsonrpc: "2.0", id: 1, result: {} });
+    expect(screen.queryByText("https://example.com/a")).toBeNull();
+
+    await act(async () => {
+      post({ jsonrpc: "2.0", id: 2, method: "ui/open-link", params: { url: "https://example.com/b" } });
+      await tick();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Don't open" }));
+      await tick();
+    });
+    expect(shell.openLink).toHaveBeenCalledTimes(1);
+    expect(views.appViewSend).toHaveBeenCalledWith("app-1", {
+      jsonrpc: "2.0",
+      id: 2,
+      error: { code: -32000, message: "Link opening denied by user" },
+    });
   });
 
   it("says to open it on the Host's computer when the Host gives no proxy", async () => {

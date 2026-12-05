@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import { appViewClose, appViewOpen, appViewPlace, appViewSend, appViewSupported } from "@/lib/app-view-host";
-import { isTauri } from "@/lib/bridge";
+import { isTauri, openLink } from "@/lib/bridge";
 import { useController } from "@/lib/host-context";
 import { covered, openOverlays, type Box } from "@/lib/overlays";
 import { zoom } from "@/lib/prefs";
@@ -14,6 +14,12 @@ import { appBounds } from "./placement";
  * app), `failed`.
  */
 export type AppViewState = "opening" | "open" | "remote" | "unsupported" | "elsewhere" | "failed";
+
+/** A link the app asked to open, waiting on the person. */
+export interface LinkAsk {
+  url: string;
+  decide(open: boolean): void;
+}
 
 /** The room an app gets until it says how tall it is, and its bounds. */
 export const APP_HEIGHT = { initial: 360, min: 160, max: 720 } as const;
@@ -33,13 +39,29 @@ const same = (a: Box | null, b: Box | null) =>
 export function useAppView(
   instanceId: string,
   slot: RefObject<HTMLElement | null>,
-): { state: AppViewState; height: number } {
+): { state: AppViewState; height: number; link: LinkAsk | null } {
   const controller = useController();
   const [state, setState] = useState<AppViewState>(() => (isTauri() ? "opening" : "elsewhere"));
   const [height, setHeight] = useState<number>(APP_HEIGHT.initial);
+  const [link, setLink] = useState<LinkAsk | null>(null);
   useEffect(() => {
     if (!isTauri()) return;
     let gone = false;
+    // One link asked at a time: a newer ask declines the one before.
+    let asking: LinkAsk["decide"] | null = null;
+    const askLink = (url: string) =>
+      new Promise<boolean>((resolve) => {
+        asking?.(false);
+        const decide = (open: boolean) => {
+          if (asking !== decide) return;
+          asking = null;
+          if (!gone) setLink(null);
+          if (open) void openLink(url).catch(() => {});
+          resolve(open);
+        };
+        asking = decide;
+        setLink({ url, decide });
+      });
     let frame = 0;
     let placed: Box | null = null;
     const follow = () => {
@@ -69,6 +91,7 @@ export function useAppView(
           send: (message) => void appViewSend(instanceId, message).catch(() => {}),
           call: async (method, params) => (await controller.callConnectorUi(instanceId, method, params)).result,
           resize: (h) => !gone && setHeight(Math.round(Math.min(APP_HEIGHT.max, Math.max(APP_HEIGHT.min, h)))),
+          openLink: askLink,
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );
@@ -78,6 +101,7 @@ export function useAppView(
       follow();
     })().catch(() => !gone && setState("failed"));
     return () => {
+      asking?.(false);
       gone = true;
       cancelAnimationFrame(frame);
       // After an open still on its way, so none outlives the card.
@@ -87,5 +111,5 @@ export function useAppView(
       });
     };
   }, [controller, instanceId, slot]);
-  return { state, height };
+  return { state, height, link };
 }

@@ -1,9 +1,10 @@
 import { useId, useRef } from "react";
 import { AppWindow, ChevronDown } from "lucide-react";
 import type { ConnectorUiCard } from "@zwiim/sdk";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useKeptState } from "@/panels/activity/kept";
-import { useAppView, type AppViewState } from "./useAppView";
+import { useAppView, type AppViewState, type LinkAsk } from "./useAppView";
 
 /** What the slot says under the app, or in its place. */
 const NOTE: Record<AppViewState, string> = {
@@ -62,16 +63,38 @@ export function AppCard({ card }: { card: ConnectorUiCard }) {
 /** The open app's place: its webview goes over it. */
 function AppSlot({ id, instanceId }: { id: string; instanceId: string }) {
   const slot = useRef<HTMLDivElement>(null);
-  const { state, height } = useAppView(instanceId, slot);
+  const { state, height, link } = useAppView(instanceId, slot);
   return (
-    <div
-      id={id}
-      ref={slot}
-      className="text-muted-foreground relative flex items-center justify-center p-4 text-center text-sm"
-      style={{ height }}
-      data-app-slot={instanceId}
-    >
-      {NOTE[state]}
+    <div id={id}>
+      <div
+        ref={slot}
+        className="text-muted-foreground relative flex items-center justify-center p-4 text-center text-sm"
+        style={{ height }}
+        data-app-slot={instanceId}
+      >
+        {NOTE[state]}
+      </div>
+      {link && <LinkAskRow link={link} />}
+    </div>
+  );
+}
+
+/** The app asks to open a link; the person sees where before it opens. */
+function LinkAskRow({ link }: { link: LinkAsk }) {
+  return (
+    <div className="flex items-center gap-3 border-t px-3 py-2 text-sm" role="group" aria-label="Link the app asks to open">
+      <div className="min-w-0 flex-1">
+        <p className="text-muted-foreground">This app wants to open</p>
+        <p className="truncate font-mono text-xs" title={link.url}>
+          {link.url}
+        </p>
+      </div>
+      <Button size="sm" variant="ghost" onClick={() => link.decide(false)}>
+        Don't open
+      </Button>
+      <Button size="sm" onClick={() => link.decide(true)}>
+        Open link
+      </Button>
     </div>
   );
 }

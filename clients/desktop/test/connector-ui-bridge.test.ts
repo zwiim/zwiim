@@ -9,7 +9,12 @@ const opened = {
 
 function rig(call: AppBridgeHost["call"] = async () => ({ content: [] })) {
   const sent: unknown[] = [];
-  const host: AppBridgeHost = { send: (m) => sent.push(m), call: vi.fn(call), resize: vi.fn() };
+  const host: AppBridgeHost = {
+    send: (m) => sent.push(m),
+    call: vi.fn(call),
+    resize: vi.fn(),
+    openLink: vi.fn(async (url: string) => url.includes("yes")),
+  };
   const post = appBridge(opened, host, { theme: "dark" });
   return { sent, host, post };
 }
@@ -28,7 +33,7 @@ describe("appBridge", () => {
         result: expect.objectContaining({
           protocolVersion: "2026-01-26",
           hostInfo: expect.objectContaining({ name: "Zwiim" }),
-          hostCapabilities: { serverTools: {}, serverResources: {} },
+          hostCapabilities: { serverTools: {}, serverResources: {}, openLinks: {} },
           hostContext: expect.objectContaining({ theme: "dark", displayMode: "inline", platform: "desktop" }),
         }),
       }),
@@ -95,6 +100,30 @@ describe("appBridge", () => {
     expect(sent).toEqual([
       { jsonrpc: "2.0", id: 1, result: {} },
       { jsonrpc: "2.0", id: 2, result: { mode: "inline" } },
+    ]);
+  });
+
+  it("opens a web link the person agrees to, and tells the app when they don't", async () => {
+    const { sent, host, post } = rig();
+    post(request(1, "ui/open-link", { url: "https://example.com/yes" }));
+    post(request(2, "ui/open-link", { url: "https://example.com/no" }));
+    await settle();
+    expect(host.openLink).toHaveBeenCalledTimes(2);
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", id: 1, result: {} },
+      { jsonrpc: "2.0", id: 2, error: { code: -32000, message: "Link opening denied by user" } },
+    ]);
+  });
+
+  it("asks nothing about a link that isn't a web or mail link", async () => {
+    const { sent, host, post } = rig();
+    post(request(1, "ui/open-link", { url: "file:///etc/passwd" }));
+    post(request(2, "ui/open-link", { url: 5 }));
+    await settle();
+    expect(host.openLink).not.toHaveBeenCalled();
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", id: 1, error: { code: -32000, message: "Invalid URL" } },
+      { jsonrpc: "2.0", id: 2, error: { code: -32602, message: "Invalid params" } },
     ]);
   });
 });
