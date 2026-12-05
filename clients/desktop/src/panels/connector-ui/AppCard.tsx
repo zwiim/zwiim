@@ -55,16 +55,18 @@ export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (te
         <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
         <span className="truncate font-medium">{name}</span>
       </button>
-      {open && <AppSlot id={id} instanceId={card.instance_id} onDraft={onDraft} />}
+      {open && (
+        <AppSlot id={id} instanceId={card.instance_id} onDraft={onDraft} onFold={() => setOpen(() => false)} />
+      )}
     </section>
   );
 }
 
 /** The open app's place: its webview goes over it. */
-function AppSlot(props: { id: string; instanceId: string; onDraft: (text: string) => boolean }) {
+function AppSlot(props: { id: string; instanceId: string; onDraft: (text: string) => boolean; onFold: () => void }) {
   const { id, instanceId } = props;
   const slot = useRef<HTMLDivElement>(null);
-  const { state, height, link } = useAppView(instanceId, slot, props.onDraft);
+  const { state, height, link } = useAppView(instanceId, slot, props.onDraft, props.onFold);
   return (
     <div id={id}>
       <div

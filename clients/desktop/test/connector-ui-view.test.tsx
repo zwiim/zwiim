@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
-import { AppCard } from "@/panels/connector-ui/AppCard";
+import { AppCard, AppCards } from "@/panels/connector-ui/AppCard";
 import { FakeTransport, tick } from "./fakes";
 
 const shell = vi.hoisted(() => ({ tauri: true, openLink: vi.fn(async (_url: string) => {}) }));
@@ -207,6 +207,30 @@ describe("an MCP App's card", () => {
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
     expect(views.appViewOpen).toHaveBeenCalledTimes(2);
     expect(views.appViewClose.mock.invocationCallOrder[0]).toBeLessThan(views.appViewOpen.mock.invocationCallOrder[1]);
+  });
+
+  it("keeps three apps open at most: opening a fourth folds the one open longest", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = (p) => ({ ...opened("http://127.0.0.1:53111"), instance_id: p.instance_id });
+    t.handlers["connector.ui.close"] = () => ({});
+    const client = new HostClient({ transport: t });
+    client.start();
+    await tick();
+    const cards = [1, 2, 3, 4].map((n) => ({ ...card, instance_id: `app-${n}`, title: `Draw ${n}` }));
+    render(
+      <HostProvider value={new HostController(client)}>
+        <AppCards cards={cards} onDraft={() => true} />
+      </HostProvider>,
+    );
+    for (const n of [1, 2, 3, 4]) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: `Draw ${n}` }));
+        await tick();
+      });
+    }
+    const expanded = (n: number) => screen.getByRole("button", { name: `Draw ${n}` }).getAttribute("aria-expanded");
+    expect([1, 2, 3, 4].map(expanded)).toEqual(["false", "true", "true", "true"]);
+    expect(views.appViewClose).toHaveBeenCalledWith("app-1");
   });
 
   it("says to open it on the Host's computer when the Host gives no proxy", async () => {

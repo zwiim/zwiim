@@ -24,6 +24,13 @@ export interface LinkAsk {
 /** The room an app gets until it says how tall it is, and its bounds. */
 export const APP_HEIGHT = { initial: 360, min: 160, max: 720 } as const;
 
+/** How many apps may be open at once. */
+export const MAX_OPEN_APPS = 3;
+
+// The apps open now, longest open first: whether each is in view, and what
+// folds it.
+const live: { shown(): boolean; fold(): void }[] = [];
+
 // Each app still closing, by instance: it opens again only once closed, or
 // the old close would take down the new webview and proxy.
 const closing = new Map<string, Promise<unknown>>();
@@ -37,13 +44,15 @@ const same = (a: Box | null, b: Box | null) =>
  * Apps with it (its calls go to its connector), and keeps it
  * over `slot`, in logical window pixels, every frame it moves: out of sight
  * at the transcript's edges, under menus and dialogs, and whenever anything
- * else is drawn over the slot. A message it sends goes to `draft`. Unmounted (scrolled
+ * else is drawn over the slot. A message it sends goes to `draft`. Past
+ * `MAX_OPEN_APPS`, the one open longest, out of view if one is, gets `fold`. Unmounted (scrolled
  * far away, the chat closed), the webview and its proxy close.
  */
 export function useAppView(
   instanceId: string,
   slot: RefObject<HTMLElement | null>,
   draft: (text: string) => boolean,
+  fold: () => void,
 ): { state: AppViewState; height: number; link: LinkAsk | null } {
   const controller = useController();
   const [state, setState] = useState<AppViewState>(() => (isTauri() ? "opening" : "elsewhere"));
@@ -51,6 +60,8 @@ export function useAppView(
   const [link, setLink] = useState<LinkAsk | null>(null);
   const drafts = useRef(draft);
   drafts.current = draft;
+  const folds = useRef(fold);
+  folds.current = fold;
   useEffect(() => {
     if (!isTauri()) return;
     let gone = false;
@@ -72,6 +83,9 @@ export function useAppView(
     let frame = 0;
     let placed: Box | null = null;
     let bridge: AppBridge | null = null;
+    const me = { shown: () => placed !== null, fold: () => folds.current() };
+    live.push(me);
+    if (live.length > MAX_OPEN_APPS) (live.find((a) => a !== me && !a.shown()) ?? live[0]).fold();
     const follow = () => {
       if (gone) return;
       const el = slot.current;
@@ -112,6 +126,7 @@ export function useAppView(
       follow();
     })().catch(() => !gone && setState("failed"));
     return () => {
+      live.splice(live.indexOf(me), 1);
       asking?.(false);
       gone = true;
       cancelAnimationFrame(frame);
