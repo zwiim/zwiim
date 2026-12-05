@@ -221,7 +221,7 @@ fn stdio_npm_definition_validates() {
     for version in ["0.1.0", "1.2.3-rc.1", "1.0.0+build.5"] {
         let mut other = filesystem_server();
         other["runtime"]["package"]["version"] = json!(version);
-        parse(&other).unwrap_or_else(|e| panic!("{version}: {e}"));
+        parse(&other).unwrap_or_else(|e| panic!("{version}: {}", e.code()));
     }
 }
 
@@ -264,7 +264,7 @@ fn stdio_pypi_definition_validates() {
     ] {
         let mut other = def.clone();
         other["runtime"]["package"]["version"] = json!(version);
-        parse(&other).unwrap_or_else(|e| panic!("{version}: {e}"));
+        parse(&other).unwrap_or_else(|e| panic!("{version}: {}", e.code()));
     }
 }
 

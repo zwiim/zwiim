@@ -11,10 +11,10 @@ fn every_entry_makes_a_definition_that_passes_validation() {
     for entry in entries() {
         let definition = entry
             .definition(Utc::now())
-            .unwrap_or_else(|e| panic!("{}: {e}", entry.id));
+            .unwrap_or_else(|e| panic!("{}: {}", entry.id, e.code()));
         definition
             .validate()
-            .unwrap_or_else(|e| panic!("{}: {e}", entry.id));
+            .unwrap_or_else(|e| panic!("{}: {}", entry.id, e.code()));
     }
 }
 
