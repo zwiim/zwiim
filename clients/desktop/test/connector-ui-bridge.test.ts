@@ -15,7 +15,6 @@ function rig(call: AppBridgeHost["call"] = async () => ({ content: [] })) {
     resize: vi.fn(),
     openLink: vi.fn(async (url: string) => url.includes("yes")),
     draft: vi.fn((text: string) => !text.includes("nowhere")),
-    scroll: vi.fn(),
   };
   const bridge = appBridge(opened, host, { theme: "dark" });
   return { sent, host, post: bridge.receive, bridge };
@@ -185,17 +184,6 @@ describe("appBridge", () => {
   it("closes an app that never said it was ready without asking it", async () => {
     const { sent, bridge } = rig();
     await bridge.teardown("closed");
-    expect(sent).toEqual([]);
-  });
-
-  it("passes on the scroll the app didn't use, within bounds", () => {
-    const { sent, host, post } = rig();
-    post({ jsonrpc: "2.0", method: "zwiim/wheel", params: { dy: 120 } });
-    post({ jsonrpc: "2.0", method: "zwiim/wheel", params: { dy: -1e9 } });
-    post({ jsonrpc: "2.0", method: "zwiim/wheel", params: { dy: "far" } });
-    expect(host.scroll).toHaveBeenNthCalledWith(1, 120);
-    expect(host.scroll).toHaveBeenNthCalledWith(2, -4000);
-    expect(host.scroll).toHaveBeenCalledTimes(2);
     expect(sent).toEqual([]);
   });
 });

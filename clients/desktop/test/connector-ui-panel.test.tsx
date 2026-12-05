@@ -9,11 +9,8 @@ import { FakeTransport, tick } from "./fakes";
 
 vi.mock("@/lib/bridge", async (o) => ({ ...(await o<typeof import("@/lib/bridge")>()), isTauri: () => true }));
 const views = vi.hoisted(() => ({
-  appViewSupported: vi.fn(async () => true),
-  appViewOpen: vi.fn(async (_id: string, _html: string, _proxy: string, _onMessage: (m: unknown) => void) => {}),
-  appViewPlace: vi.fn(async () => {}),
-  appViewSend: vi.fn(async () => {}),
-  appViewClose: vi.fn(async () => {}),
+  appViewOpen: vi.fn(async (_id: string, _html: string) => {}),
+  appViewClose: vi.fn(async (_id: string) => {}),
 }));
 vi.mock("@/lib/app-view-host", () => views);
 
@@ -86,7 +83,7 @@ describe("MCP App cards", () => {
       html: "<html></html>",
       input: {},
       result: { content: [] },
-      proxy: "http://127.0.0.1:53111",
+      proxy: null,
     });
     t.handlers["connector.ui.close"] = () => ({});
     const box = screen.getByRole("textbox") as HTMLTextAreaElement;
@@ -95,13 +92,15 @@ describe("MCP App cards", () => {
       fireEvent.click(screen.getByRole("button", { name: "Draw" }));
       await tick();
     });
-    const post = views.appViewOpen.mock.calls[0][3];
+    const app = (screen.getByTitle("Draw") as HTMLIFrameElement).contentWindow!;
+    const sent = vi.spyOn(app, "postMessage").mockImplementation(() => {});
     await act(async () => {
-      post({ jsonrpc: "2.0", id: 1, method: "ui/message", params: { role: "user", content: { type: "text", text: "Make it red" } } });
+      const data = { jsonrpc: "2.0", id: 1, method: "ui/message", params: { role: "user", content: { type: "text", text: "Make it red" } } };
+      window.dispatchEvent(new MessageEvent("message", { data, source: app }));
       await tick();
     });
     expect(box.value).toBe("Also:\n\nMake it red");
-    expect(views.appViewSend).toHaveBeenCalledWith("app-1", { jsonrpc: "2.0", id: 1, result: {} });
+    expect(sent).toHaveBeenCalledWith({ jsonrpc: "2.0", id: 1, result: {} }, "*");
     controller.dispose();
   });
 });

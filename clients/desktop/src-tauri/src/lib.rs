@@ -417,10 +417,7 @@ pub fn run() {
         voice::voice_cancel,
         voice::voice_unload_after,
         window_zoom,
-        app_view::app_view_supported,
         app_view::app_view_open,
-        app_view::app_view_place,
-        app_view::app_view_send,
         app_view::app_view_close
     ];
     tauri::Builder::default()
