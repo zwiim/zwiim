@@ -592,10 +592,12 @@ impl Connectors {
         self.factory.local()
     }
 
-    /// Connector `id`'s MCP App was refused `origin`: it joins the
-    /// connector's blocked hosts, for the person to allow, and listeners are
-    /// told.
+    /// Connector `id`'s MCP App was refused `origin`: one the person could
+    /// allow joins the connector's blocked hosts, and listeners are told.
     pub async fn app_blocked(&self, id: &str, origin: &str) -> Result<(), StoreError> {
+        if !store::can_allow(&self.db, id, origin).await? {
+            return Ok(());
+        }
         store::record_blocked_times(&self.db, id, origin, 1).await?;
         let _ = self.changes.send(id.to_string());
         Ok(())

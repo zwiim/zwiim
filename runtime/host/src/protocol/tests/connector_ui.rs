@@ -185,7 +185,11 @@ async fn a_declared_origin_an_app_was_refused_waits_to_be_allowed() {
     let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
     let declared = UiCsp {
         resource_domains: vec!["https://cdn.example".into()],
-        connect_domains: vec!["https://draw.example".into()],
+        connect_domains: vec![
+            "https://draw.example".into(),
+            "wss://live.example".into(),
+            "http://plain.example".into(),
+        ],
         ..UiCsp::default()
     };
     let (id, connector) = app_declaring(&h, conv, &declared).await;
@@ -200,12 +204,31 @@ async fn a_declared_origin_an_app_was_refused_waits_to_be_allowed() {
     // Undeclared, or the connector's own and so already reachable: dropped.
     blocked("https://tracker.example/").await;
     blocked("https://draw.example/api").await;
+    // A websocket is allowed as its https origin; a public http one can
+    // never be allowed, so it isn't offered.
+    blocked("wss://live.example/socket").await;
+    blocked("http://plain.example/").await;
 
     let hosts = crate::connectors::store::blocked_hosts(&h.state.db.conn, &connector)
         .await
         .unwrap();
-    let origins: Vec<_> = hosts.iter().map(|b| b.origin.as_str()).collect();
-    assert_eq!(origins, ["https://cdn.example"]);
+    let mut origins: Vec<_> = hosts.iter().map(|b| b.origin.as_str()).collect();
+    origins.sort();
+    assert_eq!(origins, ["https://cdn.example", "https://live.example"]);
+
+    // Allowed, the app reaches it over its websocket.
+    h.ok(
+        "connector.endpoint.allow",
+        json!({ "connector_id": connector, "origin": "https://live.example" }),
+    )
+    .await;
+    let opened = h
+        .ok("connector.ui.open", json!({ "instance_id": id }))
+        .await;
+    assert_eq!(
+        opened["csp"]["connect_domains"],
+        json!(["https://draw.example", "wss://live.example"])
+    );
 
     let (status, code) = h
         .err(

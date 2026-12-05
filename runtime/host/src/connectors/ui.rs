@@ -264,7 +264,7 @@ pub fn allowed_csp(declared: &UiCsp, origins: &[String]) -> UiCsp {
                 continue;
             };
             let origin = url.origin().ascii_serialization();
-            if origins.contains(&origin) && !kept.contains(&origin) {
+            if origins.contains(&web_origin(&url)) && !kept.contains(&origin) {
                 kept.push(origin);
             }
         }
@@ -278,9 +278,21 @@ pub fn allowed_csp(declared: &UiCsp, origins: &[String]) -> UiCsp {
     }
 }
 
-/// `origin` as an origin if app `declared` it and its connector may not
-/// reach it yet (`origins`): one the person could allow so the app reaches
-/// it. Anything else the app was refused stays unallowable, so unrecorded.
+/// `url`'s origin as a connector reaches it: a websocket's is its http(s)
+/// one, so allowing `https://host` lets an app reach `wss://host` too.
+fn web_origin(url: &url::Url) -> String {
+    let origin = url.origin().ascii_serialization();
+    match url.scheme() {
+        "wss" => origin.replacen("wss://", "https://", 1),
+        "ws" => origin.replacen("ws://", "http://", 1),
+        _ => origin,
+    }
+}
+
+/// `origin` as the web origin the person would allow, if app `declared` it
+/// and its connector may not reach it yet (`origins`): one the person could
+/// allow so the app reaches it. Anything else the app was refused stays
+/// unallowable, so unrecorded.
 pub fn allowable(declared: &UiCsp, origins: &[String], origin: &str) -> Option<String> {
     let origin = url::Url::parse(origin).ok()?.origin().ascii_serialization();
     let all = [
@@ -289,11 +301,13 @@ pub fn allowable(declared: &UiCsp, origins: &[String], origin: &str) -> Option<S
         &declared.frame_domains,
         &declared.base_uri_domains,
     ];
-    let named = all.iter().flat_map(|list| list.iter()).any(|domain| {
-        !domain.contains('*')
-            && url::Url::parse(domain).is_ok_and(|url| url.origin().ascii_serialization() == origin)
-    });
-    (named && origin != "null" && !origins.contains(&origin)).then_some(origin)
+    let named = all.iter().flat_map(|list| list.iter()).find_map(|domain| {
+        let url = url::Url::parse(domain)
+            .ok()
+            .filter(|_| !domain.contains('*'))?;
+        (url.origin().ascii_serialization() == origin).then(|| web_origin(&url))
+    })?;
+    (origin != "null" && !origins.contains(&named)).then_some(named)
 }
 
 #[cfg(test)]

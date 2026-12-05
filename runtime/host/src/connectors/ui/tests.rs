@@ -301,9 +301,15 @@ fn only_a_declared_origin_not_yet_reachable_can_be_allowed() {
             "https://cdn.example".into(),
             "https://*.wild.example".into(),
         ],
+        connect_domains: vec!["wss://live.example".into()],
         ..UiCsp::default()
     };
     let origins = ["https://api.example".to_string()];
+    // A websocket is allowed as its https origin.
+    assert_eq!(
+        allowable(&declared, &origins, "wss://live.example/socket").as_deref(),
+        Some("https://live.example")
+    );
     assert_eq!(
         allowable(&declared, &origins, "https://cdn.example/a.js").as_deref(),
         Some("https://cdn.example")
