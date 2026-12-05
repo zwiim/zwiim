@@ -7,13 +7,16 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
-use super::{bearer_device, event_is, host, Host};
+use super::{bearer_device, event_is, host, session_id_of, Host};
 use crate::connectors::credentials::MemorySecrets;
 use crate::connectors::egress::SystemResolver;
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
+use crate::connectors::mcp::MCP_APP_MIME;
 use crate::connectors::oauth::support::{rig, Rig};
 use crate::connectors::oauth::CALLBACK_DEADLINE;
 use crate::connectors::runtime::{CallSession, Connectors, McpFactory, NoCards, SERVICE_TIMEOUT};
+use crate::db::test_helpers::seed_conversation;
+use crate::models::agent::AgentType;
 
 const KEY: &str = "k3y-9d1e";
 
@@ -2458,4 +2461,60 @@ async fn an_agent_file_that_cannot_be_read_is_a_warning_with_no_key_or_path_in_i
     assert!(!text.contains(home.path().to_str().unwrap()));
     // Claude Code's are still listed.
     assert!(names(&scan).contains(&"open"));
+}
+
+#[tokio::test]
+async fn an_app_a_call_shows_is_published_and_opens() {
+    let fake = FakeMcp::new(Era::Modern);
+    let mut echo = tool("echo", "Echoes");
+    echo["inputSchema"] =
+        json!({ "type": "object", "properties": { "text": { "type": "string" } } });
+    echo["_meta"] = json!({ "ui": { "resourceUri": "ui://echo/app" } });
+    fake.set_tools(vec![echo]);
+    fake.set_resource("ui://echo/app", MCP_APP_MIME, "<html>echo</html>");
+    let server = fake.serve_http().await;
+    let (h, _) = connected_host_over(true).await;
+    let id = created(&h, &server).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let (mut feed, _) = h.feed().await;
+
+    let mut session = allowed(&h, &id).await;
+    session.conversation_id = Some(conv);
+    let arguments = json!({ "text": "hi" }).as_object().unwrap().clone();
+    let connectors = h.state.connectors().await;
+    assert!(
+        !connectors
+            .call(&session, &id, "echo", arguments)
+            .await
+            .is_error
+    );
+
+    let shown = h
+        .host_event(
+            &mut feed,
+            "the app was shown",
+            event_is("connector.ui", |p| p["session_id"] == sid.as_str()),
+        )
+        .await;
+    let payload = &shown["event"]["payload"];
+    assert_eq!(payload["connector_id"], id.as_str());
+    assert_eq!(payload["tool_name"], "echo");
+    super::assert_no_internal_keys(payload);
+
+    let opened = ok(
+        &h,
+        "connector.ui.open",
+        json!({ "instance_id": payload["instance_id"] }),
+    )
+    .await;
+    assert_eq!(opened["instance_id"], payload["instance_id"]);
+    assert_eq!(opened["session_id"], sid.as_str());
+    assert_eq!(opened["connector_id"], id.as_str());
+    assert_eq!(opened["tool_name"], "echo");
+    assert_eq!(opened["resource_uri"], "ui://echo/app");
+    assert_eq!(opened["html"], "<html>echo</html>");
+    assert_eq!(opened["input"], json!({ "text": "hi" }));
+    assert_eq!(opened["result"]["content"][0]["text"], "hi");
+    super::assert_no_internal_keys(&opened);
 }

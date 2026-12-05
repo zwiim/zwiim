@@ -2047,6 +2047,33 @@ export interface SessionHistory {
    * message can be sent with this alone. Absent before revision 30.
    */
   pending_transcript?: AttachmentBlock | null;
+  /** The MCP Apps shown in this session, oldest first. Absent before revision 63. */
+  connector_ui?: ConnectorUiCard[];
+}
+
+/** An MCP App shown in a session (revision 63, capability `connector.apps`). */
+export interface ConnectorUiCard {
+  instance_id: string;
+  connector_id: string;
+  tool_name: string;
+  title: string | null;
+  /** The turn it goes after; `null`: before every turn. */
+  after_turn: string | null;
+}
+
+/** What `connector.ui.open` returns: all an MCP App needs to draw again. */
+export interface ConnectorUiOpened {
+  instance_id: string;
+  session_id: string;
+  connector_id: string;
+  tool_name: string;
+  /** The app's `ui://` resource. */
+  resource_uri: string;
+  html: string;
+  /** The tool input the app was shown. */
+  input: Record<string, unknown>;
+  /** The tool result as the service sent it (`content`, `structuredContent`, `isError`). */
+  result: Record<string, unknown>;
 }
 
 // ─── pull requests ───────────────────────────────────────────────────────
@@ -2214,6 +2241,21 @@ export type HostFeedEvent = { seq: number } & (
    * When one becomes `ready`, list the connectors again. Not in the snapshot.
    */
   | { type: "connector.runtime.updated"; payload: { runtime: RuntimeName; state: RuntimeState } }
+  /**
+   * Revision 63: an agent call showed an MCP App in a session. Show it after
+   * the turn it happened in, once that turn ends. Not in the snapshot;
+   * `session.history` carries it as `connector_ui`.
+   */
+  | {
+      type: "connector.ui";
+      payload: {
+        session_id: string;
+        instance_id: string;
+        connector_id: string;
+        tool_name: string;
+        title: string | null;
+      };
+    }
   /** Capability `playbooks`: an item parked on an outward approval (spec 8.5.1). */
   | { type: "run.approval_requested"; payload: PendingApproval }
   /** Capability `playbooks`: the approval no longer waits (answered, stopped, or its item moved on). */
@@ -3576,6 +3618,8 @@ export interface Operations {
     { connector_id: string; cursor?: string; limit?: number },
     { executions: ConnectorExecution[]; next_cursor: string | null },
   ];
+  /** An MCP App shown in a chat, to draw again (revision 63); `not_found` once it is gone. */
+  "connector.ui.open": [{ instance_id: string }, ConnectorUiOpened];
   /**
    * Turn one tool on or off for agents (revision 50). Turning one on that
    * doesn't fit in what the limit leaves is `over_budget`. Only on the Host itself.

@@ -1045,6 +1045,11 @@ export class HostController {
     return this.client.request("connector.tools", { connector_id });
   }
 
+  /** An MCP App shown in a chat: its HTML and what it was shown. */
+  openConnectorUi(instance_id: string): Promise<OpResult<"connector.ui.open">> {
+    return this.client.request("connector.ui.open", { instance_id });
+  }
+
   /** A connector's tool calls, newest first; pass `next_cursor` for the next page. */
   listConnectorExecutions(
     params: OpParams<"connector.executions">,

@@ -968,7 +968,21 @@ use serde::{Deserialize, Serialize};
 /// has_value}]}`: `connector.import.apply` items take `version` (when the
 /// settings name none), `folders` and `secrets` (the keys the settings don't
 /// hold). `connector.stdio`.
-pub const PROTOCOL_REVISION: u32 = 62;
+///
+/// 63 (MCP Apps, capability `connector.apps`): a connector tool can show an
+/// app (`ui://` HTML) in the chat. When an agent call of such a tool
+/// succeeds in a session, the Host keeps the app with the call's input and
+/// result, and the host feed publishes `connector.ui {session_id,
+/// instance_id, connector_id, tool_name, title}`; a client shows it after
+/// the turn it happened in, once that turn ends. `session.history` gains
+/// `connector_ui: [{instance_id, connector_id, tool_name, title,
+/// after_turn}]`: each app with the turn it goes after (`null`: before every
+/// turn). `connector.ui.open {instance_id}` returns `{instance_id,
+/// session_id, connector_id, tool_name, resource_uri, html, input, result}`
+/// (`not_found` once the app or its session is gone). Apps go with their
+/// session and their connector. The capability is advertised on macOS, the
+/// only desktop that can show them yet.
+pub const PROTOCOL_REVISION: u32 = 63;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1056,12 +1070,16 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.import",
 ];
 
-/// What this Host serves: [`CAPABILITIES`], and `connector.stdio` where local
-/// connectors can be sandboxed.
+/// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
+/// connectors can be sandboxed, and `connector.apps` where a desktop on this
+/// computer can show MCP Apps.
 pub fn capabilities() -> Vec<&'static str> {
     let mut all = CAPABILITIES.to_vec();
     if crate::connectors::local::seatbelt::supported().is_ok() {
         all.push("connector.stdio");
+    }
+    if cfg!(target_os = "macos") {
+        all.push("connector.apps");
     }
     all
 }
@@ -1309,6 +1327,17 @@ mod tests {
         assert_eq!(
             capabilities().contains(&"connector.stdio"),
             crate::connectors::local::seatbelt::supported().is_ok()
+        );
+    }
+
+    #[test]
+    fn connector_apps_are_revision_63_and_a_capability_on_macos() {
+        const _: () = assert!(PROTOCOL_REVISION >= 63);
+        // Not in the fixed list: only a macOS desktop can show them yet.
+        assert!(!CAPABILITIES.contains(&"connector.apps"));
+        assert_eq!(
+            capabilities().contains(&"connector.apps"),
+            cfg!(target_os = "macos")
         );
     }
 

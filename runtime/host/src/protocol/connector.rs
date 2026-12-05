@@ -2882,3 +2882,65 @@ fn answer_error(e: AnswerError) -> ZwiimError {
         AnswerError::Store(message) => internal(message),
     }
 }
+
+// ── connector.ui ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiParams {
+    pub instance_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UiOpened {
+    pub instance_id: String,
+    pub session_id: String,
+    pub connector_id: String,
+    pub tool_name: String,
+    pub resource_uri: String,
+    pub html: String,
+    pub input: serde_json::Value,
+    pub result: serde_json::Value,
+}
+
+/// `connector.ui.open {instance_id}` → `{instance_id, session_id,
+/// connector_id, tool_name, resource_uri, html, input, result}`: everything
+/// an MCP App shown in a chat needs to draw again.
+pub async fn connector_ui_open(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<UiParams>,
+) -> ZResult<UiOpened> {
+    let conn = &state.db.conn;
+    let app = crate::connectors::ui::open(conn, &p.instance_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    let session_id = public_session_id(conn, app.conversation_id)
+        .await
+        .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    Ok(Json(UiOpened {
+        instance_id: app.id,
+        session_id,
+        connector_id: app.connector_id,
+        tool_name: app.tool_name,
+        resource_uri: app.resource_uri,
+        html: app.html,
+        input: app.input,
+        result: app.result,
+    }))
+}
+
+/// The public id of conversation `conversation_id`'s session, if it has
+/// one.
+pub(crate) async fn public_session_id(
+    conn: &sea_orm::DatabaseConnection,
+    conversation_id: i32,
+) -> Option<String> {
+    use sea_orm::EntityTrait;
+    crate::db::entities::conversation::Entity::find_by_id(conversation_id)
+        .one(conn)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|row| row.session_id)
+}

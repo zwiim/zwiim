@@ -318,6 +318,7 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/site.risk_accept", post(playbook::site_risk_accept))
         .route("/site.usage", post(playbook::site_usage))
         .route("/connector.list", post(connector::connector_list))
+        .route("/connector.ui.open", post(connector::connector_ui_open))
         .route("/connector.create", post(connector::connector_create))
         .route("/connector.validate", post(connector::connector_validate))
         .route(

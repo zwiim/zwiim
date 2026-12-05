@@ -96,3 +96,12 @@ async fn deleting_a_session_deletes_its_apps() {
     h.ok("session.delete", json!({ "session_id": sid })).await;
     assert!(ui::open(&h.state.db.conn, &id).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn an_app_that_is_gone_is_not_found() {
+    let h = host(false).await;
+    let (status, code) = h
+        .err("connector.ui.open", json!({ "instance_id": "nope" }))
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (404, "not_found"));
+}
