@@ -144,6 +144,28 @@ describe("an MCP App's card", () => {
     );
   });
 
+  it("closes an app whose frame loads another page, and relays nothing from it", async () => {
+    const t = transport();
+    await mount(t, <AppCard card={card} onDraft={() => true} />);
+    await click(header());
+    const { frame, post } = app();
+    await act(async () => {
+      fireEvent.load(frame);
+      await tick();
+    });
+    expect(frame.isConnected).toBe(true);
+
+    await act(async () => {
+      fireEvent.load(frame);
+      await tick();
+    });
+    await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "save" } });
+    expect(t.calls.some((c) => c.op === "connector.ui.call")).toBe(false);
+    expect(frame.isConnected).toBe(false);
+    expect(screen.getByTestId("app-card").textContent).toContain("tried to load another page");
+    expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+  });
+
   it("tells the Host each origin the app was refused", async () => {
     const t = transport();
     t.handlers["connector.ui.blocked"] = () => ({});

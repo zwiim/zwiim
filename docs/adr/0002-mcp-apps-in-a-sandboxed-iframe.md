@@ -19,6 +19,7 @@ The native child webview of ADR 0001 floats above the page: it can't scroll, cli
 ## Consequences
 
 - Network control is the CSP alone, by host name: the Host builds it from the domains the app declares, limited to the hosts the person allowed. A CSP can't block by IP, so a declared name that resolves to a private address passes, and WebRTC is outside CSP, so the app's page must not keep it. The per-app proxy port is gone.
+- The app's frame could leave its CSP by loading another page, since the main page's `frame-src` decides where its frames may go. That is `zwiim-preview: zwiim-app:` only (Windows, whose custom schemes are `http://`, keeps `http:` in `tauri.windows.conf.json` until its gap below is closed), and a frame that loads a second page is closed and never heard.
 - Blocked hosts are learned from CSP violation reports, which the app could also fake or hide; they only feed the person's Allow list.
 - The frame has no Tauri invoke key, so Tauri drops its IPC calls (checked: a forged call is rejected for its key) and Zwiim's commands take only the app's own origin. On Windows, Tauri's script runs in every frame; that must be closed before the Windows build.
 - No macOS 14 requirement, no Tauri `unstable` or `macos-proxy` feature. Apps show on the Host's computer only: the Host refuses a paired device `connector.ui.open`, `.call` and `.blocked`, and a desktop on a remote Host says where the app shows.

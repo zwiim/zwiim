@@ -7,9 +7,10 @@ import { appBridge, type AppBridge, type DisplayMode } from "./bridge";
 /**
  * How an app's card stands: its page is `open` in the card's frame, or why
  * it isn't: `elsewhere` (not the desktop app), `remote` (the Host is on
- * another computer, where apps show), `failed`.
+ * another computer, where apps show), `left` (its frame loaded another
+ * page, so it was closed), `failed`.
  */
-export type AppViewState = "opening" | "open" | "elsewhere" | "remote" | "failed";
+export type AppViewState = "opening" | "open" | "elsewhere" | "remote" | "left" | "failed";
 
 /** A link the app asked to open, waiting on the person. */
 export interface LinkAsk {
@@ -54,7 +55,7 @@ export function useAppView(
   draft: (text: string) => boolean,
   fold: () => void,
   display: AppDisplay,
-): { state: AppViewState; height: number; link: LinkAsk | null; finish(): Promise<void> } {
+): { state: AppViewState; height: number; link: LinkAsk | null; finish(): Promise<void>; loaded(): void } {
   const controller = useController();
   const remote = useRemoteHost();
   const [state, setState] = useState<AppViewState>(() => (!isTauri() ? "elsewhere" : remote ? "remote" : "opening"));
@@ -76,6 +77,16 @@ export function useAppView(
     bridged.current?.displayModeChanged(mode);
   }, [display.expanded]);
   const finish = useCallback(async () => bridged.current?.teardown("closed"), []);
+  // The frame loads its page once. Another load is the app taking its frame
+  // somewhere else, out of its CSP: that page is never heard, and the app
+  // closes.
+  const loads = useRef(0);
+  const loaded = useCallback(() => {
+    if (++loads.current < 2) return;
+    bridged.current = null;
+    setState("left");
+    void appViewClose(instanceId).catch(() => {});
+  }, [instanceId]);
   useEffect(() => {
     if (!isTauri() || remote) return;
     let gone = false;
@@ -143,5 +154,5 @@ export function useAppView(
       void closed.finally(() => closing.get(instanceId) === closed && closing.delete(instanceId));
     };
   }, [controller, remote, instanceId, frame, finish]);
-  return { state, height, link, finish };
+  return { state, height, link, finish, loaded };
 }

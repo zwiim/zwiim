@@ -14,6 +14,7 @@ const NOTE: Record<Exclude<AppViewState, "open">, string> = {
   opening: "Opening the app…",
   elsewhere: "This app shows in the Zwiim desktop app.",
   remote: "This app shows on the Host's computer.",
+  left: "This app tried to load another page, so it was closed.",
   failed: "This app couldn't open.",
 };
 
@@ -126,7 +127,7 @@ function AppSlot(props: {
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const collapse = useRef<HTMLButtonElement>(null);
-  const { state, height, link, finish } = useAppView(instanceId, frame, props.onDraft, props.onFold, display);
+  const { state, height, link, finish, loaded } = useAppView(instanceId, frame, props.onDraft, props.onFold, display);
   const finishRef = props.finish;
   useEffect(() => {
     finishRef.current = finish;
@@ -187,6 +188,7 @@ function AppSlot(props: {
             // Scripts in an opaque origin: no storage, no reach into Zwiim.
             sandbox="allow-scripts allow-forms"
             referrerPolicy="no-referrer"
+            onLoad={loaded}
             className={expanded ? "min-h-0 w-full flex-1 border-0" : "absolute inset-0 size-full border-0"}
           />
         ) : (
