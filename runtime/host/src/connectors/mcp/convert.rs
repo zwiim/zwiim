@@ -4,14 +4,14 @@
 
 use std::time::Duration;
 
-use rmcp::model::{CallToolResult, Tool};
+use rmcp::model::{CallToolResult, ReadResourceResult, Tool};
 use rmcp::service::{ClientInitializeError, ServiceError};
 use rmcp::transport::streamable_http_client::StreamableHttpError;
 use serde_json::Value;
 
 use crate::connectors::credentials::CredentialError;
 use crate::connectors::egress::EgressError;
-use crate::connectors::upstream::{CallOutput, ConnectorError, ToolDefinition};
+use crate::connectors::upstream::{CallOutput, ConnectorError, ResourceText, ToolDefinition};
 
 pub(super) fn tool(tool: &Tool) -> Result<ToolDefinition, ConnectorError> {
     let value = serde_json::to_value(tool).map_err(|e| ConnectorError::Protocol(e.to_string()))?;
@@ -24,6 +24,28 @@ pub(super) fn tool(tool: &Tool) -> Result<ToolDefinition, ConnectorError> {
         input_schema: object("inputSchema").unwrap_or(Value::Null),
         output_schema: object("outputSchema"),
         annotations: object("annotations"),
+        // A malformed `_meta.ui` is no app, not a broken tool.
+        ui: value
+            .pointer("/_meta/ui")
+            .and_then(|ui| serde_json::from_value(ui.clone()).ok()),
+    })
+}
+
+/// The first contents of a read resource, which must be text.
+pub(super) fn resource_text(result: &ReadResourceResult) -> Result<ResourceText, ConnectorError> {
+    let value =
+        serde_json::to_value(result).map_err(|e| ConnectorError::Protocol(e.to_string()))?;
+    let first = value.pointer("/contents/0");
+    let text = first
+        .and_then(|c| c.get("text"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| ConnectorError::Protocol("the resource has no text".into()))?;
+    Ok(ResourceText {
+        mime_type: first
+            .and_then(|c| c.get("mimeType"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        text: text.to_string(),
     })
 }
 

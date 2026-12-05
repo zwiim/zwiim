@@ -113,6 +113,7 @@ impl Upstream for FakeChild {
                 input_schema: json!({ "type": "object" }),
                 output_schema: None,
                 annotations: None,
+                ui: None,
             }],
             ttl: None,
         })

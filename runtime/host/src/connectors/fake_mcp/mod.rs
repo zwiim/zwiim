@@ -128,6 +128,8 @@ struct State {
     behaviours: Mutex<HashMap<String, CallBehaviour>>,
     received: Mutex<Vec<Received>>,
     tools_changed: broadcast::Sender<()>,
+    /// `resources/read` answers, by URI: (MIME type, text).
+    resources: Mutex<HashMap<String, (String, String)>>,
 }
 
 /// A scriptable MCP server. Clones share one server.
@@ -147,6 +149,7 @@ impl FakeMcp {
                 behaviours: Mutex::new(HashMap::new()),
                 received: Mutex::new(Vec::new()),
                 tools_changed,
+                resources: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -159,6 +162,15 @@ impl FakeMcp {
     pub fn set_tools(&self, tools: Vec<Value>) {
         *self.state.tools.lock().unwrap() = tools;
         let _ = self.state.tools_changed.send(());
+    }
+
+    /// Serves `text` as `mime_type` at `uri` (`resources/read`).
+    pub fn set_resource(&self, uri: &str, mime_type: &str, text: &str) {
+        self.state
+            .resources
+            .lock()
+            .unwrap()
+            .insert(uri.to_owned(), (mime_type.to_owned(), text.to_owned()));
     }
 
     /// Sets how calls to `tool` behave (default: [`CallBehaviour::Echo`]).
@@ -230,6 +242,15 @@ impl FakeMcp {
             "ping" if !modern => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": self.state.tools.lock().unwrap().clone() })),
             "tools/call" => return self.call(&id, &params, modern).await,
+            "resources/read" => {
+                let uri = params["uri"].as_str().unwrap_or_default();
+                match self.state.resources.lock().unwrap().get(uri) {
+                    Some((mime, text)) => Ok(json!({
+                        "contents": [{ "uri": uri, "mimeType": mime, "text": text }],
+                    })),
+                    None => Err((-32002, format!("Resource not found: {uri}"), None)),
+                }
+            }
             "subscriptions/listen" if modern => {
                 if params["notifications"]["toolsListChanged"] != json!(true) {
                     Err((METHOD_NOT_FOUND, method.clone(), None))

@@ -21,6 +21,7 @@ fn tool(name: &str, description: &str) -> ToolDefinition {
         input_schema: json!({ "type": "object" }),
         output_schema: None,
         annotations: None,
+        ui: None,
     }
 }
 

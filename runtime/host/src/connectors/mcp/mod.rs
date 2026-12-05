@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, ClientCapabilities, ClientConfig, ClientRequest,
     DiscoverRequest, DiscoverRequestParams, Implementation, PingRequest, ProtocolVersion,
+    ReadResourceRequestParams,
     ServerNotification, SubscriptionFilter,
 };
 use rmcp::service::{
@@ -30,10 +31,13 @@ use url::Url;
 use crate::connectors::credentials::CredentialSource;
 use crate::connectors::egress::EgressHttpClient;
 use crate::connectors::upstream::{
-    CallFailure, CallOutput, ConnectorError, DispatchMark, ShutdownReason, ToolListing,
+    CallFailure, CallOutput, ConnectorError, DispatchMark, ResourceText, ShutdownReason, ToolListing,
     UnknownCause, Upstream, UpstreamCall,
 };
 use http_client::McpHttpClient;
+
+/// The MIME type of an MCP App's HTML (MCP Apps, 2026-01-26).
+pub const MCP_APP_MIME: &str = "text/html;profile=mcp-app";
 
 /// The 2026-07-28 revision, tried first.
 const MODERN: ProtocolVersion = ProtocolVersion::V_2026_07_28;
@@ -56,8 +60,21 @@ struct ZwiimClient {
 
 impl ClientHandler for ZwiimClient {
     fn get_info(&self) -> ClientConfig {
+        let mut capabilities = ClientCapabilities::default();
+        // Zwiim can show MCP Apps; whether a connector's are shown is the
+        // person's switch, applied when its tools are used.
+        capabilities.extensions = Some(
+            [(
+                "io.modelcontextprotocol/ui".to_string(),
+                serde_json::json!({ "mimeTypes": [MCP_APP_MIME] })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            )]
+            .into(),
+        );
         let mut config = ClientConfig::new(
-            ClientCapabilities::default(),
+            capabilities,
             Implementation::new("zwiim", env!("CARGO_PKG_VERSION")),
         );
         config.protocol_version = self.version.clone();
@@ -269,6 +286,15 @@ impl Upstream for McpUpstream {
             }
             Err(_) => Err(CallFailure::OutcomeUnknown(UnknownCause::ConnectionLost)),
         }
+    }
+
+    async fn read_resource(&self, uri: &str) -> Result<ResourceText, ConnectorError> {
+        let result = self
+            .peer
+            .read_resource(ReadResourceRequestParams::new(uri))
+            .await
+            .map_err(|e| about_key(convert::service_error(e), self.keyed))?;
+        convert::resource_text(&result)
     }
 
     async fn probe(&self) -> Result<(), ConnectorError> {

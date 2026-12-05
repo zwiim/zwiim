@@ -33,6 +33,40 @@ pub struct ToolDefinition {
     /// the user and forwarded to agents; never used to grant anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotations: Option<Value>,
+    /// The tool's MCP App (`_meta.ui`), if it has one. Kept out of the
+    /// Host-to-proxy frames: agents never render it.
+    #[serde(skip)]
+    pub ui: Option<ToolUi>,
+}
+
+/// A tool's MCP App, from `_meta.ui` (MCP Apps, 2026-01-26).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolUi {
+    /// The app's `ui://` resource.
+    pub resource_uri: String,
+    /// Who may call the tool: `"model"` (agents) and/or `"app"` (its app).
+    /// Both when the server doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<Vec<String>>,
+}
+
+impl ToolUi {
+    /// Agents may see and call the tool.
+    pub fn for_model(&self) -> bool {
+        self.allows("model")
+    }
+
+    /// The tool's app may call it.
+    pub fn for_app(&self) -> bool {
+        self.allows("app")
+    }
+
+    fn allows(&self, who: &str) -> bool {
+        self.visibility
+            .as_ref()
+            .is_none_or(|v| v.iter().any(|w| w == who))
+    }
 }
 
 impl ToolDefinition {
@@ -48,6 +82,12 @@ impl ToolDefinition {
             ("inputSchema", Some(self.input_schema.clone())),
             ("outputSchema", self.output_schema.clone()),
             ("annotations", self.annotations.clone()),
+            (
+                "ui",
+                self.ui
+                    .as_ref()
+                    .map(|ui| serde_json::to_value(ui).unwrap_or(Value::Null)),
+            ),
         ];
         for (key, value) in optional {
             if let Some(value) = value {
@@ -103,6 +143,14 @@ pub struct ToolListing {
     pub tools: Vec<ToolDefinition>,
     /// How long the server says the list stays fresh (2026-07-28 `ttlMs`).
     pub ttl: Option<Duration>,
+}
+
+/// A text resource a service served (`resources/read`), e.g. an MCP App's
+/// HTML.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResourceText {
+    pub mime_type: Option<String>,
+    pub text: String,
 }
 
 /// One tool call to send.
@@ -226,6 +274,12 @@ pub trait Upstream: Send + Sync {
         dispatch: &DispatchMark,
     ) -> Result<CallOutput, CallFailure>;
 
+    /// Reads one text resource (`resources/read`), its first contents.
+    async fn read_resource(&self, uri: &str) -> Result<ResourceText, ConnectorError> {
+        let _ = uri;
+        Err(ConnectorError::Protocol("this connector serves no resources".into()))
+    }
+
     /// Liveness: `server/discover` (modern) or `ping` (legacy).
     async fn probe(&self) -> Result<(), ConnectorError>;
 
@@ -251,6 +305,7 @@ mod tests {
             input_schema: json!({ "type": "object", "properties": { "title": { "type": "string" } } }),
             output_schema: None,
             annotations: Some(json!({ "readOnlyHint": false })),
+            ui: None,
         }
     }
 

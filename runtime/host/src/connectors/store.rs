@@ -636,6 +636,7 @@ pub async fn listed(conn: &impl ConnectionTrait, id: &str) -> Result<Vec<ListedT
                 input_schema: json(&row.input_schema_json)?,
                 output_schema: row.output_schema_json.as_deref().map(json).transpose()?,
                 annotations: row.annotations_json.as_deref().map(json).transpose()?,
+                ui: None,
                 name: row.name,
                 title: row.title,
                 description: row.description,

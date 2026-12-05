@@ -58,6 +58,7 @@ async fn granted_in(injection: &DelegationInjection) -> (AppDatabase, String, St
         input_schema: serde_json::json!({ "type": "object" }),
         output_schema: None,
         annotations: None,
+        ui: None,
     };
     store::save_tool_snapshot(&db.conn, &connector.id, &[echo])
         .await

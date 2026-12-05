@@ -1018,6 +1018,7 @@ async fn fake_change(setup: &Setup) {
         input_schema: json!({ "type": "object" }),
         output_schema: None,
         annotations: None,
+        ui: None,
     };
     crate::connectors::store::save_tool_snapshot(&setup.db.conn, &setup.connector, &[changed])
         .await
