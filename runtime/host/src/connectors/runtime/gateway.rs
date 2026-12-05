@@ -16,7 +16,7 @@ use tokio::sync::broadcast;
 
 use super::ask::{store_failed, CallSession, Refusal};
 use super::breaker::Admit;
-use super::{Connectors, ValidateError};
+use super::{Connectors, Pool, ValidateError};
 use crate::connectors::credentials::CredentialError;
 use crate::connectors::executions::{
     self, Execution, ExecutionError, NewCall, Outcome, RejectReason, Timings,
@@ -191,8 +191,9 @@ impl Connectors {
         if let Admit::Paused(left) = runtime.breaker.admit(tokio::time::Instant::now()) {
             return rejected(RejectReason::Paused, paused(&connector.slug, left));
         }
-        let (outcome, upstream_ms, output, health) =
-            self.send(connector, tool, arguments, record).await;
+        let (outcome, upstream_ms, output, health) = self
+            .send(&session.session_id, connector, tool, arguments, record)
+            .await;
         let now = tokio::time::Instant::now();
         match health {
             Health::Answered => runtime.breaker.answered(),
@@ -206,6 +207,7 @@ impl Connectors {
     /// (r3 §8 recovery 1), and says what that told about the service.
     async fn send(
         &self,
+        session_id: &str,
         connector: &store::Connector,
         tool: &str,
         arguments: Map<String, Value>,
@@ -214,7 +216,7 @@ impl Connectors {
         let rejected = |reason, line: String, health| {
             (Outcome::Rejected(reason), None, refusal(&line), health)
         };
-        let upstream = match self.shared_upstream(connector).await {
+        let upstream = match self.upstream_for(session_id, connector).await {
             Ok(upstream) => upstream,
             // Not reaching the service is its failure; a locked keychain or
             // a revocation says nothing about it.
@@ -254,14 +256,14 @@ impl Connectors {
                 // Nothing left the Host, so trying once more on a fresh
                 // connection can't run the tool twice (r3 §8 recovery 1).
                 Err(CallFailure::NotSent(e)) => {
-                    self.runtime(&connector.id).forget(&upstream).await;
+                    self.forget(session_id, connector, &upstream).await;
                     // A sign-in that has ended isn't mended by a fresh
                     // connection: ask for a new one, don't try again.
                     if e == ConnectorError::NeedsReauth {
                         self.sign_in_ended(connector).await;
                         return Err(CallFailure::NotSent(e));
                     }
-                    match self.shared_upstream(connector).await {
+                    match self.upstream_for(session_id, connector).await {
                         Ok(fresh) => fresh.call(call, &record.mark).await,
                         Err(_) => Err(CallFailure::NotSent(e)),
                     }
@@ -377,6 +379,119 @@ impl Connectors {
         }
     }
 
+    /// The upstream a call from `session_id` goes to: the connector's shared
+    /// one, or for a local server with a child per session, that session's.
+    async fn upstream_for(
+        &self,
+        session_id: &str,
+        connector: &store::Connector,
+    ) -> Result<std::sync::Arc<dyn Upstream>, (RejectReason, String)> {
+        match self.pool(connector).await {
+            Ok(Pool::Shared) => self.shared_upstream(connector).await,
+            Ok(Pool::PerSession) => self.session_upstream(session_id, connector).await,
+            Err(e) => Err((RejectReason::Unavailable, internal(e))),
+        }
+    }
+
+    /// Closes `failed`, an upstream that never took a call, so the next use
+    /// opens a fresh one.
+    async fn forget(
+        &self,
+        session_id: &str,
+        connector: &store::Connector,
+        failed: &std::sync::Arc<dyn Upstream>,
+    ) {
+        let runtime = self.runtime(&connector.id);
+        if matches!(self.pool(connector).await, Ok(Pool::PerSession)) {
+            if runtime.forget_session(session_id, failed).await {
+                self.wipe_session_files(&connector.id, session_id).await;
+            }
+        } else {
+            runtime.forget(failed).await;
+        }
+    }
+
+    /// A local server's child for `session_id`, started on its first call.
+    /// The child's own listing is compared with the connector's tools like
+    /// any upstream's: if it differs, they are recorded and this call isn't
+    /// sent, since what was approved may not be what would run.
+    async fn session_upstream(
+        &self,
+        session_id: &str,
+        connector: &store::Connector,
+    ) -> Result<std::sync::Arc<dyn Upstream>, (RejectReason, String)> {
+        let runtime = self.runtime(&connector.id);
+        if runtime.is_blocked() {
+            return Err(revoked(connector));
+        }
+        let slot = runtime.session_slot(session_id);
+        let mut held = slot.upstream.lock().await;
+        slot.touch();
+        if let Some(upstream) = held.as_ref() {
+            return Ok(upstream.clone());
+        }
+        let upstream = match self.open(connector, Some(session_id)).await {
+            Ok(opened) => opened.upstream,
+            Err(e) => {
+                drop(held);
+                self.wipe_session_files(&connector.id, session_id).await;
+                return Err(self.not_opened(connector, e).await);
+            }
+        };
+        // Kept for the next call when the only thing wrong is the tool list.
+        let mut keep = false;
+        let failure = if runtime.is_blocked() {
+            Some(revoked(connector))
+        } else {
+            match super::timeout(upstream.list_tools()).await {
+                Err(e) => Some((
+                    RejectReason::NotSent,
+                    format!(
+                        "Couldn't reach the service: {}",
+                        self.redacted(connector, &e.to_string()).await
+                    ),
+                )),
+                Ok(listing) => {
+                    match store::save_tool_snapshot(&self.db, &connector.id, &listing.tools).await {
+                        Ok(changes) if changes.is_empty() => None,
+                        Ok(_) => {
+                            runtime.changed();
+                            keep = true;
+                            Some((
+                                RejectReason::Unavailable,
+                                format!(
+                                    "The {} connector's tools changed; nothing was sent.",
+                                    connector.slug
+                                ),
+                            ))
+                        }
+                        Err(e) => Some((RejectReason::Unavailable, internal(e))),
+                    }
+                }
+            }
+        };
+        match failure {
+            None => {
+                *held = Some(upstream.clone());
+                Ok(upstream)
+            }
+            // The next call finds the new list approved or not, and goes
+            // from there.
+            Some(failure) if keep => {
+                *held = Some(upstream);
+                Err(failure)
+            }
+            Some(failure) => {
+                drop(held);
+                let _ = upstream
+                    .shutdown(crate::connectors::upstream::ShutdownReason::Revoked)
+                    .await;
+                self.wipe_session_files(&connector.id, session_id).await;
+                Err(failure)
+            }
+        }
+    }
+
     /// The connector's shared upstream, opened on first use (after a Host
     /// restart the connector is active but nothing is open yet).
     async fn shared_upstream(
@@ -388,18 +503,15 @@ impl Connectors {
         if let Some(upstream) = shared.as_ref() {
             return Ok(upstream.clone());
         }
-        let upstream = match self.open(connector).await {
-            Ok(upstream) => upstream,
+        let upstream = match self.open(connector, None).await {
+            Ok(opened) => opened.upstream,
             Err(e) => return Err(self.not_opened(connector, e).await),
         };
         if runtime.is_blocked() {
             let _ = upstream
                 .shutdown(crate::connectors::upstream::ShutdownReason::Revoked)
                 .await;
-            return Err((
-                RejectReason::Unavailable,
-                format!("The {} connector was revoked.", connector.slug),
-            ));
+            return Err(revoked(connector));
         }
         *shared = Some(upstream.clone());
         drop(shared);
@@ -447,6 +559,12 @@ impl Connectors {
                     ),
                 )
             }
+            // The person has something to set up first: that says nothing
+            // about the service, so it isn't counted against it.
+            ValidateError::Local { message, .. } => (
+                RejectReason::Unavailable,
+                format!("The {} connector can't start: {message}", connector.slug),
+            ),
             other => (
                 RejectReason::Unavailable,
                 format!("The connector can't be used: {other}"),
@@ -471,6 +589,13 @@ impl Connectors {
             .await
             .unwrap_or_else(|_| "the service's answer can't be shown".into())
     }
+}
+
+fn revoked(connector: &store::Connector) -> (RejectReason, String) {
+    (
+        RejectReason::Unavailable,
+        format!("The {} connector was revoked.", connector.slug),
+    )
 }
 
 /// A refusal the agent reads as a failed tool call.

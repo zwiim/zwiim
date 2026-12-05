@@ -5,7 +5,7 @@ import { callOutcome, count } from "@/lib/connectors";
 import { errorMessage, useController } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "../GitPanel";
-import { Caption, TONE_DOT, TONE_TEXT } from "./parts";
+import { GroupHeading, TONE_DOT, TONE_TEXT } from "./parts";
 
 /** How many recent calls Activity shows. */
 const ACTIVITY_LIMIT = 50;
@@ -53,18 +53,17 @@ export function ConnectorActivity({ connector }: { connector: Connector }) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-3 pb-6">
-      <Caption>
-        Last {ACTIVITY_LIMIT} calls
-        <span className="ml-auto font-normal tracking-normal normal-case">
-          {calls?.[0] ? `last call ${relativeTime(calls[0].received_at)}` : "across every chat"}
+      <GroupHeading title={`Last ${ACTIVITY_LIMIT} calls`}>
+        <span className="text-muted-foreground text-xs">
+          {calls?.[0] ? `Last call ${relativeTime(calls[0].received_at)}` : "Across every chat"}
         </span>
-      </Caption>
+      </GroupHeading>
       {error && (
         <p className="text-destructive text-xs" role="alert">
           {error}
         </p>
       )}
-      {!calls && !error && <p className="text-faint text-xs">Loading calls…</p>}
+      {!calls && !error && <p className="text-muted-foreground text-xs">Loading calls…</p>}
       {calls?.length === 0 && (
         <p className="text-muted-foreground text-xs">No calls yet. Calls agents make through {connector.name} show here.</p>
       )}

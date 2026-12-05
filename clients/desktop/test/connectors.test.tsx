@@ -9,12 +9,14 @@ import {
   type RegistryEntry,
   type ImportCandidate,
   type Connector,
+  type LocalConnector,
+  type RuntimeState,
   type ConnectorGrant,
   type ConnectorExecution,
   type ConnectorTool,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { openLink } from "@/lib/bridge";
+import { openLink, pickFolder } from "@/lib/bridge";
 import { HostProvider, RemoteHostContext } from "@/lib/host-context";
 import {
   byWeight,
@@ -37,11 +39,14 @@ import { FakeTransport, hostHello, tick } from "./fakes";
 vi.mock("@/lib/bridge", async (actual) => ({
   ...(await actual<typeof import("@/lib/bridge")>()),
   openLink: vi.fn(async () => {}),
+  pickFolder: vi.fn(async () => null as string | null),
 }));
 
 afterEach(() => {
   cleanup();
   vi.mocked(openLink).mockClear();
+  vi.mocked(pickFolder).mockReset();
+  vi.mocked(pickFolder).mockResolvedValue(null);
 });
 
 const workspace = (id: string, parent: string | null = null): WorkspaceInfo => ({
@@ -133,7 +138,7 @@ describe("connector helpers", () => {
     expect(toolGroup(tool("a"))).toBe("write");
     expect(limitThatFits(1240, 3120)).toBe(4500);
     expect(limitThatFits(100, 200)).toBe(1000);
-    // Past the menu's 10,000 steps, up to the 100,000 ceiling.
+    // Past the presets, up to the 100,000 ceiling.
     expect(limitThatFits(2000, 9000)).toBe(11000);
     expect(limitThatFits(99000, 2000)).toBeNull();
   });
@@ -330,8 +335,8 @@ function connectorHost(
   return { t, state };
 }
 
-/** Groups start closed; most tests open them to reach the rows. */
-const groupHeaders = () => screen.queryAllByRole("button", { name: /^(Read|Write|Destructive) · / });
+/** The Read, Write and Destructive headers, which fold their group away. */
+const groupHeaders = () => screen.queryAllByRole("button", { name: /^(Read|Write|Destructive) \d+ of / });
 
 async function mount(
   t: FakeTransport,
@@ -360,13 +365,16 @@ async function openTools() {
   await tick();
   for (const header of groupHeaders()) if (header.getAttribute("aria-expanded") === "false") fireEvent.click(header);
 }
-const overview = () => fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+const overview = () => fireEvent.click(screen.getByRole("tab", { name: "Reach" }));
 
-/** From the list of services, to the form for an address. */
+/** From the search, to the setup for an address. */
 async function byAddress() {
   await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Add by address" }));
+  fireEvent.click(screen.getByRole("button", { name: "Paste its address" }));
 }
+
+/** Folds the open setup step and opens the next. */
+const next = () => fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
 const ops = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
 const row = (name: string) => within(screen.getByTestId(`tool-${name}`));
@@ -380,14 +388,14 @@ describe("ConnectorsDialog", () => {
   it("lists the connector under the worktree's root and shows its tools by group", async () => {
     const { t } = connectorHost();
     await mount(t, "dialog", "closed");
-    expect(screen.getByText("In zwiim · 1")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^In zwiim\s*1$/ })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "zwiim", checked: true })).toBeTruthy();
     await openTools();
     expect(checked("list_issues")).toBe("Ask");
     expect(checked("delete_comment")).toBe("Off");
-    expect(screen.getByText("Read · 1")).toBeTruthy();
-    expect(screen.getByText("Destructive · 1")).toBeTruthy();
-    expect(screen.getByTestId("connector-c1").textContent).toContain("400 / 1,000");
+    expect(screen.getByRole("button", { name: "Read 1 of 1 on, about 200" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Destructive 0 of 1 on" })).toBeTruthy();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("3 tools");
   });
 
   it("lets the search box show the focus ring", async () => {
@@ -396,25 +404,34 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByLabelText("Search connectors").className).not.toContain("outline-none");
   });
 
-  it("groups start closed, say what is on in each, and open on a click or a search", async () => {
+  it("groups start open as headings that say what is on in each, and fold away on a click", async () => {
     const { t } = connectorHost();
     await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("tab", { name: /^Tools/ }));
-    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
-    expect(groupHeaders().map((h) => h.textContent)).toEqual([
-      "Read · 11 on · ~200",
-      "Write · 11 on · ~200",
-      "Destructive · 10 on · ~0",
+    expect(screen.getAllByTestId(/^tool-/)).toHaveLength(3);
+    expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+      "2 of 3 tools on",
+      "Read 1 of 1 on, about 200",
+      "Write 1 of 1 on, about 200",
+      "Destructive 0 of 1 on",
     ]);
+    expect(groupHeaders().every((h) => h.getAttribute("aria-expanded") === "true")).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: /^Write · / }));
-    expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-create_issue"]);
-    expect(screen.getByRole("button", { name: /^Write · / }).getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: /^Write · / }));
-    expect(screen.queryAllByTestId(/^tool-/)).toHaveLength(0);
+    const write = () => screen.getByRole("button", { name: /^Write / });
+    fireEvent.click(write());
+    expect(write().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("tool-create_issue")).toBeNull();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Search tools" }), { target: { value: "issue" } });
+    // A search shows every match, folded or not; with none, it says so.
+    const search = screen.getByRole("textbox", { name: "Search tools" });
+    fireEvent.change(search, { target: { value: "issue" } });
     expect(screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid)).toEqual(["tool-list_issues", "tool-create_issue"]);
+    fireEvent.change(search, { target: { value: "zebra" } });
+    expect(screen.getByText("No tools match “zebra”.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect((search as HTMLInputElement).value).toBe("");
+    fireEvent.click(write());
+    expect(screen.getAllByTestId(/^tool-/)).toHaveLength(3);
   });
 
   it("puts the heaviest tools first in each group and marks the heavy ones", async () => {
@@ -430,22 +447,65 @@ describe("ConnectorsDialog", () => {
     await mount(t);
     const writes = screen.getAllByTestId(/^tool-/).map((r) => r.dataset.testid);
     expect(writes).toEqual(["tool-list_issues", "tool-huge_write", "tool-big_write", "tool-small_write"]);
-    expect(row("huge_write").getByText("heavy")).toBeTruthy();
-    expect(row("big_write").getByText("heavy")).toBeTruthy();
-    expect(row("small_write").queryByText("heavy")).toBeNull();
-    expect(screen.getByText("2 heavy · ~14,900")).toBeTruthy();
+    expect(row("huge_write").getByText(/^Heavy/)).toBeTruthy();
+    expect(row("big_write").getByText(/^Heavy/)).toBeTruthy();
+    expect(row("small_write").queryByText(/^Heavy/)).toBeNull();
+    // What heavy means is said where it shows: on the tag, read out with it, and on the opened tool.
+    expect(row("big_write").getByText(/^Heavy/).getAttribute("title")).toBe("It takes more than 2,000 on its own");
+    fireEvent.click(row("big_write").getByRole("button", { name: /^big_write Heavy, more than 2,000 on its own / }));
+    expect(row("big_write").getByText(/That makes it heavy: more than 2,000 on its own\. Turn it off if agents don't need it\.$/)).toBeTruthy();
   });
 
-  it("Custom… sets a limit past the menu's steps", async () => {
+  it("says how many tools are on and what they take, counted from the tools the groups show", async () => {
+    const { t, state } = connectorHost({ connectors: [connector({ tool_budget: 4000 })] });
+    // A count from before the list changed: the page still agrees with itself.
+    state.connectors[0] = { ...state.connectors[0]!, tools_used: 0 };
+    await mount(t);
+    expect(screen.getByRole("heading", { name: "2 of 3 tools on" })).toBeTruthy();
+    const meter = screen.getByRole("meter", { name: "Context its tools take" });
+    expect([meter.getAttribute("aria-valuenow"), meter.getAttribute("aria-valuemax")]).toEqual(["400", "4000"]);
+    expect(screen.getByText("About 400 of 4,000")).toBeTruthy();
+    expect(screen.getByText("Agents read every tool that's on, so each one takes room in their context.")).toBeTruthy();
+  });
+
+  it("offers a few amounts beside the search, none below what the tools on take", async () => {
+    const { t } = connectorHost({
+      connectors: [connector({ tool_budget: 4000 })],
+      tools: [tool("big", { estimate: 2500 }), tool("small")],
+    });
+    await mount(t);
+    const limit = () => screen.getByRole("combobox", { name: "Up to" }) as HTMLSelectElement;
+    expect(limit().value).toBe("4000");
+    expect(limit().getAttribute("aria-describedby")).toBeTruthy();
+    const options = [...limit().options].map((o) => [o.textContent, o.disabled]);
+    expect(options).toEqual([
+      ["2,000 (the tools on take about 2,700)", true],
+      ["4,000", false],
+      ["8,000", false],
+      ["16,000", false],
+      ["Custom…", false],
+    ]);
+
+    fireEvent.change(limit(), { target: { value: "8000" } });
+    await tick();
+    expect(ops(t, "connector.tool_budget.set")).toEqual([{ connector_id: "c1", tool_budget: 8000 }]);
+    expect(limit().value).toBe("8000");
+  });
+
+  it("Custom… sets any amount in range, and the menu then shows it", async () => {
     const { t } = connectorHost();
     await mount(t);
-    fireEvent.change(screen.getByRole("combobox", { name: "Tool limit" }), { target: { value: "custom" } });
-    const field = screen.getByRole("textbox", { name: "Custom limit" });
+    const limit = () => screen.getByRole("combobox", { name: "Up to" }) as HTMLSelectElement;
+    // 1,000 isn't one of the amounts offered, so it is listed as well.
+    expect(limit().value).toBe("1000");
+    fireEvent.change(limit(), { target: { value: "custom" } });
+    const field = screen.getByRole("textbox", { name: "Up to" });
     expect((field as HTMLInputElement).value).toBe("1000");
 
-    // Out of range, or below what is on: not sent.
+    // Out of range, or below what is on: not sent, and the hint says why.
     fireEvent.change(field, { target: { value: "200000" } });
     expect((screen.getByRole("button", { name: "Set" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Any amount from 1,000 to 100,000")).toBeTruthy();
     fireEvent.change(field, { target: { value: "300" } });
     fireEvent.keyDown(field, { key: "Enter" });
     expect(ops(t, "connector.tool_budget.set")).toEqual([]);
@@ -454,14 +514,24 @@ describe("ConnectorsDialog", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await tick();
     expect(ops(t, "connector.tool_budget.set")).toEqual([{ connector_id: "c1", tool_budget: 25000 }]);
-    expect(screen.queryByRole("textbox", { name: "Custom limit" })).toBeNull();
-    expect((screen.getByRole("combobox", { name: "Tool limit" }) as HTMLSelectElement).value).toBe("25000");
+    expect(screen.queryByRole("textbox", { name: "Up to" })).toBeNull();
+    expect(limit().value).toBe("25000");
+    expect([...limit().options].map((o) => o.textContent)).toEqual(["2,000", "4,000", "8,000", "16,000", "25,000", "Custom…"]);
 
     // Escape closes only the field.
-    fireEvent.change(screen.getByRole("combobox", { name: "Tool limit" }), { target: { value: "custom" } });
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Custom limit" }), { key: "Escape" });
-    expect(screen.queryByRole("textbox", { name: "Custom limit" })).toBeNull();
-    expect(screen.getByRole("combobox", { name: "Tool limit" })).toBeTruthy();
+    fireEvent.change(limit(), { target: { value: "custom" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Up to" }), { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Up to" })).toBeNull();
+    expect(limit()).toBeTruthy();
+  });
+
+  it("a custom amount below what the tools on take says the least it can be", async () => {
+    const { t } = connectorHost({ connectors: [connector({ tool_budget: 4000 })], tools: [tool("big", { estimate: 1800 })] });
+    await mount(t);
+    fireEvent.change(screen.getByRole("combobox", { name: "Up to" }), { target: { value: "custom" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Up to" }), { target: { value: "1500" } });
+    expect(screen.getByText("At least 1,800, what the tools on take now")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Set" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("a tool allowed before it changed says it asks again, and shows Ask", async () => {
@@ -469,9 +539,9 @@ describe("ConnectorsDialog", () => {
       grants: [grant({ tools: [{ name: "create_issue", policy: "allow", changed: true }] })],
     });
     await mount(t);
-    expect(row("create_issue").getByText("changed · asks again")).toBeTruthy();
+    expect(row("create_issue").getByText("Changed, asks again")).toBeTruthy();
     expect(checked("create_issue")).toBe("Ask");
-    expect(row("list_issues").queryByText("changed · asks again")).toBeNull();
+    expect(row("list_issues").queryByText("Changed, asks again")).toBeNull();
   });
 
   it("Off turns the tool's switch off; Allow sets this workspace's row", async () => {
@@ -489,15 +559,17 @@ describe("ConnectorsDialog", () => {
   it("turns a whole connector off and on, keeping its settings", async () => {
     const { t } = connectorHost();
     await mount(t, "dialog", "closed");
-    const enabled = () => screen.getByRole("switch", { name: "Enabled" });
+    const enabled = () => screen.getByRole("switch", { name: "Turned on" });
     expect(enabled().getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(enabled());
     await tick();
     expect(ops(t, "connector.set_enabled")).toEqual([{ connector_id: "c1", enabled: false }]);
     expect(enabled().getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByText("Agents get none of its tools. Its key and settings are kept")).toBeTruthy();
-    expect(screen.getAllByText("turned off").length).toBeGreaterThan(0);
+    expect(screen.getByText("Its keys and settings are kept")).toBeTruthy();
+    expect(screen.getByTestId("blocker").textContent).toBe("Turn it on to give agents its tools again.Turn on");
+    expect(screen.getAllByText("Turned off").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("connector-state").textContent).toBe("Turned off. Agents get none of its tools.");
     await openTools();
     expect(checked("list_issues")).not.toBe("Off");
 
@@ -516,16 +588,15 @@ describe("ConnectorsDialog", () => {
     await mount(t);
     await pick("delete_comment", "Ask");
     const prompt = row("delete_comment").getByRole("alert");
-    expect(prompt.textContent).toContain("delete_comment needs ~700.");
-    expect(prompt.textContent).toContain("600 left of 1,000.");
+    expect(prompt.textContent).toBe("delete_comment needs about 700, and 600 of the 1,000 is left.Raise to 1,500Cancel");
     expect(checked("delete_comment")).toBe("Off");
 
-    fireEvent.click(within(prompt).getByRole("button", { name: "Raise limit to 1,500" }));
+    fireEvent.click(within(prompt).getByRole("button", { name: "Raise to 1,500" }));
     await tick();
     expect(ops(t, "connector.tool_budget.set")).toEqual([{ connector_id: "c1", tool_budget: 1500 }]);
     expect(checked("delete_comment")).toBe("Ask");
     expect(row("delete_comment").queryByRole("alert")).toBeNull();
-    const meter = screen.getByRole("meter", { name: "Tool limit used" });
+    const meter = screen.getByRole("meter", { name: "Context its tools take" });
     expect([meter.getAttribute("aria-valuenow"), meter.getAttribute("aria-valuemax")]).toEqual(["1100", "1500"]);
   });
 
@@ -547,7 +618,7 @@ describe("ConnectorsDialog", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Nowhere" }));
     await tick();
     expect(state.grants).toEqual([]);
-    expect(screen.getByText("Other workspaces · 1")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Other workspaces\s*1$/ })).toBeTruthy();
     await openTools();
     expect((row("list_issues").getByRole("radio", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -627,9 +698,12 @@ describe("ConnectorsDialog", () => {
       connectors: [connector({ status: "needs_reauth", error: "the service refused the key" })],
     });
     await mount(t, "dialog", "closed");
-    expect(screen.getByRole("status").textContent).toContain("Linear refused the key. Paste a new one below.");
-    expect(screen.getByLabelText("New key")).toBeTruthy();
-    expect(screen.getByTestId("connector-c1").textContent).toContain("needs a key");
+    expect(screen.getByTestId("connector-state").textContent).toBe("Linear refused its key.");
+    expect(screen.getByTestId("blocker").textContent).toContain("Paste a new key to connect again.");
+    expect(within(screen.getByTestId("blocker")).getByLabelText("New key")).toBeTruthy();
+    // The key's own row doesn't offer a second field.
+    expect(within(screen.getByTestId("lane-keys")).queryByRole("button", { name: /Replace key/ })).toBeNull();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("Needs a key");
   });
 
   it("Enter saves a new key; a refused one is said once", async () => {
@@ -640,14 +714,14 @@ describe("ConnectorsDialog", () => {
       return { connector: refused, validation_error: { code: "key_refused", message: "The server refused the key" } };
     };
     await mount(t, "dialog", "closed");
-    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Replace key/ }));
     const field = screen.getByLabelText("New key");
     expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "wrong" } });
     fireEvent.keyDown(field, { key: "Enter" });
     await tick();
     expect(ops(t, "connector.set_secret")).toEqual([{ connector_id: "c1", secret: "wrong" }]);
-    expect(screen.getByRole("status").textContent).toContain("Linear refused the key. Paste a new one below.");
+    expect(screen.getByTestId("blocker").textContent).toContain("Paste a new key to connect again.");
     expect(screen.queryByText("The server refused the key")).toBeNull();
   });
 
@@ -657,7 +731,8 @@ describe("ConnectorsDialog", () => {
     await mount(t);
     expect(screen.getByText(reason)).toBeTruthy();
     expect(screen.queryByLabelText("New key")).toBeNull();
-    expect(screen.getByTestId("connector-c1").textContent).toContain("can't connect");
+    expect(screen.getByTestId("connector-c1").textContent).toContain("Can't connect");
+    expect(screen.getByTestId("connector-state").textContent).toBe("Can't connect.");
   });
 
   it("lists the addresses a connector may reach and which one gets its key", async () => {
@@ -672,27 +747,29 @@ describe("ConnectorsDialog", () => {
       ],
     });
     await mount(t, "dialog", "closed");
-    const items = within(screen.getByRole("list", { name: "Reaches" })).getAllByRole("listitem");
-    expect(items.map((i) => i.textContent)).toEqual(["https://mcp.linear.appgets the key", "https://linear.app"]);
+    const sites = within(screen.getByRole("region", { name: "Sites" }));
+    expect(sites.getByText("mcp.linear.app").closest("[class*=min-h-11]")!.textContent).toBe("mcp.linear.appGets the key");
+    expect(sites.getByText("linear.app").closest("[class*=min-h-11]")!.textContent).toBe("linear.app");
+    expect(sites.getByText("https://mcp.linear.app/mcp")).toBeTruthy();
   });
 
   it("says where the key is kept, and when that is unencrypted on disk", async () => {
     const keychain = connectorHost();
     await mount(keychain.t);
-    expect(screen.getByText("In the Host's system keychain; agents never see it")).toBeTruthy();
+    expect(within(screen.getByTestId("key-key")).getByText("In the Host's keychain")).toBeTruthy();
     expect(screen.getByText("Keys stay in the system keychain")).toBeTruthy();
     cleanup();
 
     const file = connectorHost({ connectors: [connector({ credentials: "file" })] });
     await mount(file.t);
-    expect(screen.getByText("Stored unencrypted on the Host's disk; agents never see it")).toBeTruthy();
+    expect(within(screen.getByTestId("key-key")).getByText("Stored unencrypted on the Host's disk")).toBeTruthy();
     expect(screen.getByText("Some keys are stored unencrypted on the Host's disk")).toBeTruthy();
   });
 
   it("counts one tool as a tool", async () => {
     const { t } = connectorHost({ connectors: [connector({ tool_count: 1 })] });
     await mount(t);
-    expect(screen.getByTestId("connector-c1").textContent).toContain("1 tool · ");
+    expect(screen.getByTestId("connector-c1").textContent).toContain("1 tool");
     expect(screen.getByPlaceholderText("Search 1 tool")).toBeTruthy();
   });
 
@@ -707,8 +784,8 @@ describe("ConnectorsDialog", () => {
     await mount(t);
     fireEvent.change(screen.getByLabelText("Search tools"), { target: { value: "issue" } });
     expect(screen.queryByTestId("tool-delete_comment")).toBeNull();
-    fireEvent.click(row("create_issue").getByRole("button", { name: "create_issue" }));
-    expect(screen.getByText("What create_issue does.")).toBeTruthy();
+    fireEvent.click(row("create_issue").getByRole("button", { name: /^create_issue / }));
+    expect(screen.getByText(/^What create_issue does\. Agents read its name, description and inputs, about 200 of their context\.$/)).toBeTruthy();
   });
 
   it("adds a connector and allows it in this workspace", async () => {
@@ -724,6 +801,7 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByText("Add a connector")).toBeTruthy();
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.figma.com/mcp" } });
+    next();
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "figd_secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Figma" }));
     await tick();
@@ -754,6 +832,7 @@ describe("ConnectorsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    next();
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "Token k3y" } });
     fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "custom" } });
     const add = screen.getByRole("button", { name: "Add Example" }) as HTMLButtonElement;
@@ -779,12 +858,44 @@ describe("ConnectorsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    next();
     fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "x-api-key" } });
     expect(screen.queryByLabelText("Header name")).toBeNull();
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "k3y" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Example" }));
     await tick();
     expect(ops(t, "connector.create")[0]).toMatchObject({ auth: { kind: "header", header: "X-API-Key" }, secret: "k3y" });
+  });
+
+  it("setup opens one step at a time: Continue folds it to a line, Change opens it again", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await byAddress();
+    expect(screen.getByTestId("step-address").getAttribute("aria-current")).toBe("step");
+    // The next step waits, closed, until this one is done.
+    expect(screen.queryByLabelText("API key")).toBeNull();
+    const go = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    next();
+    expect(screen.queryByLabelText("Server URL")).toBeNull();
+    expect(screen.getByTestId("step-address").textContent).toContain("https://mcp.example.com/mcp");
+    expect(screen.getByTestId("step-auth").getAttribute("aria-current")).toBe("step");
+    // The last step has no Continue: the sheet's own button finishes it.
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change: Its address" }));
+    expect((screen.getByLabelText("Server URL") as HTMLInputElement).value).toBe("https://mcp.example.com/mcp");
+  });
+
+  it("Turn on under the header gives a connector that is off back to agents", async () => {
+    const { t } = connectorHost({ connectors: [connector({ enabled: false })] });
+    await mount(t, "dialog", "closed");
+    fireEvent.click(within(screen.getByTestId("blocker")).getByRole("button", { name: "Turn on" }));
+    await tick();
+    expect(ops(t, "connector.set_enabled")).toEqual([{ connector_id: "c1", enabled: true }]);
+    expect(screen.queryByTestId("blocker")).toBeNull();
+    expect(screen.getByTestId("connector-state").textContent).toBe("Ready for agents in zwiim.");
   });
 
   it("disconnects from the ⋯ menu only after a yes, with focus back on ⋯ after Cancel", async () => {
@@ -832,16 +943,16 @@ describe("ConnectorsDialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "More" }));
   });
 
-  it("moves between Overview, Tools and Activity with the arrow keys", async () => {
+  it("moves between Reach, Tools and Activity with the arrow keys", async () => {
     const { t } = connectorHost();
     await mount(t, "dialog", "closed");
-    const first = screen.getByRole("tab", { name: "Overview", selected: true });
+    const first = screen.getByRole("tab", { name: "Reach", selected: true });
     expect(screen.getByRole("tab", { name: /^Tools/ }).textContent).toBe("Tools3");
     fireEvent.keyDown(first, { key: "ArrowRight" });
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: /^Tools/, selected: true }));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Overview", selected: true }));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Reach", selected: true }));
     expect(screen.getByRole("tabpanel")).toBeTruthy();
   });
 
@@ -877,7 +988,7 @@ describe("ConnectorsDialog", () => {
     try {
       fireEvent.pointerEnter(button.parentElement!);
       act(() => void vi.advanceTimersByTime(600));
-      expect(screen.getByRole("tooltip").textContent).toBe("Connectors · 1 on here");
+      expect(screen.getByRole("tooltip").textContent).toBe("Connectors, 1 on here");
     } finally {
       vi.useRealTimers();
     }
@@ -924,6 +1035,7 @@ describe("signing in", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.linear.app/mcp" } });
+    next();
     fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "oauth" } });
     expect(screen.queryByLabelText("API key")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add Linear" }));
@@ -932,9 +1044,10 @@ describe("signing in", () => {
       { name: "Linear", url: "https://mcp.linear.app/mcp", label: "Default", network: "public", auth: { kind: "oauth" } },
     ]);
     // The new connector waits for its sign-in.
-    expect(screen.getByText("Linear needs a sign-in.")).toBeTruthy();
+    expect(screen.getByTestId("connector-state").textContent).toBe("Waiting for you to sign in.");
+    expect(screen.getByText("Linear signs in with your browser. Agents never see the sign-in.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
-    expect(screen.getByTestId("connector-c2").textContent).toContain("needs a sign-in");
+    expect(screen.getByTestId("connector-c2").textContent).toContain("Needs a sign-in");
   });
 
   it("shows where it signs in before the browser opens, then waits until the Host says it is done", async () => {
@@ -961,7 +1074,7 @@ describe("signing in", () => {
     expect(screen.queryByText("Waiting for the browser…")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByTestId("connector-c1").textContent).toContain("3 tools");
-    expect(screen.getByText("auth.linear.app")).toBeTruthy();
+    expect(screen.getByText(/^Signed in at auth\.linear\.app\./)).toBeTruthy();
     expect(screen.queryByLabelText("Key saved")).toBeNull();
   });
 
@@ -1003,7 +1116,7 @@ describe("signing in", () => {
     expect(screen.getByText("Linear needs you to sign in again.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
     expect(screen.queryByLabelText("New key")).toBeNull();
-    expect(screen.getByTestId("connector-c1").textContent).toContain("needs a sign-in");
+    expect(screen.getByTestId("connector-c1").textContent).toContain("Needs a sign-in");
   });
 
   it("asks for a client ID when the service registers none, then signs in with it", async () => {
@@ -1054,8 +1167,8 @@ describe("signing in", () => {
     const { t, state } = connectorHost({ connectors: [keyless] });
     t.handlers["connector.sign_in.start"] = () => started;
     await mount(t, "dialog", "closed");
-    expect(screen.getByText("This service wants a sign-in.")).toBeTruthy();
-    expect(screen.getByTestId("connector-c1").textContent).toContain("needs a sign-in");
+    expect(screen.getByText("Its service asked for a sign-in.")).toBeTruthy();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("Needs a sign-in");
     expect(screen.queryByLabelText("New key")).toBeNull();
     expect(screen.queryByText(/refused the key/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -1072,9 +1185,9 @@ describe("signing in", () => {
     state.connectors = [signedIn];
     await t.feedEvent("connector.updated", { connector: signedIn });
     await tick();
-    expect(screen.queryByText("This service wants a sign-in.")).toBeNull();
+    expect(screen.queryByText("Its service asked for a sign-in.")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByText("auth.linear.app")).toBeTruthy();
+    expect(screen.getByText(/^Signed in at auth\.linear\.app\./)).toBeTruthy();
   });
 
   it("decides what a connector needs from its fields, not from what the Host wrote", async () => {
@@ -1088,13 +1201,13 @@ describe("signing in", () => {
       ],
     });
     await mount(t, "dialog", "closed");
-    expect(screen.getByText("A needs a sign-in.")).toBeTruthy();
+    expect(screen.getByText("A signs in with your browser. Agents never see the sign-in.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
     fireEvent.click(screen.getByTestId("connector-b"));
     expect(screen.getByText("B needs you to sign in again.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
     fireEvent.click(screen.getByTestId("connector-c"));
-    expect(screen.getByText("This service wants a sign-in.")).toBeTruthy();
+    expect(screen.getByText("Its service asked for a sign-in.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
@@ -1109,7 +1222,7 @@ describe("signing in", () => {
   it("off the Host's computer, says to sign in there and offers no button", async () => {
     const { t } = connectorHost({ connectors: [waiting()] });
     await mount(t, "dialog", "closed", true);
-    expect(screen.getByText("Sign in on the Host's computer")).toBeTruthy();
+    expect(screen.getByText("Sign in on the Host's computer. This device can't open its browser.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
     expect(ops(t, "connector.sign_in.start")).toEqual([]);
   });
@@ -1130,28 +1243,56 @@ describe("popular services", () => {
   it("lists the Host's services, filters them, and marks one already added", async () => {
     const { t } = connectorHost({ connectors: [], grants: [] });
     await openAdd(t);
-    expect(screen.getByText("Popular services")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Add a connector" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText("Search connectors to add"));
+    expect(screen.getByRole("region", { name: "Popular" })).toBeTruthy();
     expect(screen.getByTestId("service-github").textContent).toContain("Read and change repositories");
     expect(screen.getByTestId("service-linear").textContent).toContain("Added");
     expect(screen.getByTestId("service-github").textContent).not.toContain("Added");
-    // The form for an address waits behind its own button.
+    // The address and the package are ways out at the end, not buttons in a footer.
     expect(screen.queryByLabelText("Server URL")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add by address" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Paste its address" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "enter a package name" })).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Filter services"), { target: { value: "search the web" } });
+    fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "search the web" } });
     expect(screen.queryByTestId("service-github")).toBeNull();
     expect(screen.getByTestId("service-exa")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Filter services"), { target: { value: "zzz" } });
-    expect(screen.getByText("No service matches.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "zzz" } });
+    await act(async () => new Promise((r) => setTimeout(r, 400)));
+    expect(screen.getByRole("status").textContent).toBe("Nothing matches “zzz”. Paste its address or enter a package name.");
   });
 
-  it("Add by address opens the form, and Back returns to the list", async () => {
+  it("arrow keys move from the search through the results and back", async () => {
     const { t } = connectorHost({ connectors: [], grants: [] });
     await openAdd(t);
-    fireEvent.click(screen.getByRole("button", { name: "Add by address" }));
+    const box = screen.getByLabelText("Search connectors to add");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByTestId("service-github"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByTestId("service-linear"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("Paste its address opens the setup, and Back to search returns to the list", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    await openAdd(t);
+    fireEvent.click(screen.getByRole("button", { name: "Paste its address" }));
     expect(screen.getByLabelText("Server URL")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to search" }));
     await tick();
     expect(screen.getByTestId("service-github")).toBeTruthy();
+  });
+
+  it("an address typed in the search carries into its setup", async () => {
+    const { t } = connectorHost({ connectors: [], grants: [] });
+    await openAdd(t);
+    fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "https://mcp.figma.com/mcp" } });
+    fireEvent.click(screen.getByRole("button", { name: "Paste its address" }));
+    expect((screen.getByLabelText("Server URL") as HTMLInputElement).value).toBe("https://mcp.figma.com/mcp");
+    expect(screen.getByRole("button", { name: "Add Figma" })).toBeTruthy();
   });
 
   it("a service that takes a key asks for it, links to where to get one, and adds it by id", async () => {
@@ -1194,7 +1335,7 @@ describe("popular services", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add Linear" }));
     await tick();
     expect(ops(t, "connector.create")).toEqual([{ catalog_id: "linear", label: "Default" }]);
-    expect(screen.getByText("Linear needs a sign-in.")).toBeTruthy();
+    expect(screen.getByText("Linear signs in with your browser. Agents never see the sign-in.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
   });
 
@@ -1204,6 +1345,8 @@ describe("popular services", () => {
     await openAdd(t);
     fireEvent.click(screen.getByTestId("service-exa"));
     expect(screen.queryByLabelText("API key")).toBeNull();
+    expect(screen.queryByLabelText("Label")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Work" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Exa" }));
     await tick();
@@ -1224,23 +1367,36 @@ describe("popular services", () => {
     expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe("k");
   });
 
-  it("a Host without the catalog goes straight to the form for an address", async () => {
+  it("a Host without the catalog lists no services; one with nothing to search goes straight to the address", async () => {
     const { t } = connectorHost({ connectors: [], grants: [] });
     t.handlers["host.hello"] = () =>
       hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.catalog") });
     await openAdd(t);
-    expect(screen.getByLabelText("Server URL")).toBeTruthy();
-    expect(screen.queryByText("Popular services")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add by address" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Popular" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Paste its address" })).toBeTruthy();
     expect(ops(t, "connector.catalog.list")).toEqual([]);
+    cleanup();
+
+    const bare = connectorHost({ connectors: [], grants: [] });
+    bare.t.handlers["host.hello"] = () =>
+      hostHello({
+        capabilities: CLIENT_CAPABILITIES.filter(
+          (c) => !["connector.catalog", "connector.registry", "connector.import"].includes(c),
+        ),
+      });
+    await openAdd(bare.t);
+    expect(screen.getByLabelText("Server URL")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back to search" })).toBeNull();
   });
 
-  it("a list the Host can't give leaves the form for an address", async () => {
+  it("a list the Host can't give leaves the rest of the search", async () => {
     const { t } = connectorHost({ connectors: [], grants: [] });
     t.handlers["connector.catalog.list"] = () => {
       throw new ZwiimClientError("internal", "Something went wrong", 500);
     };
     await openAdd(t);
+    expect(screen.queryByRole("region", { name: "Popular" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Paste its address" }));
     expect(screen.getByLabelText("Server URL")).toBeTruthy();
   });
 });
@@ -1250,10 +1406,9 @@ describe("the MCP Registry", () => {
     await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await tick();
-    fireEvent.click(screen.getByRole("button", { name: "Search the MCP Registry" }));
   };
   const typed = async (text: string) => {
-    fireEvent.change(screen.getByLabelText("Search the MCP Registry"), { target: { value: text } });
+    fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: text } });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);
     });
@@ -1285,9 +1440,10 @@ describe("the MCP Registry", () => {
         next_cursor: "c2",
       });
       await openRegistry(t);
-      expect(screen.getByText(/Type what you're looking for/)).toBeTruthy();
-      fireEvent.change(screen.getByLabelText("Search the MCP Registry"), { target: { value: "e" } });
-      fireEvent.change(screen.getByLabelText("Search the MCP Registry"), { target: { value: "exa" } });
+      // Nothing is asked of the Registry until something is typed.
+      expect(screen.queryByRole("region", { name: "MCP Registry" })).toBeNull();
+      fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "e" } });
+      fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "exa" } });
       expect(ops(t, "connector.registry.search")).toEqual([]);
       await typed("exa");
       // One search, for what was typed last.
@@ -1320,7 +1476,8 @@ describe("the MCP Registry", () => {
       t.handlers["connector.registry.search"] = () => ({ entries: [], next_cursor: null });
       await typed("zzz");
       expect(screen.queryByRole("alert")).toBeNull();
-      expect(screen.getByText("Nothing in the Registry matches.")).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "MCP Registry" })).toBeNull();
+      expect(screen.getByRole("status").textContent).toContain("Nothing matches “zzz”.");
     });
   });
 
@@ -1382,18 +1539,20 @@ describe("the MCP Registry", () => {
     });
   });
 
-  it("goes back to the results, and then to Popular services", async () => {
+  it("goes back to the search as it was", async () => {
     await withTimers(async () => {
       const { t } = connectorHost({ connectors: [], grants: [] });
       t.handlers["connector.registry.search"] = () => ({ entries: [found({})], next_cursor: null });
       await openRegistry(t);
       await typed("exa");
       fireEvent.click(screen.getByTestId("registry-ai.exa/exa"));
-      fireEvent.click(screen.getByRole("button", { name: "MCP Registry" }));
-      expect(screen.getByLabelText("Search the MCP Registry")).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Back" }));
-      await tick();
-      expect(screen.getByTestId("service-github")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Back to search" }));
+      expect((screen.getByLabelText("Search connectors to add") as HTMLInputElement).value).toBe("exa");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+      expect(screen.getByTestId("registry-ai.exa/exa")).toBeTruthy();
+      expect(screen.getByTestId("service-exa")).toBeTruthy();
     });
   });
 
@@ -1405,8 +1564,11 @@ describe("the MCP Registry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await tick();
     expect(screen.getByTestId("service-github")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Search the MCP Registry" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Add by address" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "exa" } });
+    await act(async () => new Promise((r) => setTimeout(r, 400)));
+    expect(ops(t, "connector.registry.search")).toEqual([]);
+    expect(screen.queryByRole("region", { name: "MCP Registry" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Paste its address" })).toBeTruthy();
   });
 });
 
@@ -1450,27 +1612,64 @@ describe("Import from your agents", () => {
     await tick();
     expect(ops(t, "connector.import.scan")).toEqual([{}]);
     const can = within(screen.getByRole("region", { name: "Can import" }));
-    expect(can.getByTestId("import-deepwiki").textContent).toContain("from Claude Code and Codex");
-    expect(can.getByTestId("import-github").textContent).toContain("has a key");
+    expect(can.getByTestId("import-deepwiki").textContent).toContain("mcp.deepwiki.com, in Claude Code and Codex");
+    expect(can.getByTestId("import-github").textContent).toContain("with its key");
     expect(screen.queryByTestId("import-linear")?.closest("section")?.getAttribute("aria-label")).toBe("Already added");
-    expect(screen.getByTestId("import-linear").textContent).toContain("Already added as Linear");
+    expect(screen.getByTestId("import-linear").textContent).toContain("Added as Linear");
     const later = within(screen.getByRole("region", { name: "Not yet possible" }));
     expect(later.getByTestId("import-fs").textContent).toContain("local servers");
     expect(screen.getByRole("note").textContent).toContain("Couldn't read Codex's settings");
-    // Only what can be imported has a checkbox.
+    // Only what can be imported has a checkbox, and Import all starts with all of them ticked.
     expect(screen.queryByRole("checkbox", { name: "Import linear" })).toBeNull();
+    expect((screen.getByRole("checkbox", { name: "Import deepwiki" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Import 2" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Select none" }));
     expect(screen.getByRole("button", { name: "Import" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("is reached from the Add view too", async () => {
+  it("leads the Add search, with Import all; one that can't be imported says why", async () => {
     const { t } = connectorHost({ connectors: [], grants: [] });
     t.handlers["connector.import.scan"] = () => SCAN;
     await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await tick();
-    fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+    const agents = screen.getByRole("region", { name: "In your agents" });
+    const groups = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
+    expect(groups.indexOf("In your agents")).toBeLessThan(groups.indexOf("Popular"));
+    expect(within(agents).getByTestId("import-deepwiki").tagName).toBe("BUTTON");
+    // Already added: in the list on the left, not here.
+    expect(within(agents).queryByTestId("import-linear")).toBeNull();
+    expect(within(agents).getByTestId("import-fs").tagName).toBe("DIV");
+    expect(within(agents).getByTestId("import-fs").textContent).toContain("local servers");
+    fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "deep" } });
+    expect(within(agents).queryByTestId("import-github")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "" } });
+    fireEvent.click(within(agents).getByRole("button", { name: "Import all" }));
     await tick();
-    expect(screen.getByTestId("import-deepwiki")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Import from your agents" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Import deepwiki" })).toBeTruthy();
+  });
+
+  it("imports one picked in the search from its own setup, then shows it", async () => {
+    const { t, state } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.import.scan"] = () => SCAN;
+    t.handlers["connector.import.apply"] = (p: { imports: { key: string }[] }) => {
+      state.connectors = [connector({ connector_id: "c-deepwiki", name: "deepwiki" })];
+      return { results: p.imports.map((i) => result(i.key)) };
+    };
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await tick();
+    fireEvent.click(screen.getByTestId("import-deepwiki"));
+    expect(screen.getByText("From Claude Code and Codex's settings")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Also remove deepwiki from Claude Code and Codex's settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import deepwiki" }));
+    await tick();
+    expect(ops(t, "connector.import.apply")).toEqual([{ imports: [{ key: "deepwiki", remove_from_agents: true }] }]);
+    expect(ops(t, "connector.grant.set")).toEqual([
+      { connector_id: "c-deepwiki", workspace_id: "w1", default_policy: "ask", new_tools: "ask" },
+    ]);
+    expect(screen.getByTestId("connector-c-deepwiki").getAttribute("aria-current")).toBe("true");
   });
 
   it("offers removal from the agents only once a server is ticked, off by default, with why", async () => {
@@ -1482,23 +1681,15 @@ describe("Import from your agents", () => {
     await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
     await tick();
-    expect(screen.queryByText(/Also remove it from/)).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Import deepwiki" }));
     const remove = screen.getByRole("checkbox", { name: "Also remove deepwiki from Claude Code and Codex's settings" });
     expect((remove as HTMLInputElement).checked).toBe(false);
-    expect(screen.getByText("Without this, Claude Code and Codex will see the server twice.")).toBeTruthy();
+    expect(screen.getByText("Without this, it shows up twice in Claude Code and Codex.")).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: "Import github" }));
-    fireEvent.click(screen.getByRole("button", { name: "Import 2" }));
+    expect(screen.queryByRole("checkbox", { name: /Also remove github/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Import 1" }));
     await tick();
     // Nothing is removed unless it was ticked for that server.
-    expect(ops(t, "connector.import.apply")).toEqual([
-      {
-        imports: [
-          { key: "deepwiki", remove_from_agents: false },
-          { key: "github", remove_from_agents: false },
-        ],
-      },
-    ]);
+    expect(ops(t, "connector.import.apply")).toEqual([{ imports: [{ key: "deepwiki", remove_from_agents: false }] }]);
   });
 
   it("imports the ticked ones, allows each in this workspace and says how each went", async () => {
@@ -1517,7 +1708,6 @@ describe("Import from your agents", () => {
     await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
     await tick();
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Also remove deepwiki from Claude Code and Codex's settings" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Also remove github from Claude Code's settings" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Also remove github from Claude Code's settings" }));
@@ -1557,10 +1747,9 @@ describe("Import from your agents", () => {
     await mount(t, "dialog", "closed");
     fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
     await tick();
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
     fireEvent.click(screen.getByRole("button", { name: "Import 2" }));
     await tick();
-    expect(screen.getByTestId("import-deepwiki").textContent).toContain("Couldn't import: That server isn't in your agents' settings any more");
+    expect(screen.getByTestId("import-deepwiki").textContent).toContain("Couldn't import it: That server isn't in your agents' settings any more");
     expect(screen.getByTestId("import-github").textContent).toContain("Imported");
     expect(ops(t, "connector.grant.set")).toHaveLength(1);
   });
@@ -1585,5 +1774,872 @@ describe("Import from your agents", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
     await tick();
     expect(screen.queryByRole("button", { name: "Import from your agents" })).toBeNull();
+  });
+});
+
+describe("local connectors", () => {
+  const local = (extra: Partial<LocalConnector> = {}): LocalConnector => ({
+    package: { type: "npm", name: "@modelcontextprotocol/server-memory", version: "2025.8.4" },
+    bin: null,
+    state_scope: "session",
+    install: "installed",
+    install_error: null,
+    folders: [],
+    blocked_hosts: [],
+    allowed_hosts: [],
+    runtime_needed: null,
+    ...extra,
+  });
+  const localConnector = (extra: Partial<Connector> = {}, inner: Partial<LocalConnector> = {}) =>
+    connector({
+      connector_id: "c9",
+      name: "Memory",
+      slug: "memory",
+      url: "",
+      credentials: null,
+      local: local(inner),
+      ...extra,
+    });
+  const runtime = (extra: Partial<RuntimeState> = {}): RuntimeState => ({
+    state: "ready",
+    version: "22.21.0",
+    source: "user",
+    need: null,
+    found: null,
+    done: null,
+    total: null,
+    error: null,
+    ...extra,
+  });
+  const missingNode = runtime({ state: "missing", version: null, source: null, need: "Node 22.21 or later", found: "20.11.0" });
+  /** A Host with one local connector and the runtimes as given. */
+  function localHost(
+    inner: Partial<LocalConnector> = {},
+    extra: Partial<Connector> = {},
+    runtimes: { node?: RuntimeState; uv?: RuntimeState } = {},
+  ) {
+    const host = connectorHost({ connectors: [localConnector(extra, inner)] });
+    const status = { supported: true, reason: null, node: runtimes.node ?? runtime(), uv: runtimes.uv ?? runtime() };
+    host.t.handlers["connector.runtime.status"] = () => ({ ...status });
+    return { ...host, status };
+  }
+
+  it("says what package it runs and where, with Folders and Sites in its Reach instead of an address", async () => {
+    const { t } = localHost();
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("@modelcontextprotocol/server-memory 2025.8.4 from npm").closest("p")!.textContent).toBe(
+      "Runs @modelcontextprotocol/server-memory 2025.8.4 from npm in Zwiim's sandbox on the Host's computer.",
+    );
+    expect(screen.getByRole("region", { name: "Sites" })).toBeTruthy();
+    expect(screen.queryByText("Its MCP server, reached through the Host")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Keys" })).toBeNull();
+  });
+
+  it("lists its keys by name, never their values, and replaces one by its name", async () => {
+    const { t, state } = localHost({ keys: ["GITHUB_TOKEN", "REGION"] }, { credentials: "keychain" });
+    t.handlers["connector.set_secret"] = () => ({ connector: state.connectors[0], validation_error: null });
+    await mount(t, "dialog", "closed");
+    const keys = within(screen.getByRole("region", { name: "Keys" }));
+    expect(keys.getByText("GITHUB_TOKEN")).toBeTruthy();
+    expect(keys.getByText("REGION")).toBeTruthy();
+    fireEvent.click(keys.getByRole("button", { name: "Replace key REGION" }));
+    fireEvent.change(screen.getByLabelText("New value for REGION"), { target: { value: "eu" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await tick();
+    expect(ops(t, "connector.set_secret")).toEqual([{ connector_id: "c9", secret: "eu", field: "REGION" }]);
+    expect(screen.queryByLabelText("New value for REGION")).toBeNull();
+  });
+
+  it("says what it waits for in the list", async () => {
+    const { t } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" } },
+      { status: "error", error: "Node 22.21 or later is needed" },
+    );
+    await mount(t, "dialog", "closed");
+    expect(screen.getByTestId("connector-c9").textContent).toContain("Needs Node");
+    expect(screen.getByTestId("connector-state").textContent).toBe("Waiting for Node.");
+  });
+
+  it("shows what Node needs and what was found, and has Zwiim install its own", async () => {
+    const { t, status } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" } },
+      { status: "error", error: "Node 22.21 or later is needed" },
+      { node: missingNode },
+    );
+    t.handlers["connector.runtime.install"] = () => ({ runtime: "node", state: runtime({ state: "installing", done: 0, total: 50_000_000 }) });
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Needs Node 22.21 or later (found 20.11)")).toBeTruthy();
+    // The page says it once, on the card: the Host's own error line isn't repeated above it.
+    expect(screen.queryByText("Node 22.21 or later is needed")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Install Node for Zwiim" }));
+    await tick();
+    expect(ops(t, "connector.runtime.install")).toEqual([{ runtime: "node" }]);
+    expect(screen.getByText("Getting Node for Zwiim…")).toBeTruthy();
+
+    await t.feedEvent("connector.runtime.updated", {
+      runtime: "node",
+      state: runtime({ state: "installing", done: 23_000_000, total: 50_000_000 }),
+    });
+    expect(screen.getByText("23 of 50 MB")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("46");
+
+    // A stopped download says how far it got and carries on from there.
+    await t.feedEvent("connector.runtime.updated", {
+      runtime: "node",
+      state: runtime({ state: "paused", done: 23_000_000, total: 50_000_000 }),
+    });
+    expect(screen.getByText("The Node download stopped at 23 of 50 MB.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await tick();
+    expect(ops(t, "connector.runtime.install")).toEqual([{ runtime: "node" }, { runtime: "node" }]);
+    expect(status.node.state).toBe("missing");
+  });
+
+  it("a failed download says why and offers Try again", async () => {
+    const { t } = localHost(
+      { runtime_needed: { runtime: "uv", need: "uv 0.5 or later", found: null }, package: { type: "pypi", name: "mcp-server-fetch", version: "2025.4.7" } },
+      { status: "error", error: "uv is needed" },
+      { uv: runtime({ state: "missing", version: null, source: null, need: "uv 0.5 or later", error: "The download kept failing" }) },
+    );
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Needs uv 0.5 or later")).toBeTruthy();
+    expect(screen.getByText("Couldn't get it: The download kept failing")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Install uv for Zwiim" })).toBeNull();
+  });
+
+  it("when a runtime becomes ready the connectors are listed again and the connector starts", async () => {
+    const { t, state, status } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: null } },
+      { status: "error", error: "Node is needed" },
+      { node: missingNode },
+    );
+    t.handlers["connector.validate"] = () => {
+      state.connectors = [localConnector({}, {})];
+      return { connector: state.connectors[0], changes: { added: [], removed: [], changed: [] } };
+    };
+    await mount(t, "dialog", "closed");
+    const listed = ops(t, "connector.list").length;
+    status.node = runtime({ version: "22.22.0", source: "zwiim" });
+    await t.feedEvent("connector.runtime.updated", { runtime: "node", state: status.node });
+    await tick();
+    expect(ops(t, "connector.list").length).toBe(listed + 1);
+    expect(ops(t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
+    expect(screen.queryByRole("button", { name: "Install Node for Zwiim" })).toBeNull();
+  });
+
+  it("looks again when the window gets focus", async () => {
+    const { t, status } = localHost(
+      { runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" } },
+      { status: "error", error: "Node is needed" },
+      { node: missingNode },
+    );
+    await mount(t, "dialog", "closed");
+    expect(ops(t, "connector.runtime.status")).toHaveLength(1);
+    status.node = runtime();
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await tick();
+    expect(ops(t, "connector.runtime.status")).toHaveLength(2);
+    expect(screen.queryByText(/^Needs Node 22/)).toBeNull();
+  });
+
+  it("shows a package install underway, and why one failed with Try again", async () => {
+    const { t } = localHost({ install: "installing" });
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Installing @modelcontextprotocol/server-memory 2025.8.4…")).toBeTruthy();
+    cleanup();
+
+    const failed = localHost({ install: "failed", install_error: "The registry could not be reached" }, { status: "error" });
+    failed.t.handlers["connector.validate"] = () => ({
+      connector: localConnector({}, {}),
+      changes: { added: [], removed: [], changed: [] },
+    });
+    await mount(failed.t, "dialog", "closed");
+    expect(screen.getByRole("alert").textContent).toContain("The registry could not be reached");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await tick();
+    expect(ops(failed.t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
+  });
+
+  describe("folders", () => {
+    const folders = [{ name: "notes", path: null, write: true, can_write: true }];
+    const waiting = (extra: Partial<LocalConnector> = {}) =>
+      localHost(
+        { package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: "2025.8.21" }, folders, ...extra },
+        { status: "error", error: "A folder it needs isn't approved" },
+      );
+
+    it("approves a folder picked in the system's dialog, with the write switch, then starts the connector", async () => {
+      const { t, state } = waiting();
+      vi.mocked(pickFolder).mockResolvedValue("/Users/me/notes");
+      const approved = [{ name: "notes", path: "/Users/me/notes", write: false, can_write: true }];
+      t.handlers["connector.folders.set"] = () => {
+        state.connectors = [localConnector({ status: "error" }, { folders: approved })];
+        return { connector: state.connectors[0] };
+      };
+      t.handlers["connector.validate"] = () => {
+        state.connectors = [localConnector({}, { folders: approved })];
+        return { connector: state.connectors[0], changes: { added: [], removed: [], changed: [] } };
+      };
+      await mount(t, "dialog", "closed");
+      expect(screen.getByTestId("connector-c9").textContent).toContain("Needs a folder");
+      expect(screen.getByTestId("connector-state").textContent).toBe("Waiting for you to choose its folder.");
+      const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+      expect(approve.disabled).toBe(true);
+      // Nothing else stops it, so Approve is the one primary button.
+      expect(approve.className).toContain("bg-primary");
+      fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+      await tick();
+      expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("/Users/me/notes");
+      const access = within(screen.getByRole("radiogroup", { name: "What notes lets it do" }));
+      expect(access.getByRole("radio", { name: "Read & write" }).getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(access.getByRole("radio", { name: "Read only" }));
+      fireEvent.click(approve);
+      await tick();
+      expect(ops(t, "connector.folders.set")).toEqual([
+        { connector_id: "c9", folders: [{ name: "notes", path: "/Users/me/notes", write: false }] },
+      ]);
+      expect(ops(t, "connector.validate")).toEqual([{ connector_id: "c9" }]);
+      expect(screen.getByTestId("connector-c9").textContent).not.toContain("Needs a folder");
+      // Approved, the folder folds to one line: where it is, what it may do, and Change.
+      const lane = within(screen.getByRole("region", { name: "Folders" }));
+      expect(lane.queryByLabelText("Path for notes")).toBeNull();
+      expect(lane.getByTestId("folder-notes").textContent).toContain("/Users/me/notes");
+      expect(lane.getByTestId("folder-notes").textContent).toContain("Read only");
+      expect(lane.getByRole("button", { name: "Change notes" })).toBeTruthy();
+    });
+
+    it("puts the Node it needs first, under the header, with one primary button", async () => {
+      const { t } = localHost(
+        {
+          runtime_needed: { runtime: "node", need: "Node 22.21 or later", found: "20.11.0" },
+          folders: [{ name: "notes", path: null, write: true, can_write: true }],
+        },
+        { status: "error", error: "Node 22.21 or later is needed" },
+        { node: missingNode },
+      );
+      await mount(t, "dialog", "closed");
+      // What stops it first is under the header, with the one primary button.
+      const blocker = within(screen.getByTestId("blocker"));
+      expect(blocker.getByText("Needs Node 22.21 or later (found 20.11)")).toBeTruthy();
+      const install = blocker.getByRole("button", { name: "Install Node for Zwiim" });
+      expect(install.className).toContain("bg-primary");
+      // The folder waits in Reach, where the folders are, said once.
+      const approve = within(screen.getByRole("region", { name: "Folders" })).getByRole("button", { name: "Approve" });
+      expect(approve.className).not.toContain("bg-primary");
+      expect(screen.getAllByLabelText("Path for notes")).toHaveLength(1);
+    });
+
+    it("shows why the Host refused a folder, next to it, and keeps what was typed", async () => {
+      const { t } = waiting();
+      t.handlers["connector.folders.set"] = () => {
+        throw new ZwiimClientError("invalid_input", "~/.ssh holds keys, so it can't be given to a server", 400);
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.change(screen.getByLabelText("Path for notes"), { target: { value: "~/.ssh" } });
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      await tick();
+      expect(screen.getByRole("alert").textContent).toBe("~/.ssh holds keys, so it can't be given to a server");
+      expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("~/.ssh");
+      expect(ops(t, "connector.validate")).toEqual([]);
+    });
+
+    it("a folder the server only reads has no switch, and an approved one shows its path", async () => {
+      const { t } = localHost({
+        folders: [{ name: "docs", path: "/Users/me/docs", write: false, can_write: false }],
+      });
+      await mount(t, "dialog", "closed");
+      const lane = within(screen.getByRole("region", { name: "Folders" }));
+      expect(lane.getByTestId("folder-docs").textContent).toContain("/Users/me/docs");
+      expect(lane.getByTestId("folder-docs").textContent).toContain("Read only");
+      expect(screen.queryByTestId("blocker")).toBeNull();
+      expect(lane.queryByRole("button", { name: "Save" })).toBeNull();
+      fireEvent.click(lane.getByRole("button", { name: "Change docs" }));
+      expect(lane.queryByRole("radiogroup", { name: "What docs lets it do" })).toBeNull();
+      expect(lane.getByText("Read only")).toBeTruthy();
+      expect((screen.getByLabelText("Path for docs") as HTMLInputElement).value).toBe("/Users/me/docs");
+    });
+
+    it("an approved folder changed here is saved, or the change cancelled", async () => {
+      const { t, state } = localHost({
+        folders: [{ name: "notes", path: "/Users/me/notes", write: false, can_write: true }],
+      });
+      const moved = [{ name: "notes", path: "/Users/me/other", write: false, can_write: true }];
+      t.handlers["connector.folders.set"] = () => {
+        state.connectors = [localConnector({}, { folders: moved })];
+        return { connector: state.connectors[0] };
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Change notes" }));
+      fireEvent.change(screen.getByLabelText("Path for notes"), { target: { value: "/Users/me/x" } });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByLabelText("Path for notes")).toBeNull();
+      expect(screen.getByTestId("folder-notes").textContent).toContain("/Users/me/notes");
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Change notes" }));
+      fireEvent.change(screen.getByLabelText("Path for notes"), { target: { value: "/Users/me/other" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await tick();
+      expect(ops(t, "connector.folders.set")).toEqual([
+        { connector_id: "c9", folders: [{ name: "notes", path: "/Users/me/other", write: false }] },
+      ]);
+      // An active connector isn't started again.
+      expect(ops(t, "connector.validate")).toEqual([]);
+    });
+  });
+
+  describe("blocked hosts", () => {
+    const blocked = [
+      { origin: "https://api.github.com", count: 3, last_at: "2026-12-04T10:00:00Z" },
+      { origin: "https://example.com", count: 1, last_at: "2026-12-04T09:00:00Z" },
+    ];
+
+    it("lists the hosts its server was refused with how often, and Allow lets one through", async () => {
+      const { t, state } = localHost({ blocked_hosts: blocked });
+      t.handlers["connector.endpoint.allow"] = (p: { origin: string }) => {
+        state.connectors = [
+          localConnector({}, { blocked_hosts: blocked.filter((b) => b.origin !== p.origin), allowed_hosts: [p.origin] }),
+        ];
+        return { connector: state.connectors[0] };
+      };
+      await mount(t, "dialog", "closed");
+      // Folded under one line until reviewed.
+      expect(screen.queryByTestId("blocked-https://api.github.com")).toBeNull();
+      const review = screen.getByRole("button", { name: "Review" });
+      expect(review.closest("[class*=min-h-11]")!.textContent).toContain("2 sites tried and were blocked");
+      fireEvent.click(review);
+      expect(review.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByTestId("blocked-https://api.github.com").textContent).toContain("api.github.comBlocked, tried 3 times");
+      expect(screen.getByTestId("blocked-https://example.com").textContent).toContain("tried once");
+      fireEvent.click(within(screen.getByTestId("blocked-https://api.github.com")).getByRole("button", { name: "Allow api.github.com" }));
+      await tick();
+      expect(ops(t, "connector.endpoint.allow")).toEqual([{ connector_id: "c9", origin: "https://api.github.com" }]);
+      expect(screen.queryByTestId("blocked-https://api.github.com")).toBeNull();
+      expect(screen.getByTestId("allowed-https://api.github.com").textContent).toContain("api.github.comRemove");
+    });
+
+    it("lists the hosts allowed, and Remove takes one back", async () => {
+      const { t, state } = localHost({ allowed_hosts: ["https://api.github.com"] });
+      t.handlers["connector.endpoint.remove"] = () => {
+        state.connectors = [localConnector({}, {})];
+        return { connector: state.connectors[0] };
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.click(within(screen.getByTestId("allowed-https://api.github.com")).getByRole("button", { name: "Remove api.github.com" }));
+      await tick();
+      expect(ops(t, "connector.endpoint.remove")).toEqual([{ connector_id: "c9", origin: "https://api.github.com" }]);
+      expect(screen.queryByTestId("allowed-https://api.github.com")).toBeNull();
+      expect(screen.getByText(/can't reach any site yet/)).toBeTruthy();
+    });
+
+    it("says why the Host refused a change", async () => {
+      const { t } = localHost({ blocked_hosts: blocked });
+      t.handlers["connector.endpoint.allow"] = () => {
+        throw new ZwiimClientError("invalid_input", "That host is on this computer", 400);
+      };
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Review" }));
+      fireEvent.click(within(screen.getByTestId("blocked-https://example.com")).getByRole("button", { name: "Allow example.com" }));
+      await tick();
+      expect(screen.getByRole("alert").textContent).toBe("That host is on this computer");
+    });
+  });
+
+  describe("Add: Local package", () => {
+    const resolved = (extra: object = {}) => ({
+      package: { type: "npm", name: "@modelcontextprotocol/server-memory", version: "2025.8.4" },
+      bins: ["mcp-server-memory"],
+      description: "A knowledge-graph memory for agents.",
+      ...extra,
+    });
+    const openPackage = async (t: FakeTransport) => {
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+      await tick();
+      fireEvent.click(screen.getByRole("button", { name: "enter a package name" }));
+    };
+    const settle = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+    const typeName = async (text: string) => {
+      fireEvent.change(screen.getByLabelText("Package name"), { target: { value: text } });
+      await settle();
+    };
+    const withTimers = async (run: () => Promise<void>) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await run();
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    const create = (state: { connectors: Connector[] }) => (p: { name: string }) => {
+      const made = localConnector({ connector_id: "c2", name: p.name });
+      state.connectors = [made];
+      return { connector: made, validation_error: null };
+    };
+
+    it("looks the package up, prefills its exact version, and adds it", async () => {
+      await withTimers(async () => {
+        const { t, state } = localHost();
+        state.connectors = [];
+        state.grants = [];
+        t.handlers["connector.package.resolve"] = () => resolved();
+        t.handlers["connector.create"] = create(state);
+        await openPackage(t);
+        expect((screen.getByRole("radio", { name: "npm" }) as HTMLInputElement).getAttribute("aria-checked")).toBe("true");
+        await typeName("@modelcontextprotocol/server-memory");
+        expect(ops(t, "connector.package.resolve")).toEqual([{ type: "npm", name: "@modelcontextprotocol/server-memory" }]);
+        expect((screen.getByLabelText("Version") as HTMLInputElement).value).toBe("2025.8.4");
+        expect(screen.getByText("A knowledge-graph memory for agents.")).toBeTruthy();
+        // One command: nothing to pick.
+        expect(screen.queryByLabelText("Command")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Add server-memory" }));
+        await tick();
+        expect(ops(t, "connector.create")).toEqual([
+          { package: resolved().package, name: "server-memory", label: "Default" },
+        ]);
+        expect(ops(t, "connector.grant.set")).toEqual([
+          { connector_id: "c2", workspace_id: "w1", default_policy: "ask", new_tools: "ask" },
+        ]);
+        expect(screen.getByTestId("connector-c2").getAttribute("aria-current")).toBe("true");
+      });
+    });
+
+    it("can't be added until the package is found; says why when it isn't", async () => {
+      await withTimers(async () => {
+        const { t } = localHost();
+        t.handlers["connector.package.resolve"] = () => {
+          throw new ZwiimClientError("package_unsupported", "mcp-nope has no wheel, so it can't be added", 400);
+        };
+        await openPackage(t);
+        await typeName("mcp-nope");
+        expect(screen.getByRole("alert").textContent).toBe("mcp-nope has no wheel, so it can't be added");
+        expect((screen.getByRole("button", { name: "Add mcp-nope" }) as HTMLButtonElement).disabled).toBe(true);
+      });
+    });
+
+    it("PyPI, a version typed, a command picked, arguments, settings, keys and folders go to the Host", async () => {
+      await withTimers(async () => {
+        const { t, state } = localHost();
+        state.connectors = [];
+        t.handlers["connector.package.resolve"] = (p: { version?: string }) =>
+          resolved({
+            package: { type: "pypi", name: "mcp-server-git", version: p.version ?? "2025.1.0" },
+            bins: ["mcp-server-git", "mcp-git-cli"],
+          });
+        t.handlers["connector.create"] = create(state);
+        vi.mocked(pickFolder).mockResolvedValue("/Users/me/code");
+        await openPackage(t);
+        fireEvent.click(screen.getByRole("radio", { name: "PyPI" }));
+        await typeName("mcp-server-git");
+        expect(ops(t, "connector.package.resolve")).toEqual([{ type: "pypi", name: "mcp-server-git" }]);
+        fireEvent.change(screen.getByLabelText("Version"), { target: { value: "2024.12.1" } });
+        await settle();
+        expect(ops(t, "connector.package.resolve")[1]).toEqual({ type: "pypi", name: "mcp-server-git", version: "2024.12.1" });
+        fireEvent.change(screen.getByLabelText("Command"), { target: { value: "mcp-git-cli" } });
+        // Arguments and settings wait behind More options.
+        expect(screen.queryByLabelText("Arguments")).toBeNull();
+        const more = screen.getByRole("button", { name: "More options" });
+        expect(more.getAttribute("aria-expanded")).toBe("false");
+        fireEvent.click(more);
+        expect(more.getAttribute("aria-expanded")).toBe("true");
+        fireEvent.change(screen.getByLabelText("Arguments"), { target: { value: "--repository\n{folder:code}\n" } });
+        fireEvent.click(screen.getByRole("button", { name: "Add a setting" }));
+        fireEvent.change(screen.getByLabelText("Settings name 1"), { target: { value: "GIT_REGION" } });
+        fireEvent.change(screen.getByLabelText("Settings value 1"), { target: { value: "eu" } });
+        // The package found, its step folds and the folders open.
+        next();
+        expect(screen.getByTestId("step-package").textContent).toContain("mcp-server-git 2024.12.1 from PyPI");
+        fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+        fireEvent.change(screen.getByLabelText("Folder name 1"), { target: { value: "code" } });
+        const add = screen.getByRole("button", { name: "Add mcp-server-git" }) as HTMLButtonElement;
+        expect(add.disabled).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+        await tick();
+        fireEvent.click(screen.getByRole("radio", { name: "Read & write" }));
+        next();
+        fireEvent.click(screen.getByRole("button", { name: "Add a key" }));
+        fireEvent.change(screen.getByLabelText("Keys name 1"), { target: { value: "GIT_TOKEN" } });
+        // A key without its value waits.
+        expect(add.disabled).toBe(true);
+        fireEvent.change(screen.getByLabelText("Keys value 1"), { target: { value: "ghp_secret" } });
+        fireEvent.click(add);
+        await tick();
+        expect(ops(t, "connector.create")).toEqual([
+          {
+            package: { type: "pypi", name: "mcp-server-git", version: "2024.12.1" },
+            name: "mcp-server-git",
+            label: "Default",
+            bin: "mcp-git-cli",
+            args: ["--repository", "{folder:code}"],
+            env: [{ name: "GIT_REGION", value: "eu" }],
+            folders: [{ name: "code", path: "/Users/me/code", write: true }],
+            secrets: { GIT_TOKEN: "ghp_secret" },
+          },
+        ]);
+      });
+    });
+
+    it("shows what Node needs in the form, and keeps what was typed when the Host refuses", async () => {
+      await withTimers(async () => {
+        const { t } = localHost({}, {}, { node: missingNode });
+        t.handlers["connector.package.resolve"] = () => resolved();
+        t.handlers["connector.create"] = () => {
+          throw new ZwiimClientError("invalid_input", "That is too many settings", 400);
+        };
+        await openPackage(t);
+        await tick();
+        expect(screen.getByText("Needs Node 22.21 or later (found 20.11)")).toBeTruthy();
+        // A suggestion while adding, not the form's main button.
+        expect(screen.getByRole("button", { name: "Install Node for Zwiim" }).className).not.toContain("bg-primary");
+        await typeName("@modelcontextprotocol/server-memory");
+        fireEvent.click(screen.getByRole("button", { name: "Add server-memory" }));
+        await tick();
+        expect(screen.getByRole("alert").textContent).toBe("That is too many settings");
+        expect((screen.getByLabelText("Package name") as HTMLInputElement).value).toBe("@modelcontextprotocol/server-memory");
+      });
+    });
+
+    it("is not offered by a Host that can't sandbox", async () => {
+      const { t } = localHost();
+      t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.stdio") });
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+      await tick();
+      expect(screen.getByTestId("service-github")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "enter a package name" })).toBeNull();
+    });
+  });
+
+  describe("catalog and Registry rows that run a package", () => {
+    const filesystem: CatalogEntry = {
+      catalog_id: "filesystem",
+      name: "Filesystem",
+      description: "Read and edit files in folders you pick.",
+      url: "",
+      auth: "none",
+      key: null,
+      added: false,
+      local: {
+        package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: "2025.8.21" },
+        folders: [{ name: "files", write: true }],
+      },
+    };
+    const fetchEntry: CatalogEntry = {
+      ...filesystem,
+      catalog_id: "fetch",
+      name: "Fetch",
+      description: "Read web pages.",
+      local: { package: { type: "pypi", name: "mcp-server-fetch", version: "2025.4.7" }, folders: [] },
+    };
+    const withCatalog = () => {
+      const host = localHost();
+      host.t.handlers["connector.catalog.list"] = () => ({ entries: [filesystem, fetchEntry] });
+      return host;
+    };
+    const openAdd = async (t: FakeTransport) => {
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+      await tick();
+    };
+    const withoutStdio = (t: FakeTransport) => {
+      t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.stdio") });
+    };
+
+    it("a local service needs its folder before it is added, and goes with it", async () => {
+      const { t, state } = withCatalog();
+      vi.mocked(pickFolder).mockResolvedValue("/Users/me/notes");
+      t.handlers["connector.create"] = () => {
+        const made = localConnector({ connector_id: "c2", name: "Filesystem" });
+        state.connectors = [made];
+        return { connector: made, validation_error: null };
+      };
+      await openAdd(t);
+      // Rows that run on the Host's computer say so in the list.
+      expect(within(screen.getByTestId("service-filesystem")).getByText("On this computer")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("service-filesystem"));
+      await tick();
+      expect(screen.getByText("@modelcontextprotocol/server-filesystem 2025.8.21 from npm")).toBeTruthy();
+      expect(screen.getByText(/^Runs in Zwiim's sandbox/)).toBeTruthy();
+      // Node is there already: that step is done, and the folder is the one open.
+      expect(screen.getByTestId("step-runtime").textContent).toContain("Node 22.21 is ready");
+      expect(screen.getByTestId("step-folders").getAttribute("aria-current")).toBe("step");
+      const add = screen.getByRole("button", { name: "Add Filesystem" }) as HTMLButtonElement;
+      expect(add.disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+      await tick();
+      expect(add.disabled).toBe(false);
+      fireEvent.click(add);
+      await tick();
+      expect(ops(t, "connector.create")).toEqual([
+        { catalog_id: "filesystem", label: "Default", folders: [{ name: "files", path: "/Users/me/notes", write: true }] },
+      ]);
+    });
+
+    it("a local service with no folders is just added", async () => {
+      const { t, state } = withCatalog();
+      t.handlers["connector.create"] = () => {
+        const made = localConnector({ connector_id: "c2", name: "Fetch" });
+        state.connectors = [made];
+        return { connector: made, validation_error: null };
+      };
+      await openAdd(t);
+      fireEvent.click(screen.getByTestId("service-fetch"));
+      fireEvent.click(screen.getByRole("button", { name: "Add Fetch" }));
+      await tick();
+      expect(ops(t, "connector.create")).toEqual([{ catalog_id: "fetch", label: "Default", folders: [] }]);
+    });
+
+    it("are disabled, saying Local connectors need macOS, on a Host without the capability", async () => {
+      const { t } = withCatalog();
+      withoutStdio(t);
+      await openAdd(t);
+      const row = screen.getByTestId("service-filesystem");
+      expect(row.textContent).toContain("Local connectors need macOS");
+      expect(row.tagName).not.toBe("BUTTON");
+      fireEvent.click(row);
+      expect(screen.queryByRole("button", { name: "Add Filesystem" })).toBeNull();
+      expect(screen.getByTestId("service-fetch").textContent).toContain("Local connectors need macOS");
+    });
+
+    describe("from the Registry", () => {
+      const pkg = found({
+        name: "io.example/weather",
+        title: "Weather",
+        url: null,
+        version: "1.2.0",
+        local: {
+          package: { type: "pypi", name: "weather-mcp", version: "1.2.0" },
+          env: [
+            { name: "WEATHER_API_KEY", required: true, secret: true },
+            { name: "WEATHER_UNITS", required: false, secret: false },
+          ],
+          note: null,
+        },
+      });
+      const open = async (t: FakeTransport) => {
+        t.handlers["connector.registry.search"] = () => ({ entries: [pkg], next_cursor: null });
+        await openAdd(t);
+        fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "weather" } });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(400);
+        });
+      };
+
+      it("asks for its keys, and sends them by name", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const { t, state } = withCatalog();
+          t.handlers["connector.create"] = () => {
+            const made = localConnector({ connector_id: "c2", name: "Weather" });
+            state.connectors = [made];
+            return { connector: made, validation_error: null };
+          };
+          await open(t);
+          fireEvent.click(screen.getByTestId("registry-io.example/weather"));
+          expect(screen.getByText("weather-mcp 1.2.0 from PyPI")).toBeTruthy();
+          const add = screen.getByRole("button", { name: "Add Weather" }) as HTMLButtonElement;
+          expect(add.disabled).toBe(true);
+          fireEvent.change(screen.getByLabelText("WEATHER_API_KEY"), { target: { value: "wk_secret" } });
+          expect(add.disabled).toBe(false);
+          fireEvent.click(add);
+          await tick();
+          expect(ops(t, "connector.create")).toEqual([
+            {
+              registry: { name: "io.example/weather", version: "1.2.0" },
+              label: "Default",
+              secrets: { WEATHER_API_KEY: "wk_secret" },
+            },
+          ]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("asks for the folder its arguments name, then its keys, and sends both", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const { t, state } = withCatalog();
+          const withFolder = { ...pkg, local: { ...pkg.local!, folders: [{ name: "data", write: false }] } };
+          t.handlers["connector.registry.search"] = () => ({ entries: [withFolder], next_cursor: null });
+          t.handlers["connector.create"] = () => {
+            const made = localConnector({ connector_id: "c2", name: "Weather" });
+            state.connectors = [made];
+            return { connector: made, validation_error: null };
+          };
+          vi.mocked(pickFolder).mockResolvedValue("/Users/me/data");
+          await openAdd(t);
+          fireEvent.change(screen.getByLabelText("Search connectors to add"), { target: { value: "weather" } });
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(400);
+          });
+          fireEvent.click(screen.getByTestId("registry-io.example/weather"));
+          await tick();
+          expect(screen.getByTestId("step-folders").getAttribute("aria-current")).toBe("step");
+          // Only reads: nothing to switch.
+          expect(screen.queryByRole("radiogroup", { name: "What data lets it do" })).toBeNull();
+          fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+          await tick();
+          next();
+          fireEvent.change(screen.getByLabelText("WEATHER_API_KEY"), { target: { value: "wk_secret" } });
+          fireEvent.click(screen.getByRole("button", { name: "Add Weather" }));
+          await tick();
+          expect(ops(t, "connector.create")).toEqual([
+            {
+              registry: { name: "io.example/weather", version: "1.2.0" },
+              label: "Default",
+              secrets: { WEATHER_API_KEY: "wk_secret" },
+              folders: [{ name: "data", path: "/Users/me/data", write: false }],
+            },
+          ]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("is disabled on a Host without the capability", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const { t } = withCatalog();
+          withoutStdio(t);
+          await open(t);
+          const row = screen.getByTestId("registry-io.example/weather");
+          expect(row.textContent).toContain("Local connectors need macOS");
+          expect(row.tagName).not.toBe("BUTTON");
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+  });
+
+  describe("Import: servers started with npx or uvx", () => {
+    const candidate = (extra: Partial<ImportCandidate>): ImportCandidate => ({
+      key: "notes",
+      agents: ["Claude Code"],
+      name: "notes",
+      url: null,
+      transport: "stdio",
+      credential: "key",
+      importable: true,
+      reason: null,
+      added_as: null,
+      local: {
+        package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: null },
+        args: ["{folder:notes}"],
+        folders: [{ name: "notes", path: "~/notes", write: true }],
+        keys: [
+          { name: "GITHUB_TOKEN", has_value: false },
+          { name: "REGION", has_value: true },
+        ],
+      },
+      ...extra,
+    });
+    const scan = (...servers: ImportCandidate[]) => ({ servers, warnings: [] });
+    const openImport = async (t: FakeTransport) => {
+      await mount(t, "dialog", "closed");
+      fireEvent.click(screen.getByRole("button", { name: "Import from your agents" }));
+      await tick();
+    };
+
+    it("shows the latest version to confirm, the folder to approve and the key to paste, then imports with them", async () => {
+      const { t, state } = localHost();
+      state.connectors = [];
+      t.handlers["connector.import.scan"] = () => scan(candidate({}));
+      t.handlers["connector.package.resolve"] = () => ({
+        package: { type: "npm", name: "@modelcontextprotocol/server-filesystem", version: "2025.8.21" },
+        bins: ["mcp-server-filesystem"],
+        description: null,
+      });
+      t.handlers["connector.import.apply"] = () => ({
+        results: [{ key: "notes", connector_id: "c-notes", error: null, validation_error: null, removed_from: null, removal_error: null }],
+      });
+      await openImport(t);
+      expect(screen.getByTestId("import-notes").textContent).toContain("@modelcontextprotocol/server-filesystem from npm, in Claude Code");
+      await tick();
+      expect(ops(t, "connector.package.resolve")).toEqual([{ type: "npm", name: "@modelcontextprotocol/server-filesystem" }]);
+      expect(screen.getByText("@modelcontextprotocol/server-filesystem 2025.8.21 from npm")).toBeTruthy();
+      expect((screen.getByLabelText("Path for notes") as HTMLInputElement).value).toBe("~/notes");
+      next();
+      expect(within(screen.getByTestId("import-notes")).getByText(/kept from the agent's settings/).textContent).toContain(
+        "REGION: kept from the agent's settings",
+      );
+      // The key the settings don't hold has to be pasted first.
+      const importButton = screen.getByRole("button", { name: "Import 1" }) as HTMLButtonElement;
+      expect(importButton.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText("GITHUB_TOKEN for notes"), { target: { value: "ghp_secret" } });
+      expect(importButton.disabled).toBe(false);
+      fireEvent.click(importButton);
+      await tick();
+      expect(ops(t, "connector.import.apply")).toEqual([
+        {
+          imports: [
+            {
+              key: "notes",
+              remove_from_agents: false,
+              version: "2025.8.21",
+              folders: [{ name: "notes", path: "~/notes", write: true }],
+              secrets: { GITHUB_TOKEN: "ghp_secret" },
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("says once what Node the ticked servers need, not on each row", async () => {
+      const { t, state } = localHost({}, {}, { node: missingNode });
+      state.connectors = [];
+      const second = candidate({ key: "memory", name: "memory" });
+      second.local = { ...second.local!, folders: [], keys: [] };
+      t.handlers["connector.import.scan"] = () => scan(candidate({}), second);
+      t.handlers["connector.package.resolve"] = (p: { name: string }) => ({
+        package: { type: "npm", name: p.name, version: "1.0.0" },
+        bins: [],
+        description: null,
+      });
+      await openImport(t);
+      fireEvent.click(screen.getByRole("button", { name: "Select none" }));
+      expect(screen.queryByRole("button", { name: "Install Node for Zwiim" })).toBeNull();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Import notes" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Import memory" }));
+      await tick();
+      expect(screen.getAllByRole("button", { name: "Install Node for Zwiim" })).toHaveLength(1);
+    });
+
+    it("a version the settings name is not asked for again", async () => {
+      const { t, state } = localHost();
+      state.connectors = [];
+      const named = candidate({});
+      named.local!.package.version = "1.4.2";
+      named.local!.keys = [];
+      t.handlers["connector.import.scan"] = () => scan(named);
+      t.handlers["connector.import.apply"] = () => ({ results: [] });
+      await openImport(t);
+      await tick();
+      expect(ops(t, "connector.package.resolve")).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Import 1" }));
+      await tick();
+      expect(ops(t, "connector.import.apply")).toEqual([
+        { imports: [{ key: "notes", remove_from_agents: false, folders: [{ name: "notes", path: "~/notes", write: true }] }] },
+      ]);
+    });
+
+    it("is listed as not possible, saying Local connectors need macOS, on a Host without the capability", async () => {
+      const { t, state } = localHost();
+      state.connectors = [];
+      withoutStdio(t);
+      t.handlers["connector.import.scan"] = () => scan(candidate({}));
+      await openImport(t);
+      expect(screen.queryByRole("checkbox", { name: "Import notes" })).toBeNull();
+      expect(screen.getByTestId("import-notes").textContent).toContain("Local connectors need macOS");
+    });
+
+    function withoutStdio(t: FakeTransport) {
+      t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "connector.stdio") });
+    }
   });
 });

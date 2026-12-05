@@ -4,21 +4,25 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Connectors, McpFactory, UpstreamFactory, ValidateError};
+use super::{Connectors, McpFactory, OpenScope, UpstreamFactory, ValidateError};
 use crate::connectors::credentials::{save_secrets, MemorySecrets, StaticSource};
-use crate::connectors::definition::{from_user, Runtime, UserAuth, UserConnector};
+use crate::connectors::definition::{
+    from_user, Package, Runtime, StateScope, StdioRuntime, UserAuth, UserConnector,
+};
 use crate::connectors::egress::{NetworkClass, SystemResolver};
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
 use crate::connectors::store::{
     self, create_connector, record_revocation, save_definition, ConnectorStatus, CredentialStore,
     RevocationStep,
 };
-use crate::connectors::upstream::ShutdownReason;
+use crate::connectors::upstream::{ConnectorError, ShutdownReason};
 use crate::db::test_helpers::fresh_in_memory_db;
 use crate::db::AppDatabase;
 use sea_orm::EntityTrait;
 
+mod create;
 pub(super) mod oauth;
+mod stdio;
 
 pub(super) struct Setup {
     pub(super) db: AppDatabase,
@@ -73,7 +77,7 @@ pub(super) async fn setup_with(url: &str, auth: UserAuth, key: Option<&str>) -> 
     }
     let connectors = Connectors::new(
         db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         secrets.clone(),
     );
     Setup {
@@ -288,7 +292,7 @@ async fn a_missing_key_fails_the_connector_and_a_locked_store_changes_nothing() 
     let locked = setup_at(&server.url(), Some("k3y")).await;
     let broken = Connectors::new(
         locked.db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         Arc::new(MemorySecrets {
             broken: true.into(),
             ..Default::default()
@@ -361,8 +365,9 @@ async fn a_revoked_or_blocked_connector_is_never_contacted() {
     assert!(fake.received().is_empty());
 }
 
+/// A local server with nothing to run it in: no sandbox, or no Host support.
 #[tokio::test]
-async fn the_factory_refuses_local_servers() {
+async fn without_a_sandbox_a_local_server_is_refused_by_name() {
     let setup = setup_at("http://127.0.0.1:9/mcp", None).await;
     let conn = store::connector(&setup.db.conn, &setup.connector)
         .await
@@ -372,16 +377,36 @@ async fn the_factory_refuses_local_servers() {
         .await
         .unwrap()
         .unwrap();
-    def.runtime = Runtime::McpStdio {
-        rest: serde_json::Map::new(),
-    };
-    let factory = McpFactory::new(Arc::new(SystemResolver));
+    def.runtime = Runtime::McpStdio(StdioRuntime {
+        package: Package::Npm {
+            name: "x".into(),
+            version: "1.0.0".into(),
+            integrity: String::new(),
+        },
+        bin: None,
+        args: Vec::new(),
+        env: Vec::new(),
+        state_scope: StateScope::Session,
+    });
+    let factory = McpFactory::new(Arc::new(SystemResolver), None);
     let err = factory
-        .open(&def, Vec::new(), StaticSource::shared(None))
+        .open(
+            &setup.connector,
+            &def,
+            Vec::new(),
+            StaticSource::shared(None),
+            OpenScope::Connector,
+        )
         .await
         .err()
         .unwrap();
-    assert!(err.to_string().contains("sandbox"), "{err}");
+    let ConnectorError::Local { code, message } = err else {
+        panic!("{err:?}");
+    };
+    assert_eq!(code, "stdio_requires_sandbox");
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(message, "local connectors need macOS");
+    assert!(!message.is_empty());
 }
 
 const ALL_STEPS: [RevocationStep; 4] = [
@@ -538,7 +563,7 @@ fn user_server(url: &str, auth: UserAuth) -> UserConnector {
 pub(super) fn service(db: &AppDatabase, secrets: &Arc<MemorySecrets>) -> Connectors {
     Connectors::new(
         db.conn.clone(),
-        Arc::new(McpFactory::new(Arc::new(SystemResolver))),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
         secrets.clone(),
     )
 }
@@ -661,9 +686,17 @@ async fn a_new_key_fixes_the_same_connector() {
     let id = &setup.connector;
     setup.connectors.validate(id).await.unwrap();
 
-    let blank = setup.connectors.set_secret(id, " ").await.unwrap_err();
+    let blank = setup
+        .connectors
+        .set_secret(id, " ", None)
+        .await
+        .unwrap_err();
     assert_eq!(blank.code(), "credential_missing");
-    setup.connectors.set_secret(id, " new ").await.unwrap();
+    setup
+        .connectors
+        .set_secret(id, " new ", None)
+        .await
+        .unwrap();
     setup.connectors.validate(id).await.unwrap();
     assert_eq!(status(&setup).await, (ConnectorStatus::Active, None));
     assert_eq!(setup.secrets.names(), [format!("connector:{id}:api_key")]);
@@ -671,9 +704,17 @@ async fn a_new_key_fixes_the_same_connector() {
     assert_eq!(last.header("authorization"), Some("Bearer new"));
 
     setup.connectors.revoke(id).await.unwrap();
-    let revoked = setup.connectors.set_secret(id, "again").await.unwrap_err();
+    let revoked = setup
+        .connectors
+        .set_secret(id, "again", None)
+        .await
+        .unwrap_err();
     assert_eq!(revoked.code(), "connector_unavailable");
     assert!(setup.secrets.names().is_empty(), "a revoked key stays gone");
-    let unknown = setup.connectors.set_secret("nope", "k").await.unwrap_err();
+    let unknown = setup
+        .connectors
+        .set_secret("nope", "k", None)
+        .await
+        .unwrap_err();
     assert_eq!(unknown.code(), "connector_not_found");
 }

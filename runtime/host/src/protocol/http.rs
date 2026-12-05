@@ -82,7 +82,7 @@ pub async fn host_hello(
         "owner": owner,
         "revision": compat::PROTOCOL_REVISION,
         "min_client_revision": compat::MIN_CLIENT_REVISION,
-        "capabilities": compat::CAPABILITIES,
+        "capabilities": compat::capabilities(),
         "compat": compat::client_verdict(client.as_ref()),
     })))
 }

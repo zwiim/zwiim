@@ -4,13 +4,17 @@
 //! runtime kind. Nothing here is persisted: MCP sessions don't survive the
 //! Host.
 //!
-//! Only the connector scope exists so far. Session-scoped upstreams (legacy
-//! MCP sessions per Zwiim session) come with the gateway that serves agents.
+//! A connector's upstreams are kept in one of two ways. Most share one for
+//! the connector; a local server with `state_scope: session` gets its own
+//! child per Zwiim session, started on the session's first call, closed when
+//! the session ends or after sitting idle.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::time::Instant;
 
 use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
@@ -18,9 +22,12 @@ use url::Url;
 
 use super::catalog::CatalogEntry;
 use super::credentials::{self, CredentialError, CredentialSource, SecretStore, StaticSource};
-use super::definition::{self, Auth, ConnectorDefinition, DefinitionError, Runtime, UserConnector};
+use super::definition::{
+    self, Auth, ConnectorDefinition, DefinitionError, Runtime, StateScope, UserConnector,
+};
 use super::egress::{EgressGuard, EgressHttpClient, EndpointRule, Resolver};
 use super::executions::Execution;
+use super::local::{seatbelt, LocalHost, RuntimeEvent};
 use super::mcp::McpUpstream;
 use super::oauth::{self, OauthError, OauthSource, TokenCell};
 use super::registry::Entry as RegistryEntry;
@@ -33,14 +40,25 @@ pub(crate) const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a sign-in server may take to answer a revocation.
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Whose upstream is being opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenScope {
+    /// The one the connector shares. A remote server has no other.
+    Connector,
+    /// A local server's child for this Zwiim session.
+    Session(String),
+}
+
 /// Opens upstreams. The only place that matches on [`Runtime`].
 #[async_trait]
 pub trait UpstreamFactory: Send + Sync {
     async fn open(
         &self,
+        connector_id: &str,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
         source: Arc<dyn CredentialSource>,
+        scope: OpenScope,
     ) -> Result<Arc<dyn Upstream>, ConnectorError>;
 
     /// The egress client for `endpoints`, which a refresh of an OAuth sign-in
@@ -50,17 +68,33 @@ pub trait UpstreamFactory: Send + Sync {
 
     /// The guard for `endpoints`, which a sign-in's discovery starts from.
     fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard>;
+
+    /// Local connectors, where this Host can run them.
+    fn local(&self) -> Option<Arc<LocalHost>> {
+        None
+    }
+
+    /// Deletes what a local connector keeps on disk. A remote one keeps none.
+    async fn wipe(&self, _connector_id: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    /// Deletes what one session's child of a local connector kept.
+    async fn wipe_session(&self, _connector_id: &str, _session_id: &str) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
-/// Remote MCP over Streamable HTTP, through the connector's egress rules.
-/// Local (stdio) servers are refused: there is no sandbox to run them in.
+/// Remote MCP over Streamable HTTP, through the connector's egress rules,
+/// and local (stdio) servers, in Zwiim's sandbox where there is one.
 pub struct McpFactory {
     resolver: Arc<dyn Resolver>,
+    local: Option<Arc<LocalHost>>,
 }
 
 impl McpFactory {
-    pub fn new(resolver: Arc<dyn Resolver>) -> Self {
-        Self { resolver }
+    pub fn new(resolver: Arc<dyn Resolver>, local: Option<Arc<LocalHost>>) -> Self {
+        Self { resolver, local }
     }
 }
 
@@ -68,9 +102,11 @@ impl McpFactory {
 impl UpstreamFactory for McpFactory {
     async fn open(
         &self,
+        connector_id: &str,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
         source: Arc<dyn CredentialSource>,
+        scope: OpenScope,
     ) -> Result<Arc<dyn Upstream>, ConnectorError> {
         match &definition.runtime {
             Runtime::McpHttp { url, .. } => {
@@ -79,9 +115,22 @@ impl UpstreamFactory for McpFactory {
                 let upstream = McpUpstream::connect_http(&url, egress, source).await?;
                 Ok(Arc::new(upstream))
             }
-            Runtime::McpStdio { .. } => Err(ConnectorError::Protocol(
-                "local connectors need Zwiim's sandbox, which isn't available yet".into(),
-            )),
+            Runtime::McpStdio(_) => match &self.local {
+                Some(local) => {
+                    local
+                        .open(connector_id, definition, endpoints, &scope)
+                        .await
+                }
+                None => Err(ConnectorError::Local {
+                    code: "stdio_requires_sandbox",
+                    message: seatbelt::supported()
+                        .err()
+                        .map_or("local connectors aren't available on this Host", |why| {
+                            why.0
+                        })
+                        .to_string(),
+                }),
+            },
         }
     }
 
@@ -97,17 +146,77 @@ impl UpstreamFactory for McpFactory {
     fn guard(&self, endpoints: Vec<EndpointRule>) -> Arc<EgressGuard> {
         Arc::new(EgressGuard::new(endpoints, self.resolver.clone()))
     }
+
+    fn local(&self) -> Option<Arc<LocalHost>> {
+        self.local.clone()
+    }
+
+    async fn wipe(&self, connector_id: &str) -> std::io::Result<()> {
+        match &self.local {
+            Some(local) => local.wipe(connector_id).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn wipe_session(&self, connector_id: &str, session_id: &str) -> std::io::Result<()> {
+        match &self.local {
+            Some(local) => local.wipe_session(connector_id, session_id).await,
+            None => Ok(()),
+        }
+    }
+}
+
+/// How a connector's upstreams are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pool {
+    /// One for the connector.
+    Shared,
+    /// One for each Zwiim session.
+    PerSession,
+}
+
+/// How long a session's child may sit unused before it is closed.
+pub(crate) const SESSION_IDLE: Duration = Duration::from_secs(10 * 60);
+
+/// How often unused session children are looked for.
+const IDLE_SWEEP: Duration = Duration::from_secs(60);
+
+/// The session `validate` opens its one-off child for.
+const VALIDATION_SESSION: &str = "validate";
+
+/// A session's child of one connector.
+#[derive(Default)]
+pub(crate) struct SessionSlot {
+    pub(crate) upstream: tokio::sync::Mutex<Option<Arc<dyn Upstream>>>,
+    used: Mutex<Option<Instant>>,
+}
+
+impl SessionSlot {
+    pub(crate) fn touch(&self) {
+        *self.used.lock().unwrap() = Some(Instant::now());
+    }
+
+    fn idle_since(&self) -> Option<Instant> {
+        *self.used.lock().unwrap()
+    }
 }
 
 /// Everything live for one connector.
 pub struct ConnectorRuntime {
     shared: tokio::sync::Mutex<Option<Arc<dyn Upstream>>>,
+    /// A local server's children by session, for `state_scope: session`.
+    sessions: Mutex<HashMap<String, Arc<SessionSlot>>>,
+    /// How the connector's upstreams are kept, for the definition it was
+    /// confirmed with.
+    pool: Mutex<Option<(String, Pool)>>,
     /// Holds calls back while the service keeps failing.
     breaker: breaker::Breaker,
     /// One permit per call in flight ([`gateway::CALL_SLOTS`]).
     slots: Arc<tokio::sync::Semaphore>,
     /// Set by revocation and Host exit: nothing new starts from here on.
     blocked: AtomicBool,
+    /// Wakes whatever waits for `blocked`, an install that mustn't go on.
+    blocking: tokio::sync::Notify,
     /// Bumped whenever what agents see may have changed: a connector's
     /// tools, whether it is usable, or a grant. Every connector shares it,
     /// so one change makes every proxy list again. Proxies wait on it.
@@ -121,10 +230,13 @@ impl ConnectorRuntime {
     fn new(revision: Arc<tokio::sync::watch::Sender<u64>>) -> Self {
         Self {
             shared: Default::default(),
+            sessions: Default::default(),
+            pool: Default::default(),
             oauth: Default::default(),
             breaker: Default::default(),
             slots: Arc::new(tokio::sync::Semaphore::new(gateway::CALL_SLOTS)),
             blocked: Default::default(),
+            blocking: Default::default(),
             revision,
         }
     }
@@ -175,18 +287,95 @@ impl ConnectorRuntime {
         let _ = failed.shutdown(ShutdownReason::Idle).await;
     }
 
+    /// `session`'s child slot, made on first use.
+    pub(crate) fn session_slot(&self, session: &str) -> Arc<SessionSlot> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .entry(session.to_string())
+            .or_default()
+            .clone()
+    }
+
+    /// Closes `session`'s child if it is still `failed`, so the next call
+    /// starts a fresh one. Returns whether it was.
+    async fn forget_session(&self, session: &str, failed: &Arc<dyn Upstream>) -> bool {
+        let slot = self.session_slot(session);
+        let mut held = slot.upstream.lock().await;
+        if !held.as_ref().is_some_and(|s| Arc::ptr_eq(s, failed)) {
+            return false;
+        }
+        held.take();
+        drop(held);
+        let _ = failed.shutdown(ShutdownReason::Idle).await;
+        true
+    }
+
+    /// Takes `session`'s child out of the pool and closes it.
+    async fn close_session(&self, session: &str, reason: ShutdownReason) -> bool {
+        let slot = self.sessions.lock().unwrap().remove(session);
+        let Some(slot) = slot else { return false };
+        let upstream = slot.upstream.lock().await.take();
+        match upstream {
+            Some(upstream) => {
+                let _ = upstream.shutdown(reason).await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The sessions whose child has gone unused since before `before`.
+    fn idle_sessions(&self, before: Instant) -> Vec<String> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, slot)| slot.idle_since().is_some_and(|used| used < before))
+            .map(|(session, _)| session.clone())
+            .collect()
+    }
+
+    fn remember_pool(&self, definition_hash: &str, pool: Pool) {
+        *self.pool.lock().unwrap() = Some((definition_hash.to_string(), pool));
+    }
+
+    fn known_pool(&self, definition_hash: &str) -> Option<Pool> {
+        match &*self.pool.lock().unwrap() {
+            Some((hash, pool)) if hash == definition_hash => Some(*pool),
+            _ => None,
+        }
+    }
+
     fn block(&self) {
         self.blocked.store(true, Ordering::SeqCst);
+        self.blocking.notify_waiters();
     }
 
     pub fn is_blocked(&self) -> bool {
         self.blocked.load(Ordering::SeqCst)
     }
 
-    /// Refuses everything new, then closes what is open. Idempotent.
+    /// Returns once the connector is blocked.
+    async fn until_blocked(&self) {
+        loop {
+            let woken = self.blocking.notified();
+            if self.is_blocked() {
+                return;
+            }
+            woken.await;
+        }
+    }
+
+    /// Refuses everything new, then closes what is open: the shared upstream
+    /// and every session's. Idempotent.
     pub async fn shutdown_all(&self, reason: ShutdownReason) {
         self.block();
         self.replace(None, reason).await;
+        let sessions: Vec<String> = self.sessions.lock().unwrap().keys().cloned().collect();
+        for session in sessions {
+            self.close_session(&session, reason).await;
+        }
     }
 }
 
@@ -214,6 +403,11 @@ pub enum ValidateError {
     /// on the connector as `needs_reauth`.
     #[error("the service needs a sign-in")]
     SignInRequired,
+    /// A local connector that can't start, for a reason the person can act
+    /// on (`runtime_missing`, `folders_needed`, `install_failed`, ...);
+    /// recorded on the connector as `error`.
+    #[error("{message}")]
+    Local { code: &'static str, message: String },
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -226,6 +420,7 @@ impl ValidateError {
             Self::DefinitionChanged => "definition_changed",
             Self::Credential(e) => e.code(),
             Self::Failed(_) | Self::KeyRefused | Self::SignInRequired => "connection_failed",
+            Self::Local { code, .. } => code,
             Self::Store(_) => "internal",
         }
     }
@@ -238,6 +433,9 @@ pub enum CreateError {
     Definition(#[from] DefinitionError),
     #[error(transparent)]
     Credential(CredentialError),
+    /// A folder the person chose can't be given to a server.
+    #[error(transparent)]
+    Folder(#[from] definition::FolderError),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -247,10 +445,29 @@ impl CreateError {
         match self {
             Self::Definition(e) | Self::Store(StoreError::Definition(e)) => e.code(),
             Self::Credential(e) => e.code(),
+            Self::Folder(_) => "folder_refused",
             Self::Store(StoreError::InvalidLabel) => "invalid_label",
             Self::Store(_) => "internal",
         }
     }
+}
+
+/// What the person chose when adding a local connector, beside what its
+/// definition says.
+#[derive(Clone, Debug, Default)]
+pub struct LocalChoices {
+    /// The folders for the definition's slots. A slot with no entry, or no
+    /// path, is left for the person to approve later.
+    pub folders: Vec<FolderChoice>,
+    /// The keys, by the name of the environment variable each is given as.
+    pub secrets: HashMap<String, String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FolderChoice {
+    pub name: String,
+    pub path: Option<std::path::PathBuf>,
+    pub write: bool,
 }
 
 /// A new connector and how its first validation went. A validation that
@@ -269,6 +486,9 @@ pub enum RevokeError {
     /// Retried on the next start, or the next revoke.
     #[error("{WAITING_FOR_STORE}: {0}")]
     WaitingForStore(String),
+    /// A local connector's files couldn't be deleted; retried like the above.
+    #[error("{WAITING_FOR_FILES}: {0}")]
+    WaitingForFiles(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -278,6 +498,7 @@ impl RevokeError {
         match self {
             Self::NotFound(_) => "connector_not_found",
             Self::WaitingForStore(_) => "credential_store_unavailable",
+            Self::WaitingForFiles(_) => "files_not_deleted",
             Self::Store(_) => "internal",
         }
     }
@@ -300,6 +521,9 @@ const NO_KEY_REFUSED: &str = "The service refused the request, and this connecto
 /// Shown on a connector whose secrets couldn't be deleted yet.
 const WAITING_FOR_STORE: &str = "Waiting for the keychain to remove credentials";
 
+/// Shown on a local connector whose files couldn't be deleted yet.
+const WAITING_FOR_FILES: &str = "Waiting to delete the connector's files";
+
 /// The Host's live connectors.
 pub struct Connectors {
     db: DatabaseConnection,
@@ -314,6 +538,8 @@ pub struct Connectors {
     revision: Arc<tokio::sync::watch::Sender<u64>>,
     /// The id of each connector whose status or error just changed.
     changes: tokio::sync::broadcast::Sender<String>,
+    /// A Node or uv download's progress and end.
+    runtime_events: tokio::sync::broadcast::Sender<RuntimeEvent>,
     /// The sign-ins waiting for a browser, one per connector.
     sign_ins: Mutex<HashMap<String, sign_in::Running>>,
     next_sign_in: AtomicU64,
@@ -332,6 +558,12 @@ impl Connectors {
         factory: Arc<dyn UpstreamFactory>,
         secrets: Arc<dyn SecretStore>,
     ) -> Self {
+        let changes = tokio::sync::broadcast::channel(EXECUTION_EVENTS).0;
+        // Local connectors tell listeners of an install or a blocked host.
+        let runtime_events = tokio::sync::broadcast::channel(EXECUTION_EVENTS).0;
+        if let Some(local) = factory.local() {
+            local.attach(changes.clone(), runtime_events.clone());
+        }
         Self {
             db,
             factory,
@@ -340,16 +572,28 @@ impl Connectors {
             executions: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
             asking: Arc::default(),
             revision: Arc::new(tokio::sync::watch::channel(0).0),
-            changes: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
+            changes,
+            runtime_events,
             sign_ins: Mutex::default(),
             next_sign_in: AtomicU64::new(1),
         }
+    }
+
+    /// Local connectors, where this Host can run them: their runtimes and
+    /// install state.
+    pub fn local(&self) -> Option<Arc<LocalHost>> {
+        self.factory.local()
     }
 
     /// The id of each connector as its status or error changes. A listener
     /// that falls behind lists the connectors again.
     pub fn subscribe_changes(&self) -> tokio::sync::broadcast::Receiver<String> {
         self.changes.subscribe()
+    }
+
+    /// A Node or uv download's progress, and how it ended.
+    pub fn subscribe_runtime(&self) -> tokio::sync::broadcast::Receiver<RuntimeEvent> {
+        self.runtime_events.subscribe()
     }
 
     /// What agents may see changed outside a connector's own runtime (a
@@ -390,8 +634,8 @@ impl Connectors {
         {
             return Err(ValidateError::Unavailable(connector.status));
         }
-        let upstream = match self.open(&connector).await {
-            Ok(upstream) => upstream,
+        let Opened { upstream, pool } = match self.open(&connector, None).await {
+            Ok(opened) => opened,
             Err(ValidateError::KeyRefused) => {
                 self.refused(&connector).await?;
                 return Err(ValidateError::KeyRefused);
@@ -409,7 +653,9 @@ impl Connectors {
                 let recorded = match &e {
                     ValidateError::Credential(CredentialError::StoreUnavailable(_)) => None,
                     ValidateError::Credential(c) => Some(c.to_string()),
-                    ValidateError::Failed(message) => Some(message.clone()),
+                    ValidateError::Failed(message) | ValidateError::Local { message, .. } => {
+                        Some(message.clone())
+                    }
                     _ => None,
                 };
                 if let Some(message) = recorded {
@@ -453,10 +699,16 @@ impl Connectors {
             .await?;
         // It answered: calls held back may go again.
         runtime.breaker.reset();
-        runtime
-            .replace(Some(upstream.clone()), ShutdownReason::Idle)
-            .await;
-        self.follow(id, &upstream);
+        if pool == Pool::PerSession {
+            // Its tools are listed; each session gets a child of its own.
+            let _ = upstream.shutdown(ShutdownReason::Idle).await;
+            self.wipe_session_files(id, VALIDATION_SESSION).await;
+        } else {
+            runtime
+                .replace(Some(upstream.clone()), ShutdownReason::Idle)
+                .await;
+            self.follow(id, &upstream);
+        }
         if !changes.is_empty() {
             runtime.changed();
         }
@@ -501,19 +753,49 @@ impl Connectors {
 
     /// Opens a new upstream for `connector` as the user confirmed it: its
     /// definition unchanged, its credential, its endpoints. Changes nothing.
-    async fn open(&self, connector: &store::Connector) -> Result<Arc<dyn Upstream>, ValidateError> {
+    /// `session` is the Zwiim session a local server's child is for; without
+    /// one, a local server with a child per session gets one for validating.
+    async fn open(
+        &self,
+        connector: &store::Connector,
+        session: Option<&str>,
+    ) -> Result<Opened, ValidateError> {
         let definition = store::definition(&self.db, &connector.definition_id)
             .await?
             .ok_or_else(|| ValidateError::Failed("the connector's definition is gone".into()))?;
         if definition.hash() != connector.definition_hash {
             return Err(ValidateError::DefinitionChanged);
         }
+        let runtime = self.runtime(&connector.id);
+        let pool = pool_of(&definition);
+        runtime.remember_pool(&connector.definition_hash, pool);
+        let scope = match pool {
+            Pool::Shared => OpenScope::Connector,
+            Pool::PerSession => {
+                OpenScope::Session(session.unwrap_or(VALIDATION_SESSION).to_string())
+            }
+        };
         let endpoints = store::endpoint_rules(&self.db, &connector.id).await?;
         let source = self
             .credential_source(connector, &definition, &endpoints)
             .await?;
-        timeout(self.factory.open(&definition, endpoints, source))
-            .await
+        let opening = self
+            .factory
+            .open(&connector.id, &definition, endpoints, source, scope);
+        let opened = if matches!(definition.runtime, Runtime::McpStdio(_)) {
+            // An install takes as long as it takes, but not past a revoke.
+            tokio::select! {
+                opened = opening => opened,
+                () = runtime.until_blocked() => Err(ConnectorError::Local {
+                    code: "connector_unavailable",
+                    message: "the connector was revoked".into(),
+                }),
+            }
+        } else {
+            timeout(opening).await
+        };
+        opened
+            .map(|upstream| Opened { upstream, pool })
             .map_err(|e| match e {
                 ConnectorError::KeyRefused => ValidateError::KeyRefused,
                 ConnectorError::SignInRequired => ValidateError::SignInRequired,
@@ -521,6 +803,7 @@ impl Connectors {
                     ValidateError::Credential(CredentialError::NeedsReauth)
                 }
                 ConnectorError::CredentialStore => ValidateError::Credential(locked()),
+                ConnectorError::Local { code, message } => ValidateError::Local { code, message },
                 e => ValidateError::Failed(credentials::redact(
                     &*self.secrets,
                     &connector.id,
@@ -639,6 +922,135 @@ impl Connectors {
 }
 
 impl Connectors {
+    /// How `connector`'s upstreams are kept.
+    pub(crate) async fn pool(&self, connector: &store::Connector) -> Result<Pool, StoreError> {
+        let runtime = self.runtime(&connector.id);
+        if let Some(pool) = runtime.known_pool(&connector.definition_hash) {
+            return Ok(pool);
+        }
+        let definition = store::definition(&self.db, &connector.definition_id)
+            .await?
+            .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
+        let pool = pool_of(&definition);
+        runtime.remember_pool(&connector.definition_hash, pool);
+        Ok(pool)
+    }
+
+    /// The Host is exiting: every open server of every connector is closed
+    /// now, a local one killed with its whole process group, rather than left
+    /// to be dropped with the process. The connectors refuse new calls
+    /// afterwards.
+    pub async fn shutdown(&self) {
+        let runtimes: Vec<Arc<ConnectorRuntime>> =
+            self.runtimes.lock().unwrap().values().cloned().collect();
+        futures::future::join_all(
+            runtimes
+                .iter()
+                .map(|runtime| runtime.shutdown_all(ShutdownReason::HostShutdown)),
+        )
+        .await;
+    }
+
+    /// Zwiim session `session_id` ended: what it allowed for itself goes with
+    /// it, and so do its local servers, killed and their folders deleted.
+    pub async fn end_session(&self, session_id: &str) {
+        self.forget_session_allows(session_id);
+        let runtimes: Vec<(String, Arc<ConnectorRuntime>)> = self
+            .runtimes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, runtime)| (id.clone(), runtime.clone()))
+            .collect();
+        for (id, runtime) in runtimes {
+            if runtime
+                .close_session(session_id, ShutdownReason::SessionEnded)
+                .await
+            {
+                self.wipe_session_files(&id, session_id).await;
+            }
+        }
+    }
+
+    /// Closes the local servers no session has used for [`SESSION_IDLE`], as
+    /// of `now`.
+    pub async fn close_idle_sessions(&self, now: Instant) {
+        let runtimes: Vec<(String, Arc<ConnectorRuntime>)> = self
+            .runtimes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, runtime)| (id.clone(), runtime.clone()))
+            .collect();
+        let Some(before) = now.checked_sub(SESSION_IDLE) else {
+            return;
+        };
+        for (id, runtime) in runtimes {
+            for session in runtime.idle_sessions(before) {
+                if runtime.close_session(&session, ShutdownReason::Idle).await {
+                    self.wipe_session_files(&id, &session).await;
+                }
+            }
+        }
+    }
+
+    /// Closes idle local servers every minute.
+    pub fn spawn_idle_sweeper(self: &Arc<Self>) {
+        let connectors = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(IDLE_SWEEP);
+            loop {
+                tick.tick().await;
+                let Some(connectors) = connectors.upgrade() else {
+                    return;
+                };
+                connectors.close_idle_sessions(Instant::now()).await;
+            }
+        });
+    }
+
+    /// Deletes what a session's child of connector `id` left. Where the
+    /// files are of no more use, a failure is only logged.
+    async fn wipe_session_files(&self, id: &str, session_id: &str) {
+        if let Err(e) = self.factory.wipe_session(id, session_id).await {
+            tracing::warn!("[connectors] couldn't delete {id}'s files of a session: {e}");
+        }
+    }
+
+    /// Tells listeners connector `id` changed in a way its status doesn't
+    /// show (its folders).
+    pub fn announce(&self, id: &str) {
+        let _ = self.changes.send(id.to_string());
+    }
+
+    /// Lets local connector `id` reach `origin`, from the child's next
+    /// connection on. It is no longer listed as blocked.
+    pub async fn allow_endpoint(&self, id: &str, origin: &str) -> Result<(), StoreError> {
+        store::allow_endpoint(&self.db, id, origin).await?;
+        self.endpoints_changed(id).await
+    }
+
+    /// Takes back an origin [`Self::allow_endpoint`] allowed.
+    pub async fn remove_allowed_endpoint(&self, id: &str, origin: &str) -> Result<(), StoreError> {
+        store::remove_allowed(&self.db, id, origin).await?;
+        self.endpoints_changed(id).await
+    }
+
+    /// Connector `id`'s endpoint rules changed: its running children use the
+    /// new ones, and listeners are told.
+    async fn endpoints_changed(&self, id: &str) -> Result<(), StoreError> {
+        let rules = store::endpoint_rules(&self.db, id).await?;
+        match self.factory.local() {
+            Some(local) => local.set_rules(id, rules),
+            None => {
+                let _ = self.changes.send(id.to_string());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Connectors {
     /// Connects a server the user added by URL: its definition, a connector
     /// labelled `label` confirming it, and `secret` stored for its one
     /// credential field. Then validated at once. Everything is checked before
@@ -650,7 +1062,8 @@ impl Connectors {
         secret: Option<&str>,
     ) -> Result<Created, CreateError> {
         let definition = definition::from_user(server, chrono::Utc::now())?;
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, LocalChoices::default())
+            .await
     }
 
     /// Connects a service from the catalog, built by the Host from its own
@@ -660,9 +1073,10 @@ impl Connectors {
         entry: &CatalogEntry,
         label: &str,
         secret: Option<&str>,
+        local: LocalChoices,
     ) -> Result<Created, CreateError> {
         let definition = entry.definition(chrono::Utc::now())?;
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, local).await
     }
 
     /// Connects a server from the MCP Registry, built by the Host from what
@@ -676,7 +1090,8 @@ impl Connectors {
         let definition = entry
             .definition(chrono::Utc::now())
             .map_err(|reason| CreateError::Definition(DefinitionError::Invalid(reason)))?;
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, LocalChoices::default())
+            .await
     }
 
     /// Connects a server found in an agent's settings. Like [`Self::create`],
@@ -690,7 +1105,20 @@ impl Connectors {
     ) -> Result<Created, CreateError> {
         let mut definition = definition::from_user(server, chrono::Utc::now())?;
         definition.source.reference = Some(source_ref.to_string());
-        self.create_from(definition, label, secret).await
+        self.create_from(definition, label, secret, LocalChoices::default())
+            .await
+    }
+
+    /// Connects a local server from npm or PyPI, its package already pinned
+    /// by the Host: the user's form, an import, or a Registry entry.
+    pub async fn create_local(
+        &self,
+        server: definition::LocalConnector,
+        label: &str,
+        local: LocalChoices,
+    ) -> Result<Created, CreateError> {
+        let definition = definition::from_local(server, chrono::Utc::now())?;
+        self.create_from(definition, label, None, local).await
     }
 
     async fn create_from(
@@ -698,9 +1126,25 @@ impl Connectors {
         definition: ConnectorDefinition,
         label: &str,
         secret: Option<&str>,
+        local: LocalChoices,
     ) -> Result<Created, CreateError> {
-        let values = secret_values(&definition.auth, secret);
+        let stdio = matches!(definition.runtime, Runtime::McpStdio(_));
+        if stdio && self.local().is_none() {
+            return Err(DefinitionError::StdioRequiresSandbox.into());
+        }
+        if !stdio && (!local.folders.is_empty() || !local.secrets.is_empty()) {
+            return Err(DefinitionError::Invalid(
+                "folders and environment keys are for local connectors".into(),
+            )
+            .into());
+        }
+        let values = if stdio {
+            local.secrets
+        } else {
+            secret_values(&definition.auth, secret)
+        };
         credentials::check_secrets(&definition.auth, &values).map_err(CreateError::Credential)?;
+        let folders = approved_folders(&definition, &local.folders)?;
         store::save_definition(&self.db, &definition).await?;
         let connector =
             match store::create_connector(&self.db, &definition.id, label, self.secrets.kind())
@@ -718,6 +1162,13 @@ impl Connectors {
             self.discard(&definition.id, Some(&connector.id), &definition.auth)
                 .await;
             return Err(CreateError::Credential(e));
+        }
+        if !folders.is_empty() {
+            if let Err(e) = store::set_folders(&self.db, &connector.id, &folders).await {
+                self.discard(&definition.id, Some(&connector.id), &definition.auth)
+                    .await;
+                return Err(e.into());
+            }
         }
         if matches!(definition.auth, Auth::Oauth { .. }) {
             // Nothing to connect with until the person signs in.
@@ -742,7 +1193,15 @@ impl Connectors {
     /// Replaces connector `id`'s key with `secret`, for a key that was
     /// wrong, expired or rotated. Validate it afterwards: the connector is
     /// the same one, its tools and label kept. Refused once it is revoking.
-    pub async fn set_secret(&self, id: &str, secret: &str) -> Result<(), ValidateError> {
+    /// `field` names which key of a connector with several (a local server's
+    /// environment variables) is replaced; the others stay. Without it, a
+    /// connector's one key.
+    pub async fn set_secret(
+        &self,
+        id: &str,
+        secret: &str,
+        field: Option<&str>,
+    ) -> Result<(), ValidateError> {
         let connector = store::connector(&self.db, id)
             .await?
             .ok_or_else(|| ValidateError::NotFound(id.into()))?;
@@ -756,6 +1215,10 @@ impl Connectors {
         let auth = store::definition_auth(&self.db, &connector.definition_id)
             .await?
             .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
+        if let Some(field) = field {
+            return credentials::save_secret(&*self.secrets, id, &auth, field, secret)
+                .map_err(ValidateError::Credential);
+        }
         let values = secret_values(&auth, Some(secret));
         credentials::save_secrets(&*self.secrets, id, &auth, &values)
             .map_err(ValidateError::Credential)
@@ -770,6 +1233,43 @@ impl Connectors {
             tracing::warn!("[connectors] couldn't discard definition {definition_id}: {e}");
         }
     }
+}
+
+/// The folders the person chose, each checked as one a server may be given
+/// and named by a slot of the definition. A slot with no path isn't approved
+/// yet and is left out.
+fn approved_folders(
+    definition: &ConnectorDefinition,
+    choices: &[FolderChoice],
+) -> Result<Vec<(String, std::path::PathBuf, bool)>, CreateError> {
+    let mut approved = Vec::new();
+    for choice in choices {
+        if !definition
+            .security
+            .filesystem
+            .iter()
+            .any(|slot| slot.name == choice.name)
+        {
+            return Err(DefinitionError::Invalid(format!(
+                "the server has no folder named {:?}",
+                choice.name
+            ))
+            .into());
+        }
+        if approved.iter().any(|(name, _, _)| name == &choice.name) {
+            return Err(
+                DefinitionError::Invalid(format!("{:?} is chosen twice", choice.name)).into(),
+            );
+        }
+        if let Some(path) = &choice.path {
+            approved.push((
+                choice.name.clone(),
+                definition::approve_folder(path)?,
+                choice.write,
+            ));
+        }
+    }
+    Ok(approved)
 }
 
 /// `secret` as the value of `auth`'s one credential field.
@@ -821,7 +1321,7 @@ impl Connectors {
         if !done.contains(&RevocationStep::UpstreamRevoked) {
             // Static keys have nothing to revoke at the service.
             if let Err(e) = self.revoke_at_service(&connector).await {
-                self.waiting(id, &done).await?;
+                self.waiting(id, &done, WAITING_FOR_STORE).await?;
                 return Err(e);
             }
             self.finished(id, &mut done, RevocationStep::UpstreamRevoked)
@@ -832,10 +1332,19 @@ impl Connectors {
                 .await?
                 .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
             if let Err(e) = credentials::delete_secrets(&*self.secrets, id, &auth) {
-                self.waiting(id, &done).await?;
+                self.waiting(id, &done, WAITING_FOR_STORE).await?;
                 return Err(RevokeError::WaitingForStore(e.to_string()));
             }
             self.finished(id, &mut done, RevocationStep::SecretsDeleted)
+                .await?;
+        }
+        // Only a local connector has files, so only its record has the step.
+        if !done.contains(&RevocationStep::FilesWiped) && self.is_local(&connector).await? {
+            if let Err(e) = self.factory.wipe(id).await {
+                self.waiting(id, &done, WAITING_FOR_FILES).await?;
+                return Err(RevokeError::WaitingForFiles(e.to_string()));
+            }
+            self.finished(id, &mut done, RevocationStep::FilesWiped)
                 .await?;
         }
         self.set_status(&connector, ConnectorStatus::Revoked, None)
@@ -843,10 +1352,21 @@ impl Connectors {
         Ok(())
     }
 
-    /// Records that revocation of `id` waits for the credential store, and
-    /// says so.
-    async fn waiting(&self, id: &str, done: &[RevocationStep]) -> Result<(), StoreError> {
-        store::record_revocation(&self.db, id, done, Some(WAITING_FOR_STORE)).await?;
+    async fn is_local(&self, connector: &store::Connector) -> Result<bool, StoreError> {
+        let definition = store::definition(&self.db, &connector.definition_id)
+            .await?
+            .ok_or_else(|| StoreError::DefinitionNotFound(connector.definition_id.clone()))?;
+        Ok(matches!(definition.runtime, Runtime::McpStdio(_)))
+    }
+
+    /// Records that revocation of `id` waits for `message`, and says so.
+    async fn waiting(
+        &self,
+        id: &str,
+        done: &[RevocationStep],
+        message: &str,
+    ) -> Result<(), StoreError> {
+        store::record_revocation(&self.db, id, done, Some(message)).await?;
         let _ = self.changes.send(id.to_string());
         Ok(())
     }
@@ -918,6 +1438,21 @@ impl Connectors {
             }
         }
         Ok(())
+    }
+}
+
+/// An upstream just opened, and how its connector keeps them.
+struct Opened {
+    upstream: Arc<dyn Upstream>,
+    pool: Pool,
+}
+
+/// A local server with `state_scope: session` gets a child per session;
+/// everything else shares one.
+fn pool_of(definition: &ConnectorDefinition) -> Pool {
+    match &definition.runtime {
+        Runtime::McpStdio(stdio) if stdio.state_scope == StateScope::Session => Pool::PerSession,
+        _ => Pool::Shared,
     }
 }
 

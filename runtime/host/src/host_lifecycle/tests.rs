@@ -395,6 +395,26 @@ async fn a_forced_restart_ends_work_visibly_and_keeps_sessions() {
 }
 
 #[tokio::test]
+async fn draining_shuts_down_the_connectors_that_were_made() {
+    use crate::connectors::credentials::MemorySecrets;
+    use crate::connectors::egress::SystemResolver;
+    use crate::connectors::runtime::{Connectors, McpFactory};
+
+    let h = host(false).await;
+    let connectors = Arc::new(Connectors::new(
+        h.state.db.conn.clone(),
+        Arc::new(McpFactory::new(Arc::new(SystemResolver), None)),
+        Arc::new(MemorySecrets::default()),
+    ));
+    assert!(h.state.connectors.set(connectors.clone()).is_ok());
+    let runtime = connectors.runtime("c1");
+    assert!(!runtime.is_blocked());
+    drain(&h.state).await;
+    // Their servers were closed by the drain, not left to the exit.
+    assert!(runtime.is_blocked());
+}
+
+#[tokio::test]
 async fn draining_an_idle_host_is_quick_and_quiet() {
     let h = host(false).await;
     let started = std::time::Instant::now();

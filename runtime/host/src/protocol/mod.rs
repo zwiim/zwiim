@@ -383,6 +383,30 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             "/connector.import.apply",
             post(connector::connector_import_apply),
         )
+        .route(
+            "/connector.package.resolve",
+            post(connector::connector_package_resolve),
+        )
+        .route(
+            "/connector.folders.set",
+            post(connector::connector_folders_set),
+        )
+        .route(
+            "/connector.endpoint.allow",
+            post(connector::connector_endpoint_allow),
+        )
+        .route(
+            "/connector.endpoint.remove",
+            post(connector::connector_endpoint_remove),
+        )
+        .route(
+            "/connector.runtime.status",
+            post(connector::connector_runtime_status),
+        )
+        .route(
+            "/connector.runtime.install",
+            post(connector::connector_runtime_install),
+        )
         .route("/settings.get", post(http::settings_get))
         .route("/settings.update", post(http::settings_update))
         .route(

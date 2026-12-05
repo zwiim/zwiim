@@ -120,7 +120,7 @@ zeroize = { version = "1", features = ["derive"] }
 # Device tunnel (`tunnel`): Noise IK over the X25519 identity keys, and the
 # in-process HTTP/1 connection its event streams are routed through.
 snow = "0.10"
-hyper = { version = "1", features = ["http1", "server"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 tower = { version = "0.5", features = ["util"] }
 axum = { version = "0.8", features = ["ws", "multipart"] }

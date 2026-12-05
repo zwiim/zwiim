@@ -16,6 +16,8 @@ const LOGS_DIR_NAME: &str = "logs";
 const TURN_TIMINGS_DIR_NAME: &str = "turn-timings";
 const ACP_TRANSCRIPTS_DIR_NAME: &str = "acp-transcripts";
 const BACKGROUNDS_DIR_NAME: &str = "backgrounds";
+const RUNTIMES_DIR_NAME: &str = "runtimes";
+const CONNECTORS_DIR_NAME: &str = "connectors";
 
 /// `$ZWIIM_HOME` if set (and non-empty), else `~/.zwiim/`.
 ///
@@ -186,6 +188,44 @@ pub fn zwiim_acp_transcripts_root() -> PathBuf {
     dirs::home_dir()
         .map(|h| h.join(ZWIIM_DIR_NAME).join(ACP_TRANSCRIPTS_DIR_NAME))
         .unwrap_or_else(|| PathBuf::from(ZWIIM_DIR_NAME).join(ACP_TRANSCRIPTS_DIR_NAME))
+}
+
+/// Root directory for the Node and uv copies Zwiim downloads for local connectors
+/// (`crate::connectors::local::runtimes`).
+///
+/// Resolution mirrors [`zwiim_pets_root`] exactly:
+/// 1. `$ZWIIM_HOME/runtimes`
+/// 2. `$ZWIIM_DATA_DIR/runtimes` (server-mode data directory)
+/// 3. `~/.zwiim/runtimes` (desktop default)
+pub fn zwiim_runtimes_root() -> PathBuf {
+    if let Some(custom) = std::env::var_os("ZWIIM_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(custom).join(RUNTIMES_DIR_NAME);
+    }
+    if let Some(data) = std::env::var_os("ZWIIM_DATA_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(data).join(RUNTIMES_DIR_NAME);
+    }
+    dirs::home_dir()
+        .map(|h| h.join(ZWIIM_DIR_NAME).join(RUNTIMES_DIR_NAME))
+        .unwrap_or_else(|| PathBuf::from(ZWIIM_DIR_NAME).join(RUNTIMES_DIR_NAME))
+}
+
+/// Root directory for local connectors' files: one folder per connector with its
+/// installed package, its caches and its children' home and temp folders.
+///
+/// Resolution mirrors [`zwiim_pets_root`] exactly:
+/// 1. `$ZWIIM_HOME/connectors`
+/// 2. `$ZWIIM_DATA_DIR/connectors` (server-mode data directory)
+/// 3. `~/.zwiim/connectors` (desktop default)
+pub fn zwiim_connectors_root() -> PathBuf {
+    if let Some(custom) = std::env::var_os("ZWIIM_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(custom).join(CONNECTORS_DIR_NAME);
+    }
+    if let Some(data) = std::env::var_os("ZWIIM_DATA_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(data).join(CONNECTORS_DIR_NAME);
+    }
+    dirs::home_dir()
+        .map(|h| h.join(ZWIIM_DIR_NAME).join(CONNECTORS_DIR_NAME))
+        .unwrap_or_else(|| PathBuf::from(ZWIIM_DIR_NAME).join(CONNECTORS_DIR_NAME))
 }
 
 /// Single source of truth for "where does the database live, and where

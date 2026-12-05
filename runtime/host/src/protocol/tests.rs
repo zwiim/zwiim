@@ -22,6 +22,7 @@ use crate::web::shutdown::ShutdownSignal;
 
 mod agents;
 mod connector;
+mod local;
 
 pub(crate) const HOST_TOKEN: &str = "host-token";
 pub(crate) const CONN: &str = "conn-secret-7f3a";
@@ -215,6 +216,12 @@ const OPS: &[&str] = &[
     "connector.registry.search",
     "connector.import.scan",
     "connector.import.apply",
+    "connector.package.resolve",
+    "connector.folders.set",
+    "connector.endpoint.allow",
+    "connector.endpoint.remove",
+    "connector.runtime.status",
+    "connector.runtime.install",
 ];
 
 pub(crate) fn git(dir: &std::path::Path, args: &[&str]) {

@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 62 and runs local connectors where the Host can sandbox them", () => {
+    expect(CLIENT_REVISION).toBe(62);
+    expect(CLIENT_CAPABILITIES).toContain("connector.stdio");
+  });
+
   it("speaks revision 61 and adds connectors from the Host's catalog", () => {
-    expect(CLIENT_REVISION).toBe(61);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(61);
     expect(CLIENT_CAPABILITIES).toContain("connector.catalog");
     expect(CLIENT_CAPABILITIES).toContain("connector.registry");
     expect(CLIENT_CAPABILITIES).toContain("connector.import");

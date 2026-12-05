@@ -14,6 +14,7 @@
 //! secret names stay in the Host. Secrets go in with
 //! `connector.create` or `connector.set_secret` and never come back out.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{extract::Extension, http::StatusCode, Json};
@@ -23,15 +24,24 @@ use crate::app_state::AppState;
 use crate::connectors::budget;
 use crate::connectors::catalog::{self, CatalogAuth};
 use crate::connectors::credentials::CredentialError;
-use crate::connectors::definition::{Auth, Runtime, SourceKind, UserAuth, UserConnector};
+use crate::connectors::definition::{
+    approve_folder, Auth, DefinitionError, EnvVar, FolderSlot, LocalConnector, Package, Runtime,
+    SourceKind, StateScope, StdioRuntime, Trust, UserAuth, UserConnector,
+};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{self, Execution, ExecutionError, ExecutionState};
 use crate::connectors::grants::{self, Fallback, Grant, GrantError, Scope, ToolPolicy};
+use crate::connectors::import::stdio::kind_name;
 use crate::connectors::import::{self, Taken};
+use crate::connectors::local::{
+    seatbelt, InstallState, LocalHost, PackageError, PackageKind, Resolved, RuntimeKind,
+    RuntimeReport, RuntimeState,
+};
 use crate::connectors::oauth::{ManualClient, OauthError};
 use crate::connectors::registry::RegistryError;
 use crate::connectors::runtime::{
-    AnswerError, ApprovalAnswer, CreateError, RevokeError, SignInError, ValidateError,
+    AnswerError, ApprovalAnswer, CreateError, Created, FolderChoice, LocalChoices, RevokeError,
+    SignInError, ValidateError,
 };
 use crate::connectors::store::{
     self, Connector, CredentialStore, ListedTool, SnapshotChanges, StoreError,
@@ -81,6 +91,87 @@ pub struct ConnectorView {
     /// The user's switch: off, agents are shown none of its tools
     /// (revision 51).
     pub enabled: bool,
+    /// What only a local connector has (revision 62); null for a remote one.
+    pub local: Option<LocalView>,
+}
+
+/// An npm or PyPI package, without the hashes the Host pins it by.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageView {
+    /// `npm` or `pypi`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub name: String,
+    pub version: String,
+}
+
+fn package_view(package: &Package) -> PackageView {
+    match package {
+        Package::Npm { name, version, .. } => PackageView {
+            kind: "npm".into(),
+            name: name.clone(),
+            version: version.clone(),
+        },
+        Package::Pypi { name, version, .. } => PackageView {
+            kind: "pypi".into(),
+            name: name.clone(),
+            version: version.clone(),
+        },
+    }
+}
+
+/// A local connector (revision 62): a program from a package, run in Zwiim's
+/// sandbox on the Host's computer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalView {
+    pub package: PackageView,
+    /// The executable it runs, when the definition names one.
+    pub bin: Option<String>,
+    /// `session` (one child per Zwiim session) or `connection`.
+    pub state_scope: String,
+    /// `none`, `installing`, `installed` or `failed`.
+    pub install: String,
+    /// Why it is `failed`.
+    pub install_error: Option<String>,
+    pub folders: Vec<FolderView>,
+    /// The names of its keys (environment variables), never their values.
+    pub keys: Vec<String>,
+    /// Origins its server tried to reach and was refused, latest first.
+    pub blocked_hosts: Vec<BlockedHostView>,
+    /// Origins the user allowed it to reach, beside its definition's own.
+    pub allowed_hosts: Vec<String>,
+    /// Set while the Node or uv it runs on isn't ready.
+    pub runtime_needed: Option<RuntimeNeededView>,
+}
+
+/// A folder the server asks for, and where the user approved it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderView {
+    pub name: String,
+    /// The approved folder, as the Host resolved it; null until approved.
+    pub path: Option<String>,
+    /// Whether it may be written: the user's choice once approved, else what
+    /// the server asks for.
+    pub write: bool,
+    /// The server may write to it; when false the switch has nothing to do.
+    pub can_write: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlockedHostView {
+    pub origin: String,
+    pub count: u32,
+    pub last_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeNeededView {
+    /// `node` or `uv`.
+    pub runtime: String,
+    /// What it needs, e.g. `Node 22.21 or later`.
+    pub need: String,
+    /// The user's own version when it is too old.
+    pub found: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,12 +246,98 @@ impl From<ZwiimError> for ProblemView {
 }
 
 async fn view(state: &AppState, connector: Connector) -> Result<ConnectorView, ZwiimError> {
-    view_in(&state.db.conn, connector).await
+    let local = state.connectors().await.local();
+    view_in(&state.db.conn, local.as_deref(), connector).await
 }
 
-/// `connector` as clients see it.
+/// What a local connector shows: its package, folders, blocked hosts and
+/// what it waits for.
+async fn local_view(
+    conn: &sea_orm::DatabaseConnection,
+    local: Option<&LocalHost>,
+    id: &str,
+    stdio: &StdioRuntime,
+    slots: &[FolderSlot],
+    auth: &Auth,
+) -> Result<LocalView, ZwiimError> {
+    let approved = store::folders(conn, id).await.map_err(internal)?;
+    let folders = slots
+        .iter()
+        .map(|slot| {
+            let chosen = approved.iter().find(|f| f.name == slot.name);
+            FolderView {
+                name: slot.name.clone(),
+                path: chosen.map(|f| f.path.to_string_lossy().into_owned()),
+                write: chosen.map_or(slot.write, |f| f.write && slot.write),
+                can_write: slot.write,
+            }
+        })
+        .collect();
+    let blocked_hosts = store::blocked_hosts(conn, id)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|b| BlockedHostView {
+            origin: b.origin,
+            count: b.count,
+            last_at: b.last_at.to_rfc3339(),
+        })
+        .collect();
+    let allowed_hosts = store::allowed_hosts(conn, id).await.map_err(internal)?;
+    let (mut install, mut install_error, mut runtime_needed) = ("none", None, None);
+    if let Some(local) = local {
+        match local.install_state(id).await {
+            InstallState::None => {}
+            InstallState::Installing => install = "installing",
+            InstallState::Installed => install = "installed",
+            InstallState::Failed(why) => {
+                install = "failed";
+                install_error = Some(why);
+            }
+        }
+        let kind = LocalHost::runtime_kind(&stdio.package);
+        runtime_needed = match local.runtimes.state(kind).await {
+            RuntimeState::Ready(_) => None,
+            RuntimeState::Missing { need, found } => Some(RuntimeNeededView {
+                runtime: kind.name().into(),
+                need,
+                found,
+            }),
+            RuntimeState::Installing { .. } | RuntimeState::Paused { .. } => {
+                Some(RuntimeNeededView {
+                    runtime: kind.name().into(),
+                    need: kind.need().into(),
+                    found: None,
+                })
+            }
+        };
+    }
+    Ok(LocalView {
+        package: package_view(&stdio.package),
+        bin: stdio.bin.clone(),
+        state_scope: match stdio.state_scope {
+            StateScope::Session => "session",
+            StateScope::Connection => "connection",
+        }
+        .into(),
+        install: install.into(),
+        install_error,
+        folders,
+        keys: match auth {
+            Auth::Static { fields } => fields.iter().map(|f| f.name.clone()).collect(),
+            Auth::None | Auth::Oauth { .. } => Vec::new(),
+        },
+        blocked_hosts,
+        allowed_hosts,
+        runtime_needed,
+    })
+}
+
+/// `connector` as clients see it. `local` is this Host's local connectors,
+/// where it has them.
 pub async fn view_in(
     conn: &sea_orm::DatabaseConnection,
+    local: Option<&LocalHost>,
     connector: Connector,
 ) -> Result<ConnectorView, ZwiimError> {
     let definition = store::definition(conn, &connector.definition_id)
@@ -170,7 +347,7 @@ pub async fn view_in(
     let tools = store::listed(conn, &connector.id).await.map_err(internal)?;
     let url = match &definition.runtime {
         Runtime::McpHttp { url, .. } => url.clone(),
-        Runtime::McpStdio { .. } => String::new(),
+        Runtime::McpStdio(_) => String::new(),
     };
     let auth = match &definition.auth {
         Auth::None => "none",
@@ -186,6 +363,20 @@ pub async fn view_in(
             .to_string(),
         ),
         Auth::None | Auth::Oauth { .. } => None,
+    };
+    let local_view = match &definition.runtime {
+        Runtime::McpStdio(stdio) => Some(
+            local_view(
+                conn,
+                local,
+                &connector.id,
+                stdio,
+                &definition.security.filesystem,
+                &definition.auth,
+            )
+            .await?,
+        ),
+        Runtime::McpHttp { .. } => None,
     };
     Ok(ConnectorView {
         connector_id: connector.id,
@@ -213,6 +404,7 @@ pub async fn view_in(
         tool_budget: connector.tool_budget,
         tools_used: store::used(&tools),
         enabled: connector.enabled,
+        local: local_view,
     })
 }
 
@@ -289,12 +481,27 @@ fn validate_error(e: ValidateError) -> ZwiimError {
             "connection_failed",
             "The service needs a sign-in",
         ),
+        // A local connector that needs something set up first; recorded on
+        // the connector as `error`.
+        ValidateError::Local { code, message } => {
+            ZwiimError::new(StatusCode::CONFLICT, code, message)
+        }
         ValidateError::Store(e) => internal(e),
     }
 }
 
 fn create_error(e: CreateError) -> ZwiimError {
     match e {
+        CreateError::Definition(DefinitionError::StdioRequiresSandbox) => ZwiimError::new(
+            StatusCode::CONFLICT,
+            "stdio_requires_sandbox",
+            seatbelt::supported()
+                .err()
+                .map_or("Local connectors aren't available on this Host", |why| {
+                    why.0
+                }),
+        ),
+        CreateError::Folder(e) => ZwiimError::invalid_input(e.to_string()),
         CreateError::Definition(e) | CreateError::Store(StoreError::Definition(e)) => {
             ZwiimError::invalid_input(e.to_string())
         }
@@ -392,7 +599,8 @@ pub enum NetworkParams {
 }
 
 /// Either the form's fields (`name`, `url`, `auth`, `label`, `network`),
-/// `catalog_id` or `registry` (revision 61), never a mix.
+/// `catalog_id` or `registry` (revision 61), or `package` (revision 62),
+/// never a mix.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateParams {
@@ -412,6 +620,24 @@ pub struct CreateParams {
     pub catalog_id: Option<String>,
     #[serde(default)]
     pub registry: Option<RegistryRef>,
+    /// A local server from npm or PyPI (revision 62).
+    #[serde(default)]
+    pub package: Option<PackageParams>,
+    /// Which command of the package to run, when it has several.
+    #[serde(default)]
+    pub bin: Option<String>,
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
+    /// Plain environment settings; keys go in `secrets`.
+    #[serde(default)]
+    pub env: Option<Vec<EnvParams>>,
+    /// The folders it asks for. With `package` they also name its slots.
+    #[serde(default)]
+    pub folders: Option<Vec<FolderParams>>,
+    /// Keys by the environment variable each is given as. With `package` they
+    /// also name its key fields.
+    #[serde(default)]
+    pub secrets: Option<std::collections::HashMap<String, String>>,
 }
 
 /// A server version in the MCP Registry, as `connector.registry.search` listed it.
@@ -420,6 +646,56 @@ pub struct CreateParams {
 pub struct RegistryRef {
     pub name: String,
     pub version: String,
+}
+
+/// A package to run, by name and exact version. The Host looks the hashes
+/// up itself; a client never sends one.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageParams {
+    #[serde(rename = "type")]
+    pub kind: PackageType,
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageType {
+    Npm,
+    Pypi,
+}
+
+impl From<PackageType> for PackageKind {
+    fn from(kind: PackageType) -> Self {
+        match kind {
+            PackageType::Npm => PackageKind::Npm,
+            PackageType::Pypi => PackageKind::Pypi,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvParams {
+    pub name: String,
+    pub value: String,
+}
+
+/// A folder for a slot: where the user approved it, and whether the server
+/// may write to it. Without `path` the slot waits for approval.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderParams {
+    pub name: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default = "yes")]
+    pub write: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// What a catalog entry's connector is labelled when the client names none.
@@ -433,23 +709,199 @@ pub struct CreateResult {
     pub validation_error: Option<ProblemView>,
 }
 
+/// What connector `folders` and `secrets` come to, bounded.
+fn local_choices(
+    folders: Option<&[FolderParams]>,
+    secrets: Option<&std::collections::HashMap<String, String>>,
+) -> Result<LocalChoices, ZwiimError> {
+    let folders = folders.unwrap_or_default();
+    if folders.len() > MAX_LOCAL_ITEMS || secrets.is_some_and(|s| s.len() > MAX_LOCAL_ITEMS) {
+        return Err(ZwiimError::invalid_input(
+            "That is too many folders or keys",
+        ));
+    }
+    Ok(LocalChoices {
+        folders: folders
+            .iter()
+            .map(|f| FolderChoice {
+                name: f.name.clone(),
+                path: f
+                    .path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(PathBuf::from),
+                write: f.write,
+            })
+            .collect(),
+        secrets: secrets.cloned().unwrap_or_default(),
+    })
+}
+
+/// The most folders, keys, arguments and settings a local connector is given.
+const MAX_LOCAL_ITEMS: usize = 64;
+/// The longest an argument or a setting's value is.
+const MAX_LOCAL_TEXT: usize = 2000;
+
+/// What a local connector is told: its own name or a package's.
+fn default_name(package: &str) -> String {
+    package.rsplit('/').next().unwrap_or(package).to_string()
+}
+
+/// What a client sees of a failed package lookup.
+fn package_error(e: PackageError) -> ZwiimError {
+    match e {
+        PackageError::BadName(_) | PackageError::BadVersion(_) => {
+            ZwiimError::invalid_input(e.to_string())
+        }
+        PackageError::NotFound => ZwiimError::not_found("The registry has no such package"),
+        PackageError::NoWheel | PackageError::NoIntegrity => ZwiimError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "package_unsupported",
+            e.to_string(),
+        ),
+        e => {
+            tracing::warn!("[connectors] looking a package up failed: {e}");
+            ZwiimError::new(
+                StatusCode::BAD_GATEWAY,
+                "package_unavailable",
+                "Can't reach the package registry right now",
+            )
+        }
+    }
+}
+
+/// Local connectors where this Host has them, else why not.
+fn sandbox_unavailable() -> ZwiimError {
+    create_error(DefinitionError::StdioRequiresSandbox.into())
+}
+
+async fn local_host(state: &AppState) -> Result<Arc<LocalHost>, ZwiimError> {
+    state
+        .connectors()
+        .await
+        .local()
+        .ok_or_else(sandbox_unavailable)
+}
+
+/// What a local server added from `package` (already pinned by the Host) is
+/// made of.
+struct LocalSetup<'a> {
+    name: String,
+    resolved: Resolved,
+    bin: Option<String>,
+    args: Vec<String>,
+    env: Vec<EnvVar>,
+    choices: &'a LocalChoices,
+}
+
+/// What `connector.create {package}` and a Registry package make: a local
+/// connector, its folders' slots named by the choices.
+fn local_server(setup: LocalSetup<'_>) -> LocalConnector {
+    let mut keys: Vec<String> = setup.choices.secrets.keys().cloned().collect();
+    keys.sort();
+    LocalConnector {
+        name: setup.name,
+        description: setup.resolved.description,
+        package: setup.resolved.package,
+        bin: setup.bin,
+        args: setup.args,
+        env: setup.env,
+        folders: setup
+            .choices
+            .folders
+            .iter()
+            .map(|f| FolderSlot {
+                name: f.name.clone(),
+                write: f.write,
+            })
+            .collect(),
+        keys,
+        trust: Trust::User,
+        source: SourceKind::User,
+        source_ref: None,
+    }
+}
+
 /// `connector.create {name, url, auth, network?, label, secret?}`,
-/// `{catalog_id, label?, secret?}` or `{registry: {name, version}, label?,
-/// secret?}` → `{connector, validation_error}`. The Host builds a catalog or
-/// Registry definition itself (a Registry one from a fresh fetch of that
-/// version), so adding fields of the form, or `catalog_id` with `registry`,
-/// is `invalid_input`. Only on the Host itself: a key is entered
-/// where it is kept.
+/// `{catalog_id, label?, secret?, folders?}`, `{registry: {name, version},
+/// label?, secret?, folders?, secrets?}` or `{package: {type, name, version},
+/// name?, label?, bin?, args?, env?, folders?, secrets?}` →
+/// `{connector, validation_error}`. The Host builds a catalog or Registry
+/// definition itself (a Registry one from a fresh fetch of that version), and
+/// pins a package by looking its hashes up, so adding fields of the form, or
+/// `catalog_id` with `registry`, is `invalid_input`. A local connector is
+/// kept when it can't start yet (`runtime_missing`, `folders_needed`,
+/// `credential_missing`, `install_failed` come back as `validation_error`).
+/// Only on the Host itself: a key is entered where it is kept.
 pub async fn connector_create(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<CreateParams>,
 ) -> ZResult<CreateResult> {
     host_only(principal)?;
-    let has_form_fields =
-        p.name.is_some() || p.url.is_some() || p.auth.is_some() || p.network.is_some();
-    let created = if let Some(reference) = &p.registry {
-        if has_form_fields || p.catalog_id.is_some() {
+    let has_form_fields = p.url.is_some() || p.auth.is_some() || p.network.is_some();
+    let local_fields = p.bin.is_some() || p.args.is_some() || p.env.is_some();
+    let choices = local_choices(p.folders.as_deref(), p.secrets.as_ref())?;
+    let label = p.label.as_deref().unwrap_or(DEFAULT_LABEL);
+    let created = if let Some(package) = &p.package {
+        if has_form_fields || p.catalog_id.is_some() || p.registry.is_some() || p.secret.is_some() {
+            return Err(ZwiimError::invalid_input(
+                "A package is added by its name and version, with its own settings",
+            ));
+        }
+        let (args, env) = (
+            p.args.clone().unwrap_or_default(),
+            p.env.as_deref().unwrap_or_default(),
+        );
+        if args.len() > MAX_LOCAL_ITEMS
+            || env.len() > MAX_LOCAL_ITEMS
+            || args.iter().any(|a| a.len() > MAX_LOCAL_TEXT)
+            || env.iter().any(|e| e.value.len() > MAX_LOCAL_TEXT)
+        {
+            return Err(ZwiimError::invalid_input("That is too many settings"));
+        }
+        let local = local_host(&state).await?;
+        let kind = PackageKind::from(package.kind);
+        let resolved = local
+            .resolve(kind, package.name.trim(), Some(package.version.trim()))
+            .await
+            .map_err(package_error)?;
+        if let Some(bin) = &p.bin {
+            if kind == PackageKind::Npm && !resolved.bins.contains(bin) {
+                return Err(ZwiimError::invalid_input(format!(
+                    "The package has no command {bin:?}"
+                )));
+            }
+        }
+        let server = local_server(LocalSetup {
+            name: p
+                .name
+                .clone()
+                .unwrap_or_else(|| default_name(&resolved_name(&resolved))),
+            resolved,
+            bin: p.bin.clone(),
+            args,
+            env: env
+                .iter()
+                .map(|e| EnvVar {
+                    name: e.name.clone(),
+                    value: e.value.clone(),
+                })
+                .collect(),
+            choices: &choices,
+        });
+        state
+            .connectors()
+            .await
+            .create_local(server, label, choices)
+            .await
+    } else if local_fields {
+        return Err(ZwiimError::invalid_input(
+            "A command, arguments and settings are for a package",
+        ));
+    } else if let Some(reference) = &p.registry {
+        if has_form_fields || p.name.is_some() || p.catalog_id.is_some() {
             return Err(ZwiimError::invalid_input(
                 "A Registry server is added by its name and version alone",
             ));
@@ -466,33 +918,60 @@ pub async fn connector_create(
             .fetch(name, version)
             .await
             .map_err(registry_error)?;
-        state
-            .connectors()
-            .await
-            .create_from_registry(
-                &entry,
-                p.label.as_deref().unwrap_or(DEFAULT_LABEL),
-                p.secret.as_deref(),
-            )
-            .await
+        if let Some(info) = &entry.local {
+            let local = local_host(&state).await?;
+            if let Some(reason) = entry.unavailable_reason(chrono::Utc::now()) {
+                return Err(ZwiimError::invalid_input(reason));
+            }
+            let resolved = local
+                .resolve(info.kind, &info.name, Some(&info.version))
+                .await
+                .map_err(package_error)?;
+            let given: Vec<String> = choices.secrets.keys().cloned().collect();
+            let server = entry
+                .local_connector(resolved.package, &given)
+                .map_err(ZwiimError::invalid_input)?;
+            state
+                .connectors()
+                .await
+                .create_local(server, label, choices)
+                .await
+        } else {
+            if p.folders.is_some() || p.secrets.is_some() {
+                return Err(ZwiimError::invalid_input(
+                    "Folders and environment keys are for a local server",
+                ));
+            }
+            state
+                .connectors()
+                .await
+                .create_from_registry(&entry, label, p.secret.as_deref())
+                .await
+        }
     } else if let Some(id) = &p.catalog_id {
-        if has_form_fields {
+        if has_form_fields || p.name.is_some() {
             return Err(ZwiimError::invalid_input(
                 "A catalog service is added by its id alone",
             ));
         }
         let entry = catalog::entry(id)
             .ok_or_else(|| ZwiimError::not_found("No such service in the catalog"))?;
+        if entry.local.is_none() && (p.folders.is_some() || p.secrets.is_some()) {
+            return Err(ZwiimError::invalid_input(
+                "Folders and environment keys are for a local server",
+            ));
+        }
         state
             .connectors()
             .await
-            .create_from_catalog(
-                entry,
-                p.label.as_deref().unwrap_or(DEFAULT_LABEL),
-                p.secret.as_deref(),
-            )
+            .create_from_catalog(entry, label, p.secret.as_deref(), choices)
             .await
     } else {
+        if p.folders.is_some() || p.secrets.is_some() {
+            return Err(ZwiimError::invalid_input(
+                "Folders and environment keys are for a local server",
+            ));
+        }
         let (Some(name), Some(url), Some(auth), Some(label)) = (p.name, p.url, p.auth, p.label)
         else {
             return Err(ZwiimError::invalid_request(
@@ -527,6 +1006,12 @@ pub async fn connector_create(
     }))
 }
 
+fn resolved_name(resolved: &Resolved) -> String {
+    match &resolved.package {
+        Package::Npm { name, .. } | Package::Pypi { name, .. } => name.clone(),
+    }
+}
+
 // ── connector.catalog.list ───────────────────────────────────────────────
 
 #[derive(Debug, Default, Deserialize)]
@@ -546,6 +1031,22 @@ pub struct CatalogEntryView {
     pub key: Option<CatalogKeyView>,
     /// A connector that isn't revoked was added from this entry.
     pub added: bool,
+    /// A server that runs on the Host's computer (revision 62), whose `url`
+    /// is empty; null for a remote service.
+    pub local: Option<CatalogLocalView>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogLocalView {
+    pub package: PackageView,
+    /// The folders it asks for, to approve when adding it.
+    pub folders: Vec<CatalogFolderView>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CatalogFolderView {
+    pub name: String,
+    pub write: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -611,6 +1112,17 @@ pub async fn connector_catalog_list(
                 auth: auth.into(),
                 key,
                 added: added.contains(&e.id),
+                local: e.local.as_ref().map(|l| CatalogLocalView {
+                    package: package_view(&l.package),
+                    folders: l
+                        .folders
+                        .iter()
+                        .map(|f| CatalogFolderView {
+                            name: f.name.clone(),
+                            write: f.write,
+                        })
+                        .collect(),
+                }),
             }
         })
         .collect();
@@ -644,6 +1156,27 @@ pub struct RegistryEntryView {
     pub available: bool,
     /// Why not, in plain words.
     pub reason: Option<String>,
+    /// The package it runs on the Host's computer (revision 62), when it has
+    /// no address; `url` is then null.
+    pub local: Option<RegistryLocalView>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistryLocalView {
+    pub package: PackageView,
+    /// The settings to ask for: each is a key, by the variable's name.
+    pub env: Vec<RegistryEnvView>,
+    /// The folders it asks for, to approve when adding it.
+    pub folders: Vec<CatalogFolderView>,
+    /// Settings of the entry that Zwiim doesn't pass on.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegistryEnvView {
+    pub name: String,
+    pub required: bool,
+    pub secret: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -686,12 +1219,53 @@ pub async fn connector_registry_search(
         .await
         .map_err(registry_error)?;
     let now = chrono::Utc::now();
+    // A package runs only where this Host has local connectors.
+    let no_sandbox = match state.connectors().await.local() {
+        Some(_) => None,
+        None => Some(
+            seatbelt::supported()
+                .err()
+                .map_or("Local connectors aren't available on this Host", |why| {
+                    why.0
+                }),
+        ),
+    };
     let entries = page
         .entries
         .into_iter()
         .map(|e| {
-            let reason = e.unavailable_reason(now);
+            let mut reason = e.unavailable_reason(now);
+            if let (None, Some(_), Some(why)) = (&reason, &e.local, no_sandbox) {
+                reason = Some(why.to_string());
+            }
+            let local = e.local.as_ref().map(|l| RegistryLocalView {
+                package: PackageView {
+                    kind: kind_name(l.kind).into(),
+                    name: l.name.clone(),
+                    version: l.version.clone(),
+                },
+                env: l
+                    .env
+                    .iter()
+                    .filter(|v| v.asked())
+                    .map(|v| RegistryEnvView {
+                        name: v.name.clone(),
+                        required: v.required,
+                        secret: v.secret,
+                    })
+                    .collect(),
+                folders: l
+                    .folders
+                    .iter()
+                    .map(|name| CatalogFolderView {
+                        name: name.clone(),
+                        write: true,
+                    })
+                    .collect(),
+                note: l.note.clone(),
+            });
             RegistryEntryView {
+                local,
                 available: reason.is_none(),
                 reason,
                 headers: e
@@ -753,6 +1327,45 @@ pub struct ImportCandidateView {
     pub reason: Option<String>,
     /// The connector that already reaches this address.
     pub added_as: Option<String>,
+    /// What a program started with `npx` or `uvx` would be added as
+    /// (revision 62).
+    pub local: Option<ImportLocalView>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportLocalView {
+    /// `version` is null when the settings name none: look up the latest with
+    /// `connector.package.resolve` and show it to confirm.
+    pub package: ImportPackageView,
+    /// Its arguments, with `{folder:<name>}` for each folder.
+    pub args: Vec<String>,
+    /// The folders it was given, to approve (path as the settings have it).
+    pub folders: Vec<ImportFolderView>,
+    /// The environment settings it takes, each kept as a key.
+    pub keys: Vec<ImportKeyView>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportPackageView {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub name: String,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportFolderView {
+    pub name: String,
+    pub path: String,
+    pub write: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ImportKeyView {
+    pub name: String,
+    /// The settings have a value, which goes to the keychain. When false the
+    /// user types one in, and sends it as `secrets`.
+    pub has_value: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -790,10 +1403,24 @@ async fn taken(state: &AppState) -> Result<Vec<Taken>, ZwiimError> {
         else {
             continue;
         };
-        if let Runtime::McpHttp { url, .. } = &definition.runtime {
-            if let Some(address) = import::normalize(url) {
+        match &definition.runtime {
+            Runtime::McpHttp { url, .. } => {
+                if let Some(address) = import::normalize(url) {
+                    taken.push(Taken {
+                        address: Some(address),
+                        package: None,
+                        name: definition.display.name,
+                    });
+                }
+            }
+            Runtime::McpStdio(stdio) => {
+                let (kind, name) = match &stdio.package {
+                    Package::Npm { name, .. } => ("npm", name),
+                    Package::Pypi { name, .. } => ("pypi", name),
+                };
                 taken.push(Taken {
-                    address,
+                    address: None,
+                    package: Some((kind, name.clone(), stdio.args.clone())),
                     name: definition.display.name,
                 });
             }
@@ -805,7 +1432,16 @@ async fn taken(state: &AppState) -> Result<Vec<Taken>, ZwiimError> {
 /// Reads the agents' files on a blocking thread.
 async fn read_agents(state: &AppState) -> Result<import::Read, ZwiimError> {
     let taken = taken(state).await?;
-    tokio::task::spawn_blocking(move || import::read(&taken))
+    // Local servers can be added where this Host runs them.
+    let sandbox = match state.connectors().await.local() {
+        Some(_) => Ok(()),
+        None => Err(seatbelt::supported()
+            .err()
+            .map_or("Local connectors aren't available on this Host", |why| {
+                why.0
+            })),
+    };
+    tokio::task::spawn_blocking(move || import::read(&taken, sandbox))
         .await
         .map_err(internal)
 }
@@ -838,6 +1474,28 @@ pub async fn connector_import_scan(
                     importable: c.importable,
                     reason: c.reason,
                     added_as: c.added_as,
+                    local: c.local.map(|l| ImportLocalView {
+                        package: ImportPackageView {
+                            kind: l.kind.into(),
+                            name: l.name,
+                            version: l.version,
+                        },
+                        args: l.args,
+                        folders: l
+                            .folders
+                            .into_iter()
+                            .map(|f| ImportFolderView {
+                                name: f.name,
+                                path: f.path,
+                                write: f.write,
+                            })
+                            .collect(),
+                        keys: l
+                            .keys
+                            .into_iter()
+                            .map(|(name, has_value)| ImportKeyView { name, has_value })
+                            .collect(),
+                    }),
                 }
             })
             .collect(),
@@ -850,6 +1508,97 @@ pub async fn connector_import_scan(
             })
             .collect(),
     }))
+}
+
+/// Adds a program found in an agent's settings as a local connector: the
+/// package at the version the settings pin, or the one the user confirmed,
+/// looked up again for its hashes.
+async fn import_local(
+    state: &AppState,
+    found: &import::Found,
+    plan: &import::stdio::LocalPlan,
+    item: &ImportItem,
+) -> Result<Created, ZwiimError> {
+    let version = match (&plan.version, &item.version) {
+        (Some(pinned), Some(asked)) if pinned != asked => {
+            return Err(ZwiimError::invalid_input(
+                "The settings pin another version than that",
+            ))
+        }
+        (Some(pinned), _) => Some(pinned.clone()),
+        (None, asked) => asked.clone(),
+    };
+    let local = local_host(state).await?;
+    let resolved = local
+        .resolve(plan.kind, &plan.name, version.as_deref())
+        .await
+        .map_err(package_error)?;
+    if let Some(bin) = &plan.bin {
+        if plan.kind == PackageKind::Npm && !resolved.bins.contains(bin) {
+            return Err(ZwiimError::invalid_input(format!(
+                "The package has no command {bin:?}"
+            )));
+        }
+    }
+    let mut choices = local_choices(item.folders.as_deref(), item.secrets.as_ref())?;
+    for folder in &choices.folders {
+        if !plan.folders.iter().any(|f| f.name == folder.name) {
+            return Err(ZwiimError::invalid_input(format!(
+                "The server has no folder named {:?}",
+                folder.name
+            )));
+        }
+    }
+    // What the settings hold, then what the user typed over or beside it.
+    let typed = std::mem::take(&mut choices.secrets);
+    for key in &plan.keys {
+        if let Some(value) = &key.value {
+            choices
+                .secrets
+                .insert(key.name.clone(), value.expose().to_string());
+        }
+    }
+    for (name, value) in typed {
+        if !plan.keys.iter().any(|key| key.name == name) {
+            return Err(ZwiimError::invalid_input(format!(
+                "The server takes no key named {name}"
+            )));
+        }
+        choices.secrets.insert(name, value);
+    }
+    let server = LocalConnector {
+        name: found.candidate.name.clone(),
+        description: resolved.description,
+        package: resolved.package,
+        bin: plan.bin.clone(),
+        args: plan.args.clone(),
+        env: plan.env.clone(),
+        folders: plan
+            .folders
+            .iter()
+            .map(|f| FolderSlot {
+                name: f.name.clone(),
+                // The agent's file doesn't say whether the server writes, so
+                // it may be allowed to. What it is allowed is the person's
+                // choice, which starts as read-only.
+                write: true,
+            })
+            .collect(),
+        keys: plan.keys.iter().map(|k| k.name.clone()).collect(),
+        trust: Trust::User,
+        source: SourceKind::User,
+        source_ref: Some(found.source_ref()),
+    };
+    state
+        .connectors()
+        .await
+        .create_local(
+            server,
+            item.label.as_deref().unwrap_or(DEFAULT_LABEL),
+            choices,
+        )
+        .await
+        .map_err(create_error)
 }
 
 /// The most servers one `connector.import.apply` takes.
@@ -869,6 +1618,17 @@ pub struct ImportItem {
     pub label: Option<String>,
     #[serde(default)]
     pub remove_from_agents: bool,
+    /// For a program started with `npx` or `uvx` whose settings name no
+    /// version: the one the user confirmed (revision 62).
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Where the user approved each folder it was given (revision 62).
+    #[serde(default)]
+    pub folders: Option<Vec<FolderParams>>,
+    /// The keys the settings don't hold, by variable name; one the settings
+    /// do hold may be replaced (revision 62).
+    #[serde(default)]
+    pub secrets: Option<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -929,7 +1689,7 @@ pub async fn connector_import_apply(
     let mut done = std::collections::HashSet::new();
     let mut results = Vec::new();
     for item in p.imports {
-        let key = item.key;
+        let key = item.key.clone();
         let Some(found) = read.find(&key) else {
             results.push(import_failed(
                 key,
@@ -938,7 +1698,7 @@ pub async fn connector_import_apply(
             ));
             continue;
         };
-        let Some(plan) = found.plan.as_ref().filter(|_| found.candidate.importable) else {
+        if !found.candidate.importable {
             let reason = found
                 .candidate
                 .reason
@@ -946,9 +1706,13 @@ pub async fn connector_import_apply(
                 .unwrap_or_else(|| "Zwiim can't import that server".into());
             results.push(import_failed(key, "not_importable", reason));
             continue;
-        };
+        }
         // Two servers at one address in one import would be one connector twice.
-        if !done.insert(found.address.clone()) {
+        if found
+            .address
+            .as_ref()
+            .is_some_and(|address| !done.insert(address.clone()))
+        {
             results.push(import_failed(
                 key,
                 "not_importable",
@@ -956,18 +1720,30 @@ pub async fn connector_import_apply(
             ));
             continue;
         }
-        let created = match connectors
-            .create_imported(
-                plan.server.clone(),
-                &found.source_ref(),
-                item.label.as_deref().unwrap_or(DEFAULT_LABEL),
-                plan.secret.as_ref().map(import::Secret::expose),
-            )
-            .await
-        {
+        let created = if let Some(local) = &found.local {
+            import_local(&state, found, local, &item).await
+        } else if let Some(plan) = &found.plan {
+            if item.version.is_some() || item.folders.is_some() || item.secrets.is_some() {
+                Err(ZwiimError::invalid_input(
+                    "Versions, folders and keys are for a local server",
+                ))
+            } else {
+                connectors
+                    .create_imported(
+                        plan.server.clone(),
+                        &found.source_ref(),
+                        item.label.as_deref().unwrap_or(DEFAULT_LABEL),
+                        plan.secret.as_ref().map(import::Secret::expose),
+                    )
+                    .await
+                    .map_err(create_error)
+            }
+        } else {
+            Err(ZwiimError::invalid_input("Zwiim can't import that server"))
+        };
+        let created = match created {
             Ok(created) => created,
             Err(e) => {
-                let e = create_error(e);
                 results.push(import_failed(key, e.code, e.message));
                 continue;
             }
@@ -1001,6 +1777,352 @@ pub async fn connector_import_apply(
         });
     }
     Ok(Json(ImportApplyResult { results }))
+}
+
+// ── local connectors (revision 62) ───────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageResolveParams {
+    #[serde(rename = "type")]
+    pub kind: PackageType,
+    pub name: String,
+    /// An exact version; the latest when left out.
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PackageResolveResult {
+    /// The version looked up (the pin's hashes stay in the Host).
+    pub package: PackageView,
+    /// The commands the package offers, to pick from. For a PyPI package, one
+    /// named like it: the registry doesn't list a release's commands.
+    pub bins: Vec<String>,
+    pub description: Option<String>,
+}
+
+/// `connector.package.resolve {type, name, version?}` →
+/// `{package, bins, description}`: looks the package up in npm or PyPI, so a
+/// form can show the version it would add. `not_found` for no such package or
+/// version, `package_unsupported` for a PyPI package with no wheel,
+/// `package_unavailable` when the registry can't be reached,
+/// `stdio_requires_sandbox` where local connectors aren't offered. Paired
+/// devices may ask: it changes nothing.
+pub async fn connector_package_resolve(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<PackageResolveParams>,
+) -> ZResult<PackageResolveResult> {
+    let name = p.name.trim();
+    if name.is_empty() || name.len() > 214 {
+        return Err(ZwiimError::invalid_input("Name a package"));
+    }
+    let local = local_host(&state).await?;
+    let resolved = local
+        .resolve(p.kind.into(), name, p.version.as_deref().map(str::trim))
+        .await
+        .map_err(package_error)?;
+    Ok(Json(PackageResolveResult {
+        package: package_view(&resolved.package),
+        bins: resolved.bins,
+        description: resolved.description,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FoldersSetParams {
+    pub connector_id: String,
+    pub folders: Vec<FolderParams>,
+}
+
+/// `connector.folders.set {connector_id, folders: [{name, path?, write?}]}` →
+/// `{connector}`: the folders the user approves for the connector's slots,
+/// replacing what it had (a slot left out, or with no `path`, is no longer
+/// approved). Each path is made absolute and its links resolved; the disk, the
+/// user's home folder, keys, system files and Zwiim's own data are refused
+/// with `invalid_input` and the reason. Running servers keep the folders they
+/// started with; validate the connector to start it afresh. Only on the Host
+/// itself: it decides what a program may read.
+pub async fn connector_folders_set(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<FoldersSetParams>,
+) -> ZResult<ConnectorResult> {
+    host_only(principal)?;
+    let connector = store::connector(&state.db.conn, &p.connector_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(not_found)?;
+    if matches!(
+        connector.status,
+        store::ConnectorStatus::Revoking | store::ConnectorStatus::Revoked
+    ) {
+        return Err(ZwiimError::new(
+            StatusCode::CONFLICT,
+            "connector_unavailable",
+            format!("The connector is {}", connector.status),
+        ));
+    }
+    let definition = store::definition(&state.db.conn, &connector.definition_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| internal("a connector's definition is gone"))?;
+    if !matches!(definition.runtime, Runtime::McpStdio(_)) {
+        return Err(ZwiimError::invalid_input(
+            "Only a local connector has folders",
+        ));
+    }
+    let choices = local_choices(Some(&p.folders), None)?;
+    let mut approved: Vec<(String, PathBuf, bool)> = Vec::new();
+    for choice in &choices.folders {
+        if !definition
+            .security
+            .filesystem
+            .iter()
+            .any(|slot| slot.name == choice.name)
+        {
+            return Err(ZwiimError::invalid_input(format!(
+                "The server has no folder named {:?}",
+                choice.name
+            )));
+        }
+        if approved.iter().any(|(name, _, _)| name == &choice.name) {
+            return Err(ZwiimError::invalid_input(format!(
+                "{:?} is chosen twice",
+                choice.name
+            )));
+        }
+        if let Some(path) = &choice.path {
+            let path =
+                approve_folder(path).map_err(|e| ZwiimError::invalid_input(e.to_string()))?;
+            approved.push((choice.name.clone(), path, choice.write));
+        }
+    }
+    store::set_folders(&state.db.conn, &p.connector_id, &approved)
+        .await
+        .map_err(internal)?;
+    state.connectors().await.announce(&p.connector_id);
+    Ok(Json(ConnectorResult {
+        connector: view_of(&state, &p.connector_id).await?,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointParams {
+    pub connector_id: String,
+    pub origin: String,
+}
+
+/// An origin changed for a local connector: refused as `invalid_input` when it
+/// isn't one the connector may be given.
+async fn endpoint_change(
+    state: &AppState,
+    p: EndpointParams,
+    allow: bool,
+) -> ZResult<ConnectorResult> {
+    let connectors = state.connectors().await;
+    let changed = if allow {
+        connectors.allow_endpoint(&p.connector_id, &p.origin).await
+    } else {
+        connectors
+            .remove_allowed_endpoint(&p.connector_id, &p.origin)
+            .await
+    };
+    match changed {
+        Ok(()) => {}
+        Err(StoreError::ConnectorNotFound(_)) => return Err(not_found()),
+        Err(StoreError::Definition(e)) => return Err(ZwiimError::invalid_input(e.to_string())),
+        Err(e) => return Err(internal(e)),
+    }
+    Ok(Json(ConnectorResult {
+        connector: view_of(state, &p.connector_id).await?,
+    }))
+}
+
+/// `connector.endpoint.allow {connector_id, origin}` → `{connector}`: lets a
+/// local connector's server reach `origin` (a refused one from its
+/// `blocked_hosts`), from its next connection on, without credentials. The
+/// origin leaves `blocked_hosts` and is listed in `allowed_hosts`. Only a
+/// local connector takes one (`invalid_input`). Only on the Host itself: it
+/// decides where a program may connect.
+pub async fn connector_endpoint_allow(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<EndpointParams>,
+) -> ZResult<ConnectorResult> {
+    host_only(principal)?;
+    endpoint_change(&state, p, true).await
+}
+
+/// `connector.endpoint.remove {connector_id, origin}` → `{connector}`: takes
+/// back an origin `connector.endpoint.allow` allowed; one the definition lists
+/// stays. Only on the Host itself.
+pub async fn connector_endpoint_remove(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<EndpointParams>,
+) -> ZResult<ConnectorResult> {
+    host_only(principal)?;
+    endpoint_change(&state, p, false).await
+}
+
+/// A runtime a local connector runs on: Node for npm packages, uv for PyPI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeView {
+    /// `ready`, `missing`, `installing` (downloading for Zwiim) or `paused`
+    /// (the download stopped; install again to resume).
+    pub state: String,
+    /// The version in use, when `ready`.
+    pub version: Option<String>,
+    /// `user` (the computer's own) or `zwiim` (Zwiim's private copy), when
+    /// `ready`.
+    pub source: Option<String>,
+    /// What it needs, e.g. `Node 22.21 or later`, when `missing`.
+    pub need: Option<String>,
+    /// The user's version when it is too old, when `missing`.
+    pub found: Option<String>,
+    /// Bytes downloaded, when `installing` or `paused`.
+    pub done: Option<u64>,
+    /// Bytes to download, when known.
+    pub total: Option<u64>,
+    /// Why the last install failed, when `missing`.
+    pub error: Option<String>,
+}
+
+pub fn runtime_view(kind: RuntimeKind, report: RuntimeReport) -> RuntimeView {
+    let mut view = RuntimeView {
+        state: String::new(),
+        version: None,
+        source: None,
+        need: None,
+        found: None,
+        done: None,
+        total: None,
+        error: report.error,
+    };
+    match report.state {
+        RuntimeState::Ready(found) => {
+            view.state = "ready".into();
+            view.version = Some(found.version.to_string());
+            view.source = Some(if found.private { "zwiim" } else { "user" }.into());
+        }
+        RuntimeState::Missing { need, found } => {
+            view.state = "missing".into();
+            view.need = Some(need);
+            view.found = found;
+        }
+        RuntimeState::Installing { done, total } => {
+            view.state = "installing".into();
+            view.need = Some(kind.need().into());
+            (view.done, view.total) = (Some(done), total);
+        }
+        RuntimeState::Paused { done, total } => {
+            view.state = "paused".into();
+            view.need = Some(kind.need().into());
+            (view.done, view.total) = (Some(done), total);
+        }
+    }
+    view
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeStatusParams {}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RuntimeStatusResult {
+    /// Whether this Host runs local connectors at all.
+    pub supported: bool,
+    /// Why not, when it doesn't.
+    pub reason: Option<String>,
+    pub node: RuntimeView,
+    pub uv: RuntimeView,
+}
+
+/// `connector.runtime.status {}` → `{supported, reason, node, uv}`: the
+/// runtimes local connectors run on, the computer's own when new enough, else
+/// Zwiim's private copy if it has installed one. Paired devices may ask.
+pub async fn connector_runtime_status(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(_): ZJson<RuntimeStatusParams>,
+) -> ZResult<RuntimeStatusResult> {
+    let local = state.connectors().await.local();
+    let report = |kind: RuntimeKind| {
+        let local = local.clone();
+        async move {
+            match local {
+                Some(local) => runtime_view(kind, local.runtime_report(kind).await),
+                None => runtime_view(
+                    kind,
+                    RuntimeReport {
+                        state: RuntimeState::Missing {
+                            need: kind.need().into(),
+                            found: None,
+                        },
+                        error: None,
+                    },
+                ),
+            }
+        }
+    };
+    Ok(Json(RuntimeStatusResult {
+        supported: local.is_some(),
+        reason: seatbelt::supported().err().map(|why| why.0.to_string()),
+        node: report(RuntimeKind::Node).await,
+        uv: report(RuntimeKind::Uv).await,
+    }))
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeName {
+    Node,
+    Uv,
+}
+
+impl From<RuntimeName> for RuntimeKind {
+    fn from(name: RuntimeName) -> Self {
+        match name {
+            RuntimeName::Node => RuntimeKind::Node,
+            RuntimeName::Uv => RuntimeKind::Uv,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeInstallParams {
+    pub runtime: RuntimeName,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RuntimeInstallResult {
+    pub runtime: String,
+    pub state: RuntimeView,
+}
+
+/// `connector.runtime.install {runtime: "node" | "uv"}` →
+/// `{runtime, state}`: starts downloading Zwiim's own pinned copy, checked
+/// against its hash, into Zwiim's data folder; or continues a `paused`
+/// download. It answers at once (`state` is `installing`); progress and the
+/// end come as `connector.runtime.updated {runtime, state}` on the host feed.
+/// Nothing starts for a runtime that is `ready` or already `installing`. Only
+/// on the Host itself: it downloads software onto the computer.
+pub async fn connector_runtime_install(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<RuntimeInstallParams>,
+) -> ZResult<RuntimeInstallResult> {
+    host_only(principal)?;
+    let local = local_host(&state).await?;
+    let kind = RuntimeKind::from(p.runtime);
+    let report = local.start_runtime_install(kind).await;
+    Ok(Json(RuntimeInstallResult {
+        runtime: kind.name().into(),
+        state: runtime_view(kind, report),
+    }))
 }
 
 // ── connector.validate ───────────────────────────────────────────────────
@@ -1042,12 +2164,17 @@ pub async fn connector_validate(
 pub struct SetSecretParams {
     pub connector_id: String,
     pub secret: String,
+    /// Which key to replace, by its name in `local.keys`; a connector with
+    /// one key needs none.
+    #[serde(default)]
+    pub field: Option<String>,
 }
 
-/// `connector.set_secret {connector_id, secret}` →
+/// `connector.set_secret {connector_id, secret, field?}` →
 /// `{connector, validation_error}`, like `connector.create`. Replaces a
 /// wrong, expired or rotated key and connects again; the connector, its
-/// label and tools are kept. Only on the Host itself.
+/// label and tools are kept. `field` picks one of a local connector's keys;
+/// the others stay. Only on the Host itself.
 pub async fn connector_set_secret(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -1056,7 +2183,7 @@ pub async fn connector_set_secret(
     host_only(principal)?;
     let connectors = state.connectors().await;
     connectors
-        .set_secret(&p.connector_id, &p.secret)
+        .set_secret(&p.connector_id, &p.secret, p.field.as_deref())
         .await
         .map_err(validate_error)?;
     let validation_error = connectors
@@ -1085,7 +2212,7 @@ pub async fn connector_revoke(
     ZJson(p): ZJson<ConnectorParams>,
 ) -> ZResult<ConnectorResult> {
     match state.connectors().await.revoke(&p.connector_id).await {
-        Ok(()) | Err(RevokeError::WaitingForStore(_)) => {}
+        Ok(()) | Err(RevokeError::WaitingForStore(_) | RevokeError::WaitingForFiles(_)) => {}
         Err(RevokeError::NotFound(_)) => return Err(not_found()),
         Err(RevokeError::Store(e)) => return Err(internal(e)),
     }

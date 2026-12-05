@@ -488,7 +488,7 @@ impl Connectors {
     }
 
     /// Session `session_id` ended: what it allowed for itself goes with it.
-    pub fn end_session(&self, session_id: &str) {
+    pub(super) fn forget_session_allows(&self, session_id: &str) {
         self.asking
             .session_allows
             .lock()

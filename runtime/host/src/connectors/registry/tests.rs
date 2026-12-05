@@ -9,8 +9,9 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use super::{Registry, RegistryError, MAX_BODY};
-use crate::connectors::definition::{Auth, Runtime, SourceKind, Trust};
+use crate::connectors::definition::{Auth, Package, Runtime, SourceKind, Trust};
 use crate::connectors::egress::NetworkClass;
+use crate::connectors::local::PackageKind;
 
 /// A server entry as the Registry lists it.
 pub(crate) fn server(name: &str, version: &str, remotes: Value) -> Value {
@@ -218,7 +219,10 @@ fn static_field(raw: Value) -> (String, String) {
     let Auth::Static { fields } = definition_of(raw).unwrap().auth else {
         panic!("static auth");
     };
-    (fields[0].header.clone(), fields[0].format.clone())
+    (
+        fields[0].header.clone().unwrap(),
+        fields[0].format.clone().unwrap(),
+    )
 }
 
 fn with_headers(headers: Value) -> Value {
@@ -326,7 +330,7 @@ fn entries_zwiim_cannot_connect_to_say_why() {
     packages["server"]["packages"] = json!([{ "registryType": "npm", "identifier": "pkg" }]);
     assert_eq!(
         definition_of(packages).unwrap_err(),
-        "It runs a program on your computer, which Zwiim doesn't support yet"
+        "It runs a program on your computer that Zwiim can't run. Zwiim runs npm and PyPI packages"
     );
     assert_eq!(
         definition_of(server("com.example/none", "1.0.0", json!([]))).unwrap_err(),
@@ -515,4 +519,206 @@ async fn an_oversized_answer_is_refused() {
         fake.registry().search("x", None).await.unwrap_err(),
         RegistryError::Unavailable("the Registry's answer is larger than Zwiim reads".into())
     );
+}
+
+// ── packages ─────────────────────────────────────────────────────────────
+
+fn package_server(packages: Value) -> super::Entry {
+    let mut raw = server("com.example/pkg", "1.2.3", Value::Null);
+    raw["server"]["packages"] = packages;
+    entry_of(raw)
+}
+
+fn npm_pin() -> Package {
+    use base64::Engine;
+    Package::Npm {
+        name: "@example/pkg".into(),
+        version: "1.2.3".into(),
+        integrity: format!(
+            "sha512-{}",
+            base64::engine::general_purpose::STANDARD.encode([5u8; 64])
+        ),
+    }
+}
+
+#[test]
+fn registry_npm_package_addable() {
+    let entry = package_server(json!([{
+        "registryType": "npm",
+        "identifier": "@example/pkg",
+        "version": "1.2.3",
+        "transport": { "type": "stdio" },
+        "packageArguments": [
+            { "type": "positional", "value": "serve" },
+            { "type": "positional", "valueHint": "target_dir", "isRequired": true },
+            { "type": "named", "name": "--verbose", "value": "1" }
+        ],
+        "environmentVariables": [
+            { "name": "EXAMPLE_API_KEY", "isRequired": true, "isSecret": true },
+            { "name": "EXAMPLE_REGION", "isRequired": false, "default": "eu" },
+            { "name": "EXAMPLE_TEAM", "isRequired": false }
+        ]
+    }]));
+    assert_eq!(entry.unavailable_reason(Utc::now()), None);
+    let local = entry.local.as_ref().unwrap();
+    assert_eq!(
+        (local.kind, local.name.as_str(), local.version.as_str()),
+        (PackageKind::Npm, "@example/pkg", "1.2.3")
+    );
+    assert_eq!(local.args, ["serve"]);
+    assert!(local
+        .note
+        .as_deref()
+        .unwrap()
+        .starts_with("2 of its settings"));
+    let asked: Vec<_> = local
+        .env
+        .iter()
+        .filter(|e| e.asked())
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(asked, ["EXAMPLE_API_KEY", "EXAMPLE_TEAM"]);
+
+    // Required keys are keys; an optional one only when the person gave it.
+    let server = entry.local_connector(npm_pin(), &[]).unwrap();
+    assert_eq!(server.keys, ["EXAMPLE_API_KEY"]);
+    assert_eq!(
+        (server.trust, server.source),
+        (Trust::Registry, SourceKind::Registry)
+    );
+    assert_eq!(server.source_ref.as_deref(), Some("com.example/pkg@1.2.3"));
+    assert_eq!(server.env[0].name, "EXAMPLE_REGION");
+    assert_eq!(server.env[0].value, "eu");
+    let with_team = entry
+        .local_connector(npm_pin(), &["EXAMPLE_TEAM".to_string()])
+        .unwrap();
+    assert_eq!(with_team.keys, ["EXAMPLE_API_KEY", "EXAMPLE_TEAM"]);
+    // Nothing of it reaches the network until the person allows a host.
+    let definition = crate::connectors::definition::from_local(server, Utc::now()).unwrap();
+    assert!(definition.security.endpoints.is_empty());
+}
+
+#[test]
+fn a_pypi_package_is_addable_and_the_rest_say_why_not() {
+    let pypi = package_server(json!([{
+        "registryType": "pypi", "identifier": "mcp-server-fetch", "version": "2025.4.7"
+    }]));
+    assert_eq!(pypi.unavailable_reason(Utc::now()), None);
+    assert_eq!(pypi.local.as_ref().unwrap().kind, PackageKind::Pypi);
+
+    // Not an exact version, another registry, another registry type,
+    // not over stdio, a value to fill in: none of these runs.
+    for package in [
+        json!({ "registryType": "npm", "identifier": "pkg", "version": "^1.0.0" }),
+        json!({ "registryType": "npm", "identifier": "pkg", "version": "1.0.0",
+                "registryBaseUrl": "https://npm.evil.example" }),
+        json!({ "registryType": "oci", "identifier": "ghcr.io/x/y:1" }),
+        json!({ "registryType": "npm", "identifier": "pkg", "version": "1.0.0",
+                "transport": { "type": "streamable-http" } }),
+        json!({ "registryType": "npm", "identifier": "pkg", "version": "1.0.0",
+                "environmentVariables": [{ "name": "URL", "value": "https://{tenant}.example.com" }] }),
+    ] {
+        let entry = package_server(json!([package.clone()]));
+        assert!(entry.local.is_none(), "{package}");
+        assert_eq!(
+            entry.unavailable_reason(Utc::now()).as_deref(),
+            Some("It runs a program on your computer that Zwiim can't run. Zwiim runs npm and PyPI packages"),
+            "{package}"
+        );
+    }
+    // The first usable package is the one.
+    let second = package_server(json!([
+        { "registryType": "oci", "identifier": "x" },
+        { "registryType": "npm", "identifier": "pkg", "version": "1.0.0" },
+    ]));
+    assert_eq!(second.local.as_ref().unwrap().name, "pkg");
+}
+
+#[test]
+fn an_address_wins_over_a_package_and_a_literal_path_argument_is_refused() {
+    let mut both = server(
+        "com.example/both",
+        "1.0.0",
+        json!([http("https://mcp.example.com/mcp", json!([]))]),
+    );
+    both["server"]["packages"] =
+        json!([{ "registryType": "npm", "identifier": "pkg", "version": "1.0.0" }]);
+    let entry = entry_of(both);
+    assert!(entry.local.is_none());
+    assert!(entry.definition(Utc::now()).is_ok());
+
+    let path = package_server(json!([{
+        "registryType": "npm", "identifier": "pkg", "version": "1.0.0",
+        "packageArguments": [{ "type": "positional", "value": "/Users/x" }]
+    }]));
+    assert_eq!(
+        path.unavailable_reason(Utc::now()).as_deref(),
+        Some("Zwiim can't use its settings")
+    );
+}
+
+#[test]
+fn a_required_filepath_becomes_a_folder_the_person_approves() {
+    let entry = package_server(json!([{
+        "registryType": "npm",
+        "identifier": "@example/pkg",
+        "version": "1.2.3",
+        "transport": { "type": "stdio" },
+        "packageArguments": [
+            { "type": "positional", "valueHint": "target dir", "format": "filepath", "isRequired": true },
+            { "type": "named", "name": "--cache", "format": "filepath", "isRequired": true },
+            { "type": "positional", "valueHint": "extra", "format": "filepath", "isRequired": false },
+            { "type": "positional", "valueHint": "text", "isRequired": true },
+            { "type": "positional", "value": "serve", "format": "string" }
+        ],
+        "environmentVariables": [
+            { "name": "EXAMPLE_HOME", "format": "filepath", "isRequired": true },
+            { "name": "EXAMPLE_LOGS", "format": "filepath", "isRequired": false },
+            { "name": "EXAMPLE_API_KEY", "isRequired": true, "isSecret": true }
+        ]
+    }]));
+    assert_eq!(entry.unavailable_reason(Utc::now()), None);
+    let local = entry.local.as_ref().unwrap();
+    assert_eq!(
+        local.args,
+        ["{folder:target_dir}", "--cache", "{folder:cache}", "serve"]
+    );
+    assert_eq!(local.folders, ["target_dir", "cache", "EXAMPLE_HOME"]);
+    // The optional path, the plain hint and the optional variable aren't passed on.
+    assert!(local
+        .note
+        .as_deref()
+        .unwrap()
+        .starts_with("3 of its settings"));
+    // A path is never asked for as a key.
+    let asked: Vec<_> = local
+        .env
+        .iter()
+        .filter(|e| e.asked())
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(asked, ["EXAMPLE_API_KEY"]);
+
+    let server = entry.local_connector(npm_pin(), &[]).unwrap();
+    assert_eq!(server.keys, ["EXAMPLE_API_KEY"]);
+    assert_eq!(server.env[0].name, "EXAMPLE_HOME");
+    assert_eq!(server.env[0].value, "{folder:EXAMPLE_HOME}");
+    let slots: Vec<_> = server.folders.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(slots, ["target_dir", "cache", "EXAMPLE_HOME"]);
+    let definition = crate::connectors::definition::from_local(server, Utc::now()).unwrap();
+    assert_eq!(definition.security.filesystem.len(), 3);
+
+    // Two paths with one hint get two folders.
+    let twice = package_server(json!([{
+        "registryType": "npm", "identifier": "pkg", "version": "1.0.0",
+        "packageArguments": [
+            { "type": "positional", "valueHint": "dir", "format": "filepath", "isRequired": true },
+            { "type": "positional", "valueHint": "dir", "format": "filepath", "isRequired": true }
+        ]
+    }]));
+    assert_eq!(
+        twice.local.as_ref().unwrap().args,
+        ["{folder:dir}", "{folder:dir_2}"]
+    );
+    assert_eq!(twice.unavailable_reason(Utc::now()), None);
 }

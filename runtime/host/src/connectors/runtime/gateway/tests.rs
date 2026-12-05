@@ -11,7 +11,7 @@ use super::super::tests::oauth::signed_in;
 use super::super::tests::{service, setup, setup_with, Setup};
 use super::super::{
     AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, Connectors, McpFactory,
-    NoCards, UpstreamFactory,
+    NoCards, OpenScope, UpstreamFactory,
 };
 
 use crate::connectors::approvals::{self, ApprovalStatus};
@@ -332,7 +332,7 @@ struct Unsent {
 impl Unsent {
     fn new(failing: usize) -> Arc<Self> {
         Arc::new(Self {
-            inner: McpFactory::new(Arc::new(SystemResolver)),
+            inner: McpFactory::new(Arc::new(SystemResolver), None),
             failing,
             down: Arc::default(),
             opened: AtomicUsize::new(0),
@@ -344,11 +344,16 @@ impl Unsent {
 impl UpstreamFactory for Unsent {
     async fn open(
         &self,
+        connector_id: &str,
         definition: &ConnectorDefinition,
         endpoints: Vec<EndpointRule>,
         source: Arc<dyn CredentialSource>,
+        scope: OpenScope,
     ) -> Result<Arc<dyn Upstream>, ConnectorError> {
-        let inner = self.inner.open(definition, endpoints, source).await?;
+        let inner = self
+            .inner
+            .open(connector_id, definition, endpoints, source, scope)
+            .await?;
         let n = self.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Arc::new(FailsFirst {
             inner,
@@ -929,7 +934,7 @@ async fn a_session_allow_lasts_until_the_session_ends() {
         Some("session_grant")
     );
 
-    setup.connectors.end_session("s1");
+    setup.connectors.end_session("s1").await;
     let call = spawn_echo(&setup, session(cards.clone()), "three");
     answer(&setup, &cards.nth(1).await, ApprovalAnswer::Deny)
         .await

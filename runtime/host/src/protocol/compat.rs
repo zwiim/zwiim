@@ -905,7 +905,70 @@ use serde::{Deserialize, Serialize};
 /// says why one failed, and the connector stays). Both operations are only for
 /// the Host itself (`permission_denied` for a paired device), as they read and
 /// may change its user's files. `connector.import`.
-pub const PROTOCOL_REVISION: u32 = 61;
+///
+/// 62 (local connectors, capability `connector.stdio`): connectors that run a
+/// program from npm or PyPI on the Host's computer, inside a sandbox that
+/// reaches the network only through the Host's own proxy. The capability is
+/// advertised only where that sandbox exists (macOS with `sandbox-exec`);
+/// elsewhere the operations below answer `stdio_requires_sandbox` (409), and
+/// the others' local rows say "Local connectors need macOS". Each connector
+/// gains `local` (null for a remote one): `{package: {type, name, version},
+/// bin, state_scope, install, install_error, folders: [{name, path, write,
+/// can_write}], keys: [name], blocked_hosts: [{origin, count, last_at}], allowed_hosts,
+/// runtime_needed: {runtime, need, found} | null}`. `install` is `none`,
+/// `installing`, `installed` or `failed` (then `install_error` says why;
+/// validating again tries again from what was downloaded); a `path` is null
+/// until approved; `runtime_needed` is set while the Node or uv it runs on
+/// isn't `ready`. Hashes never leave the Host, and a client never sends one.
+/// A local connector whose server can't start is kept as `error`, and the
+/// code of `validation_error` (a 409 `connector.validate` answers the same
+/// codes) says what to do: `runtime_missing`, `folders_needed`,
+/// `credential_missing`, `install_failed`, `stdio_requires_sandbox`.
+///
+/// `connector.package.resolve {type: "npm" | "pypi", name, version?}` returns
+/// `{package: {type, name, version}, bins, description}` (the latest version
+/// when none is named); `not_found`, `package_unsupported` (a PyPI package
+/// with no wheel) and `package_unavailable` (502) are its refusals.
+/// `connector.create {package: {type, name, version}, name?, label?, bin?,
+/// args?, env?: [{name, value}], folders?: [{name, path?, write?}], secrets?:
+/// {VARIABLE: value}}` adds one: the Host looks the exact version up again and
+/// pins it, `folders` name the folders `{folder:<name>}` in `args` and `env`
+/// values stand for (a literal path is `invalid_input`) and `secrets` are
+/// keys given to the server as those environment variables, kept in the
+/// keychain. `folders` (with a `path` for each the user approved) and
+/// `secrets` also go with `catalog_id` and `registry` for a local entry.
+/// `connector.set_secret` takes an optional `field`, one of `local.keys`, to
+/// replace that key and leave the others (a connector with several keys needs
+/// it; one without keeps working as before, so the revision stays 62).
+/// `connector.folders.set {connector_id, folders}` replaces the approved
+/// folders and returns `{connector}`; a folder that holds keys, system files
+/// or Zwiim's data, or is the home folder or the disk, is `invalid_input`.
+/// `connector.endpoint.allow {connector_id, origin}` and
+/// `connector.endpoint.remove {connector_id, origin}` let a local connector's
+/// server reach an origin it was refused (a `blocked_hosts` row), or take it
+/// back, and return `{connector}`. These three, and `connector.runtime.install`,
+/// are only for the Host itself (`permission_denied`).
+/// `connector.runtime.status {}` returns `{supported, reason, node, uv}`,
+/// each `{state: ready | missing | installing | paused, version, source: user |
+/// zwiim, need, found, done, total, error}`. `connector.runtime.install
+/// {runtime: "node" | "uv"}` starts downloading Zwiim's own pinned copy (or
+/// continues a `paused` one) and returns `{runtime, state}` at once; the host
+/// feed publishes `connector.runtime.updated {runtime, state}` as it goes and
+/// when it ends, and a client lists the connectors again when a runtime
+/// becomes `ready`.
+///
+/// Catalog entries gain `local: {package, folders: [{name, write}]} | null`
+/// (their `url` is empty): `filesystem`, `fetch` and `memory`. Registry
+/// entries that run an npm or PyPI package gain `local: {package, env:
+/// [{name, required, secret}], folders: [{name, write}], note}` (`folders`
+/// are the required `filepath` arguments and variables, to approve) (their `url` is null) and are
+/// `available` where local connectors are. An import candidate that runs
+/// `npx` or `uvx` is importable with `local: {package: {type, name,
+/// version | null}, args, folders: [{name, path, write}], keys: [{name,
+/// has_value}]}`: `connector.import.apply` items take `version` (when the
+/// settings name none), `folders` and `secrets` (the keys the settings don't
+/// hold). `connector.stdio`.
+pub const PROTOCOL_REVISION: u32 = 62;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -913,7 +976,7 @@ pub const MIN_CLIENT_REVISION: u32 = 1;
 
 /// Optional features this Host serves, in Zwiim vocabulary. Clients ignore
 /// names they do not know and degrade to "limited" for names they need but
-/// do not find.
+/// do not find. [`capabilities`] adds the ones that depend on the computer.
 pub const CAPABILITIES: &[&str] = &[
     "workspace.browse",
     "workspace.worktrees",
@@ -992,6 +1055,16 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.registry",
     "connector.import",
 ];
+
+/// What this Host serves: [`CAPABILITIES`], and `connector.stdio` where local
+/// connectors can be sandboxed.
+pub fn capabilities() -> Vec<&'static str> {
+    let mut all = CAPABILITIES.to_vec();
+    if crate::connectors::local::seatbelt::supported().is_ok() {
+        all.push("connector.stdio");
+    }
+    all
+}
 
 /// What a client says about itself. Every field is optional so a partial or
 /// newer introduction still parses.
@@ -1226,6 +1299,17 @@ mod tests {
         assert!(PROTOCOL_REVISION >= 58);
         assert!(CAPABILITIES.contains(&"agent.custom"));
         assert!(CAPABILITIES.contains(&"host.recent_projects"));
+    }
+
+    #[test]
+    fn local_connectors_are_revision_62_and_a_capability_only_where_sandboxed() {
+        const _: () = assert!(PROTOCOL_REVISION >= 62);
+        // Not in the fixed list: it depends on this computer.
+        assert!(!CAPABILITIES.contains(&"connector.stdio"));
+        assert_eq!(
+            capabilities().contains(&"connector.stdio"),
+            crate::connectors::local::seatbelt::supported().is_ok()
+        );
     }
 
     #[test]

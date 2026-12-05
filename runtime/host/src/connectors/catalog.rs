@@ -12,8 +12,9 @@ use serde::Deserialize;
 use url::Url;
 
 use super::definition::{
-    oauth_auth, static_auth, Auth, ConnectorDefinition, DefinitionError, Display, Endpoint,
-    Purpose, Runtime, Security, Source, SourceKind, Trust, ZCD_VERSION,
+    oauth_auth, static_auth, Auth, ConnectorDefinition, DefinitionError, Display, Endpoint, EnvVar,
+    FolderSlot, Package, Purpose, Runtime, Security, Source, SourceKind, StateScope, StdioRuntime,
+    Trust, ZCD_VERSION,
 };
 use super::egress::NetworkClass;
 
@@ -34,8 +35,29 @@ pub struct CatalogEntry {
     pub name: String,
     /// One plain line on what an agent can do with it.
     pub description: String,
+    /// Empty for a local server, which has `local` instead.
+    #[serde(default)]
     pub url: String,
     pub auth: CatalogAuth,
+    /// A server that runs on this computer, from a package pinned here.
+    #[serde(default)]
+    pub local: Option<CatalogLocal>,
+}
+
+/// How a local entry runs: the same pieces as a definition's stdio runtime.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogLocal {
+    pub package: Package,
+    #[serde(default)]
+    pub bin: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<EnvVar>,
+    /// The folders it asks for. The person picks where each one is.
+    #[serde(default)]
+    pub folders: Vec<FolderSlot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -73,6 +95,9 @@ impl CatalogEntry {
     /// second account of the same service shares nothing with the first:
     /// its id is the entry's id and a random suffix.
     pub fn definition(&self, now: DateTime<Utc>) -> Result<ConnectorDefinition, DefinitionError> {
+        if let Some(local) = &self.local {
+            return self.local_definition(local, now);
+        }
         let url = Url::parse(&self.url)
             .map_err(|_| DefinitionError::Invalid(format!("{}: the URL isn't a URL", self.id)))?;
         let (auth, credentials) = match &self.auth {
@@ -103,6 +128,56 @@ impl CatalogEntry {
                     credentials,
                 }],
                 filesystem: Vec::new(),
+                network_class: NetworkClass::Public,
+            },
+            source: Source {
+                kind: SourceKind::Catalog,
+                reference: Some(self.id.clone()),
+                imported_at: now,
+            },
+        };
+        definition.validate()?;
+        Ok(definition)
+    }
+}
+
+impl CatalogEntry {
+    /// A local entry runs a package the catalog pins, with no network until
+    /// the person allows a host. It is the only kind that may keep one child
+    /// for every session; none of these needs to.
+    fn local_definition(
+        &self,
+        local: &CatalogLocal,
+        now: DateTime<Utc>,
+    ) -> Result<ConnectorDefinition, DefinitionError> {
+        if !self.url.is_empty() || self.auth != CatalogAuth::None {
+            return Err(DefinitionError::Invalid(format!(
+                "{}: a local entry has no address and takes no key",
+                self.id
+            )));
+        }
+        let definition = ConnectorDefinition {
+            zcd_version: ZCD_VERSION,
+            id: format!("{}_{}", self.id, uuid::Uuid::new_v4().simple()),
+            version: "1".into(),
+            display: Display {
+                name: self.name.clone(),
+                description: Some(self.description.clone()),
+                icon: None,
+            },
+            publisher: None,
+            trust: Trust::CatalogVerified,
+            runtime: Runtime::McpStdio(StdioRuntime {
+                package: local.package.clone(),
+                bin: local.bin.clone(),
+                args: local.args.clone(),
+                env: local.env.clone(),
+                state_scope: StateScope::Session,
+            }),
+            auth: Auth::None,
+            security: Security {
+                endpoints: Vec::new(),
+                filesystem: local.folders.clone(),
                 network_class: NetworkClass::Public,
             },
             source: Source {

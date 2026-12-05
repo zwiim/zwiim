@@ -39,7 +39,7 @@ export function ConnectorsButton({ workspaceId }: { workspaceId: string }) {
   return (
     <>
       {/* An icon with the count on its corner; the name and the tooltip say the count too. */}
-      <Tooltip content={here ? `Connectors · ${here} on here` : "Connectors"}>
+      <Tooltip content={here ? `Connectors, ${here} on here` : "Connectors"}>
         <Button
           size="icon-sm"
           variant="ghost"

@@ -158,6 +158,20 @@ export type HostErrorCode =
   | "oauth_discovery"
   /** `connector.validate`: the connector's definition changed since it was connected; connect it again. */
   | "definition_changed"
+  /** A local connector's operation on a Host that can't sandbox (revision 62, no capability `connector.stdio`). */
+  | "stdio_requires_sandbox"
+  /** A local connector's first connection: Node or uv isn't there, or is too old (`connector.runtime.install`; revision 62). */
+  | "runtime_missing"
+  /** A local connector's first connection: a folder it asks for isn't approved (`connector.folders.set`; revision 62). */
+  | "folders_needed"
+  /** A local connector's first connection: a key it takes isn't saved (revision 62). */
+  | "credential_missing"
+  /** A local connector's first connection: its package couldn't be installed; try again (revision 62). */
+  | "install_failed"
+  /** `connector.package.resolve` / `connector.create`: a PyPI package with no wheel can't be added (revision 62). */
+  | "package_unsupported"
+  /** `connector.package.resolve` / `connector.create`: the package registry can't be reached (revision 62). */
+  | "package_unavailable"
   /** `session.respond` `connector_approval`: the answer names another call (revision 49). */
   | "approval_mismatch"
   /** `session.respond` `connector_approval`: already answered; `details.decided_by` is `host` or `device`. */
@@ -2194,6 +2208,12 @@ export type HostFeedEvent = { seq: number } & (
    * failed, a check, a revoke). Not in the snapshot; `connector.list` is the truth.
    */
   | { type: "connector.updated"; payload: { connector: Connector } }
+  /**
+   * Revision 62: Node or uv downloading for Zwiim (`connector.runtime.install`),
+   * as it goes and when it ends (`ready`, `paused`, or `missing` with `error`).
+   * When one becomes `ready`, list the connectors again. Not in the snapshot.
+   */
+  | { type: "connector.runtime.updated"; payload: { runtime: RuntimeName; state: RuntimeState } }
   /** Capability `playbooks`: an item parked on an outward approval (spec 8.5.1). */
   | { type: "run.approval_requested"; payload: PendingApproval }
   /** Capability `playbooks`: the approval no longer waits (answered, stopped, or its item moved on). */
@@ -2527,6 +2547,94 @@ export interface Connector {
   tools_used: number;
   /** The user's switch: off, agents are shown none of its tools (revision 51). */
   enabled: boolean;
+  /** What only a local connector has; `null` for a remote one. Absent before revision 62. */
+  local?: LocalConnector | null;
+}
+
+/** An npm or PyPI package, by exact version (revision 62). The Host holds its hashes; a client never sends one. */
+export interface PackageRef {
+  type: "npm" | "pypi";
+  name: string;
+  version: string;
+}
+
+/** A local connector (revision 62): a program from a package, run in Zwiim's sandbox on the Host's computer. */
+export interface LocalConnector {
+  package: PackageRef;
+  /** The command it runs, when its definition names one. */
+  bin: string | null;
+  /** `session`: one child per Zwiim session. */
+  state_scope: "session" | "connection";
+  install: "none" | "installing" | "installed" | "failed";
+  /** Why it is `failed`; validating again tries again from what was downloaded. */
+  install_error: string | null;
+  folders: LocalFolder[];
+  /** The names of its keys (environment variables), never their values; send one as `field` to `connector.set_secret`. Absent on a Host from before this was added. */
+  keys?: string[];
+  /** Origins its server tried to reach and was refused, latest first: show them with Allow. */
+  blocked_hosts: { origin: string; count: number; last_at: string }[];
+  /** Origins the user allowed it to reach, each with Remove. */
+  allowed_hosts: string[];
+  /** Set while the Node or uv it runs on isn't ready. */
+  runtime_needed: { runtime: RuntimeName; need: string; found: string | null } | null;
+}
+
+/** A folder a local server asks for. */
+export interface LocalFolder {
+  name: string;
+  /** The approved folder; `null` until approved. */
+  path: string | null;
+  /** The user's choice once approved, else what the server asks for. */
+  write: boolean;
+  /** The server may write to it; when false there is no switch to offer. */
+  can_write: boolean;
+}
+
+export type RuntimeName = "node" | "uv";
+
+/** Node or uv as local connectors run on it (revision 62). */
+export interface RuntimeState {
+  /** `installing` is Zwiim downloading its own copy; `paused` stopped part way, install again to resume. */
+  state: "ready" | "missing" | "installing" | "paused";
+  version: string | null;
+  /** `user` is the computer's own, `zwiim` the private copy; when `ready`. */
+  source: "user" | "zwiim" | null;
+  /** What it needs, e.g. `Node 22.21 or later`. */
+  need: string | null;
+  /** The user's version when it is too old. */
+  found: string | null;
+  /** Bytes downloaded, when `installing` or `paused`. */
+  done: number | null;
+  total: number | null;
+  /** Why the last install failed, when `missing`. */
+  error: string | null;
+}
+
+/** A folder for a slot, as the user approved it (revision 62). Without `path` the slot waits for approval. */
+export interface FolderChoice {
+  name: string;
+  path?: string;
+  /** Default true. */
+  write?: boolean;
+}
+
+/** What `connector.create` takes for a local server from npm or PyPI (revision 62, capability `connector.stdio`); never beside the form's fields. */
+export interface NewPackageConnector {
+  /** Exact version, from `connector.package.resolve`; the Host looks the hashes up again. */
+  package: PackageRef;
+  /** Defaults to the package's name. */
+  name?: string;
+  label?: string;
+  /** Which command of the package to run, when it has several. */
+  bin?: string;
+  /** Literal arguments; `{folder:<name>}` stands for a folder of `folders`. A literal path is refused. */
+  args?: string[];
+  /** Plain settings; keys go in `secrets`. */
+  env?: { name: string; value: string }[];
+  /** The folders it takes: they name its slots here. */
+  folders?: FolderChoice[];
+  /** Keys by the environment variable each is given as; they name its key fields here. Kept in the keychain. */
+  secrets?: Record<string, string>;
 }
 
 /** What `connector.create` takes: a remote server added by URL. */
@@ -2548,6 +2656,8 @@ export interface NewCatalogConnector {
   label?: string;
   /** The key, required for a `key` entry. */
   secret?: string;
+  /** A local entry's folders, where the user approved them (revision 62). */
+  folders?: FolderChoice[];
 }
 
 /** A service the Host knows by name (revision 61, capability `connector.catalog`). */
@@ -2563,6 +2673,8 @@ export interface CatalogEntry {
   key: { header: string; format: string; hint: string; hint_url: string | null } | null;
   /** A connector that isn't revoked was added from this entry. */
   added: boolean;
+  /** A server that runs on the Host's computer (`url` is empty); needs capability `connector.stdio`. Absent before revision 62. */
+  local?: { package: PackageRef; folders: { name: string; write: boolean }[] } | null;
 }
 
 /** What `connector.create` takes for a server from the MCP Registry (revision 61); never beside the form's fields or `catalog_id`. */
@@ -2573,6 +2685,10 @@ export interface NewRegistryConnector {
   label?: string;
   /** The key, required when the entry has a secret header. */
   secret?: string;
+  /** For an entry that runs a package: its keys by variable name (`local.env`); revision 62. */
+  secrets?: Record<string, string>;
+  /** For an entry that runs a package: its folders (`local.folders`), where the user approved them; revision 62. */
+  folders?: FolderChoice[];
 }
 
 /** A server in the official MCP Registry (revision 61, capability `connector.registry`). */
@@ -2590,6 +2706,16 @@ export interface RegistryEntry {
   /** False when Zwiim can't add it yet; `reason` says why in plain words. */
   available: boolean;
   reason: string | null;
+  /** The package it runs on the Host's computer, when it has no address (`url` is null). Absent before revision 62. */
+  local?: {
+    package: PackageRef;
+    /** The settings to ask for; each is a key, sent in `secrets` by its name. */
+    env: { name: string; required: boolean; secret: boolean }[];
+    /** The folders it asks for (its required path arguments and variables): approve each, sent in `folders` by name. */
+    folders?: { name: string; write: boolean }[];
+    /** Settings of the entry Zwiim doesn't pass on. */
+    note: string | null;
+  } | null;
 }
 
 /** A server found in one of the Host user's agents' settings (revision 61, capability `connector.import`). No key is in it. */
@@ -2609,6 +2735,30 @@ export interface ImportCandidate {
   reason: string | null;
   /** The connector that already reaches this address. */
   added_as: string | null;
+  /** What a program started with `npx` or `uvx` would be added as. Absent before revision 62. */
+  local?: {
+    /** `version` is null when the settings name none: look up the latest with `connector.package.resolve` and show it to confirm. */
+    package: { type: "npm" | "pypi"; name: string; version: string | null };
+    /** Its arguments, with `{folder:<name>}` for each folder. */
+    args: string[];
+    /** The folders it was given, `path` as the settings have it, to approve. */
+    folders: { name: string; path: string; write: boolean }[];
+    /** Environment settings, each kept as a key; without `has_value` the user types it in. */
+    keys: { name: string; has_value: boolean }[];
+  } | null;
+}
+
+/** One server to import by its scan `key` (revision 61). */
+export interface ImportItem {
+  key: string;
+  label?: string;
+  remove_from_agents?: boolean;
+  /** For an `npx`/`uvx` server whose settings name no version: the one the user confirmed (revision 62). */
+  version?: string;
+  /** Where the user approved each of its `local.folders` (revision 62). */
+  folders?: FolderChoice[];
+  /** The keys the settings don't hold, by variable name (revision 62). */
+  secrets?: Record<string, string>;
 }
 
 /** What importing one server came to (revision 61). */
@@ -3312,9 +3462,44 @@ export interface Operations {
    * sign-in itself; any of the form's fields beside either is `invalid_input`.
    */
   "connector.create": [
-    NewConnector | NewCatalogConnector | NewRegistryConnector,
+    NewConnector | NewCatalogConnector | NewRegistryConnector | NewPackageConnector,
     { connector: Connector; validation_error: { code: string; message: string } | null },
   ];
+  /**
+   * Look a package up in npm or PyPI (revision 62, capability
+   * `connector.stdio`): the exact version a form would add (the latest when
+   * none is named) and the commands it offers. Hashes stay in the Host.
+   * `not_found`, `package_unsupported` or `package_unavailable` when it can't.
+   */
+  "connector.package.resolve": [
+    { type: "npm" | "pypi"; name: string; version?: string },
+    { package: PackageRef; bins: string[]; description: string | null },
+  ];
+  /**
+   * Replace a local connector's approved folders (revision 62): a slot left
+   * out, or sent with no `path`, is no longer approved. A folder that holds
+   * keys or system files, or is the home folder, is `invalid_input` with the
+   * reason. Validate the connector afterwards to start it. Only on the Host itself.
+   */
+  "connector.folders.set": [{ connector_id: string; folders: FolderChoice[] }, { connector: Connector }];
+  /**
+   * Let a local connector's server reach `origin` (a `blocked_hosts` row),
+   * from its next connection on (revision 62). Only on the Host itself.
+   */
+  "connector.endpoint.allow": [{ connector_id: string; origin: string }, { connector: Connector }];
+  /** Take back an origin `connector.endpoint.allow` allowed (revision 62). Only on the Host itself. */
+  "connector.endpoint.remove": [{ connector_id: string; origin: string }, { connector: Connector }];
+  /** Node and uv as local connectors run on them (revision 62). Paired devices may ask. */
+  "connector.runtime.status": [
+    Record<string, never>,
+    { supported: boolean; reason: string | null; node: RuntimeState; uv: RuntimeState },
+  ];
+  /**
+   * Download Zwiim's own pinned Node or uv, or continue a `paused` download
+   * (revision 62). Answers at once; progress and the end are
+   * `connector.runtime.updated` events. Only on the Host itself.
+   */
+  "connector.runtime.install": [{ runtime: RuntimeName }, { runtime: RuntimeName; state: RuntimeState }];
   /** The built-in services, in the order to show them (revision 61, capability `connector.catalog`). */
   "connector.catalog.list": [Record<string, never>, { entries: CatalogEntry[] }];
   /**
@@ -3344,17 +3529,19 @@ export interface Operations {
    * agent that had it. Only on the Host itself (`permission_denied`).
    */
   "connector.import.apply": [
-    { imports: { key: string; label?: string; remove_from_agents?: boolean }[] },
+    { imports: ImportItem[] },
     { results: ImportResult[] },
   ];
   /** Connect afresh and list the server's tools. */
   "connector.validate": [{ connector_id: string }, { connector: Connector; changes: ConnectorToolChanges }];
   /**
    * Replace a wrong, expired or rotated key on the same connector and
-   * connect again; answers like `connector.create`. Only on the Host itself.
+   * connect again; answers like `connector.create`. `field` names one of a
+   * local connector's `local.keys` to replace and leave the others; without
+   * it, the connector's one key. Only on the Host itself.
    */
   "connector.set_secret": [
-    { connector_id: string; secret: string },
+    { connector_id: string; secret: string; field?: string },
     { connector: Connector; validation_error: { code: string; message: string } | null },
   ];
   /** Unusable at once; still `revoking` while the keychain is locked, and calling again retries. */
@@ -3798,6 +3985,10 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "connector.grant.allow_all",
   "connector.tool.set_enabled",
   "connector.tool_budget.set",
+  "connector.folders.set",
+  "connector.endpoint.allow",
+  "connector.endpoint.remove",
+  "connector.runtime.install",
   "connector.set_enabled",
   "connector.sign_in.start",
   "connector.sign_in.cancel",

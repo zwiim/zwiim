@@ -4,8 +4,9 @@
 //! touched when the user asks, and then only to remove that one server.
 //!
 //! Only what a connector can carry is importable: a Streamable HTTP server at
-//! a public https address that takes no key or one literal key. Anything else
-//! is listed with the reason, so the user sees why. No secret value leaves
+//! a public https address that takes no key or one literal key, or a program
+//! started with `npx` or `uvx` (see [`stdio`]). Anything else is listed with
+//! the reason, so the user sees why. No secret value leaves
 //! this module except into [`Plan`], which goes straight to the keychain;
 //! what a client sees is a [`Candidate`], and a key in an address is never
 //! shown.
@@ -17,6 +18,9 @@ use serde_json::Value;
 use url::Url;
 
 use super::definition::{self, DefinitionError, UserAuth, UserConnector};
+use stdio::{LocalCandidate, LocalPlan};
+
+pub mod stdio;
 use super::egress::NetworkClass;
 use crate::commands::mcp::{self, EntryTable, McpAppType};
 
@@ -87,6 +91,8 @@ pub struct Candidate {
     pub reason: Option<String>,
     /// The connector that already reaches this address.
     pub added_as: Option<String>,
+    /// What an `npx` or `uvx` server would be added as.
+    pub local: Option<LocalCandidate>,
 }
 
 /// An agent whose settings couldn't be read.
@@ -136,8 +142,10 @@ pub struct Found {
     /// Its name in each agent's file (the same in all of them).
     pub server_id: String,
     pub agents: Vec<Holder>,
-    /// `Some` when `candidate.importable`.
+    /// `Some` when `candidate.importable` and it is a remote server.
     pub plan: Option<Plan>,
+    /// `Some` when `candidate.importable` and it is a local one.
+    pub local: Option<LocalPlan>,
     /// The address, normalized, for telling a second import of it apart.
     pub address: Option<String>,
 }
@@ -166,10 +174,13 @@ impl Read {
     }
 }
 
-/// A connector that isn't revoked, by the address it reaches.
+/// A connector that isn't revoked, by the address it reaches or, for a local
+/// one, the package it runs.
 #[derive(Clone, Debug)]
 pub struct Taken {
-    pub address: String,
+    pub address: Option<String>,
+    /// `(kind as [`stdio::kind_name`], package name, arguments)`.
+    pub package: Option<(&'static str, String, Vec<String>)>,
     pub name: String,
 }
 
@@ -184,8 +195,9 @@ pub fn normalize(url: &str) -> Option<String> {
 }
 
 /// Reads every agent's settings and sorts out what could be imported.
+/// `sandbox` says why local servers can't run here, when they can't.
 /// Blocking: it reads files.
-pub fn read(taken: &[Taken]) -> Read {
+pub fn read(taken: &[Taken], sandbox: Result<(), &'static str>) -> Read {
     struct Variant {
         classified: Classified,
         agents: Vec<Holder>,
@@ -228,18 +240,38 @@ pub fn read(taken: &[Taken]) -> Read {
                 address,
                 credential,
                 outcome,
+                local,
                 ..
             } = variant.classified;
             let (mut plan, mut reason) = match outcome {
                 Ok(plan) => (Some(plan), None),
                 Err(reason) => (None, Some(reason)),
             };
-            let added_as = address
-                .as_ref()
-                .and_then(|a| taken.iter().find(|t| &t.address == a))
+            let local_candidate = local.as_ref().map(LocalPlan::candidate);
+            let mut local = local;
+            if local.is_some() {
+                reason = None;
+            }
+            if let (Some(_), Err(why)) = (&local, sandbox) {
+                local = None;
+                reason = Some(why.to_string());
+            }
+            let added_as = taken
+                .iter()
+                .find(|t| {
+                    let same_address = address.is_some() && t.address == address;
+                    let same_package = match (&local_candidate, &t.package) {
+                        (Some(c), Some((kind, name, args))) => {
+                            c.kind == *kind && &c.name == name && &c.args == args
+                        }
+                        _ => false,
+                    };
+                    same_address || same_package
+                })
                 .map(|t| t.name.clone());
             if let Some(name) = &added_as {
                 plan = None;
+                local = None;
                 reason = Some(format!("Already added as {name}"));
             }
             let name: String = id.chars().take(MAX_NAME).collect();
@@ -254,13 +286,15 @@ pub fn read(taken: &[Taken]) -> Read {
                     url,
                     transport,
                     credential,
-                    importable: plan.is_some(),
+                    importable: plan.is_some() || local.is_some(),
                     reason,
                     added_as,
+                    local: local_candidate,
                 },
                 server_id: id.clone(),
                 agents: variant.agents,
                 plan,
+                local,
                 address,
             });
         }
@@ -333,7 +367,10 @@ struct Classified {
     credential: Credential,
     /// What two entries must share to be one server.
     identity: String,
+    /// What a remote server is added as, or why it can't be.
     outcome: Result<Plan, String>,
+    /// What an `npx` or `uvx` server is added as.
+    local: Option<LocalPlan>,
 }
 
 fn classify(spec: &Value) -> Classified {
@@ -345,17 +382,18 @@ fn classify(spec: &Value) -> Classified {
         _ => Transport::Http,
     };
     if transport == Transport::Stdio {
+        let (local, outcome) = match stdio::plan(spec) {
+            Ok(plan) => (Some(plan), Err(String::new())),
+            Err(reason) => (None, Err(reason)),
+        };
         return Classified {
             transport,
             url: None,
             address: None,
             credential: Credential::None,
-            identity: format!("stdio:{}", text("command").unwrap_or_default()),
-            outcome: Err(
-                "It runs a program on this computer, which needs local servers, \
-                 coming later"
-                    .into(),
-            ),
+            identity: stdio::identity(spec),
+            outcome,
+            local,
         };
     }
     let raw_url = raw_url.unwrap_or_default();
@@ -374,6 +412,7 @@ fn classify(spec: &Value) -> Classified {
                  instead"
                     .into(),
             ),
+            local: None,
         };
     }
     let Ok(parsed) = Url::parse(raw_url) else {
@@ -384,6 +423,7 @@ fn classify(spec: &Value) -> Classified {
             credential,
             identity: format!("{}:{raw_url}", transport.as_str()),
             outcome: Err("Its address isn't a valid one".into()),
+            local: None,
         };
     };
     let embeds_something = !parsed.username().is_empty()
@@ -483,6 +523,7 @@ fn classify(spec: &Value) -> Classified {
         credential,
         identity,
         outcome,
+        local: None,
     }
 }
 

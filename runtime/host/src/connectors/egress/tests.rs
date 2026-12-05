@@ -646,6 +646,41 @@ async fn discovery_follows_a_cross_origin_redirect_once_checked() {
 }
 
 #[tokio::test]
+async fn get_sends_its_headers_to_the_redirect_target_and_reads_in_chunks() {
+    let other = serve(Router::new().route(
+        "/file",
+        get(|headers: AxumHeaders| async move {
+            headers
+                .get(header::RANGE)
+                .map(|v| v.as_bytes().to_vec())
+                .unwrap_or_default()
+        }),
+    ))
+    .await;
+    let other_origin = format!("http://127.0.0.1:{}", other.port());
+    let (start, origin) = redirecting_to(format!("{other_origin}/file")).await;
+    let guard = EgressGuard::new(vec![local(&origin), local(&other_origin)], resolver(&[]));
+    let client = EgressHttpClient::new(Arc::new(guard)).unwrap();
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::RANGE, "bytes=7-".parse().unwrap());
+    let mut response = client.get(url(&start), headers).await.unwrap();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        body.extend_from_slice(&chunk);
+    }
+    assert_eq!(body, b"bytes=7-");
+
+    // A credential still can't ride along as a header.
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, "Bearer x".parse().unwrap());
+    assert!(matches!(
+        client.get(url(&start), headers).await,
+        Err(EgressError::CredentialHeader(_))
+    ));
+}
+
+#[tokio::test]
 async fn discovery_stops_after_three_redirects() {
     let hops = Arc::new(AtomicUsize::new(0));
     let count = hops.clone();

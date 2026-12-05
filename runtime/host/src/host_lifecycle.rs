@@ -472,6 +472,11 @@ pub async fn drain(state: &AppState) -> DrainReport {
         }
     }
 
+    // Local connectors' servers are killed here, not left to the process's
+    // exit. Only if the connectors were ever made.
+    if let Some(connectors) = state.connectors.get() {
+        connectors.shutdown().await;
+    }
     report.terminals_closed = state.terminal_manager.kill_all();
     report.agents_stopped = state.connection_manager.disconnect_all().await;
     // Connected clients are told the Host is going away and reconnect.

@@ -4,7 +4,7 @@ import { ZwiimClientError, type Connector } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { openLink } from "@/lib/bridge";
 import { errorMessage, useController, useOnline, useRemoteHost } from "@/lib/host-context";
-import { INPUT } from "./parts";
+import { ErrorLine, INPUT } from "./parts";
 
 /** Where a sign-in is. `at` is the connector as the Host last reported it: a newer report (done, or failed) ends it. */
 type Phase =
@@ -59,19 +59,17 @@ export function SignIn({ connector }: { connector: Connector }) {
 
   const clientReady = clientId.trim() !== "";
   return (
-    <div className="bg-warn/10 ring-warn/30 rounded-card space-y-2 p-3 ring-1 ring-inset" role="status">
+    <div className="space-y-2">
       <p className="text-ui">
-        <span className="font-semibold">
-          {keyless
-            ? "This service wants a sign-in."
-            : first
-              ? `${connector.name} needs a sign-in.`
-              : `${connector.name} needs you to sign in again.`}
-        </span>
-        {failure && <span className="text-muted-foreground"> {failure}</span>}
+        {keyless
+          ? "Its service asked for a sign-in."
+          : first
+            ? `${connector.name} signs in with your browser. Agents never see the sign-in.`
+            : `${connector.name} needs you to sign in again.`}
+        {failure && <span className="text-destructive"> {failure}</span>}
       </p>
       {remote ? (
-        <p className="text-muted-foreground text-xs">Sign in on the Host's computer</p>
+        <p className="text-muted-foreground text-xs">Sign in on the Host's computer. This device can't open its browser.</p>
       ) : shown.step === "client" ? (
         <form
           className="space-y-2"
@@ -116,9 +114,8 @@ export function SignIn({ connector }: { connector: Connector }) {
         </form>
       ) : shown.step === "ready" ? (
         <div className="space-y-2">
-          <p className="text-xs">
-            <span className="text-muted-foreground">Signs in at </span>
-            <span className="font-mono">{shown.origins.join(", ")}</span>
+          <p className="text-muted-foreground text-xs">
+            The page opens at <span className="text-foreground font-mono">{shown.origins.join(", ")}</span>.
           </p>
           <div className="flex gap-2">
             <Button
@@ -146,16 +143,12 @@ export function SignIn({ connector }: { connector: Connector }) {
           </Button>
         </div>
       ) : (
-        <Button size="sm" variant="outline" disabled={!online || busy} onClick={() => void start()}>
+        <Button size="sm" disabled={!online || busy} onClick={() => void start()}>
           {busy && <Loader2 className="animate-spin" />}
           {first ? "Sign in" : "Sign in again"}
         </Button>
       )}
-      {error && (
-        <p className="text-destructive text-xs" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

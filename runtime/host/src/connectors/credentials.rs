@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use http::HeaderName;
 
-use super::definition::{Auth, StaticField};
+use super::definition::{Auth, Placement, StaticField};
 use super::egress::Credential;
 use super::oauth;
 use super::store::CredentialStore;
@@ -199,8 +199,21 @@ fn fields(auth: &Auth) -> &[StaticField] {
 
 fn header(field: &StaticField, value: &str) -> Result<Credential, CredentialError> {
     let invalid = || CredentialError::Invalid(field.name.clone());
-    let name = HeaderName::try_from(field.header.as_str()).map_err(|_| invalid())?;
-    Credential::new(name, &field.format.replacen("{}", value, 1)).map_err(|_| invalid())
+    let (Some(name), Some(format)) = (&field.header, &field.format) else {
+        return Err(invalid());
+    };
+    let name = HeaderName::try_from(name.as_str()).map_err(|_| invalid())?;
+    Credential::new(name, &format.replacen("{}", value, 1)).map_err(|_| invalid())
+}
+
+/// Whether `value` can be what `field` carries: a header value, or an
+/// environment variable of a local server's child.
+fn fits(field: &StaticField, value: &str) -> Result<(), CredentialError> {
+    match field.placement {
+        Placement::Header => header(field, value).map(drop),
+        Placement::Env if !value.contains('\0') => Ok(()),
+        Placement::Env => Err(CredentialError::Invalid(field.name.clone())),
+    }
 }
 
 /// Stores the values the user entered for `auth`'s fields. Every value is
@@ -218,6 +231,29 @@ pub fn save_secrets(
             .map_err(CredentialError::StoreUnavailable)?;
     }
     Ok(())
+}
+
+/// Replaces the one value of `auth`'s field `field`, and leaves the others as
+/// they are. A field `auth` hasn't or a value that doesn't fit stores nothing.
+pub fn save_secret(
+    store: &dyn SecretStore,
+    connector_id: &str,
+    auth: &Auth,
+    field: &str,
+    value: &str,
+) -> Result<(), CredentialError> {
+    let field = fields(auth)
+        .iter()
+        .find(|f| f.name == field)
+        .ok_or_else(|| CredentialError::Unknown(field.into()))?;
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(CredentialError::Missing(field.name.clone()));
+    }
+    fits(field, value)?;
+    store
+        .set(&secret_name(connector_id, &field.name), value)
+        .map_err(CredentialError::StoreUnavailable)
 }
 
 /// Whether [`save_secrets`] would take `values` for `auth`, without storing
@@ -244,7 +280,7 @@ fn checked<'a>(
             .map(|v| v.trim())
             .filter(|v| !v.is_empty())
             .ok_or_else(|| CredentialError::Missing(field.name.clone()))?;
-        header(field, value)?;
+        fits(field, value)?;
         checked.push((field, value));
     }
     Ok(checked)
@@ -257,7 +293,11 @@ pub fn credential(
     connector_id: &str,
     auth: &Auth,
 ) -> Result<Option<Credential>, CredentialError> {
-    let Some(field) = fields(auth).first() else {
+    // Environment fields go to a local server's child, not onto a request.
+    let Some(field) = fields(auth)
+        .iter()
+        .find(|f| f.placement == Placement::Header)
+    else {
         return Ok(None);
     };
     let value = store
@@ -265,6 +305,28 @@ pub fn credential(
         .map_err(CredentialError::StoreUnavailable)?
         .ok_or_else(|| CredentialError::Missing(field.name.clone()))?;
     header(field, &value).map(Some)
+}
+
+/// A local server's secrets as its child's environment: each `env` field's
+/// variable name and the value stored for it. A header field is left out, as
+/// [`credential`] leaves out an `env` one.
+pub fn env_secrets(
+    store: &dyn SecretStore,
+    connector_id: &str,
+    auth: &Auth,
+) -> Result<Vec<(String, String)>, CredentialError> {
+    let mut env = Vec::new();
+    for field in fields(auth) {
+        let (Placement::Env, Some(name)) = (field.placement, &field.env) else {
+            continue;
+        };
+        let value = store
+            .get(&secret_name(connector_id, &field.name))
+            .map_err(CredentialError::StoreUnavailable)?
+            .ok_or_else(|| CredentialError::Missing(field.name.clone()))?;
+        env.push((name.clone(), value));
+    }
+    Ok(env)
 }
 
 /// Deletes every stored value of `auth`'s fields; a value already gone is

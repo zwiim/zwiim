@@ -1,7 +1,7 @@
 // Connectors (spec §7.7): outside services agents reach through the Host. The
 // composer's plug opens a dialog with the list on the left (search, + beside
-// it) and the one picked on the right, in three tabs: Overview, Tools and
-// Activity.
+// it) and the one picked on the right: its state in a sentence, what stops
+// it, then Reach, Tools and Activity. + opens the one search to add one.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lock, Plug, Plus, Search } from "lucide-react";
@@ -15,10 +15,9 @@ import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { AddConnector } from "./AddConnector";
 import { ConnectorDetail } from "./ConnectorDetail";
-import { ImportAgents } from "./Import";
 import { display, load, Logo, TONE_TEXT, usage, type Loaded } from "./parts";
 
-/** What the right side shows: a connector, the add form, the import from the agents, or (none yet) the empty state. */
+/** What the right side shows: a connector, the search to add one, the import from the agents, or (none yet) the empty state. */
 type Selected = string | "add" | "import" | null;
 
 export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string; onClose(): void }) {
@@ -61,10 +60,13 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
     () =>
       controller.client.subscribe({
         feed: (u) => {
-          if (u.type === "event" && u.event.type === "connector.updated") update(u.event.payload.connector);
+          if (u.type !== "event") return;
+          if (u.event.type === "connector.updated") update(u.event.payload.connector);
+          // A connector that waited for Node or uv may start now.
+          if (u.event.type === "connector.runtime.updated" && u.event.payload.state.state === "ready") void reload();
         },
       }),
-    [controller, update],
+    [controller, update, reload],
   );
   const updateGrants = useCallback((id: string, grants: ConnectorGrant[]) => {
     setData((d) => d && { ...d, grants: { ...d.grants, [id]: grants } });
@@ -121,9 +123,9 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
               {failed}
             </p>
           )}
-          {empty && <p className="text-muted-foreground px-2 py-2 text-xs">Nothing connected yet.</p>}
+          {empty && <p className="text-muted-foreground px-2 py-2 text-xs">None yet.</p>}
           {here.length > 0 && (
-            <ListSection title={`In ${rootName} · ${here.length}`}>
+            <ListSection title={`In ${rootName}`} count={here.length}>
               {here.map((c) => (
                 <ListItem key={c.connector_id} connector={c} line={usage(c)} selected={selected} onSelect={setSelected} />
               ))}
@@ -136,12 +138,12 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
             </p>
           )}
           {elsewhere.length > 0 && (
-            <ListSection title={`Other workspaces · ${elsewhere.length}`}>
+            <ListSection title="Other workspaces" count={elsewhere.length}>
               {elsewhere.map((c) => (
                 <ListItem
                   key={c.connector_id}
                   connector={c}
-                  line={data?.grants[c.connector_id]?.length ? "other workspaces" : "not allowed yet"}
+                  line={data?.grants[c.connector_id]?.length ? "In other workspaces" : "Not allowed anywhere yet"}
                   selected={selected}
                   onSelect={setSelected}
                 />
@@ -155,31 +157,18 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
         </p>
       </nav>
       <section className="flex min-w-0 flex-1 flex-col">
-        {selected === "add" ? (
+        {selected === "add" || selected === "import" ? (
           <AddConnector
+            key={selected}
             root={root}
             rootName={rootName}
+            start={selected === "import" ? "import_all" : "search"}
             onClose={onClose}
-            onCancel={() => {
-              setSelected(data?.connectors[0]?.connector_id ?? null);
-              addButton.current?.focus();
-            }}
             onAdded={async (c) => {
               await reload();
               setSelected(c.connector_id);
             }}
-            onImport={canImport ? () => setSelected("import") : null}
-          />
-        ) : selected === "import" ? (
-          <ImportAgents
-            root={root}
-            rootName={rootName}
-            onClose={onClose}
-            onCancel={() => {
-              setSelected(data?.connectors[0]?.connector_id ?? null);
-              addButton.current?.focus();
-            }}
-            onDone={async (ids) => {
+            onImported={async (ids) => {
               const d = await reload();
               setSelected(ids[0] ?? d?.connectors[0]?.connector_id ?? null);
               addButton.current?.focus();
@@ -229,10 +218,13 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
   );
 }
 
-function ListSection({ title, children }: { title: string; children: React.ReactNode }) {
+function ListSection({ title, count: n, children }: { title: string; count: number; children: React.ReactNode }) {
   return (
     <div className="pt-2">
-      <h3 className="text-muted-foreground px-2 pt-1 pb-1 text-2xs font-semibold tracking-wider uppercase">{title}</h3>
+      <h3 className="text-muted-foreground flex items-baseline gap-1.5 px-2 pt-1 pb-1 text-xs font-medium">
+        {title}
+        <span className="text-faint tabular-nums"> {n}</span>
+      </h3>
       {children}
     </div>
   );
