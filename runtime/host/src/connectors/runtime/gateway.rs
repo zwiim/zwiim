@@ -360,7 +360,8 @@ impl Connectors {
                 ),
             );
         };
-        if !listed.enabled {
+        // The switch is the agents': an app-only tool has none.
+        if !listed.enabled && listed.tool.for_agents() {
             return rejected(
                 RejectReason::NotExposed,
                 format!(
@@ -370,7 +371,7 @@ impl Connectors {
             );
         }
         let shared = match caller {
-            Caller::Agent => super::offer::for_agents(&listed.tool),
+            Caller::Agent => listed.tool.for_agents(),
             Caller::App => listed.tool.ui.as_ref().is_none_or(|ui| ui.for_app()),
         };
         if !shared {

@@ -387,6 +387,50 @@ async fn an_app_calls_the_tools_shared_with_it_and_shows_no_new_app() {
     assert!(reasons.contains(&Some("not_exposed".into())));
 }
 
+/// Sets connector tool `tool`'s switch for agents straight in the store.
+async fn switch(setup: &Setup, tool: &str, on: bool) {
+    use crate::db::entities::connector_tool;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    connector_tool::Entity::update_many()
+        .col_expr(connector_tool::Column::Enabled, on.into())
+        .filter(connector_tool::Column::ConnectorId.eq(setup.connector.as_str()))
+        .filter(connector_tool::Column::Name.eq(tool))
+        .exec(&setup.db.conn)
+        .await
+        .unwrap();
+}
+
+/// An app-only tool isn't the agents': their switch and their tool budget
+/// leave it alone, so one listed off (as a new tool is) still works for its
+/// app.
+#[tokio::test]
+async fn an_app_only_tool_ignores_the_agents_switch_and_budget() {
+    let fake = FakeMcp::new(Era::Modern);
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+    let id = &setup.connector;
+    let db = &setup.db.conn;
+
+    switch(&setup, "save_scene", true).await;
+    let tools = store::listed(db, id).await.unwrap();
+    let for_agents: u32 = tools
+        .iter()
+        .filter(|t| t.enabled && t.tool.name != "save_scene")
+        .map(|t| t.estimate)
+        .sum();
+    assert_eq!(store::used(&tools), for_agents);
+    assert!(matches!(
+        store::set_tool_enabled(db, id, "save_scene", true).await,
+        Err(store::StoreError::ToolNotFound(_))
+    ));
+
+    switch(&setup, "save_scene", false).await;
+    let output = setup
+        .connectors
+        .call_from_app(&session, id, "save_scene", args("a box"))
+        .await;
+    assert!(!output.is_error, "{}", text(&output));
+}
+
 #[tokio::test]
 async fn an_app_reads_its_connectors_resources() {
     let fake = FakeMcp::new(Era::Modern);

@@ -2364,8 +2364,13 @@ pub async fn connector_tools(
 }
 
 async fn tools_of(state: &AppState, id: &str) -> Result<Vec<ToolView>, ZwiimError> {
+    // The agents' tools: an app-only one is its app's, with no switch.
     let tools = store::listed(&state.db.conn, id).await.map_err(internal)?;
-    Ok(tools.into_iter().map(ToolView::from).collect())
+    Ok(tools
+        .into_iter()
+        .filter(|t| t.tool.for_agents())
+        .map(ToolView::from)
+        .collect())
 }
 
 // ── tool switches ────────────────────────────────────────────────────────

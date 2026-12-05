@@ -666,9 +666,13 @@ pub async fn listed(conn: &impl ConnectionTrait, id: &str) -> Result<Vec<ListedT
         .collect()
 }
 
-/// What connector `id`'s enabled tools take together, about.
+/// What connector `id`'s tools on for agents take together, about.
 pub fn used(tools: &[ListedTool]) -> u32 {
-    tools.iter().filter(|t| t.enabled).map(|t| t.estimate).sum()
+    tools
+        .iter()
+        .filter(|t| t.enabled && t.tool.for_agents())
+        .map(|t| t.estimate)
+        .sum()
 }
 
 /// Turns connector `id`'s tool `tool` on or off for agents. Turning one on
@@ -684,7 +688,7 @@ pub async fn set_tool_enabled(
     let tools = listed(&txn, id).await?;
     let target = tools
         .iter()
-        .find(|t| t.tool.name == tool)
+        .find(|t| t.tool.name == tool && t.tool.for_agents())
         .ok_or_else(|| StoreError::ToolNotFound(tool.into()))?;
     if enabled && !target.enabled {
         let left = budget.saturating_sub(used(&tools));

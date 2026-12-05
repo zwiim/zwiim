@@ -70,6 +70,13 @@ impl ToolUi {
 }
 
 impl ToolDefinition {
+    /// Agents may see and call it: it has no MCP App, or its app shares it
+    /// with the model (`visibility` has `"model"`). One that isn't is its
+    /// app's alone, outside the agents' switch and tool budget.
+    pub fn for_agents(&self) -> bool {
+        self.ui.as_ref().is_none_or(|ui| ui.for_model())
+    }
+
     /// `sha256:<hex>` over every field, so a changed description, schema or
     /// hint is a changed tool. Object keys are sorted, so the hash doesn't
     /// depend on the order a server sent them in.
