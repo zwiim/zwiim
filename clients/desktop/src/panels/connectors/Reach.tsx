@@ -155,6 +155,9 @@ export function Reach({
           />
         )}
         {local ? <SitesLane connector={connector} onConnector={onConnector} /> : <ServiceLane connector={connector} />}
+        {!local && ((connector.blocked_hosts?.length ?? 0) > 0 || (connector.allowed_hosts?.length ?? 0) > 0) && (
+          <SitesLane connector={connector} onConnector={onConnector} forApps />
+        )}
         <KeysLane connector={connector} runner={runner} onConnector={onConnector} onTools={onTools} />
         <Lane kind="agents" title="Agents" summary={where}>
           <Item title="Allowed in">
@@ -199,17 +202,26 @@ export function Reach({
 }
 
 /**
- * Where a local connector's server may connect. It starts with nowhere: the
- * sites allowed are listed with Remove, and the ones it tried and was refused
- * are folded under one line with Review, each then with Allow.
+ * Where a local connector's server may connect, or with `forApps` where a
+ * remote connector's MCP Apps may (its server never goes there). It starts
+ * with nowhere: the sites allowed are listed with Remove, and the ones it
+ * tried and was refused are folded under one line with Review, each then
+ * with Allow.
  */
-function SitesLane({ connector, onConnector }: { connector: Connector; onConnector(c: Connector): void }) {
+function SitesLane({
+  connector,
+  onConnector,
+  forApps = false,
+}: {
+  connector: Connector;
+  onConnector(c: Connector): void;
+  forApps?: boolean;
+}) {
   const controller = useController();
   const online = useOnline();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
-  const local = connector.local!;
   const id = connector.connector_id;
 
   async function change(origin: string, allow: boolean) {
@@ -224,14 +236,23 @@ function SitesLane({ connector, onConnector }: { connector: Connector; onConnect
     setBusy(null);
   }
 
-  const blocked = local.blocked_hosts;
-  const allowed = local.allowed_hosts;
+  const blocked = connector.blocked_hosts ?? connector.local?.blocked_hosts ?? [];
+  const allowed = connector.allowed_hosts ?? connector.local?.allowed_hosts ?? [];
   const tried = blocked.length === 1 ? "1 site tried and was blocked" : `${blocked.length} sites tried and were blocked`;
+  const only = `Only ${allowed.length === 1 ? "this one" : `these ${allowed.length}`}`;
   return (
     <Lane
       kind="sites"
-      title="Sites"
-      summary={allowed.length ? `Only ${allowed.length === 1 ? "this one" : `these ${allowed.length}`}. Changes apply when it next starts` : "None allowed"}
+      title={forApps ? "App sites" : "Sites"}
+      summary={
+        forApps
+          ? allowed.length
+            ? `${only}, for its apps. Apps opened next reach them`
+            : "None allowed for its apps"
+          : allowed.length
+            ? `${only}. Changes apply when it next starts`
+            : "None allowed"
+      }
     >
       {allowed.map((origin) => (
         <Item key={origin} testId={`allowed-${origin}`} title={<span className="font-mono">{hostOf(origin)}</span>}>

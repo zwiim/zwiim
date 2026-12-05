@@ -753,6 +753,28 @@ describe("ConnectorsDialog", () => {
     expect(sites.getByText("https://mcp.linear.app/mcp")).toBeTruthy();
   });
 
+  it("lists what a remote connector's apps were refused, and Allow lets one through for them", async () => {
+    const refused = [{ origin: "https://cdn.example", count: 2, last_at: "2026-12-05T10:00:00Z" }];
+    const { t, state } = connectorHost({ connectors: [connector({ blocked_hosts: refused, allowed_hosts: [] })] });
+    t.handlers["connector.endpoint.allow"] = (p: { origin: string }) => {
+      state.connectors = [connector({ blocked_hosts: [], allowed_hosts: [p.origin] })];
+      return { connector: state.connectors[0] };
+    };
+    await mount(t, "dialog", "closed");
+    const apps = within(screen.getByRole("region", { name: "App sites" }));
+    fireEvent.click(apps.getByRole("button", { name: "Review" }));
+    fireEvent.click(apps.getByRole("button", { name: "Allow cdn.example" }));
+    await tick();
+    expect(ops(t, "connector.endpoint.allow")).toEqual([{ connector_id: "c1", origin: "https://cdn.example" }]);
+    expect(screen.getByTestId("allowed-https://cdn.example").textContent).toContain("cdn.exampleRemove");
+  });
+
+  it("shows no app sites for a remote connector whose apps were refused nothing", async () => {
+    const { t } = connectorHost({ connectors: [connector({ blocked_hosts: [], allowed_hosts: [] })] });
+    await mount(t, "dialog", "closed");
+    expect(screen.queryByRole("region", { name: "App sites" })).toBeNull();
+  });
+
   it("says where the key is kept, and when that is unencrypted on disk", async () => {
     const keychain = connectorHost();
     await mount(keychain.t);
