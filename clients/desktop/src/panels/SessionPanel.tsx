@@ -57,6 +57,8 @@ import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/useP
 import { Button } from "@/components/ui/button";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { offlinePlaceholder } from "@/panels/launch/ConnectionStrip";
+import { AppCards } from "./connector-ui/AppCard";
+import { placeAppCards } from "./connector-ui/cards";
 import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
@@ -810,6 +812,16 @@ function OpenSession({
   // A turn that just ended keeps its list until the history that saves it is read.
   const livePlan = planned && currentPlan(view)?.state === "working";
   const planAt = planned && view && !livePlan ? (rowOf[planTurn(view)] ?? -1) : -1;
+  // The MCP Apps shown in the session, each after the reply it came in; one
+  // of the turn on screen live waits for the history to have that turn.
+  const connectorUi = view?.connectorUi;
+  const appsLive = running || !!view?.settled;
+  const appRows = useMemo(() => {
+    const placed = placeAppCards(connectorUi ?? [], before, rowOf, appsLive);
+    const after = new Map([...placed.after].map(([row, cards]) => [row, <AppCards cards={cards} />] as const));
+    const first = placed.first.length > 0 ? <AppCards cards={placed.first} /> : undefined;
+    return { after, first };
+  }, [connectorUi, before, rowOf, appsLive]);
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
   const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
@@ -1042,6 +1054,8 @@ function OpenSession({
                       carried={i === runningEnd ? carried : 0}
                       card={i === firstUser ? firstCard : undefined}
                       plan={i === planAt ? planRow : undefined}
+                      appsFirst={i === 0 ? appRows.first : undefined}
+                      apps={appRows.after.get(i)}
                     />
                   ))}
                 </div>
@@ -1496,6 +1510,10 @@ interface HistoryRowProps {
   card?: React.ReactNode;
   /** After the turn: the plan it made ("Made a plan · 6 tasks"). */
   plan?: React.ReactNode;
+  /** Before the first turn: the MCP Apps older than every turn. */
+  appsFirst?: React.ReactNode;
+  /** After the turn: the MCP Apps shown in it. */
+  apps?: React.ReactNode;
 }
 
 /**
@@ -1537,11 +1555,14 @@ const HistoryRow = memo(function HistoryRow({
   carried,
   card,
   plan,
+  appsFirst,
+  apps,
 }: HistoryRowProps) {
   const revert = useCallback(() => onRevert?.(index), [onRevert, index]);
   return (
     // Padding, not margin, so the virtualizer's measure includes the space.
     <div ref={measure} data-index={index} className={cn("flex flex-col", gap.replace("mt-", "pt-"))}>
+      {appsFirst}
       <HistoryTurnView
         turn={turn}
         onRevert={onRevert && revert}
@@ -1555,6 +1576,7 @@ const HistoryRow = memo(function HistoryRow({
         userCard={card}
       />
       {plan}
+      {apps}
       {group && <TurnFooter group={group} stateKey={`${turn.turn_id}/footer`} fork={fork} />}
     </div>
   );
