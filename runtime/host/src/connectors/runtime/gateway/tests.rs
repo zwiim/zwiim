@@ -327,6 +327,86 @@ async fn an_app_is_kept_only_for_a_successful_call_in_a_chat() {
         .contains(&"resources/read".to_string()));
 }
 
+/// A drawing connector whose app saves through an app-only tool, and has a
+/// tool only agents may call.
+async fn drawing_with_app_tools(fake: &FakeMcp) -> (Setup, CallSession) {
+    let ui =
+        |visibility: Value| json!({ "ui": { "resourceUri": APP_URI, "visibility": visibility } });
+    let mut draw = tool("draw", "Draws a diagram");
+    draw["_meta"] = json!({ "ui": { "resourceUri": APP_URI } });
+    let mut save = tool("save_scene", "Saves the drawing");
+    save["_meta"] = ui(json!(["app"]));
+    let mut plan = tool("plan", "Plans a diagram");
+    plan["_meta"] = ui(json!(["model"]));
+    fake.set_tools(vec![draw, save, plan]);
+    let setup = active(fake).await;
+    let folder = seed_folder(&setup.db, "/tmp/draw").await;
+    let conversation = seed_conversation(&setup.db, folder, AgentType::ClaudeCode).await;
+    let mut session = anyone();
+    session.conversation_id = Some(conversation);
+    (setup, session)
+}
+
+#[tokio::test]
+async fn an_app_calls_the_tools_shared_with_it_and_shows_no_new_app() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource(APP_URI, MCP_APP_MIME, APP_HTML);
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+    let mut shown = setup.connectors.subscribe_apps();
+    let id = &setup.connector;
+
+    for tool in ["save_scene", "draw"] {
+        let output = setup
+            .connectors
+            .call_from_app(&session, id, tool, args("a box"))
+            .await;
+        assert!(!output.is_error, "{tool}: {}", text(&output));
+        assert_eq!(text(&output), "a box");
+    }
+    let output = setup
+        .connectors
+        .call_from_app(&session, id, "plan", args("a box"))
+        .await;
+    assert!(output.is_error);
+    assert!(
+        text(&output).contains("nothing was sent"),
+        "{}",
+        text(&output)
+    );
+    setup.connectors.apps_settled().await;
+
+    // An app's own calls draw in that app: none is kept as a new one.
+    assert!(shown.try_recv().is_err());
+    assert_eq!(calls(&fake), 2);
+    let reasons: Vec<_> = records(&setup)
+        .await
+        .iter()
+        .map(|r| r.reason.clone())
+        .collect();
+    assert_eq!(reasons.iter().filter(|r| r.is_none()).count(), 2);
+    assert!(reasons.contains(&Some("not_exposed".into())));
+}
+
+#[tokio::test]
+async fn an_app_reads_its_connectors_resources() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource("ui://draw/shapes.json", "application/json", "[1,2]");
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+
+    let read = setup
+        .connectors
+        .read_for_app(&session, &setup.connector, "ui://draw/shapes.json")
+        .await
+        .unwrap();
+    assert_eq!(read.text, "[1,2]");
+    assert_eq!(read.mime_type.as_deref(), Some("application/json"));
+    assert!(setup
+        .connectors
+        .read_for_app(&session, &setup.connector, "ui://draw/missing")
+        .await
+        .is_err());
+}
+
 #[tokio::test]
 async fn a_tool_the_snapshot_lacks_is_never_sent() {
     let fake = FakeMcp::new(Era::Modern);

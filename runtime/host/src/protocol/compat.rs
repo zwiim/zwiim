@@ -984,7 +984,12 @@ use serde::{Deserialize, Serialize};
 /// under its connector's endpoint rules and with no password, which the
 /// app's webview sends all its traffic through; null for a paired device.
 /// `connector.ui.close {instance_id}` returns `{}` and closes that port (at
-/// most 8 are open; opening one more closes the oldest). A host an app is
+/// most 8 are open; opening one more closes the oldest).
+/// `connector.ui.call {instance_id, method, params}` returns `{result}`: the
+/// app's `tools/call` or `resources/read` to its own connector, answered as
+/// MCP answers it; a tool call is decided as the agent's are, through the
+/// chat's running session (`session_not_live` without one), and only for
+/// tools the server shares with apps; a paired device is refused. A host an app is
 /// refused lands in its connector's `blocked_hosts`, now on every connector
 /// beside `allowed_hosts`, and `connector.endpoint.allow` takes a remote
 /// connector too: its origin is for that connector's apps alone, never its

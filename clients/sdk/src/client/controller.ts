@@ -1055,6 +1055,15 @@ export class HostController {
     return this.client.request("connector.ui.open", { instance_id });
   }
 
+  /** An MCP App's `tools/call` or `resources/read` to its own connector. */
+  callConnectorUi(
+    instance_id: string,
+    method: "tools/call" | "resources/read",
+    params: Record<string, unknown>,
+  ): Promise<OpResult<"connector.ui.call">> {
+    return this.client.request("connector.ui.call", { instance_id, method, params });
+  }
+
   /** An MCP App left the desktop: its proxy closes. */
   closeConnectorUi(instance_id: string): Promise<OpResult<"connector.ui.close">> {
     return this.client.request("connector.ui.close", { instance_id });

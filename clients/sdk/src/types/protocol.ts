@@ -3637,6 +3637,15 @@ export interface Operations {
   ];
   /** An MCP App shown in a chat, to draw again (revision 63); `not_found` once it is gone. */
   "connector.ui.open": [{ instance_id: string }, ConnectorUiOpened];
+  /**
+   * An MCP App's `tools/call` or `resources/read` to its own connector (revision 63); `result` is
+   * MCP's answer. A tool call is decided as agents' calls are, by the chat's running session
+   * (`session_not_live` without one), and only for tools shared with apps.
+   */
+  "connector.ui.call": [
+    { instance_id: string; method: "tools/call" | "resources/read"; params: Record<string, unknown> },
+    { result: Record<string, unknown> },
+  ];
   /** The app left the desktop: close its proxy (revision 63). Closing one that isn't open is fine. */
   "connector.ui.close": [{ instance_id: string }, Record<string, never>];
   /**

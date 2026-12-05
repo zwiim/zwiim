@@ -2967,6 +2967,93 @@ pub async fn connector_ui_open(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiCallParams {
+    pub instance_id: String,
+    /// `tools/call` or `resources/read`, as the app sent it.
+    pub method: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppToolCall {
+    name: String,
+    #[serde(default)]
+    arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppRead {
+    uri: String,
+}
+
+/// `connector.ui.call {instance_id, method, params}` → `{result}`: an MCP
+/// App's `tools/call` or `resources/read`, to its own connector, answered
+/// as MCP answers it. A tool call is decided as the agent's calls are, by
+/// the chat's running session (`session_not_live` without one), and only
+/// for tools the server shares with apps. A paired device shows no app, so
+/// it makes none of their calls.
+pub async fn connector_ui_call(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<UiCallParams>,
+) -> ZResult<serde_json::Value> {
+    if let Some(Extension(Principal::Device(_))) = principal {
+        return Err(ZwiimError::permission_denied(
+            "Apps run on the Host's computer",
+        ));
+    }
+    let (conversation_id, connector_id) =
+        crate::connectors::ui::owner(&state.db.conn, &p.instance_id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    let bad = |e: serde_json::Error| ZwiimError::invalid_input(format!("Bad {}: {e}", p.method));
+    enum Call {
+        Tool(AppToolCall),
+        Read(AppRead),
+    }
+    let call = match p.method.as_str() {
+        "tools/call" => Call::Tool(serde_json::from_value(p.params.clone()).map_err(bad)?),
+        "resources/read" => Call::Read(serde_json::from_value(p.params.clone()).map_err(bad)?),
+        other => {
+            return Err(ZwiimError::invalid_request(format!(
+                "An app can't send {other:?} to its connector"
+            )))
+        }
+    };
+    let session = crate::acp::connector_cards::ConnectorSessions::new(
+        state.db.conn.clone(),
+        state.connection_manager.clone_ref(),
+    )
+    .for_conversation(conversation_id)
+    .await
+    .ok_or_else(ZwiimError::session_not_live)?;
+    let connectors = state.connectors().await;
+    let result = match call {
+        Call::Tool(t) => serde_json::to_value(
+            connectors
+                .call_from_app(&session, &connector_id, &t.name, t.arguments)
+                .await,
+        )
+        .map_err(internal)?,
+        Call::Read(r) => {
+            let read = connectors
+                .read_for_app(&session, &connector_id, &r.uri)
+                .await
+                .map_err(ZwiimError::invalid_input)?;
+            serde_json::json!({ "contents": [{
+                "uri": r.uri,
+                "mimeType": read.mime_type,
+                "text": read.text,
+            }] })
+        }
+    };
+    Ok(Json(serde_json::json!({ "result": result })))
+}
+
 /// `connector.ui.close {instance_id}` → `{}`: the app left the desktop; its
 /// proxy closes. Closing one that isn't open is no error.
 pub async fn connector_ui_close(

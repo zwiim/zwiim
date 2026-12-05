@@ -204,6 +204,14 @@ pub async fn open(conn: &DatabaseConnection, id: &str) -> Result<Option<OpenedUi
     }))
 }
 
+/// App `id`'s conversation and connector, if it is still kept.
+pub async fn owner(conn: &DatabaseConnection, id: &str) -> Result<Option<(i32, String)>, UiError> {
+    Ok(connector_ui_instance::Entity::find_by_id(id)
+        .one(conn)
+        .await?
+        .map(|row| (row.conversation_id, row.connector_id)))
+}
+
 /// Deletes conversation `conversation_id`'s apps, and the HTML no app uses
 /// any more. Conversations are soft-deleted, so their cascade never fires.
 pub async fn remove_for_conversation(

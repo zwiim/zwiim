@@ -27,9 +27,18 @@ use crate::connectors::policy::{self, AllowedBy, Decision, DenyReason, Facts, To
 use crate::connectors::store::{self, ConnectorStatus};
 use crate::connectors::ui::{self, NewInstance, ShownApp, UiCard};
 use crate::connectors::upstream::{
-    CallFailure, CallOutput, ConnectorError, DispatchMark, ToolDefinition, UnknownCause, Upstream,
-    UpstreamCall,
+    CallFailure, CallOutput, ConnectorError, DispatchMark, ResourceText, ToolDefinition,
+    UnknownCause, Upstream, UpstreamCall,
 };
+
+/// Who made a call: an agent through its proxy, or an MCP App the person is
+/// using in a chat. Each may call only the tools the server shares with it,
+/// and an app's call shows no new app: it draws in the one that made it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caller {
+    Agent,
+    App,
+}
 
 /// Calls one connector may have in flight; another is refused at once.
 pub(super) const CALL_SLOTS: usize = 4;
@@ -147,6 +156,67 @@ impl Connectors {
         tool: &str,
         arguments: Map<String, Value>,
     ) -> CallOutput {
+        self.call_as(Caller::Agent, session, id, tool, arguments)
+            .await
+    }
+
+    /// Runs `tool` for an MCP App of connector `id` shown in `session`'s
+    /// chat, as an agent's call is run: decided by the same grants and
+    /// cards, with a record. Only the tools its server shares with apps.
+    pub async fn call_from_app(
+        &self,
+        session: &CallSession,
+        id: &str,
+        tool: &str,
+        arguments: Map<String, Value>,
+    ) -> CallOutput {
+        self.call_as(Caller::App, session, id, tool, arguments)
+            .await
+    }
+
+    /// Reads resource `uri` of connector `id` for an MCP App shown in
+    /// `session`'s chat. Reading runs nothing, so nothing is asked.
+    pub async fn read_for_app(
+        &self,
+        session: &CallSession,
+        id: &str,
+        uri: &str,
+    ) -> Result<ResourceText, String> {
+        let connector = store::connector(&self.db, id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(gone)?;
+        if session.engine
+            || !connector.enabled
+            || connector.status != ConnectorStatus::Active
+            || self.runtime(&connector.id).is_blocked()
+        {
+            return Err(format!(
+                "The {} connector can't be used now.",
+                connector.slug
+            ));
+        }
+        let upstream = self
+            .upstream_for(&session.session_id, &connector)
+            .await
+            .map_err(|(_, line)| line)?;
+        let read = tokio::time::timeout(APP_READ_TIMEOUT, upstream.read_resource(uri))
+            .await
+            .map_err(|_| format!("{} took too long to answer.", connector.slug))?;
+        match read {
+            Ok(read) => Ok(read),
+            Err(e) => Err(self.redacted(&connector, &e.to_string()).await),
+        }
+    }
+
+    async fn call_as(
+        &self,
+        caller: Caller,
+        session: &CallSession,
+        id: &str,
+        tool: &str,
+        arguments: Map<String, Value>,
+    ) -> CallOutput {
         let started = Instant::now();
         let connector = match store::connector(&self.db, id).await {
             Ok(Some(connector)) => connector,
@@ -159,7 +229,9 @@ impl Connectors {
         };
         let listed = tools.iter().find(|t| t.tool.name == tool);
         let hash = listed.map(|t| t.tool.hash());
-        let app = listed.and_then(|t| AppCall::of(session, &t.tool, &arguments));
+        let app = listed
+            .filter(|_| caller == Caller::Agent)
+            .and_then(|t| AppCall::of(session, &t.tool, &arguments));
         let record = executions::receive(
             &self.db,
             NewCall {
@@ -180,7 +252,9 @@ impl Connectors {
             Err(e) => return refusal(&unrecorded(e)),
         };
         let (outcome, upstream_ms, output) = self
-            .run(session, &connector, listed, tool, arguments, &record)
+            .run(
+                caller, session, &connector, listed, tool, arguments, &record,
+            )
             .await;
         let detail = output.is_error.then(|| first_text(&output));
         let succeeded = matches!(outcome, Outcome::Succeeded);
@@ -232,8 +306,10 @@ impl Connectors {
 
     /// Everything between receiving a call and its outcome: the outcome,
     /// the service's round trip, and what the agent is given.
+    #[allow(clippy::too_many_arguments)]
     async fn run(
         &self,
+        caller: Caller,
         session: &CallSession,
         connector: &store::Connector,
         listed: Option<&store::ListedTool>,
@@ -278,11 +354,19 @@ impl Connectors {
                 ),
             );
         }
-        if !super::offer::for_agents(&listed.tool) {
+        let shared = match caller {
+            Caller::Agent => super::offer::for_agents(&listed.tool),
+            Caller::App => listed.tool.ui.as_ref().is_none_or(|ui| ui.for_app()),
+        };
+        if !shared {
+            let only = match caller {
+                Caller::Agent => "its app",
+                Caller::App => "agents",
+            };
             return rejected(
                 RejectReason::NotExposed,
                 format!(
-                    "The {} connector's {tool:?} tool is for its app only; nothing was sent.",
+                    "The {} connector's {tool:?} tool is for {only} only; nothing was sent.",
                     connector.slug
                 ),
             );

@@ -130,6 +130,25 @@ impl crate::acp::delegation::listener::ConnectorSessionLookup for ConnectorSessi
     }
 }
 
+impl ConnectorSessions {
+    /// Who calls for an MCP App shown in conversation `conversation_id`:
+    /// its running agent session, whose cards ask the person. None while no
+    /// agent runs it.
+    pub async fn for_conversation(&self, conversation_id: i32) -> Option<CallSession> {
+        use crate::acp::delegation::listener::ConnectorSessionLookup;
+        let connection_id = self
+            .manager
+            .find_connection_by_conversation_id(conversation_id)
+            .await?;
+        let state = self.manager.get_state(&connection_id).await?;
+        let (working_dir, engine) = {
+            let state = state.read().await;
+            (state.working_dir.clone()?, state.engine.is_some())
+        };
+        self.session(&connection_id, &working_dir, engine).await
+    }
+}
+
 /// The protocol's name for `agent_type`, the one grants are scoped by.
 pub(crate) fn agent_name(agent_type: crate::models::agent::AgentType) -> Option<String> {
     match serde_json::to_value(agent_type) {

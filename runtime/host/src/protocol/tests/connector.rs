@@ -2518,3 +2518,124 @@ async fn an_app_a_call_shows_is_published_and_opens() {
     assert_eq!(opened["result"]["content"][0]["text"], "hi");
     super::assert_no_internal_keys(&opened);
 }
+
+/// A connector whose `echo` shows an app and whose `save` is for that app
+/// alone, and the server it runs on.
+async fn app_connector(fake: &FakeMcp, h: &Host) -> (String, HttpServer) {
+    let ui = |visibility: Value| json!({ "ui": { "resourceUri": "ui://echo/app", "visibility": visibility } });
+    let mut echo = tool("echo", "Echoes");
+    echo["_meta"] = json!({ "ui": { "resourceUri": "ui://echo/app" } });
+    let mut save = tool("save", "Saves");
+    save["_meta"] = ui(json!(["app"]));
+    fake.set_tools(vec![echo, save]);
+    fake.set_resource("ui://echo/app", MCP_APP_MIME, "<html>echo</html>");
+    fake.set_resource("ui://echo/shapes", "application/json", "[1]");
+    let server = fake.serve_http().await;
+    (created(h, &server).await, server)
+}
+
+/// The app connector `id`'s `echo` shows in conversation `conv`.
+async fn shown_in(h: &Host, id: &str, conv: i32) -> String {
+    let mut session = allowed(h, id).await;
+    session.conversation_id = Some(conv);
+    let connectors = h.state.connectors().await;
+    let mut shown = connectors.subscribe_apps();
+    let arguments = json!({ "text": "hi" }).as_object().unwrap().clone();
+    assert!(
+        !connectors
+            .call(&session, id, "echo", arguments)
+            .await
+            .is_error
+    );
+    connectors.apps_settled().await;
+    shown.try_recv().expect("the app was shown").card.id
+}
+
+fn app_call(instance: &str, method: &str, params: Value) -> Value {
+    json!({ "instance_id": instance, "method": method, "params": params })
+}
+
+#[tokio::test]
+async fn an_app_calls_its_connector_through_its_chats_running_session() {
+    let fake = FakeMcp::new(Era::Modern);
+    let (h, _) = connected_host().await;
+    let (id, _server) = app_connector(&fake, &h).await;
+    let (_sid, _rx) = h.live_session().await;
+    let state = h
+        .state
+        .connection_manager
+        .get_state(super::CONN)
+        .await
+        .unwrap();
+    let conv = state.read().await.conversation_id.unwrap();
+    let app = shown_in(&h, &id, conv).await;
+
+    let saved = ok(
+        &h,
+        "connector.ui.call",
+        app_call(
+            &app,
+            "tools/call",
+            json!({ "name": "save", "arguments": { "text": "saved" } }),
+        ),
+    )
+    .await;
+    assert_eq!(saved["result"]["content"][0]["text"], "saved");
+    let read = ok(
+        &h,
+        "connector.ui.call",
+        app_call(&app, "resources/read", json!({ "uri": "ui://echo/shapes" })),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["contents"],
+        json!([{ "uri": "ui://echo/shapes", "mimeType": "application/json", "text": "[1]" }])
+    );
+    super::assert_no_internal_keys(&read);
+
+    let (status, code) = h
+        .err(
+            "connector.ui.call",
+            app_call(&app, "ui/open-link", json!({})),
+        )
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (400, "invalid_request"));
+    // A paired device shows no app, so it makes no app's calls.
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, body) = h
+        .call_as(
+            &device,
+            "connector.ui.call",
+            app_call(&app, "resources/read", json!({ "uri": "ui://echo/shapes" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn an_app_whose_chat_has_no_running_agent_cant_call() {
+    let fake = FakeMcp::new(Era::Modern);
+    let (h, _) = connected_host().await;
+    let (id, _server) = app_connector(&fake, &h).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let app = shown_in(&h, &id, conv).await;
+
+    let (status, code) = h
+        .err(
+            "connector.ui.call",
+            app_call(
+                &app,
+                "tools/call",
+                json!({ "name": "save", "arguments": {} }),
+            ),
+        )
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (409, "session_not_live"));
+    let (status, code) = h
+        .err(
+            "connector.ui.call",
+            app_call("nope", "tools/call", json!({ "name": "save" })),
+        )
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (404, "not_found"));
+}
