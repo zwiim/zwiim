@@ -14,8 +14,7 @@ use async_trait::async_trait;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, ClientCapabilities, ClientConfig, ClientRequest,
     DiscoverRequest, DiscoverRequestParams, Implementation, PingRequest, ProtocolVersion,
-    ReadResourceRequestParams,
-    ServerNotification, SubscriptionFilter,
+    ReadResourceRequestParams, ServerNotification, SubscriptionFilter,
 };
 use rmcp::service::{
     ClientInitializeError, NotificationContext, Peer, RoleClient, RunningService, ServiceError,
@@ -31,8 +30,8 @@ use url::Url;
 use crate::connectors::credentials::CredentialSource;
 use crate::connectors::egress::EgressHttpClient;
 use crate::connectors::upstream::{
-    CallFailure, CallOutput, ConnectorError, DispatchMark, ResourceText, ShutdownReason, ToolListing,
-    UnknownCause, Upstream, UpstreamCall,
+    CallFailure, CallOutput, ConnectorError, DispatchMark, ResourceText, ShutdownReason,
+    ToolListing, UnknownCause, Upstream, UpstreamCall,
 };
 use http_client::McpHttpClient;
 

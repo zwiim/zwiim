@@ -277,7 +277,9 @@ pub trait Upstream: Send + Sync {
     /// Reads one text resource (`resources/read`), its first contents.
     async fn read_resource(&self, uri: &str) -> Result<ResourceText, ConnectorError> {
         let _ = uri;
-        Err(ConnectorError::Protocol("this connector serves no resources".into()))
+        Err(ConnectorError::Protocol(
+            "this connector serves no resources".into(),
+        ))
     }
 
     /// Liveness: `server/discover` (modern) or `ping` (legacy).

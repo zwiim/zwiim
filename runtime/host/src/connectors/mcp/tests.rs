@@ -133,7 +133,8 @@ async fn tool_definitions_keep_every_field() {
 async fn a_tool_keeps_its_mcp_app() {
     let fake = FakeMcp::new(Era::Modern);
     let mut drawn = tool("draw", "Draws a diagram");
-    drawn["_meta"] = json!({ "ui": { "resourceUri": "ui://excalidraw/app", "visibility": ["app"] } });
+    drawn["_meta"] =
+        json!({ "ui": { "resourceUri": "ui://excalidraw/app", "visibility": ["app"] } });
     fake.set_tools(vec![drawn, echo_tool()]);
     let (_server, upstream) = connect(&fake).await;
     let tools = upstream.list_tools().await.unwrap().tools;
@@ -164,10 +165,17 @@ async fn zwiim_says_it_can_show_mcp_apps() {
 #[tokio::test]
 async fn an_app_resource_is_read_with_its_type() {
     let fake = FakeMcp::new(Era::Modern);
-    fake.set_resource("ui://excalidraw/app", "text/html;profile=mcp-app", "<html>draw</html>");
+    fake.set_resource(
+        "ui://excalidraw/app",
+        "text/html;profile=mcp-app",
+        "<html>draw</html>",
+    );
     let (_server, upstream) = connect(&fake).await;
     let resource = upstream.read_resource("ui://excalidraw/app").await.unwrap();
-    assert_eq!(resource.mime_type.as_deref(), Some("text/html;profile=mcp-app"));
+    assert_eq!(
+        resource.mime_type.as_deref(),
+        Some("text/html;profile=mcp-app")
+    );
     assert_eq!(resource.text, "<html>draw</html>");
     assert!(matches!(
         upstream.read_resource("ui://missing").await,

@@ -203,7 +203,11 @@ async fn a_tool_only_its_app_may_call_is_hidden_from_agents() {
         .call(&anyone(), id, "save_scene", args(""))
         .await;
     assert!(output.is_error);
-    assert!(text(&output).contains("nothing was sent"), "{}", text(&output));
+    assert!(
+        text(&output).contains("nothing was sent"),
+        "{}",
+        text(&output)
+    );
     assert_eq!(calls(&fake), 0);
     let [record] = &records(&setup).await[..] else {
         panic!("one record per call");

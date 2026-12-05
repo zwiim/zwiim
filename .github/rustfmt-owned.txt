@@ -242,3 +242,4 @@ runtime/host/src/db/migration/m20261204_000001_connector_local.rs
 runtime/host/src/db/entities/connector_folder.rs
 runtime/host/src/db/entities/connector_blocked_host.rs
 runtime/host/src/db/entities/connector_install.rs
+runtime/host/src/db/migration/m20261205_000001_connector_tool_ui.rs
