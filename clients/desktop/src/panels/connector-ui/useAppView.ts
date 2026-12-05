@@ -1,9 +1,10 @@
 import { useEffect, useState, type RefObject } from "react";
-import { appViewClose, appViewOpen, appViewPlace, appViewSupported } from "@/lib/app-view-host";
+import { appViewClose, appViewOpen, appViewPlace, appViewSend, appViewSupported } from "@/lib/app-view-host";
 import { isTauri } from "@/lib/bridge";
 import { useController } from "@/lib/host-context";
 import { covered, openOverlays, type Box } from "@/lib/overlays";
 import { zoom } from "@/lib/prefs";
+import { appBridge } from "./bridge";
 import { appBounds } from "./placement";
 
 /**
@@ -14,20 +15,28 @@ import { appBounds } from "./placement";
  */
 export type AppViewState = "opening" | "open" | "remote" | "unsupported" | "elsewhere" | "failed";
 
+/** The room an app gets until it says how tall it is, and its bounds. */
+export const APP_HEIGHT = { initial: 360, min: 160, max: 720 } as const;
+
 const boxOf = (r: DOMRect): Box => ({ x: r.x, y: r.y, width: r.width, height: r.height });
 const same = (a: Box | null, b: Box | null) =>
   a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
 
 /**
- * Opens app `instanceId`'s webview while its card is mounted and keeps it
+ * Opens app `instanceId`'s webview while its card is mounted, talks MCP
+ * Apps with it (its calls go to its connector), and keeps it
  * over `slot`, in logical window pixels, every frame it moves: out of sight
  * at the transcript's edges, under menus and dialogs, and whenever anything
  * else is drawn over the slot. Unmounted (scrolled
  * far away, the chat closed), the webview and its proxy close.
  */
-export function useAppView(instanceId: string, slot: RefObject<HTMLElement | null>): AppViewState {
+export function useAppView(
+  instanceId: string,
+  slot: RefObject<HTMLElement | null>,
+): { state: AppViewState; height: number } {
   const controller = useController();
   const [state, setState] = useState<AppViewState>(() => (isTauri() ? "opening" : "elsewhere"));
+  const [height, setHeight] = useState<number>(APP_HEIGHT.initial);
   useEffect(() => {
     if (!isTauri()) return;
     let gone = false;
@@ -54,7 +63,16 @@ export function useAppView(instanceId: string, slot: RefObject<HTMLElement | nul
       const app = await controller.openConnectorUi(instanceId);
       if (gone) return;
       if (!app.proxy) return setState("remote");
-      await appViewOpen(instanceId, app.html, app.proxy);
+      const post = appBridge(
+        app,
+        {
+          send: (message) => void appViewSend(instanceId, message).catch(() => {}),
+          call: async (method, params) => (await controller.callConnectorUi(instanceId, method, params)).result,
+          resize: (h) => !gone && setHeight(Math.round(Math.min(APP_HEIGHT.max, Math.max(APP_HEIGHT.min, h)))),
+        },
+        { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
+      );
+      await appViewOpen(instanceId, app.html, app.proxy, post);
       if (gone) return;
       setState("open");
       follow();
@@ -69,5 +87,5 @@ export function useAppView(instanceId: string, slot: RefObject<HTMLElement | nul
       });
     };
   }, [controller, instanceId, slot]);
-  return state;
+  return { state, height };
 }

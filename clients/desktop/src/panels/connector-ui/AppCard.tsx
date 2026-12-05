@@ -3,9 +3,6 @@ import { AppWindow } from "lucide-react";
 import type { ConnectorUiCard } from "@zwiim/sdk";
 import { useAppView, type AppViewState } from "./useAppView";
 
-/** The room an app gets until it says how tall it is. */
-const SLOT_HEIGHT = 360;
-
 /** What the slot says under the app, or in its place. */
 const NOTE: Record<AppViewState, string> = {
   opening: "Opening the app…",
@@ -19,12 +16,13 @@ const NOTE: Record<AppViewState, string> = {
 
 /**
  * An MCP App a connector showed in the chat: its name, and the slot its own
- * webview is placed over while the whole slot is in view.
+ * webview is placed over while the whole slot is in view, as tall as the app
+ * asks within bounds.
  */
 export function AppCard({ card }: { card: ConnectorUiCard }) {
   const name = card.title ?? card.tool_name;
   const slot = useRef<HTMLDivElement>(null);
-  const state = useAppView(card.instance_id, slot);
+  const { state, height } = useAppView(card.instance_id, slot);
   return (
     <section
       className="bg-card mt-4 overflow-hidden rounded-card border"
@@ -39,7 +37,7 @@ export function AppCard({ card }: { card: ConnectorUiCard }) {
       <div
         ref={slot}
         className="text-muted-foreground relative flex items-center justify-center p-4 text-center text-sm"
-        style={{ height: SLOT_HEIGHT }}
+        style={{ height }}
         data-app-slot={card.instance_id}
       >
         {NOTE[state]}

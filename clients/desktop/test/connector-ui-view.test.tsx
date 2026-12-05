@@ -11,8 +11,9 @@ const shell = vi.hoisted(() => ({ tauri: true }));
 vi.mock("@/lib/bridge", async (o) => ({ ...(await o<typeof import("@/lib/bridge")>()), isTauri: () => shell.tauri }));
 const views = vi.hoisted(() => ({
   appViewSupported: vi.fn(async () => true),
-  appViewOpen: vi.fn(async () => {}),
+  appViewOpen: vi.fn(async (_id: string, _html: string, _proxy: string, _onMessage: (m: unknown) => void) => {}),
   appViewPlace: vi.fn(async () => {}),
+  appViewSend: vi.fn(async () => {}),
   appViewClose: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/app-view-host", () => views);
@@ -56,12 +57,47 @@ describe("an MCP App's card", () => {
     t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
     t.handlers["connector.ui.close"] = () => ({});
     const view = await show(t);
-    expect(views.appViewOpen).toHaveBeenCalledWith("app-1", "<html>draw</html>", "http://127.0.0.1:53111");
+    expect(views.appViewOpen).toHaveBeenCalledWith(
+      "app-1",
+      "<html>draw</html>",
+      "http://127.0.0.1:53111",
+      expect.any(Function),
+    );
 
     view.unmount();
     await act(() => tick());
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
     expect(t.calls.some((c) => c.op === "connector.ui.close" && c.params.instance_id === "app-1")).toBe(true);
+  });
+
+  it("relays the app: its calls go to its connector, the answers back, and its size to the slot", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
+    t.handlers["connector.ui.close"] = () => ({});
+    t.handlers["connector.ui.call"] = () => ({ result: { content: [{ type: "text", text: "saved" }] } });
+    await show(t);
+    const post = views.appViewOpen.mock.calls[0][3];
+
+    await act(async () => {
+      post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "save", arguments: { a: 1 } } });
+      post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: 500, height: 2000 } });
+      await tick();
+    });
+    const call = t.calls.find((c) => c.op === "connector.ui.call");
+    expect(call?.params).toEqual({
+      instance_id: "app-1",
+      method: "tools/call",
+      params: { name: "save", arguments: { a: 1 } },
+    });
+    expect(views.appViewSend).toHaveBeenCalledWith("app-1", {
+      jsonrpc: "2.0",
+      id: 4,
+      result: { content: [{ type: "text", text: "saved" }] },
+    });
+    // As tall as the app asks, within bounds.
+    expect(screen.getByTestId("app-card").querySelector("[data-app-slot]")?.getAttribute("style")).toContain(
+      "height: 720px",
+    );
   });
 
   it("says to open it on the Host's computer when the Host gives no proxy", async () => {

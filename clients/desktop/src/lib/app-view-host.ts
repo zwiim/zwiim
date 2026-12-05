@@ -9,10 +9,26 @@ export async function appViewSupported(): Promise<boolean> {
   return invoke<boolean>("app_view_supported");
 }
 
-/** Opens app `instanceId`'s webview with its page and the Host proxy its network goes through. */
-export async function appViewOpen(instanceId: string, html: string, proxy: string): Promise<void> {
+/**
+ * Opens app `instanceId`'s webview with its page and the Host proxy its
+ * network goes through; what the app posts arrives at `onMessage`.
+ */
+export async function appViewOpen(
+  instanceId: string,
+  html: string,
+  proxy: string,
+  onMessage: (message: unknown) => void,
+): Promise<void> {
+  const { Channel, invoke } = await import("@tauri-apps/api/core");
+  const messages = new Channel<unknown>();
+  messages.onmessage = onMessage;
+  await invoke("app_view_open", { instanceId, html, proxy, onMessage: messages });
+}
+
+/** Delivers `message` to app `instanceId`, as its parent frame would. */
+export async function appViewSend(instanceId: string, message: unknown): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("app_view_open", { instanceId, html, proxy });
+  await invoke("app_view_send", { instanceId, message });
 }
 
 /** Places app `instanceId` over `bounds` (logical window pixels), or out of sight. */

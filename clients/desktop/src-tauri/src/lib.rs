@@ -420,6 +420,7 @@ pub fn run() {
         app_view::app_view_supported,
         app_view::app_view_open,
         app_view::app_view_place,
+        app_view::app_view_send,
         app_view::app_view_close
     ];
     tauri::Builder::default()

@@ -1,0 +1,100 @@
+import { describe, expect, it, vi } from "vitest";
+import { appBridge, type AppBridgeHost } from "@/panels/connector-ui/bridge";
+
+const opened = {
+  tool_name: "draw",
+  input: { text: "a box" },
+  result: { content: [{ type: "text", text: "drawn" }] },
+};
+
+function rig(call: AppBridgeHost["call"] = async () => ({ content: [] })) {
+  const sent: unknown[] = [];
+  const host: AppBridgeHost = { send: (m) => sent.push(m), call: vi.fn(call), resize: vi.fn() };
+  const post = appBridge(opened, host, { theme: "dark" });
+  return { sent, host, post };
+}
+
+const request = (id: number, method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id, method, params });
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe("appBridge", () => {
+  it("answers initialize, then sends what the tool was given and returned once the app is ready", async () => {
+    const { sent, post } = rig();
+    post(request(1, "ui/initialize", { protocolVersion: "2026-01-26" }));
+    expect(sent).toEqual([
+      expect.objectContaining({
+        jsonrpc: "2.0",
+        id: 1,
+        result: expect.objectContaining({
+          protocolVersion: "2026-01-26",
+          hostInfo: expect.objectContaining({ name: "Zwiim" }),
+          hostCapabilities: { serverTools: {}, serverResources: {} },
+          hostContext: expect.objectContaining({ theme: "dark", displayMode: "inline", platform: "desktop" }),
+        }),
+      }),
+    ]);
+    // Nothing more until the app says it is initialized, and only once.
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    expect(sent.slice(1)).toEqual([
+      { jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: { text: "a box" } } },
+      { jsonrpc: "2.0", method: "ui/notifications/tool-result", params: opened.result },
+    ]);
+  });
+
+  it("takes the app's tool calls and reads to its connector and answers with the result", async () => {
+    const { sent, host, post } = rig(async () => ({ content: [{ type: "text", text: "saved" }] }));
+    post(request(7, "tools/call", { name: "save", arguments: { scene: 1 } }));
+    post(request(8, "resources/read", { uri: "ui://draw/shapes" }));
+    await settle();
+    expect(host.call).toHaveBeenCalledWith("tools/call", { name: "save", arguments: { scene: 1 } });
+    expect(host.call).toHaveBeenCalledWith("resources/read", { uri: "ui://draw/shapes" });
+    expect(sent).toContainEqual({ jsonrpc: "2.0", id: 7, result: { content: [{ type: "text", text: "saved" }] } });
+  });
+
+  it("answers a call the Host refused with an error the app can show", async () => {
+    const { sent, post } = rig(async () => {
+      throw Object.assign(new Error("The session has no running agent"), { code: "session_not_live" });
+    });
+    post(request(3, "tools/call", { name: "save" }));
+    await settle();
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", id: 3, error: { code: -32000, message: "Start this chat's agent to use this app." } },
+    ]);
+  });
+
+  it("refuses malformed calls and methods it doesn't offer, without asking the Host", async () => {
+    const { sent, host, post } = rig();
+    post(request(1, "tools/call", { arguments: {} }));
+    post(request(2, "resources/read", { uri: 5 }));
+    post(request(3, "ui/update-model-context", {}));
+    await settle();
+    expect(host.call).not.toHaveBeenCalled();
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Invalid params" } },
+      { jsonrpc: "2.0", id: 2, error: { code: -32602, message: "Invalid params" } },
+      { jsonrpc: "2.0", id: 3, error: { code: -32601, message: "Method not found" } },
+    ]);
+  });
+
+  it("follows the app's size and ignores what isn't JSON-RPC", () => {
+    const { sent, host, post } = rig();
+    post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { width: 600, height: 480 } });
+    post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: "tall" } });
+    post("hello");
+    post({ id: 1, method: "ping" });
+    expect(host.resize).toHaveBeenCalledTimes(1);
+    expect(host.resize).toHaveBeenCalledWith(480);
+    expect(sent).toEqual([]);
+  });
+
+  it("answers ping and keeps the app inline", () => {
+    const { sent, post } = rig();
+    post(request(1, "ping"));
+    post(request(2, "ui/request-display-mode", { mode: "fullscreen" }));
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", id: 1, result: {} },
+      { jsonrpc: "2.0", id: 2, result: { mode: "inline" } },
+    ]);
+  });
+});

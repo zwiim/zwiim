@@ -1,0 +1,106 @@
+// An MCP App's side of the conversation with Zwiim (MCP Apps, 2026-01-26):
+// what the app posts comes here, checked, and goes back as the spec orders.
+// The app gets what its tool was given and returned once it says it is
+// ready; its tool calls and reads go to its own connector through the Host.
+
+/** What the bridge reaches: the app, the Host, the card. */
+export interface AppBridgeHost {
+  /** Delivers one message to the app. */
+  send(message: unknown): void;
+  /** The app's call to its connector; MCP's result, or a throw. */
+  call(method: "tools/call" | "resources/read", params: Record<string, unknown>): Promise<unknown>;
+  /** The app's content is `height` CSS pixels tall. */
+  resize(height: number): void;
+}
+
+/** What the app was shown for. */
+export interface AppShown {
+  input: unknown;
+  result: unknown;
+}
+
+const PROTOCOL_VERSION = "2026-01-26";
+
+type Id = string | number;
+type Params = Record<string, unknown>;
+
+const isObject = (v: unknown): v is Params => typeof v === "object" && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is Id => typeof v === "string" || typeof v === "number";
+
+/** Why the Host refused, in words the app can show. */
+function refusal(e: unknown): string {
+  if (isObject(e) && e.code === "session_not_live") return "Start this chat's agent to use this app.";
+  return e instanceof Error ? e.message : "The call failed.";
+}
+
+/** A call's params as MCP requires them, or null. */
+function checked(method: string, params: unknown): Params | null {
+  if (!isObject(params)) return null;
+  if (method === "tools/call") {
+    const ok = typeof params.name === "string" && (params.arguments === undefined || isObject(params.arguments));
+    return ok ? { name: params.name, arguments: params.arguments ?? {} } : null;
+  }
+  return typeof params.uri === "string" ? { uri: params.uri } : null;
+}
+
+/**
+ * The bridge for one open app: give it each message the app posts. Nothing
+ * reaches the app before it answers `ui/initialize` with `initialized`.
+ */
+export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme: "light" | "dark" }) {
+  let ready = false;
+  const answer = (id: Id, result: unknown) => host.send({ jsonrpc: "2.0", id, result });
+  const fail = (id: Id, code: number, message: string) => host.send({ jsonrpc: "2.0", id, error: { code, message } });
+
+  const request = (id: Id, method: string, params: unknown) => {
+    switch (method) {
+      case "ui/initialize":
+        return answer(id, {
+          protocolVersion: PROTOCOL_VERSION,
+          hostInfo: { name: "Zwiim", version: "1" },
+          hostCapabilities: { serverTools: {}, serverResources: {} },
+          hostContext: {
+            theme: context.theme,
+            displayMode: "inline",
+            availableDisplayModes: ["inline"],
+            platform: "desktop",
+            locale: navigator.language,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+        });
+      case "ping":
+        return answer(id, {});
+      case "ui/request-display-mode":
+        return answer(id, { mode: "inline" });
+      case "tools/call":
+      case "resources/read": {
+        const ok = checked(method, params);
+        if (!ok) return fail(id, -32602, "Invalid params");
+        host.call(method, ok).then(
+          (result) => answer(id, result),
+          (e: unknown) => fail(id, -32000, refusal(e)),
+        );
+        return;
+      }
+      default:
+        return fail(id, -32601, "Method not found");
+    }
+  };
+
+  const notification = (method: string, params: unknown) => {
+    if (method === "ui/notifications/initialized" && !ready) {
+      ready = true;
+      host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: shown.input } });
+      host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: shown.result });
+    } else if (method === "ui/notifications/size-changed" && isObject(params)) {
+      const { height } = params;
+      if (typeof height === "number" && Number.isFinite(height)) host.resize(height);
+    }
+  };
+
+  return (message: unknown) => {
+    if (!isObject(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") return;
+    if (isId(message.id)) request(message.id, message.method, message.params);
+    else if (message.id === undefined) notification(message.method, message.params);
+  };
+}

@@ -5,13 +5,20 @@
 //! IPC: the app takes commands only from its own origin, and this one's is
 //! `zwiim-app://<instance>/`. Its page comes from the scheme, which serves it
 //! to that app's webview alone.
+//!
+//! The bridge (MCP Apps, 2026-01-26): the app posts JSON-RPC to its
+//! "parent", which a top-level page is itself. The shim sends those to
+//! `zwiim-app://<instance>/__bridge`, which hands them to the main window;
+//! the main window answers through `app_view_send`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::Deserialize;
+use serde_json::Value;
 use tauri::http::{header, Request, Response, StatusCode};
+use tauri::ipc::Channel;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, State, UriSchemeContext, WebviewUrl,
@@ -28,9 +35,39 @@ const AWAY: LogicalPosition<f64> = LogicalPosition {
     y: -10_000.0,
 };
 
-/// Each open app's page, by instance.
+/// The largest message an app may post: an MCP request, not a file drop.
+const MAX_MESSAGE: usize = 4 * 1024 * 1024;
+
+/// Runs in the app's page before its own scripts. JSON-RPC posted to the
+/// window goes to the bridge, in order; anything else the page posts to
+/// itself is left alone. Answers arrive as the window's `message` events,
+/// from the window, as a parent frame's would.
+const SHIM: &str = r#"(() => {
+  const own = window.postMessage.bind(window);
+  const bridge = new URL("/__bridge", location.href).href;
+  let queue = Promise.resolve();
+  window.postMessage = function (message, ...rest) {
+    if (message && typeof message === "object" && message.jsonrpc === "2.0") {
+      const body = JSON.stringify(message);
+      queue = queue.then(() => fetch(bridge, { method: "POST", body }).catch(() => {}));
+      return;
+    }
+    return own(message, ...rest);
+  };
+  Object.defineProperty(window, "__zwiimDeliver", {
+    value: (data) => window.dispatchEvent(new MessageEvent("message", { data, source: window, origin: location.origin })),
+  });
+})();"#;
+
+/// An open app: its page, and where its messages go in the main window.
+struct AppView {
+    html: String,
+    messages: Channel<Value>,
+}
+
+/// Each open app, by instance.
 #[derive(Default)]
-pub struct AppViews(Mutex<HashMap<String, String>>);
+pub struct AppViews(Mutex<HashMap<String, AppView>>);
 
 /// An app's place in the window, in logical pixels.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -82,8 +119,8 @@ pub fn app_view_supported() -> bool {
     }
 }
 
-/// Opens app `instance_id`'s webview, out of sight until placed. An app
-/// already open stays as it is.
+/// Opens app `instance_id`'s webview, out of sight until placed; what it
+/// posts arrives on `on_message`. An app already open stays as it is.
 #[tauri::command]
 pub fn app_view_open<R: Runtime>(
     app: AppHandle<R>,
@@ -91,6 +128,7 @@ pub fn app_view_open<R: Runtime>(
     instance_id: String,
     html: String,
     proxy: String,
+    on_message: Channel<Value>,
 ) -> Result<(), String> {
     if !is_instance(&instance_id) {
         return Err("not an app".into());
@@ -101,13 +139,20 @@ pub fn app_view_open<R: Runtime>(
         return Ok(());
     }
     let window = app.get_window(MAIN).ok_or("no main window")?;
-    views.0.lock().unwrap().insert(instance_id.clone(), html);
+    views.0.lock().unwrap().insert(
+        instance_id.clone(),
+        AppView {
+            html,
+            messages: on_message,
+        },
+    );
     let page: Url = format!("zwiim-app://{instance_id}/")
         .parse()
         .map_err(|e| format!("{e}"))?;
     let own = page.clone();
     let view = WebviewBuilder::new(&label, WebviewUrl::CustomProtocol(page))
         .incognito(true)
+        .initialization_script(SHIM)
         .proxy_url(proxy)
         // The app stays on its page; links open through the bridge, which asks.
         .on_navigation(move |url| url.scheme() != "zwiim-app" || url.host_str() == own.host_str())
@@ -138,6 +183,34 @@ pub fn app_view_place<R: Runtime>(
     placed.map_err(|e| e.to_string())
 }
 
+/// Delivers `message` to app `instance_id`, as its parent's `postMessage`.
+#[tauri::command]
+pub fn app_view_send<R: Runtime>(
+    app: AppHandle<R>,
+    instance_id: String,
+    message: Value,
+) -> Result<(), String> {
+    let view = app
+        .get_webview(&label(&instance_id))
+        .ok_or("the app isn't open")?;
+    // JSON is a JavaScript expression.
+    let message = serde_json::to_string(&message).map_err(|e| e.to_string())?;
+    view.eval(format!("window.__zwiimDeliver({message})"))
+        .map_err(|e| e.to_string())
+}
+
+/// A message an app posted to the bridge: one JSON-RPC 2.0 object.
+fn bridge_message(body: &[u8]) -> Result<Value, StatusCode> {
+    if body.len() > MAX_MESSAGE {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let message: Value = serde_json::from_slice(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(message)
+}
+
 /// Closes app `instance_id`'s webview. Closing one that isn't open is fine.
 #[tauri::command]
 pub fn app_view_close<R: Runtime>(
@@ -152,7 +225,8 @@ pub fn app_view_close<R: Runtime>(
     }
 }
 
-/// `zwiim-app://<instance>/`: the app's page, to that app's webview only.
+/// `zwiim-app://<instance>/`: the app's page and its bridge, to that app's
+/// webview only.
 pub fn scheme<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -168,17 +242,28 @@ pub fn scheme<R: Runtime>(
     if !is_instance(instance) || ctx.webview_label() != label(instance) {
         return reply(StatusCode::FORBIDDEN, "Not this app's page");
     }
+    let views = ctx.app_handle().state::<AppViews>();
+    if request.uri().path() == "/__bridge" && request.method() == "POST" {
+        let message = match bridge_message(request.body()) {
+            Ok(message) => message,
+            Err(status) => return reply(status, "Not an MCP message"),
+        };
+        let views = views.0.lock().unwrap();
+        // `Channel::send` does not come back into `AppViews`.
+        return match views.get(instance).map(|v| v.messages.send(message)) {
+            Some(Ok(())) => reply(StatusCode::NO_CONTENT, ""),
+            _ => reply(StatusCode::NOT_FOUND, "The app is closed"),
+        };
+    }
     if request.uri().path() != "/" {
         return reply(StatusCode::NOT_FOUND, "Not found");
     }
-    let page = ctx
-        .app_handle()
-        .state::<AppViews>()
+    let page = views
         .0
         .lock()
         .unwrap()
         .get(instance)
-        .cloned();
+        .map(|v| v.html.clone());
     match page {
         Some(html) => Response::builder()
             .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -199,6 +284,17 @@ mod tests {
         for bad in ["", "a/b", "a.b", "../x", &"a".repeat(65)] {
             assert!(!is_instance(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_bridge_takes_one_json_rpc_message() {
+        let ok = br#"{"jsonrpc":"2.0","id":1,"method":"ui/initialize"}"#;
+        assert_eq!(bridge_message(ok).unwrap()["method"], "ui/initialize");
+        for bad in [&b"not json"[..], br#"{"id":1}"#, br#"[{"jsonrpc":"2.0"}]"#] {
+            assert_eq!(bridge_message(bad), Err(StatusCode::BAD_REQUEST));
+        }
+        let big = vec![b' '; MAX_MESSAGE + 1];
+        assert_eq!(bridge_message(&big), Err(StatusCode::PAYLOAD_TOO_LARGE));
     }
 
     #[test]
