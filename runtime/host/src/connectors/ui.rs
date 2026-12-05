@@ -278,5 +278,23 @@ pub fn allowed_csp(declared: &UiCsp, origins: &[String]) -> UiCsp {
     }
 }
 
+/// `origin` as an origin if app `declared` it and its connector may not
+/// reach it yet (`origins`): one the person could allow so the app reaches
+/// it. Anything else the app was refused stays unallowable, so unrecorded.
+pub fn allowable(declared: &UiCsp, origins: &[String], origin: &str) -> Option<String> {
+    let origin = url::Url::parse(origin).ok()?.origin().ascii_serialization();
+    let all = [
+        &declared.connect_domains,
+        &declared.resource_domains,
+        &declared.frame_domains,
+        &declared.base_uri_domains,
+    ];
+    let named = all.iter().flat_map(|list| list.iter()).any(|domain| {
+        !domain.contains('*')
+            && url::Url::parse(domain).is_ok_and(|url| url.origin().ascii_serialization() == origin)
+    });
+    (named && origin != "null" && !origins.contains(&origin)).then_some(origin)
+}
+
 #[cfg(test)]
 mod tests;

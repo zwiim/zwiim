@@ -592,6 +592,15 @@ impl Connectors {
         self.factory.local()
     }
 
+    /// Connector `id`'s MCP App was refused `origin`: it joins the
+    /// connector's blocked hosts, for the person to allow, and listeners are
+    /// told.
+    pub async fn app_blocked(&self, id: &str, origin: &str) -> Result<(), StoreError> {
+        store::record_blocked_times(&self.db, id, origin, 1).await?;
+        let _ = self.changes.send(id.to_string());
+        Ok(())
+    }
+
     /// The id of each connector as its status or error changes. A listener
     /// that falls behind lists the connectors again.
     pub fn subscribe_changes(&self) -> tokio::sync::broadcast::Receiver<String> {

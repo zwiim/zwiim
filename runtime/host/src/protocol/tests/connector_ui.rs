@@ -171,3 +171,40 @@ async fn an_app_reaches_the_declared_domains_its_connector_may() {
         json!(["https://draw.example"])
     );
 }
+
+#[tokio::test]
+async fn a_declared_origin_an_app_was_refused_waits_to_be_allowed() {
+    let h = host(false).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let declared = UiCsp {
+        resource_domains: vec!["https://cdn.example".into()],
+        connect_domains: vec!["https://draw.example".into()],
+        ..UiCsp::default()
+    };
+    let (id, connector) = app_declaring(&h, conv, &declared).await;
+    let blocked = |origin: &'static str| {
+        h.ok(
+            "connector.ui.blocked",
+            json!({ "instance_id": id, "origin": origin }),
+        )
+    };
+
+    assert_eq!(blocked("https://cdn.example/lib.js").await, json!({}));
+    // Undeclared, or the connector's own and so already reachable: dropped.
+    blocked("https://tracker.example/").await;
+    blocked("https://draw.example/api").await;
+
+    let hosts = crate::connectors::store::blocked_hosts(&h.state.db.conn, &connector)
+        .await
+        .unwrap();
+    let origins: Vec<_> = hosts.iter().map(|b| b.origin.as_str()).collect();
+    assert_eq!(origins, ["https://cdn.example"]);
+
+    let (status, code) = h
+        .err(
+            "connector.ui.blocked",
+            json!({ "instance_id": "nope", "origin": "https://cdn.example" }),
+        )
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (404, "not_found"));
+}

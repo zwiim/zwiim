@@ -2,7 +2,8 @@ use sea_orm::{EntityTrait, PaginatorTrait};
 use serde_json::{json, Map, Value};
 
 use super::{
-    allowed_csp, cards, open, record, remove_for_conversation, NewInstance, UiError, MAX_BYTES,
+    allowable, allowed_csp, cards, open, record, remove_for_conversation, NewInstance, UiError,
+    MAX_BYTES,
 };
 use crate::connectors::definition::{from_user, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
@@ -291,4 +292,34 @@ fn an_app_reaches_only_the_declared_domains_its_connector_may() {
     assert!(csp.frame_domains.is_empty());
     // Declared, but not an origin the connector may reach.
     assert!(csp.base_uri_domains.is_empty());
+}
+
+#[test]
+fn only_a_declared_origin_not_yet_reachable_can_be_allowed() {
+    let declared = UiCsp {
+        resource_domains: vec![
+            "https://cdn.example".into(),
+            "https://*.wild.example".into(),
+        ],
+        ..UiCsp::default()
+    };
+    let origins = ["https://api.example".to_string()];
+    assert_eq!(
+        allowable(&declared, &origins, "https://cdn.example/a.js").as_deref(),
+        Some("https://cdn.example")
+    );
+    assert_eq!(
+        allowable(&declared, &origins, "https://a.wild.example/"),
+        None
+    );
+    assert_eq!(
+        allowable(&declared, &origins, "https://other.example/"),
+        None
+    );
+    assert_eq!(allowable(&declared, &origins, "inline"), None);
+    let reachable = ["https://cdn.example".to_string()];
+    assert_eq!(
+        allowable(&declared, &reachable, "https://cdn.example/a.js"),
+        None
+    );
 }

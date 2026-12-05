@@ -2911,6 +2911,41 @@ pub struct UiParams {
     pub instance_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiBlockedParams {
+    pub instance_id: String,
+    /// What the app was refused: a URL or an origin.
+    pub origin: String,
+}
+
+/// `connector.ui.blocked {instance_id, origin}` → `{}`: the desktop saw app
+/// `instance_id` refused `origin`. One the app declared and its connector
+/// may not reach yet joins the connector's `blocked_hosts`, for the person
+/// to allow; anything else is dropped, as allowing it couldn't help.
+pub async fn connector_ui_blocked(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<UiBlockedParams>,
+) -> ZResult<serde_json::Value> {
+    let conn = &state.db.conn;
+    let app = crate::connectors::ui::open(conn, &p.instance_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    let origins = crate::connectors::store::endpoint_origins(conn, &app.connector_id)
+        .await
+        .map_err(internal)?;
+    if let Some(origin) = crate::connectors::ui::allowable(&app.csp, &origins, &p.origin) {
+        state
+            .connectors()
+            .await
+            .app_blocked(&app.connector_id, &origin)
+            .await
+            .map_err(internal)?;
+    }
+    Ok(Json(serde_json::json!({})))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct UiOpened {
     pub instance_id: String,

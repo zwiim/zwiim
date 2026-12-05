@@ -983,6 +983,9 @@ use serde::{Deserialize, Serialize};
 /// `{connect_domains, resource_domains, frame_domains, base_uri_domains}`,
 /// the origins the app's page declared (`_meta.ui.csp`) that are its
 /// connector's own or that the person allowed; the app reaches no others.
+/// `connector.ui.blocked {instance_id, origin}` returns `{}`: the app was
+/// refused `origin`; one it declared that isn't allowed yet joins its
+/// connector's `blocked_hosts`, and anything else is dropped.
 /// `connector.ui.call {instance_id, method, params}` returns `{result}`: the
 /// app's `tools/call` or `resources/read` to its own connector, answered as
 /// MCP answers it; a tool call is decided as the agent's are, through the

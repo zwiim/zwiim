@@ -3654,6 +3654,11 @@ export interface Operations {
     { result: Record<string, unknown> },
   ];
   /**
+   * The app was refused `origin` (revision 63): one it declared and its
+   * connector can't reach yet joins the connector's `blocked_hosts`.
+   */
+  "connector.ui.blocked": [{ instance_id: string; origin: string }, Record<string, never>];
+  /**
    * Turn one tool on or off for agents (revision 50). Turning one on that
    * doesn't fit in what the limit leaves is `over_budget`. Only on the Host itself.
    */
