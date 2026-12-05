@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded in part by 0002 (MCP Apps now run in a sandboxed iframe; the A2UI decision stands)
 ---
 
 # Connector UI: MCP Apps in a native child webview, A2UI drawn natively
