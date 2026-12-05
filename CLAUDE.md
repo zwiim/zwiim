@@ -44,3 +44,17 @@ protocols, libraries and vendor APIs as they are.
   this.
 - Files modified from upstream source carry the line "Modified from upstream
   Apache-2.0 source; see NOTICE." Keep it, and add it to any newly derived file.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `zwiim/zwiim`, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
