@@ -149,6 +149,7 @@ fn child_env_is_exactly_the_documented_names() {
             "HTTPS_PROXY",
             "HTTP_PROXY",
             "LANG",
+            "NODE_OPTIONS",
             "NODE_USE_ENV_PROXY",
             "NO_PROXY",
             "PATH",
@@ -165,6 +166,7 @@ fn child_env_is_exactly_the_documented_names() {
     assert_eq!(get("UV_CACHE_DIR"), "/c/tmp/uv-cache");
     assert_eq!(get("NO_PROXY"), "");
     assert_eq!(get("NODE_USE_ENV_PROXY"), "1");
+    assert_eq!(get("NODE_OPTIONS"), "--disable-warning=UNDICI-EHPA");
     assert_eq!(get("https_proxy"), "http://zwiim:t@127.0.0.1:9");
 }
 

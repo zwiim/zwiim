@@ -188,6 +188,9 @@ pub fn child_env(
         ("http_proxy", proxy_url.to_string()),
         ("NO_PROXY", String::new()),
         ("NODE_USE_ENV_PROXY", "1".to_string()),
+        // Node 22 warns that its proxy support is experimental on every run;
+        // that line would end every stderr shown for a failing server.
+        ("NODE_OPTIONS", "--disable-warning=UNDICI-EHPA".to_string()),
         ("UV_NO_CONFIG", "1".to_string()),
         (
             "UV_CACHE_DIR",
