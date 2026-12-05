@@ -223,6 +223,9 @@ const OPS: &[&str] = &[
     "connector.endpoint.remove",
     "connector.runtime.status",
     "connector.runtime.install",
+    "connector.ui.open",
+    "connector.ui.call",
+    "connector.ui.blocked",
 ];
 
 pub(crate) fn git(dir: &std::path::Path, args: &[&str]) {

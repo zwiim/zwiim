@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
-import { HostProvider } from "@/lib/host-context";
+import { HostProvider, RemoteHostContext } from "@/lib/host-context";
 import { AppCard, AppCards } from "@/panels/connector-ui/AppCard";
 import { FakeTransport, tick } from "./fakes";
 
@@ -266,6 +266,19 @@ describe("an MCP App's card", () => {
     const expanded = (n: number) => header(`Draw ${n}`).getAttribute("aria-expanded");
     expect([1, 2, 3, 4].map(expanded)).toEqual(["false", "true", "true", "true"]);
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+  });
+
+  it("says it shows on the Host's computer on a remote Host, and asks the Host nothing", async () => {
+    const t = transport();
+    await mount(
+      t,
+      <RemoteHostContext.Provider value={true}>
+        <AppCard card={card} onDraft={() => true} />
+      </RemoteHostContext.Provider>,
+    );
+    await click(header());
+    expect(screen.getByTestId("app-card").textContent).toContain("This app shows on the Host's computer.");
+    expect(t.calls.some((c) => c.op === "connector.ui.open")).toBe(false);
   });
 
   it("says it shows in the desktop app anywhere else, and asks the Host nothing", async () => {

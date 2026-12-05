@@ -113,19 +113,26 @@ async fn an_app_that_is_gone_is_not_found() {
     assert_eq!((status.as_u16(), code.as_str()), (404, "not_found"));
 }
 
-/// A paired device draws the app as the Host's computer does.
+/// Apps show on the Host's computer: a paired device gets no app's page,
+/// input or result, and reports nothing for one.
 #[tokio::test]
-async fn a_paired_device_opens_an_app_to_draw() {
+async fn a_paired_device_neither_opens_an_app_nor_reports_for_it() {
     let h = host(false).await;
     let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
     let (id, _) = app_in(&h, conv).await;
     let device = bearer_device(&h, "dev-1").await;
 
-    let (status, body) = h
-        .call_as(&device, "connector.ui.open", json!({ "instance_id": id }))
-        .await;
-    assert_eq!(status.as_u16(), 200, "{body}");
-    assert_eq!(body["html"], "<html></html>");
+    for (op, body) in [
+        ("connector.ui.open", json!({ "instance_id": id })),
+        (
+            "connector.ui.blocked",
+            json!({ "instance_id": id, "origin": "https://cdn.example" }),
+        ),
+    ] {
+        let (status, body) = h.call_as(&device, op, body).await;
+        assert_eq!(status.as_u16(), 403, "{op}: {body}");
+        assert!(body.get("html").is_none(), "{op}: {body}");
+    }
 }
 
 #[tokio::test]

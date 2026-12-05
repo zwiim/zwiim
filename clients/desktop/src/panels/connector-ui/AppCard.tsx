@@ -13,6 +13,7 @@ const TOP_LAYER = typeof HTMLElement !== "undefined" && "showPopover" in HTMLEle
 const NOTE: Record<Exclude<AppViewState, "open">, string> = {
   opening: "Opening the app…",
   elsewhere: "This app shows in the Zwiim desktop app.",
+  remote: "This app shows on the Host's computer.",
   failed: "This app couldn't open.",
 };
 

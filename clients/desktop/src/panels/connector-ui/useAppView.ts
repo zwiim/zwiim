@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { appViewClose, appViewOpen } from "@/lib/app-view-host";
 import { isTauri, openLink } from "@/lib/bridge";
-import { useController } from "@/lib/host-context";
+import { useController, useRemoteHost } from "@/lib/host-context";
 import { appBridge, type AppBridge, type DisplayMode } from "./bridge";
 
 /**
  * How an app's card stands: its page is `open` in the card's frame, or why
- * it isn't: `elsewhere` (not the desktop app), `failed`.
+ * it isn't: `elsewhere` (not the desktop app), `remote` (the Host is on
+ * another computer, where apps show), `failed`.
  */
-export type AppViewState = "opening" | "open" | "elsewhere" | "failed";
+export type AppViewState = "opening" | "open" | "elsewhere" | "remote" | "failed";
 
 /** A link the app asked to open, waiting on the person. */
 export interface LinkAsk {
@@ -55,7 +56,8 @@ export function useAppView(
   display: AppDisplay,
 ): { state: AppViewState; height: number; link: LinkAsk | null; finish(): Promise<void> } {
   const controller = useController();
-  const [state, setState] = useState<AppViewState>(() => (isTauri() ? "opening" : "elsewhere"));
+  const remote = useRemoteHost();
+  const [state, setState] = useState<AppViewState>(() => (!isTauri() ? "elsewhere" : remote ? "remote" : "opening"));
   const [height, setHeight] = useState<number>(APP_HEIGHT.initial);
   const [link, setLink] = useState<LinkAsk | null>(null);
   const drafts = useRef(draft);
@@ -75,7 +77,7 @@ export function useAppView(
   }, [display.expanded]);
   const finish = useCallback(async () => bridged.current?.teardown("closed"), []);
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || remote) return;
     let gone = false;
     // One link asked at a time: a newer ask declines the one before.
     let asking: LinkAsk["decide"] | null = null;
@@ -140,6 +142,6 @@ export function useAppView(
       closing.set(instanceId, closed);
       void closed.finally(() => closing.get(instanceId) === closed && closing.delete(instanceId));
     };
-  }, [controller, instanceId, frame, finish]);
+  }, [controller, remote, instanceId, frame, finish]);
   return { state, height, link, finish };
 }

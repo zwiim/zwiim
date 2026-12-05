@@ -2919,14 +2919,28 @@ pub struct UiBlockedParams {
     pub origin: String,
 }
 
+/// Apps show on the Host's computer only (spec §7, slice 5): a paired
+/// device neither draws one, nor reports for it, nor calls for it.
+fn on_the_host(principal: &Option<Extension<Principal>>) -> Result<(), ZwiimError> {
+    match principal {
+        Some(Extension(Principal::Device(_))) => Err(ZwiimError::permission_denied(
+            "Apps run on the Host's computer",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// `connector.ui.blocked {instance_id, origin}` → `{}`: the desktop saw app
 /// `instance_id` refused `origin`. One the app declared and its connector
 /// may not reach yet joins the connector's `blocked_hosts`, for the person
-/// to allow; anything else is dropped, as allowing it couldn't help.
+/// to allow; anything else is dropped, as allowing it couldn't help. Not
+/// from a paired device.
 pub async fn connector_ui_blocked(
     Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<UiBlockedParams>,
 ) -> ZResult<serde_json::Value> {
+    on_the_host(&principal)?;
     let conn = &state.db.conn;
     let app = crate::connectors::ui::open(conn, &p.instance_id)
         .await
@@ -2964,11 +2978,13 @@ pub struct UiOpened {
 /// `connector.ui.open {instance_id}` → `{instance_id, session_id,
 /// connector_id, tool_name, resource_uri, html, input, result, csp}`:
 /// everything an MCP App shown in a chat needs to draw again, and the
-/// domains it may reach.
+/// domains it may reach. Not to a paired device.
 pub async fn connector_ui_open(
     Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<UiParams>,
 ) -> ZResult<UiOpened> {
+    on_the_host(&principal)?;
     let conn = &state.db.conn;
     let app = crate::connectors::ui::open(conn, &p.instance_id)
         .await
@@ -3026,11 +3042,7 @@ pub async fn connector_ui_call(
     principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<UiCallParams>,
 ) -> ZResult<serde_json::Value> {
-    if let Some(Extension(Principal::Device(_))) = principal {
-        return Err(ZwiimError::permission_denied(
-            "Apps run on the Host's computer",
-        ));
-    }
+    on_the_host(&principal)?;
     let (conversation_id, connector_id) =
         crate::connectors::ui::owner(&state.db.conn, &p.instance_id)
             .await
