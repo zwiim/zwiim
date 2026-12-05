@@ -16,6 +16,7 @@ A Connector shows UI in one of two generic ways, and the Connector's output pick
 
 - A native view floats above the chat's DOM and cannot be clipped by it. The chat must keep an MCP App out of its edges (hide or freeze it when partly scrolled out, or pin it while in use), and Zwiim's own menus and popovers must not open over it, or must hide it while open.
 - Child webviews need Tauri's `unstable` feature; the per-webview proxy needs `macos-proxy` and macOS 14+.
+- Other platforms (not yet tested): on Windows each MCP App gets its own WebView2 environment, since WebView2 sets the proxy per environment; on Linux, Tauri places child webviews on X11 only, so Wayland needs GTK placement or the iframe fallback, decided when Linux is built.
 - WebKit stops drawing a webview in a hidden window or another Space, so an app in a background window does not animate.
 - The phone is out of scope; A2UI is the path that can reach it later.
 - Evidence: the `prototype/connector-ui-webview` branch (Excalidraw in a child webview: bounds updates median 1 ms while scrolling, bridge round trip, empty storage, chat channel blocked, all traffic through the proxy).
