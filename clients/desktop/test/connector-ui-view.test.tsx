@@ -93,6 +93,20 @@ describe("an MCP App's card", () => {
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
   });
 
+  it("opens an app off the network when the Host sends no origins", async () => {
+    const t = transport();
+    t.handlers["connector.ui.open"] = () => ({ ...opened, csp: undefined });
+    await mount(t, <AppCard card={card} onDraft={() => true} />);
+    await click(header());
+    expect(views.appViewOpen).toHaveBeenCalledWith("app-1", "<html>draw</html>", {
+      connect_domains: [],
+      resource_domains: [],
+      frame_domains: [],
+      base_uri_domains: [],
+    });
+    expect(screen.getByTitle("Draw")).toBeTruthy();
+  });
+
   it("shows folded and opens nothing until opened; folding it closes the app", async () => {
     const t = transport();
     await mount(t, <AppCard card={card} onDraft={() => true} />);

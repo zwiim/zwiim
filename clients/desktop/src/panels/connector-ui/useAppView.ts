@@ -19,6 +19,9 @@ export interface LinkAsk {
 /** The room an app gets until it says how tall it is, and its bounds. */
 export const APP_HEIGHT = { initial: 360, min: 160, max: 720 } as const;
 
+/** No origin at all: what an app gets from a Host that sends none. */
+const NO_ORIGINS = { connect_domains: [], resource_domains: [], frame_domains: [], base_uri_domains: [] };
+
 /** How many apps may be open at once. */
 export const MAX_OPEN_APPS = 3;
 
@@ -97,7 +100,8 @@ export function useAppView(
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );
-      await appViewOpen(instanceId, app.html, app.csp);
+      // A Host from before `csp` sends none: the app then reaches nothing.
+      await appViewOpen(instanceId, app.html, app.csp ?? NO_ORIGINS);
       if (!gone) setState("open");
     })().catch(() => !gone && setState("failed"));
     return () => {
