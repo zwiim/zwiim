@@ -140,6 +140,22 @@ fn card(row: connector_ui_instance::Model) -> UiCard {
     }
 }
 
+/// The turn each card goes after: the last turn, in order, that started at
+/// or before the app was shown, so an app shown mid-turn goes after its
+/// whole turn. `None` goes before every turn. Turns are (id, start).
+pub fn after_turns(turns: &[(&str, DateTime<Utc>)], cards: &[UiCard]) -> Vec<Option<String>> {
+    cards
+        .iter()
+        .map(|card| {
+            turns
+                .iter()
+                .rev()
+                .find(|(_, started)| *started <= card.created_at)
+                .map(|(id, _)| id.to_string())
+        })
+        .collect()
+}
+
 /// Conversation `conversation_id`'s apps, in the order they were shown.
 pub async fn cards(
     conn: &DatabaseConnection,

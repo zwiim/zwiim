@@ -3266,9 +3266,11 @@ pub async fn session_history(
         root.as_deref(),
     )
     .await;
+    let connector_ui = connector_ui_cards(&state.db.conn, row.id, &turns).await;
     Ok(Json(json!({
         "session_id": p.session_id,
         "turns": projected,
+        "connector_ui": connector_ui,
         "history_generation": generation,
         "last_error": last_error,
         "progress": progress,
@@ -3277,6 +3279,38 @@ pub async fn session_history(
         "forked_from": forked_from,
         "pending_transcript": pending_transcript,
     })))
+}
+
+/// The MCP Apps shown in conversation `conversation_id`, each with the turn
+/// it goes after (Connector UI design §5.2). Apps that can't be read leave
+/// the history as it is.
+async fn connector_ui_cards(
+    conn: &sea_orm::DatabaseConnection,
+    conversation_id: i32,
+    turns: &[crate::models::message::MessageTurn],
+) -> Value {
+    let cards = match crate::connectors::ui::cards(conn, conversation_id).await {
+        Ok(cards) => cards,
+        Err(e) => {
+            tracing::warn!("[connectors] couldn't read a session's apps: {e}");
+            Vec::new()
+        }
+    };
+    let started: Vec<(&str, _)> = turns.iter().map(|t| (t.id.as_str(), t.timestamp)).collect();
+    let after = crate::connectors::ui::after_turns(&started, &cards);
+    cards
+        .into_iter()
+        .zip(after)
+        .map(|(card, after_turn)| {
+            json!({
+                "instance_id": card.id,
+                "connector_id": card.connector_id,
+                "tool_name": card.tool_name,
+                "title": card.title,
+                "after_turn": after_turn,
+            })
+        })
+        .collect()
 }
 
 /// Send the session's saved can't-reach turn again, unchanged.

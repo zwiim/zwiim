@@ -210,3 +210,51 @@ async fn apps_go_with_their_connector() {
         .unwrap()
         .is_empty());
 }
+
+mod placement {
+    use chrono::{DateTime, Duration, Utc};
+
+    use super::super::{after_turns, UiCard};
+
+    fn at(minute: i64) -> DateTime<Utc> {
+        DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap() + Duration::minutes(minute)
+    }
+
+    fn card(minute: i64) -> UiCard {
+        UiCard {
+            id: format!("app-{minute}"),
+            connector_id: "c1".into(),
+            tool_name: "draw".into(),
+            title: None,
+            created_at: at(minute),
+        }
+    }
+
+    #[test]
+    fn an_app_goes_after_the_turn_it_was_shown_in() {
+        let turns = [("turn-0", at(0)), ("turn-1", at(1)), ("turn-2", at(5))];
+        // Shown while turn-1 ran, after it started and before turn-2.
+        assert_eq!(
+            after_turns(&turns, &[card(2)]),
+            [Some("turn-1".to_string())]
+        );
+        // Shown in the last turn.
+        assert_eq!(
+            after_turns(&turns, &[card(6)]),
+            [Some("turn-2".to_string())]
+        );
+        // Shown the moment a turn started.
+        assert_eq!(
+            after_turns(&turns, &[card(1)]),
+            [Some("turn-1".to_string())]
+        );
+    }
+
+    #[test]
+    fn an_app_older_than_every_turn_goes_first() {
+        let turns = [("turn-0", at(3))];
+        assert_eq!(after_turns(&turns, &[card(1)]), [None]);
+        // With no turns at all (the agent's file is gone), apps still show.
+        assert_eq!(after_turns(&[], &[card(1), card(2)]), [None, None]);
+    }
+}

@@ -1,0 +1,98 @@
+//! MCP Apps shown in a chat, through the real router: a session's history
+//! carries them, and they go with the session.
+
+use serde_json::{json, Map};
+
+use super::{host, session_id_of, Host};
+use crate::connectors::definition::{from_user, UserAuth, UserConnector};
+use crate::connectors::egress::NetworkClass;
+use crate::connectors::executions::{receive, NewCall};
+use crate::connectors::store::{create_connector, save_definition, CredentialStore};
+use crate::connectors::ui::{self, NewInstance};
+use crate::db::test_helpers::seed_conversation;
+use crate::models::agent::AgentType;
+
+/// Keeps an app shown in conversation `conversation`, as a call would.
+async fn app_in(h: &Host, conversation: i32) -> (String, String) {
+    let conn = &h.state.db.conn;
+    let def = from_user(
+        UserConnector {
+            name: "Draw".into(),
+            url: "https://draw.example/mcp".into(),
+            auth: UserAuth::Bearer,
+            network: NetworkClass::Public,
+        },
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    save_definition(conn, &def).await.unwrap();
+    let connector = create_connector(conn, &def.id, "Work", CredentialStore::Keychain)
+        .await
+        .unwrap()
+        .id;
+    let input = Map::new();
+    let execution = receive(
+        conn,
+        NewCall {
+            connector_id: &connector,
+            session_id: None,
+            tool_name: "draw",
+            schema_hash: None,
+            arguments: &input,
+        },
+    )
+    .await
+    .unwrap();
+    let card = ui::record(
+        conn,
+        NewInstance {
+            conversation_id: conversation,
+            connector_id: &connector,
+            execution_id: &execution.id,
+            tool_name: "draw",
+            title: Some("Draw"),
+            resource_uri: "ui://draw/app",
+            html: "<html></html>",
+            input: &input,
+            result: &json!({ "content": [] }),
+        },
+    )
+    .await
+    .unwrap();
+    (card.id, connector)
+}
+
+#[tokio::test]
+async fn history_carries_the_apps_shown_in_the_session() {
+    let h = host(false).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let history = h.ok("session.history", json!({ "session_id": sid })).await;
+    assert_eq!(history["connector_ui"], json!([]));
+
+    let (id, connector) = app_in(&h, conv).await;
+    let history = h.ok("session.history", json!({ "session_id": sid })).await;
+    // No turns to go after: the agent's file has none.
+    assert_eq!(
+        history["connector_ui"],
+        json!([{
+            "instance_id": id,
+            "connector_id": connector,
+            "tool_name": "draw",
+            "title": "Draw",
+            "after_turn": null,
+        }])
+    );
+    super::assert_no_internal_keys(&history);
+}
+
+#[tokio::test]
+async fn deleting_a_session_deletes_its_apps() {
+    let h = host(false).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let (id, _) = app_in(&h, conv).await;
+
+    h.ok("session.delete", json!({ "session_id": sid })).await;
+    assert!(ui::open(&h.state.db.conn, &id).await.unwrap().is_none());
+}

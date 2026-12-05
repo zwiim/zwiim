@@ -22,6 +22,7 @@ use crate::web::shutdown::ShutdownSignal;
 
 mod agents;
 mod connector;
+mod connector_ui;
 mod local;
 
 pub(crate) const HOST_TOKEN: &str = "host-token";
