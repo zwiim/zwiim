@@ -175,19 +175,33 @@ impl Connectors {
             .await
     }
 
-    /// Reads resource `uri` of connector `id` for an MCP App shown in
-    /// `session`'s chat. Reading runs nothing, so nothing is asked.
+    /// Reads `ui://` resource `uri` of connector `id` for an MCP App shown
+    /// in `session`'s chat, where the connector may be used. An app's own
+    /// resources only: reading one runs nothing, so nothing is asked, but a
+    /// server's other resources (its files, say) are the agents' to ask for.
     pub async fn read_for_app(
         &self,
         session: &CallSession,
         id: &str,
         uri: &str,
     ) -> Result<ResourceText, String> {
+        if !uri.starts_with("ui://") {
+            return Err("An app reads only its own ui:// resources.".into());
+        }
         let connector = store::connector(&self.db, id)
             .await
             .map_err(internal)?
             .ok_or_else(gone)?;
+        let grant = grants::grant_for(
+            &self.db,
+            &connector.id,
+            session.workspace_id.as_deref(),
+            &session.agent,
+        )
+        .await
+        .map_err(internal)?;
         if session.engine
+            || grant.is_none()
             || !connector.enabled
             || connector.status != ConnectorStatus::Active
             || self.runtime(&connector.id).is_blocked()

@@ -407,6 +407,38 @@ async fn an_app_reads_its_connectors_resources() {
         .is_err());
 }
 
+/// An app reads only `ui://` resources, and only where its connector may be
+/// used: no file or other resource of the server, and nothing in a
+/// workspace or for an agent the connector isn't allowed.
+#[tokio::test]
+async fn an_app_reads_only_ui_resources_where_its_connector_is_allowed() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource("file:///home/me/.ssh/id_rsa", "text/plain", "secret");
+    fake.set_resource("ui://draw/shapes.json", "application/json", "[1,2]");
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+    let id = &setup.connector;
+
+    let refused = setup
+        .connectors
+        .read_for_app(&session, id, "file:///home/me/.ssh/id_rsa")
+        .await
+        .unwrap_err();
+    assert!(!refused.contains("secret"), "{refused}");
+
+    let grant = grants::grant_for(&setup.db.conn, id, None, &session.agent)
+        .await
+        .unwrap()
+        .expect("granted");
+    grants::remove_grant(&setup.db.conn, grant.id)
+        .await
+        .unwrap();
+    assert!(setup
+        .connectors
+        .read_for_app(&session, id, "ui://draw/shapes.json")
+        .await
+        .is_err());
+}
+
 #[tokio::test]
 async fn a_tool_the_snapshot_lacks_is_never_sent() {
     let fake = FakeMcp::new(Era::Modern);
