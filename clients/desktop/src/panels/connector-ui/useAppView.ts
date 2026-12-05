@@ -2,7 +2,7 @@ import { useEffect, useState, type RefObject } from "react";
 import { appViewClose, appViewOpen, appViewPlace, appViewSupported } from "@/lib/app-view-host";
 import { isTauri } from "@/lib/bridge";
 import { useController } from "@/lib/host-context";
-import { openOverlays, type Box } from "@/lib/overlays";
+import { covered, openOverlays, type Box } from "@/lib/overlays";
 import { zoom } from "@/lib/prefs";
 import { appBounds } from "./placement";
 
@@ -21,7 +21,8 @@ const same = (a: Box | null, b: Box | null) =>
 /**
  * Opens app `instanceId`'s webview while its card is mounted and keeps it
  * over `slot`, in logical window pixels, every frame it moves: out of sight
- * at the transcript's edges and under menus and dialogs. Unmounted (scrolled
+ * at the transcript's edges, under menus and dialogs, and whenever anything
+ * else is drawn over the slot. Unmounted (scrolled
  * far away, the chat closed), the webview and its proxy close.
  */
 export function useAppView(instanceId: string, slot: RefObject<HTMLElement | null>): AppViewState {
@@ -40,7 +41,7 @@ export function useAppView(instanceId: string, slot: RefObject<HTMLElement | nul
       if (el && viewport) {
         const at = appBounds(boxOf(el.getBoundingClientRect()), boxOf(viewport.getBoundingClientRect()), openOverlays());
         const f = zoom();
-        next = at && { x: at.x * f, y: at.y * f, width: at.width * f, height: at.height * f };
+        next = at && !covered(el) ? { x: at.x * f, y: at.y * f, width: at.width * f, height: at.height * f } : null;
       }
       if (!same(next, placed)) {
         placed = next;

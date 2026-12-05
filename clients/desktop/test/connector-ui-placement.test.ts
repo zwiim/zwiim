@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { openOverlays } from "@/lib/overlays";
+import { covered, openOverlays } from "@/lib/overlays";
 import { appBounds } from "@/panels/connector-ui/placement";
 
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
@@ -42,5 +42,37 @@ describe("openOverlays", () => {
       <div aria-hidden="true"><div role="dialog" aria-modal="true" id="ghost"></div></div>
     `;
     expect(openOverlays().map((o) => o.modal)).toEqual([false, false, true]);
+  });
+});
+
+describe("covered", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  /** Hit-tests as a page would: `cover`'s box draws over everything else. */
+  const page = (cover: { x: number; y: number; width: number; height: number } | null) => {
+    document.body.innerHTML = `<div id="slot"><span id="note">Opening</span></div><div id="cover"></div>`;
+    const slotEl = document.getElementById("slot")!;
+    const coverEl = document.getElementById("cover")!;
+    slotEl.getBoundingClientRect = () => DOMRect.fromRect(slot);
+    const hits = (b: typeof slot, x: number, y: number) => x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
+    document.elementFromPoint = (x: number, y: number) =>
+      cover && hits(cover, x, y) ? coverEl : hits(slot, x, y) ? document.getElementById("note") : document.body;
+    return slotEl;
+  };
+
+  it("is clear while the slot, or what is in it, is on top", () => {
+    expect(covered(page(null))).toBe(false);
+  });
+
+  it("is covered by anything drawn over any part of it: a menu, another tab, a splash", () => {
+    expect(covered(page(box(600, 300, 200, 150)))).toBe(true);
+    expect(covered(page(box(0, 0, 2000, 2000)))).toBe(true);
+    expect(covered(page(box(340, 350, 60, 60)))).toBe(true);
+  });
+
+  it("is clear of what is only beside it", () => {
+    expect(covered(page(box(730, 200, 60, 360)))).toBe(false);
   });
 });
