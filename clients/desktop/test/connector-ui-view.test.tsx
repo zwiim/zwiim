@@ -14,7 +14,7 @@ vi.mock("@/lib/bridge", async (o) => ({
   openLink: shell.openLink,
 }));
 const views = vi.hoisted(() => ({
-  appViewOpen: vi.fn(async (_id: string, _html: string) => {}),
+  appViewOpen: vi.fn(async (_id: string, _html: string, _csp: unknown) => {}),
   appViewClose: vi.fn(async (_id: string) => {}),
 }));
 vi.mock("@/lib/app-view-host", () => views);
@@ -37,6 +37,7 @@ const opened = {
   html: "<html>draw</html>",
   input: {},
   result: { content: [] },
+  csp: { connect_domains: ["https://api.draw.example"], resource_domains: [], frame_domains: [], base_uri_domains: [] },
 };
 
 function transport() {
@@ -82,7 +83,7 @@ describe("an MCP App's card", () => {
     const t = transport();
     const view = await mount(t, <AppCard card={card} onDraft={() => true} />);
     await click(header());
-    expect(views.appViewOpen).toHaveBeenCalledWith("app-1", "<html>draw</html>");
+    expect(views.appViewOpen).toHaveBeenCalledWith("app-1", "<html>draw</html>", opened.csp);
     const { frame } = app();
     expect(frame.getAttribute("src")).toBe("zwiim-app://app-1/");
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");

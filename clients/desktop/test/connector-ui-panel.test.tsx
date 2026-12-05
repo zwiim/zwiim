@@ -9,7 +9,7 @@ import { FakeTransport, tick } from "./fakes";
 
 vi.mock("@/lib/bridge", async (o) => ({ ...(await o<typeof import("@/lib/bridge")>()), isTauri: () => true }));
 const views = vi.hoisted(() => ({
-  appViewOpen: vi.fn(async (_id: string, _html: string) => {}),
+  appViewOpen: vi.fn(async (_id: string, _html: string, _csp: unknown) => {}),
   appViewClose: vi.fn(async (_id: string) => {}),
 }));
 vi.mock("@/lib/app-view-host", () => views);

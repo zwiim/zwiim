@@ -96,7 +96,7 @@ export function useAppView(
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );
-      await appViewOpen(instanceId, app.html);
+      await appViewOpen(instanceId, app.html, app.csp);
       if (!gone) setState("open");
     })().catch(() => !gone && setState("failed"));
     return () => {
