@@ -37,13 +37,11 @@ const opened = {
   html: "<html>draw</html>",
   input: {},
   result: { content: [] },
-  proxy: null,
 };
 
 function transport() {
   const t = new FakeTransport();
   t.handlers["connector.ui.open"] = (p) => ({ ...opened, instance_id: p.instance_id });
-  t.handlers["connector.ui.close"] = () => ({});
   return t;
 }
 
@@ -80,7 +78,7 @@ function app(name = "Draw") {
 }
 
 describe("an MCP App's card", () => {
-  it("runs the app's page in a sandboxed frame, and drops it and its Host side when it goes", async () => {
+  it("runs the app's page in a sandboxed frame, and drops it when it goes", async () => {
     const t = transport();
     const view = await mount(t, <AppCard card={card} onDraft={() => true} />);
     await click(header());
@@ -92,7 +90,6 @@ describe("an MCP App's card", () => {
     view.unmount();
     await act(() => tick());
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
-    expect(t.calls.some((c) => c.op === "connector.ui.close" && c.params.instance_id === "app-1")).toBe(true);
   });
 
   it("shows folded and opens nothing until opened; folding it closes the app", async () => {

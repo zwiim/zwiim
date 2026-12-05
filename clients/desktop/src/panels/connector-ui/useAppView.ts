@@ -106,9 +106,7 @@ export function useAppView(
       bridged.current = null;
       window.removeEventListener("message", onMessage);
       // After an open still on its way, so none outlives the card.
-      const closed = opening.finally(() =>
-        Promise.allSettled([appViewClose(instanceId), controller.closeConnectorUi(instanceId)]),
-      );
+      const closed = opening.finally(() => appViewClose(instanceId).catch(() => {}));
       closing.set(instanceId, closed);
       void closed.finally(() => closing.get(instanceId) === closed && closing.delete(instanceId));
     };

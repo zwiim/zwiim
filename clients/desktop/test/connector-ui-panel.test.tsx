@@ -83,9 +83,7 @@ describe("MCP App cards", () => {
       html: "<html></html>",
       input: {},
       result: { content: [] },
-      proxy: null,
     });
-    t.handlers["connector.ui.close"] = () => ({});
     const box = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "Also:" } });
     await act(async () => {

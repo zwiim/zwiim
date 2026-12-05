@@ -320,7 +320,6 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/connector.list", post(connector::connector_list))
         .route("/connector.ui.open", post(connector::connector_ui_open))
         .route("/connector.ui.call", post(connector::connector_ui_call))
-        .route("/connector.ui.close", post(connector::connector_ui_close))
         .route("/connector.create", post(connector::connector_create))
         .route("/connector.validate", post(connector::connector_validate))
         .route(

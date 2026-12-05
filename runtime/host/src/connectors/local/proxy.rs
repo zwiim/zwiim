@@ -128,7 +128,7 @@ impl EgressProxy {
             idle,
             leases: Mutex::new(HashMap::new()),
         });
-        let accept = tokio::spawn(accept_loop(listener, shared.clone(), None));
+        let accept = tokio::spawn(accept_loop(listener, shared.clone()));
         Ok(Arc::new(Self {
             shared,
             port,
@@ -146,28 +146,6 @@ impl EgressProxy {
     /// is reported to `on_blocked`, for the person to allow.
     pub fn lease(&self, connector_id: &str, rules: RulesFn) -> ProxyLease {
         self.lease_with(connector_id, rules, true)
-    }
-
-    /// A loopback port of its own for one MCP App's webview, which can't send
-    /// a proxy password (WebKit and WebView2 take only a proxy's host and
-    /// port). Every request on it runs under `rules` for connector
-    /// `connector_id`, as a lease's would; a host it is refused is reported.
-    /// The port and its tunnels close when the returned [`AppPort`] is
-    /// dropped. A local process that finds the port reaches only what the
-    /// connector may, which it could reach directly anyway.
-    pub async fn open_port(&self, connector_id: &str, rules: RulesFn) -> io::Result<AppPort> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let port = listener.local_addr()?.port();
-        // Leased like a child, so rule changes reach it; its token is never
-        // given out.
-        let lease = self.lease_with(connector_id, rules, true);
-        let held = self.shared.leases().get(&lease.token).cloned();
-        let accept = tokio::spawn(accept_loop(listener, self.shared.clone(), held));
-        Ok(AppPort {
-            port,
-            accept,
-            _lease: lease,
-        })
     }
 
     /// A lease for an install. A host it is refused is logged, not reported:
@@ -218,31 +196,6 @@ impl EgressProxy {
 
 impl Drop for EgressProxy {
     fn drop(&mut self) {
-        self.accept.abort();
-    }
-}
-
-/// One MCP App's own proxy port; closed when dropped.
-pub struct AppPort {
-    port: u16,
-    accept: JoinHandle<()>,
-    _lease: ProxyLease,
-}
-
-impl AppPort {
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
-    /// What the app's webview is given as its proxy.
-    pub fn proxy_url(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
-    }
-}
-
-impl Drop for AppPort {
-    fn drop(&mut self) {
-        // Stops accepting; the lease, dropped next, ends its tunnels.
         self.accept.abort();
     }
 }
@@ -301,19 +254,9 @@ impl Shared {
         }
     }
 
-    /// A request on the shared port, which names its lease by its password,
-    /// or on an app's own port, which is `held`'s.
-    async fn handle(&self, req: Request<Incoming>, held: Option<Arc<Lease>>) -> Response<Body> {
-        let lease = match held {
-            // A connection that outlived its app's port serves nothing more.
-            Some(lease) if lease.revoked.is_cancelled() => {
-                return reply(StatusCode::FORBIDDEN, "the app is closed")
-            }
-            Some(lease) => lease,
-            None => match self.authenticate(req.headers()) {
-                Some(lease) => lease,
-                None => return proxy_auth_required(),
-            },
+    async fn handle(&self, req: Request<Incoming>) -> Response<Body> {
+        let Some(lease) = self.authenticate(req.headers()) else {
+            return proxy_auth_required();
         };
         if req.method() == Method::CONNECT {
             self.connect(lease, req).await
@@ -432,7 +375,7 @@ impl Shared {
     }
 }
 
-async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, held: Option<Arc<Lease>>) {
+async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
@@ -442,11 +385,11 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, held: Option<Ar
                 continue;
             }
         };
-        let (shared, held) = (shared.clone(), held.clone());
+        let shared = shared.clone();
         tokio::spawn(async move {
             let service = service_fn(|req| {
-                let (shared, held) = (shared.clone(), held.clone());
-                async move { Ok::<_, Infallible>(shared.handle(req, held).await) }
+                let shared = shared.clone();
+                async move { Ok::<_, Infallible>(shared.handle(req).await) }
             });
             let served = http1::Builder::new()
                 .serve_connection(TokioIo::new(stream), service)

@@ -978,13 +978,8 @@ use serde::{Deserialize, Serialize};
 /// `connector_ui: [{instance_id, connector_id, tool_name, title,
 /// after_turn}]`: each app with the turn it goes after (`null`: before every
 /// turn). `connector.ui.open {instance_id}` returns `{instance_id,
-/// session_id, connector_id, tool_name, resource_uri, html, input, result,
-/// proxy}` (`not_found` once the app or its session is gone): `proxy` is
-/// `http://127.0.0.1:<port>`, a port of the egress proxy for this app alone,
-/// under its connector's endpoint rules and with no password, which the
-/// app's webview sends all its traffic through; null for a paired device.
-/// `connector.ui.close {instance_id}` returns `{}` and closes that port (at
-/// most 8 are open; opening one more closes the oldest).
+/// session_id, connector_id, tool_name, resource_uri, html, input, result}`
+/// (`not_found` once the app or its session is gone).
 /// `connector.ui.call {instance_id, method, params}` returns `{result}`: the
 /// app's `tools/call` or `resources/read` to its own connector, answered as
 /// MCP answers it; a tool call is decided as the agent's are, through the
