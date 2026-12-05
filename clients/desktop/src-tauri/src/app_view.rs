@@ -28,6 +28,46 @@ pub struct AppCsp {
     base_uri_domains: Vec<String>,
 }
 
+/// Runs first in an app's page. WebRTC reaches the network outside any CSP,
+/// so the page loses it. Each origin the CSP refuses is told to Zwiim once,
+/// for the person to allow; the app could fake or hide these, so they only
+/// feed the connector's blocked hosts.
+const PRELUDE: &str = r#"<script>(() => {
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"]) {
+    try {
+      delete window[name];
+      Object.defineProperty(window, name, { value: undefined, configurable: false });
+    } catch {}
+  }
+  const told = new Set();
+  addEventListener("securitypolicyviolation", (e) => {
+    let origin;
+    try { origin = new URL(e.blockedURI).origin; } catch { return; }
+    if (!/^(https?|wss?):/.test(origin) || told.has(origin)) return;
+    told.add(origin);
+    parent.postMessage({ jsonrpc: "2.0", method: "zwiim/blocked", params: { origin } }, "*");
+  });
+})();</script>"#;
+
+/// `html` with [`PRELUDE`] first in its head, before any script of its own:
+/// after `<head>`, else after `<html>`, else after the doctype, else first.
+fn with_prelude(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let after = |tag: &str| {
+        let start = lower.find(tag)?;
+        let next = lower.as_bytes().get(start + tag.len())?;
+        if !matches!(next, b'>' | b' ' | b'\t' | b'\n' | b'\r') {
+            return None;
+        }
+        Some(start + lower[start..].find('>')? + 1)
+    };
+    let at = after("<head")
+        .or_else(|| after("<html"))
+        .or_else(|| after("<!doctype"))
+        .unwrap_or(0);
+    format!("{}{PRELUDE}{}", &html[..at], &html[at..])
+}
+
 /// Each open app's page and its CSP, by instance.
 #[derive(Default)]
 pub struct AppViews(Mutex<HashMap<String, (String, String)>>);
@@ -100,7 +140,7 @@ pub fn app_view_open(
         .0
         .lock()
         .unwrap()
-        .insert(instance_id, (html, csp_header(&csp)));
+        .insert(instance_id, (with_prelude(&html), csp_header(&csp)));
     Ok(())
 }
 
@@ -161,6 +201,21 @@ mod tests {
         csp.split("; ")
             .find(|d| d.starts_with(&format!("{name} ")))
             .unwrap_or_else(|| panic!("no {name} in {csp}"))
+    }
+
+    #[test]
+    fn the_prelude_runs_before_the_apps_own_scripts() {
+        let page = with_prelude("<!DOCTYPE html><html lang=en><HEAD><script>app()</script>");
+        assert!(
+            page.starts_with("<!DOCTYPE html><html lang=en><HEAD><script>(() =>"),
+            "{page}"
+        );
+        assert!(page.ends_with("</script><script>app()</script>"), "{page}");
+        // No head: after <html>; a <header> is not a <head>.
+        let page = with_prelude("<html><body><header>x</header></body></html>");
+        assert!(page.starts_with("<html><script>"), "{page}");
+        assert!(with_prelude("<p>bare</p>").starts_with(PRELUDE));
+        assert!(with_prelude("<!doctype html><p>hi</p>").starts_with("<!doctype html><script>"));
     }
 
     #[test]

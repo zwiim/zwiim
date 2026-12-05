@@ -130,6 +130,19 @@ describe("an MCP App's card", () => {
     );
   });
 
+  it("tells the Host each origin the app was refused", async () => {
+    const t = transport();
+    t.handlers["connector.ui.blocked"] = () => ({});
+    await mount(t, <AppCard card={card} onDraft={() => true} />);
+    await click(header());
+    const { post } = app();
+    await post({ jsonrpc: "2.0", method: "zwiim/blocked", params: { origin: "https://cdn.example" } });
+    expect(t.calls.find((c) => c.op === "connector.ui.blocked")?.params).toEqual({
+      instance_id: "app-1",
+      origin: "https://cdn.example",
+    });
+  });
+
   it("asks the person before opening a link the app asks for, and tells the app what they chose", async () => {
     await mount(transport(), <AppCard card={card} onDraft={() => true} />);
     await click(header());

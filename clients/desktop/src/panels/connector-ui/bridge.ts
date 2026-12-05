@@ -17,6 +17,8 @@ export interface AppBridgeHost {
   openLink(url: string): Promise<boolean>;
   /** Puts the app's message in the composer, for the person to send; whether it could. */
   draft(text: string): boolean;
+  /** The app's CSP refused `origin`, for the person to allow. */
+  blocked(origin: string): void;
 }
 
 /** What the app was shown for. */
@@ -138,7 +140,11 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
       host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: shown.result });
     } else if (method === "ui/notifications/size-changed" && isObject(params)) {
       const { height } = params;
-      if (typeof height === "number" && Number.isFinite(height)) host.resize(height);    }
+      if (typeof height === "number" && Number.isFinite(height)) host.resize(height);
+    } else if (method === "zwiim/blocked" && isObject(params) && typeof params.origin === "string") {
+      // From Zwiim's script atop the app's page, not the MCP Apps spec.
+      host.blocked(params.origin);
+    }
   };
 
   return {
