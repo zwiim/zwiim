@@ -4,7 +4,7 @@ import { isTauri, openLink } from "@/lib/bridge";
 import { useController } from "@/lib/host-context";
 import { covered, openOverlays, type Box } from "@/lib/overlays";
 import { zoom } from "@/lib/prefs";
-import { appBridge } from "./bridge";
+import { appBridge, type AppBridge } from "./bridge";
 import { appBounds } from "./placement";
 
 /**
@@ -23,6 +23,10 @@ export interface LinkAsk {
 
 /** The room an app gets until it says how tall it is, and its bounds. */
 export const APP_HEIGHT = { initial: 360, min: 160, max: 720 } as const;
+
+// Each app still closing, by instance: it opens again only once closed, or
+// the old close would take down the new webview and proxy.
+const closing = new Map<string, Promise<unknown>>();
 
 const boxOf = (r: DOMRect): Box => ({ x: r.x, y: r.y, width: r.width, height: r.height });
 const same = (a: Box | null, b: Box | null) =>
@@ -67,6 +71,7 @@ export function useAppView(
       });
     let frame = 0;
     let placed: Box | null = null;
+    let bridge: AppBridge | null = null;
     const follow = () => {
       if (gone) return;
       const el = slot.current;
@@ -84,11 +89,13 @@ export function useAppView(
       frame = requestAnimationFrame(follow);
     };
     const opening = (async () => {
+      await closing.get(instanceId);
+      if (gone) return;
       if (!(await appViewSupported())) return setState("unsupported");
       const app = await controller.openConnectorUi(instanceId);
       if (gone) return;
       if (!app.proxy) return setState("remote");
-      const post = appBridge(
+      bridge = appBridge(
         app,
         {
           send: (message) => void appViewSend(instanceId, message).catch(() => {}),
@@ -99,7 +106,7 @@ export function useAppView(
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );
-      await appViewOpen(instanceId, app.html, app.proxy, post);
+      await appViewOpen(instanceId, app.html, app.proxy, bridge.receive);
       if (gone) return;
       setState("open");
       follow();
@@ -108,11 +115,15 @@ export function useAppView(
       asking?.(false);
       gone = true;
       cancelAnimationFrame(frame);
-      // After an open still on its way, so none outlives the card.
-      void opening.finally(() => {
-        void appViewClose(instanceId).catch(() => {});
-        void controller.closeConnectorUi(instanceId).catch(() => {});
-      });
+      // After an open still on its way, so none outlives the card; the app
+      // gets to finish first.
+      const closed = opening
+        .then(() => bridge?.teardown("closed"))
+        .finally(() =>
+          Promise.allSettled([appViewClose(instanceId), controller.closeConnectorUi(instanceId)]),
+        );
+      closing.set(instanceId, closed);
+      void closed.finally(() => closing.get(instanceId) === closed && closing.delete(instanceId));
     };
   }, [controller, instanceId, slot]);
   return { state, height, link };

@@ -27,6 +27,9 @@ export interface AppShown {
 
 const PROTOCOL_VERSION = "2026-01-26";
 
+/** How long a closing app may take to answer `ui/resource-teardown`. */
+export const TEARDOWN_WAIT_MS = 2000;
+
 type Id = string | number;
 type Params = Record<string, unknown>;
 
@@ -59,12 +62,23 @@ function messageText(params: unknown): string | null {
   return text.trim() ? text : null;
 }
 
+/** One open app's bridge. */
+export interface AppBridge {
+  /** Takes each message the app posts. */
+  receive(message: unknown): void;
+  /** Asks the app to finish before it closes; settles on its answer or after `TEARDOWN_WAIT_MS`. */
+  teardown(reason: string): Promise<void>;
+}
+
 /**
- * The bridge for one open app: give it each message the app posts. Nothing
- * reaches the app before it answers `ui/initialize` with `initialized`.
+ * The bridge for one open app. Nothing reaches the app before it answers
+ * `ui/initialize` with `initialized`.
  */
-export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme: "light" | "dark" }) {
+export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme: "light" | "dark" }): AppBridge {
   let ready = false;
+  // Zwiim's own requests to the app, waiting on its answers, by id.
+  let nextId = 0;
+  const waiting = new Map<string, () => void>();
   const answer = (id: Id, result: unknown) => host.send({ jsonrpc: "2.0", id, result });
   const fail = (id: Id, code: number, message: string) => host.send({ jsonrpc: "2.0", id, error: { code, message } });
 
@@ -128,9 +142,30 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
     }
   };
 
-  return (message: unknown) => {
-    if (!isObject(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") return;
-    if (isId(message.id)) request(message.id, message.method, message.params);
-    else if (message.id === undefined) notification(message.method, message.params);
+  return {
+    receive(message) {
+      if (!isObject(message) || message.jsonrpc !== "2.0") return;
+      if (typeof message.method !== "string") {
+        // An answer to one of Zwiim's requests.
+        if (isId(message.id) && ("result" in message || "error" in message)) waiting.get(`${message.id}`)?.();
+        return;
+      }
+      if (isId(message.id)) request(message.id, message.method, message.params);
+      else if (message.id === undefined) notification(message.method, message.params);
+    },
+    teardown(reason) {
+      if (!ready) return Promise.resolve();
+      const id = `zwiim-${++nextId}`;
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(done, TEARDOWN_WAIT_MS);
+        function done() {
+          clearTimeout(timer);
+          waiting.delete(id);
+          resolve();
+        }
+        waiting.set(id, done);
+        host.send({ jsonrpc: "2.0", id, method: "ui/resource-teardown", params: { reason } });
+      });
+    },
   };
 }

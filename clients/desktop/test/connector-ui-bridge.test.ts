@@ -16,8 +16,8 @@ function rig(call: AppBridgeHost["call"] = async () => ({ content: [] })) {
     openLink: vi.fn(async (url: string) => url.includes("yes")),
     draft: vi.fn((text: string) => !text.includes("nowhere")),
   };
-  const post = appBridge(opened, host, { theme: "dark" });
-  return { sent, host, post };
+  const bridge = appBridge(opened, host, { theme: "dark" });
+  return { sent, host, post: bridge.receive, bridge };
 }
 
 const request = (id: number, method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id, method, params });
@@ -153,5 +153,37 @@ describe("appBridge", () => {
       { code: -32000, message: "Invalid message format" },
       { code: -32000, message: "Invalid message format" },
     ]);
+  });
+
+  it("asks a ready app to tear down and waits for its answer, or a while", async () => {
+    vi.useFakeTimers();
+    try {
+      const { sent, post, bridge } = rig();
+      post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+      sent.length = 0;
+      let done = false;
+      void bridge.teardown("closed").then(() => (done = true));
+      const ask = sent[0] as { id: string };
+      expect(sent).toEqual([{ jsonrpc: "2.0", id: ask.id, method: "ui/resource-teardown", params: { reason: "closed" } }]);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(done).toBe(false);
+      post({ jsonrpc: "2.0", id: ask.id, result: {} });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+
+      // An app that never answers is closed anyway.
+      let late = false;
+      void bridge.teardown("closed").then(() => (late = true));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(late).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes an app that never said it was ready without asking it", async () => {
+    const { sent, bridge } = rig();
+    await bridge.teardown("closed");
+    expect(sent).toEqual([]);
   });
 });

@@ -22,8 +22,10 @@ const views = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/app-view-host", () => views);
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A closing app finishes closing before the next test.
+  await new Promise((r) => setTimeout(r, 0));
   vi.clearAllMocks();
   shell.tauri = true;
 });
@@ -173,6 +175,38 @@ describe("an MCP App's card", () => {
       id: 2,
       error: { code: -32000, message: "Link opening denied by user" },
     });
+  });
+
+  it("lets the app finish before it closes, and opens it again only once it has", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
+    t.handlers["connector.ui.close"] = () => ({});
+    await show(t);
+    const post = views.appViewOpen.mock.calls[0][3];
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    const header = screen.getByRole("button", { name: "Draw" });
+
+    // Folded, then opened again before the app answers.
+    await act(async () => {
+      fireEvent.click(header);
+      await tick();
+      fireEvent.click(header);
+      await tick();
+    });
+    const ask = (views.appViewSend.mock.calls as unknown as [string, { id?: string; method?: string }][])
+      .map((c) => c[1])
+      .find((m) => m.method === "ui/resource-teardown");
+    expect(ask).toEqual(expect.objectContaining({ params: { reason: "closed" } }));
+    expect(views.appViewClose).not.toHaveBeenCalled();
+    expect(views.appViewOpen).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      post({ jsonrpc: "2.0", id: ask!.id, result: {} });
+      await tick();
+    });
+    expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+    expect(views.appViewOpen).toHaveBeenCalledTimes(2);
+    expect(views.appViewClose.mock.invocationCallOrder[0]).toBeLessThan(views.appViewOpen.mock.invocationCallOrder[1]);
   });
 
   it("says to open it on the Host's computer when the Host gives no proxy", async () => {
