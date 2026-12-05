@@ -355,13 +355,14 @@ async fn lan_close(links: tauri::State<'_, lan::Links>, id: u32) -> Result<(), S
 }
 
 /// Zooms the whole page, as a browser does; the app remembers the level and
-/// sets it again at launch.
+/// sets it again at launch. The page's own webview: once an MCP App's opens
+/// in the window, it is no longer a single-webview `WebviewWindow`.
 #[tauri::command]
-fn window_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), String> {
+fn window_zoom(webview: tauri::Webview, factor: f64) -> Result<(), String> {
     if !factor.is_finite() {
         return Err("Not a zoom level".into());
     }
-    window.set_zoom(factor.clamp(0.5, 2.0)).map_err(|e| e.to_string())
+    webview.set_zoom(factor.clamp(0.5, 2.0)).map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
