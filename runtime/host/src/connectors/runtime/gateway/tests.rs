@@ -185,6 +185,33 @@ async fn an_active_connector_shows_its_tools_and_runs_calls() {
 }
 
 #[tokio::test]
+async fn a_tool_only_its_app_may_call_is_hidden_from_agents() {
+    let fake = FakeMcp::new(Era::Modern);
+    let mut save = tool("save_scene", "Saves the drawing");
+    save["_meta"] = json!({ "ui": { "resourceUri": "ui://draw/app", "visibility": ["app"] } });
+    let mut draw = tool("draw", "Draws a diagram");
+    draw["_meta"] = json!({ "ui": { "resourceUri": "ui://draw/app" } });
+    fake.set_tools(vec![save, draw]);
+    let setup = active(&fake).await;
+    let id = &setup.connector;
+    let (_, tools) = setup.connectors.exposed_tools(&anyone(), id).await.unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["draw"]);
+
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "save_scene", args(""))
+        .await;
+    assert!(output.is_error);
+    assert!(text(&output).contains("nothing was sent"), "{}", text(&output));
+    assert_eq!(calls(&fake), 0);
+    let [record] = &records(&setup).await[..] else {
+        panic!("one record per call");
+    };
+    assert_eq!(record.reason.as_deref(), Some("not_exposed"));
+}
+
+#[tokio::test]
 async fn a_tool_the_snapshot_lacks_is_never_sent() {
     let fake = FakeMcp::new(Era::Modern);
     let setup = active(&fake).await;

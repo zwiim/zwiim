@@ -18,6 +18,9 @@ pub struct Model {
     pub output_schema_json: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub annotations_json: Option<String>,
+    /// The tool's MCP App (`_meta.ui`), as JSON.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub ui_json: Option<String>,
     pub schema_hash: String,
     pub status: String,
     pub first_seen_at: DateTimeUtc,

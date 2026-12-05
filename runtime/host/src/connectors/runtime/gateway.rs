@@ -165,6 +165,15 @@ impl Connectors {
                 ),
             );
         }
+        if !super::offer::for_agents(&listed.tool) {
+            return rejected(
+                RejectReason::NotExposed,
+                format!(
+                    "The {} connector's {tool:?} tool is for its app only; nothing was sent.",
+                    connector.slug
+                ),
+            );
+        }
         let listed = &listed.tool;
         let decided_by = match self
             .permit(session, connector, listed, &arguments, record)

@@ -107,7 +107,7 @@ impl Connectors {
             .await
             .map_err(internal)?
         {
-            if !listed.enabled {
+            if !listed.enabled || !for_agents(&listed.tool) {
                 continue;
             }
             let hash = listed.tool.hash();
@@ -137,4 +137,10 @@ impl Connectors {
 fn internal(e: impl std::fmt::Display) -> String {
     tracing::warn!("[connectors] {e}");
     "Zwiim couldn't read this connector.".into()
+}
+
+/// Agents may see and call `tool`: it has no MCP App, or its app shares it
+/// with the model (`visibility` has `"model"`).
+pub(super) fn for_agents(tool: &crate::connectors::upstream::ToolDefinition) -> bool {
+    tool.ui.as_ref().is_none_or(|ui| ui.for_model())
 }

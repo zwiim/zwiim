@@ -556,6 +556,10 @@ pub async fn save_tool_snapshot(
             input_schema_json: Set(tool.input_schema.to_string()),
             output_schema_json: Set(tool.output_schema.as_ref().map(|v| v.to_string())),
             annotations_json: Set(tool.annotations.as_ref().map(|v| v.to_string())),
+            ui_json: Set(tool
+                .ui
+                .as_ref()
+                .and_then(|ui| serde_json::to_string(ui).ok())),
             schema_hash: Set(hash.clone()),
             status: Set(TOOL_ACTIVE.into()),
             last_seen_at: Set(now),
@@ -636,7 +640,14 @@ pub async fn listed(conn: &impl ConnectionTrait, id: &str) -> Result<Vec<ListedT
                 input_schema: json(&row.input_schema_json)?,
                 output_schema: row.output_schema_json.as_deref().map(json).transpose()?,
                 annotations: row.annotations_json.as_deref().map(json).transpose()?,
-                ui: None,
+                ui: row
+                    .ui_json
+                    .as_deref()
+                    .map(|text| {
+                        serde_json::from_str(text)
+                            .map_err(|e| StoreError::Corrupt(format!("tool app: {e}")))
+                    })
+                    .transpose()?,
                 name: row.name,
                 title: row.title,
                 description: row.description,
