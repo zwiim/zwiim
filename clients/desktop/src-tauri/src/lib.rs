@@ -439,7 +439,7 @@ pub fn run() {
                 .find(|w| w.label == "main")
                 .cloned()
                 .ok_or("no main window config")?;
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .on_new_window(|url, _| {
                     if is_openable_link(url.as_str()) {
                         let _ = account::open_in_browser(url.as_str());
@@ -448,6 +448,7 @@ pub fn run() {
                 })
                 .initialization_script_for_all_frames(preview::LINKS_JS)
                 .build()?;
+            app_view::no_webrtc(&window);
             std::thread::spawn(seed_host);
             login::sync_at_launch(app.handle());
             Ok(())

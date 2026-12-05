@@ -49,6 +49,40 @@ const PRELUDE: &str = r#"<script>(() => {
   });
 })();</script>"#;
 
+/// Turns WebRTC off for every frame of `window`'s webview: an app's page
+/// could otherwise get it back from a blank child frame, past [`PRELUDE`],
+/// and reach the network outside its CSP. Zwiim's own page uses none.
+/// macOS only, through WebKit's preference; elsewhere the prelude alone.
+pub fn no_webrtc<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    #[cfg(target_os = "macos")]
+    let _ = window.with_webview(|webview| {
+        use objc2::runtime::{AnyObject, Sel};
+        use objc2::{msg_send, sel};
+        let view = webview.inner() as *mut AnyObject;
+        if view.is_null() {
+            return;
+        }
+        // The configuration is a copy, but its preferences are the view's.
+        let config: *mut AnyObject = unsafe { msg_send![&*view, configuration] };
+        if config.is_null() {
+            return;
+        }
+        let prefs: *mut AnyObject = unsafe { msg_send![&*config, preferences] };
+        if prefs.is_null() {
+            return;
+        }
+        let set: Sel = sel!(_setPeerConnectionEnabled:);
+        let known: bool = unsafe { msg_send![&*prefs, respondsToSelector: set] };
+        if known {
+            let _: () = unsafe { msg_send![&*prefs, _setPeerConnectionEnabled: false] };
+        } else {
+            eprintln!("[app_view] this WebKit can't turn WebRTC off");
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
 /// `html` with [`PRELUDE`] first in its head, before any script of its own:
 /// after `<head>`, else after `<html>`, else after the doctype, else first.
 fn with_prelude(html: &str) -> String {
