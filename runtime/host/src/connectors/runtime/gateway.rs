@@ -131,6 +131,7 @@ async fn keep_app(
             html: &page.text,
             input: &app.input,
             result,
+            csp: &page.csp,
         },
     )
     .await

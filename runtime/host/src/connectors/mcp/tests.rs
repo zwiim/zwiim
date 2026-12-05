@@ -184,6 +184,33 @@ async fn an_app_resource_is_read_with_its_type() {
 }
 
 #[tokio::test]
+async fn an_app_resource_keeps_the_domains_it_declares() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource_with_meta(
+        "ui://map/app",
+        "text/html;profile=mcp-app",
+        "<html>map</html>",
+        json!({ "ui": { "csp": {
+            "connectDomains": ["https://api.maps.example", 7, ""],
+            "resourceDomains": ["https://cdn.example"],
+        } } }),
+    );
+    fake.set_resource(
+        "ui://plain/app",
+        "text/html;profile=mcp-app",
+        "<html></html>",
+    );
+    let (_server, upstream) = connect(&fake).await;
+
+    let csp = upstream.read_resource("ui://map/app").await.unwrap().csp;
+    assert_eq!(csp.connect_domains, ["https://api.maps.example"]);
+    assert_eq!(csp.resource_domains, ["https://cdn.example"]);
+    assert!(csp.frame_domains.is_empty() && csp.base_uri_domains.is_empty());
+    let plain = upstream.read_resource("ui://plain/app").await.unwrap().csp;
+    assert_eq!(plain, Default::default());
+}
+
+#[tokio::test]
 async fn tool_failures_and_refusals_are_told_apart() {
     let fake = FakeMcp::new(Era::DualEra);
     let (_server, upstream) = connect(&fake).await;

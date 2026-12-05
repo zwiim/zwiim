@@ -151,6 +151,23 @@ pub struct ToolListing {
 pub struct ResourceText {
     pub mime_type: Option<String>,
     pub text: String,
+    /// For an MCP App, the domains its page says it loads from.
+    pub csp: UiCsp,
+}
+
+/// The domains an MCP App's page declares (`_meta.ui.csp`, MCP Apps
+/// 2026-01-26), as it declared them. Kept in Zwiim's names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiCsp {
+    /// Where it fetches and opens sockets to.
+    pub connect_domains: Vec<String>,
+    /// Where its scripts, styles, images, fonts and media come from.
+    pub resource_domains: Vec<String>,
+    /// What it frames.
+    pub frame_domains: Vec<String>,
+    /// What its `<base>` may point at.
+    pub base_uri_domains: Vec<String>,
 }
 
 /// One tool call to send.

@@ -128,8 +128,8 @@ struct State {
     behaviours: Mutex<HashMap<String, CallBehaviour>>,
     received: Mutex<Vec<Received>>,
     tools_changed: broadcast::Sender<()>,
-    /// `resources/read` answers, by URI: (MIME type, text).
-    resources: Mutex<HashMap<String, (String, String)>>,
+    /// `resources/read` answers, by URI: (MIME type, text, `_meta`).
+    resources: Mutex<HashMap<String, (String, String, Value)>>,
 }
 
 /// A scriptable MCP server. Clones share one server.
@@ -166,11 +166,15 @@ impl FakeMcp {
 
     /// Serves `text` as `mime_type` at `uri` (`resources/read`).
     pub fn set_resource(&self, uri: &str, mime_type: &str, text: &str) {
-        self.state
-            .resources
-            .lock()
-            .unwrap()
-            .insert(uri.to_owned(), (mime_type.to_owned(), text.to_owned()));
+        self.set_resource_with_meta(uri, mime_type, text, Value::Null);
+    }
+
+    /// Serves `text` as `mime_type` at `uri`, with `_meta` (none for null).
+    pub fn set_resource_with_meta(&self, uri: &str, mime_type: &str, text: &str, meta: Value) {
+        self.state.resources.lock().unwrap().insert(
+            uri.to_owned(),
+            (mime_type.to_owned(), text.to_owned(), meta),
+        );
     }
 
     /// Sets how calls to `tool` behave (default: [`CallBehaviour::Echo`]).
@@ -245,9 +249,13 @@ impl FakeMcp {
             "resources/read" => {
                 let uri = params["uri"].as_str().unwrap_or_default();
                 match self.state.resources.lock().unwrap().get(uri) {
-                    Some((mime, text)) => Ok(json!({
-                        "contents": [{ "uri": uri, "mimeType": mime, "text": text }],
-                    })),
+                    Some((mime, text, meta)) => {
+                        let mut content = json!({ "uri": uri, "mimeType": mime, "text": text });
+                        if !meta.is_null() {
+                            content["_meta"] = meta.clone();
+                        }
+                        Ok(json!({ "contents": [content] }))
+                    }
                     None => Err((-32002, format!("Resource not found: {uri}"), None)),
                 }
             }

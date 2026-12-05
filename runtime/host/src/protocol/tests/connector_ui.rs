@@ -9,11 +9,17 @@ use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{receive, NewCall};
 use crate::connectors::store::{create_connector, save_definition, CredentialStore};
 use crate::connectors::ui::{self, NewInstance};
+use crate::connectors::upstream::UiCsp;
 use crate::db::test_helpers::seed_conversation;
 use crate::models::agent::AgentType;
 
 /// Keeps an app shown in conversation `conversation`, as a call would.
 async fn app_in(h: &Host, conversation: i32) -> (String, String) {
+    app_declaring(h, conversation, &UiCsp::default()).await
+}
+
+/// The same, for an app whose page declared `csp`.
+async fn app_declaring(h: &Host, conversation: i32, csp: &UiCsp) -> (String, String) {
     let conn = &h.state.db.conn;
     let def = from_user(
         UserConnector {
@@ -55,6 +61,7 @@ async fn app_in(h: &Host, conversation: i32) -> (String, String) {
             html: "<html></html>",
             input: &input,
             result: &json!({ "content": [] }),
+            csp,
         },
     )
     .await
@@ -119,4 +126,48 @@ async fn a_paired_device_opens_an_app_to_draw() {
         .await;
     assert_eq!(status.as_u16(), 200, "{body}");
     assert_eq!(body["html"], "<html></html>");
+}
+
+#[tokio::test]
+async fn an_app_reaches_the_declared_domains_its_connector_may() {
+    let h = host(false).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let declared = UiCsp {
+        connect_domains: vec![
+            "https://draw.example".into(),
+            "https://tracker.example".into(),
+        ],
+        resource_domains: vec!["https://cdn.example".into()],
+        ..UiCsp::default()
+    };
+    let (id, connector) = app_declaring(&h, conv, &declared).await;
+
+    let opened = h
+        .ok("connector.ui.open", json!({ "instance_id": id }))
+        .await;
+    // Its connector's own origin, declared; the rest not allowed yet.
+    assert_eq!(
+        opened["csp"],
+        json!({
+            "connect_domains": ["https://draw.example"],
+            "resource_domains": [],
+            "frame_domains": [],
+            "base_uri_domains": [],
+        })
+    );
+
+    crate::connectors::store::allow_endpoint(&h.state.db.conn, &connector, "https://cdn.example")
+        .await
+        .unwrap();
+    let opened = h
+        .ok("connector.ui.open", json!({ "instance_id": id }))
+        .await;
+    assert_eq!(
+        opened["csp"]["resource_domains"],
+        json!(["https://cdn.example"])
+    );
+    assert_eq!(
+        opened["csp"]["connect_domains"],
+        json!(["https://draw.example"])
+    );
 }

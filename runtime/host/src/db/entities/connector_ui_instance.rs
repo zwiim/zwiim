@@ -17,6 +17,9 @@ pub struct Model {
     pub input_json: String,
     #[sea_orm(column_type = "Text")]
     pub result_json: String,
+    /// The domains the app's page declared (`UiCsp`); `None` before they were kept.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub csp_json: Option<String>,
     pub created_at: DateTimeUtc,
 }
 

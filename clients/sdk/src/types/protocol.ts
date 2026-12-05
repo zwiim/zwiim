@@ -2074,6 +2074,19 @@ export interface ConnectorUiOpened {
   input: Record<string, unknown>;
   /** The tool result as the service sent it (`content`, `structuredContent`, `isError`). */
   result: Record<string, unknown>;
+  /**
+   * The origins the app may reach: those its page declared that are its
+   * connector's own or that the person allowed. It reaches no others.
+   */
+  csp: ConnectorUiCsp;
+}
+
+/** An MCP App's allowed origins, by what it uses them for (MCP Apps `_meta.ui.csp`). */
+export interface ConnectorUiCsp {
+  connect_domains: string[];
+  resource_domains: string[];
+  frame_domains: string[];
+  base_uri_domains: string[];
 }
 
 // ─── pull requests ───────────────────────────────────────────────────────

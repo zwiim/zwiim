@@ -16,6 +16,7 @@ use sea_orm::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::connectors::upstream::UiCsp;
 use crate::db::entities::{connector_ui_instance, connector_ui_resource};
 
 /// The most an app's HTML, or its tool input and result together, may take.
@@ -45,6 +46,8 @@ pub struct NewInstance<'a> {
     pub input: &'a Map<String, Value>,
     /// The tool result as the service sent it.
     pub result: &'a Value,
+    /// The domains its page declared.
+    pub csp: &'a UiCsp,
 }
 
 /// An app's place in its chat, without what it draws.
@@ -75,6 +78,8 @@ pub struct OpenedUi {
     pub html: String,
     pub input: Value,
     pub result: Value,
+    /// The domains its page declared, before any is allowed.
+    pub csp: UiCsp,
 }
 
 fn html_hash(html: &str) -> String {
@@ -121,6 +126,9 @@ pub async fn record(conn: &DatabaseConnection, new: NewInstance<'_>) -> Result<U
         html_hash: Set(hash),
         input_json: Set(input),
         result_json: Set(result),
+        csp_json: Set(Some(
+            serde_json::to_string(new.csp).expect("domain lists serialize"),
+        )),
         created_at: Set(now),
     };
     let row = connector_ui_instance::Entity::insert(row)
@@ -195,6 +203,12 @@ pub async fn open(conn: &DatabaseConnection, id: &str) -> Result<Option<OpenedUi
     Ok(Some(OpenedUi {
         input: json(&row.input_json, "input")?,
         result: json(&row.result_json, "result")?,
+        csp: match row.csp_json.as_deref() {
+            Some(text) => {
+                serde_json::from_str(text).map_err(|e| UiError::Corrupt(format!("app csp: {e}")))?
+            }
+            None => UiCsp::default(),
+        },
         id: row.id,
         conversation_id: row.conversation_id,
         connector_id: row.connector_id,
@@ -233,6 +247,35 @@ pub async fn remove_for_conversation(
     .await?;
     txn.commit().await?;
     Ok(removed)
+}
+
+/// What of `declared` an app may reach: each domain that is one of
+/// `origins` (its connector's own and those the person allowed), as that
+/// origin. A pattern (`*`) or a name that isn't an origin is dropped: the
+/// spec bars undeclared domains, and Zwiim also bars unallowed ones.
+pub fn allowed_csp(declared: &UiCsp, origins: &[String]) -> UiCsp {
+    let keep = |list: &[String]| -> Vec<String> {
+        let mut kept: Vec<String> = Vec::new();
+        for domain in list {
+            if domain.contains('*') {
+                continue;
+            }
+            let Ok(url) = url::Url::parse(domain) else {
+                continue;
+            };
+            let origin = url.origin().ascii_serialization();
+            if origins.contains(&origin) && !kept.contains(&origin) {
+                kept.push(origin);
+            }
+        }
+        kept
+    };
+    UiCsp {
+        connect_domains: keep(&declared.connect_domains),
+        resource_domains: keep(&declared.resource_domains),
+        frame_domains: keep(&declared.frame_domains),
+        base_uri_domains: keep(&declared.base_uri_domains),
+    }
 }
 
 #[cfg(test)]

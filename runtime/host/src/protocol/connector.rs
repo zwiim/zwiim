@@ -2921,11 +2921,15 @@ pub struct UiOpened {
     pub html: String,
     pub input: serde_json::Value,
     pub result: serde_json::Value,
+    /// The domains the app may reach: those its page declared that are its
+    /// connector's own or that the person allowed (ADR 0002).
+    pub csp: crate::connectors::upstream::UiCsp,
 }
 
 /// `connector.ui.open {instance_id}` → `{instance_id, session_id,
-/// connector_id, tool_name, resource_uri, html, input, result}`: everything
-/// an MCP App shown in a chat needs to draw again.
+/// connector_id, tool_name, resource_uri, html, input, result, csp}`:
+/// everything an MCP App shown in a chat needs to draw again, and the
+/// domains it may reach.
 pub async fn connector_ui_open(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<UiParams>,
@@ -2938,7 +2942,11 @@ pub async fn connector_ui_open(
     let session_id = public_session_id(conn, app.conversation_id)
         .await
         .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    let origins = crate::connectors::store::endpoint_origins(conn, &app.connector_id)
+        .await
+        .map_err(internal)?;
     Ok(Json(UiOpened {
+        csp: crate::connectors::ui::allowed_csp(&app.csp, &origins),
         instance_id: app.id,
         session_id,
         connector_id: app.connector_id,

@@ -1095,6 +1095,20 @@ pub async fn service_rules(
     rules_of(rows.all(conn).await?)
 }
 
+/// Every origin connector `id` may reach: its own and those the user
+/// allowed, in the order they were added.
+pub async fn endpoint_origins(
+    conn: &impl ConnectionTrait,
+    id: &str,
+) -> Result<Vec<String>, StoreError> {
+    let rows = connector_endpoint::Entity::find()
+        .filter(connector_endpoint::Column::ConnectorId.eq(id))
+        .order_by_asc(connector_endpoint::Column::Id)
+        .all(conn)
+        .await?;
+    Ok(rows.into_iter().map(|row| row.origin).collect())
+}
+
 /// The origins the user allowed connector `id` to reach, in the order they
 /// were allowed.
 pub async fn allowed_hosts(

@@ -978,8 +978,11 @@ use serde::{Deserialize, Serialize};
 /// `connector_ui: [{instance_id, connector_id, tool_name, title,
 /// after_turn}]`: each app with the turn it goes after (`null`: before every
 /// turn). `connector.ui.open {instance_id}` returns `{instance_id,
-/// session_id, connector_id, tool_name, resource_uri, html, input, result}`
-/// (`not_found` once the app or its session is gone).
+/// session_id, connector_id, tool_name, resource_uri, html, input, result,
+/// csp}` (`not_found` once the app or its session is gone): `csp` is
+/// `{connect_domains, resource_domains, frame_domains, base_uri_domains}`,
+/// the origins the app's page declared (`_meta.ui.csp`) that are its
+/// connector's own or that the person allowed; the app reaches no others.
 /// `connector.ui.call {instance_id, method, params}` returns `{result}`: the
 /// app's `tools/call` or `resources/read` to its own connector, answered as
 /// MCP answers it; a tool call is decided as the agent's are, through the

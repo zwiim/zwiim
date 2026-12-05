@@ -1,13 +1,16 @@
 use sea_orm::{EntityTrait, PaginatorTrait};
 use serde_json::{json, Map, Value};
 
-use super::{cards, open, record, remove_for_conversation, NewInstance, UiError, MAX_BYTES};
+use super::{
+    allowed_csp, cards, open, record, remove_for_conversation, NewInstance, UiError, MAX_BYTES,
+};
 use crate::connectors::definition::{from_user, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{receive, NewCall};
 use crate::connectors::store::{
     create_connector, discard_definition, save_definition, CredentialStore,
 };
+use crate::connectors::upstream::UiCsp;
 use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
 use crate::db::AppDatabase;
 use crate::models::agent::AgentType;
@@ -91,6 +94,10 @@ async fn shown_in(
             html,
             input,
             result: &json!({ "content": [{ "type": "text", "text": "drawn" }] }),
+            csp: &UiCsp {
+                connect_domains: vec!["https://api.draw.example".into()],
+                ..UiCsp::default()
+            },
         },
     )
     .await
@@ -120,6 +127,7 @@ async fn an_app_reopens_with_what_it_was_shown() {
         opened.result,
         json!({ "content": [{ "type": "text", "text": "drawn" }] })
     );
+    assert_eq!(opened.csp.connect_domains, ["https://api.draw.example"]);
 }
 
 #[tokio::test]
@@ -257,4 +265,30 @@ mod placement {
         // With no turns at all (the agent's file is gone), apps still show.
         assert_eq!(after_turns(&[], &[card(1), card(2)]), [None, None]);
     }
+}
+
+#[test]
+fn an_app_reaches_only_the_declared_domains_its_connector_may() {
+    let declared = UiCsp {
+        connect_domains: vec![
+            "https://api.draw.example/v1".into(),
+            "https://API.draw.example".into(),
+            "https://other.example".into(),
+            "https://*.draw.example".into(),
+            "not a url".into(),
+        ],
+        resource_domains: vec!["https://cdn.example".into()],
+        frame_domains: vec![],
+        base_uri_domains: vec!["https://draw.example".into()],
+    };
+    let origins = [
+        "https://api.draw.example".to_string(),
+        "https://cdn.example".to_string(),
+    ];
+    let csp = allowed_csp(&declared, &origins);
+    assert_eq!(csp.connect_domains, ["https://api.draw.example"]);
+    assert_eq!(csp.resource_domains, ["https://cdn.example"]);
+    assert!(csp.frame_domains.is_empty());
+    // Declared, but not an origin the connector may reach.
+    assert!(csp.base_uri_domains.is_empty());
 }
