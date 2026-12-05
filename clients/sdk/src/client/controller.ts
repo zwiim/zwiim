@@ -179,6 +179,10 @@ export class HostController {
         if (update.type === "event" && update.event.type === "session.changed") {
           void this.loadHistory(update.event.payload.session.session_id);
         }
+        // An agent call showed an MCP App: the history places it after its turn.
+        if (update.type === "event" && update.event.type === "connector.ui") {
+          void this.loadHistory(update.event.payload.session_id);
+        }
         // An adapter's setup or health moved on the Host, or the feed started
         // over (connect, or missed events) and may have skipped such a move:
         // agents are not in the snapshot. Reads coalesce in `refreshAgents`; a
@@ -795,7 +799,7 @@ export class HostController {
     try {
       do {
         this.historyDirty.delete(session_id);
-        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, pending_transcript } = await this.client.request("session.history", { session_id });
+        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, pending_transcript, connector_ui } = await this.client.request("session.history", { session_id });
         if (!this.openSessions.has(session_id)) return;
         const settled = this.store.getState().sessions[session_id]?.settled ?? null;
         const delay = HISTORY_SETTLE_DELAYS_MS[settleAttempt];
@@ -820,6 +824,7 @@ export class HostController {
             continuedIn: continued_in?.session_id ?? null,
             forkedFrom: forked_from ?? null,
             pendingTranscript: pending_transcript ?? null,
+            connectorUi: connector_ui ?? [],
           },
         });
       } while (this.historyDirty.has(session_id));

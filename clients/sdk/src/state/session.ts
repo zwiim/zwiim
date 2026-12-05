@@ -5,6 +5,7 @@
 
 import type {
   AttachmentBlock,
+  ConnectorUiCard,
   ForkedFrom,
   AgentRequest,
   AgentStatus,
@@ -112,6 +113,8 @@ export interface SessionView {
   forkedFrom: ForkedFrom | null;
   /** The transcript the next message carries, as the last history read reported it; see `waitingTranscript`. */
   pendingTranscript: AttachmentBlock | null;
+  /** The MCP Apps shown in this session, oldest first, as the last history read reported them. */
+  connectorUi: readonly ConnectorUiCard[];
 }
 
 export type SessionFrame =
@@ -133,6 +136,7 @@ export type SessionFrame =
       continuedIn?: string | null;
       forkedFrom?: ForkedFrom | null;
       pendingTranscript?: AttachmentBlock | null;
+      connectorUi?: readonly ConnectorUiCard[];
     }
   | { type: "options"; options: SessionOptions };
 
@@ -264,6 +268,7 @@ export function initialSessionView(session_id: string): SessionView {
     continuedIn: null,
     forkedFrom: null,
     pendingTranscript: null,
+    connectorUi: [],
   };
 }
 
@@ -307,6 +312,7 @@ export function reduceSession(view: SessionView, frame: SessionFrame): SessionVi
         continuedIn: frame.continuedIn ?? null,
         forkedFrom: frame.forkedFrom ?? null,
         pendingTranscript: frame.pendingTranscript ?? null,
+        connectorUi: frame.connectorUi ?? [],
         ...withError(view, historyLastError(view, frame.lastError ?? null)),
       };
     }
