@@ -38,12 +38,14 @@ const text = (turn_id: string, role: "user" | "assistant", body: string) => ({
   timestamp: "2026-12-05T10:00:00Z",
 });
 
-/** The chat with one app shown after its reply. */
-async function chat() {
+const turns = [text("turn-0", "user", "draw a box"), text("turn-1", "assistant", "Here it is."), text("turn-2", "user", "thanks")];
+
+/** The chat with one app shown after its reply (or `history`'s turns). */
+async function chat(history = turns) {
   const t = new FakeTransport();
   t.handlers["session.history"] = () => ({
     session_id: "s1",
-    turns: [text("turn-0", "user", "draw a box"), text("turn-1", "assistant", "Here it is."), text("turn-2", "user", "thanks")],
+    turns: history,
     connector_ui: [{ instance_id: "app-1", connector_id: "c1", tool_name: "create_view", title: "Draw", after_turn: "turn-1" }],
   });
   const client = new HostClient({ transport: t });
@@ -69,6 +71,12 @@ describe("MCP App cards", () => {
     const page = screen.getByTestId("history").textContent ?? "";
     expect(page.indexOf("Here it is.")).toBeLessThan(page.indexOf("Draw"));
     expect(page.indexOf("Draw")).toBeLessThan(page.indexOf("thanks"));
+    controller.dispose();
+  });
+
+  it("show with no history rows to sit after", async () => {
+    const { controller } = await chat([]);
+    expect(screen.getByTestId("app-card").textContent).toContain("Draw");
     controller.dispose();
   });
 

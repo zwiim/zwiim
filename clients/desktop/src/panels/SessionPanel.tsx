@@ -1033,6 +1033,8 @@ function OpenSession({
             {/* What is open in the history and the live turn that carries on it. */}
             <KeptStateContext.Provider value={kept}>
               <FoldAllContext.Provider value={foldAll}>
+              {/* No row to go before or after: the apps still show. */}
+              {turns.length === 0 && appRows.first}
               {turns.length > 0 && (
                 <div
                   ref={list}
