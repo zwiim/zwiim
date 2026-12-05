@@ -1,6 +1,8 @@
-import { useRef } from "react";
-import { AppWindow } from "lucide-react";
+import { useId, useRef } from "react";
+import { AppWindow, ChevronDown } from "lucide-react";
 import type { ConnectorUiCard } from "@zwiim/sdk";
+import { cn } from "@/lib/utils";
+import { useKeptState } from "@/panels/activity/kept";
 import { useAppView, type AppViewState } from "./useAppView";
 
 /** What the slot says under the app, or in its place. */
@@ -15,34 +17,62 @@ const NOTE: Record<AppViewState, string> = {
 };
 
 /**
- * An MCP App a connector showed in the chat: its name, and the slot its own
- * webview is placed over while the whole slot is in view, as tall as the app
- * asks within bounds.
+ * An MCP App a connector showed in the chat, as a tile: its name, folded
+ * until opened. Open, its own webview is placed over the slot while the
+ * whole slot is in view, as tall as the app asks within bounds; folded
+ * again, the app closes and draws again from what it was shown next time.
  */
 export function AppCard({ card }: { card: ConnectorUiCard }) {
   const name = card.title ?? card.tool_name;
-  const slot = useRef<HTMLDivElement>(null);
-  const { state, height } = useAppView(card.instance_id, slot);
+  const [open, setOpen] = useKeptState(`app/${card.instance_id}`, false);
+  const id = useId();
   return (
     <section
       className="bg-card mt-4 overflow-hidden rounded-card border"
       aria-label={name}
       data-testid="app-card"
       data-instance={card.instance_id}
+      data-open={open}
     >
-      <div className="flex h-10 items-center gap-2 border-b px-3 text-sm">
+      <button
+        type="button"
+        className={cn(
+          "text-ui hover:bg-muted flex h-10 w-full items-center gap-2 px-3 text-left transition-colors duration-120",
+          open && "border-b",
+        )}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <ChevronDown
+          className={cn(
+            "text-muted-foreground size-3.5 shrink-0 transition-[rotate] duration-200",
+            !open && "-rotate-90",
+          )}
+          aria-hidden
+        />
         <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
         <span className="truncate font-medium">{name}</span>
-      </div>
-      <div
-        ref={slot}
-        className="text-muted-foreground relative flex items-center justify-center p-4 text-center text-sm"
-        style={{ height }}
-        data-app-slot={card.instance_id}
-      >
-        {NOTE[state]}
-      </div>
+      </button>
+      {open && <AppSlot id={id} instanceId={card.instance_id} />}
     </section>
+  );
+}
+
+/** The open app's place: its webview goes over it. */
+function AppSlot({ id, instanceId }: { id: string; instanceId: string }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const { state, height } = useAppView(instanceId, slot);
+  return (
+    <div
+      id={id}
+      ref={slot}
+      className="text-muted-foreground relative flex items-center justify-center p-4 text-center text-sm"
+      style={{ height }}
+      data-app-slot={instanceId}
+    >
+      {NOTE[state]}
+    </div>
   );
 }
 

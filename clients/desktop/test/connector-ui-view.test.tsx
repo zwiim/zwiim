@@ -1,6 +1,6 @@
 // An MCP App's card opens the app's own webview on the Host's computer, and
 // says why not anywhere else.
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
@@ -37,7 +37,18 @@ const opened = (proxy: string | null) => ({
   proxy,
 });
 
+/** The card, opened. */
 async function show(t: FakeTransport) {
+  const view = await folded(t);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Draw" }));
+    await tick();
+  });
+  return view;
+}
+
+/** The card as it first shows: folded. */
+async function folded(t: FakeTransport) {
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
   client.start();
@@ -68,6 +79,30 @@ describe("an MCP App's card", () => {
     await act(() => tick());
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
     expect(t.calls.some((c) => c.op === "connector.ui.close" && c.params.instance_id === "app-1")).toBe(true);
+  });
+
+  it("shows folded and opens nothing until opened; folding it closes the app", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
+    t.handlers["connector.ui.close"] = () => ({});
+    await folded(t);
+    const header = screen.getByRole("button", { name: "Draw" });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(t.calls.some((c) => c.op === "connector.ui.open")).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(header);
+      await tick();
+    });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(views.appViewOpen).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(header);
+      await tick();
+    });
+    expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+    expect(t.calls.some((c) => c.op === "connector.ui.close")).toBe(true);
   });
 
   it("relays the app: its calls go to its connector, the answers back, and its size to the slot", async () => {
