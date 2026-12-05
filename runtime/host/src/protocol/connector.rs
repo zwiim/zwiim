@@ -93,6 +93,12 @@ pub struct ConnectorView {
     pub enabled: bool,
     /// What only a local connector has (revision 62); null for a remote one.
     pub local: Option<LocalView>,
+    /// Origins its server or its MCP Apps tried to reach and were refused,
+    /// latest first (revision 63; `local.blocked_hosts` is the same list).
+    pub blocked_hosts: Vec<BlockedHostView>,
+    /// Origins the user allowed it to reach, beside its definition's own. A
+    /// remote connector's are for its MCP Apps alone (revision 63).
+    pub allowed_hosts: Vec<String>,
 }
 
 /// An npm or PyPI package, without the hashes the Host pins it by.
@@ -273,17 +279,7 @@ async fn local_view(
             }
         })
         .collect();
-    let blocked_hosts = store::blocked_hosts(conn, id)
-        .await
-        .map_err(internal)?
-        .into_iter()
-        .map(|b| BlockedHostView {
-            origin: b.origin,
-            count: b.count,
-            last_at: b.last_at.to_rfc3339(),
-        })
-        .collect();
-    let allowed_hosts = store::allowed_hosts(conn, id).await.map_err(internal)?;
+    let (blocked_hosts, allowed_hosts) = hosts(conn, id).await?;
     let (mut install, mut install_error, mut runtime_needed) = ("none", None, None);
     if let Some(local) = local {
         match local.install_state(id).await {
@@ -333,6 +329,26 @@ async fn local_view(
     })
 }
 
+/// Connector `id`'s refused origins, latest first, and the ones the user
+/// allowed.
+async fn hosts(
+    conn: &sea_orm::DatabaseConnection,
+    id: &str,
+) -> Result<(Vec<BlockedHostView>, Vec<String>), ZwiimError> {
+    let blocked = store::blocked_hosts(conn, id)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|b| BlockedHostView {
+            origin: b.origin,
+            count: b.count,
+            last_at: b.last_at.to_rfc3339(),
+        })
+        .collect();
+    let allowed = store::allowed_hosts(conn, id).await.map_err(internal)?;
+    Ok((blocked, allowed))
+}
+
 /// `connector` as clients see it. `local` is this Host's local connectors,
 /// where it has them.
 pub async fn view_in(
@@ -378,6 +394,7 @@ pub async fn view_in(
         ),
         Runtime::McpHttp { .. } => None,
     };
+    let (blocked_hosts, allowed_hosts) = hosts(conn, &connector.id).await?;
     Ok(ConnectorView {
         connector_id: connector.id,
         name: definition.display.name,
@@ -405,6 +422,8 @@ pub async fn view_in(
         tools_used: store::used(&tools),
         enabled: connector.enabled,
         local: local_view,
+        blocked_hosts,
+        allowed_hosts,
     })
 }
 
@@ -1942,10 +1961,11 @@ async fn endpoint_change(
 }
 
 /// `connector.endpoint.allow {connector_id, origin}` → `{connector}`: lets a
-/// local connector's server reach `origin` (a refused one from its
+/// local connector's server, or a connector's MCP Apps, reach `origin` (a refused one from its
 /// `blocked_hosts`), from its next connection on, without credentials. The
-/// origin leaves `blocked_hosts` and is listed in `allowed_hosts`. Only a
-/// local connector takes one (`invalid_input`). Only on the Host itself: it
+/// origin leaves `blocked_hosts` and is listed in `allowed_hosts`. A remote
+/// connector's is for its MCP Apps alone: its server's own requests never go
+/// there. Only on the Host itself: it
 /// decides where a program may connect.
 pub async fn connector_endpoint_allow(
     Extension(state): Extension<Arc<AppState>>,

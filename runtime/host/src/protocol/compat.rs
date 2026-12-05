@@ -984,7 +984,11 @@ use serde::{Deserialize, Serialize};
 /// under its connector's endpoint rules and with no password, which the
 /// app's webview sends all its traffic through; null for a paired device.
 /// `connector.ui.close {instance_id}` returns `{}` and closes that port (at
-/// most 8 are open; opening one more closes the oldest). Apps go with their
+/// most 8 are open; opening one more closes the oldest). A host an app is
+/// refused lands in its connector's `blocked_hosts`, now on every connector
+/// beside `allowed_hosts`, and `connector.endpoint.allow` takes a remote
+/// connector too: its origin is for that connector's apps alone, never its
+/// server's own requests. Apps go with their
 /// session and their connector. The capability is advertised on macOS, the
 /// only desktop that can show them yet.
 pub const PROTOCOL_REVISION: u32 = 63;

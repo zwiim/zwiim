@@ -2597,6 +2597,16 @@ export interface Connector {
   enabled: boolean;
   /** What only a local connector has; `null` for a remote one. Absent before revision 62. */
   local?: LocalConnector | null;
+  /**
+   * Origins its server or its MCP Apps tried to reach and were refused, latest
+   * first (`local.blocked_hosts` is the same list). Absent before revision 63.
+   */
+  blocked_hosts?: { origin: string; count: number; last_at: string }[];
+  /**
+   * Origins the user allowed it to reach. A remote connector's are for its MCP
+   * Apps alone. Absent before revision 63.
+   */
+  allowed_hosts?: string[];
 }
 
 /** An npm or PyPI package, by exact version (revision 62). The Host holds its hashes; a client never sends one. */
@@ -3532,7 +3542,8 @@ export interface Operations {
   "connector.folders.set": [{ connector_id: string; folders: FolderChoice[] }, { connector: Connector }];
   /**
    * Let a local connector's server reach `origin` (a `blocked_hosts` row),
-   * from its next connection on (revision 62). Only on the Host itself.
+   * from its next connection on (revision 62); from revision 63 also a remote
+   * connector's MCP Apps, never its server. Only on the Host itself.
    */
   "connector.endpoint.allow": [{ connector_id: string; origin: string }, { connector: Connector }];
   /** Take back an origin `connector.endpoint.allow` allowed (revision 62). Only on the Host itself. */

@@ -798,7 +798,7 @@ impl Connectors {
                 OpenScope::Session(session.unwrap_or(VALIDATION_SESSION).to_string())
             }
         };
-        let endpoints = store::endpoint_rules(&self.db, &connector.id).await?;
+        let endpoints = store::service_rules(&self.db, &connector.id).await?;
         let source = self
             .credential_source(connector, &definition, &endpoints)
             .await?;
@@ -1419,7 +1419,7 @@ impl Connectors {
             let client = oauth::signed_in_client(&self.db, &*self.secrets, &stored)
                 .await
                 .map_err(|e| e.to_string())?;
-            let endpoints = store::endpoint_rules(&self.db, &connector.id)
+            let endpoints = store::service_rules(&self.db, &connector.id)
                 .await
                 .map_err(|e| e.to_string())?;
             let egress = self.factory.egress(endpoints).map_err(|e| e.to_string())?;
