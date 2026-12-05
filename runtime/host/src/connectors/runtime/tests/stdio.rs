@@ -288,6 +288,7 @@ impl Pool {
     async fn said(&self, session: &str, text: &str) -> (bool, String) {
         let session = CallSession {
             session_id: session.into(),
+            conversation_id: None,
             workspace_id: None,
             agent: "codex".into(),
             engine: false,

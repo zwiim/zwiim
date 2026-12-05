@@ -36,6 +36,9 @@ use crate::connectors::upstream::ToolDefinition;
 pub struct CallSession {
     /// The session the proxy serves.
     pub session_id: String,
+    /// The conversation it belongs to, if it is bound to one yet: where an
+    /// MCP App the call shows is kept.
+    pub conversation_id: Option<i32>,
     /// Its root workspace; `None` outside every workspace.
     pub workspace_id: Option<String>,
     /// The protocol's agent name, e.g. `claude_code`.

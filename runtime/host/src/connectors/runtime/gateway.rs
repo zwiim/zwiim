@@ -22,8 +22,10 @@ use crate::connectors::executions::{
     self, Execution, ExecutionError, NewCall, Outcome, RejectReason, Timings,
 };
 use crate::connectors::grants;
+use crate::connectors::mcp::MCP_APP_MIME;
 use crate::connectors::policy::{self, AllowedBy, Decision, DenyReason, Facts, ToolState};
 use crate::connectors::store::{self, ConnectorStatus};
+use crate::connectors::ui::{self, NewInstance, ShownApp, UiCard};
 use crate::connectors::upstream::{
     CallFailure, CallOutput, ConnectorError, DispatchMark, ToolDefinition, UnknownCause, Upstream,
     UpstreamCall,
@@ -59,6 +61,73 @@ fn paused(slug: &str, left: Duration) -> String {
     )
 }
 
+/// How long an app's page may take to read.
+const APP_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// An agent call of a tool with an MCP App, in a conversation to show it in.
+struct AppCall {
+    conversation_id: i32,
+    tool: String,
+    title: Option<String>,
+    resource_uri: String,
+    input: Map<String, Value>,
+}
+
+impl AppCall {
+    fn of(
+        session: &CallSession,
+        tool: &ToolDefinition,
+        input: &Map<String, Value>,
+    ) -> Option<Self> {
+        Some(Self {
+            conversation_id: session.conversation_id?,
+            tool: tool.name.clone(),
+            title: tool.title.clone(),
+            resource_uri: tool.ui.as_ref()?.resource_uri.clone(),
+            input: input.clone(),
+        })
+    }
+}
+
+/// Reads `app`'s page and keeps the app as the call showed it.
+async fn keep_app(
+    db: &DatabaseConnection,
+    upstream: &dyn Upstream,
+    connector_id: &str,
+    execution_id: &str,
+    app: &AppCall,
+    result: &Value,
+) -> Result<UiCard, String> {
+    let page = tokio::time::timeout(APP_READ_TIMEOUT, upstream.read_resource(&app.resource_uri))
+        .await
+        .map_err(|_| "its page took too long to read".to_string())?
+        .map_err(|e| e.to_string())?;
+    let mime = page
+        .mime_type
+        .as_deref()
+        .unwrap_or_default()
+        .replace(' ', "");
+    if !mime.eq_ignore_ascii_case(MCP_APP_MIME) {
+        return Err(format!("its page is {mime:?}, not an MCP App"));
+    }
+    ui::record(
+        db,
+        NewInstance {
+            conversation_id: app.conversation_id,
+            connector_id,
+            execution_id,
+            tool_name: &app.tool,
+            title: app.title.as_deref(),
+            resource_uri: &app.resource_uri,
+            html: &page.text,
+            input: &app.input,
+            result,
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// How long one call may take before its outcome is unknown.
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -90,6 +159,7 @@ impl Connectors {
         };
         let listed = tools.iter().find(|t| t.tool.name == tool);
         let hash = listed.map(|t| t.tool.hash());
+        let app = listed.and_then(|t| AppCall::of(session, &t.tool, &arguments));
         let record = executions::receive(
             &self.db,
             NewCall {
@@ -113,8 +183,51 @@ impl Connectors {
             .run(session, &connector, listed, tool, arguments, &record)
             .await;
         let detail = output.is_error.then(|| first_text(&output));
+        let succeeded = matches!(outcome, Outcome::Succeeded);
         record.end(outcome, detail.as_deref(), upstream_ms).await;
+        if let Some(app) = app.filter(|_| succeeded) {
+            self.show_app(&session.session_id, &connector, &record.id, app, &output)
+                .await;
+        }
         output
+    }
+
+    /// Reads the app's page once the call has its result, in the
+    /// background, and keeps the app for its chat. A page that can't be read
+    /// or used only means no app: the agent already has the result.
+    async fn show_app(
+        &self,
+        session_id: &str,
+        connector: &store::Connector,
+        execution_id: &str,
+        app: AppCall,
+        output: &CallOutput,
+    ) {
+        let upstream = match self.upstream_for(session_id, connector).await {
+            Ok(upstream) => upstream,
+            Err((_, line)) => {
+                tracing::warn!("[connectors] no app for {}: {line}", connector.slug);
+                return;
+            }
+        };
+        let db = self.db.clone();
+        let apps = self.apps.clone();
+        let slug = connector.slug.clone();
+        let connector_id = connector.id.clone();
+        let execution_id = execution_id.to_string();
+        let result = serde_json::to_value(output).expect("a call output serializes");
+        self.app_reads.spawn(async move {
+            let kept = keep_app(&db, &*upstream, &connector_id, &execution_id, &app, &result).await;
+            match kept {
+                Ok(card) => {
+                    let _ = apps.send(ShownApp {
+                        conversation_id: app.conversation_id,
+                        card,
+                    });
+                }
+                Err(e) => tracing::warn!("[connectors] no app for {slug}'s {}: {e}", app.tool),
+            }
+        });
     }
 
     /// Everything between receiving a call and its outcome: the outcome,

@@ -57,6 +57,13 @@ pub struct UiCard {
     pub created_at: DateTime<Utc>,
 }
 
+/// An app a call just showed, kept for conversation `conversation_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownApp {
+    pub conversation_id: i32,
+    pub card: UiCard,
+}
+
 /// Everything an app needs to draw again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenedUi {

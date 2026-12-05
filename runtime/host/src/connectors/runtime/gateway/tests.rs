@@ -21,15 +21,19 @@ use crate::connectors::egress::{EgressGuard, EgressHttpClient, EndpointRule, Sys
 use crate::connectors::executions::{executions, Execution, ExecutionState};
 use crate::connectors::fake_mcp::{tool, CallBehaviour, Era, FakeMcp};
 use crate::connectors::grants::{self, Fallback, Scope, ToolPolicy};
+use crate::connectors::mcp::MCP_APP_MIME;
 use crate::connectors::oauth::{
     self,
     support::{rig, Rig},
 };
 use crate::connectors::store;
+use crate::connectors::ui;
 use crate::connectors::upstream::{
     CallFailure, CallOutput, ConnectorError, DispatchMark, ShutdownReason, ToolListing, Upstream,
     UpstreamCall,
 };
+use crate::db::test_helpers::{seed_conversation, seed_folder};
+use crate::models::agent::AgentType;
 
 /// A session in no workspace, run by Codex, that no one can answer for.
 fn anyone() -> CallSession {
@@ -39,6 +43,7 @@ fn anyone() -> CallSession {
 fn session(cards: Arc<dyn ApprovalCards>) -> CallSession {
     CallSession {
         session_id: "s1".into(),
+        conversation_id: None,
         workspace_id: None,
         agent: "codex".into(),
         engine: false,
@@ -213,6 +218,113 @@ async fn a_tool_only_its_app_may_call_is_hidden_from_agents() {
         panic!("one record per call");
     };
     assert_eq!(record.reason.as_deref(), Some("not_exposed"));
+}
+
+const APP_URI: &str = "ui://draw/app";
+const APP_HTML: &str = "<html><body>draw</body></html>";
+
+/// A connector whose `draw` tool has an MCP App, and a conversation to show
+/// it in.
+async fn drawing(fake: &FakeMcp) -> (Setup, CallSession) {
+    let mut draw = tool("draw", "Draws a diagram");
+    draw["_meta"] = json!({ "ui": { "resourceUri": APP_URI } });
+    fake.set_tools(vec![draw]);
+    let setup = active(fake).await;
+    let folder = seed_folder(&setup.db, "/tmp/draw").await;
+    let conversation = seed_conversation(&setup.db, folder, AgentType::ClaudeCode).await;
+    let mut session = anyone();
+    session.conversation_id = Some(conversation);
+    (setup, session)
+}
+
+#[tokio::test]
+async fn an_app_shown_by_a_call_is_kept_for_its_chat() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource(APP_URI, MCP_APP_MIME, APP_HTML);
+    let (setup, session) = drawing(&fake).await;
+    let mut shown = setup.connectors.subscribe_apps();
+
+    let output = setup
+        .connectors
+        .call(&session, &setup.connector, "draw", args("a box"))
+        .await;
+    assert!(!output.is_error);
+    assert_eq!(text(&output), "a box");
+    setup.connectors.apps_settled().await;
+
+    let app = shown.try_recv().expect("the app was shown");
+    assert_eq!(Some(app.conversation_id), session.conversation_id);
+    assert_eq!(app.card.tool_name, "draw");
+    let opened = ui::open(&setup.db.conn, &app.card.id)
+        .await
+        .unwrap()
+        .expect("kept");
+    assert_eq!(opened.html, APP_HTML);
+    assert_eq!(opened.input, json!({ "text": "a box" }));
+    assert_eq!(opened.result["content"][0]["text"], "a box");
+    let [record] = &records(&setup).await[..] else {
+        panic!("one record per call");
+    };
+    assert_eq!(record.state, ExecutionState::Succeeded);
+}
+
+#[tokio::test]
+async fn an_app_whose_page_cant_be_used_is_not_kept() {
+    let too_large = "x".repeat(ui::MAX_BYTES + 1);
+    let pages: [Option<(&str, &str)>; 3] = [
+        None,
+        Some(("text/html", APP_HTML)),
+        Some((MCP_APP_MIME, &too_large)),
+    ];
+    for page in pages {
+        let fake = FakeMcp::new(Era::Modern);
+        if let Some((mime, html)) = page {
+            fake.set_resource(APP_URI, mime, html);
+        }
+        let (setup, session) = drawing(&fake).await;
+        let mut shown = setup.connectors.subscribe_apps();
+        let output = setup
+            .connectors
+            .call(&session, &setup.connector, "draw", args("a box"))
+            .await;
+        assert!(!output.is_error, "{page:?}");
+        assert_eq!(text(&output), "a box");
+        setup.connectors.apps_settled().await;
+        assert!(shown.try_recv().is_err(), "{page:?}");
+        let conversation = session.conversation_id.unwrap();
+        assert!(ui::cards(&setup.db.conn, conversation)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_app_is_kept_only_for_a_successful_call_in_a_chat() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource(APP_URI, MCP_APP_MIME, APP_HTML);
+    let (setup, session) = drawing(&fake).await;
+    let mut shown = setup.connectors.subscribe_apps();
+
+    // Outside a conversation: nowhere to show it.
+    let output = setup
+        .connectors
+        .call(&anyone(), &setup.connector, "draw", args("a box"))
+        .await;
+    assert!(!output.is_error);
+    // The tool failed: nothing to show.
+    fake.on_call("draw", CallBehaviour::ToolError("no canvas".into()));
+    let output = setup
+        .connectors
+        .call(&session, &setup.connector, "draw", args("a box"))
+        .await;
+    assert!(output.is_error);
+    setup.connectors.apps_settled().await;
+
+    assert!(shown.try_recv().is_err());
+    assert!(!fake
+        .received_methods()
+        .contains(&"resources/read".to_string()));
 }
 
 #[tokio::test]

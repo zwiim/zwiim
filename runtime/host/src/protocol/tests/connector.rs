@@ -71,6 +71,7 @@ async fn allowed(h: &Host, id: &str) -> CallSession {
     .await;
     CallSession {
         session_id: "s1".into(),
+        conversation_id: None,
         workspace_id: None,
         agent: "codex".into(),
         engine: false,
