@@ -14,6 +14,6 @@ pub use children::{InstallState, LocalHost, RuntimeEvent, RuntimeReport, StdioUp
 pub use package::{
     entry, install, resolve, ConnectorDir, Entry, Installed, PackageError, PackageKind, Resolved,
 };
-pub use proxy::{EgressProxy, ProxyLease};
+pub use proxy::{AppPort, EgressProxy, ProxyLease};
 pub use runtimes::{FoundRuntime, RuntimeError, RuntimeKind, RuntimeState, Runtimes};
 pub use seatbelt::{Child, Launch, LaunchError, LaunchSpec, Seatbelt};

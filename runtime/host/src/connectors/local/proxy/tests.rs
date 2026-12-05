@@ -100,7 +100,12 @@ async fn echo_server() -> u16 {
 /// Sends `head` to the proxy and reads the response head, which ends at the
 /// first blank line. The connection stays open for a tunnel.
 async fn send(proxy: &EgressProxy, head: &str) -> (TcpStream, String) {
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port()))
+    send_to(proxy.port(), head).await
+}
+
+/// [`send`] to `port`.
+async fn send_to(port: u16, head: &str) -> (TcpStream, String) {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
         .await
         .unwrap();
     stream.write_all(head.as_bytes()).await.unwrap();
@@ -519,4 +524,83 @@ async fn plain_http_only_for_local_rules() {
         .iter()
         .any(|(_, origin)| origin == "http://127.0.0.1:1"));
     assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+/// An MCP App's webview can't send a proxy password, so its own port is its
+/// lease.
+#[tokio::test]
+async fn an_app_port_needs_no_password_and_keeps_to_its_rules() {
+    let port = echo_server().await;
+    let (proxy, blocked) = start(resolver(&[("svc.test", &["127.0.0.1"])])).await;
+    let origin = format!("https://svc.test:{port}");
+    let app = proxy
+        .open_port("c1", rules(vec![local(&origin)]))
+        .await
+        .unwrap();
+
+    let target = format!("svc.test:{port}");
+    let (mut stream, head) = send_to(app.port(), &connect_request(&target, None)).await;
+    assert_eq!(status(&head), "200", "{head}");
+    stream.write_all(b"app").await.unwrap();
+    let mut echoed = [0u8; 3];
+    stream.read_exact(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, b"app");
+
+    let (_, head) = send_to(app.port(), &connect_request("svc.test:1", None)).await;
+    assert_eq!(status(&head), "403", "{head}");
+    assert_eq!(
+        *blocked.lock().unwrap(),
+        [("c1".to_string(), "https://svc.test:1".to_string())]
+    );
+    // The shared port still wants a password.
+    let (_, head) = send(&proxy, &connect_request(&target, None)).await;
+    assert_eq!(status(&head), "407", "{head}");
+}
+
+#[tokio::test]
+async fn closing_an_app_port_ends_it_and_its_tunnels() {
+    let port = echo_server().await;
+    let (proxy, _) = start(resolver(&[])).await;
+    let app = proxy
+        .open_port(
+            "c1",
+            rules(vec![local(&format!("https://127.0.0.1:{port}"))]),
+        )
+        .await
+        .unwrap();
+    let app_port = app.port();
+    let request = connect_request(&format!("127.0.0.1:{port}"), None);
+    let (mut stream, head) = send_to(app_port, &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+
+    drop(app);
+    assert!(closes(&mut stream).await, "the tunnel outlived its app");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        TcpStream::connect((Ipv4Addr::LOCALHOST, app_port))
+            .await
+            .is_err(),
+        "the port outlived its app"
+    );
+}
+
+#[tokio::test]
+async fn an_app_port_follows_its_connectors_rules() {
+    let port = echo_server().await;
+    let (proxy, _) = start(resolver(&[])).await;
+    let allowed: Arc<Mutex<Vec<EndpointRule>>> = Arc::new(Mutex::new(vec![local(&format!(
+        "https://127.0.0.1:{port}"
+    ))]));
+    let current = allowed.clone();
+    let app = proxy
+        .open_port("c1", Arc::new(move || current.lock().unwrap().clone()))
+        .await
+        .unwrap();
+    let request = connect_request(&format!("127.0.0.1:{port}"), None);
+    let (mut stream, head) = send_to(app.port(), &request).await;
+    assert_eq!(status(&head), "200", "{head}");
+
+    allowed.lock().unwrap().clear();
+    proxy.rules_changed("c1");
+    assert!(closes(&mut stream).await, "the tunnel outlived its rule");
 }
