@@ -730,6 +730,13 @@ function OpenSession({
   const footers = useMemo(() => new Map(turnGroups(turns).map((g) => [g.end, g])), [turns]);
   const lastFooter = useMemo(() => Math.max(-1, ...footers.keys()), [footers]);
   const composerDraft = useRef(EMPTY_DRAFT);
+  // What puts an MCP App's message in the composer, while there is one.
+  const composerPut = useRef<((text: string) => void) | null>(null);
+  const draftFromApp = useCallback((text: string) => {
+    const put = composerPut.current;
+    put?.(text);
+    return !!put;
+  }, []);
   const [startingDraft] = useState(() => forkedDraft(sessionId));
   useEffect(() => dropForkedDraft(sessionId), [sessionId]);
   const fork = useCallback(
@@ -818,10 +825,12 @@ function OpenSession({
   const appsLive = running || !!view?.settled;
   const appRows = useMemo(() => {
     const placed = placeAppCards(connectorUi ?? [], before, rowOf, appsLive);
-    const after = new Map([...placed.after].map(([row, cards]) => [row, <AppCards cards={cards} />] as const));
-    const first = placed.first.length > 0 ? <AppCards cards={placed.first} /> : undefined;
+    const after = new Map(
+      [...placed.after].map(([row, cards]) => [row, <AppCards cards={cards} onDraft={draftFromApp} />] as const),
+    );
+    const first = placed.first.length > 0 ? <AppCards cards={placed.first} onDraft={draftFromApp} /> : undefined;
     return { after, first };
-  }, [connectorUi, before, rowOf, appsLive]);
+  }, [connectorUi, before, rowOf, appsLive, draftFromApp]);
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
   const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
@@ -1163,6 +1172,7 @@ function OpenSession({
           workspaceId={workspaceId}
           initialDraft={startingDraft}
           draftRef={composerDraft}
+          putRef={composerPut}
           onOptionKey={optionKeys.onKey}
           handoffChat={sessionId}
           transcript={waitingTranscript(view)}
@@ -1719,6 +1729,8 @@ function Composer(props: {
   autoFocus?: boolean;
   /** Kept up to date with the message and its files, for the panel to read. */
   draftRef?: React.RefObject<ComposerDraft>;
+  /** Set to what adds text to the message, after what is written (an MCP App's message). */
+  putRef?: React.RefObject<((text: string) => void) | null>;
   /** The chat whose page picks (browser design 10.6) go with the next message. */
   handoffChat?: string;
   /** A fork's transcript: goes with the next message, or as the message. */
@@ -1788,6 +1800,17 @@ function Composer(props: {
   useEffect(() => {
     if (draftRef) draftRef.current = { text, files: attachments.files };
   }, [draftRef, text, attachments.files]);
+  const { putRef } = props;
+  useEffect(() => {
+    if (!putRef) return;
+    putRef.current = (added) => {
+      setText((t) => (t.trim() ? `${t}\n\n${added}` : added));
+      area.current?.focus();
+    };
+    return () => {
+      putRef.current = null;
+    };
+  }, [putRef]);
   const canAttach = attachments.enabled && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
   const slash = useSlashMenu({

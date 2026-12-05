@@ -14,6 +14,7 @@ function rig(call: AppBridgeHost["call"] = async () => ({ content: [] })) {
     call: vi.fn(call),
     resize: vi.fn(),
     openLink: vi.fn(async (url: string) => url.includes("yes")),
+    draft: vi.fn((text: string) => !text.includes("nowhere")),
   };
   const post = appBridge(opened, host, { theme: "dark" });
   return { sent, host, post };
@@ -124,6 +125,33 @@ describe("appBridge", () => {
     expect(sent).toEqual([
       { jsonrpc: "2.0", id: 1, error: { code: -32000, message: "Invalid URL" } },
       { jsonrpc: "2.0", id: 2, error: { code: -32602, message: "Invalid params" } },
+    ]);
+  });
+
+  it("puts the app's message in the composer as a draft for the person to send", () => {
+    const { sent, host, post } = rig();
+    post(request(1, "ui/message", { role: "user", content: { type: "text", text: "Explain this box" } }));
+    post(request(2, "ui/message", { role: "user", content: [{ type: "text", text: "Two" }, { type: "text", text: "parts" }] }));
+    post(request(3, "ui/message", { role: "user", content: { type: "text", text: "nowhere to go" } }));
+    expect(host.draft).toHaveBeenNthCalledWith(1, "Explain this box");
+    expect(host.draft).toHaveBeenNthCalledWith(2, "Two\n\nparts");
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", id: 1, result: {} },
+      { jsonrpc: "2.0", id: 2, result: {} },
+      { jsonrpc: "2.0", id: 3, error: { code: -32000, message: "Message sending denied" } },
+    ]);
+  });
+
+  it("drafts nothing from a message that isn't the person's text", () => {
+    const { sent, host, post } = rig();
+    post(request(1, "ui/message", { role: "assistant", content: { type: "text", text: "hi" } }));
+    post(request(2, "ui/message", { role: "user", content: { type: "image", data: "x" } }));
+    post(request(3, "ui/message", { role: "user", content: { type: "text", text: "   " } }));
+    expect(host.draft).not.toHaveBeenCalled();
+    expect(sent.map((m) => (m as { error?: unknown }).error)).toEqual([
+      { code: -32000, message: "Invalid message format" },
+      { code: -32000, message: "Invalid message format" },
+      { code: -32000, message: "Invalid message format" },
     ]);
   });
 });

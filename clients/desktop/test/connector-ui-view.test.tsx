@@ -59,7 +59,7 @@ async function folded(t: FakeTransport) {
   await tick();
   const view = render(
     <HostProvider value={controller}>
-      <AppCard card={card} />
+      <AppCard card={card} onDraft={() => true} />
     </HostProvider>,
   );
   await act(() => tick());

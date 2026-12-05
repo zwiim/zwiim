@@ -15,6 +15,8 @@ export interface AppBridgeHost {
   resize(height: number): void;
   /** Opens a web or mail link the person agrees to; whether they did. */
   openLink(url: string): Promise<boolean>;
+  /** Puts the app's message in the composer, for the person to send; whether it could. */
+  draft(text: string): boolean;
 }
 
 /** What the app was shown for. */
@@ -45,6 +47,16 @@ function checked(method: string, params: unknown): Params | null {
     return ok ? { name: params.name, arguments: params.arguments ?? {} } : null;
   }
   return typeof params.uri === "string" ? { uri: params.uri } : null;
+}
+
+/** A `ui/message`'s text: the person's words, one text block or several. */
+function messageText(params: unknown): string | null {
+  if (!isObject(params) || params.role !== "user") return null;
+  const blocks = Array.isArray(params.content) ? params.content : [params.content];
+  const texts = blocks.map((b) => (isObject(b) && b.type === "text" && typeof b.text === "string" ? b.text : null));
+  if (texts.some((t) => t === null)) return null;
+  const text = texts.join("\n\n");
+  return text.trim() ? text : null;
 }
 
 /**
@@ -84,6 +96,11 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
           () => fail(id, -32000, "Link opening denied by user"),
         );
         return;
+      }
+      case "ui/message": {
+        const text = messageText(params);
+        if (text === null) return fail(id, -32000, "Invalid message format");
+        return host.draft(text) ? answer(id, {}) : fail(id, -32000, "Message sending denied");
       }
       case "tools/call":
       case "resources/read": {

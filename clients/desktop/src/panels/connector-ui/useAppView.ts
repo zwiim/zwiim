@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { appViewClose, appViewOpen, appViewPlace, appViewSend, appViewSupported } from "@/lib/app-view-host";
 import { isTauri, openLink } from "@/lib/bridge";
 import { useController } from "@/lib/host-context";
@@ -33,17 +33,20 @@ const same = (a: Box | null, b: Box | null) =>
  * Apps with it (its calls go to its connector), and keeps it
  * over `slot`, in logical window pixels, every frame it moves: out of sight
  * at the transcript's edges, under menus and dialogs, and whenever anything
- * else is drawn over the slot. Unmounted (scrolled
+ * else is drawn over the slot. A message it sends goes to `draft`. Unmounted (scrolled
  * far away, the chat closed), the webview and its proxy close.
  */
 export function useAppView(
   instanceId: string,
   slot: RefObject<HTMLElement | null>,
+  draft: (text: string) => boolean,
 ): { state: AppViewState; height: number; link: LinkAsk | null } {
   const controller = useController();
   const [state, setState] = useState<AppViewState>(() => (isTauri() ? "opening" : "elsewhere"));
   const [height, setHeight] = useState<number>(APP_HEIGHT.initial);
   const [link, setLink] = useState<LinkAsk | null>(null);
+  const drafts = useRef(draft);
+  drafts.current = draft;
   useEffect(() => {
     if (!isTauri()) return;
     let gone = false;
@@ -92,6 +95,7 @@ export function useAppView(
           call: async (method, params) => (await controller.callConnectorUi(instanceId, method, params)).result,
           resize: (h) => !gone && setHeight(Math.round(Math.min(APP_HEIGHT.max, Math.max(APP_HEIGHT.min, h)))),
           openLink: askLink,
+          draft: (text) => !gone && drafts.current(text),
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );

@@ -23,7 +23,7 @@ const NOTE: Record<AppViewState, string> = {
  * whole slot is in view, as tall as the app asks within bounds; folded
  * again, the app closes and draws again from what it was shown next time.
  */
-export function AppCard({ card }: { card: ConnectorUiCard }) {
+export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (text: string) => boolean }) {
   const name = card.title ?? card.tool_name;
   const [open, setOpen] = useKeptState(`app/${card.instance_id}`, false);
   const id = useId();
@@ -55,15 +55,16 @@ export function AppCard({ card }: { card: ConnectorUiCard }) {
         <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
         <span className="truncate font-medium">{name}</span>
       </button>
-      {open && <AppSlot id={id} instanceId={card.instance_id} />}
+      {open && <AppSlot id={id} instanceId={card.instance_id} onDraft={onDraft} />}
     </section>
   );
 }
 
 /** The open app's place: its webview goes over it. */
-function AppSlot({ id, instanceId }: { id: string; instanceId: string }) {
+function AppSlot(props: { id: string; instanceId: string; onDraft: (text: string) => boolean }) {
+  const { id, instanceId } = props;
   const slot = useRef<HTMLDivElement>(null);
-  const { state, height, link } = useAppView(instanceId, slot);
+  const { state, height, link } = useAppView(instanceId, slot, props.onDraft);
   return (
     <div id={id}>
       <div
@@ -99,12 +100,15 @@ function LinkAskRow({ link }: { link: LinkAsk }) {
   );
 }
 
-/** A row's apps, in the order they were shown. */
-export function AppCards({ cards }: { cards: readonly ConnectorUiCard[] }) {
+/**
+ * A row's apps, in the order they were shown. A message an app sends goes
+ * to `onDraft`, the composer, for the person to send; false if it can't.
+ */
+export function AppCards(props: { cards: readonly ConnectorUiCard[]; onDraft: (text: string) => boolean }) {
   return (
     <>
-      {cards.map((card) => (
-        <AppCard key={card.instance_id} card={card} />
+      {props.cards.map((card) => (
+        <AppCard key={card.instance_id} card={card} onDraft={props.onDraft} />
       ))}
     </>
   );
