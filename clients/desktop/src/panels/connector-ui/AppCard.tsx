@@ -20,8 +20,8 @@ const NOTE: Record<Exclude<AppViewState, "open">, string> = {
  * An MCP App a connector showed in the chat, as a tile: its name, folded
  * until opened. Open, the app runs in a sandboxed frame in the card, as tall
  * as it asks within bounds, or expanded over the window (the same frame, so
- * it keeps what it drew); folded again, it is asked to finish, closes, and
- * draws again from what it was shown next time.
+ * it keeps what it drew); folded again, it folds at once, is asked to finish
+ * out of sight, closes, and draws again from what it was shown next time.
  */
 export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (text: string) => boolean }) {
   const name = card.title ?? card.tool_name;
@@ -29,10 +29,30 @@ export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (te
   const id = useId();
   const finish = useRef<(() => Promise<void>) | null>(null);
   const [expanded, setExpanded] = useState(false);
+  // Folded but still finishing: hidden, its frame alive until it answers.
+  // Each fold or reopen is a new run, so a stale finish folds nothing.
+  const [folding, setFolding] = useState(false);
+  const [run, setRun] = useState(0);
+  const runs = useRef(0);
+  const shown = open && !folding;
+  const fold = () => {
+    if (folding) return;
+    const mine = runs.current;
+    setExpanded(false);
+    setFolding(true);
+    void (finish.current?.() ?? Promise.resolve()).then(() => {
+      if (runs.current !== mine) return;
+      setFolding(false);
+      setOpen(() => false);
+    });
+  };
   const toggle = () => {
     if (!open) return setOpen(() => true);
-    setExpanded(false);
-    void (finish.current?.() ?? Promise.resolve()).then(() => setOpen(() => false));
+    if (!folding) return fold();
+    // Opened again while finishing: drop the old frame, open a fresh one.
+    runs.current += 1;
+    setRun(runs.current);
+    setFolding(false);
   };
   return (
     <section
@@ -42,25 +62,25 @@ export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (te
       data-instance={card.instance_id}
       data-open={open}
     >
-      <div className={cn("flex items-center", open && "border-b")}>
+      <div className={cn("flex items-center", shown && "border-b")}>
         <button
           type="button"
           className="text-ui hover:bg-muted flex h-10 min-w-0 flex-1 items-center gap-2 px-3 text-left transition-colors duration-120"
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
+          aria-expanded={shown}
+          aria-controls={shown ? id : undefined}
           onClick={toggle}
         >
           <ChevronDown
             className={cn(
               "text-muted-foreground size-3.5 shrink-0 transition-[rotate] duration-200",
-              !open && "-rotate-90",
+              !shown && "-rotate-90",
             )}
             aria-hidden
           />
           <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
           <span className="truncate font-medium">{name}</span>
         </button>
-        {open && (
+        {shown && (
           <Button
             size="icon-sm"
             variant="ghost"
@@ -74,16 +94,15 @@ export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (te
       </div>
       {open && (
         <AppSlot
+          key={run}
           id={id}
+          hidden={folding}
           name={name}
           instanceId={card.instance_id}
           finish={finish}
           display={{ expanded, setExpanded }}
           onDraft={onDraft}
-          onFold={() => {
-            setExpanded(false);
-            setOpen(() => false);
-          }}
+          onFold={fold}
         />
       )}
     </section>
@@ -93,6 +112,7 @@ export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (te
 /** The open app: its frame, or why it isn't there. */
 function AppSlot(props: {
   id: string;
+  hidden: boolean;
   name: string;
   instanceId: string;
   finish: RefObject<(() => Promise<void>) | null>;
@@ -131,7 +151,7 @@ function AppSlot(props: {
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded, setExpanded]);
   return (
-    <div id={id}>
+    <div id={id} hidden={props.hidden}>
       {expanded && !TOP_LAYER && <div className="bg-scrim fixed inset-0 z-50" aria-hidden />}
       <div
         ref={box}

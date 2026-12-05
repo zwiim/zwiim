@@ -42,8 +42,8 @@ const closing = new Map<string, Promise<unknown>>();
  * Opens app `instanceId`'s page for `frame` while its card is mounted and
  * talks MCP Apps with it over `postMessage` (its calls go to its connector).
  * A message it sends goes to `draft`. `finish` asks the app to wrap up
- * before it is folded; past `MAX_OPEN_APPS`, the one open longest is
- * finished and gets `fold`. It may ask to show over the window or back in
+ * before it is folded; past `MAX_OPEN_APPS`, the one open longest gets
+ * `fold`. It may ask to show over the window or back in
  * its card (`display`), and is told when that changes. Unmounted (folded,
  * the chat closed), its page is dropped.
  */
@@ -92,7 +92,7 @@ export function useAppView(
         asking = decide;
         setLink({ url, decide });
       });
-    const me = () => void finish().then(() => folds.current());
+    const me = () => folds.current();
     live.push(me);
     if (live.length > MAX_OPEN_APPS) live[0]();
     // The app posts to its parent, this window; only its own frame is heard.

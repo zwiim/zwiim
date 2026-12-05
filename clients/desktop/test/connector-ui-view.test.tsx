@@ -179,21 +179,39 @@ describe("an MCP App's card", () => {
     });
   });
 
-  it("lets a ready app finish before it folds", async () => {
+  it("folds at once and lets a ready app finish out of sight before it closes", async () => {
     await mount(transport(), <AppCard card={card} onDraft={() => true} />);
     await click(header());
-    const { post, got } = app();
+    const { frame, post, got } = app();
     await post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
 
     await click(header());
     const ask = got().find((m) => (m as { method?: string }).method === "ui/resource-teardown") as { id: string };
     expect(ask).toEqual(expect.objectContaining({ params: { reason: "closed" } }));
-    expect(header().getAttribute("aria-expanded")).toBe("true");
+    expect(header().getAttribute("aria-expanded")).toBe("false");
+    expect(frame.isConnected).toBe(true);
+    expect(frame.closest("[hidden]")).not.toBeNull();
     expect(views.appViewClose).not.toHaveBeenCalled();
 
     await post({ jsonrpc: "2.0", id: ask.id, result: {} });
-    expect(header().getAttribute("aria-expanded")).toBe("false");
+    expect(frame.isConnected).toBe(false);
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+  });
+
+  it("opens a fresh app when opened again while the last one finishes", async () => {
+    await mount(transport(), <AppCard card={card} onDraft={() => true} />);
+    await click(header());
+    const first = app();
+    await first.post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+
+    await click(header());
+    await click(header());
+    expect(header().getAttribute("aria-expanded")).toBe("true");
+    expect(first.frame.isConnected).toBe(false);
+    expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+    await act(() => tick());
+    expect(views.appViewOpen).toHaveBeenCalledTimes(2);
+    expect(screen.getByTitle("Draw")).not.toBe(first.frame);
   });
 
   it("expands over the window without reloading the app, and Esc or Collapse brings it back", async () => {
