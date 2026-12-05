@@ -160,6 +160,8 @@ export function Popover({
       aria-label={label}
       tabIndex={-1}
       data-state={presence.state}
+      // Native views over the page (an MCP App) keep out of its way.
+      data-overlay=""
       aria-hidden={closed || undefined}
       inert={closed}
       style={{ ...style, "--origin": originFor(side, align) } as CSSProperties}
