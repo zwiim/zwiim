@@ -70,9 +70,7 @@ pub fn opened<'a>(app: &tauri::AppHandle, links: impl IntoIterator<Item = &'a st
         any = true;
     }
     if any {
-        // The window, not the `WebviewWindow`: one with an MCP App open has
-        // more than one webview.
-        if let Some(window) = app.get_window("main") {
+        if let Some(window) = app.get_webview_window("main") {
             let _ = window.show();
             let _ = window.unminimize();
             let _ = window.set_focus();
@@ -101,7 +99,7 @@ pub struct Anchor {
 /// Show the system share sheet for a pairing link (macOS only).
 #[tauri::command]
 pub fn share_pair_link(
-    window: tauri::Window,
+    window: tauri::WebviewWindow,
     link: String,
     anchor: Anchor,
 ) -> Result<(), String> {
