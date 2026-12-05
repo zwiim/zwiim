@@ -265,6 +265,7 @@ async fn local_view(
     stdio: &StdioRuntime,
     slots: &[FolderSlot],
     auth: &Auth,
+    (blocked_hosts, allowed_hosts): (Vec<BlockedHostView>, Vec<String>),
 ) -> Result<LocalView, ZwiimError> {
     let approved = store::folders(conn, id).await.map_err(internal)?;
     let folders = slots
@@ -279,7 +280,6 @@ async fn local_view(
             }
         })
         .collect();
-    let (blocked_hosts, allowed_hosts) = hosts(conn, id).await?;
     let (mut install, mut install_error, mut runtime_needed) = ("none", None, None);
     if let Some(local) = local {
         match local.install_state(id).await {
@@ -380,6 +380,7 @@ pub async fn view_in(
         ),
         Auth::None | Auth::Oauth { .. } => None,
     };
+    let (blocked_hosts, allowed_hosts) = hosts(conn, &connector.id).await?;
     let local_view = match &definition.runtime {
         Runtime::McpStdio(stdio) => Some(
             local_view(
@@ -389,12 +390,12 @@ pub async fn view_in(
                 stdio,
                 &definition.security.filesystem,
                 &definition.auth,
+                (blocked_hosts.clone(), allowed_hosts.clone()),
             )
             .await?,
         ),
         Runtime::McpHttp { .. } => None,
     };
-    let (blocked_hosts, allowed_hosts) = hosts(conn, &connector.id).await?;
     Ok(ConnectorView {
         connector_id: connector.id,
         name: definition.display.name,
