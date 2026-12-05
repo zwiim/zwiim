@@ -72,6 +72,13 @@ describe("covered", () => {
     expect(covered(page(box(340, 350, 60, 60)))).toBe(true);
   });
 
+  it("is covered by a menu reaching over any stretch of its edge", () => {
+    // A menu opened under the card, its top over the slot's bottom edge, clear of the corners and middle.
+    expect(covered(page(box(100, 540, 150, 80)))).toBe(true);
+    expect(covered(page(box(500, 150, 40, 60)))).toBe(true);
+    expect(covered(page(box(690, 420, 80, 30)))).toBe(true);
+  });
+
   it("is clear of what is only beside it", () => {
     expect(covered(page(box(730, 200, 60, 360)))).toBe(false);
   });

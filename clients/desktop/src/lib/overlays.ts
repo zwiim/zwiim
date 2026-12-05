@@ -28,21 +28,41 @@ export function openOverlays(root: ParentNode = document): OpenOverlay[] {
     });
 }
 
+/** How far apart the points along an edge are hit-tested, in CSS pixels. */
+const EDGE_STEP = 24;
+
+/** Points from `from` to `to`, at most `EDGE_STEP` apart, both ends included. */
+function along(from: number, to: number): number[] {
+  const steps = Math.max(1, Math.ceil((to - from) / EDGE_STEP));
+  return Array.from({ length: steps + 1 }, (_, i) => from + ((to - from) * i) / steps);
+}
+
 /**
  * Whether anything in the page draws over part of `el`: a popup that isn't
  * marked as one, another tab or panel in front, a splash. Hit-tests its
- * corners, edges and middle; what `el` holds doesn't count.
+ * whole edge, every few pixels, and its middle: whatever reaches over it
+ * from outside crosses the edge. What `el` holds doesn't count.
  */
 export function covered(el: HTMLElement): boolean {
   if (typeof document.elementFromPoint !== "function") return false;
   const r = el.getBoundingClientRect();
   const inset = 2;
-  const xs = [r.left + inset, r.left + r.width / 2, r.right - inset];
-  const ys = [r.top + inset, r.top + r.height / 2, r.bottom - inset];
-  return xs.some((x) =>
-    ys.some((y) => {
-      const top = document.elementFromPoint(x, y);
-      return !top || !el.contains(top);
-    }),
-  );
+  const [left, right, top, bottom] = [r.left + inset, r.right - inset, r.top + inset, r.bottom - inset];
+  const xs = along(left, right);
+  const ys = along(top, bottom);
+  const points: [number, number][] = [
+    ...xs.flatMap((x): [number, number][] => [
+      [x, top],
+      [x, bottom],
+    ]),
+    ...ys.flatMap((y): [number, number][] => [
+      [left, y],
+      [right, y],
+    ]),
+    [r.left + r.width / 2, r.top + r.height / 2],
+  ];
+  return points.some(([x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    return !hit || !el.contains(hit);
+  });
 }
