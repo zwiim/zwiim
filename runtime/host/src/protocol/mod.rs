@@ -155,10 +155,7 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/browser.login.forget", post(browser::login_forget))
         .route("/browser.timeline.list", post(browser::timeline_list))
         .route("/browser.timeline.image", post(browser::timeline_image))
-        .route(
-            "/browser.downloads.location",
-            post(browser::downloads_location),
-        )
+        .route("/browser.downloads.location", post(browser::downloads_location))
         .route(
             "/browser.downloads.set_location",
             post(browser::downloads_set_location),
@@ -215,18 +212,9 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             post(http::workspace_remove_worktree),
         )
         .route("/workspace.remove", post(http::workspace_remove))
-        .route(
-            "/workspace.group_create",
-            post(http::workspace_group_create),
-        )
-        .route(
-            "/workspace.group_rename",
-            post(http::workspace_group_rename),
-        )
-        .route(
-            "/workspace.group_delete",
-            post(http::workspace_group_delete),
-        )
+        .route("/workspace.group_create", post(http::workspace_group_create))
+        .route("/workspace.group_rename", post(http::workspace_group_rename))
+        .route("/workspace.group_delete", post(http::workspace_group_delete))
         .route("/workspace.layout_set", post(http::workspace_layout_set))
         .route("/workspace.continue", post(http::workspace_continue))
         .route(
@@ -288,28 +276,13 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/session.revert", post(http::session_revert))
         .route("/session.retry", post(http::session_retry))
         .route("/session.follow_up", post(http::session_follow_up))
-        .route(
-            "/session.follow_up_edit",
-            post(http::session_follow_up_edit),
-        )
-        .route(
-            "/session.follow_up_remove",
-            post(http::session_follow_up_remove),
-        )
-        .route(
-            "/session.follow_up_send",
-            post(http::session_follow_up_send),
-        )
-        .route(
-            "/session.retry_in_new_chat",
-            post(http::session_retry_in_new_chat),
-        )
+        .route("/session.follow_up_edit", post(http::session_follow_up_edit))
+        .route("/session.follow_up_remove", post(http::session_follow_up_remove))
+        .route("/session.follow_up_send", post(http::session_follow_up_send))
+        .route("/session.retry_in_new_chat", post(http::session_retry_in_new_chat))
         .route("/session.continue_plan", post(http::session_continue_plan))
         .route("/session.fork", post(http::session_fork))
-        .route(
-            "/session.transcript_remove",
-            post(http::session_transcript_remove),
-        )
+        .route("/session.transcript_remove", post(http::session_transcript_remove))
         .route("/session.set_agent", post(http::session_set_agent))
         .route("/playbook.list", post(playbook::playbook_list))
         .route("/playbook.get", post(playbook::playbook_get))
@@ -322,10 +295,7 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         )
         .route("/playbook.check.set", post(playbook::playbook_check_set))
         .route("/playbook.file.set", post(playbook::playbook_file_set))
-        .route(
-            "/playbook.file.remove",
-            post(playbook::playbook_file_remove),
-        )
+        .route("/playbook.file.remove", post(playbook::playbook_file_remove))
         .route(
             "/playbook.create_from_draft",
             post(playbook::playbook_create_from_draft),
