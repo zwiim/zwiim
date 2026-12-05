@@ -249,3 +249,5 @@ runtime/host/src/db/migration/m20261205_000002_connector_ui.rs
 runtime/host/src/db/entities/connector_ui_instance.rs
 runtime/host/src/db/entities/connector_ui_resource.rs
 runtime/host/src/protocol/tests/connector_ui.rs
+runtime/host/src/connectors/runtime/apps.rs
+runtime/host/src/connectors/runtime/apps/tests.rs

@@ -2074,6 +2074,12 @@ export interface ConnectorUiOpened {
   input: Record<string, unknown>;
   /** The tool result as the service sent it (`content`, `structuredContent`, `isError`). */
   result: Record<string, unknown>;
+  /**
+   * The app's own egress proxy, `http://127.0.0.1:<port>`: its webview sends
+   * all its traffic there. Open until `connector.ui.close`. Null for a paired
+   * device, which can't reach the Host's loopback.
+   */
+  proxy: string | null;
 }
 
 // ─── pull requests ───────────────────────────────────────────────────────
@@ -3620,6 +3626,8 @@ export interface Operations {
   ];
   /** An MCP App shown in a chat, to draw again (revision 63); `not_found` once it is gone. */
   "connector.ui.open": [{ instance_id: string }, ConnectorUiOpened];
+  /** The app left the desktop: close its proxy (revision 63). Closing one that isn't open is fine. */
+  "connector.ui.close": [{ instance_id: string }, Record<string, never>];
   /**
    * Turn one tool on or off for agents (revision 50). Turning one on that
    * doesn't fit in what the limit leaves is `over_budget`. Only on the Host itself.

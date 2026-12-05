@@ -228,9 +228,12 @@ impl Unit {
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let db = fresh_in_memory_db().await;
         let shared = Arc::new(Shared::default());
-        let proxy = EgressProxy::start(Arc::new(SystemResolver), record_blocked(&db.conn, &shared))
-            .await
-            .unwrap();
+        let proxy = EgressProxy::start(
+            Arc::new(SystemResolver),
+            record_blocked(&db.conn, notify(&shared)),
+        )
+        .await
+        .unwrap();
         let host = LocalHost::new(
             db.conn.clone(),
             Arc::new(MemorySecrets::default()),
@@ -487,7 +490,7 @@ async fn a_burst_of_refusals_makes_a_bounded_number_of_writes_and_announcements(
     let id = unit.connector(&def).await;
     let (changes, mut told) = tokio::sync::broadcast::channel(4096);
     unit.host.attach(changes, broadcast::channel(8).0);
-    let blocked = record_blocked(&unit.db.conn, &unit.shared);
+    let blocked = record_blocked(&unit.db.conn, notify(&unit.shared));
 
     for _ in 0..1000 {
         blocked(&id, "https://loud.example");

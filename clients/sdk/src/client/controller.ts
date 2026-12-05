@@ -1050,6 +1050,11 @@ export class HostController {
     return this.client.request("connector.ui.open", { instance_id });
   }
 
+  /** An MCP App left the desktop: its proxy closes. */
+  closeConnectorUi(instance_id: string): Promise<OpResult<"connector.ui.close">> {
+    return this.client.request("connector.ui.close", { instance_id });
+  }
+
   /** A connector's tool calls, newest first; pass `next_cursor` for the next page. */
   listConnectorExecutions(
     params: OpParams<"connector.executions">,

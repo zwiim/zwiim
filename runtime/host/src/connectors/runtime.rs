@@ -548,6 +548,8 @@ pub struct Connectors {
     apps: tokio::sync::broadcast::Sender<ShownApp>,
     /// The reads of app pages still running after their calls returned.
     app_reads: tokio_util::task::TaskTracker,
+    /// The MCP Apps open on a desktop, each with its own proxy port.
+    app_ports: apps::AppPorts,
 }
 
 /// The Host's connectors, made on first use and shared with whatever
@@ -583,6 +585,7 @@ impl Connectors {
             next_sign_in: AtomicU64::new(1),
             apps: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
             app_reads: tokio_util::task::TaskTracker::new(),
+            app_ports: apps::AppPorts::default(),
         }
     }
 
@@ -1060,6 +1063,7 @@ impl Connectors {
     /// new ones, and listeners are told.
     async fn endpoints_changed(&self, id: &str) -> Result<(), StoreError> {
         let rules = store::endpoint_rules(&self.db, id).await?;
+        self.app_rules_changed(id, &rules);
         match self.factory.local() {
             Some(local) => local.set_rules(id, rules),
             None => {
@@ -1484,12 +1488,14 @@ async fn timeout<T>(
         .map_err(|_| ConnectorError::Transport("the service didn't answer in time".into()))?
 }
 
+mod apps;
 mod ask;
 mod breaker;
 mod gateway;
 mod offer;
 mod sign_in;
 
+pub use apps::AppPortError;
 pub use ask::{AnswerError, ApprovalAnswer, ApprovalCard, ApprovalCards, CallSession, NoCards};
 pub use offer::Offered;
 pub use sign_in::{SignIn, SignInError};

@@ -3,7 +3,7 @@
 
 use serde_json::{json, Map};
 
-use super::{host, session_id_of, Host};
+use super::{bearer_device, host, session_id_of, Host};
 use crate::connectors::definition::{from_user, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
 use crate::connectors::executions::{receive, NewCall};
@@ -104,4 +104,52 @@ async fn an_app_that_is_gone_is_not_found() {
         .err("connector.ui.open", json!({ "instance_id": "nope" }))
         .await;
     assert_eq!((status.as_u16(), code.as_str()), (404, "not_found"));
+}
+
+async fn listens(port: &str) -> bool {
+    let port: u16 = port.rsplit(':').next().unwrap().parse().unwrap();
+    tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .is_ok()
+}
+
+#[tokio::test]
+async fn an_app_open_on_this_computer_has_its_own_proxy_until_closed() {
+    let h = host(false).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let (id, _) = app_in(&h, conv).await;
+
+    let opened = h
+        .ok("connector.ui.open", json!({ "instance_id": id }))
+        .await;
+    let proxy = opened["proxy"].as_str().expect("a proxy").to_string();
+    assert!(proxy.starts_with("http://127.0.0.1:"), "{proxy}");
+    assert!(listens(&proxy).await);
+
+    let closed = h
+        .ok("connector.ui.close", json!({ "instance_id": id }))
+        .await;
+    assert_eq!(closed, json!({}));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!listens(&proxy).await, "the proxy outlived its app");
+    // Closing what isn't open is no error: the desktop may close twice.
+    h.ok("connector.ui.close", json!({ "instance_id": id }))
+        .await;
+}
+
+/// A paired device can't reach this computer's loopback: it gets the app's
+/// data, and no proxy.
+#[tokio::test]
+async fn a_paired_device_gets_no_app_proxy() {
+    let h = host(false).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let (id, _) = app_in(&h, conv).await;
+    let device = bearer_device(&h, "dev-1").await;
+
+    let (status, body) = h
+        .call_as(&device, "connector.ui.open", json!({ "instance_id": id }))
+        .await;
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert!(body["proxy"].is_null(), "{body}");
+    assert_eq!(body["html"], "<html></html>");
 }

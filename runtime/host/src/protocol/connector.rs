@@ -2901,13 +2901,18 @@ pub struct UiOpened {
     pub html: String,
     pub input: serde_json::Value,
     pub result: serde_json::Value,
+    /// The app's own egress proxy, `http://127.0.0.1:<port>`, open until
+    /// `connector.ui.close`. Null for a paired device, which can't reach it.
+    pub proxy: Option<String>,
 }
 
 /// `connector.ui.open {instance_id}` → `{instance_id, session_id,
-/// connector_id, tool_name, resource_uri, html, input, result}`: everything
-/// an MCP App shown in a chat needs to draw again.
+/// connector_id, tool_name, resource_uri, html, input, result, proxy}`:
+/// everything an MCP App shown in a chat needs to draw again, and on the
+/// Host's computer the proxy its network goes through.
 pub async fn connector_ui_open(
     Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<UiParams>,
 ) -> ZResult<UiOpened> {
     let conn = &state.db.conn;
@@ -2918,7 +2923,19 @@ pub async fn connector_ui_open(
     let session_id = public_session_id(conn, app.conversation_id)
         .await
         .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    let proxy = match principal {
+        Some(Extension(Principal::Device(_))) => None,
+        _ => Some(
+            state
+                .connectors()
+                .await
+                .open_app_port(&app.id, &app.connector_id)
+                .await
+                .map_err(internal)?,
+        ),
+    };
     Ok(Json(UiOpened {
+        proxy,
         instance_id: app.id,
         session_id,
         connector_id: app.connector_id,
@@ -2928,6 +2945,16 @@ pub async fn connector_ui_open(
         input: app.input,
         result: app.result,
     }))
+}
+
+/// `connector.ui.close {instance_id}` → `{}`: the app left the desktop; its
+/// proxy closes. Closing one that isn't open is no error.
+pub async fn connector_ui_close(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<UiParams>,
+) -> ZResult<serde_json::Value> {
+    state.connectors().await.close_app_port(&p.instance_id);
+    Ok(Json(serde_json::json!({})))
 }
 
 /// The public id of conversation `conversation_id`'s session, if it has

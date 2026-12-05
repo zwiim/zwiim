@@ -978,8 +978,13 @@ use serde::{Deserialize, Serialize};
 /// `connector_ui: [{instance_id, connector_id, tool_name, title,
 /// after_turn}]`: each app with the turn it goes after (`null`: before every
 /// turn). `connector.ui.open {instance_id}` returns `{instance_id,
-/// session_id, connector_id, tool_name, resource_uri, html, input, result}`
-/// (`not_found` once the app or its session is gone). Apps go with their
+/// session_id, connector_id, tool_name, resource_uri, html, input, result,
+/// proxy}` (`not_found` once the app or its session is gone): `proxy` is
+/// `http://127.0.0.1:<port>`, a port of the egress proxy for this app alone,
+/// under its connector's endpoint rules and with no password, which the
+/// app's webview sends all its traffic through; null for a paired device.
+/// `connector.ui.close {instance_id}` returns `{}` and closes that port (at
+/// most 8 are open; opening one more closes the oldest). Apps go with their
 /// session and their connector. The capability is advertised on macOS, the
 /// only desktop that can show them yet.
 pub const PROTOCOL_REVISION: u32 = 63;

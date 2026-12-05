@@ -91,9 +91,12 @@ impl Rig {
             return None;
         };
         let shared = Arc::new(Shared::default());
-        let proxy = EgressProxy::start(Arc::new(SystemResolver), record_blocked(&db.conn, &shared))
-            .await
-            .unwrap();
+        let proxy = EgressProxy::start(
+            Arc::new(SystemResolver),
+            record_blocked(&db.conn, notify(&shared)),
+        )
+        .await
+        .unwrap();
         let mut host = LocalHost::new(
             db.conn.clone(),
             secrets.clone(),

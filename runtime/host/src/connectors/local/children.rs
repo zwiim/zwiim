@@ -195,7 +195,9 @@ impl LocalHost {
             return None;
         }
         let shared = Arc::new(Shared::default());
-        let proxy = match EgressProxy::start(resolver.clone(), record_blocked(&db, &shared)).await {
+        let proxy = match EgressProxy::start(resolver.clone(), record_blocked(&db, notify(&shared)))
+            .await
+        {
             Ok(proxy) => proxy,
             Err(e) => {
                 tracing::warn!("[connectors] the egress proxy didn't start: {e}");
@@ -662,7 +664,7 @@ impl LocalHost {
         let shared = Arc::new(Shared::default());
         let proxy = EgressProxy::start(
             Arc::new(crate::connectors::egress::SystemResolver),
-            record_blocked(&db, &shared),
+            record_blocked(&db, notify(&shared)),
         )
         .await
         .expect("the proxy listens on loopback");
@@ -683,8 +685,19 @@ impl LocalHost {
 /// then lets listeners know. Called from the proxy's own task, so the write
 /// is spawned. A server can refuse itself a thousand times a second, so the
 /// writes are limited by a [`BlockedThrottle`].
-fn record_blocked(db: &DatabaseConnection, shared: &Arc<Shared>) -> OnBlocked {
-    let (db, shared) = (db.clone(), shared.clone());
+/// Tells `shared`'s listeners a connector changed.
+fn notify(shared: &Arc<Shared>) -> Changed {
+    let shared = shared.clone();
+    Arc::new(move |id: &str| shared.changed(id))
+}
+
+/// Called with a connector whose blocked hosts changed.
+pub(crate) type Changed = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Writes refused origins to their connector's blocked hosts, throttled,
+/// and tells `changed`.
+pub(crate) fn record_blocked(db: &DatabaseConnection, changed: Changed) -> OnBlocked {
+    let db = db.clone();
     let throttle = Arc::new(Mutex::new(BlockedThrottle::default()));
     Arc::new(move |connector: &str, origin: &str| {
         let admitted = throttle
@@ -692,11 +705,11 @@ fn record_blocked(db: &DatabaseConnection, shared: &Arc<Shared>) -> OnBlocked {
             .unwrap_or_else(PoisonError::into_inner)
             .admit(connector, origin, Instant::now());
         let Some(times) = admitted else { return };
-        let (db, shared) = (db.clone(), shared.clone());
+        let (db, changed) = (db.clone(), changed.clone());
         let (connector, origin) = (connector.to_string(), origin.to_string());
         tokio::spawn(async move {
             match store::record_blocked_times(&db, &connector, &origin, times).await {
-                Ok(()) => shared.changed(&connector),
+                Ok(()) => changed(&connector),
                 Err(e) => tracing::debug!("[connectors] couldn't record a blocked host: {e}"),
             }
         });
