@@ -117,6 +117,13 @@ export function useAppView(
           resize: (h) => !gone && setHeight(Math.round(Math.min(APP_HEIGHT.max, Math.max(APP_HEIGHT.min, h)))),
           openLink: askLink,
           draft: (text) => !gone && drafts.current(text),
+          scroll: (dy) => {
+            const viewport = slot.current?.closest("[data-transcript-viewport]");
+            if (gone || !viewport) return;
+            // The person's own scroll, so the chat stops following the reply.
+            viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: dy, bubbles: true }));
+            viewport.scrollBy({ top: dy / zoom() });
+          },
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );

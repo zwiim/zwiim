@@ -233,6 +233,35 @@ describe("an MCP App's card", () => {
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
   });
 
+  it("scrolls the chat by what the app passes on, as the person's own scroll", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
+    t.handlers["connector.ui.close"] = () => ({});
+    const client = new HostClient({ transport: t });
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={new HostController(client)}>
+        <div data-transcript-viewport="" data-testid="chat">
+          <AppCard card={card} onDraft={() => true} />
+        </div>
+      </HostProvider>,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Draw" }));
+      await tick();
+    });
+    const chat = screen.getByTestId("chat");
+    const scrollBy = vi.fn();
+    chat.scrollBy = scrollBy as never;
+    const wheels: number[] = [];
+    chat.addEventListener("wheel", (e) => wheels.push(e.deltaY));
+    const post = views.appViewOpen.mock.calls[0][3];
+    post({ jsonrpc: "2.0", method: "zwiim/wheel", params: { dy: 90 } });
+    expect(scrollBy).toHaveBeenCalledWith({ top: 90 });
+    expect(wheels).toEqual([90]);
+  });
+
   it("says to open it on the Host's computer when the Host gives no proxy", async () => {
     const t = new FakeTransport();
     t.handlers["connector.ui.open"] = () => opened(null);

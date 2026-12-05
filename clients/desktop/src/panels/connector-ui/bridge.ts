@@ -17,6 +17,8 @@ export interface AppBridgeHost {
   openLink(url: string): Promise<boolean>;
   /** Puts the app's message in the composer, for the person to send; whether it could. */
   draft(text: string): boolean;
+  /** Scrolls the chat by `dy` CSS pixels: wheel scroll the app didn't use. */
+  scroll(dy: number): void;
 }
 
 /** What the app was shown for. */
@@ -26,6 +28,9 @@ export interface AppShown {
 }
 
 const PROTOCOL_VERSION = "2026-01-26";
+
+/** The most one passed-on scroll may move the chat, in CSS pixels. */
+const MAX_SCROLL = 4000;
 
 /** How long a closing app may take to answer `ui/resource-teardown`. */
 export const TEARDOWN_WAIT_MS = 2000;
@@ -138,7 +143,10 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
       host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: shown.result });
     } else if (method === "ui/notifications/size-changed" && isObject(params)) {
       const { height } = params;
-      if (typeof height === "number" && Number.isFinite(height)) host.resize(height);
+      if (typeof height === "number" && Number.isFinite(height)) host.resize(height);    } else if (method === "zwiim/wheel" && isObject(params)) {
+      // From Zwiim's shim in the app's page, not the MCP Apps spec.
+      const { dy } = params;
+      if (typeof dy === "number" && Number.isFinite(dy)) host.scroll(Math.max(-MAX_SCROLL, Math.min(MAX_SCROLL, dy)));
     }
   };
 

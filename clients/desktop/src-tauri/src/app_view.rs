@@ -47,19 +47,41 @@ const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 /// Runs in the app's page before its own scripts. JSON-RPC posted to the
 /// window goes to the bridge, in order; anything else the page posts to
 /// itself is left alone. Answers arrive as the window's `message` events,
-/// from the window, as a parent frame's would.
+/// from the window, as a parent frame's would. Wheel scroll the app neither
+/// cancels nor can use goes on to the chat (`zwiim/wheel`), once a frame,
+/// as an iframe's would to its page.
 const SHIM: &str = r#"(() => {
   const own = window.postMessage.bind(window);
   const bridge = new URL("/__bridge", location.href).href;
   let queue = Promise.resolve();
+  const send = (message) => {
+    const body = JSON.stringify(message);
+    queue = queue.then(() => fetch(bridge, { method: "POST", body }).catch(() => {}));
+  };
   window.postMessage = function (message, ...rest) {
-    if (message && typeof message === "object" && message.jsonrpc === "2.0") {
-      const body = JSON.stringify(message);
-      queue = queue.then(() => fetch(bridge, { method: "POST", body }).catch(() => {}));
-      return;
-    }
+    if (message && typeof message === "object" && message.jsonrpc === "2.0") return send(message);
     return own(message, ...rest);
   };
+  const scrolls = (el, dy) => {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const page = n === document.scrollingElement;
+      if (!page && !/(auto|scroll|overlay)/.test(getComputedStyle(n).overflowY)) continue;
+      if (dy < 0 ? n.scrollTop > 0 : n.scrollTop + n.clientHeight < n.scrollHeight - 1) return true;
+    }
+    return false;
+  };
+  let wheels = [];
+  addEventListener("wheel", (e) => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    if (!wheels.length) requestAnimationFrame(() => {
+      const unused = wheels.filter((w) => !w.e.defaultPrevented && !w.scrolls);
+      wheels = [];
+      const dy = unused.reduce((sum, w) => sum + w.dy, 0);
+      if (dy) send({ jsonrpc: "2.0", method: "zwiim/wheel", params: { dy } });
+    });
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+    wheels.push({ e, dy, scrolls: scrolls(e.target, dy) });
+  }, { passive: true });
   Object.defineProperty(window, "__zwiimDeliver", {
     value: (data) => window.dispatchEvent(new MessageEvent("message", { data, source: window, origin: location.origin })),
   });
