@@ -55,19 +55,19 @@ use crate::acp::manager::ConnectionManager;
 use crate::acp::types::{AcpEvent, ConnectionStatus, EventEnvelope};
 use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
-use crate::automation::alerts::AlertKind;
-use crate::automation::approvals::PendingApproval;
-use crate::automation::run_views::{ItemView, RunView};
-use crate::automation::{ItemStatus, RunStatus};
+use crate::downloads::{Download, Downloads};
+use crate::connectors::executions::Execution;
+use crate::protocol::connector::{ConnectorView, ExecutionView};
 use crate::conflict_watch::{
     self, ConflictCmd, ConflictResult, ConflictTarget, ConflictWatchConfig,
 };
-use crate::connectors::executions::Execution;
-use crate::downloads::{Download, Downloads};
 use crate::git_harness::{ConflictCheck, GitError, GitErrorCode, PrLifecycle};
+use crate::automation::approvals::PendingApproval;
+use crate::automation::alerts::AlertKind;
+use crate::automation::run_views::{ItemView, RunView};
+use crate::automation::{ItemStatus, RunStatus};
 use crate::power::KeepAwakeStatus;
 use crate::pr_watch::{self, PrCmd, PrEntry, PrResult, PrTarget, PrWatchConfig};
-use crate::protocol::connector::{ConnectorView, ExecutionView};
 use crate::protocol::http::SessionSummary;
 use crate::session;
 use crate::terminal::manager::TerminalManager;
@@ -270,18 +270,11 @@ impl HostFeed {
     ) -> Result<PrEntry, GitError> {
         let shared = self.shared(state).await.map_err(|e| {
             tracing::warn!("[host feed] start failed: {e}");
-            GitError::new(
-                GitErrorCode::Failed,
-                "The Host could not read its workspaces",
-            )
+            GitError::new(GitErrorCode::Failed, "The Host could not read its workspaces")
         })?;
         if !refresh {
             let projection = shared.projection.lock().unwrap_or_else(|e| e.into_inner());
-            return Ok(projection
-                .prs
-                .get(workspace_id)
-                .cloned()
-                .unwrap_or_default());
+            return Ok(projection.prs.get(workspace_id).cloned().unwrap_or_default());
         }
         let (reply, answer) = oneshot::channel();
         let _ = shared
@@ -306,12 +299,7 @@ impl HostFeed {
 
     /// Session `session_id` was sent a turn resolving `workspace_id`'s
     /// conflicts: publish it as resolving them until that turn ends.
-    pub async fn resolve_started(
-        &self,
-        state: &Arc<AppState>,
-        workspace_id: &str,
-        session_id: &str,
-    ) {
+    pub async fn resolve_started(&self, state: &Arc<AppState>, workspace_id: &str, session_id: &str) {
         match self.shared(state).await {
             Ok(shared) => {
                 let _ = shared
@@ -340,12 +328,7 @@ async fn start(
     let connector_changes_rx = state.connectors().await.subscribe_changes();
     let runtime_rx = state.connectors().await.subscribe_runtime();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
-    let pr_cmd = pr_watch::spawn(
-        state.db.conn.clone(),
-        state.data_dir.clone(),
-        prs,
-        pr_results,
-    );
+    let pr_cmd = pr_watch::spawn(state.db.conn.clone(), state.data_dir.clone(), prs, pr_results);
     let (conflict_results, conflict_rx) = mpsc::unbounded_channel();
     let conflict_cmd = conflict_watch::spawn(
         state.db.conn.clone(),
@@ -548,7 +531,8 @@ fn may_be_push(paths: Option<&Vec<String>>, branch: &str) -> bool {
     };
     let suffix = format!("/{branch}");
     paths.iter().any(|p| {
-        p == ".git/packed-refs" || (p.starts_with(".git/refs/remotes/") && p.ends_with(&suffix))
+        p == ".git/packed-refs"
+            || (p.starts_with(".git/refs/remotes/") && p.ends_with(&suffix))
     })
 }
 
@@ -559,10 +543,7 @@ fn pr_targets(workspaces: &[WorkspaceInfo]) -> Vec<PrTarget> {
         .iter()
         .filter(|w| !w.removed && w.is_git_repo)
         .filter_map(|w| {
-            let branch = w
-                .branch
-                .as_deref()
-                .filter(|b| !b.is_empty() && *b != "HEAD")?;
+            let branch = w.branch.as_deref().filter(|b| !b.is_empty() && *b != "HEAD")?;
             Some(PrTarget {
                 workspace_id: w.workspace_id.clone(),
                 path: w.path.clone(),
@@ -669,13 +650,9 @@ impl FeedTask {
         else {
             return;
         };
-        match crate::protocol::connector::view_in(&self.db, self.local.as_deref(), connector).await
-        {
+        match crate::protocol::connector::view_in(&self.db, self.local.as_deref(), connector).await {
             Ok(view) => self.publish(shared, vec![connector_updated(view)]),
-            Err(e) => tracing::warn!(
-                "[host feed] couldn't read connector {connector_id}: {}",
-                e.message
-            ),
+            Err(e) => tracing::warn!("[host feed] couldn't read connector {connector_id}: {}", e.message),
         }
     }
 
@@ -855,17 +832,9 @@ impl FeedTask {
                     .payload
                     .get("changed_paths")
                     .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .map(String::from)
-                            .collect()
-                    })
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
                     .unwrap_or_default();
-                let entry = stale
-                    .watched
-                    .entry(workspace_id)
-                    .or_insert(Some(Vec::new()));
+                let entry = stale.watched.entry(workspace_id).or_insert(Some(Vec::new()));
                 match (entry.as_mut(), paths.is_empty()) {
                     (Some(known), false) => known.extend(paths),
                     // Empty means the batch overflowed: anything may have changed.
@@ -1013,8 +982,7 @@ impl FeedTask {
         for (id, entry) in &old.prs {
             let before = old.workspaces.iter().find(|w| &w.workspace_id == id);
             let now = workspaces.iter().find(|w| &w.workspace_id == id);
-            let same =
-                matches!((before, now), (Some(b), Some(n)) if b.branch == n.branch && !n.removed);
+            let same = matches!((before, now), (Some(b), Some(n)) if b.branch == n.branch && !n.removed);
             if !same {
                 prs.remove(id);
                 if now.is_some() && !entry.is_empty() {
@@ -1066,9 +1034,7 @@ impl FeedTask {
                 continue;
             };
             let dir = state.read().await.working_dir.clone();
-            if let Some(id) =
-                dir.and_then(|d| workspace::workspace_for_dir(&workspaces, &d.to_string_lossy()))
-            {
+            if let Some(id) = dir.and_then(|d| workspace::workspace_for_dir(&workspaces, &d.to_string_lossy())) {
                 pr_checks.push(id.clone());
                 conflict_fetches.push(id);
             }
@@ -1205,12 +1171,7 @@ impl FeedTask {
 
     /// Publish `session_id` as resolving `workspace_id`'s conflicts if the
     /// workspace is live and the session's turn still runs.
-    async fn apply_resolve_started(
-        &mut self,
-        shared: &Shared,
-        workspace_id: String,
-        session_id: String,
-    ) {
+    async fn apply_resolve_started(&mut self, shared: &Shared, workspace_id: String, session_id: String) {
         let live = self
             .projection
             .workspaces
@@ -1437,10 +1398,7 @@ impl FeedTask {
         for id in ids {
             match session::list_for_workspace(&self.db, &self.connections, id).await {
                 Ok(list) => {
-                    out.insert(
-                        id.clone(),
-                        list.into_iter().map(SessionSummary::from).collect(),
-                    );
+                    out.insert(id.clone(), list.into_iter().map(SessionSummary::from).collect());
                 }
                 Err(e) => {
                     tracing::warn!("[host feed] session list failed: {e}");
@@ -1490,7 +1448,8 @@ impl FeedTask {
                 for key in &root.keys {
                     self.watch_keys.remove(key);
                 }
-                let _ = workspace_state::stop_workspace_state_stream_core(root.path, false).await;
+                let _ =
+                    workspace_state::stop_workspace_state_stream_core(root.path, false).await;
             }
         }
         let new: Vec<(String, String)> = want
@@ -1567,10 +1526,7 @@ fn diff_events(
     let mut events = Vec::new();
 
     for w in workspaces {
-        let before = old
-            .workspaces
-            .iter()
-            .find(|o| o.workspace_id == w.workspace_id);
+        let before = old.workspaces.iter().find(|o| o.workspace_id == w.workspace_id);
         if before != Some(w) {
             events.push(("workspace.changed", json!({ "workspace": w })));
         }
@@ -1604,10 +1560,7 @@ fn diff_events(
 
     for o in &old.workspaces {
         if !workspaces.iter().any(|w| w.workspace_id == o.workspace_id) {
-            events.push((
-                "workspace.removed",
-                json!({ "workspace_id": o.workspace_id }),
-            ));
+            events.push(("workspace.removed", json!({ "workspace_id": o.workspace_id })));
         }
     }
 
@@ -1642,16 +1595,16 @@ mod tests {
         update_conversation_status_core, update_conversation_title_core,
     };
     use crate::commands::folders::{converge_removed_worktree_folder, emit_folder_deleted};
-    use crate::conflict_watch::ConflictPolicy;
     use crate::db::entities::folder;
     use crate::db::service::{folder_group_service, folder_service};
     use crate::db::test_helpers::{seed_conversation, seed_folder};
-    use crate::git_harness::ConflictState;
     use crate::models::agent::AgentType;
     use crate::protocol::events::tests::assert_no_internal_keys;
     use crate::terminal::manager::SpawnOptions;
     use crate::web::event_bridge::{self, emit_with_state};
     use crate::workspace::layout::LayoutEntry;
+    use crate::conflict_watch::ConflictPolicy;
+    use crate::git_harness::ConflictState;
 
     const CONN: &str = "conn-feed-4c1d";
 
@@ -1841,10 +1794,7 @@ mod tests {
         let text = v.to_string();
         assert!(!text.contains(CONN), "frame leaked a connection id: {text}");
         for t in tmp {
-            assert!(
-                !text.contains(t.as_str()),
-                "frame leaked a host path: {text}"
-            );
+            assert!(!text.contains(t.as_str()), "frame leaked a host path: {text}");
         }
     }
 
@@ -1916,13 +1866,9 @@ mod tests {
     async fn listed_sessions(state: &AppState, workspaces: &[WorkspaceInfo]) -> Vec<Value> {
         let mut out = Vec::new();
         for w in workspaces {
-            for s in session::list_for_workspace(
-                &state.db.conn,
-                &state.connection_manager,
-                &w.workspace_id,
-            )
-            .await
-            .unwrap()
+            for s in session::list_for_workspace(&state.db.conn, &state.connection_manager, &w.workspace_id)
+                .await
+                .unwrap()
             {
                 out.push(serde_json::to_value(SessionSummary::from(s)).unwrap());
             }
@@ -2000,11 +1946,7 @@ mod tests {
         emit_folder_deleted(&f.state.emitter, other_folder);
         feed.until(
             "workspace.removed",
-            is(
-                "workspace.removed",
-                "workspace_id",
-                added.workspace_id.clone(),
-            ),
+            is("workspace.removed", "workspace_id", added.workspace_id.clone()),
         )
         .await;
 
@@ -2033,19 +1975,12 @@ mod tests {
         // Removed with sessions: stays listed, as removed.
         let kept = f.create_worktree().await;
         let ev = feed
-            .until(
-                "worktree",
-                workspace_is(kept.workspace_id.clone(), |_| true),
-            )
+            .until("worktree", workspace_is(kept.workspace_id.clone(), |_| true))
             .await;
         assert_eq!(ev.payload["workspace"]["kind"], "worktree");
-        assert_eq!(
-            ev.payload["workspace"]["parent_workspace_id"],
-            f.root_id.as_str()
-        );
+        assert_eq!(ev.payload["workspace"]["parent_workspace_id"], f.root_id.as_str());
         let (_, sid) = f.new_session(f.folder_of(&kept.workspace_id).await).await;
-        feed.until("session", session_is(sid.clone(), |_| true))
-            .await;
+        feed.until("session", session_is(sid.clone(), |_| true)).await;
         workspace::remove_worktree(
             &f.state.db,
             &f.state.emitter,
@@ -2066,19 +2001,14 @@ mod tests {
         .await;
         let after = feed.drain(800).await;
         assert!(
-            after
-                .iter()
-                .all(|e| e.kind != "workspace.removed" && e.kind != "session.removed"),
+            after.iter().all(|e| e.kind != "workspace.removed" && e.kind != "session.removed"),
             "{after:?}"
         );
 
         // Removed without sessions: unlisted.
         let gone = f.create_worktree().await;
-        feed.until(
-            "worktree",
-            workspace_is(gone.workspace_id.clone(), |_| true),
-        )
-        .await;
+        feed.until("worktree", workspace_is(gone.workspace_id.clone(), |_| true))
+            .await;
         workspace::remove_worktree(
             &f.state.db,
             &f.state.emitter,
@@ -2092,11 +2022,7 @@ mod tests {
         .unwrap();
         feed.until(
             "workspace.removed",
-            is(
-                "workspace.removed",
-                "workspace_id",
-                gone.workspace_id.clone(),
-            ),
+            is("workspace.removed", "workspace_id", gone.workspace_id.clone()),
         )
         .await;
     }
@@ -2109,8 +2035,7 @@ mod tests {
         feed.until("worktree", workspace_is(wt.workspace_id.clone(), |_| true))
             .await;
         let (_, sid) = f.new_session(f.folder_of(&wt.workspace_id).await).await;
-        feed.until("session", session_is(sid.clone(), |_| true))
-            .await;
+        feed.until("session", session_is(sid.clone(), |_| true)).await;
 
         // Removed: the root and its archived worktree leave the listing.
         workspace::remove(
@@ -2201,21 +2126,15 @@ mod tests {
             .await
             .unwrap();
         emit_conversation_upsert(&f.state.emitter, &f.state.db.conn, conv).await;
-        feed.until(
-            "title",
-            session_is(sid.clone(), |s| s["title"] == "Renamed"),
-        )
-        .await;
+        feed.until("title", session_is(sid.clone(), |s| s["title"] == "Renamed"))
+            .await;
 
         update_conversation_status_core(&f.state.db.conn, conv, "completed".into())
             .await
             .unwrap();
         emit_conversation_upsert(&f.state.emitter, &f.state.db.conn, conv).await;
-        feed.until(
-            "status",
-            session_is(sid.clone(), |s| s["status"] == "completed"),
-        )
-        .await;
+        feed.until("status", session_is(sid.clone(), |s| s["status"] == "completed"))
+            .await;
 
         // An unchanged re-announcement publishes nothing.
         emit_conversation_upsert(&f.state.emitter, &f.state.db.conn, conv).await;
@@ -2225,10 +2144,7 @@ mod tests {
             .await
             .unwrap();
         let ev = feed
-            .until(
-                "session.removed",
-                is("session.removed", "session_id", sid.clone()),
-            )
+            .until("session.removed", is("session.removed", "session_id", sid.clone()))
             .await;
         assert_eq!(ev.payload["workspace_id"], f.root_id.as_str());
     }
@@ -2274,9 +2190,7 @@ mod tests {
         emit_conversation_upsert(&f.state.emitter, &f.state.db.conn, conv).await;
         feed.until(
             "working",
-            session_is(sid.clone(), |s| {
-                s["status"] == "in_progress" && s["live"] == true
-            }),
+            session_is(sid.clone(), |s| s["status"] == "in_progress" && s["live"] == true),
         )
         .await;
 
@@ -2362,17 +2276,11 @@ mod tests {
         let st = f.state.connection_manager.get_state(CONN).await.unwrap();
         st.write().await.conversation_id = Some(conv);
         let (snapshot, mut feed) = f.subscribe().await;
-        assert!(snapshot
-            .sessions
-            .iter()
-            .any(|s| s.session_id == sid && s.live));
+        assert!(snapshot.sessions.iter().any(|s| s.session_id == sid && s.live));
 
         let state = st.clone();
         let emitter = f.state.emitter.clone();
-        assert_eq!(
-            f.state.connection_manager.sweep_idle(Duration::ZERO).await,
-            1
-        );
+        assert_eq!(f.state.connection_manager.sweep_idle(Duration::ZERO).await, 1);
         // What the connection task broadcasts on its way out.
         emit_with_state(
             &state,
@@ -2413,9 +2321,7 @@ mod tests {
         git(&plain, &["init", "-q", "-b", "main"]);
         feed.until(
             "repository",
-            workspace_is(plain_id, |w| {
-                w["is_git_repo"] == true && w["branch"] == "main"
-            }),
+            workspace_is(plain_id, |w| w["is_git_repo"] == true && w["branch"] == "main"),
         )
         .await;
     }
@@ -2428,17 +2334,13 @@ mod tests {
         let exits = f.spawn_terminal();
         let ev = feed
             .until("spawned", |e| {
-                e.kind == "terminal.changed"
-                    && e.payload["terminal"]["terminal_id"] == exits.as_str()
+                e.kind == "terminal.changed" && e.payload["terminal"]["terminal_id"] == exits.as_str()
             })
             .await;
         assert_eq!(ev.payload["terminal"]["title"], "Terminal");
         f.state.terminal_manager.write(&exits, b"exit\n").unwrap();
-        feed.until(
-            "exited",
-            is("terminal.removed", "terminal_id", exits.clone()),
-        )
-        .await;
+        feed.until("exited", is("terminal.removed", "terminal_id", exits.clone()))
+            .await;
 
         let killed = f.spawn_terminal();
         feed.until("spawned", |e| {
@@ -2446,11 +2348,8 @@ mod tests {
         })
         .await;
         f.state.terminal_manager.kill(&killed).unwrap();
-        feed.until(
-            "killed",
-            is("terminal.removed", "terminal_id", killed.clone()),
-        )
-        .await;
+        feed.until("killed", is("terminal.removed", "terminal_id", killed.clone()))
+            .await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2474,10 +2373,7 @@ mod tests {
             burst.iter().filter(|e| root_diff(e)).count() <= 1,
             "one invalidation per batch: {burst:?}"
         );
-        assert!(
-            burst.iter().all(|e| e.kind != "workspace.changed"),
-            "{burst:?}"
-        );
+        assert!(burst.iter().all(|e| e.kind != "workspace.changed"), "{burst:?}");
 
         std::fs::write(repo.join("tracked.txt"), "two\n").unwrap();
         feed.until("diff after modify", &root_diff).await;
@@ -2493,10 +2389,7 @@ mod tests {
         std::fs::create_dir(repo.join("ignored")).unwrap();
         std::fs::write(repo.join("ignored/build.log"), "x").unwrap();
         let quiet = feed.drain(1500).await;
-        assert!(
-            quiet.iter().all(|e| e.kind != "workspace.diff_changed"),
-            "{quiet:?}"
-        );
+        assert!(quiet.iter().all(|e| e.kind != "workspace.diff_changed"), "{quiet:?}");
 
         // A checkout moves the branch.
         git(repo, &["checkout", "-q", "-b", "feature"]);
@@ -2509,11 +2402,7 @@ mod tests {
         // A linked worktree's own git metadata.
         let wt_path = Path::new(&wt.path);
         std::fs::write(wt_path.join("wt.txt"), "x").unwrap();
-        let wt_diff = is(
-            "workspace.diff_changed",
-            "workspace_id",
-            wt.workspace_id.clone(),
-        );
+        let wt_diff = is("workspace.diff_changed", "workspace_id", wt.workspace_id.clone());
         feed.until("worktree diff", &wt_diff).await;
         git(wt_path, &["add", "wt.txt"]);
         feed.until("worktree stage", &wt_diff).await;
@@ -2549,8 +2438,7 @@ mod tests {
             .unwrap()
             .session_id
             .unwrap();
-        feed.until("recovered session", session_is(sid, |_| true))
-            .await;
+        feed.until("recovered session", session_is(sid, |_| true)).await;
     }
 
     /// The one group of a `workspace.layout`.
@@ -2567,20 +2455,12 @@ mod tests {
     async fn snapshot_carries_the_layout() {
         let f = fixture().await;
         let wt = f.create_worktree().await;
-        let group = layout::create_group(&f.state.db, &f.state.emitter, "backend")
-            .await
-            .unwrap();
+        let group = layout::create_group(&f.state.db, &f.state.emitter, "backend").await.unwrap();
 
         let (snapshot, _feed) = f.subscribe().await;
-        assert_eq!(
-            snapshot.layout,
-            layout::read(&f.state.db.conn).await.unwrap()
-        );
+        assert_eq!(snapshot.layout, layout::read(&f.state.db.conn).await.unwrap());
         let json = serde_json::to_string(&snapshot.layout).unwrap();
-        assert!(
-            json.contains(&group.group_id) && json.contains(&wt.workspace_id),
-            "{json}"
-        );
+        assert!(json.contains(&group.group_id) && json.contains(&wt.workspace_id), "{json}");
     }
 
     #[tokio::test]
@@ -2598,24 +2478,17 @@ mod tests {
         row.name = Set("renamed unannounced".into());
         row.update(&f.state.db.conn).await.unwrap();
 
-        let group = layout::create_group(&f.state.db, &f.state.emitter, "backend")
-            .await
-            .unwrap();
+        let group = layout::create_group(&f.state.db, &f.state.emitter, "backend").await.unwrap();
         let ev = feed.until("layout", |e| e.kind == "workspace.layout").await;
         assert_eq!(group_in(&ev)["group_id"], group.group_id.as_str());
         let quiet = feed.drain(1000).await;
-        assert!(
-            quiet.iter().all(|e| e.kind != "workspace.changed"),
-            "{quiet:?}"
-        );
+        assert!(quiet.iter().all(|e| e.kind != "workspace.changed"), "{quiet:?}");
     }
 
     #[tokio::test]
     async fn a_group_rename_publishes_the_layout() {
         let f = fixture().await;
-        let group = layout::create_group(&f.state.db, &f.state.emitter, "backend")
-            .await
-            .unwrap();
+        let group = layout::create_group(&f.state.db, &f.state.emitter, "backend").await.unwrap();
         let (_, mut feed) = f.subscribe().await;
 
         layout::rename_group(&f.state.db, &f.state.emitter, &group.group_id, "services")
@@ -2634,10 +2507,7 @@ mod tests {
         let LayoutEntry::Workspace(root) = &snapshot.layout.entries[0] else {
             panic!("{:?}", snapshot.layout);
         };
-        assert_eq!(
-            root.worktrees,
-            [first.workspace_id.clone(), second.workspace_id.clone()]
-        );
+        assert_eq!(root.worktrees, [first.workspace_id.clone(), second.workspace_id.clone()]);
 
         let entries = serde_json::from_value(json!([{
             "kind": "workspace",
@@ -2645,9 +2515,7 @@ mod tests {
             "worktrees": [second.workspace_id, first.workspace_id],
         }]))
         .unwrap();
-        layout::set(&f.state.db, &f.state.emitter, entries)
-            .await
-            .unwrap();
+        layout::set(&f.state.db, &f.state.emitter, entries).await.unwrap();
         let ev = feed.until("layout", |e| e.kind == "workspace.layout").await;
         assert_eq!(
             ev.payload["layout"]["entries"][0]["worktrees"],
@@ -2674,10 +2542,9 @@ mod tests {
         let f = fixture().await;
         let (_, mut feed) = f.subscribe().await;
         // A write that announces nothing; only the lag brings it back.
-        let group =
-            folder_group_service::create_folder_group(&f.state.db.conn, "backend".into(), None)
-                .await
-                .unwrap();
+        let group = folder_group_service::create_folder_group(&f.state.db.conn, "backend".into(), None)
+            .await
+            .unwrap();
         for _ in 0..5000 {
             f.state.event_broadcaster.send("noise://tick", &json!({}));
         }
@@ -2691,10 +2558,9 @@ mod tests {
         let f = fixture().await;
         let (_, mut feed) = f.subscribe().await;
         // A write that announces nothing, so only a retry can bring it back.
-        let group =
-            folder_group_service::create_folder_group(&f.state.db.conn, "backend".into(), None)
-                .await
-                .unwrap();
+        let group = folder_group_service::create_folder_group(&f.state.db.conn, "backend".into(), None)
+            .await
+            .unwrap();
         let conn = &f.state.db.conn;
         conn.execute_unprepared("ALTER TABLE folder_group RENAME TO folder_group_away")
             .await
@@ -2705,10 +2571,7 @@ mod tests {
             event_bridge::FolderGroupChange::Layout,
         );
         let quiet = feed.drain(200).await;
-        assert!(
-            quiet.iter().all(|e| e.kind != "workspace.layout"),
-            "{quiet:?}"
-        );
+        assert!(quiet.iter().all(|e| e.kind != "workspace.layout"), "{quiet:?}");
         conn.execute_unprepared("ALTER TABLE folder_group_away RENAME TO folder_group")
             .await
             .unwrap();
@@ -2826,10 +2689,7 @@ esac
     /// A bare `origin` holding `main`.
     fn add_origin(f: &Fixture) {
         let origin = f.dir.path().join("origin.git");
-        git(
-            f.dir.path(),
-            &["init", "-q", "--bare", origin.to_str().unwrap()],
-        );
+        git(f.dir.path(), &["init", "-q", "--bare", origin.to_str().unwrap()]);
         let repo = Path::new(&f.root);
         git(repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
         git(repo, &["push", "-q", "origin", "main"]);
@@ -2837,9 +2697,7 @@ esac
 
     fn pr_is(id: String, check: impl Fn(&Value) -> bool) -> impl Fn(&HostEvent) -> bool {
         move |e| {
-            e.kind == "workspace.pr_changed"
-                && e.payload["workspace_id"] == id.as_str()
-                && check(&e.payload)
+            e.kind == "workspace.pr_changed" && e.payload["workspace_id"] == id.as_str() && check(&e.payload)
         }
     }
 
@@ -2855,27 +2713,15 @@ esac
 
         // No pull request: looked up once at start, then never polled.
         settle_views(&gh_dir, 1).await;
-        assert!(feed
-            .drain(100)
-            .await
-            .iter()
-            .all(|e| e.kind != "workspace.pr_changed"));
+        assert!(feed.drain(100).await.iter().all(|e| e.kind != "workspace.pr_changed"));
 
         // Opened: a refresh finds it, every subscriber hears it.
         set_pr(&gh_dir, "OPEN", "BLOCKED", &[("IN_PROGRESS", "")]);
-        let entry = f
-            .state
-            .host_feed
-            .pr(&f.state, &f.root_id, true)
-            .await
-            .unwrap();
+        let entry = f.state.host_feed.pr(&f.state, &f.root_id, true).await.unwrap();
         let pr = entry.pr.unwrap();
         assert_eq!((pr.number, pr.checks.pending), (12, 1));
         let opened = feed
-            .until(
-                "opened",
-                pr_is(f.root_id.clone(), |p| p["pr"]["state"] == "open"),
-            )
+            .until("opened", pr_is(f.root_id.clone(), |p| p["pr"]["state"] == "open"))
             .await;
         assert_eq!(opened.payload["pr"]["checks"]["pending"], 1);
         assert_eq!(opened.payload["pr"]["merge"]["allowed"], false);
@@ -2897,38 +2743,18 @@ esac
         let merged = feed.until("merged", any_pr()).await;
         assert_eq!(merged.payload["pr"]["state"], "merged");
         let views = pr_views(&gh_dir);
-        let after: Vec<_> = feed
-            .drain(1500)
-            .await
-            .into_iter()
-            .filter(|e| any_pr()(e))
-            .collect();
+        let after: Vec<_> = feed.drain(1500).await.into_iter().filter(|e| any_pr()(e)).collect();
         assert!(after.is_empty(), "{after:?}");
-        assert_eq!(
-            pr_views(&gh_dir),
-            views,
-            "a merged pull request is not polled"
-        );
+        assert_eq!(pr_views(&gh_dir), views, "a merged pull request is not polled");
 
         // A late subscriber sees it in the snapshot.
         let (late, _) = f.subscribe().await;
-        assert_eq!(
-            late.prs[&f.root_id].pr.as_ref().unwrap().state,
-            crate::git_harness::PrLifecycle::Merged
-        );
-        assert_eq!(
-            f.state
-                .host_feed
-                .pr(&f.state, &f.root_id, false)
-                .await
-                .unwrap(),
-            late.prs[&f.root_id]
-        );
+        assert_eq!(late.prs[&f.root_id].pr.as_ref().unwrap().state, crate::git_harness::PrLifecycle::Merged);
+        assert_eq!(f.state.host_feed.pr(&f.state, &f.root_id, false).await.unwrap(), late.prs[&f.root_id]);
 
         // Back on the default branch: the pull request is gone.
         git(Path::new(&f.root), &["checkout", "-q", "main"]);
-        feed.until("cleared", pr_is(f.root_id.clone(), |p| p["pr"].is_null()))
-            .await;
+        feed.until("cleared", pr_is(f.root_id.clone(), |p| p["pr"].is_null())).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2947,24 +2773,13 @@ esac
 
         // Just opened: GitHub reports it clean, with no checks yet.
         set_pr(&gh_dir, "OPEN", "CLEAN", &[]);
-        f.state
-            .host_feed
-            .pr(&f.state, &f.root_id, true)
-            .await
-            .unwrap();
-        feed.until(
-            "opened",
-            pr_is(f.root_id.clone(), |p| p["pr"]["state"] == "open"),
-        )
-        .await;
+        f.state.host_feed.pr(&f.state, &f.root_id, true).await.unwrap();
+        feed.until("opened", pr_is(f.root_id.clone(), |p| p["pr"]["state"] == "open")).await;
 
         // CI registers its runs: seen at the pending pace, not a minute later.
         set_pr(&gh_dir, "OPEN", "UNSTABLE", &[("IN_PROGRESS", "")]);
         let running = feed
-            .until(
-                "checks",
-                pr_is(f.root_id.clone(), |p| p["pr"]["checks"]["pending"] == 1),
-            )
+            .until("checks", pr_is(f.root_id.clone(), |p| p["pr"]["checks"]["pending"] == 1))
             .await;
         assert_eq!(running.payload["pr"]["checks"]["pending"], 1);
     }
@@ -2987,12 +2802,7 @@ esac
         git(Path::new(&f.root), &["checkout", "-q", "-b", "feature"]);
         let (_, mut feed) = f.subscribe().await;
         let ev = feed
-            .until(
-                "logged out",
-                pr_is(f.root_id.clone(), |p| {
-                    p["error"]["code"] == "gh_unauthenticated"
-                }),
-            )
+            .until("logged out", pr_is(f.root_id.clone(), |p| p["error"]["code"] == "gh_unauthenticated"))
             .await;
         assert!(ev.payload["pr"].is_null());
         settle_views(&gh_dir, 1).await;
@@ -3019,10 +2829,7 @@ esac
         set_pr(&gh_dir, "OPEN", "BLOCKED", &[("QUEUED", "")]);
         git(Path::new(&wt.path), &["push", "-q", "origin", &branch]);
         let ev = feed
-            .until(
-                "pushed",
-                pr_is(wt.workspace_id.clone(), |p| p["pr"]["number"] == 12),
-            )
+            .until("pushed", pr_is(wt.workspace_id.clone(), |p| p["pr"]["number"] == 12))
             .await;
         assert_eq!(ev.payload["pr"]["checks"]["pending"], 1);
     }
@@ -3058,29 +2865,9 @@ esac
         };
         let head = rev(wt_path, "HEAD");
         let origin = f.dir.path().join("origin.git");
-        git(
-            f.dir.path(),
-            &[
-                "clone",
-                "-q",
-                "-b",
-                "main",
-                origin.to_str().unwrap(),
-                "other",
-            ],
-        );
+        git(f.dir.path(), &["clone", "-q", "-b", "main", origin.to_str().unwrap(), "other"]);
         let other = f.dir.path().join("other");
-        git(
-            &other,
-            &[
-                "merge",
-                "-q",
-                "--no-ff",
-                "-m",
-                "merge",
-                &format!("origin/{branch}"),
-            ],
-        );
+        git(&other, &["merge", "-q", "--no-ff", "-m", "merge", &format!("origin/{branch}")]);
         git(&other, &["push", "-q", "origin", "main"]);
         let pr = json!({
             "number": 12, "title": "Feature", "state": "MERGED",
@@ -3100,33 +2887,20 @@ esac
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let (_, mut feed) = f.subscribe().await;
-        f.state
-            .host_feed
-            .pr(&f.state, &wt.workspace_id, true)
-            .await
-            .unwrap();
-        feed.until(
-            "merged",
-            pr_is(wt.workspace_id.clone(), |p| p["pr"]["state"] == "merged"),
-        )
-        .await;
+        f.state.host_feed.pr(&f.state, &wt.workspace_id, true).await.unwrap();
+        feed.until("merged", pr_is(wt.workspace_id.clone(), |p| p["pr"]["state"] == "merged"))
+            .await;
         // Seeing the merge fetches the base; the moved ref invalidates the
         // worktree's diff, which is now empty.
         feed.until(
             "base fetched",
-            is(
-                "workspace.diff_changed",
-                "workspace_id",
-                wt.workspace_id.clone(),
-            ),
+            is("workspace.diff_changed", "workspace_id", wt.workspace_id.clone()),
         )
         .await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         feed.drain(300).await;
         assert_eq!(rev(repo, "origin/main"), rev(&other, "HEAD"));
-        let row = workspace::resolve(&f.state.db.conn, &wt.workspace_id)
-            .await
-            .unwrap();
+        let row = workspace::resolve(&f.state.db.conn, &wt.workspace_id).await.unwrap();
         let diff = crate::workspace_diff::diff(&row, None).await.unwrap();
         assert!(diff.files.is_empty(), "{:?}", diff.files);
 
@@ -3161,18 +2935,11 @@ esac
         .await;
         let diff = feed.next().await;
         assert!(
-            is(
-                "workspace.diff_changed",
-                "workspace_id",
-                wt.workspace_id.clone()
-            )(&diff),
+            is("workspace.diff_changed", "workspace_id", wt.workspace_id.clone())(&diff),
             "{diff:?}"
         );
-        feed.until(
-            "pr cleared",
-            pr_is(wt.workspace_id.clone(), |p| p["pr"].is_null()),
-        )
-        .await;
+        feed.until("pr cleared", pr_is(wt.workspace_id.clone(), |p| p["pr"].is_null()))
+            .await;
     }
 
     // ── clones ──────────────────────────────────────────────────────────
@@ -3253,14 +3020,8 @@ esac
             "{done}"
         );
         // And both had a place in the layout by then.
-        assert!(
-            laid_out.contains(done["workspace_id"].as_str().unwrap()),
-            "{laid_out}"
-        );
-        assert!(
-            laid_out.contains(done["worktree_id"].as_str().unwrap()),
-            "{laid_out}"
-        );
+        assert!(laid_out.contains(done["workspace_id"].as_str().unwrap()), "{laid_out}");
+        assert!(laid_out.contains(done["worktree_id"].as_str().unwrap()), "{laid_out}");
         // A fresh snapshot carries the finished job (reconnect recovery).
         let (snapshot, _again) = f.subscribe().await;
         assert_eq!(snapshot.clones.len(), 1);
@@ -3429,7 +3190,8 @@ esac
         // Spec 8.5.1, 11.4: an approval request reaches every client, and a
         // client that connects later finds it in the snapshot.
         let f = fixture().await;
-        let (run, item) = seed_run_item(&f, crate::automation::ItemStatus::WaitingApproval).await;
+        let (run, item) =
+            seed_run_item(&f, crate::automation::ItemStatus::WaitingApproval).await;
         let (snapshot, mut feed) = f.subscribe().await;
         assert!(snapshot.approvals.is_empty());
 
@@ -3636,10 +3398,7 @@ esac
         assert_eq!(waiting["item_id"], item_public);
         assert_eq!(waiting["run_id"], run_public);
         assert!(uuid::Uuid::parse_str(waiting["alert_id"].as_str().unwrap()).is_ok());
-        assert!(waiting["text"]
-            .as_str()
-            .unwrap()
-            .contains("Backend Engineer @ Acme"));
+        assert!(waiting["text"].as_str().unwrap().contains("Backend Engineer @ Acme"));
 
         // A later change re-reads everything; nothing alerts twice.
         engine.notify();
@@ -3715,14 +3474,7 @@ esac
         let origin = f.dir.path().join("origin.git");
         git(
             f.dir.path(),
-            &[
-                "clone",
-                "-q",
-                "-b",
-                "main",
-                origin.to_str().unwrap(),
-                other.to_str().unwrap(),
-            ],
+            &["clone", "-q", "-b", "main", origin.to_str().unwrap(), other.to_str().unwrap()],
         );
         std::fs::write(other.join("tracked.txt"), "theirs\n").unwrap();
         git(&other, &["commit", "-q", "-am", "theirs"]);
@@ -3767,10 +3519,7 @@ esac
         attach_agent(f, &wt.path).await;
         turn_end(f).await;
         let ev = feed
-            .until(
-                "conflicts",
-                conflicts_are(wt.workspace_id.clone(), "conflicts"),
-            )
+            .until("conflicts", conflicts_are(wt.workspace_id.clone(), "conflicts"))
             .await;
         assert_eq!(ev.payload["conflicts"]["base"], "origin/main");
         assert_eq!(ev.payload["conflicts"]["files"], json!(["tracked.txt"]));
@@ -3806,10 +3555,7 @@ esac
             .unwrap();
         assert!(!out.status.success(), "the merge conflicts");
         let ev = feed
-            .until(
-                "in progress",
-                conflicts_are(wt.workspace_id.clone(), "in_progress"),
-            )
+            .until("in progress", conflicts_are(wt.workspace_id.clone(), "in_progress"))
             .await;
         assert_eq!(ev.payload["conflicts"]["operation"], "merge");
         assert_eq!(ev.payload["conflicts"]["files"], json!(["tracked.txt"]));
@@ -3840,10 +3586,7 @@ esac
         .await;
         let wt = diverged_worktree(&f).await;
         let mut feed = conflicting(&f, &wt).await;
-        git(
-            Path::new(&f.root),
-            &["remote", "set-url", "origin", "/nonexistent/origin.git"],
-        );
+        git(Path::new(&f.root), &["remote", "set-url", "origin", "/nonexistent/origin.git"]);
         turn_end(&f).await;
         let after = feed.drain(1500).await;
         assert!(conflict_events(&after).is_empty(), "{after:?}");
@@ -3880,11 +3623,8 @@ esac
             "a session event waited {:?} behind the fetch",
             started.elapsed()
         );
-        feed.until(
-            "conflicts",
-            conflicts_are(wt.workspace_id.clone(), "conflicts"),
-        )
-        .await;
+        feed.until("conflicts", conflicts_are(wt.workspace_id.clone(), "conflicts"))
+            .await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3913,14 +3653,7 @@ esac
         let origin = f.dir.path().join("origin.git");
         git(
             f.dir.path(),
-            &[
-                "clone",
-                "-q",
-                "-b",
-                "main",
-                origin.to_str().unwrap(),
-                other.to_str().unwrap(),
-            ],
+            &["clone", "-q", "-b", "main", origin.to_str().unwrap(), other.to_str().unwrap()],
         );
         std::fs::write(other.join("tracked.txt"), "theirs\n").unwrap();
         git(&other, &["commit", "-q", "-am", "theirs"]);
@@ -3950,10 +3683,7 @@ esac
         .await;
         let (snapshot, _) = f.subscribe().await;
         let snapshot = serde_json::to_value(&snapshot).unwrap();
-        assert!(
-            snapshot["conflicts"].get(&wt.workspace_id).is_none(),
-            "{snapshot}"
-        );
+        assert!(snapshot["conflicts"].get(&wt.workspace_id).is_none(), "{snapshot}");
     }
 
     /// A session in the fixture's root workspace whose agent is attached and,
@@ -3983,10 +3713,7 @@ esac
         let (snapshot, mut feed) = f.subscribe().await;
         assert!(snapshot.resolving.is_empty());
 
-        f.state
-            .host_feed
-            .resolve_started(&f.state, &f.root_id, &sid)
-            .await;
+        f.state.host_feed.resolve_started(&f.state, &f.root_id, &sid).await;
         feed.until("resolving", resolving_is(f.root_id.clone(), json!(sid)))
             .await;
         let (snapshot, _) = f.subscribe().await;
@@ -3998,10 +3725,7 @@ esac
         let f = fixture().await;
         let sid = agent_session(&f, true).await;
         let (_, mut feed) = f.subscribe().await;
-        f.state
-            .host_feed
-            .resolve_started(&f.state, &f.root_id, &sid)
-            .await;
+        f.state.host_feed.resolve_started(&f.state, &f.root_id, &sid).await;
         feed.until("resolving", resolving_is(f.root_id.clone(), json!(sid)))
             .await;
 
@@ -4017,15 +3741,10 @@ esac
         let f = fixture().await;
         let sid = agent_session(&f, false).await;
         let (_, mut feed) = f.subscribe().await;
-        f.state
-            .host_feed
-            .resolve_started(&f.state, &f.root_id, &sid)
-            .await;
+        f.state.host_feed.resolve_started(&f.state, &f.root_id, &sid).await;
         let events = feed.drain(500).await;
         assert!(
-            !events
-                .iter()
-                .any(|e| e.kind == "workspace.resolving_changed"),
+            !events.iter().any(|e| e.kind == "workspace.resolving_changed"),
             "{events:?}"
         );
         let (snapshot, _) = f.subscribe().await;

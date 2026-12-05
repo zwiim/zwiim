@@ -16,22 +16,21 @@ use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::RwLock;
 
+use crate::acp::delegation::broker::{DelegationBroker, StatusWait};
 use crate::acp::browser_tools::{
     BrowserActOutcome, BrowserCaptureOutcome, BrowserConsoleOutcome, BrowserEvalOutcome,
     BrowserSnapshotOutcome, BrowserTabOutcome, BrowserTabsOutcome, BrowserToolAccess,
     ERROR_NO_SUCH_TAB,
 };
-use crate::acp::chat_authoring::{AuthoringContext, AuthoringOutcome, ChatAuthoringAccess};
-use crate::acp::delegation::broker::{DelegationBroker, StatusWait};
 use crate::acp::delegation::transport::{
     read_frame, write_frame, BrokerAskRequest, BrokerBrowserActRequest,
     BrokerBrowserCaptureRequest, BrokerBrowserConsoleRequest, BrokerBrowserEvalRequest,
     BrokerBrowserSnapshotRequest, BrokerBrowserTabOpRequest, BrokerBrowserTabsRequest,
-    BrokerCancelRequest, BrokerCancelTaskRequest, BrokerCommitFeedbackRequest,
-    BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest, BrokerFeedbackRequest,
-    BrokerGitRequest, BrokerMessage, BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest,
-    BrokerRequest, BrokerResponse, BrokerResumeTaskRequest, BrokerSessionRequest,
-    BrokerStatusRequest, BrokerTaskCompleteRequest, BrokerTaskProgressRequest,
+    BrokerCancelRequest, BrokerCancelTaskRequest,
+    BrokerCommitFeedbackRequest, BrokerFeedbackRequest, BrokerMessage, BrokerRequest,
+    BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest, BrokerGitRequest, BrokerResponse,
+    BrokerResumeTaskRequest, BrokerSessionRequest, BrokerStatusRequest,
+    BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest, BrokerTaskCompleteRequest, BrokerTaskProgressRequest,
     BrokerUpdateProgressRequest, ConnectorRevision, ConnectorTools,
 };
 use crate::acp::delegation::types::{
@@ -43,6 +42,7 @@ use crate::acp::progress::{Progress, ProgressAck, SessionProgressAccess};
 use crate::acp::question::{QuestionOutcome, SessionQuestionAccess};
 #[cfg(unix)]
 use crate::acp::scratch_dir::SUN_PATH_CAP;
+use crate::acp::chat_authoring::{AuthoringContext, AuthoringOutcome, ChatAuthoringAccess};
 use crate::acp::session_info::{SessionInfo, SessionInfoAccess};
 use crate::acp::work_task_tools::{TaskReportAck, WorkTaskToolAccess};
 use crate::models::AgentType;
@@ -53,6 +53,7 @@ use serde_json::Value;
 /// keeps running past this; the LLM simply re-issues the wait. An explicit
 /// `wait_ms = 0` opts out of the ceiling and blocks until the task is terminal.
 const STATUS_WAIT_MAX_MS: u64 = 60_000;
+
 
 /// The bound-but-not-yet-served socket handed from [`DelegationListener::bind`]
 /// to [`DelegationListener::accept_loop`]. A UDS listener on unix; on Windows,
@@ -257,7 +258,10 @@ impl DelegationListener {
 
     /// Give the listener the engine's live sessions. A second call is
     /// ignored.
-    pub fn set_engine_sessions(&self, sessions: Arc<crate::automation::sessions::EngineSessions>) {
+    pub fn set_engine_sessions(
+        &self,
+        sessions: Arc<crate::automation::sessions::EngineSessions>,
+    ) {
         let _ = self.engine_sessions.set(sessions);
     }
 
@@ -443,7 +447,11 @@ impl DelegationListener {
     #[cfg(unix)]
     fn staging_socket_path(socket_path: &Path) -> PathBuf {
         let salt = uuid::Uuid::new_v4().simple().to_string();
-        socket_path.with_file_name(format!(".stg-{}-{}", std::process::id(), &salt[..8]))
+        socket_path.with_file_name(format!(
+            ".stg-{}-{}",
+            std::process::id(),
+            &salt[..8]
+        ))
     }
 
     #[cfg(windows)]
@@ -574,7 +582,10 @@ impl DelegationListener {
                         write_frame(conn, &feedback_response(&[])?).await?;
                     }
                     Some(parent_conn_id) => {
-                        let pending = self.feedback.read_pending_feedback(&parent_conn_id).await;
+                        let pending = self
+                            .feedback
+                            .read_pending_feedback(&parent_conn_id)
+                            .await;
                         // Read-only: the response carries the note ids
                         // (`_commit_ids`); delivery is committed LATER, by the
                         // companion's `CommitFeedback` once it actually returns
@@ -863,10 +874,7 @@ impl DelegationListener {
 
     /// Hand an engine session's result to its launcher. Only an engine
     /// session has one to give; the error is the line the agent is told.
-    async fn process_playbook_result(
-        &self,
-        req: BrokerPlaybookResultRequest,
-    ) -> Result<(), String> {
+    async fn process_playbook_result(&self, req: BrokerPlaybookResultRequest) -> Result<(), String> {
         let entry = self.tokens.lookup(&req.token).await;
         let Some(entry) = entry.filter(|e| e.engine.is_some()) else {
             return Err(
@@ -882,10 +890,7 @@ impl DelegationListener {
 
     /// Attach a playbook file for an item session: only one its playbook
     /// lists, and only in its own lane tab (spec 10.8).
-    async fn process_playbook_attach(
-        &self,
-        req: BrokerPlaybookAttachRequest,
-    ) -> Result<(), String> {
+    async fn process_playbook_attach(&self, req: BrokerPlaybookAttachRequest) -> Result<(), String> {
         let entry = self.tokens.lookup(&req.token).await;
         let Some(entry) = entry.filter(|e| e.engine.is_some()) else {
             return Err(
@@ -1582,7 +1587,9 @@ fn browser_tabs_response(outcome: BrowserTabsOutcome) -> std::io::Result<BrokerR
 /// Serialize a [`BrowserSnapshotOutcome`] into a [`BrokerResponse`] for the
 /// `BrowserSnapshot` arm — the companion renders it into the `browser_snapshot`
 /// tool result.
-fn browser_snapshot_response(outcome: BrowserSnapshotOutcome) -> std::io::Result<BrokerResponse> {
+fn browser_snapshot_response(
+    outcome: BrowserSnapshotOutcome,
+) -> std::io::Result<BrokerResponse> {
     Ok(BrokerResponse {
         outcome: serde_json::to_value(&outcome).map_err(|e| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, format!("encode: {e}"))
@@ -1857,11 +1864,11 @@ pub fn default_socket_path(_temp_dir: &Path) -> PathBuf {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::acp::browser_tools::{NoBrowserTabs, ERROR_GRANT_REQUIRED};
     use crate::acp::delegation::broker::{ConversationDepthLookup, DelegationConfig};
     use crate::acp::delegation::spawner::{
         mock::MockSpawner, ConnectionSpawner, ResumedSpawn, SpawnerError,
     };
+    use crate::acp::browser_tools::{NoBrowserTabs, ERROR_GRANT_REQUIRED};
     use crate::acp::delegation::types::{DelegationError, DelegationOutcome, DelegationSuccess};
     use serde_json::json;
     use std::time::Duration;
@@ -1896,7 +1903,10 @@ pub(crate) mod tests {
     }
     #[async_trait]
     impl SessionFeedbackAccess for StubFeedback {
-        async fn read_pending_feedback(&self, parent_connection_id: &str) -> Vec<PendingFeedback> {
+        async fn read_pending_feedback(
+            &self,
+            parent_connection_id: &str,
+        ) -> Vec<PendingFeedback> {
             *self.read_conn.lock().await = Some(parent_connection_id.to_string());
             self.items.lock().await.clone()
         }
@@ -1916,7 +1926,9 @@ pub(crate) mod tests {
     #[derive(Default)]
     struct StubQuestion {
         pending: tokio::sync::Mutex<HashMap<String, oneshot::Sender<QuestionOutcome>>>,
-        registered: tokio::sync::Mutex<Vec<(String, Vec<crate::acp::question::QuestionSpec>)>>,
+        registered: tokio::sync::Mutex<
+            Vec<(String, Vec<crate::acp::question::QuestionSpec>)>,
+        >,
         canceled: tokio::sync::Mutex<Vec<String>>,
     }
     #[async_trait]
@@ -2991,8 +3003,7 @@ pub(crate) mod tests {
         }
 
         let mock = Arc::new(MockSpawner::new());
-        mock.queue_resume_spawn(Ok(ResumedSpawn::fresh("child-conn-2")))
-            .await;
+        mock.queue_resume_spawn(Ok(ResumedSpawn::fresh("child-conn-2"))).await;
         mock.queue_resume_send(Ok(())).await;
         let broker = Arc::new(
             DelegationBroker::new(
@@ -3253,10 +3264,7 @@ pub(crate) mod tests {
         let commit_ids = resp.outcome["_commit_ids"].as_array().unwrap();
         assert_eq!(commit_ids, &vec!["f1", "f2"]);
         // Read was scoped to the token's parent connection id.
-        assert_eq!(
-            feedback.read_conn.lock().await.as_deref(),
-            Some("parent-conn")
-        );
+        assert_eq!(feedback.read_conn.lock().await.as_deref(), Some("parent-conn"));
         // The Feedback arm is READ-ONLY — it does NOT commit (delivery is
         // committed later, by the companion's CommitFeedback).
         assert!(feedback.committed.lock().await.is_empty());
@@ -3714,10 +3722,7 @@ pub(crate) mod tests {
             .await
             .expect("serve_one must return after peer close");
         result.unwrap().unwrap();
-        assert_eq!(
-            questions.canceled.lock().await.as_slice(),
-            &["q-1".to_string()]
-        );
+        assert_eq!(questions.canceled.lock().await.as_slice(), &["q-1".to_string()]);
     }
 
     /// An invalid token never registers a question and returns a `declined`
@@ -3725,8 +3730,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn ask_invalid_token_declined() {
         let questions = Arc::new(StubQuestion::default());
-        let listener =
-            make_question_listener(Arc::new(TokenRegistry::default()), questions.clone());
+        let listener = make_question_listener(Arc::new(TokenRegistry::default()), questions.clone());
         let (mut client, mut server) = duplex(8 * 1024);
         let server_task = tokio::spawn(async move {
             listener.serve_one(&mut server).await.unwrap();
@@ -3779,9 +3783,7 @@ pub(crate) mod tests {
 
         let listed = browser_round_trip(
             listener.clone(),
-            BrokerMessage::BrowserTabs(BrokerBrowserTabsRequest {
-                token: "tok".into(),
-            }),
+            BrokerMessage::BrowserTabs(BrokerBrowserTabsRequest { token: "tok".into() }),
         )
         .await;
         assert_eq!(listed.outcome["tabs"][0]["tabId"], "t1");
@@ -3856,20 +3858,14 @@ pub(crate) mod tests {
         use crate::automation::lockdown::{EngineLaunch, SessionKind, LOCKDOWN_REFUSAL};
         use crate::browser::agent::{ActionKind, ActionRequest};
         let tokens = Arc::new(TokenRegistry::default());
-        for (token, kind) in [
-            ("item", SessionKind::Item),
-            ("batch", SessionKind::JudgmentBatch),
-        ] {
+        for (token, kind) in [("item", SessionKind::Item), ("batch", SessionKind::JudgmentBatch)] {
             tokens
                 .register(
                     token.into(),
                     TokenEntry {
                         parent_connection_id: format!("conn-{token}"),
                         working_dir: PathBuf::from("/tmp"),
-                        engine: Some(EngineLaunch {
-                            kind,
-                            attempt: None,
-                        }),
+                        engine: Some(EngineLaunch { kind, attempt: None }),
                         connector: None,
                     },
                 )
@@ -3893,13 +3889,7 @@ pub(crate) mod tests {
         // In the item profile: reaches the browser.
         let clicked = browser_round_trip(
             listener.clone(),
-            act(
-                "item",
-                ActionKind::Click {
-                    button: None,
-                    count: None,
-                },
-            ),
+            act("item", ActionKind::Click { button: None, count: None }),
         )
         .await;
         assert_ne!(clicked.outcome["error"], "lockdown_refused");
@@ -3907,9 +3897,7 @@ pub(crate) mod tests {
         // snapshot, and every non-browser tool.
         let refused = [
             act("item", ActionKind::Hover),
-            BrokerMessage::BrowserTabs(BrokerBrowserTabsRequest {
-                token: "item".into(),
-            }),
+            BrokerMessage::BrowserTabs(BrokerBrowserTabsRequest { token: "item".into() }),
             BrokerMessage::BrowserTabOp(BrokerBrowserTabOpRequest {
                 token: "item".into(),
                 op: crate::acp::browser_tools::BrowserTabOp::Open {
@@ -4068,10 +4056,10 @@ pub(crate) mod tests {
         crate::connectors::fake_mcp::HttpServer,
     ) {
         use crate::connectors::credentials::MemorySecrets;
-        use crate::connectors::definition::{UserAuth, UserConnector};
-        use crate::connectors::egress::NetworkClass;
         use crate::connectors::egress::SystemResolver;
         use crate::connectors::runtime::{Connectors, McpFactory};
+        use crate::connectors::definition::{UserAuth, UserConnector};
+        use crate::connectors::egress::NetworkClass;
         let server = fake.serve_http().await;
         let db = crate::db::test_helpers::fresh_in_memory_db().await;
         let connectors = Arc::new(Connectors::new(
@@ -4120,16 +4108,14 @@ pub(crate) mod tests {
     }
 
     fn connector_call(tool: &str) -> BrokerMessage {
-        BrokerMessage::ConnectorCall(
-            crate::acp::delegation::transport::BrokerConnectorCallRequest {
-                token: "proxy".into(),
-                tool: tool.into(),
-                arguments: serde_json::json!({ "text": "hi" })
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            },
-        )
+        BrokerMessage::ConnectorCall(crate::acp::delegation::transport::BrokerConnectorCallRequest {
+            token: "proxy".into(),
+            tool: tool.into(),
+            arguments: serde_json::json!({ "text": "hi" })
+                .as_object()
+                .unwrap()
+                .clone(),
+        })
     }
 
     /// A proxy's token is answered for its own connector: its tools, a
@@ -4155,11 +4141,7 @@ pub(crate) mod tests {
         assert_eq!(other.outcome["error"], "no_connector");
 
         let called = browser_round_trip(listener.clone(), connector_call("echo")).await;
-        assert_eq!(
-            called.outcome["content"][0]["text"], "hi",
-            "{:?}",
-            called.outcome
-        );
+        assert_eq!(called.outcome["content"][0]["text"], "hi", "{:?}", called.outcome);
         assert_eq!(called.outcome["isError"], false);
 
         let watch = tokio::spawn(browser_round_trip(
@@ -4194,9 +4176,7 @@ pub(crate) mod tests {
         let (listener, _connectors, _id, _server) = connector_listener(&fake).await;
         let (mut client, mut server) = duplex(64 * 1024);
         let served = tokio::spawn(async move { listener.serve_one(&mut server).await });
-        write_frame(&mut client, &connector_call("echo"))
-            .await
-            .unwrap();
+        write_frame(&mut client, &connector_call("echo")).await.unwrap();
         // Wait for the call to reach the service, then hang up.
         tokio::time::timeout(Duration::from_secs(5), async {
             while !fake.received_methods().iter().any(|m| m == "tools/call") {
@@ -4235,10 +4215,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: Some(EngineLaunch {
                         kind: SessionKind::Item,
-                        attempt: Some(ItemAttempt {
-                            item_id: 7,
-                            epoch: 2,
-                        }),
+                        attempt: Some(ItemAttempt { item_id: 7, epoch: 2 }),
                     }),
                     connector: None,
                 },
@@ -4361,10 +4338,7 @@ pub(crate) mod tests {
             },
         );
         let response = browser_capture_response(huge).unwrap();
-        assert_eq!(
-            response.outcome["error"],
-            crate::acp::browser_tools::ERROR_READ_FAILED
-        );
+        assert_eq!(response.outcome["error"], crate::acp::browser_tools::ERROR_READ_FAILED);
         assert_eq!(response.outcome["tabId"], "t1");
         assert!(response.outcome.get("capture").is_none());
         assert!(serde_json::to_vec(&response.outcome).unwrap().len() < 4096);
@@ -4386,10 +4360,7 @@ pub(crate) mod tests {
                 clipped: false,
             },
         );
-        assert_eq!(
-            browser_capture_response(small).unwrap().outcome["capture"]["data"],
-            "AAAA"
-        );
+        assert_eq!(browser_capture_response(small).unwrap().outcome["capture"]["data"], "AAAA");
     }
 
     /// A caller who cannot prove it is a companion is told the same thing a
@@ -4512,9 +4483,7 @@ pub(crate) mod tests {
             fits_sun_path(&socket),
             "the real path must fit, or this tests the wrong check"
         );
-        assert!(!fits_sun_path(&DelegationListener::staging_socket_path(
-            &socket
-        )));
+        assert!(!fits_sun_path(&DelegationListener::staging_socket_path(&socket)));
 
         let err = DelegationListener::bind(&socket).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
@@ -4560,11 +4529,7 @@ pub(crate) mod tests {
         );
     }
 
-    async fn git_round_trip(
-        listener: Arc<DelegationListener>,
-        token: &str,
-        op: crate::git_harness::GitOp,
-    ) -> BrokerResponse {
+    async fn git_round_trip(listener: Arc<DelegationListener>, token: &str, op: crate::git_harness::GitOp) -> BrokerResponse {
         let (mut client, mut server) = duplex(8 * 1024);
         let server_task = tokio::spawn(async move {
             listener.serve_one(&mut server).await.unwrap();
@@ -4601,10 +4566,7 @@ pub(crate) mod tests {
         let op = crate::git_harness::GitOp::Log { limit: Some(5) };
         let resp = git_round_trip(listener, "tok", op.clone()).await;
 
-        assert_eq!(
-            resp.outcome,
-            json!({ "ok": true, "result": { "op": "log" } })
-        );
+        assert_eq!(resp.outcome, json!({ "ok": true, "result": { "op": "log" } }));
         assert_eq!(
             git.calls.lock().await.as_slice(),
             &[("parent-conn".to_string(), op)]
@@ -4712,10 +4674,7 @@ pub(crate) mod tests {
         )
         .await;
 
-        assert_eq!(
-            resp.outcome,
-            json!({ "recorded": false, "note": "invalid token" })
-        );
+        assert_eq!(resp.outcome, json!({ "recorded": false, "note": "invalid token" }));
         assert!(progress.reports.lock().await.is_empty());
     }
 
@@ -4786,19 +4745,8 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&root).unwrap();
         for args in [
             &["init", "-q", "-b", "trunk"][..],
-            &[
-                "-c",
-                "user.name=F",
-                "-c",
-                "user.email=f@example.com",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "init",
-            ][..],
+            &["-c", "user.name=F", "-c", "user.email=f@example.com", "-c", "commit.gpgsign=false",
+              "commit", "-q", "--allow-empty", "-m", "init"][..],
         ] {
             let ok = std::process::Command::new("git")
                 .args(args)
@@ -4887,21 +4835,12 @@ pub(crate) mod tests {
             }
         };
 
-        let server = serve(
-            false,
-            crate::db::AppDatabase {
-                conn: db.conn.clone(),
-            },
-        )
-        .await;
+        let server = serve(false, crate::db::AppDatabase { conn: db.conn.clone() }).await;
         let status = call("git_status", json!({})).await;
         server.abort();
         assert_eq!(status["isError"], false, "{status}");
         assert_eq!(status["structuredContent"]["branch"], "trunk");
-        assert_eq!(
-            status["structuredContent"]["entries"][0]["path"],
-            "todo.txt"
-        );
+        assert_eq!(status["structuredContent"]["entries"][0]["path"], "todo.txt");
         let text = status["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("\"branch\": \"trunk\""), "{text}");
 
@@ -4912,10 +4851,7 @@ pub(crate) mod tests {
         server.abort();
         assert_eq!(refused["isError"], true);
         assert!(
-            refused["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("plan_mode: "),
+            refused["content"][0]["text"].as_str().unwrap().starts_with("plan_mode: "),
             "{refused}"
         );
         assert_eq!(still["structuredContent"]["entries"][0]["status"], "??");
