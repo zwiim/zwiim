@@ -35,6 +35,12 @@ const AWAY: LogicalPosition<f64> = LogicalPosition {
     y: -10_000.0,
 };
 
+/// What an app's page may not do whatever it declares: its network is the
+/// proxy's to allow (the person allows each host), so this leaves loading
+/// alone and closes what the proxy can't see: plugins, a `<base>` that
+/// moves its links, forms posted away.
+const CSP: &str = "object-src 'none'; base-uri 'self'; form-action 'self'";
+
 /// The largest message an app may post: an MCP request, not a file drop.
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 
@@ -265,13 +271,19 @@ pub fn scheme<R: Runtime>(
         .get(instance)
         .map(|v| v.html.clone());
     match page {
-        Some(html) => Response::builder()
-            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-            .header(header::CACHE_CONTROL, "no-store")
-            .body(Cow::Owned(html.into_bytes()))
-            .unwrap(),
+        Some(html) => page_response(html),
         None => reply(StatusCode::NOT_FOUND, "The app is closed"),
     }
+}
+
+/// The app's page, as its webview gets it.
+fn page_response(html: String) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::CONTENT_SECURITY_POLICY, CSP)
+        .body(Cow::Owned(html.into_bytes()))
+        .unwrap()
 }
 
 #[cfg(test)]
@@ -295,6 +307,16 @@ mod tests {
         }
         let big = vec![b' '; MAX_MESSAGE + 1];
         assert_eq!(bridge_message(&big), Err(StatusCode::PAYLOAD_TOO_LARGE));
+    }
+
+    #[test]
+    fn an_apps_page_carries_zwiims_csp() {
+        let page = page_response("<p>hi</p>".into());
+        let csp = page.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("object-src 'none'"), "{csp}");
+        assert_eq!(&page.body()[..], b"<p>hi</p>");
     }
 
     #[test]
