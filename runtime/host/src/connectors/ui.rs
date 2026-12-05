@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, Order, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -203,12 +203,7 @@ pub async fn open(conn: &DatabaseConnection, id: &str) -> Result<Option<OpenedUi
     Ok(Some(OpenedUi {
         input: json(&row.input_json, "input")?,
         result: json(&row.result_json, "result")?,
-        csp: match row.csp_json.as_deref() {
-            Some(text) => {
-                serde_json::from_str(text).map_err(|e| UiError::Corrupt(format!("app csp: {e}")))?
-            }
-            None => UiCsp::default(),
-        },
+        csp: csp_of(row.csp_json.as_deref())?,
         id: row.id,
         conversation_id: row.conversation_id,
         connector_id: row.connector_id,
@@ -216,6 +211,34 @@ pub async fn open(conn: &DatabaseConnection, id: &str) -> Result<Option<OpenedUi
         resource_uri: row.resource_uri,
         html,
     }))
+}
+
+/// An app's kept `csp_json`: none (an app kept before it was) is no
+/// domain.
+fn csp_of(text: Option<&str>) -> Result<UiCsp, UiError> {
+    match text {
+        Some(text) => {
+            serde_json::from_str(text).map_err(|e| UiError::Corrupt(format!("app csp: {e}")))
+        }
+        None => Ok(UiCsp::default()),
+    }
+}
+
+/// App `id`'s connector and the domains its page declared, without its
+/// page, input or result.
+pub async fn declared(
+    conn: &DatabaseConnection,
+    id: &str,
+) -> Result<Option<(String, UiCsp)>, UiError> {
+    let row: Option<(String, Option<String>)> = connector_ui_instance::Entity::find_by_id(id)
+        .select_only()
+        .column(connector_ui_instance::Column::ConnectorId)
+        .column(connector_ui_instance::Column::CspJson)
+        .into_tuple()
+        .one(conn)
+        .await?;
+    row.map(|(connector_id, csp)| Ok((connector_id, csp_of(csp.as_deref())?)))
+        .transpose()
 }
 
 /// App `id`'s conversation and connector, if it is still kept.

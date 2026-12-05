@@ -2947,18 +2947,18 @@ pub async fn connector_ui_blocked(
 ) -> ZResult<serde_json::Value> {
     on_the_host(&principal)?;
     let conn = &state.db.conn;
-    let app = crate::connectors::ui::open(conn, &p.instance_id)
+    let (connector_id, csp) = crate::connectors::ui::declared(conn, &p.instance_id)
         .await
         .map_err(internal)?
         .ok_or_else(|| ZwiimError::not_found("No such app"))?;
-    let origins = crate::connectors::store::endpoint_origins(conn, &app.connector_id)
+    let origins = crate::connectors::store::endpoint_origins(conn, &connector_id)
         .await
         .map_err(internal)?;
-    if let Some(origin) = crate::connectors::ui::allowable(&app.csp, &origins, &p.origin) {
+    if let Some(origin) = crate::connectors::ui::allowable(&csp, &origins, &p.origin) {
         state
             .connectors()
             .await
-            .app_blocked(&app.connector_id, &origin)
+            .app_blocked(&connector_id, &origin)
             .await
             .map_err(internal)?;
     }
