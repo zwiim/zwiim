@@ -31,6 +31,20 @@ export const MAX_OPEN_APPS = 3;
 // folds it.
 const live: { shown(): boolean; fold(): void }[] = [];
 
+// Keys that scroll the chat when no field has them.
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
+/** Whether `e` is the person starting to scroll `viewport`, not the chat moving itself. */
+function scrollsChat(e: Event, viewport: Element): boolean {
+  if (e.type === "wheel" || e.type === "touchmove") return true;
+  if (e.type === "pointerdown") return e.target === viewport; // its scrollbar
+  if (e instanceof KeyboardEvent && SCROLL_KEYS.has(e.key)) {
+    const field = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, button, [contenteditable]");
+    return !field;
+  }
+  return false;
+}
+
 // Each app still closing, by instance: it opens again only once closed, or
 // the old close would take down the new webview and proxy.
 const closing = new Map<string, Promise<unknown>>();
@@ -45,7 +59,9 @@ const same = (a: Box | null, b: Box | null) =>
  * over `slot`, in logical window pixels, every frame it moves: out of sight
  * at the transcript's edges, under menus and dialogs, and whenever anything
  * else is drawn over the slot. A message it sends goes to `draft`. Past
- * `MAX_OPEN_APPS`, the one open longest, out of view if one is, gets `fold`. Unmounted (scrolled
+ * `MAX_OPEN_APPS`, the one open longest, out of view if one is, gets `fold`;
+ * so does every open app once the person starts scrolling the chat (a
+ * native view can't keep up with it). Unmounted (scrolled
  * far away, the chat closed), the webview and its proxy close.
  */
 export function useAppView(
@@ -86,6 +102,10 @@ export function useAppView(
     const me = { shown: () => placed !== null, fold: () => folds.current() };
     live.push(me);
     if (live.length > MAX_OPEN_APPS) (live.find((a) => a !== me && !a.shown()) ?? live[0]).fold();
+    const chat = slot.current?.closest("[data-transcript-viewport]");
+    const onIntent = (e: Event) => chat && scrollsChat(e, chat) && folds.current();
+    const intents = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+    for (const type of intents) chat?.addEventListener(type, onIntent, { passive: true });
     const follow = () => {
       if (gone) return;
       const el = slot.current;
@@ -134,6 +154,7 @@ export function useAppView(
     })().catch(() => !gone && setState("failed"));
     return () => {
       live.splice(live.indexOf(me), 1);
+      for (const type of intents) chat?.removeEventListener(type, onIntent);
       asking?.(false);
       gone = true;
       cancelAnimationFrame(frame);

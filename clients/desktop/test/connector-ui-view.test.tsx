@@ -262,6 +262,43 @@ describe("an MCP App's card", () => {
     expect(wheels).toEqual([90]);
   });
 
+  it("folds when the person starts scrolling the chat, not when the chat scrolls itself", async () => {
+    const t = new FakeTransport();
+    t.handlers["connector.ui.open"] = () => opened("http://127.0.0.1:53111");
+    t.handlers["connector.ui.close"] = () => ({});
+    const client = new HostClient({ transport: t });
+    client.start();
+    await tick();
+    render(
+      <HostProvider value={new HostController(client)}>
+        <div data-transcript-viewport="" data-testid="chat">
+          <textarea aria-label="note" />
+          <AppCard card={card} onDraft={() => true} />
+        </div>
+      </HostProvider>,
+    );
+    const header = screen.getByRole("button", { name: "Draw" });
+    await act(async () => {
+      fireEvent.click(header);
+      await tick();
+    });
+    const chat = screen.getByTestId("chat");
+    await act(async () => {
+      fireEvent.scroll(chat);
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "note" }), { key: "ArrowDown" });
+      fireEvent.keyDown(header, { key: " " });
+      await tick();
+    });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => {
+      fireEvent.wheel(chat, { deltaY: 40 });
+      await tick();
+    });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(views.appViewClose).toHaveBeenCalledWith("app-1");
+  });
+
   it("says to open it on the Host's computer when the Host gives no proxy", async () => {
     const t = new FakeTransport();
     t.handlers["connector.ui.open"] = () => opened(null);

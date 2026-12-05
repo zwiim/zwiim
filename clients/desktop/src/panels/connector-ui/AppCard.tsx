@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { AppWindow, ChevronDown } from "lucide-react";
 import type { ConnectorUiCard } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { useAppView, type AppViewState, type LinkAsk } from "./useAppView";
 const NOTE: Record<AppViewState, string> = {
   opening: "Opening the app…",
   // Seen only while the app is out of sight: at the chat's edges, under a menu.
-  open: "Scroll to see this app.",
+  open: "This app shows while its whole card is in view.",
   remote: "Open Zwiim on the Host's computer to see this app.",
   unsupported: "Apps need macOS 14 or later.",
   elsewhere: "This app shows in the Zwiim desktop app.",
@@ -19,7 +19,7 @@ const NOTE: Record<AppViewState, string> = {
 
 /**
  * An MCP App a connector showed in the chat, as a tile: its name, folded
- * until opened. Open, its own webview is placed over the slot while the
+ * until opened, and again once the person scrolls the chat. Open, its own webview is placed over the slot while the
  * whole slot is in view, as tall as the app asks within bounds; folded
  * again, the app closes and draws again from what it was shown next time.
  */
@@ -67,6 +67,8 @@ function AppSlot(props: { id: string; instanceId: string; onDraft: (text: string
   const { id, instanceId } = props;
   const slot = useRef<HTMLDivElement>(null);
   const { state, height, link } = useAppView(instanceId, slot, props.onDraft, props.onFold);
+  // In view once opened and as it grows: scrolling to it would fold it.
+  useEffect(() => slot.current?.scrollIntoView?.({ block: "nearest" }), [height]);
   return (
     <div id={id}>
       <div
