@@ -16,6 +16,8 @@ function rig(call: AppBridgeHost["call"] = async () => ({ content: [] })) {
     openLink: vi.fn(async (url: string) => url.includes("yes")),
     draft: vi.fn((text: string) => !text.includes("nowhere")),
     blocked: vi.fn(),
+    // Takes fullscreen; anything else stays inline.
+    displayMode: vi.fn((mode: string) => (mode === "fullscreen" ? "fullscreen" : "inline")),
   };
   const bridge = appBridge(opened, host, { theme: "dark" });
   return { sent, host, post: bridge.receive, bridge };
@@ -36,7 +38,12 @@ describe("appBridge", () => {
           protocolVersion: "2026-01-26",
           hostInfo: expect.objectContaining({ name: "Zwiim" }),
           hostCapabilities: { serverTools: {}, serverResources: {}, openLinks: {} },
-          hostContext: expect.objectContaining({ theme: "dark", displayMode: "inline", platform: "desktop" }),
+          hostContext: expect.objectContaining({
+            theme: "dark",
+            displayMode: "inline",
+            availableDisplayModes: ["inline", "fullscreen"],
+            platform: "desktop",
+          }),
         }),
       }),
     ]);
@@ -95,13 +102,30 @@ describe("appBridge", () => {
     expect(sent).toEqual([]);
   });
 
-  it("answers ping and keeps the app inline", () => {
-    const { sent, post } = rig();
+  it("answers ping, and a display mode with the one the app is in now", () => {
+    const { sent, host, post } = rig();
     post(request(1, "ping"));
     post(request(2, "ui/request-display-mode", { mode: "fullscreen" }));
+    post(request(3, "ui/request-display-mode", { mode: "pip" }));
+    post(request(4, "ui/request-display-mode", {}));
+    expect(host.displayMode).toHaveBeenCalledTimes(2);
     expect(sent).toEqual([
       { jsonrpc: "2.0", id: 1, result: {} },
-      { jsonrpc: "2.0", id: 2, result: { mode: "inline" } },
+      { jsonrpc: "2.0", id: 2, result: { mode: "fullscreen" } },
+      { jsonrpc: "2.0", id: 3, result: { mode: "inline" } },
+      { jsonrpc: "2.0", id: 4, error: { code: -32602, message: "Invalid params" } },
+    ]);
+  });
+
+  it("tells a ready app when its display mode changes, and nothing before", () => {
+    const { sent, post, bridge } = rig();
+    bridge.displayModeChanged("fullscreen");
+    expect(sent).toEqual([]);
+    post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    sent.length = 0;
+    bridge.displayModeChanged("fullscreen");
+    expect(sent).toEqual([
+      { jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { displayMode: "fullscreen" } },
     ]);
   });
 

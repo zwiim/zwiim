@@ -19,7 +19,12 @@ export interface AppBridgeHost {
   draft(text: string): boolean;
   /** The app's CSP refused `origin`, for the person to allow. */
   blocked(origin: string): void;
+  /** The app asks for display mode `requested`; the mode it is in after. */
+  displayMode(requested: string): DisplayMode;
 }
+
+/** Where an app shows: in its card, or over the window. */
+export type DisplayMode = "inline" | "fullscreen";
 
 /** What the app was shown for. */
 export interface AppShown {
@@ -70,6 +75,8 @@ export interface AppBridge {
   receive(message: unknown): void;
   /** Asks the app to finish before it closes; settles on its answer or after `TEARDOWN_WAIT_MS`. */
   teardown(reason: string): Promise<void>;
+  /** Tells a ready app it now shows in `mode`. */
+  displayModeChanged(mode: DisplayMode): void;
 }
 
 /**
@@ -94,7 +101,7 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
           hostContext: {
             theme: context.theme,
             displayMode: "inline",
-            availableDisplayModes: ["inline"],
+            availableDisplayModes: ["inline", "fullscreen"],
             platform: "desktop",
             locale: navigator.language,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -103,7 +110,8 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
       case "ping":
         return answer(id, {});
       case "ui/request-display-mode":
-        return answer(id, { mode: "inline" });
+        if (!isObject(params) || typeof params.mode !== "string") return fail(id, -32602, "Invalid params");
+        return answer(id, { mode: host.displayMode(params.mode) });
       case "ui/open-link": {
         if (!isObject(params) || typeof params.url !== "string") return fail(id, -32602, "Invalid params");
         if (!isOpenableLink(params.url)) return fail(id, -32000, "Invalid URL");
@@ -157,6 +165,9 @@ export function appBridge(shown: AppShown, host: AppBridgeHost, context: { theme
       }
       if (isId(message.id)) request(message.id, message.method, message.params);
       else if (message.id === undefined) notification(message.method, message.params);
+    },
+    displayModeChanged(mode) {
+      if (ready) host.send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { displayMode: mode } });
     },
     teardown(reason) {
       if (!ready) return Promise.resolve();

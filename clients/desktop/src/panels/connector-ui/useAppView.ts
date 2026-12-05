@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { appViewClose, appViewOpen } from "@/lib/app-view-host";
 import { isTauri, openLink } from "@/lib/bridge";
 import { useController } from "@/lib/host-context";
-import { appBridge, type AppBridge } from "./bridge";
+import { appBridge, type AppBridge, type DisplayMode } from "./bridge";
 
 /**
  * How an app's card stands: its page is `open` in the card's frame, or why
@@ -22,6 +22,12 @@ export const APP_HEIGHT = { initial: 360, min: 160, max: 720 } as const;
 /** No origin at all: what an app gets from a Host that sends none. */
 const NO_ORIGINS = { connect_domains: [], resource_domains: [], frame_domains: [], base_uri_domains: [] };
 
+/** Whether the app shows over the window, and what changes that. */
+export interface AppDisplay {
+  expanded: boolean;
+  setExpanded(expanded: boolean): void;
+}
+
 /** How many apps may be open at once. */
 export const MAX_OPEN_APPS = 3;
 
@@ -37,14 +43,16 @@ const closing = new Map<string, Promise<unknown>>();
  * talks MCP Apps with it over `postMessage` (its calls go to its connector).
  * A message it sends goes to `draft`. `finish` asks the app to wrap up
  * before it is folded; past `MAX_OPEN_APPS`, the one open longest is
- * finished and gets `fold`. Unmounted (folded, the chat closed), its page is
- * dropped.
+ * finished and gets `fold`. It may ask to show over the window or back in
+ * its card (`display`), and is told when that changes. Unmounted (folded,
+ * the chat closed), its page is dropped.
  */
 export function useAppView(
   instanceId: string,
   frame: RefObject<HTMLIFrameElement | null>,
   draft: (text: string) => boolean,
   fold: () => void,
+  display: AppDisplay,
 ): { state: AppViewState; height: number; link: LinkAsk | null; finish(): Promise<void> } {
   const controller = useController();
   const [state, setState] = useState<AppViewState>(() => (isTauri() ? "opening" : "elsewhere"));
@@ -54,7 +62,17 @@ export function useAppView(
   drafts.current = draft;
   const folds = useRef(fold);
   folds.current = fold;
+  const displays = useRef(display);
+  displays.current = display;
   const bridged = useRef<AppBridge | null>(null);
+  // The mode the app was last told; it starts inline.
+  const told = useRef<DisplayMode>("inline");
+  useEffect(() => {
+    const mode: DisplayMode = display.expanded ? "fullscreen" : "inline";
+    if (told.current === mode) return;
+    told.current = mode;
+    bridged.current?.displayModeChanged(mode);
+  }, [display.expanded]);
   const finish = useCallback(async () => bridged.current?.teardown("closed"), []);
   useEffect(() => {
     if (!isTauri()) return;
@@ -97,6 +115,13 @@ export function useAppView(
           openLink: askLink,
           draft: (text) => !gone && drafts.current(text),
           blocked: (origin) => void controller.reportConnectorUiBlocked(instanceId, origin).catch(() => {}),
+          displayMode: (requested) => {
+            if (!gone && (requested === "fullscreen" || requested === "inline")) {
+              displays.current.setExpanded(requested === "fullscreen");
+              return requested;
+            }
+            return displays.current.expanded ? "fullscreen" : "inline";
+          },
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );

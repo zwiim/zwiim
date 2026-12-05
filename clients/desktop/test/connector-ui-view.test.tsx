@@ -196,6 +196,51 @@ describe("an MCP App's card", () => {
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
   });
 
+  it("expands over the window without reloading the app, and Esc or Collapse brings it back", async () => {
+    await mount(transport(), <AppCard card={card} onDraft={() => true} />);
+    await click(header());
+    const { frame, post, got } = app();
+    await post({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    const box = () => screen.getByTestId("app-card").querySelector("[data-app-slot]")!;
+
+    await click(screen.getByRole("button", { name: "Expand Draw" }));
+    expect(box().getAttribute("data-expanded")).toBe("true");
+    // The same frame, so the app keeps what it drew.
+    expect(screen.getByTitle("Draw")).toBe(frame);
+    expect(got()).toContainEqual({
+      jsonrpc: "2.0",
+      method: "ui/notifications/host-context-changed",
+      params: { displayMode: "fullscreen" },
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+      await tick();
+    });
+    expect(box().getAttribute("data-expanded")).toBe("false");
+    expect(got()).toContainEqual({
+      jsonrpc: "2.0",
+      method: "ui/notifications/host-context-changed",
+      params: { displayMode: "inline" },
+    });
+
+    await click(screen.getByRole("button", { name: "Expand Draw" }));
+    await click(screen.getByRole("button", { name: "Collapse" }));
+    expect(box().getAttribute("data-expanded")).toBe("false");
+    expect(screen.getByTitle("Draw")).toBe(frame);
+  });
+
+  it("expands when the app asks, and says which mode it is in", async () => {
+    await mount(transport(), <AppCard card={card} onDraft={() => true} />);
+    await click(header());
+    const { post, got } = app();
+    await post({ jsonrpc: "2.0", id: 5, method: "ui/request-display-mode", params: { mode: "fullscreen" } });
+    expect(got()).toContainEqual({ jsonrpc: "2.0", id: 5, result: { mode: "fullscreen" } });
+    expect(screen.getByTestId("app-card").querySelector("[data-app-slot]")!.getAttribute("data-expanded")).toBe("true");
+    await post({ jsonrpc: "2.0", id: 6, method: "ui/request-display-mode", params: { mode: "pip" } });
+    expect(got()).toContainEqual({ jsonrpc: "2.0", id: 6, result: { mode: "fullscreen" } });
+  });
+
   it("keeps three apps open at most: opening a fourth folds the one open longest", async () => {
     const cards = [1, 2, 3, 4].map((n) => ({ ...card, instance_id: `app-${n}`, title: `Draw ${n}` }));
     await mount(transport(), <AppCards cards={cards} onDraft={() => true} />);

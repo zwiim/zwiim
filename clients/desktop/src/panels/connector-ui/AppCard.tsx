@@ -1,10 +1,13 @@
-import { useEffect, useId, useRef, type RefObject } from "react";
-import { AppWindow, ChevronDown } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { AppWindow, ChevronDown, Maximize2, Minimize2 } from "lucide-react";
 import type { ConnectorUiCard } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useKeptState } from "@/panels/activity/kept";
-import { useAppView, type AppViewState, type LinkAsk } from "./useAppView";
+import { useAppView, type AppDisplay, type AppViewState, type LinkAsk } from "./useAppView";
+
+/** Whether this WebKit has the top layer (`popover`): Safari 17 on. Without it an expanded app is a fixed box. */
+const TOP_LAYER = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
 
 /** What the slot says in the app's place. */
 const NOTE: Record<Exclude<AppViewState, "open">, string> = {
@@ -16,7 +19,8 @@ const NOTE: Record<Exclude<AppViewState, "open">, string> = {
 /**
  * An MCP App a connector showed in the chat, as a tile: its name, folded
  * until opened. Open, the app runs in a sandboxed frame in the card, as tall
- * as it asks within bounds; folded again, it is asked to finish, closes, and
+ * as it asks within bounds, or expanded over the window (the same frame, so
+ * it keeps what it drew); folded again, it is asked to finish, closes, and
  * draws again from what it was shown next time.
  */
 export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (text: string) => boolean }) {
@@ -24,8 +28,10 @@ export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (te
   const [open, setOpen] = useKeptState(`app/${card.instance_id}`, false);
   const id = useId();
   const finish = useRef<(() => Promise<void>) | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const toggle = () => {
     if (!open) return setOpen(() => true);
+    setExpanded(false);
     void (finish.current?.() ?? Promise.resolve()).then(() => setOpen(() => false));
   };
   return (
@@ -36,34 +42,48 @@ export function AppCard({ card, onDraft }: { card: ConnectorUiCard; onDraft: (te
       data-instance={card.instance_id}
       data-open={open}
     >
-      <button
-        type="button"
-        className={cn(
-          "text-ui hover:bg-muted flex h-10 w-full items-center gap-2 px-3 text-left transition-colors duration-120",
-          open && "border-b",
+      <div className={cn("flex items-center", open && "border-b")}>
+        <button
+          type="button"
+          className="text-ui hover:bg-muted flex h-10 min-w-0 flex-1 items-center gap-2 px-3 text-left transition-colors duration-120"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          onClick={toggle}
+        >
+          <ChevronDown
+            className={cn(
+              "text-muted-foreground size-3.5 shrink-0 transition-[rotate] duration-200",
+              !open && "-rotate-90",
+            )}
+            aria-hidden
+          />
+          <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
+          <span className="truncate font-medium">{name}</span>
+        </button>
+        {open && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="mr-1.5"
+            aria-label={`Expand ${name}`}
+            onClick={() => setExpanded(true)}
+          >
+            <Maximize2 className="size-3.5" />
+          </Button>
         )}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={toggle}
-      >
-        <ChevronDown
-          className={cn(
-            "text-muted-foreground size-3.5 shrink-0 transition-[rotate] duration-200",
-            !open && "-rotate-90",
-          )}
-          aria-hidden
-        />
-        <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
-        <span className="truncate font-medium">{name}</span>
-      </button>
+      </div>
       {open && (
         <AppSlot
           id={id}
           name={name}
           instanceId={card.instance_id}
           finish={finish}
+          display={{ expanded, setExpanded }}
           onDraft={onDraft}
-          onFold={() => setOpen(() => false)}
+          onFold={() => {
+            setExpanded(false);
+            setOpen(() => false);
+          }}
         />
       )}
     </section>
@@ -76,12 +96,16 @@ function AppSlot(props: {
   name: string;
   instanceId: string;
   finish: RefObject<(() => Promise<void>) | null>;
+  display: AppDisplay;
   onDraft: (text: string) => boolean;
   onFold: () => void;
 }) {
-  const { id, instanceId } = props;
+  const { id, instanceId, display } = props;
+  const { expanded, setExpanded } = display;
   const frame = useRef<HTMLIFrameElement>(null);
-  const { state, height, link, finish } = useAppView(instanceId, frame, props.onDraft, props.onFold);
+  const box = useRef<HTMLDivElement>(null);
+  const collapse = useRef<HTMLButtonElement>(null);
+  const { state, height, link, finish } = useAppView(instanceId, frame, props.onDraft, props.onFold, display);
   const finishRef = props.finish;
   useEffect(() => {
     finishRef.current = finish;
@@ -89,13 +113,51 @@ function AppSlot(props: {
       finishRef.current = null;
     };
   }, [finishRef, finish]);
+  // Expanded: in the top layer where there is one (before it paints, as a
+  // closed popover isn't drawn), and Esc brings it back. The frame never
+  // moves in the page, so the app doesn't reload.
+  useLayoutEffect(() => {
+    if (expanded && TOP_LAYER) box.current?.showPopover();
+  }, [expanded]);
+  useEffect(() => {
+    if (!expanded) return;
+    collapse.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded, setExpanded]);
   return (
     <div id={id}>
+      {expanded && !TOP_LAYER && <div className="bg-scrim fixed inset-0 z-50" aria-hidden />}
       <div
-        className="text-muted-foreground relative flex items-center justify-center p-4 text-center text-sm"
-        style={{ height }}
+        ref={box}
+        // Manual: only Collapse, Esc or the app close it, not a click elsewhere.
+        popover={expanded && TOP_LAYER ? "manual" : undefined}
+        role={expanded ? "dialog" : undefined}
+        aria-label={expanded ? props.name : undefined}
+        className={cn(
+          "text-muted-foreground text-sm",
+          expanded
+            ? "bg-card text-foreground shadow-pop backdrop:bg-scrim fixed inset-6 z-50 m-0 flex size-auto flex-col overflow-hidden rounded-dialog border p-0"
+            : "relative flex items-center justify-center p-4 text-center",
+        )}
+        style={expanded ? undefined : { height }}
         data-app-slot={instanceId}
+        data-expanded={expanded}
       >
+        {expanded && (
+          <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
+            <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
+            <span className="text-ui min-w-0 flex-1 truncate font-medium">{props.name}</span>
+            <Button ref={collapse} size="icon-sm" variant="ghost" aria-label="Collapse" onClick={() => setExpanded(false)}>
+              <Minimize2 className="size-3.5" />
+            </Button>
+          </div>
+        )}
         {state === "open" ? (
           <iframe
             ref={frame}
@@ -104,13 +166,14 @@ function AppSlot(props: {
             // Scripts in an opaque origin: no storage, no reach into Zwiim.
             sandbox="allow-scripts allow-forms"
             referrerPolicy="no-referrer"
-            className="absolute inset-0 size-full border-0"
+            className={expanded ? "min-h-0 w-full flex-1 border-0" : "absolute inset-0 size-full border-0"}
           />
         ) : (
-          NOTE[state]
+          <p className={cn(expanded && "m-auto p-4")}>{NOTE[state]}</p>
         )}
+        {expanded && link && <LinkAskRow link={link} />}
       </div>
-      {link && <LinkAskRow link={link} />}
+      {!expanded && link && <LinkAskRow link={link} />}
     </div>
   );
 }
