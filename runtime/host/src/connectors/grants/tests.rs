@@ -247,7 +247,7 @@ async fn a_tool_kept_before_apps_were_read_is_unchanged_by_its_app() {
 
     let with_app = |t: ToolDefinition| ToolDefinition {
         ui: Some(ToolUi {
-            resource_uri: "ui://linear/board".into(),
+            resource_uri: Some("ui://linear/board".into()),
             visibility: None,
         }),
         ..t

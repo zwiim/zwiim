@@ -43,8 +43,10 @@ pub struct ToolDefinition {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolUi {
-    /// The app's `ui://` resource.
-    pub resource_uri: String,
+    /// The app's `ui://` resource. None for a tool only its app calls,
+    /// which shows no page of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_uri: Option<String>,
     /// Who may call the tool: `"model"` (agents) and/or `"app"` (its app).
     /// Both when the server doesn't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]

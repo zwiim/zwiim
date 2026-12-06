@@ -139,10 +139,25 @@ async fn a_tool_keeps_its_mcp_app() {
     let (_server, upstream) = connect(&fake).await;
     let tools = upstream.list_tools().await.unwrap().tools;
     let ui = tools[0].ui.as_ref().expect("draw has an app");
-    assert_eq!(ui.resource_uri, "ui://excalidraw/app");
+    assert_eq!(ui.resource_uri.as_deref(), Some("ui://excalidraw/app"));
     assert!(ui.for_app());
     assert!(!ui.for_model());
     assert_eq!(tools[1].ui, None);
+}
+
+/// A tool only its app calls (Excalidraw's `save_checkpoint`) says who may
+/// call it and has no page of its own: agents still don't get it.
+#[tokio::test]
+async fn an_app_only_tool_without_a_page_is_still_the_apps() {
+    let fake = FakeMcp::new(Era::Modern);
+    let mut save = tool("save_checkpoint", "Saves the drawing");
+    save["_meta"] = json!({ "ui": { "visibility": ["app"] } });
+    fake.set_tools(vec![save]);
+    let (_server, upstream) = connect(&fake).await;
+    let tool = upstream.list_tools().await.unwrap().tools.remove(0);
+    let ui = tool.ui.as_ref().expect("its app's");
+    assert_eq!(ui.resource_uri, None);
+    assert!(!tool.for_agents());
 }
 
 #[tokio::test]

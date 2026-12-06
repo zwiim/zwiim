@@ -92,7 +92,7 @@ impl AppCall {
             conversation_id: session.conversation_id?,
             tool: tool.name.clone(),
             title: tool.title.clone(),
-            resource_uri: tool.ui.as_ref()?.resource_uri.clone(),
+            resource_uri: tool.ui.as_ref()?.resource_uri.clone()?,
             input: input.clone(),
         })
     }
