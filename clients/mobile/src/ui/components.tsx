@@ -21,7 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LucideIcon } from "lucide-react-native";
 import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons";
-import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, space, type } from "./tokens";
+import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
 
@@ -643,7 +643,7 @@ const styles = StyleSheet.create({
   buttonRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
   buttonText: { fontFamily: fonts.sansMedium, flexShrink: 1, textAlign: "center" },
   flex: { flex: 1 },
-  scrim: { backgroundColor: "rgba(0,0,0,0.45)" },
+  scrim: { backgroundColor: SCRIM },
   sheet: {
     borderTopLeftRadius: radius.sheet,
     borderTopRightRadius: radius.sheet,

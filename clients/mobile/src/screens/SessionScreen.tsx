@@ -47,6 +47,9 @@ import { fileScreen, openTarget } from "../preview/model";
 import { useCurrentHost, useHostState, useKeyboardShown, useNow } from "../app/hooks";
 import { useRootNavigation, type RootStack } from "../app/navigation";
 import { connectionText } from "../host/status";
+import { prHeader } from "../host/pr";
+import { contextLabel, terminalsIn } from "../host/workspace";
+import { canDragSideButton } from "../sessions/side-button";
 import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
@@ -79,7 +82,7 @@ import { offeredCommands } from "../sessions/commands";
 import { agentName, lockedNote } from "../sessions/controls";
 import { currentHost } from "../services";
 import { Button, EmptyState, Sheet, SkeletonRows, T } from "../ui/components";
-import { ChevronLeft, Ellipsis, Icon } from "../ui/icons";
+import { ChevronLeft, Ellipsis, FileDiff, Folder, GitPullRequest, Icon, SquareTerminal } from "../ui/icons";
 import { Markdown } from "../ui/markdown";
 import {
   AgentImageChip,
@@ -107,12 +110,15 @@ import {
   ToolSheet,
   UserMessage,
 } from "../ui/session";
-import { space } from "../ui/tokens";
+import { sideButton, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
 import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionControls";
-import { PrStrip } from "./PrStrip";
+import { PrStrip, toneColor } from "./PrStrip";
+import { useChanges } from "./FilesScreens";
+import { SideButton, type Tool, type WorktreeTool } from "./SideButton";
+import { ChangesPanel, WorktreeDrawer } from "./WorktreeDrawer";
 import { SessionStrip } from "./SessionStrip";
 import { COPY, MS_PER_SECOND } from "../constants";
 
@@ -158,6 +164,34 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     },
     [workspace, navigation],
   );
+
+  // The worktree's tools: the side button over the transcript, and the drawer it opens.
+  const changes = useChanges(workspace);
+  const keyboard = useKeyboardShown();
+  const [tool, setTool] = useState<Tool | null>(null);
+  const closeDrawer = useCallback(() => setTool(null), []);
+  // Another worktree is another set of tools: the drawer closes.
+  useEffect(() => setTool(null), [worktree?.workspace_id]);
+  const conflicts = worktree ? conflictView(state, worktree.workspace_id, session_id) : null;
+  const prEntry = worktree ? state.prs[worktree.workspace_id] : undefined;
+  const head = prHeader(prEntry?.pr ?? null, conflicts, !!prEntry?.error, connected);
+  const prColor = head.pill ? toneColor(head.pill.tone, theme) : null;
+  const changed = changes.data?.items.length ?? 0;
+  const terminalRunning = workspace ? terminalsIn(state.terminals, workspace.workspace_id).some((t) => t.alive) : false;
+  const tools: WorktreeTool[] = [
+    { tool: "changes", label: "Changes", icon: FileDiff, badge: changed ? String(changed) : null },
+    { tool: "files", label: "Files", icon: Folder },
+    { tool: "terminal", label: "Terminal", icon: SquareTerminal, dot: terminalRunning ? theme.mut : null },
+    ...(head.tool ? [{ tool: "pr" as const, label: head.tool, icon: GitPullRequest, dot: prColor }] : []),
+  ];
+  const showButton = !!item && !!workspace && !keyboard;
+  const here = worktree?.sessions.length ?? 0;
+  const drawerSubtitle = [
+    contextLabel(state.workspaces, workspace?.workspace_id ?? null)?.workspace,
+    `shared by ${here} ${here === 1 ? "session" : "sessions"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   // On screen: stream the session and load its transcript until it's left.
   useEffect(() => {
@@ -218,6 +252,19 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         onOpenFile={openFile}
         resettable={canReset(workspace)}
         continueBlocked={blocked}
+        listInsetRight={showButton ? sideButton.width + space.xs : 0}
+        overlay={
+          showButton ? (
+            <SideButton
+              changed={changed}
+              running={terminalRunning}
+              prColor={prColor}
+              draggable={canDragSideButton(view)}
+              tools={tools}
+              onTool={setTool}
+            />
+          ) : null
+        }
       />
     );
   }
@@ -265,6 +312,22 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         />
       ) : null}
       {body}
+      {workspace && worktree ? (
+        <WorktreeDrawer
+          tool={tool}
+          title={worktree.label}
+          subtitle={drawerSubtitle}
+          tools={tools}
+          onTool={setTool}
+          onClose={closeDrawer}
+          panels={{
+            changes: (active) => <ChangesPanel workspace={workspace} changes={changes} active={active} />,
+            files: () => <EmptyState glyph="/" title="Files" body="Coming in the next step." />,
+            terminal: () => <EmptyState glyph=">_" title="Terminal" body="Coming in the next step." />,
+            pr: () => <EmptyState glyph="#" title="Pull request" body="Coming in the next step." />,
+          }}
+        />
+      ) : null}
       <StopAgentSheet
         key={session_id}
         visible={stopAgent && !!item?.live}
@@ -392,6 +455,8 @@ function Live({
   onOpenFile,
   resettable,
   continueBlocked,
+  overlay,
+  listInsetRight = 0,
 }: {
   item: SessionItem;
   view: SessionView | undefined;
@@ -406,6 +471,10 @@ function Live({
   resettable: boolean;
   /** Why Continue cannot run in this session's workspace; null when it can. */
   continueBlocked: string | null;
+  /** Drawn over the transcript only (the side button), between the header and the composer. */
+  overlay?: ReactNode;
+  /** Room kept on the right of the transcript for what `overlay` puts there. */
+  listInsetRight?: number;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -802,7 +871,7 @@ function Live({
             maxToRenderPerBatch={8}
             // On iOS, clipping an inverted list can leave it blank.
             removeClippedSubviews={Platform.OS === "android"}
-            contentContainerStyle={styles.list}
+            contentContainerStyle={[styles.list, listInsetRight ? { paddingRight: space.lg + listInsetRight } : null]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             ListHeaderComponent={
@@ -828,6 +897,7 @@ function Live({
             testID="transcript"
           />
         )}
+        {overlay}
       </View>
       <View
         style={{ paddingBottom: keyboard ? space.sm : Math.max(insets.bottom, space.sm) }}

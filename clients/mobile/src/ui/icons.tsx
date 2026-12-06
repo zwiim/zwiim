@@ -20,6 +20,7 @@ export {
   Copy,
   Ellipsis,
   Eye,
+  FileDiff,
   FileText,
   Folder,
   Gauge,
@@ -29,6 +30,7 @@ export {
   GitPullRequest,
   Image,
   Laptop,
+  Layers,
   ListChecks,
   Lock,
   MessagesSquare,
@@ -41,6 +43,7 @@ export {
   Shield,
   ShieldOff,
   Square,
+  SquareTerminal,
   X,
   Zap,
 } from "lucide-react-native";

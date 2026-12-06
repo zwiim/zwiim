@@ -172,6 +172,15 @@ export const motion = { micro: 80, short: 180, medium: 280 } as const;
  */
 export const tabBar = { itemWidth: 84, itemHeight: 54, pad: 5, gap: 2, alpha: 0.78, blur: 40, selected: 0.1 } as const;
 
+/** The dim behind sheets, the side button's tools and the session drawer. */
+export const SCRIM = "rgba(0,0,0,0.45)";
+
+/** The session's side button (DESIGN.md, Screen 5): a pill on the right edge, rounded on the left. */
+export const sideButton = { width: 44, radius: 18 } as const;
+
+/** The session drawer: share of the screen's width, its left corners, and the strip along its edge that drags it closed. */
+export const drawer = { widthRatio: 0.92, radius: 30, edgeGrab: 20 } as const;
+
 /** The shadow under surfaces that float over content (the tab bar, the review bar). */
 export const FLOATING_SHADOW = {
   shadowColor: fixed.black,

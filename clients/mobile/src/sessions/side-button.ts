@@ -13,6 +13,7 @@ export const SIDE_EDGE_GAP = space.sm;
 
 /** A spot (points above the transcript's bottom) kept inside the track; a track too short keeps it low. */
 export function clampBottom(bottom: number, track: number, button: number): number {
+  "worklet";
   return Math.max(SIDE_EDGE_GAP, Math.min(bottom, track - button - SIDE_EDGE_GAP));
 }
 
