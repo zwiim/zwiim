@@ -53,11 +53,15 @@ import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { Tabs as TabsRoot, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { HighlightedCode, languageId } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 import { Chart, type ChartSpec } from "./Chart";
 import { Avatar, Badge, Gauge, Grid, KeyValue, Link, Sparkline, Timeline } from "./display";
+import { Accordion, Carousel, Rating, Switch, Tooltip } from "./interactive";
 import { asBoolean, displayValue, type OpenUrlRequest } from "./functions";
 import { absolute, getPointer, resolve } from "./store";
 import type { A2uiComponent, Scope, SurfaceState } from "./types";
@@ -120,32 +124,32 @@ export function Node({ id, scope, depth = 0 }: { id: string; scope?: Scope; dept
   );
 }
 
-export function Children({ list, scope, depth }: { list: unknown; scope?: Scope; depth: number }) {
-  const { state } = useSurface();
-  if (Array.isArray(list)) {
-    return (
-      <>
-        {list.map((id, i) => (
-          <Node key={`${String(id)}-${i}`} id={String(id)} scope={scope} depth={depth + 1} />
-        ))}
-      </>
-    );
-  }
+/**
+ * The nodes a `children` prop names: its ids, or its template's component once per item of the
+ * list at its path (each in its item's scope). A template that isn't one names none.
+ */
+export function childNodes(list: unknown, state: SurfaceState, scope?: Scope): { id: string; scope?: Scope }[] {
+  if (Array.isArray(list)) return list.map((id) => ({ id: String(id), scope }));
   if (list && typeof list === "object") {
     const { componentId, path } = list as { componentId?: unknown; path?: unknown };
-    if (typeof componentId !== "string" || typeof path !== "string") return <Placeholder />;
+    if (typeof componentId !== "string" || typeof path !== "string") return [];
     const at = absolute(path, scope);
     const items = getPointer(state.data, at);
-    if (!Array.isArray(items)) return null;
-    return (
-      <>
-        {items.map((_, index) => (
-          <Node key={index} id={componentId} scope={{ path: `${at}/${index}`, index }} depth={depth + 1} />
-        ))}
-      </>
-    );
+    if (!Array.isArray(items)) return [];
+    return items.map((_, index) => ({ id: componentId, scope: { path: `${at}/${index}`, index } }));
   }
-  return null;
+  return [];
+}
+
+export function Children({ list, scope, depth }: { list: unknown; scope?: Scope; depth: number }) {
+  const { state } = useSurface();
+  return (
+    <>
+      {childNodes(list, state, scope).map((n, i) => (
+        <Node key={`${n.id}-${i}`} id={n.id} scope={n.scope} depth={depth + 1} />
+      ))}
+    </>
+  );
 }
 
 const JUSTIFY: Record<string, string> = {
@@ -345,6 +349,28 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
           <span className="text-ui font-medium">{label}</span>
           {c.variant === "longText" ? (
             <Textarea {...common} onChange={(e) => pointer && setValue(pointer, e.target.value)} />
+          ) : c.variant === "search" ? (
+            <span className="relative flex items-center">
+              <Search className="text-muted-foreground pointer-events-none absolute left-2.5 size-3.5" aria-hidden />
+              <Input
+                {...common}
+                type="search"
+                className="pr-8 pl-8 [&::-webkit-search-cancel-button]:hidden"
+                onChange={(e) => pointer && setValue(pointer, e.target.value)}
+              />
+              {value !== "" && pointer && (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  className="absolute right-0.5"
+                  aria-label="Clear search"
+                  onClick={() => setValue(pointer, "")}
+                >
+                  <X className="size-3.5" />
+                </Button>
+              )}
+            </span>
           ) : (
             <Input
               {...common}
@@ -386,6 +412,24 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
         else setValue(pointer, chosen.has(v) ? [...chosen].filter((x) => x !== v) : [...chosen, v]);
       };
       const label = text("label");
+      if (c.displayStyle === "dropdown") {
+        const none = "";
+        const current = [...chosen][0] ?? none;
+        const choices = options.map((o) => ({ value: String(o.value), label: displayValue(resolve(o.label, state, scope)) }));
+        return (
+          <label className="flex flex-col gap-1.5">
+            {label && <span className="text-ui font-medium">{label}</span>}
+            <Select
+              label={label || "Choose"}
+              value={current}
+              options={current === none ? [{ value: none, label: "Choose…", disabled: true }, ...choices] : choices}
+              onChange={(v) => pointer && v !== none && setValue(pointer, [v])}
+              disabled={!pointer}
+            />
+            <Problems messages={failedChecks(c, state, scope)} />
+          </label>
+        );
+      }
       return (
         <fieldset className="flex flex-col gap-1.5">
           {label && <legend className="text-ui mb-1.5 font-medium">{label}</legend>}
@@ -414,28 +458,27 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       const min = Number(get("min") ?? 0);
       const max = Number(get("max"));
       const steps = Number(get("steps"));
-      const step = Number.isFinite(steps) && steps > 0 ? (max - min) / steps : "any";
+      // Radix needs a step. With no divisions: whole numbers over a range of 10 or more, else a hundredth.
+      const step = Number.isFinite(steps) && steps > 0 ? (max - min) / steps : max - min >= 10 ? 1 : (max - min) / 100 || 1;
       const value = Number(get("value") ?? min);
       const label = text("label");
       return (
-        <label className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5">
           <span className="text-ui flex items-baseline justify-between gap-3">
             <span className="font-medium">{label}</span>
             <span className="text-muted-foreground tabular-nums">{new Intl.NumberFormat(state.locale).format(value)}</span>
           </span>
-          <input
-            type="range"
+          <Slider
             aria-label={label}
-            className="accent-brand w-full"
             min={min}
             max={max}
             step={step}
-            value={value}
-            readOnly={!pointer}
-            onChange={(e) => pointer && setValue(pointer, Number(e.target.value))}
+            value={[value]}
+            disabled={!pointer}
+            onValueChange={([v]) => pointer && v !== undefined && setValue(pointer, v)}
           />
           <Problems messages={failedChecks(c, state, scope)} />
-        </label>
+        </div>
       );
     }
     case "DateTimeInput": {
@@ -552,35 +595,38 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       return <Gauge c={c} scope={scope} depth={depth} />;
     case "Link":
       return <Link c={c} scope={scope} depth={depth} />;
+    case "Switch":
+      return <Switch c={c} scope={scope} depth={depth} />;
+    case "Rating":
+      return <Rating c={c} scope={scope} depth={depth} />;
+    case "Accordion":
+      return <Accordion c={c} scope={scope} depth={depth} />;
+    case "Carousel":
+      return <Carousel c={c} scope={scope} depth={depth} />;
+    case "Tooltip":
+      return <Tooltip c={c} scope={scope} depth={depth} />;
   }
   return <Placeholder />;
 }
 
 function Tabs({ tabs, scope, depth }: { tabs: { title?: unknown; child?: unknown }[]; scope?: Scope; depth: number }) {
   const { state } = useSurface();
-  const [open, setOpen] = useState(0);
-  const at = Math.min(open, tabs.length - 1);
+  if (tabs.length === 0) return null;
   return (
-    <div className="flex flex-col gap-3">
-      <div role="tablist" className="flex gap-1 border-b">
+    <TabsRoot defaultValue="0">
+      <TabsList>
         {tabs.map((tab, i) => (
-          <button
-            key={i}
-            type="button"
-            role="tab"
-            aria-selected={i === at}
-            onClick={() => setOpen(i)}
-            className={cn(
-              "text-ui -mb-px border-b-2 px-3 py-1.5 transition-colors duration-120",
-              i === at ? "border-brand font-medium" : "text-muted-foreground border-transparent",
-            )}
-          >
+          <TabsTrigger key={i} value={String(i)}>
             {displayValue(resolve(tab.title, state, scope))}
-          </button>
+          </TabsTrigger>
         ))}
-      </div>
-      {tabs[at] && <Node id={String(tabs[at]!.child)} scope={scope} depth={depth + 1} />}
-    </div>
+      </TabsList>
+      {tabs.map((tab, i) => (
+        <TabsContent key={i} value={String(i)}>
+          <Node id={String(tab.child)} scope={scope} depth={depth + 1} />
+        </TabsContent>
+      ))}
+    </TabsRoot>
   );
 }
 

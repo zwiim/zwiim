@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Surface } from "@/agent-ui/Surface";
 import { createSurfaceState } from "@/agent-ui/store";
 import type { A2uiComponent } from "@/agent-ui/types";
+import { setSlider } from "./agent-ui-helpers";
 
 // Reads with node fs, as design-lint.test.ts does; the package has no Node types.
 declare const process: { cwd(): string };
@@ -30,7 +31,7 @@ describe("Agent UI surface", () => {
     const { container } = render(<Surface initial={sipState()} onAction={onAction} onOpenUrl={() => {}} />);
     const lastPoint = () => [...container.querySelectorAll("svg title")].at(-1)?.textContent;
     const before = lastPoint();
-    fireEvent.change(screen.getByRole("slider", { name: /Monthly investment/ }), { target: { value: "20000" } });
+    setSlider(/Monthly investment/, 20000);
     expect(screen.getByTestId("stat-total").textContent).toContain("₹46,46,782");
     expect(lastPoint()).not.toBe(before);
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -41,7 +42,7 @@ describe("Agent UI surface", () => {
   it("sends a button's event with the person's current values", () => {
     const onAction = vi.fn();
     render(<Surface initial={sipState()} onAction={onAction} onOpenUrl={() => {}} />);
-    fireEvent.change(screen.getByRole("slider", { name: /Monthly investment/ }), { target: { value: "20000" } });
+    setSlider(/Monthly investment/, 20000);
     fireEvent.click(screen.getByRole("button", { name: "Explain these numbers" }));
     expect(onAction).toHaveBeenCalledWith({
       name: "explain",

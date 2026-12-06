@@ -1,9 +1,10 @@
 // Each Agent UI part draws what the catalog promises, from the props an agent sends.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Surface } from "@/agent-ui/Surface";
 import { createSurfaceState } from "@/agent-ui/store";
 import type { A2uiComponent } from "@/agent-ui/types";
+import { setSlider } from "./agent-ui-helpers";
 
 afterEach(cleanup);
 
@@ -93,5 +94,148 @@ describe("display parts", () => {
     const spark = container.querySelector("[data-testid=stat-s] svg");
     expect(spark?.getAttribute("aria-hidden")).toBe("true");
     expect(spark?.querySelector("polyline")).toBeTruthy();
+  });
+});
+
+describe("interactive parts", () => {
+  it("toggles a switch's value", () => {
+    draw(
+      [
+        { id: "box", component: "Column", children: ["sw", "out"] },
+        { id: "sw", component: "Switch", label: "Include 5G", value: { "@path": "/on" } },
+        { id: "out", component: "Text", text: { "@call": "formatString", args: { value: "on=${/on}" } } },
+      ],
+      { on: false },
+    );
+    expect(screen.getByText("on=false")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Include 5G" }));
+    expect(screen.getByText("on=true")).toBeTruthy();
+  });
+
+  it("picks one option from a dropdown", () => {
+    draw(
+      [
+        { id: "box", component: "Column", children: ["dd", "out"] },
+        {
+          id: "dd",
+          component: "ChoicePicker",
+          label: "Storage",
+          displayStyle: "dropdown",
+          variant: "mutuallyExclusive",
+          options: [
+            { label: "128 GB", value: "a" },
+            { label: "256 GB", value: "b" },
+          ],
+          value: { "@path": "/pick" },
+        },
+        { id: "out", component: "Text", text: { "@call": "formatString", args: { value: "pick=${/pick}" } } },
+      ],
+      { pick: ["a"] },
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: "Storage" }), { target: { value: "b" } });
+    expect(screen.getByText('pick=["b"]')).toBeTruthy();
+  });
+
+  it("narrows a table to what the search box holds, and clears it", () => {
+    draw(
+      [
+        { id: "box", component: "Column", children: ["q", "table"] },
+        { id: "q", component: "TextField", label: "Search phones", variant: "search", value: { "@path": "/q" } },
+        {
+          id: "table",
+          component: "Table",
+          columns: [{ field: "name", label: "Phone" }],
+          rows: { "@call": "filter", args: { rows: { "@path": "/phones" }, query: { "@path": "/q" } } },
+        },
+      ],
+      { q: "", phones: [{ name: "Pixel 9" }, { name: "Galaxy S25" }] },
+    );
+    const rows = () => screen.getAllByRole("row").length - 1;
+    expect(rows()).toBe(2);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search phones" }), { target: { value: "gal" } });
+    expect(rows()).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(rows()).toBe(2);
+  });
+
+  it("sets an editable rating by its stars, and only reads one that isn't", () => {
+    draw(
+      [
+        { id: "box", component: "Column", children: ["r", "out"] },
+        { id: "r", component: "Rating", label: "Your rating", value: { "@path": "/r" }, editable: true },
+        { id: "out", component: "Text", text: { "@call": "formatString", args: { value: "r=${/r}" } } },
+      ],
+      { r: 2 },
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "4 of 5" }));
+    expect(screen.getByText("r=4")).toBeTruthy();
+    cleanup();
+    draw([{ id: "r", component: "Rating", label: "Score", value: { "@path": "/r" }, max: 5 }], { r: 9 });
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.getByRole("img", { name: "Score: 5 of 5" })).toBeTruthy();
+  });
+
+  it("opens an accordion item to its child", () => {
+    draw([
+      { id: "acc", component: "Accordion", items: [{ title: "Which is fastest?", child: "a" }] },
+      { id: "a", component: "Text", text: "The Galaxy." },
+    ]);
+    const body = () => screen.getByText("The Galaxy.").closest("[data-slot=accordion-content]")!;
+    expect(body().getAttribute("data-state")).toBe("closed");
+    fireEvent.click(screen.getByRole("button", { name: "Which is fastest?" }));
+    expect(body().getAttribute("data-state")).toBe("open");
+  });
+
+  it("puts each carousel child on a slide, and draws nothing for none", () => {
+    const parts: A2uiComponent[] = [
+      { id: "car", component: "Carousel", children: { componentId: "slide", path: "/phones" } },
+      { id: "slide", component: "Text", text: { "@path": "name" } },
+    ];
+    draw(parts, { phones: [{ name: "Pixel" }, { name: "Galaxy" }, { name: "iPhone" }] });
+    expect(screen.getAllByRole("group")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Next slide" })).toBeTruthy();
+    cleanup();
+    const { container } = draw(parts, { phones: [] });
+    expect(container.querySelector("[data-slot=carousel]")).toBeNull();
+    expect(screen.queryByText(PLACEHOLDER)).toBeNull();
+  });
+
+  it("shows a tooltip's text on hover", () => {
+    vi.useFakeTimers();
+    try {
+      draw([
+        { id: "tip", component: "Tooltip", child: "i", text: "What each part looks like" },
+        { id: "i", component: "Text", text: "Help" },
+      ]);
+      fireEvent.pointerEnter(screen.getByText("Help").closest("[data-a2ui-tooltip]")!);
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByRole("tooltip").textContent).toBe("What each part looks like");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves a slider by keys and writes its value", () => {
+    draw(
+      [
+        { id: "box", component: "Column", children: ["s", "out"] },
+        { id: "s", component: "Slider", label: "Years", min: 1, max: 40, value: { "@path": "/y" } },
+        { id: "out", component: "Text", text: { "@call": "formatString", args: { value: "y=${/y}" } } },
+      ],
+      { y: 10 },
+    );
+    setSlider(/Years/, 12);
+    expect(screen.getByText("y=12")).toBeTruthy();
+  });
+
+  it("switches tabs", () => {
+    draw([
+      { id: "tabs", component: "Tabs", tabs: [{ title: "One", child: "a" }, { title: "Two", child: "b" }] },
+      { id: "a", component: "Text", text: "First" },
+      { id: "b", component: "Text", text: "Second" },
+    ]);
+    expect(screen.getByText("First")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Two" }));
+    expect(screen.getByText("Second")).toBeTruthy();
   });
 });

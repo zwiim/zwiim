@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController, type SessionSnapshot } from "@zwiim/sdk";
 import { HostProvider, RemoteHostContext } from "@/lib/host-context";
 import { SessionPanel } from "@/panels/SessionPanel";
+import { setSlider, sliderValue } from "./agent-ui-helpers";
 import { FakeTransport, tick } from "./fakes";
 
 const desktop = vi.hoisted(() => ({ tauri: true }));
@@ -89,7 +90,6 @@ async function chat(remote = false) {
 
 const history = { shownAt: "", chats: 0 };
 const opens = (t: FakeTransport) => t.calls.filter((c) => c.op === "agent_ui.open").length;
-const slider = (name: RegExp) => screen.getByRole("slider", { name }) as HTMLInputElement;
 
 describe("Agent UI cards", () => {
   it("show after the reply they came in, open and working", async () => {
@@ -105,7 +105,7 @@ describe("Agent UI cards", () => {
 
   it("keep the person's values when the agent updates another one", async () => {
     const { t, controller } = await chat();
-    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    setSlider(/Monthly investment/, 20000);
     await act(async () => {
       t.feedEvent("agent_ui", {
         session_id: "s1",
@@ -117,8 +117,8 @@ describe("Agent UI cards", () => {
       });
       await tick();
     });
-    expect(slider(/Monthly investment/).value).toBe("20000");
-    expect(slider(/Expected return/).value).toBe("15");
+    expect(sliderValue(/Monthly investment/)).toBe("20000");
+    expect(sliderValue(/Expected return/)).toBe("15");
     expect(opens(t)).toBe(1);
     controller.dispose();
   });
@@ -135,7 +135,7 @@ describe("Agent UI cards", () => {
 
   it("send a button's click to the agent with the values in it", async () => {
     const { t, controller } = await chat();
-    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    setSlider(/Monthly investment/, 20000);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Explain these numbers" }));
       await tick();
@@ -160,7 +160,7 @@ describe("Agent UI cards", () => {
 
   it("keep the person's values when folded and opened again", async () => {
     const { controller } = await chat();
-    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    setSlider(/Monthly investment/, 20000);
     const header = screen.getByRole("button", { name: "SIP calculator" });
     fireEvent.click(header);
     expect(screen.queryByRole("slider", { name: /Monthly investment/ })).toBeNull();
@@ -168,24 +168,24 @@ describe("Agent UI cards", () => {
       fireEvent.click(header);
       await tick();
     });
-    expect(slider(/Monthly investment/).value).toBe("20000");
+    expect(sliderValue(/Monthly investment/)).toBe("20000");
     controller.dispose();
   });
 
   it("expand over the window keeping the person's values, and Esc or Collapse brings them back", async () => {
     const { controller } = await chat();
-    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    setSlider(/Monthly investment/, 20000);
     const box = () => screen.getByTestId("agent-ui-card").querySelector("[data-surface-box]")!;
     expect(box().getAttribute("data-expanded")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: "Expand SIP calculator" }));
     expect(box().getAttribute("data-expanded")).toBe("true");
     expect(screen.getByRole("dialog", { name: "SIP calculator" })).toBe(box());
-    expect(slider(/Monthly investment/).value).toBe("20000");
+    expect(sliderValue(/Monthly investment/)).toBe("20000");
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(box().getAttribute("data-expanded")).toBe("false");
-    expect(slider(/Monthly investment/).value).toBe("20000");
+    expect(sliderValue(/Monthly investment/)).toBe("20000");
 
     fireEvent.click(screen.getByRole("button", { name: "Expand SIP calculator" }));
     fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
@@ -195,7 +195,7 @@ describe("Agent UI cards", () => {
 
   it("show a surface the agent deleted and made again afresh", async () => {
     const { t, controller } = await chat();
-    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    setSlider(/Monthly investment/, 20000);
     history.shownAt = "2026-12-06T10:05:00Z";
     t.handlers["agent_ui.open"] = () => ({
       surface_id: "sip",
@@ -210,7 +210,7 @@ describe("Agent UI cards", () => {
       await tick();
       await tick();
     });
-    expect(slider(/Monthly investment/).value).toBe("5000");
+    expect(sliderValue(/Monthly investment/)).toBe("5000");
     controller.dispose();
   });
 });
