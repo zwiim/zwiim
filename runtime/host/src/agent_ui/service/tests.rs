@@ -78,15 +78,8 @@ fn a_click_shows_its_label_and_tells_the_agent_the_values() {
         &context,
     );
     assert_eq!(follow_up.text, "Explain these numbers");
-    let mut sent: String = std::iter::once(follow_up.text.clone())
-        .chain(follow_up.rest.iter().filter_map(|b| match b {
-            PromptInputBlock::Text { text } => Some(text.clone()),
-            _ => None,
-        }))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    assert!(sent.contains("\"monthly\":20000"), "{sent}");
-    assert!(sent.contains("`sip`"), "{sent}");
-    assert!(crate::harness::strip_notices(&mut sent));
-    assert_eq!(sent.trim(), "Explain these numbers");
+    assert!(follow_up.rest.is_empty());
+    let notice = follow_up.notice.expect("a notice for the agent");
+    assert!(notice.contains("\"monthly\":20000"), "{notice}");
+    assert!(notice.contains("`sip`"), "{notice}");
 }

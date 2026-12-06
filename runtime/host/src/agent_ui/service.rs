@@ -8,7 +8,6 @@ use tokio::sync::broadcast;
 use super::store::{self, Applied, StoreError};
 use super::validate::validate;
 use super::A2uiError;
-use crate::acp::types::PromptInputBlock;
 use crate::follow_ups::FollowUp;
 
 /// A change to a chat's surfaces, for the clients.
@@ -127,7 +126,8 @@ impl AgentUi {
 
 /// The message a click on a surface's button sends the chat's agent: the
 /// person sees `label`; the agent also gets which UI it came from and the
-/// values in it now, in a notice the transcript doesn't show.
+/// values in it now, in a notice queued for the turn it is sent in, which
+/// the transcript doesn't show.
 pub fn action_follow_up(
     label: &str,
     title: &str,
@@ -138,8 +138,7 @@ pub fn action_follow_up(
     let notice = format!(
         "The person clicked \"{label}\" in the UI \"{title}\" (show_ui surface `{surface_id}`, event `{name}`). Its values: {context}"
     );
-    let rest: Vec<PromptInputBlock> = crate::harness::compose_turn(Vec::new(), None, &[notice]);
-    FollowUp::new(label.to_string(), rest, 0)
+    FollowUp::new(label.to_string(), Vec::new(), 0).with_notice(notice)
 }
 
 #[cfg(test)]

@@ -129,3 +129,39 @@ async fn a_paired_device_opens_no_surface() {
         .await;
     assert_eq!(status.as_u16(), 403, "{body}");
 }
+
+/// A click reaches the agent as the person's message, with the surface's
+/// values in a notice the transcript never shows.
+#[tokio::test]
+async fn a_click_reaches_the_agent_with_its_values_in_a_notice() {
+    let h = host(false).await;
+    let (sid, mut rx) = h.live_session().await;
+    let conv = crate::session::resolve(&h.state.db.conn, &sid)
+        .await
+        .unwrap()
+        .id;
+    shown_in(&h, conv).await;
+
+    h.ok(
+        "agent_ui.action",
+        json!({
+            "session_id": sid, "surface_id": "sip", "name": "explain",
+            "context": { "monthly": 20000 }, "user_message": "Explain these numbers",
+        }),
+    )
+    .await;
+    let Some(crate::acp::connection::ConnectionCommand::Prompt {
+        blocks, notices, ..
+    }) = rx.recv().await
+    else {
+        panic!("no prompt");
+    };
+    // The person's message is the label alone; the values go as a notice.
+    assert!(
+        matches!(&blocks[..], [crate::acp::types::PromptInputBlock::Text { text }] if text == "Explain these numbers"),
+        "{blocks:?}"
+    );
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("\"monthly\":20000"), "{notices:?}");
+    assert!(notices[0].contains("`sip`"), "{notices:?}");
+}
