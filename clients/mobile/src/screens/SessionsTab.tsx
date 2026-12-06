@@ -6,7 +6,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { useHostState, useNow } from "../app/hooks";
+import { useCurrentHost, useHostState, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import { elapsed, requestTitle, sessionLook, sessionSections, type SessionItem } from "../sessions/model";
 import { requestKey, sessionsSummary, type Waiting } from "../sessions/queue";
@@ -16,6 +16,7 @@ import { Icon, Plus } from "../ui/icons";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { HostFrame, useHostName } from "./HostFrame";
+import { QueueSheet, ReviewBar } from "./QueueSheet";
 import { RequestSheet } from "./requests";
 import { COPY } from "../constants";
 
@@ -49,6 +50,10 @@ export function SessionsTab() {
   const lastShown = useRef<Waiting | null>(null);
   if (shown) lastShown.current = shown;
   const sheetItem = shown ?? lastShown.current;
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [barHeight, setBarHeight] = useState(0);
+  const live = useCurrentHost().view?.status === "live";
+  const showBar = live && waiting.length > 0;
 
   const row = (item: SessionItem, time: string) => (
     <SessionRow
@@ -118,22 +123,38 @@ export function SessionsTab() {
     </Pressable>
   );
   return (
-    <HostFrame title={COPY.tabSessions} subtitle={sessionsSummary(sections)} accessory={accessory}>
-      {body}
-      {sheetItem ? (
-        <RequestSheet
-          visible={shown !== null}
-          onClose={() => setReviewing(null)}
-          session_id={sheetItem.session_id}
-          request={sheetItem.request}
-          hostName={name}
+    <View style={styles.page}>
+      <HostFrame
+        title={COPY.tabSessions}
+        subtitle={sessionsSummary(sections)}
+        accessory={accessory}
+        bottomExtra={showBar ? barHeight + space.sm : 0}
+      >
+        {body}
+        {sheetItem ? (
+          <RequestSheet
+            visible={shown !== null}
+            onClose={() => setReviewing(null)}
+            session_id={sheetItem.session_id}
+            request={sheetItem.request}
+            hostName={name}
+          />
+        ) : null}
+      </HostFrame>
+      {showBar ? (
+        <ReviewBar
+          needsYou={waiting}
+          onPress={() => setQueueOpen(true)}
+          onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)}
         />
       ) : null}
-    </HostFrame>
+      <QueueSheet visible={queueOpen} onClose={() => setQueueOpen(false)} needsYou={waiting} hostName={name} now={now} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  page: { flex: 1 },
   more: { paddingHorizontal: space.lg, paddingTop: space.sm },
   add: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 });
