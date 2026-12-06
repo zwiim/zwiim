@@ -294,3 +294,66 @@ describe("charts", () => {
     expect(table.textContent).toContain("₹80,999");
   });
 });
+
+describe("tables", () => {
+  const priceTable = (extra: Partial<A2uiComponent> = {}): A2uiComponent => ({
+    id: "t",
+    component: "Table",
+    columns: [
+      { field: "name", label: "Phone" },
+      { field: "p", label: "Price", format: "number" },
+    ],
+    rows: { "@path": "/rows" },
+    ...extra,
+  });
+  const rows = [
+    { name: "A", p: 10 },
+    { name: "B", p: 9 },
+    { name: "C", p: null },
+    { name: "D", p: "n/a" },
+    { name: "E", p: 100 },
+  ];
+  const order = () => screen.getAllByRole("row").slice(1).map((r) => r.querySelector("td")!.textContent);
+  const header = () => screen.getByRole("columnheader", { name: /Price/ });
+
+  it("sorts by a column: ascending, descending, then the agent's order", () => {
+    draw([priceTable()], { rows });
+    expect(order()).toEqual(["A", "B", "C", "D", "E"]);
+    fireEvent.click(screen.getByRole("button", { name: /Price/ }));
+    expect(header().getAttribute("aria-sort")).toBe("ascending");
+    // Numbers by value (9 before 10 before 100), then text, then empty cells last.
+    expect(order()).toEqual(["B", "A", "E", "D", "C"]);
+    fireEvent.click(screen.getByRole("button", { name: /Price/ }));
+    expect(header().getAttribute("aria-sort")).toBe("descending");
+    // Descending still keeps empty cells last.
+    expect(order()).toEqual(["D", "E", "A", "B", "C"]);
+    fireEvent.click(screen.getByRole("button", { name: /Price/ }));
+    expect(header().getAttribute("aria-sort")).toBe("none");
+    expect(order()).toEqual(["A", "B", "C", "D", "E"]);
+  });
+
+  it("doesn't sort when the agent says not to", () => {
+    draw([priceTable({ sortable: false })], { rows });
+    expect(screen.queryByRole("button", { name: /Price/ })).toBeNull();
+  });
+
+  it("writes money and percents in the person's locale", () => {
+    draw(
+      [
+        {
+          id: "t",
+          component: "Table",
+          currency: "INR",
+          columns: [
+            { field: "p", label: "Price", format: "currency" },
+            { field: "s", label: "Share", format: "percent" },
+          ],
+          rows: [{ p: 100000, s: 0.25 }],
+        },
+      ],
+      {},
+    );
+    expect(screen.getByText("₹1,00,000.00")).toBeTruthy();
+    expect(screen.getByText("25%")).toBeTruthy();
+  });
+});

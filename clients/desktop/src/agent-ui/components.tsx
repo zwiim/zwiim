@@ -60,6 +60,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { HighlightedCode, languageId } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 import { Chart, CHART_KINDS, type ChartSpec } from "./Chart";
+import { DataTable } from "./DataTable";
 import { Avatar, Badge, Gauge, Grid, KeyValue, Link, Sparkline, Timeline } from "./display";
 import { Accordion, Carousel, Rating, Switch, Tooltip } from "./interactive";
 import { asBoolean, displayValue, type OpenUrlRequest } from "./functions";
@@ -531,7 +532,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
         />
       );
     case "Table":
-      return <Table c={c} scope={scope} />;
+      return <DataTable c={c} scope={scope} />;
     case "Markdown":
       return <Markdown text={text("text")} />;
     case "CodeBlock":
@@ -643,54 +644,5 @@ function Modal({ trigger, content, scope, depth }: { trigger: string; content: s
         </Dialog>
       )}
     </>
-  );
-}
-
-function Table({ c, scope }: { c: A2uiComponent; scope?: Scope }) {
-  const { state } = useSurface();
-  const columns = (resolve(c.columns, state, scope) ?? []) as { field: string; label?: string; format?: string }[];
-  const rows = resolve(c.rows, state, scope);
-  if (!Array.isArray(columns) || !Array.isArray(rows)) throw new Error("A table has columns and rows.");
-  const currency = c.currency === undefined ? undefined : displayValue(resolve(c.currency, state, scope));
-  const cell = (value: unknown, format?: string) => {
-    if (typeof value !== "number" || !format || format === "text") return displayValue(value);
-    try {
-      if (format === "currency" && currency) {
-        return new Intl.NumberFormat(state.locale, { style: "currency", currency }).format(value);
-      }
-      if (format === "percent") return new Intl.NumberFormat(state.locale, { style: "percent" }).format(value);
-    } catch {
-      // An unknown currency code: write the number plainly.
-    }
-    return new Intl.NumberFormat(state.locale).format(value);
-  };
-  return (
-    <div className="overflow-x-auto rounded-control border">
-      <table className="text-ui w-full border-collapse">
-        <thead className="bg-muted/50">
-          <tr>
-            {columns.map((col) => (
-              <th key={col.field} className="border-b px-3 py-2 text-left font-medium">
-                {col.label ?? col.field}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {(rows as Record<string, unknown>[]).map((row, i) => (
-            <tr key={i} className="border-b last:border-b-0">
-              {columns.map((col) => (
-                <td
-                  key={col.field}
-                  className={cn("px-3 py-2", typeof row?.[col.field] === "number" && "text-right tabular-nums")}
-                >
-                  {cell(row?.[col.field], col.format)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }
