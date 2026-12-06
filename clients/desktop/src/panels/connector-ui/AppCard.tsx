@@ -7,7 +7,7 @@ import { useKeptState } from "@/panels/activity/kept";
 import { useAppView, type AppDisplay, type AppViewState, type LinkAsk } from "./useAppView";
 
 /** Whether this WebKit has the top layer (`popover`): Safari 17 on. Without it an expanded app is a fixed box. */
-const TOP_LAYER = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
+export const TOP_LAYER = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
 
 /** What the slot says in the app's place. */
 const NOTE: Record<Exclude<AppViewState, "open">, string> = {
@@ -125,8 +125,7 @@ function AppSlot(props: {
   const { id, instanceId, display } = props;
   const { expanded, setExpanded } = display;
   const frame = useRef<HTMLIFrameElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const collapse = useRef<HTMLButtonElement>(null);
+  const { box, collapse } = useExpandedBox(expanded, setExpanded);
   const { state, height, link, finish, loaded } = useAppView(instanceId, frame, props.onDraft, props.onFold, display);
   const finishRef = props.finish;
   useEffect(() => {
@@ -135,50 +134,23 @@ function AppSlot(props: {
       finishRef.current = null;
     };
   }, [finishRef, finish]);
-  // Expanded: in the top layer where there is one (before it paints, as a
-  // closed popover isn't drawn), and Esc brings it back. The frame never
-  // moves in the page, so the app doesn't reload.
-  useLayoutEffect(() => {
-    if (expanded && TOP_LAYER) box.current?.showPopover();
-  }, [expanded]);
-  useEffect(() => {
-    if (!expanded) return;
-    collapse.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      setExpanded(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [expanded, setExpanded]);
+  // The frame never moves in the page while expanded, so the app doesn't reload.
   return (
     <div id={id} hidden={props.hidden}>
       {expanded && !TOP_LAYER && <div className="bg-scrim fixed inset-0 z-50" aria-hidden />}
       <div
         ref={box}
-        // Manual: only Collapse, Esc or the app close it, not a click elsewhere.
-        popover={expanded && TOP_LAYER ? "manual" : undefined}
-        role={expanded ? "dialog" : undefined}
-        aria-label={expanded ? props.name : undefined}
+        {...expandedBoxProps(expanded, props.name)}
         className={cn(
           "text-muted-foreground text-sm",
-          expanded
-            ? "bg-card text-foreground shadow-pop backdrop:bg-scrim fixed inset-6 z-50 m-0 flex size-auto flex-col overflow-hidden rounded-dialog border p-0"
-            : "relative flex items-center justify-center p-4 text-center",
+          expanded ? EXPANDED_BOX : "relative flex items-center justify-center p-4 text-center",
         )}
         style={expanded ? undefined : { height }}
         data-app-slot={instanceId}
         data-expanded={expanded}
       >
         {expanded && (
-          <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
-            <AppWindow className="text-muted-foreground size-4 shrink-0" aria-hidden />
-            <span className="text-ui min-w-0 flex-1 truncate font-medium">{props.name}</span>
-            <Button ref={collapse} size="icon-sm" variant="ghost" aria-label="Collapse" onClick={() => setExpanded(false)}>
-              <Minimize2 className="size-3.5" />
-            </Button>
-          </div>
+          <ExpandedBar icon={AppWindow} name={props.name} collapse={collapse} onCollapse={() => setExpanded(false)} />
         )}
         {state === "open" ? (
           <iframe
@@ -197,6 +169,63 @@ function AppSlot(props: {
         {expanded && link && <LinkAskRow link={link} />}
       </div>
       {!expanded && link && <LinkAskRow link={link} />}
+    </div>
+  );
+}
+
+/** An expanded card's box: over the window, under its bar. */
+export const EXPANDED_BOX =
+  "bg-card text-foreground shadow-pop backdrop:bg-scrim fixed inset-6 z-50 m-0 flex size-auto flex-col overflow-hidden rounded-dialog border p-0";
+
+/**
+ * A card's box expanded over the window: in the top layer where there is one
+ * (before it paints, as a closed popover isn't drawn), and Esc brings it back.
+ */
+export function useExpandedBox(expanded: boolean, setExpanded: (expanded: boolean) => void) {
+  const box = useRef<HTMLDivElement>(null);
+  const collapse = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (expanded && TOP_LAYER) box.current?.showPopover();
+  }, [expanded]);
+  useEffect(() => {
+    if (!expanded) return;
+    collapse.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded, setExpanded]);
+  return { box, collapse };
+}
+
+/** The box's attributes while expanded: a dialog named for the card. */
+export function expandedBoxProps(expanded: boolean, name: string) {
+  return {
+    // Manual: only Collapse, Esc or the card close it, not a click elsewhere.
+    popover: expanded && TOP_LAYER ? ("manual" as const) : undefined,
+    role: expanded ? "dialog" : undefined,
+    "aria-label": expanded ? name : undefined,
+  };
+}
+
+/** An expanded card's bar: its icon and name, and Collapse. */
+export function ExpandedBar(props: {
+  icon: typeof AppWindow;
+  name: string;
+  collapse: RefObject<HTMLButtonElement | null>;
+  onCollapse: () => void;
+}) {
+  const Icon = props.icon;
+  return (
+    <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
+      <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+      <span className="text-ui min-w-0 flex-1 truncate font-medium">{props.name}</span>
+      <Button ref={props.collapse} size="icon-sm" variant="ghost" aria-label="Collapse" onClick={props.onCollapse}>
+        <Minimize2 className="size-3.5" />
+      </Button>
     </div>
   );
 }

@@ -172,6 +172,27 @@ describe("Agent UI cards", () => {
     controller.dispose();
   });
 
+  it("expand over the window keeping the person's values, and Esc or Collapse brings them back", async () => {
+    const { controller } = await chat();
+    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    const box = () => screen.getByTestId("agent-ui-card").querySelector("[data-surface-box]")!;
+    expect(box().getAttribute("data-expanded")).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand SIP calculator" }));
+    expect(box().getAttribute("data-expanded")).toBe("true");
+    expect(screen.getByRole("dialog", { name: "SIP calculator" })).toBe(box());
+    expect(slider(/Monthly investment/).value).toBe("20000");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(box().getAttribute("data-expanded")).toBe("false");
+    expect(slider(/Monthly investment/).value).toBe("20000");
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand SIP calculator" }));
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    expect(box().getAttribute("data-expanded")).toBe("false");
+    controller.dispose();
+  });
+
   it("show a surface the agent deleted and made again afresh", async () => {
     const { t, controller } = await chat();
     fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
