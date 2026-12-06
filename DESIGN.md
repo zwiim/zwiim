@@ -121,9 +121,43 @@ Host dot: `done` = online, `faint` = offline, `mut` breathing = connecting/recon
 are shown as a mono pill with a glyph (`⌂ local`, `☁ cloud`). Color appears only
 when the path is degraded (reconnecting → breathing `mut` dot and dimmed content; offline → `faint`).
 
-**Dark mode** is default and follows the OS setting (`useColorScheme`). Light
+**Dark mode** is default and follows the OS setting (`useColorScheme`) unless the
+phone's Appearance setting picks Dark or Light. Light
 theme is a full token set, not an inversion: surfaces use `surface` tint, `raised`
 uses a hairline instead of tone, status colors are darkened for 4.5:1 on white.
+
+### Mobile palette (2026-12-06)
+
+The phone has moved to warm graphite neutrals, **ink** actions and a highlight the
+person chooses. It differs from the desktop values above until the desktop accent
+picker lands. Token names in `clients/mobile/src/ui/tokens.ts` are unchanged:
+`accent` now holds ink.
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `bg` | `#0F0E0C` | `#F5F3F0` | Screen |
+| `surface` | `#191715` | `#FEFDFB` | Cards, rows, composer |
+| `raised` | `#252220` | `#E9E6E1` | Sheets, secondary buttons |
+| `code` | `#080706` | `#F8F7F4` | Diffs, code |
+| `fg` | `#F2F0EC` | `#191512` | Text |
+| `prose` | `#D3D1CD` | `#36322F` | Markdown body |
+| `mut` | `#A4A19C` | `#625D58` | Secondary text, working dot |
+| `faint` | `#6F6B67` | `#908B86` | Placeholders, idle dots; never essential text |
+| `accent` (ink) | = `fg` | = `fg` | Primary button, send, stop, selected tab, selection, links, focus |
+| `accentInk` | `#0F0E0C` | `#FEFDFB` | Text on ink |
+| `need` | highlight | highlight | Needs-you dot, badge, request edge, Review button |
+| `needText` | highlight mixed 72% with white (OKLab) | highlight mixed 62% with black | Needs-you text; stepped further until 4.5:1 on `surface` |
+| `needInk` | `#0D0B09` or `#FFFFFF` | same rule | Text on `need`, whichever contrasts more |
+| `needSoft` / `needLine` | `need` at 10% / 40% | 10% / 45% | Needs-you card fill / ring |
+| `done` | `#6AC48C` | `#187C49` | Done, passed checks, `+` lines, Merge |
+| `doneInk` | `#04150B` | `#FFFFFF` | Text on Merge |
+| `err` | `#F0646F` | `#C92F33` | Failed, destructive, `−` lines |
+
+The **highlight** means needs you and nothing else. It defaults to Blue `#39B5EF`.
+The presets are Blue, Teal `#2EC4B6`, Lime `#A3D94F`, Violet `#9B87FF`, Rose
+`#FF5C8A`, Coral `#FF6B4A` and Orange `#FF7A1F`, and any color can be picked. Since
+the person may pick amber, "Amber and yellow are not used anywhere" no longer holds
+on the phone; the app itself still uses neither.
 
 ## Spacing
 
@@ -732,7 +766,12 @@ Secondary settings, grouped list:
   up in Zwiim on {Host}." with Refresh. Nothing else changes here; hidden when
   the Host has none or is from before connectors.
 - **Account**: email, Sign out.
-- **Appearance**: System / Dark / Light.
+- **Appearance** (kept on this phone): System / Dark / Light, then **Highlight
+  color**: "Marks the agents that need you. Everything else stays neutral.", seven
+  preset swatches (the person's own color shows first as "Yours", the last preset
+  dropped), a `+` swatch and a preview of a waiting request in the highlight. `+`
+  opens the picker sheet: a saturation/brightness square, a hue bar and a hex field.
+  The app recolors live while dragging. The preview and Done close it.
 
 ## Components (React Native)
 
@@ -746,7 +785,7 @@ Build these once in `clients/mobile/src/ui/`; screens compose them.
 - `CommandBlock`, `DiffView`, `ToolRow`, `ToolGroup`, `SinceDivider`
 - `NowBar`, `Composer`, `Chip`
 - `Button` (`primary` accent | `need` | `done` (Merge only) | `secondary` raised | `ghost` | `destructive`), 40pt default, 48pt in sheets
-- `Sheet` (`@gorhom/bottom-sheet`), `Segmented`, `EmptyState`, `Banner`
+- `Sheet` (a React Native `Modal` that slides up), `Segmented`, `EmptyState`, `Banner`
 - Theme: a `tokens.ts` exporting both palettes + type scale; a `useTheme()` hook.
   No inline hex values in screens.
 
@@ -1644,3 +1683,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-05 | Desktop Connectors redesigned: one search to add, one setup sheet with steps, Reach on a connector's page | The user rejected two passes as not user friendly and scattered. Four unequal ways to add (a list, an inline Import button, three footer buttons acting as navigation) became one search grouped by source, with the address and the package as a quiet line at the end. Every way of adding uses the same sheet with real, numbered steps and one primary button that keeps its name. A connector's page reads as a sentence and one action, then Reach puts everything it can touch (folders, sites, keys, agents) on one rail instead of four settings sections. Deviations from the desktop rules, for the connectors dialog only: no caps captions (section caps 11/600 is not used here; headings are sentence case with the count beside), and the blocker strip uses `brand-soft` for what needs you instead of amber, since amber means risk. No shared token or component changed |
 | 2026-12-05 | Desktop: MCP Apps are sandboxed iframes in the chat, folded until opened, with Expand | The native child webview couldn't scroll, clip or sit under menus with the chat. An iframe is part of the page, so scrolling is smooth and Expand moves only its box into the top layer, never the frame, so the app keeps its state. Folded by default and three open at most keep a long chat light. Links and messages the app sends wait for the person. Apps stay inline in the chat for now (user call, 2026-12-06), not in a side panel |
 | 2026-12-06 | Desktop: an MCP App reaches the sites its server declares, with nothing to allow | User call: asking the person to find App sites and allow each refused site (Excalidraw stayed blank until esm.sh was allowed) confused people who had no way to judge it. They trusted the server when they added it, and other hosts build the app's CSP from what it declares. Only secure declared origins; App sites lists them read only. Supersedes the per-site Allow for apps in the 2026-12-05 row |
+| 2026-12-06 | Mobile: warm graphite, ink actions, a highlight the person picks for needs you | The user found the phone dated and the needs-you blue lost among every link and selected tab. Actions turn ink so the only color left on screen is the one that asks for the person; they choose it (presets or any color) and the app derives readable text, ink, fill and ring per theme. The phone's values differ from the desktop's until the desktop accent picker (queued after the mobile redesign). Supersedes "needs you = accent" and "no amber" for the phone, and Amber as the needs-you color from 2026-09-26 |

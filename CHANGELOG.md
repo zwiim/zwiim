@@ -25,6 +25,7 @@ have their own versions and are listed under Compatibility.
 - Playbooks (Labs, off by default): the automation engine's foundation — playbooks that outlive sessions, runs that survive restarts without redoing sent items, approval rules, Host-checked done, caps and site pauses — with `playbook.*`, `run.*` and `site.*` protocol operations (including validated `format: 1` playbooks and "Try on one item"). Building; no UI yet.
 
 ### Changed
+- The phone has a new look: warm graphite and paper instead of blue-gray, with actions in ink. Only what needs you is colored, in a highlight you choose under Host › Appearance (presets or any color), where the phone can also be set to Dark, Light or follow the system.
 - Adding a connector by its address starts at No key: its Sign-in choice offers a key in a header or a browser sign-in only when you pick one, and a server that asks for a sign-in later still offers Sign in.
 - The desktop sidebar's host picker ("This computer") now shows only when there is another Mac to switch to or pair with: a paired Mac, or another of your account's Macs. With only this computer, it no longer takes room above your workspaces.
 - Desktop Settings: "Start the host when you log in" and "Keep this Mac reachable" moved from General to Devices, beside how your devices reach this Mac.
