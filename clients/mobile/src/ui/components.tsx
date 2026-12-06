@@ -138,7 +138,7 @@ export function Button({
   const look = {
     primary: { bg: theme.accent, fg: theme.accentInk },
     need: { bg: theme.need, fg: theme.needInk },
-    // Merge only (DESIGN.md, PR strip).
+    // Merge only (DESIGN.md, PR panel).
     done: { bg: theme.done, fg: theme.doneInk },
     // Its own surface and edge, so it reads on a sheet's `raised` too.
     secondary: { bg: theme.surface, fg: theme.fg, border: theme.lineStrong },

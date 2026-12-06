@@ -1,18 +1,17 @@
-// The PR strip (DESIGN.md, Screen 5): under the header, the worktree branch's
-// pull request as the Host follows it on GitHub. One line: `PR #12 · branch`,
-// its status as a pill, and Open; it opens the PR sheet (title, base ← head,
-// the check counts, each check, Merge). Merge turns the sheet into its confirm, and the Host merges
-// at the head shown there or refuses. While GitHub waits on checks or review,
-// Auto-merge (also confirmed) leaves the merge to GitHub, phone and Host asleep
-// or not; Cancel auto-merge stops it. Once merged, the user picks: Continue
-// moves the worktree to a new branch from the PR's base, and the strip goes;
-// Archive removes the worktree, its sessions staying readable. Nothing happens
-// by itself on merge. The phone never asks GitHub. A branch that conflicts with
-// its base says so on the strip (with or without a PR), and the sheet hands the
-// conflicts to the session's agent.
+// The worktree's pull request (DESIGN.md, Screen 5), as the Host follows it on
+// GitHub: a pill in the session header (`PR #12 · Checks running`, or
+// `⚠ Conflicts` when the branch conflicts with its base and has no PR) and the
+// drawer's PR panel. The panel shows the PR, its checks (each opens its link),
+// and what can be done: Merge #12 when GitHub would merge it now (confirmed,
+// pinned to the head shown), Ask the agent to fix it when a check failed (into
+// this session's composer, not sent), Auto-merge while GitHub waits (also
+// confirmed; Cancel stops it). Once merged, the user picks: Continue moves the
+// worktree to a new branch from the PR's base; Archive removes the worktree,
+// its sessions staying readable. Nothing happens by itself on merge. The
+// phone never asks GitHub. Conflicts are handed to the session's agent here.
 
 import { useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Animated, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import {
   resolveLabel,
@@ -29,61 +28,59 @@ import {
 import {
   continueError,
   continueLine,
+  fixPrompt,
   mergeError,
+  mergeNote,
   offersArchive,
   offersContinue,
   prAuto,
   prErrorText,
-  prLabel,
   prLook,
+  prPanelActions,
   resolveError,
   shortSha,
   stopResolveError,
+  type PrHeader,
   type PrTone,
 } from "../host/pr";
 import { githubSignInOffered } from "../host/github";
 import { archiveBusyText, removalError, removeWorktree } from "../host/removal";
 import { currentHost } from "../services";
-import { Button, Sheet, T } from "../ui/components";
-import { Archive, ChevronRight, GitBranchPlus, GitMerge, GitPullRequest, Icon, X } from "../ui/icons";
-import { radius, space, type Palette } from "../ui/tokens";
+import { Button, StatusDot, T, useBreathing } from "../ui/components";
+import { Archive, ChevronRight, GitBranchPlus, GitMerge, Icon, X } from "../ui/icons";
+import { fonts, radius, space, type Palette } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 
 export const toneColor = (tone: PrTone, theme: Palette) =>
   ({ done: theme.done, err: theme.err, work: theme.mut, mut: theme.mut })[tone];
 
-const CHECK_GLYPH: Record<CheckState, [string, (t: Palette) => string]> = {
-  passed: ["✓", (t) => t.done],
-  failed: ["✕", (t) => t.err],
-  pending: ["●", (t) => t.mut],
-  skipped: ["–", (t) => t.faint],
+/** A check's mark (a running one breathes instead) and its one-word state. */
+const CHECK_LOOK: Record<CheckState, [string, (t: Palette) => string, string]> = {
+  passed: ["✓", (t) => t.done, "Passed"],
+  failed: ["✕", (t) => t.err, "Failed"],
+  pending: ["●", (t) => t.mut, "Running"],
+  skipped: ["–", (t) => t.faint, "Skipped"],
 };
 
 const open = (url: string | null) => {
   if (url && /^https:\/\//.test(url)) void Linking.openURL(url).catch(() => {});
 };
 
-export function PrStrip({
-  workspace_id,
-  entry,
-  workspace,
-  compat,
-  conflicts,
-  connected,
-  hostName,
-}: {
-  workspace_id: string;
-  entry: PrEntry | undefined;
-  workspace: WorkspaceInfo | undefined;
-  compat: Compatibility | null;
-  /** The branch's conflicts with its base, or null when there are none to show. */
-  conflicts: ConflictView | null;
-  connected: boolean;
-  hostName: string;
-}) {
-  const theme = useTheme();
-  const [sheet, setSheet] = useState(false);
+export interface PrOverrides {
+  /** The PR to show, or null when there is none (or this phone continued past it). */
+  pr: PrState | null;
+  onMerged(number: number): void;
+  onAutoSet(number: number, auto: PrAutoMerge | null): void;
+  onContinued(number: number): void;
+}
+
+/**
+ * The worktree's PR as this phone shows it: the feed's, or what this phone
+ * just did to it (merged, auto-merge set, continued past) until the feed says
+ * so too. The header pill and the PR panel read the same one.
+ */
+export function usePr(workspace_id: string, entry: PrEntry | undefined): PrOverrides {
   /** The PR this phone just merged, shown merged until the feed says so too. */
   const [justMerged, setJustMerged] = useState<number | null>(null);
   /** The PR this phone just continued past, gone until the feed clears it. */
@@ -112,109 +109,107 @@ export function PrStrip({
             },
           }
         : feedPr;
+  return {
+    // A continued PR is behind the worktree.
+    pr: feedPr && continued === feedPr.number ? null : pr,
+    onMerged: setJustMerged,
+    onAutoSet: (number, auto) => setAutoSet({ number, auto }),
+    onContinued: setContinued,
+  };
+}
 
-  // A continued PR is behind the worktree; its conflicts are the new branch's.
-  const gone = !pr || (feedPr !== null && continued === feedPr.number);
-  if (gone && conflicts) {
-    return (
-      <>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={conflictText(conflicts)}
-          onPress={() => setSheet(true)}
-          style={({ pressed }) => [styles.strip, { borderBottomColor: theme.line }, pressed && { backgroundColor: theme.surface }]}
-          testID="pr-strip"
-        >
-          <Icon icon={GitMerge} color={theme.accent} size={16} />
-          <T variant="callout" color={theme.fg} numberOfLines={1} style={styles.flex} testID="pr-strip-conflicts">
-            {conflictText(conflicts)}
-          </T>
-          <Icon icon={ChevronRight} color={theme.faint} size={16} />
-        </Pressable>
-        <Sheet visible={sheet} onClose={() => setSheet(false)}>
-          <T variant="title">Merge conflicts</T>
-          <ConflictBlock workspace_id={workspace_id} view={conflicts} hasPr={false} connected={connected} hostName={hostName} />
-          {entry?.error && (
-            <T variant="monoSm" color={theme.mut} testID="pr-strip-error">
-              {prErrorText(entry.error.code, entry.error.message, hostName, githubSignInOffered(compat))}
-            </T>
-          )}
-        </Sheet>
-      </>
-    );
-  }
-  if (!entry) return null;
-  if (feedPr && continued === feedPr.number) return null;
-  if (!pr) {
-    if (!entry.error) return null;
-    return (
-      <View style={[styles.strip, { borderBottomColor: theme.line }]} testID="pr-strip">
-        <Icon icon={GitPullRequest} color={theme.faint} size={16} />
-        <T variant="monoSm" color={theme.mut} numberOfLines={2} style={styles.flex} testID="pr-strip-error">
-          {prErrorText(entry.error.code, entry.error.message, hostName, githubSignInOffered(compat))}
-        </T>
-      </View>
-    );
-  }
-
-  const look = prLook(pr, connected);
-  const color = toneColor(look.tone, theme);
-  // A merged or closed PR keeps Continue; its branch's conflicts no longer matter.
-  const conflict = look.settled ? null : conflicts;
+/** The header's pill: a dot in the PR's tone (breathing while checks run) and `PR #12 · Checks running`. */
+export function PrPill({ look, onPress }: { look: NonNullable<PrHeader["pill"]>; onPress(): void }) {
+  const theme = useTheme();
+  const opacity = useBreathing(look.breathing);
   return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={conflict ? `${prLabel(pr.number, look)}, ${conflictText(conflict)}` : prLabel(pr.number, look)}
-        onPress={() => setSheet(true)}
-        style={({ pressed }) => [styles.strip, { borderBottomColor: theme.line }, pressed && { backgroundColor: theme.surface }]}
-        testID="pr-strip"
-      >
-        <Icon icon={pr.state === "merged" ? GitMerge : GitPullRequest} color={color} size={14} />
-        <T variant="monoSm" color={theme.mut} numberOfLines={1} ellipsizeMode="middle" style={styles.prName}>
-          <T variant="monoSm" color={theme.fg}>{`PR #${pr.number}`}</T>
-          {` · ${pr.head}`}
-        </T>
-        {/* A tinted pill in the status's tone (#rrggbb + 12% alpha). */}
-        <View style={[styles.pill, { backgroundColor: `${color}1F` }]}>
-          <T variant="monoSm" color={color} numberOfLines={1} testID="pr-strip-status">
-            {look.status}
-          </T>
-        </View>
-        {/* The counts live in the sheet; a conflict stays here since it needs the user. */}
-        {conflict ? (
-          <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex} testID="pr-strip-conflicts">
-            {conflictText(conflict)}
-          </T>
-        ) : (
-          <View style={styles.flex} />
-        )}
-        <T variant="monoSm" color={theme.accent}>
-          Open ↗
-        </T>
-      </Pressable>
-      <PrSheet
-        visible={sheet}
-        pr={pr}
-        workspace_id={workspace_id}
-        connected={connected}
-        hostName={hostName}
-        conflicts={conflict}
-        canContinue={offersContinue(pr, workspace, compat)}
-        canArchive={offersArchive(pr, workspace)}
-        compat={compat}
-        signInOffered={githubSignInOffered(compat)}
-        onMerged={setJustMerged}
-        onAutoSet={(number, auto) => setAutoSet({ number, auto })}
-        onContinued={setContinued}
-        onClose={() => setSheet(false)}
-      />
-    </>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${look.text}. Open the pull request`}
+      onPress={onPress}
+      hitSlop={{ top: 11, bottom: 11 }}
+      style={({ pressed }) => [styles.pill, { backgroundColor: pressed ? theme.raised : theme.surface }]}
+      testID="pr-pill"
+    >
+      <Animated.View style={[styles.pillDot, { backgroundColor: toneColor(look.tone, theme), opacity }]} />
+      <T variant="callout" numberOfLines={1} style={styles.pillText}>
+        {look.text}
+      </T>
+    </Pressable>
   );
 }
 
-function PrSheet({
-  visible,
+/**
+ * The drawer's PR panel. Without a PR: the branch's conflicts, or why the
+ * Host can't see pull requests.
+ */
+export function PrPanel({
+  workspace_id,
+  overrides,
+  entry,
+  workspace,
+  compat,
+  conflicts,
+  connected,
+  hostName,
+  canAsk,
+  onAskFix,
+}: {
+  workspace_id: string;
+  overrides: PrOverrides;
+  entry: PrEntry | undefined;
+  workspace: WorkspaceInfo | undefined;
+  compat: Compatibility | null;
+  /** The branch's conflicts with its base, or null when there are none to show. */
+  conflicts: ConflictView | null;
+  connected: boolean;
+  hostName: string;
+  /** This session can be asked to fix things. */
+  canAsk: boolean;
+  /** Puts the prompt into this session's composer. */
+  onAskFix(prompt: string): void;
+}) {
+  const theme = useTheme();
+  const { pr } = overrides;
+  const errorLine = entry?.error ? (
+    <T variant="monoSm" color={theme.mut} testID="pr-error">
+      {prErrorText(entry.error.code, entry.error.message, hostName, githubSignInOffered(compat))}
+    </T>
+  ) : null;
+  if (!pr) {
+    return (
+      <ScrollView contentContainerStyle={styles.panel} testID="pr-panel">
+        {conflicts ? (
+          <>
+            <T variant="title">Merge conflicts</T>
+            <ConflictBlock workspace_id={workspace_id} view={conflicts} hasPr={false} connected={connected} hostName={hostName} />
+          </>
+        ) : null}
+        {errorLine}
+      </ScrollView>
+    );
+  }
+  // A merged or closed PR keeps Continue; its branch's conflicts no longer matter.
+  const settled = prLook(pr, connected).settled;
+  return (
+    <PrDetails
+      pr={pr}
+      workspace_id={workspace_id}
+      connected={connected}
+      hostName={hostName}
+      conflicts={settled ? null : conflicts}
+      canContinue={offersContinue(pr, workspace, compat)}
+      canArchive={offersArchive(pr, workspace)}
+      compat={compat}
+      signInOffered={githubSignInOffered(compat)}
+      canAsk={canAsk}
+      onAskFix={onAskFix}
+      overrides={overrides}
+    />
+  );
+}
+
+function PrDetails({
   pr,
   workspace_id,
   connected,
@@ -224,12 +219,10 @@ function PrSheet({
   canArchive,
   compat,
   signInOffered,
-  onMerged,
-  onAutoSet,
-  onContinued,
-  onClose,
+  canAsk,
+  onAskFix,
+  overrides,
 }: {
-  visible: boolean;
   pr: PrState;
   workspace_id: string;
   connected: boolean;
@@ -238,15 +231,15 @@ function PrSheet({
   canContinue: boolean;
   canArchive: boolean;
   compat: Compatibility | null;
-  /** A `gh_unauthenticated` refusal points to the Host tab's GitHub group. */
+  /** A `gh_unauthenticated` refusal points to the Mac tab's GitHub group. */
   signInOffered: boolean;
-  onMerged(number: number): void;
-  onAutoSet(number: number, auto: PrAutoMerge | null): void;
-  onContinued(number: number): void;
-  onClose(): void;
+  canAsk: boolean;
+  onAskFix(prompt: string): void;
+  overrides: PrOverrides;
 }) {
   const theme = useTheme();
-  /** Which merge the sheet is asking about: now, or by GitHub once its requirements are met. */
+  const { onMerged, onAutoSet, onContinued } = overrides;
+  /** Which merge the panel is asking about: now, or by GitHub once its requirements are met. */
   const [confirm, setConfirm] = useState<"merge" | "auto" | null>(null);
   const [merging, setMerging] = useState(false);
   const [continuing, setContinuing] = useState(false);
@@ -256,7 +249,9 @@ function PrSheet({
   const [error, setError] = useState<string | null>(null);
   const look = prLook(pr, connected);
   const auto = prAuto(pr, compat);
+  const actions = prPanelActions(pr, connected, compat, conflicts, canAsk);
   const busy = merging || continuing || archiving;
+  const color = toneColor(look.tone, theme);
   // A new head is a new pull request to judge.
   useEffect(() => {
     setError(null);
@@ -264,17 +259,11 @@ function PrSheet({
     setDiscarding(null);
   }, [pr.head_sha, pr.state]);
 
-  const close = () => {
-    setConfirm(null);
-    setDiscarding(null);
-    setError(null);
-    onClose();
-  };
   const merge = async () => {
     setMerging(true);
     setError(null);
     try {
-      // Pinned to the head this sheet shows: a push since then is refused, not merged.
+      // Pinned to the head this panel shows: a push since then is refused, not merged.
       const merged = await currentHost.mergePr(workspace_id, pr, pr.merge.method ?? undefined);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       onMerged(merged.number);
@@ -313,7 +302,6 @@ function PrSheet({
     try {
       await currentHost.continueWorkspace(workspace_id, pr.number);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      close();
       onContinued(pr.number);
     } catch (e) {
       setError(continueError(e, pr.number, hostName, signInOffered));
@@ -330,7 +318,7 @@ function PrSheet({
       const next = await removeWorktree(currentHost, workspace_id, force);
       if (next.step === "removed") {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        close();
+        setDiscarding(null);
       } else if (next.step === "busy") {
         setDiscarding(null);
         setError(archiveBusyText(next.busy));
@@ -345,7 +333,7 @@ function PrSheet({
 
   if (discarding !== null) {
     return (
-      <Sheet visible={visible} onClose={close}>
+      <ScrollView contentContainerStyle={styles.panel} testID="pr-panel">
         <T variant="title">{discarding === 1 ? "Discard 1 uncommitted change?" : `Discard ${discarding} uncommitted changes?`}</T>
         <T color={theme.mut} testID="pr-archive-body">
           {`${pr.head} has changes that aren't committed. Archiving it anyway deletes them; committed work is kept.`}
@@ -360,13 +348,13 @@ function PrSheet({
           testID="pr-archive-force"
         />
         <Button tall kind="secondary" label={COPY.cancel} disabled={archiving} onPress={() => setDiscarding(null)} />
-      </Sheet>
+      </ScrollView>
     );
   }
 
   if (confirm === "auto") {
     return (
-      <Sheet visible={visible} onClose={close}>
+      <ScrollView contentContainerStyle={styles.panel} testID="pr-panel">
         <T variant="title">{`Auto-merge #${pr.number}?`}</T>
         <T color={theme.mut} testID="pr-auto-confirm-body">
           {`${look.method ?? COPY.merge} into ${pr.base} once ${pr.checks.pending > 0 ? "checks pass" : "GitHub's requirements are met"}. GitHub merges it by itself, with ${hostName} asleep or not. Pushes you make before then are merged too, once they pass.`}
@@ -382,47 +370,56 @@ function PrSheet({
           testID="pr-auto-confirm"
         />
         <Button tall kind="secondary" label={COPY.cancel} onPress={() => setConfirm(null)} />
-      </Sheet>
+      </ScrollView>
     );
   }
 
   if (confirm) {
     return (
-      <Sheet visible={visible} onClose={close}>
+      <ScrollView contentContainerStyle={styles.panel} testID="pr-panel">
         <T variant="title">{`Merge #${pr.number}?`}</T>
         <T color={theme.mut} testID="pr-confirm-body">
           {`${look.method ?? COPY.merge} into ${pr.base} at ${shortSha(pr.head_sha)}. GitHub merges it now, and only if nothing changed since; the branch stays.`}
         </T>
         <Button tall kind="done" label={COPY.merge} icon={GitMerge} loading={merging} onPress={() => void merge()} testID="pr-merge-confirm" />
         <Button tall kind="secondary" label={COPY.cancel} onPress={() => setConfirm(null)} />
-      </Sheet>
+      </ScrollView>
     );
   }
 
+  // What stands where Merge would be: the auto-merge line, or why GitHub won't merge it.
+  const why = actions.merge || conflicts?.line ? null : auto.on ? auto.line : look.reason;
   return (
-    <Sheet visible={visible} onClose={close}>
-      <T variant="title" numberOfLines={3}>
-        {pr.title}
-      </T>
-      <T variant="mono" color={theme.mut} numberOfLines={1} ellipsizeMode="middle">
-        {`#${pr.number} · ${pr.base} ← ${pr.head}`}
-      </T>
-      <View style={styles.statusRow}>
-        <T variant="callout" color={toneColor(look.tone, theme)} testID="pr-sheet-status">
-          {look.status}
+    <ScrollView contentContainerStyle={styles.panel} testID="pr-panel">
+      <View>
+        <T variant="title" numberOfLines={3}>
+          {pr.title}
         </T>
-        {look.settled ? null : (
-          <T variant="monoSm" color={theme.mut}>
-            {look.checks}
+        <T variant="mono" color={theme.mut} numberOfLines={1} ellipsizeMode="middle">
+          {`#${pr.number} · ${pr.base} ← ${pr.head}`}
+        </T>
+      </View>
+      <View style={styles.tags}>
+        {/* A tinted tag in the status's tone (#rrggbb + 12% alpha). */}
+        <View style={[styles.tag, { backgroundColor: `${color}1F` }]}>
+          <T variant="monoSm" color={color} testID="pr-status">
+            {look.status}
           </T>
+        </View>
+        {look.settled ? null : (
+          <View style={[styles.tag, { backgroundColor: theme.surface }]}>
+            <T variant="monoSm" color={theme.mut}>
+              {look.checks}
+            </T>
+          </View>
         )}
       </View>
       {pr.checks.items.length > 0 && !look.settled ? (
-        <ScrollView style={styles.checks} testID="pr-checks">
+        <View testID="pr-checks">
           {pr.checks.items.map((c, i) => (
             <CheckRow key={`${c.workflow ?? ""}/${c.name}/${i}`} check={c} />
           ))}
-        </ScrollView>
+        </View>
       ) : null}
       {error ? (
         <T color={theme.err} testID="pr-merge-error">
@@ -466,20 +463,30 @@ function PrSheet({
           {conflicts ? (
             <ConflictBlock workspace_id={workspace_id} view={conflicts} hasPr connected={connected} hostName={hostName} />
           ) : null}
-          {conflicts?.line ? null : auto.on ? (
+          {why ? (
             <T variant="callout" color={theme.mut} testID="pr-merge-reason">
-              {auto.line}
-            </T>
-          ) : look.reason ? (
-            <T variant="callout" color={theme.mut} testID="pr-merge-reason">
-              {look.reason}
-            </T>
-          ) : look.method ? (
-            <T variant="monoSm" color={theme.mut}>
-              {`${look.method} into ${pr.base}`}
+              {why}
             </T>
           ) : null}
-          {conflicts?.resolve ? null : auto.on ? (
+          {actions.merge ? (
+            <>
+              <T variant="callout" color={theme.mut} testID="pr-merge-note">
+                {mergeNote(pr)}
+              </T>
+              <Button
+                tall
+                kind="done"
+                label={`${COPY.merge} #${pr.number}`}
+                icon={GitMerge}
+                onPress={() => setConfirm("merge")}
+                testID="pr-merge"
+              />
+            </>
+          ) : null}
+          {actions.fix ? (
+            <Button tall kind="primary" label="Ask the agent to fix it" onPress={() => onAskFix(fixPrompt(pr))} testID="pr-fix" />
+          ) : null}
+          {actions.auto === "on" ? (
             <Button
               tall
               kind="secondary"
@@ -490,36 +497,23 @@ function PrSheet({
               onPress={() => void setAuto(false)}
               testID="pr-auto-off"
             />
-          ) : auto.offered ? (
+          ) : actions.auto === "offered" ? (
             <Button
               tall
-              kind="done"
-              label="Auto-merge"
+              kind="secondary"
+              label={pr.checks.pending > 0 ? "Auto-merge when checks pass" : "Auto-merge"}
               icon={GitMerge}
               disabled={!connected}
               onPress={() => setConfirm("auto")}
               testID="pr-auto"
             />
-          ) : (
-            <Button
-              tall
-              kind="done"
-              label={COPY.merge}
-              icon={GitMerge}
-              disabled={!look.canMerge}
-              onPress={() => setConfirm("merge")}
-              testID="pr-merge"
-            />
-          )}
+          ) : null}
         </>
       )}
       <Button tall kind="secondary" label="Open on GitHub" onPress={() => open(pr.url)} testID="pr-open" />
-    </Sheet>
+    </ScrollView>
   );
 }
-
-/** The strip's one line: the conflicts, or the turn still resolving once they cleared. */
-const conflictText = (view: ConflictView) => view.line ?? "Resolving conflicts…";
 
 /**
  * The conflict line, its files and the resolve buttons. No confirm: the Host
@@ -623,7 +617,7 @@ function ConflictBlock({
 
 function CheckRow({ check }: { check: PrCheckItem }) {
   const theme = useTheme();
-  const [glyph, color] = CHECK_GLYPH[check.state];
+  const [glyph, color, word] = CHECK_LOOK[check.state];
   return (
     <Pressable
       accessibilityRole="link"
@@ -632,40 +626,55 @@ function CheckRow({ check }: { check: PrCheckItem }) {
       onPress={() => open(check.link)}
       style={({ pressed }) => [styles.check, { borderBottomColor: theme.line }, pressed && { backgroundColor: theme.surface }]}
     >
-      <T variant="mono" color={color(theme)} style={styles.glyph}>
-        {glyph}
-      </T>
-      <T variant="mono" numberOfLines={1} style={styles.flex}>
-        {check.workflow ? `${check.workflow} / ${check.name}` : check.name}
-      </T>
+      <View style={styles.glyph}>
+        {check.state === "pending" ? (
+          <StatusDot state="work" />
+        ) : (
+          <T variant="mono" color={color(theme)}>
+            {glyph}
+          </T>
+        )}
+      </View>
+      <View style={styles.flex}>
+        <T variant="mono" numberOfLines={1}>
+          {check.workflow ? `${check.workflow} / ${check.name}` : check.name}
+        </T>
+        <T variant="monoSm" color={theme.mut}>
+          {word}
+        </T>
+      </View>
       {check.link ? <Icon icon={ChevronRight} color={theme.faint} size={14} /> : null}
     </Pressable>
   );
 }
 
+const PILL_DOT = 7;
+
 const styles = StyleSheet.create({
-  strip: {
-    minHeight: 34,
+  flex: { flex: 1 },
+  pill: {
+    height: 22,
+    maxWidth: 220,
     flexDirection: "row",
     alignItems: "center",
-    gap: space.sm,
-    paddingHorizontal: space.lg,
-    paddingVertical: space.xxs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+    paddingHorizontal: 9,
+    borderRadius: radius.full,
   },
-  prName: { flexShrink: 1 },
-  pill: { height: 20, borderRadius: radius.full, paddingHorizontal: space.sm, justifyContent: "center" },
-  flex: { flex: 1 },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  checks: { maxHeight: 240 },
+  pillDot: { width: PILL_DOT, height: PILL_DOT, borderRadius: PILL_DOT / 2 },
+  pillText: { fontFamily: fonts.sansSemi, fontSize: 12, flexShrink: 1 },
+  panel: { gap: space.md, padding: space.lg },
+  tags: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  tag: { height: 22, borderRadius: radius.full, paddingHorizontal: space.sm, justifyContent: "center" },
   files: { maxHeight: 160 },
   file: { paddingVertical: space.xs },
   check: {
-    minHeight: 44,
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     gap: space.sm,
+    paddingVertical: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  glyph: { width: 16, textAlign: "center" },
+  glyph: { width: 16, alignItems: "center" },
 });

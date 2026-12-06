@@ -1,6 +1,6 @@
 // A worktree's pull request as the Host follows it on GitHub (DESIGN.md,
-// Session strip → PR strip): what the strip, the branch chip's badge and the
-// PR sheet say about it, and a refused merge in words. The phone never asks
+// Screen 5): what the session header's pill, the branch chip's badge and the
+// PR panel say about it, which actions the panel offers, and a refused merge in words. The phone never asks
 // GitHub; the Host's feed keeps `HostState.prs` current, and Merge goes to the
 // Host pinned to the head shown here, or Auto-merge leaves the merge to GitHub
 // once its requirements are met. Once merged, Continue moves the worktree to a
@@ -173,12 +173,6 @@ export function withPrompt(draft: string, prompt: string): string {
 /** Under Merge #n: what it does. */
 export function mergeNote(pr: PrState): string {
   return `${pr.merge.method ? METHOD_LABELS[pr.merge.method] : COPY.merge} into ${pr.base}. The branch stays.`;
-}
-
-/** What a screen reader says for the strip: the counts only while open. */
-export function prLabel(number: number, look: PrLook): string {
-  const label = `Pull request #${number}, ${look.status}`;
-  return look.settled ? label : `${label}. ${look.checks}`;
 }
 
 /** The branch chip's badge: `#12` in the PR's tone; null without a PR. */

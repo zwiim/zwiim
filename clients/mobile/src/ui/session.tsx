@@ -2,7 +2,7 @@
 // transcript's rows, the Now bar and the composer. They draw what they are
 // given; the screen decides what that is.
 
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from "react-native";
 import {
   basename,
@@ -1496,6 +1496,7 @@ export function Composer({
   status,
   onStop,
   stopping,
+  focusRequest = 0,
 }: {
   value: string;
   onChange(text: string): void;
@@ -1526,8 +1527,14 @@ export function Composer({
   /** A turn runs: a red stop ends it. */
   onStop?(): void;
   stopping?: boolean;
+  /** Raised to put the cursor in the input: text was just put there for the user to send. */
+  focusRequest?: number;
 }) {
   const theme = useTheme();
+  const input = useRef<TextInput>(null);
+  useEffect(() => {
+    if (focusRequest) input.current?.focus();
+  }, [focusRequest]);
   const can = !disabled && !sending && (value.trim().length > 0 || files.length > 0 || !!transcript);
   const buttons = composerButtons({ canSend: can, canStop: !!onStop && !sending });
   const [caret, setCaret] = useState(value.length);
@@ -1628,6 +1635,7 @@ export function Composer({
         onClose={() => setBrowsing(false)}
       />
       <TextInput
+        ref={input}
         value={value}
         onChangeText={change}
         onSelectionChange={(e) => {

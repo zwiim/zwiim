@@ -1,8 +1,9 @@
-// A session (DESIGN.md, Screen 5), pushed over the Host shell: one header row
-// (back; the session strip: its worktree and the sessions there, switched in
-// place; `⋯`), the PR strip under it following the worktree branch's pull
-// request, the transcript as the agent writes it, and the composer with what
-// the agent is doing now. The request it waits on is answered here as on the
+// A session (DESIGN.md, Screen 5), pushed over the Host shell: the header
+// (back; the title over `workspace · ⎇ worktree ▾`, which switches worktree,
+// and the PR pill; `⋯`), the session strip under it when the worktree has more
+// than one session, the transcript as the agent writes it, and the composer
+// with what the agent is doing now. The side button over the transcript opens
+// the worktree's tools in a drawer: Changes, Files, Terminal and the PR. The request it waits on is answered here as on the
 // Sessions tab. Everything on screen is the host's: a message shows once the
 // host echoes it, and Stop holds until the host ends the turn. The `⋯` menu
 // names the session, shows its context and holds Stop agent, which ends the
@@ -47,7 +48,7 @@ import { fileScreen, openTarget } from "../preview/model";
 import { useCurrentHost, useHostState, useKeyboardShown, useNow } from "../app/hooks";
 import { useRootNavigation, type RootStack } from "../app/navigation";
 import { connectionText } from "../host/status";
-import { prHeader } from "../host/pr";
+import { prHeader, withPrompt } from "../host/pr";
 import { contextLabel, terminalsIn } from "../host/workspace";
 import { canDragSideButton } from "../sessions/side-button";
 import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
@@ -82,7 +83,7 @@ import { offeredCommands } from "../sessions/commands";
 import { agentName, lockedNote } from "../sessions/controls";
 import { currentHost } from "../services";
 import { Button, EmptyState, Sheet, SkeletonRows, T } from "../ui/components";
-import { ChevronLeft, Ellipsis, FileDiff, Folder, GitPullRequest, Icon, SquareTerminal } from "../ui/icons";
+import { ChevronDown, ChevronLeft, Ellipsis, FileDiff, Folder, GitPullRequest, Icon, SquareTerminal } from "../ui/icons";
 import { Markdown } from "../ui/markdown";
 import {
   AgentImageChip,
@@ -115,11 +116,12 @@ import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
 import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionControls";
-import { PrStrip, toneColor } from "./PrStrip";
+import { PrPanel, PrPill, toneColor, usePr } from "./PrPanel";
 import { useChanges } from "./FilesScreens";
 import { SideButton, type Tool, type WorktreeTool } from "./SideButton";
 import { ChangesPanel, FilesPanel, TerminalPanel, WorktreeDrawer } from "./WorktreeDrawer";
 import { SessionStrip } from "./SessionStrip";
+import { WorkspaceTree } from "./workspaces";
 import { COPY, MS_PER_SECOND } from "../constants";
 
 /** When this phone first saw each running turn; the protocol carries no times. */
@@ -174,7 +176,17 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   useEffect(() => setTool(null), [worktree?.workspace_id]);
   const conflicts = worktree ? conflictView(state, worktree.workspace_id, session_id) : null;
   const prEntry = worktree ? state.prs[worktree.workspace_id] : undefined;
-  const head = prHeader(prEntry?.pr ?? null, conflicts, !!prEntry?.error, connected);
+  // The pill and the PR panel read one PR, with what this phone just did to it.
+  const prOverrides = usePr(worktree?.workspace_id ?? "", prEntry);
+  const head = prHeader(prOverrides.pr, conflicts, !!prEntry?.error, connected);
+  const [switching, setSwitching] = useState(false);
+  // Put into the composer, not sent: Live re-reads the draft and puts the cursor there.
+  const [draftRevision, setDraftRevision] = useState(0);
+  const askFix = (prompt: string) => {
+    currentHost.setDraft(session_id, withPrompt(currentHost.draft(session_id), prompt));
+    setDraftRevision((r) => r + 1);
+    setTool(null);
+  };
   const prColor = head.pill ? toneColor(head.pill.tone, theme) : null;
   const changed = changes.data?.items.length ?? 0;
   const terminalRunning = workspace ? terminalsIn(state.terminals, workspace.workspace_id).some((t) => t.alive) : false;
@@ -185,6 +197,11 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     ...(head.tool ? [{ tool: "pr" as const, label: head.tool, icon: GitPullRequest, dot: prColor }] : []),
   ];
   const showButton = !!item && !!workspace && !keyboard;
+  const where = worktree
+    ? [contextLabel(state.workspaces, worktree.workspace_id)?.workspace, worktree.label, worktree.removed ? "removed" : null]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
   const here = worktree?.sessions.length ?? 0;
   const drawerSubtitle = [
     contextLabel(state.workspaces, workspace?.workspace_id ?? null)?.workspace,
@@ -252,6 +269,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         onOpenFile={openFile}
         resettable={canReset(workspace)}
         continueBlocked={blocked}
+        draftRevision={draftRevision}
         listInsetRight={showButton ? sideButton.width + space.xs : 0}
         overlay={
           showButton ? (
@@ -275,19 +293,29 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         <Pressable accessibilityRole="button" accessibilityLabel={COPY.back} onPress={back} style={styles.back} testID="session-back">
           <Icon icon={ChevronLeft} color={theme.fg} size={24} />
         </Pressable>
-        {worktree && item ? (
-          <SessionStrip
-            worktree={worktree}
-            session_id={session_id}
-            onOpen={open}
-            onNew={() => startIn(worktree.workspace_id)}
-            onWorktree={toWorktree}
-          />
-        ) : (
-          <T variant="headline" numberOfLines={1} style={styles.headerText} testID="session-title">
+        <View style={styles.headerText}>
+          <T variant="headline" numberOfLines={1} testID="session-title">
             {item?.title ?? (waiting ? "Starting…" : "Session")}
           </T>
-        )}
+          {worktree && item ? (
+            <View style={styles.subtitle}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${where}. Switch worktree`}
+                onPress={() => setSwitching(true)}
+                hitSlop={{ top: 11, bottom: 11 }}
+                style={styles.where}
+                testID="session-worktree"
+              >
+                <T variant="callout" color={theme.mut} numberOfLines={1} ellipsizeMode="middle" style={styles.whereText}>
+                  {where}
+                </T>
+                <Icon icon={ChevronDown} color={theme.faint} size={14} />
+              </Pressable>
+              {head.pill && workspace ? <PrPill look={head.pill} onPress={() => setTool("pr")} /> : null}
+            </View>
+          ) : null}
+        </View>
         {item ? (
           <Pressable
             accessibilityRole="button"
@@ -300,17 +328,19 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
           </Pressable>
         ) : null}
       </View>
-      {worktree && item ? (
-        <PrStrip
-          workspace_id={worktree.workspace_id}
-          entry={state.prs[worktree.workspace_id]}
-          workspace={state.workspaces?.find((w) => w.workspace_id === worktree.workspace_id)}
-          compat={connection?.compat ?? null}
-          conflicts={conflictView(state, worktree.workspace_id, session_id)}
-          connected={connected}
-          hostName={name}
-        />
+      {worktree && item && worktree.sessions.length > 1 ? (
+        <SessionStrip worktree={worktree} session_id={session_id} onOpen={open} onNew={() => startIn(worktree.workspace_id)} />
       ) : null}
+      <Sheet visible={switching} onClose={() => setSwitching(false)}>
+        <WorkspaceTree
+          title="Switch worktree"
+          selected={worktree?.workspace_id ?? null}
+          onChoose={(id) => {
+            setSwitching(false);
+            if (id !== worktree?.workspace_id) toWorktree(id);
+          }}
+        />
+      </Sheet>
       {body}
       {workspace && worktree ? (
         <WorktreeDrawer
@@ -330,7 +360,20 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
                 active={active}
               />
             ),
-            pr: () => <EmptyState glyph="#" title="Pull request" body="Coming in the next step." />,
+            pr: () => (
+              <PrPanel
+                workspace_id={workspace.workspace_id}
+                overrides={prOverrides}
+                entry={prEntry}
+                workspace={workspace}
+                compat={connection?.compat ?? null}
+                conflicts={conflicts}
+                connected={connected}
+                hostName={name}
+                canAsk={!!item && connected}
+                onAskFix={askFix}
+              />
+            ),
           }}
         />
       ) : null}
@@ -352,6 +395,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         live={!!item?.live}
         connected={connected}
         onStopAgent={() => setStopAgent(true)}
+        onNewSession={worktree && !worktree.removed ? () => startIn(worktree.workspace_id) : undefined}
       />
       <SessionOptionsSheet
         key={`options-${session_id}`}
@@ -463,6 +507,7 @@ function Live({
   continueBlocked,
   overlay,
   listInsetRight = 0,
+  draftRevision = 0,
 }: {
   item: SessionItem;
   view: SessionView | undefined;
@@ -481,6 +526,8 @@ function Live({
   overlay?: ReactNode;
   /** Room kept on the right of the transcript for what `overlay` puts there. */
   listInsetRight?: number;
+  /** Raised when the draft was changed for the user (Ask the agent to fix it): read it again and focus. */
+  draftRevision?: number;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -515,6 +562,9 @@ function Live({
 
   // Kept per session by the host's controller, so switching tabs never loses it.
   const [draft, setDraftState] = useState(() => currentHost.draft(session_id));
+  useEffect(() => {
+    if (draftRevision) setDraftState(currentHost.draft(session_id));
+  }, [draftRevision]);
   const setDraft = (text: string) => {
     currentHost.setDraft(session_id, text);
     setDraftState(text);
@@ -961,6 +1011,7 @@ function Live({
           status={<Ticking on={ticking}>{nowBar}</Ticking>}
           onStop={running && connected ? () => void stop() : undefined}
           stopping={stopping}
+          focusRequest={draftRevision}
         />
       </View>
       <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={pick} onClosed={openPicker} />
@@ -1353,7 +1404,10 @@ const styles = StyleSheet.create({
   },
   back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   more: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  headerText: { flex: 1 },
+  headerText: { flex: 1, minWidth: 0, paddingVertical: space.xs },
+  subtitle: { flexDirection: "row", alignItems: "center", gap: space.sm, overflow: "hidden" },
+  where: { flexDirection: "row", alignItems: "center", gap: space.xxs, flexShrink: 1, minWidth: 0 },
+  whereText: { flexShrink: 1 },
   dim: { opacity: 0.6 },
   list: { paddingHorizontal: space.lg },
   headerStack: { gap: space.sm, paddingBottom: space.md },

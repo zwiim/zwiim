@@ -53,7 +53,7 @@ import { fonts, radius, space, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { CloneCards, GithubProjects, NewWorkspaceChooser, useCanClone, useStartedClones } from "./github";
 import { useHostName } from "./HostFrame";
-import { toneColor } from "./PrStrip";
+import { toneColor } from "./PrPanel";
 import { RemoveWorkspace, RemoveWorktree } from "./RemoveWorktree";
 import { Failure, GroupActions, moveStep, RepositoryActions, useLayoutWrite, type GroupStep, type RepositoryStep } from "./WorkspaceActions";
 import { COPY } from "../constants";

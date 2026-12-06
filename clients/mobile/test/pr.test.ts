@@ -12,7 +12,6 @@ import {
   prAuto,
   prBadge,
   prErrorText,
-  prLabel,
   prHeader,
   prLook,
   prPanelActions,
@@ -64,13 +63,6 @@ describe("pull request look", () => {
     expect(prLook(blocked, true)).toMatchObject({ canMerge: false, reason: "Waiting for required checks or review" });
     expect(prLook(pr(), false)).toMatchObject({ canMerge: false, reason: "Not connected to the Host" });
     expect(prLook(pr({ merge: { ...pr().merge, method: null, methods: [] } }), true).method).toBeNull();
-  });
-
-  it("reads the strip aloud without stale counts once merged", () => {
-    const running = pr({ checks: checks({ pending: 2, passed: 0 }) });
-    expect(prLabel(12, prLook(running, true))).toBe("Pull request #12, Checks running. 2 running");
-    expect(prLabel(12, prLook({ ...running, state: "merged" }, true))).toBe("Pull request #12, Merged");
-    expect(prLabel(12, prLook({ ...running, state: "closed" }, true))).toBe("Pull request #12, Closed");
   });
 
   it("counts checks failed first", () => {

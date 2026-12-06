@@ -1,37 +1,31 @@
-// The session strip (DESIGN.md, Screen 5): in a session's header row, the
-// other sessions of its worktree, so switching between tasks in one worktree
-// is a tap. `⎇ fix-auth ▾` switches worktree (its sessions, or New session
-// when it has none); the tabs are its sessions, oldest first, the one on
-// screen marked; `+` starts another there. Tabs swap the session in place,
-// they don't stack screens. Files keeps its own selection throughout.
+// The session strip (DESIGN.md, Screen 5): under a session's header when its
+// worktree has more than one session, the others, so switching between tasks
+// in one worktree is a tap. The tabs are its sessions, oldest first, the one
+// on screen marked; `+` starts another there. Tabs swap the session in place,
+// they don't stack screens.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { sessionLook, type SessionItem } from "../sessions/model";
 import type { WorktreeSessions } from "../sessions/worktree";
-import { Sheet, StatusDot, T } from "../ui/components";
-import { ChevronDown, Icon, Plus } from "../ui/icons";
+import { StatusDot, T } from "../ui/components";
+import { Icon, Plus } from "../ui/icons";
 import { radius, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
-import { WorkspaceTree } from "./workspaces";
 
 export function SessionStrip({
   worktree,
   session_id,
   onOpen,
   onNew,
-  onWorktree,
 }: {
   worktree: WorktreeSessions;
   session_id: string;
   onOpen(session_id: string): void;
   onNew(): void;
-  /** Another worktree was chosen. */
-  onWorktree(workspace_id: string): void;
 }) {
   const theme = useTheme();
-  const [switching, setSwitching] = useState(false);
   const scroll = useRef<ScrollView>(null);
   const tabs = useRef(new Map<string, { x: number; width: number }>());
   const shown = useRef(0);
@@ -49,26 +43,6 @@ export function SessionStrip({
 
   return (
     <View style={styles.strip} accessibilityRole="tablist" testID="session-strip">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Worktree ${worktree.label}${worktree.removed ? ", removed" : ""}. Switch worktree`}
-        onPress={() => setSwitching(true)}
-        hitSlop={{ top: 7, bottom: 7 }}
-        style={({ pressed }) => [styles.worktree, { backgroundColor: pressed ? theme.raised : theme.surface }]}
-        testID="strip-worktree"
-      >
-        <T
-          variant="mono"
-          color={worktree.removed ? theme.faint : theme.mut}
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          style={styles.worktreeText}
-        >
-          {worktree.label}
-          {worktree.removed ? " · removed" : ""}
-        </T>
-        <Icon icon={ChevronDown} color={theme.faint} size={14} />
-      </Pressable>
       <View style={styles.flex}>
       <ScrollView
         ref={scroll}
@@ -118,16 +92,6 @@ export function SessionStrip({
           <Icon icon={Plus} color={theme.mut} size={18} />
         </Pressable>
       )}
-      <Sheet visible={switching} onClose={() => setSwitching(false)}>
-        <WorkspaceTree
-          title="Switch worktree"
-          selected={worktree.workspace_id}
-          onChoose={(id) => {
-            setSwitching(false);
-            if (id !== worktree.workspace_id) onWorktree(id);
-          }}
-        />
-      </Sheet>
     </View>
   );
 }
@@ -170,20 +134,9 @@ function Tab({
 }
 
 const styles = StyleSheet.create({
-  strip: { flex: 1, minWidth: 0, height: 44, flexDirection: "row", alignItems: "center" },
-  worktree: {
-    height: 30,
-    maxWidth: 118,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xxs,
-    paddingLeft: space.sm + 2,
-    paddingRight: space.xs + 2,
-    borderRadius: radius.full,
-  },
-  worktreeText: { flexShrink: 1 },
+  strip: { height: 44, flexDirection: "row", alignItems: "center", paddingLeft: space.sm, paddingRight: space.xs },
   fade: { position: "absolute", right: 0, top: 0, bottom: 0 },
-  tabs: { alignItems: "center", gap: space.xs, paddingLeft: space.xs, paddingRight: space.lg },
+  tabs: { alignItems: "center", gap: space.xs, paddingRight: space.lg },
   tab: {
     height: 32,
     maxWidth: 176,

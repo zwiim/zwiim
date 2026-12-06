@@ -28,7 +28,7 @@ import { agentNote, choiceLabel, offeredAgents } from "../sessions/start";
 import { useCurrentHost, useHostState } from "../app/hooks";
 import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
-import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, Icon, ListChecks, Search, Shield, ShieldOff, X, Zap } from "../ui/icons";
+import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, Icon, ListChecks, Plus, Search, Shield, ShieldOff, X, Zap } from "../ui/icons";
 import { SlideSwitch } from "../ui/slide-switch";
 import { PRESSED_OPACITY, radius, space, type, type Palette } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
@@ -502,6 +502,7 @@ export function SessionMenuSheet({
   live,
   connected,
   onStopAgent,
+  onNewSession,
 }: {
   visible: boolean;
   onClose(): void;
@@ -513,10 +514,13 @@ export function SessionMenuSheet({
   live: boolean;
   connected: boolean;
   onStopAgent(): void;
+  /** Another session in this worktree; absent when nothing new can start there. */
+  onNewSession?(): void;
 }) {
   const theme = useTheme();
   const [context, setContext] = useState(false);
   const stopNext = useRef(false);
+  const newNext = useRef(false);
   const close = () => {
     setContext(false);
     onClose();
@@ -526,6 +530,10 @@ export function SessionMenuSheet({
       visible={visible}
       onClose={close}
       onClosed={() => {
+        if (newNext.current) {
+          newNext.current = false;
+          onNewSession?.();
+        }
         if (!stopNext.current) return;
         stopNext.current = false;
         onStopAgent();
@@ -555,6 +563,18 @@ export function SessionMenuSheet({
           <Icon icon={ChevronRight} color={theme.faint} size={14} />
         </Pressable>
       )}
+      {onNewSession ? (
+        <Button
+          kind="secondary"
+          label="New session here"
+          icon={Plus}
+          onPress={() => {
+            newNext.current = true;
+            close();
+          }}
+          testID="session-new-here"
+        />
+      ) : null}
       {live ? (
         <Button
           kind="destructive"
