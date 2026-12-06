@@ -9,6 +9,7 @@ import { AppState, Linking, Platform, useColorScheme } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { DarkTheme, DefaultTheme, NavigationContainer, type InitialState } from "@react-navigation/native";
 import { createNativeStackNavigator, type NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -44,6 +45,8 @@ const Stack = createNativeStackNavigator<RootStack>();
 const PAD_CONTENT = Platform.OS === "ios" && Platform.isPad
   ? { width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" } as const
   : undefined;
+/** Gesture handlers need a root view that fills the window. */
+const ROOT = { flex: 1 } as const;
 
 const dev: typeof import("./src/dev/DevScreen") | null = __DEV__ ? require("./src/dev/DevScreen") : null;
 
@@ -151,36 +154,38 @@ export default function App() {
   if (!ready) return null;
 
   return (
-    <SafeAreaProvider>
-      {devMode && dev ? (
-        <dev.default link={devLink} />
-      ) : (
-        <AccountScope.Provider value={scope}>
-          <NavigationContainer theme={navTheme} initialState={initialState}>
-            <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: PAD_CONTENT }}>
-              {!account ? (
-                <Stack.Screen name="SignIn">{() => <SignInScreen onSignedIn={setAccount} />}</Stack.Screen>
-              ) : (
-                <>
-                  <Stack.Screen name="Hosts" component={HostsScreen} />
-                  <Stack.Screen name="Host" component={HostShell} />
-                  <Stack.Screen name="Session" component={SessionScreen} />
-                  <Stack.Screen name="NewSession" component={NewSessionScreen} />
-                  <Stack.Screen name="Changes" component={ChangesScreen} />
-                  <Stack.Screen name="File" component={FileScreen} />
-                  <Stack.Screen name="Preview" component={PreviewScreen} />
-                  <Stack.Screen name="Diff" component={DiffScreen} />
-                  <Stack.Screen name="TerminalView" component={TerminalScreenView} />
-                  <Stack.Screen name="BrowseMac" component={BrowseMacScreen} />
-                  <Stack.Screen name="Pair" component={PairRoute} options={{ presentation: "fullScreenModal", contentStyle: undefined }} />
-                </>
-              )}
-            </Stack.Navigator>
-          </NavigationContainer>
-        </AccountScope.Provider>
-      )}
-      <StatusBar style="auto" />
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={ROOT}>
+      <SafeAreaProvider>
+        {devMode && dev ? (
+          <dev.default link={devLink} />
+        ) : (
+          <AccountScope.Provider value={scope}>
+            <NavigationContainer theme={navTheme} initialState={initialState}>
+              <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: PAD_CONTENT }}>
+                {!account ? (
+                  <Stack.Screen name="SignIn">{() => <SignInScreen onSignedIn={setAccount} />}</Stack.Screen>
+                ) : (
+                  <>
+                    <Stack.Screen name="Hosts" component={HostsScreen} />
+                    <Stack.Screen name="Host" component={HostShell} />
+                    <Stack.Screen name="Session" component={SessionScreen} />
+                    <Stack.Screen name="NewSession" component={NewSessionScreen} />
+                    <Stack.Screen name="Changes" component={ChangesScreen} />
+                    <Stack.Screen name="File" component={FileScreen} />
+                    <Stack.Screen name="Preview" component={PreviewScreen} />
+                    <Stack.Screen name="Diff" component={DiffScreen} />
+                    <Stack.Screen name="TerminalView" component={TerminalScreenView} />
+                    <Stack.Screen name="BrowseMac" component={BrowseMacScreen} />
+                    <Stack.Screen name="Pair" component={PairRoute} options={{ presentation: "fullScreenModal", contentStyle: undefined }} />
+                  </>
+                )}
+              </Stack.Navigator>
+            </NavigationContainer>
+          </AccountScope.Provider>
+        )}
+        <StatusBar style="auto" />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 
