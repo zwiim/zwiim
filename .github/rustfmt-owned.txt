@@ -17,6 +17,9 @@ runtime/host/src/adapters/tests.rs
 runtime/host/src/adapters/verify.rs
 runtime/host/src/agent_ui.rs
 runtime/host/src/agent_ui/calc.rs
+runtime/host/src/agent_ui/catalog.rs
+runtime/host/src/agent_ui/validate.rs
+runtime/host/src/agent_ui/validate/tests.rs
 runtime/host/src/agent_auth.rs
 runtime/host/src/agent_auth/opencode.rs
 runtime/host/src/agent_auth/tests.rs
