@@ -127,7 +127,6 @@ export function useAppView(
           resize: (h) => !gone && setHeight(Math.round(Math.min(APP_HEIGHT.max, Math.max(APP_HEIGHT.min, h)))),
           openLink: askLink,
           draft: (text) => !gone && drafts.current(text),
-          blocked: (origin) => void controller.reportConnectorUiBlocked(instanceId, origin).catch(() => {}),
           displayMode: (requested) => {
             if (!gone && (requested === "fullscreen" || requested === "inline")) {
               displays.current.setExpanded(requested === "fullscreen");

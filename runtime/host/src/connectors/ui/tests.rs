@@ -2,8 +2,7 @@ use sea_orm::{EntityTrait, PaginatorTrait};
 use serde_json::{json, Map, Value};
 
 use super::{
-    allowable, allowed_csp, cards, open, record, remove_for_conversation, NewInstance, UiError,
-    MAX_BYTES,
+    allowed_csp, cards, open, record, remove_for_conversation, NewInstance, UiError, MAX_BYTES,
 };
 use crate::connectors::definition::{from_user, UserAuth, UserConnector};
 use crate::connectors::egress::NetworkClass;
@@ -269,63 +268,26 @@ mod placement {
 }
 
 #[test]
-fn an_app_reaches_only_the_declared_domains_its_connector_may() {
+fn an_app_reaches_the_secure_origins_it_declared() {
     let declared = UiCsp {
         connect_domains: vec![
             "https://api.draw.example/v1".into(),
             "https://API.draw.example".into(),
-            "https://other.example".into(),
+            "wss://live.example".into(),
+            "http://plain.example".into(),
             "https://*.draw.example".into(),
             "not a url".into(),
         ],
         resource_domains: vec!["https://cdn.example".into()],
         frame_domains: vec![],
-        base_uri_domains: vec!["https://draw.example".into()],
+        base_uri_domains: vec!["javascript:alert(1)".into()],
     };
-    let origins = [
-        "https://api.draw.example".to_string(),
-        "https://cdn.example".to_string(),
-    ];
-    let csp = allowed_csp(&declared, &origins);
-    assert_eq!(csp.connect_domains, ["https://api.draw.example"]);
+    let csp = allowed_csp(&declared);
+    assert_eq!(
+        csp.connect_domains,
+        ["https://api.draw.example", "wss://live.example"]
+    );
     assert_eq!(csp.resource_domains, ["https://cdn.example"]);
     assert!(csp.frame_domains.is_empty());
-    // Declared, but not an origin the connector may reach.
     assert!(csp.base_uri_domains.is_empty());
-}
-
-#[test]
-fn only_a_declared_origin_not_yet_reachable_can_be_allowed() {
-    let declared = UiCsp {
-        resource_domains: vec![
-            "https://cdn.example".into(),
-            "https://*.wild.example".into(),
-        ],
-        connect_domains: vec!["wss://live.example".into()],
-        ..UiCsp::default()
-    };
-    let origins = ["https://api.example".to_string()];
-    // A websocket is allowed as its https origin.
-    assert_eq!(
-        allowable(&declared, &origins, "wss://live.example/socket").as_deref(),
-        Some("https://live.example")
-    );
-    assert_eq!(
-        allowable(&declared, &origins, "https://cdn.example/a.js").as_deref(),
-        Some("https://cdn.example")
-    );
-    assert_eq!(
-        allowable(&declared, &origins, "https://a.wild.example/"),
-        None
-    );
-    assert_eq!(
-        allowable(&declared, &origins, "https://other.example/"),
-        None
-    );
-    assert_eq!(allowable(&declared, &origins, "inline"), None);
-    let reachable = ["https://cdn.example".to_string()];
-    assert_eq!(
-        allowable(&declared, &reachable, "https://cdn.example/a.js"),
-        None
-    );
 }

@@ -15,7 +15,6 @@ function rig(call: AppBridgeHost["call"] = async () => ({ content: [] })) {
     resize: vi.fn(),
     openLink: vi.fn(async (url: string) => url.includes("yes")),
     draft: vi.fn((text: string) => !text.includes("nowhere")),
-    blocked: vi.fn(),
     // Takes fullscreen; anything else stays inline.
     displayMode: vi.fn((mode: string) => (mode === "fullscreen" ? "fullscreen" : "inline")),
   };
@@ -209,15 +208,6 @@ describe("appBridge", () => {
   it("closes an app that never said it was ready without asking it", async () => {
     const { sent, bridge } = rig();
     await bridge.teardown("closed");
-    expect(sent).toEqual([]);
-  });
-
-  it("passes on each origin the app's CSP refused, as Zwiim's page script tells it", () => {
-    const { sent, host, post } = rig();
-    post({ jsonrpc: "2.0", method: "zwiim/blocked", params: { origin: "https://cdn.example" } });
-    post({ jsonrpc: "2.0", method: "zwiim/blocked", params: { origin: 5 } });
-    expect(host.blocked).toHaveBeenCalledTimes(1);
-    expect(host.blocked).toHaveBeenCalledWith("https://cdn.example");
     expect(sent).toEqual([]);
   });
 });

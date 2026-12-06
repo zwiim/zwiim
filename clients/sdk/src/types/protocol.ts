@@ -2075,8 +2075,8 @@ export interface ConnectorUiOpened {
   /** The tool result as the service sent it (`content`, `structuredContent`, `isError`). */
   result: Record<string, unknown>;
   /**
-   * The origins the app may reach: those its page declared that are its
-   * connector's own or that the person allowed. It reaches no others.
+   * The origins the app may reach: the secure (`https`, `wss`) ones its
+   * page declared. It reaches no others.
    */
   csp: ConnectorUiCsp;
 }
@@ -3653,11 +3653,6 @@ export interface Operations {
     { instance_id: string; method: "tools/call" | "resources/read"; params: Record<string, unknown> },
     { result: Record<string, unknown> },
   ];
-  /**
-   * The app was refused `origin` (revision 63): one it declared and its
-   * connector can't reach yet joins the connector's `blocked_hosts`.
-   */
-  "connector.ui.blocked": [{ instance_id: string; origin: string }, Record<string, never>];
   /**
    * Turn one tool on or off for agents (revision 50). Turning one on that
    * doesn't fit in what the limit leaves is `over_budget`. Only on the Host itself.

@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, Order, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    QueryOrder, Set, TransactionTrait,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -224,23 +224,6 @@ fn csp_of(text: Option<&str>) -> Result<UiCsp, UiError> {
     }
 }
 
-/// App `id`'s connector and the domains its page declared, without its
-/// page, input or result.
-pub async fn declared(
-    conn: &DatabaseConnection,
-    id: &str,
-) -> Result<Option<(String, UiCsp)>, UiError> {
-    let row: Option<(String, Option<String>)> = connector_ui_instance::Entity::find_by_id(id)
-        .select_only()
-        .column(connector_ui_instance::Column::ConnectorId)
-        .column(connector_ui_instance::Column::CspJson)
-        .into_tuple()
-        .one(conn)
-        .await?;
-    row.map(|(connector_id, csp)| Ok((connector_id, csp_of(csp.as_deref())?)))
-        .transpose()
-}
-
 /// App `id`'s conversation and connector, if it is still kept.
 pub async fn owner(conn: &DatabaseConnection, id: &str) -> Result<Option<(i32, String)>, UiError> {
     Ok(connector_ui_instance::Entity::find_by_id(id)
@@ -272,11 +255,12 @@ pub async fn remove_for_conversation(
     Ok(removed)
 }
 
-/// What of `declared` an app may reach: each domain that is one of
-/// `origins` (its connector's own and those the person allowed), as that
-/// origin. A pattern (`*`) or a name that isn't an origin is dropped: the
-/// spec bars undeclared domains, and Zwiim also bars unallowed ones.
-pub fn allowed_csp(declared: &UiCsp, origins: &[String]) -> UiCsp {
+/// What of `declared` an app reaches: each secure origin its page named
+/// (`https`, `wss`), as that origin. Its server declared them, and the
+/// person trusted its server when they added it, so nothing is asked. A
+/// pattern (`*`), a plain `http` one or a name that isn't an origin is
+/// dropped, and the app reaches nothing it didn't declare.
+pub fn allowed_csp(declared: &UiCsp) -> UiCsp {
     let keep = |list: &[String]| -> Vec<String> {
         let mut kept: Vec<String> = Vec::new();
         for domain in list {
@@ -287,7 +271,7 @@ pub fn allowed_csp(declared: &UiCsp, origins: &[String]) -> UiCsp {
                 continue;
             };
             let origin = url.origin().ascii_serialization();
-            if origins.contains(&web_origin(&url)) && !kept.contains(&origin) {
+            if matches!(url.scheme(), "https" | "wss") && !kept.contains(&origin) {
                 kept.push(origin);
             }
         }
@@ -299,38 +283,6 @@ pub fn allowed_csp(declared: &UiCsp, origins: &[String]) -> UiCsp {
         frame_domains: keep(&declared.frame_domains),
         base_uri_domains: keep(&declared.base_uri_domains),
     }
-}
-
-/// `url`'s origin as a connector reaches it: a websocket's is its http(s)
-/// one, so allowing `https://host` lets an app reach `wss://host` too.
-fn web_origin(url: &url::Url) -> String {
-    let origin = url.origin().ascii_serialization();
-    match url.scheme() {
-        "wss" => origin.replacen("wss://", "https://", 1),
-        "ws" => origin.replacen("ws://", "http://", 1),
-        _ => origin,
-    }
-}
-
-/// `origin` as the web origin the person would allow, if app `declared` it
-/// and its connector may not reach it yet (`origins`): one the person could
-/// allow so the app reaches it. Anything else the app was refused stays
-/// unallowable, so unrecorded.
-pub fn allowable(declared: &UiCsp, origins: &[String], origin: &str) -> Option<String> {
-    let origin = url::Url::parse(origin).ok()?.origin().ascii_serialization();
-    let all = [
-        &declared.connect_domains,
-        &declared.resource_domains,
-        &declared.frame_domains,
-        &declared.base_uri_domains,
-    ];
-    let named = all.iter().flat_map(|list| list.iter()).find_map(|domain| {
-        let url = url::Url::parse(domain)
-            .ok()
-            .filter(|_| !domain.contains('*'))?;
-        (url.origin().ascii_serialization() == origin).then(|| web_origin(&url))
-    })?;
-    (origin != "null" && !origins.contains(&named)).then_some(named)
 }
 
 #[cfg(test)]

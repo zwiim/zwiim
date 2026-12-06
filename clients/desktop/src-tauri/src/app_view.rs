@@ -2,7 +2,7 @@
 //! the main page, its page served from `zwiim-app://<instance>/` by this
 //! scheme to the main webview alone. The page's CSP sandboxes it (an opaque
 //! origin: no storage, no reach into Zwiim's page, no Tauri IPC key) and lets
-//! it reach only the origins the Host allowed it; it talks to Zwiim only by
+//! it reach only the secure origins its page declared; it talks to Zwiim only by
 //! `postMessage` to its parent.
 
 use std::borrow::Cow;
@@ -17,7 +17,7 @@ use url::Url;
 /// The webview apps are framed in.
 const MAIN: &str = "main";
 
-/// The origins an app may reach, by what for, as the Host allowed them
+/// The origins an app may reach, by what for, as the Host sent them
 /// (`connector.ui.open`'s `csp`).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -29,9 +29,8 @@ pub struct AppCsp {
 }
 
 /// Runs first in an app's page. WebRTC reaches the network outside any CSP,
-/// so the page loses it. Each origin the CSP refuses is told to Zwiim once,
-/// for the person to allow; the app could fake or hide these, so they only
-/// feed the connector's blocked hosts.
+/// so the page loses it (and [`no_webrtc`] takes it from every frame on
+/// macOS).
 const PRELUDE: &str = r#"<script>(() => {
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"]) {
     try {
@@ -39,14 +38,6 @@ const PRELUDE: &str = r#"<script>(() => {
       Object.defineProperty(window, name, { value: undefined, configurable: false });
     } catch {}
   }
-  const told = new Set();
-  addEventListener("securitypolicyviolation", (e) => {
-    let origin;
-    try { origin = new URL(e.blockedURI).origin; } catch { return; }
-    if (!/^(https?|wss?):/.test(origin) || told.has(origin)) return;
-    told.add(origin);
-    parent.postMessage({ jsonrpc: "2.0", method: "zwiim/blocked", params: { origin } }, "*");
-  });
 })();</script>"#;
 
 /// Turns WebRTC off for every frame of `window`'s webview: an app's page

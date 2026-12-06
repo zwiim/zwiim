@@ -114,127 +114,49 @@ async fn an_app_that_is_gone_is_not_found() {
 }
 
 /// Apps show on the Host's computer: a paired device gets no app's page,
-/// input or result, and reports nothing for one.
+/// input or result.
 #[tokio::test]
-async fn a_paired_device_neither_opens_an_app_nor_reports_for_it() {
+async fn a_paired_device_opens_no_app() {
     let h = host(false).await;
     let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
     let (id, _) = app_in(&h, conv).await;
     let device = bearer_device(&h, "dev-1").await;
 
-    for (op, body) in [
-        ("connector.ui.open", json!({ "instance_id": id })),
-        (
-            "connector.ui.blocked",
-            json!({ "instance_id": id, "origin": "https://cdn.example" }),
-        ),
-    ] {
-        let (status, body) = h.call_as(&device, op, body).await;
-        assert_eq!(status.as_u16(), 403, "{op}: {body}");
-        assert!(body.get("html").is_none(), "{op}: {body}");
-    }
+    let (status, body) = h
+        .call_as(&device, "connector.ui.open", json!({ "instance_id": id }))
+        .await;
+    assert_eq!(status.as_u16(), 403, "{body}");
+    assert!(body.get("html").is_none(), "{body}");
 }
 
 #[tokio::test]
-async fn an_app_reaches_the_declared_domains_its_connector_may() {
+async fn an_app_reaches_the_secure_origins_its_page_declared() {
     let h = host(false).await;
     let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
     let declared = UiCsp {
         connect_domains: vec![
-            "https://draw.example".into(),
-            "https://tracker.example".into(),
+            "https://draw.example/api".into(),
+            "wss://live.example".into(),
+            "http://plain.example".into(),
+            "https://*.wild.example".into(),
         ],
-        resource_domains: vec!["https://cdn.example".into()],
+        resource_domains: vec!["https://esm.sh".into()],
         ..UiCsp::default()
     };
-    let (id, connector) = app_declaring(&h, conv, &declared).await;
+    let (id, _) = app_declaring(&h, conv, &declared).await;
 
     let opened = h
         .ok("connector.ui.open", json!({ "instance_id": id }))
         .await;
-    // Its connector's own origin, declared; the rest not allowed yet.
+    // What its server declared, nothing to allow: as origins, https and
+    // wss only, no pattern.
     assert_eq!(
         opened["csp"],
         json!({
-            "connect_domains": ["https://draw.example"],
-            "resource_domains": [],
+            "connect_domains": ["https://draw.example", "wss://live.example"],
+            "resource_domains": ["https://esm.sh"],
             "frame_domains": [],
             "base_uri_domains": [],
         })
     );
-
-    crate::connectors::store::allow_endpoint(&h.state.db.conn, &connector, "https://cdn.example")
-        .await
-        .unwrap();
-    let opened = h
-        .ok("connector.ui.open", json!({ "instance_id": id }))
-        .await;
-    assert_eq!(
-        opened["csp"]["resource_domains"],
-        json!(["https://cdn.example"])
-    );
-    assert_eq!(
-        opened["csp"]["connect_domains"],
-        json!(["https://draw.example"])
-    );
-}
-
-#[tokio::test]
-async fn a_declared_origin_an_app_was_refused_waits_to_be_allowed() {
-    let h = host(false).await;
-    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
-    let declared = UiCsp {
-        resource_domains: vec!["https://cdn.example".into()],
-        connect_domains: vec![
-            "https://draw.example".into(),
-            "wss://live.example".into(),
-            "http://plain.example".into(),
-        ],
-        ..UiCsp::default()
-    };
-    let (id, connector) = app_declaring(&h, conv, &declared).await;
-    let blocked = |origin: &'static str| {
-        h.ok(
-            "connector.ui.blocked",
-            json!({ "instance_id": id, "origin": origin }),
-        )
-    };
-
-    assert_eq!(blocked("https://cdn.example/lib.js").await, json!({}));
-    // Undeclared, or the connector's own and so already reachable: dropped.
-    blocked("https://tracker.example/").await;
-    blocked("https://draw.example/api").await;
-    // A websocket is allowed as its https origin; a public http one can
-    // never be allowed, so it isn't offered.
-    blocked("wss://live.example/socket").await;
-    blocked("http://plain.example/").await;
-
-    let hosts = crate::connectors::store::blocked_hosts(&h.state.db.conn, &connector)
-        .await
-        .unwrap();
-    let mut origins: Vec<_> = hosts.iter().map(|b| b.origin.as_str()).collect();
-    origins.sort();
-    assert_eq!(origins, ["https://cdn.example", "https://live.example"]);
-
-    // Allowed, the app reaches it over its websocket.
-    h.ok(
-        "connector.endpoint.allow",
-        json!({ "connector_id": connector, "origin": "https://live.example" }),
-    )
-    .await;
-    let opened = h
-        .ok("connector.ui.open", json!({ "instance_id": id }))
-        .await;
-    assert_eq!(
-        opened["csp"]["connect_domains"],
-        json!(["https://draw.example", "wss://live.example"])
-    );
-
-    let (status, code) = h
-        .err(
-            "connector.ui.blocked",
-            json!({ "instance_id": "nope", "origin": "https://cdn.example" }),
-        )
-        .await;
-    assert_eq!((status.as_u16(), code.as_str()), (404, "not_found"));
 }

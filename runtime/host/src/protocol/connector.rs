@@ -2917,16 +2917,8 @@ pub struct UiParams {
     pub instance_id: String,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UiBlockedParams {
-    pub instance_id: String,
-    /// What the app was refused: a URL or an origin.
-    pub origin: String,
-}
-
 /// Apps show on the Host's computer only (spec §7, slice 5): a paired
-/// device neither draws one, nor reports for it, nor calls for it.
+/// device neither draws one nor calls for it.
 fn on_the_host(principal: &Option<Extension<Principal>>) -> Result<(), ZwiimError> {
     match principal {
         Some(Extension(Principal::Device(_))) => Err(ZwiimError::permission_denied(
@@ -2934,36 +2926,6 @@ fn on_the_host(principal: &Option<Extension<Principal>>) -> Result<(), ZwiimErro
         )),
         _ => Ok(()),
     }
-}
-
-/// `connector.ui.blocked {instance_id, origin}` → `{}`: the desktop saw app
-/// `instance_id` refused `origin`. One the app declared and its connector
-/// may not reach yet joins the connector's `blocked_hosts`, for the person
-/// to allow; anything else is dropped, as allowing it couldn't help. Not
-/// from a paired device.
-pub async fn connector_ui_blocked(
-    Extension(state): Extension<Arc<AppState>>,
-    principal: Option<Extension<Principal>>,
-    ZJson(p): ZJson<UiBlockedParams>,
-) -> ZResult<serde_json::Value> {
-    on_the_host(&principal)?;
-    let conn = &state.db.conn;
-    let (connector_id, csp) = crate::connectors::ui::declared(conn, &p.instance_id)
-        .await
-        .map_err(internal)?
-        .ok_or_else(|| ZwiimError::not_found("No such app"))?;
-    let origins = crate::connectors::store::endpoint_origins(conn, &connector_id)
-        .await
-        .map_err(internal)?;
-    if let Some(origin) = crate::connectors::ui::allowable(&csp, &origins, &p.origin) {
-        state
-            .connectors()
-            .await
-            .app_blocked(&connector_id, &origin)
-            .await
-            .map_err(internal)?;
-    }
-    Ok(Json(serde_json::json!({})))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -2976,8 +2938,8 @@ pub struct UiOpened {
     pub html: String,
     pub input: serde_json::Value,
     pub result: serde_json::Value,
-    /// The domains the app may reach: those its page declared that are its
-    /// connector's own or that the person allowed (ADR 0002).
+    /// The domains the app may reach: the secure origins its page declared
+    /// (ADR 0002).
     pub csp: crate::connectors::upstream::UiCsp,
 }
 
@@ -2999,11 +2961,8 @@ pub async fn connector_ui_open(
     let session_id = public_session_id(conn, app.conversation_id)
         .await
         .ok_or_else(|| ZwiimError::not_found("No such app"))?;
-    let origins = crate::connectors::store::endpoint_origins(conn, &app.connector_id)
-        .await
-        .map_err(internal)?;
     Ok(Json(UiOpened {
-        csp: crate::connectors::ui::allowed_csp(&app.csp, &origins),
+        csp: crate::connectors::ui::allowed_csp(&app.csp),
         instance_id: app.id,
         session_id,
         connector_id: app.connector_id,

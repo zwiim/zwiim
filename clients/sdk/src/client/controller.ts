@@ -1064,11 +1064,6 @@ export class HostController {
     return this.client.request("connector.ui.call", { instance_id, method, params });
   }
 
-  /** An MCP App was refused `origin`, for the person to allow. */
-  reportConnectorUiBlocked(instance_id: string, origin: string): Promise<OpResult<"connector.ui.blocked">> {
-    return this.client.request("connector.ui.blocked", { instance_id, origin });
-  }
-
   /** A connector's tool calls, newest first; pass `next_cursor` for the next page. */
   listConnectorExecutions(
     params: OpParams<"connector.executions">,

@@ -1062,20 +1062,6 @@ pub async fn blocked_hosts(
         .collect()
 }
 
-/// Whether [`allow_endpoint`] would take `origin` for connector `id`: an
-/// origin its network class may reach (public ones are https).
-pub async fn can_allow(
-    conn: &DatabaseConnection,
-    id: &str,
-    origin: &str,
-) -> Result<bool, StoreError> {
-    let current = connector_in(conn, id).await?;
-    let definition = definition(conn, &current.definition_id)
-        .await?
-        .ok_or_else(|| StoreError::DefinitionNotFound(current.definition_id.clone()))?;
-    Ok(EndpointRule::new(origin, false, definition.security.network_class).is_ok())
-}
-
 /// The user lets local connector `id` reach `origin`: an endpoint rule of its
 /// own (`source = user`), in the definition's network class, that takes no
 /// credentials. It is no longer listed as blocked. An origin the connector
@@ -1139,20 +1125,6 @@ pub async fn service_rules(
         rows = rows.filter(connector_endpoint::Column::Source.ne(USER_SOURCE));
     }
     rules_of(rows.all(conn).await?)
-}
-
-/// Every origin connector `id` may reach: its own and those the user
-/// allowed, in the order they were added.
-pub async fn endpoint_origins(
-    conn: &impl ConnectionTrait,
-    id: &str,
-) -> Result<Vec<String>, StoreError> {
-    let rows = connector_endpoint::Entity::find()
-        .filter(connector_endpoint::Column::ConnectorId.eq(id))
-        .order_by_asc(connector_endpoint::Column::Id)
-        .all(conn)
-        .await?;
-    Ok(rows.into_iter().map(|row| row.origin).collect())
 }
 
 /// The origins the user allowed connector `id` to reach, in the order they
