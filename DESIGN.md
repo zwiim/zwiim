@@ -223,9 +223,10 @@ Launch
   Max depth from a tab: 2.
 - The tab bar floats (2026-12-06): a centered pill above the home indicator
   (or 12pt up without one), padding 5, gap 2, items 84×54 with full radius,
-  icon 22, label 11 semibold. Fill `raised` at 78% over a blur (Android without
-  blur: the fill alone), `lineStrong` hairline ring, a soft shadow. The selected tab
-  sits on `raised` in `fg`, the others `mut`. It hides while the keyboard is up.
+  icon 22, label 11 semibold. Fill `raised` at 78% over a blur on iOS; solid
+  `raised` on Android, which has no blur (78% let text behind show through on a
+  device), `lineStrong` hairline ring, a soft shadow. The selected tab sits on
+  `fg` at 10% in `fg`, the others `mut`. It hides while the keyboard is up.
   Tab content keeps room under it so the last row scrolls clear.
 - A **Host bar** sits at the top of every tab: host dot, host name, path pill, `▾`.
   Tapping it opens the Host switcher sheet. The user always knows which machine

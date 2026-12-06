@@ -14,6 +14,8 @@ import { FLOATING_SHADOW, fonts, radius, space, tabBar, type } from "./tokens";
 import { useScheme, useTheme } from "./theme";
 
 const ICON_SIZE = 22;
+/** Android draws no blur without an experimental method; there the bar is solid, so text behind never shows through. */
+const BLURS = Platform.OS === "ios";
 
 /** Whether the keyboard is up; the bar hides so it never sits on top of it. */
 function useKeyboardShown(): boolean {
@@ -40,8 +42,10 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
       <View accessibilityRole="tablist" style={[styles.bar, { borderColor: theme.lineStrong }]}>
         {/* Clipped apart from the bar, so the bar keeps its shadow on iOS. */}
         <View style={styles.clip}>
-          <BlurView tint={scheme} intensity={tabBar.blur} style={StyleSheet.absoluteFill} />
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(theme.raised, tabBar.alpha) }]} />
+          {BLURS ? <BlurView tint={scheme} intensity={tabBar.blur} style={StyleSheet.absoluteFill} /> : null}
+          <View
+            style={[StyleSheet.absoluteFill, { backgroundColor: BLURS ? withAlpha(theme.raised, tabBar.alpha) : theme.raised }]}
+          />
         </View>
         {state.routes.map((route, index) => {
           const { options } = descriptors[route.key]!;
@@ -63,7 +67,7 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
               testID={options.tabBarButtonTestID}
               onPress={press}
               onLongPress={() => navigation.emit({ type: "tabLongPress", target: route.key })}
-              style={[styles.item, selected && { backgroundColor: theme.raised }]}
+              style={[styles.item, selected && { backgroundColor: withAlpha(theme.fg, tabBar.selected) }]}
             >
               {options.tabBarIcon?.({ focused: selected, color, size: ICON_SIZE })}
               <Text style={[styles.label, { color }]} numberOfLines={1}>
