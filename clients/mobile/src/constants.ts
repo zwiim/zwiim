@@ -13,6 +13,7 @@ export const COPY = {
   continueWithGoogle: "Continue with Google",
   copied: "Copied",
   findInFile: "Find in file",
+  highlightColor: "Highlight color",
   merge: "Merge",
   moveToGroup: "Move to group",
   newSession: "New session",
@@ -38,6 +39,9 @@ export const COPY = {
   unsureRefreshed: "Not sure that went through. Refreshed from your Mac.",
   upOneFolder: "Up one folder",
 } as const;
+
+/** The sample request the highlight previews show. */
+export const HIGHLIGHT_PREVIEW = { title: "Write buoy/client.py", action: "Review" } as const;
 
 // ─── Time and size ──────────────────────────────────────────────────────
 

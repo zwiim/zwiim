@@ -38,6 +38,7 @@ import { fonts, radius, space, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { FilesTab } from "./FilesTab";
 import { HostFrame } from "./HostFrame";
+import { AppearanceSection } from "./appearance";
 import { ConnectorsGroup } from "./connectors";
 import { InstructionsGroup } from "./instructions";
 import { LimitSheet } from "./LimitSheet";
@@ -444,6 +445,8 @@ function HostTab() {
             />
           </View>
         </View>
+
+        <AppearanceSection />
       </View>
 
       <Sheet visible={choosing} onClose={() => setChoosing(false)}>

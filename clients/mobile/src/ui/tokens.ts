@@ -103,6 +103,9 @@ export const INK_ON_DARK = "#FFFFFF";
 /** The needs-you highlight a new install starts with (Host tab → Appearance). */
 export const DEFAULT_HIGHLIGHT = "#39b5ef";
 
+/** The hue wheel's stops, red round to red: the custom swatch and the picker's hue bar. */
+export const HUE_STOPS = ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff", "#ff0000"] as const;
+
 /** The highlight swatches, in the order the Appearance section shows them. */
 export const HIGHLIGHT_PRESETS: readonly { name: string; hex: string }[] = [
   { name: "Blue", hex: DEFAULT_HIGHLIGHT },
