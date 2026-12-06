@@ -107,7 +107,7 @@ impl Connectors {
             .await
             .map_err(internal)?
         {
-            if !listed.enabled {
+            if !listed.enabled || !listed.tool.for_agents() {
                 continue;
             }
             let hash = listed.tool.hash();

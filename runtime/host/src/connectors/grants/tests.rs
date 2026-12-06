@@ -21,6 +21,7 @@ fn tool(name: &str, description: &str) -> ToolDefinition {
         input_schema: json!({ "type": "object" }),
         output_schema: None,
         annotations: None,
+        ui: None,
     }
 }
 
@@ -208,4 +209,65 @@ async fn allowing_all_current_tools_pins_each_and_keeps_denials() {
         Some(tool("search", "Searches").hash().as_str())
     );
     assert_eq!(grant.row("delete").unwrap().policy, ToolPolicy::Deny);
+}
+
+/// Tools listed before Zwiim read their apps were hashed without them. The
+/// first listing after the upgrade, the same tools with the apps their
+/// server already sent, are the same tools: nothing changed, and an allow
+/// still applies. A tool that gains an app later has changed.
+#[tokio::test]
+async fn a_tool_kept_before_apps_were_read_is_unchanged_by_its_app() {
+    use crate::connectors::upstream::ToolUi;
+    use crate::db::entities::connector_tool;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let (db, id) = connected().await;
+    let grant = set_grant(
+        &db.conn,
+        &id,
+        Scope::default(),
+        Fallback::Ask,
+        Fallback::Ask,
+    )
+    .await
+    .unwrap();
+    set_tool_policy(&db.conn, grant.id, "search", Some(ToolPolicy::Allow))
+        .await
+        .unwrap();
+    // As the Host before apps kept them: no ui_json at all.
+    connector_tool::Entity::update_many()
+        .col_expr(
+            connector_tool::Column::UiJson,
+            Option::<String>::None.into(),
+        )
+        .filter(connector_tool::Column::ConnectorId.eq(id.as_str()))
+        .exec(&db.conn)
+        .await
+        .unwrap();
+
+    let with_app = |t: ToolDefinition| ToolDefinition {
+        ui: Some(ToolUi {
+            resource_uri: Some("ui://linear/board".into()),
+            visibility: None,
+        }),
+        ..t
+    };
+    let search = with_app(tool("search", "Searches"));
+    let changes = save_tool_snapshot(&db.conn, &id, &[search.clone(), tool("delete", "Deletes")])
+        .await
+        .unwrap();
+    assert!(changes.changed.is_empty(), "{changes:?}");
+    let rows = grants(&db.conn, &id).await.unwrap();
+    let row = rows[0].row("search").unwrap();
+    assert_eq!(row.schema_hash.as_deref(), Some(search.hash().as_str()));
+
+    // Kept since: gaining an app is a change.
+    let changes = save_tool_snapshot(
+        &db.conn,
+        &id,
+        &[search, with_app(tool("delete", "Deletes"))],
+    )
+    .await
+    .unwrap();
+    assert_eq!(changes.changed, ["delete"]);
 }

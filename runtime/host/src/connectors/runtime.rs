@@ -32,6 +32,7 @@ use super::mcp::McpUpstream;
 use super::oauth::{self, OauthError, OauthSource, TokenCell};
 use super::registry::Entry as RegistryEntry;
 use super::store::{self, ConnectorStatus, RevocationStep, SnapshotChanges, StoreError};
+use super::ui::ShownApp;
 use super::upstream::{ConnectorError, ShutdownReason, Upstream};
 
 /// How long connecting to a service, or one listing, may take.
@@ -543,6 +544,10 @@ pub struct Connectors {
     /// The sign-ins waiting for a browser, one per connector.
     sign_ins: Mutex<HashMap<String, sign_in::Running>>,
     next_sign_in: AtomicU64,
+    /// Each MCP App a call showed, once kept.
+    apps: tokio::sync::broadcast::Sender<ShownApp>,
+    /// The reads of app pages still running after their calls returned.
+    app_reads: tokio_util::task::TaskTracker,
 }
 
 /// The Host's connectors, made on first use and shared with whatever
@@ -576,6 +581,8 @@ impl Connectors {
             runtime_events,
             sign_ins: Mutex::default(),
             next_sign_in: AtomicU64::new(1),
+            apps: tokio::sync::broadcast::channel(EXECUTION_EVENTS).0,
+            app_reads: tokio_util::task::TaskTracker::new(),
         }
     }
 
@@ -605,6 +612,19 @@ impl Connectors {
     /// Each call's record as it starts and as it ends.
     pub fn subscribe_executions(&self) -> tokio::sync::broadcast::Receiver<Execution> {
         self.executions.subscribe()
+    }
+
+    /// Each MCP App a call showed, once it is kept for its chat.
+    pub fn subscribe_apps(&self) -> tokio::sync::broadcast::Receiver<ShownApp> {
+        self.apps.subscribe()
+    }
+
+    /// Waits for every app page read started so far to end.
+    #[cfg(test)]
+    pub(crate) async fn apps_settled(&self) {
+        self.app_reads.close();
+        self.app_reads.wait().await;
+        self.app_reads.reopen();
     }
 
     /// Connector `id`'s runtime, made on first use.

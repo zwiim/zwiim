@@ -753,6 +753,22 @@ describe("ConnectorsDialog", () => {
     expect(sites.getByText("https://mcp.linear.app/mcp")).toBeTruthy();
   });
 
+  it("lists the sites its apps load from, with nothing to allow", async () => {
+    const { t } = connectorHost({
+      connectors: [connector({ app_sites: ["https://esm.sh", "https://live.example", "wss://live.example"] })],
+    });
+    await mount(t, "dialog", "closed");
+    const apps = within(screen.getByRole("region", { name: "App sites" }));
+    expect(apps.getByText("esm.sh")).toBeTruthy();
+    expect(apps.getAllByText("live.example")).toHaveLength(1);
+    expect(apps.queryByRole("button")).toBeNull();
+    cleanup();
+
+    const none = connectorHost();
+    await mount(none.t, "dialog", "closed");
+    expect(screen.queryByRole("region", { name: "App sites" })).toBeNull();
+  });
+
   it("says where the key is kept, and when that is unencrypted on disk", async () => {
     const keychain = connectorHost();
     await mount(keychain.t);
@@ -802,6 +818,7 @@ describe("ConnectorsDialog", () => {
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.figma.com/mcp" } });
     next();
+    fireEvent.change(screen.getByLabelText("Sign-in"), { target: { value: "bearer" } });
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "figd_secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Figma" }));
     await tick();
@@ -821,6 +838,35 @@ describe("ConnectorsDialog", () => {
     expect(screen.getByTestId("connector-c2").getAttribute("aria-current")).toBe("true");
   });
 
+  it("starts at No key, and a key option waits for its key", async () => {
+    const { t, state } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.create"] = (p) => {
+      const made = connector({ connector_id: "c2", name: p.name, url: p.url });
+      state.connectors = [made];
+      return { connector: made, validation_error: null };
+    };
+    await mount(t, "dialog", "closed");
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await byAddress();
+    fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    next();
+    expect((screen.getByLabelText("Sign-in") as HTMLSelectElement).value).toBe("none");
+    expect(screen.queryByLabelText("API key")).toBeNull();
+    expect(screen.getByText("Nothing to enter. If its service asks you to sign in, Sign in shows once it's added.")).toBeTruthy();
+    const add = screen.getByRole("button", { name: "Add Example" }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText("Sign-in"), { target: { value: "bearer" } });
+    expect(add.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "k3y" } });
+    expect(add.disabled).toBe(false);
+    // Back to No key: the typed key is not sent.
+    fireEvent.change(screen.getByLabelText("Sign-in"), { target: { value: "none" } });
+    fireEvent.click(add);
+    await tick();
+    expect(ops(t, "connector.create")).toEqual([
+      { name: "Example", url: "https://mcp.example.com/mcp", label: "Default", network: "public", auth: { kind: "none" } },
+    ]);
+  });
+
   it("sends the key in the header picked, or a custom one", async () => {
     const { t, state } = connectorHost({ connectors: [], grants: [] });
     t.handlers["connector.create"] = (p) => {
@@ -833,8 +879,8 @@ describe("ConnectorsDialog", () => {
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
     next();
+    fireEvent.change(screen.getByLabelText("Sign-in"), { target: { value: "custom" } });
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "Token k3y" } });
-    fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "custom" } });
     const add = screen.getByRole("button", { name: "Add Example" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Header name"), { target: { value: " Authorization " } });
@@ -859,7 +905,7 @@ describe("ConnectorsDialog", () => {
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
     next();
-    fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "x-api-key" } });
+    fireEvent.change(screen.getByLabelText("Sign-in"), { target: { value: "x-api-key" } });
     expect(screen.queryByLabelText("Header name")).toBeNull();
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "k3y" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Example" }));
@@ -1036,7 +1082,7 @@ describe("signing in", () => {
     await byAddress();
     fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "https://mcp.linear.app/mcp" } });
     next();
-    fireEvent.change(screen.getByLabelText("Send key as"), { target: { value: "oauth" } });
+    fireEvent.change(screen.getByLabelText("Sign-in"), { target: { value: "oauth" } });
     expect(screen.queryByLabelText("API key")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add Linear" }));
     await tick();

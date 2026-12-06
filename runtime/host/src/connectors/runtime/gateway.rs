@@ -22,12 +22,23 @@ use crate::connectors::executions::{
     self, Execution, ExecutionError, NewCall, Outcome, RejectReason, Timings,
 };
 use crate::connectors::grants;
+use crate::connectors::mcp::MCP_APP_MIME;
 use crate::connectors::policy::{self, AllowedBy, Decision, DenyReason, Facts, ToolState};
 use crate::connectors::store::{self, ConnectorStatus};
+use crate::connectors::ui::{self, NewInstance, ShownApp, UiCard};
 use crate::connectors::upstream::{
-    CallFailure, CallOutput, ConnectorError, DispatchMark, ToolDefinition, UnknownCause, Upstream,
-    UpstreamCall,
+    CallFailure, CallOutput, ConnectorError, DispatchMark, ResourceText, ToolDefinition,
+    UnknownCause, Upstream, UpstreamCall,
 };
+
+/// Who made a call: an agent through its proxy, or an MCP App the person is
+/// using in a chat. Each may call only the tools the server shares with it,
+/// and an app's call shows no new app: it draws in the one that made it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caller {
+    Agent,
+    App,
+}
 
 /// Calls one connector may have in flight; another is refused at once.
 pub(super) const CALL_SLOTS: usize = 4;
@@ -59,6 +70,74 @@ fn paused(slug: &str, left: Duration) -> String {
     )
 }
 
+/// How long an app's page may take to read.
+const APP_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// An agent call of a tool with an MCP App, in a conversation to show it in.
+struct AppCall {
+    conversation_id: i32,
+    tool: String,
+    title: Option<String>,
+    resource_uri: String,
+    input: Map<String, Value>,
+}
+
+impl AppCall {
+    fn of(
+        session: &CallSession,
+        tool: &ToolDefinition,
+        input: &Map<String, Value>,
+    ) -> Option<Self> {
+        Some(Self {
+            conversation_id: session.conversation_id?,
+            tool: tool.name.clone(),
+            title: tool.title.clone(),
+            resource_uri: tool.ui.as_ref()?.resource_uri.clone()?,
+            input: input.clone(),
+        })
+    }
+}
+
+/// Reads `app`'s page and keeps the app as the call showed it.
+async fn keep_app(
+    db: &DatabaseConnection,
+    upstream: &dyn Upstream,
+    connector_id: &str,
+    execution_id: &str,
+    app: &AppCall,
+    result: &Value,
+) -> Result<UiCard, String> {
+    let page = tokio::time::timeout(APP_READ_TIMEOUT, upstream.read_resource(&app.resource_uri))
+        .await
+        .map_err(|_| "its page took too long to read".to_string())?
+        .map_err(|e| e.to_string())?;
+    let mime = page
+        .mime_type
+        .as_deref()
+        .unwrap_or_default()
+        .replace(' ', "");
+    if !mime.eq_ignore_ascii_case(MCP_APP_MIME) {
+        return Err(format!("its page is {mime:?}, not an MCP App"));
+    }
+    ui::record(
+        db,
+        NewInstance {
+            conversation_id: app.conversation_id,
+            connector_id,
+            execution_id,
+            tool_name: &app.tool,
+            title: app.title.as_deref(),
+            resource_uri: &app.resource_uri,
+            html: &page.text,
+            input: &app.input,
+            result,
+            csp: &page.csp,
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// How long one call may take before its outcome is unknown.
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -78,6 +157,81 @@ impl Connectors {
         tool: &str,
         arguments: Map<String, Value>,
     ) -> CallOutput {
+        self.call_as(Caller::Agent, session, id, tool, arguments)
+            .await
+    }
+
+    /// Runs `tool` for an MCP App of connector `id` shown in `session`'s
+    /// chat, as an agent's call is run: decided by the same grants and
+    /// cards, with a record. Only the tools its server shares with apps.
+    pub async fn call_from_app(
+        &self,
+        session: &CallSession,
+        id: &str,
+        tool: &str,
+        arguments: Map<String, Value>,
+    ) -> CallOutput {
+        self.call_as(Caller::App, session, id, tool, arguments)
+            .await
+    }
+
+    /// Reads `ui://` resource `uri` of connector `id` for an MCP App shown
+    /// in `session`'s chat, where the connector may be used. An app's own
+    /// resources only: reading one runs nothing, so nothing is asked, but a
+    /// server's other resources (its files, say) are the agents' to ask for.
+    pub async fn read_for_app(
+        &self,
+        session: &CallSession,
+        id: &str,
+        uri: &str,
+    ) -> Result<ResourceText, String> {
+        if !uri.starts_with("ui://") {
+            return Err("An app reads only its own ui:// resources.".into());
+        }
+        let connector = store::connector(&self.db, id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(gone)?;
+        let grant = grants::grant_for(
+            &self.db,
+            &connector.id,
+            session.workspace_id.as_deref(),
+            &session.agent,
+        )
+        .await
+        .map_err(internal)?;
+        if session.engine
+            || grant.is_none()
+            || !connector.enabled
+            || connector.status != ConnectorStatus::Active
+            || self.runtime(&connector.id).is_blocked()
+        {
+            return Err(format!(
+                "The {} connector can't be used now.",
+                connector.slug
+            ));
+        }
+        let upstream = self
+            .upstream_for(&session.session_id, &connector)
+            .await
+            .map_err(|(_, line)| line)?;
+        let read = tokio::time::timeout(APP_READ_TIMEOUT, upstream.read_resource(uri))
+            .await
+            .map_err(|_| format!("{} took too long to answer.", connector.slug))?;
+        match read {
+            Ok(read) => Ok(read),
+            Err(e) => Err(self.redacted(&connector, &e.to_string()).await),
+        }
+    }
+
+    async fn call_as(
+        &self,
+        caller: Caller,
+        session: &CallSession,
+        id: &str,
+        tool: &str,
+        arguments: Map<String, Value>,
+    ) -> CallOutput {
         let started = Instant::now();
         let connector = match store::connector(&self.db, id).await {
             Ok(Some(connector)) => connector,
@@ -90,6 +244,9 @@ impl Connectors {
         };
         let listed = tools.iter().find(|t| t.tool.name == tool);
         let hash = listed.map(|t| t.tool.hash());
+        let app = listed
+            .filter(|_| caller == Caller::Agent)
+            .and_then(|t| AppCall::of(session, &t.tool, &arguments));
         let record = executions::receive(
             &self.db,
             NewCall {
@@ -110,17 +267,64 @@ impl Connectors {
             Err(e) => return refusal(&unrecorded(e)),
         };
         let (outcome, upstream_ms, output) = self
-            .run(session, &connector, listed, tool, arguments, &record)
+            .run(
+                caller, session, &connector, listed, tool, arguments, &record,
+            )
             .await;
         let detail = output.is_error.then(|| first_text(&output));
+        let succeeded = matches!(outcome, Outcome::Succeeded);
         record.end(outcome, detail.as_deref(), upstream_ms).await;
+        if let Some(app) = app.filter(|_| succeeded) {
+            self.show_app(&session.session_id, &connector, &record.id, app, &output)
+                .await;
+        }
         output
+    }
+
+    /// Reads the app's page once the call has its result, in the
+    /// background, and keeps the app for its chat. A page that can't be read
+    /// or used only means no app: the agent already has the result.
+    async fn show_app(
+        &self,
+        session_id: &str,
+        connector: &store::Connector,
+        execution_id: &str,
+        app: AppCall,
+        output: &CallOutput,
+    ) {
+        let upstream = match self.upstream_for(session_id, connector).await {
+            Ok(upstream) => upstream,
+            Err((_, line)) => {
+                tracing::warn!("[connectors] no app for {}: {line}", connector.slug);
+                return;
+            }
+        };
+        let db = self.db.clone();
+        let apps = self.apps.clone();
+        let slug = connector.slug.clone();
+        let connector_id = connector.id.clone();
+        let execution_id = execution_id.to_string();
+        let result = serde_json::to_value(output).expect("a call output serializes");
+        self.app_reads.spawn(async move {
+            let kept = keep_app(&db, &*upstream, &connector_id, &execution_id, &app, &result).await;
+            match kept {
+                Ok(card) => {
+                    let _ = apps.send(ShownApp {
+                        conversation_id: app.conversation_id,
+                        card,
+                    });
+                }
+                Err(e) => tracing::warn!("[connectors] no app for {slug}'s {}: {e}", app.tool),
+            }
+        });
     }
 
     /// Everything between receiving a call and its outcome: the outcome,
     /// the service's round trip, and what the agent is given.
+    #[allow(clippy::too_many_arguments)]
     async fn run(
         &self,
+        caller: Caller,
         session: &CallSession,
         connector: &store::Connector,
         listed: Option<&store::ListedTool>,
@@ -156,11 +360,29 @@ impl Connectors {
                 ),
             );
         };
-        if !listed.enabled {
+        // The switch is the agents': an app-only tool has none.
+        if !listed.enabled && listed.tool.for_agents() {
             return rejected(
                 RejectReason::NotExposed,
                 format!(
                     "The {} connector's {tool:?} tool is turned off; nothing was sent.",
+                    connector.slug
+                ),
+            );
+        }
+        let shared = match caller {
+            Caller::Agent => listed.tool.for_agents(),
+            Caller::App => listed.tool.ui.as_ref().is_none_or(|ui| ui.for_app()),
+        };
+        if !shared {
+            let only = match caller {
+                Caller::Agent => "its app",
+                Caller::App => "agents",
+            };
+            return rejected(
+                RejectReason::NotExposed,
+                format!(
+                    "The {} connector's {tool:?} tool is for {only} only; nothing was sent.",
                     connector.slug
                 ),
             );

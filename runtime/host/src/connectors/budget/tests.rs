@@ -12,6 +12,7 @@ fn tool(name: &str, bytes: usize) -> ToolDefinition {
         input_schema: json!({ "type": "object" }),
         output_schema: None,
         annotations: None,
+        ui: None,
     }
 }
 

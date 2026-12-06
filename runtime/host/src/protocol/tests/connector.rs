@@ -7,13 +7,16 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
-use super::{bearer_device, event_is, host, Host};
+use super::{bearer_device, event_is, host, session_id_of, Host};
 use crate::connectors::credentials::MemorySecrets;
 use crate::connectors::egress::SystemResolver;
 use crate::connectors::fake_mcp::{tool, Era, FakeMcp, HttpServer};
+use crate::connectors::mcp::MCP_APP_MIME;
 use crate::connectors::oauth::support::{rig, Rig};
 use crate::connectors::oauth::CALLBACK_DEADLINE;
 use crate::connectors::runtime::{CallSession, Connectors, McpFactory, NoCards, SERVICE_TIMEOUT};
+use crate::db::test_helpers::seed_conversation;
+use crate::models::agent::AgentType;
 
 const KEY: &str = "k3y-9d1e";
 
@@ -71,6 +74,7 @@ async fn allowed(h: &Host, id: &str) -> CallSession {
     .await;
     CallSession {
         session_id: "s1".into(),
+        conversation_id: None,
         workspace_id: None,
         agent: "codex".into(),
         engine: false,
@@ -2457,4 +2461,181 @@ async fn an_agent_file_that_cannot_be_read_is_a_warning_with_no_key_or_path_in_i
     assert!(!text.contains(home.path().to_str().unwrap()));
     // Claude Code's are still listed.
     assert!(names(&scan).contains(&"open"));
+}
+
+#[tokio::test]
+async fn an_app_a_call_shows_is_published_and_opens() {
+    let fake = FakeMcp::new(Era::Modern);
+    let mut echo = tool("echo", "Echoes");
+    echo["inputSchema"] =
+        json!({ "type": "object", "properties": { "text": { "type": "string" } } });
+    echo["_meta"] = json!({ "ui": { "resourceUri": "ui://echo/app" } });
+    fake.set_tools(vec![echo]);
+    fake.set_resource("ui://echo/app", MCP_APP_MIME, "<html>echo</html>");
+    let server = fake.serve_http().await;
+    let (h, _) = connected_host_over(true).await;
+    let id = created(&h, &server).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let (mut feed, _) = h.feed().await;
+
+    let mut session = allowed(&h, &id).await;
+    session.conversation_id = Some(conv);
+    let arguments = json!({ "text": "hi" }).as_object().unwrap().clone();
+    let connectors = h.state.connectors().await;
+    assert!(
+        !connectors
+            .call(&session, &id, "echo", arguments)
+            .await
+            .is_error
+    );
+
+    let shown = h
+        .host_event(
+            &mut feed,
+            "the app was shown",
+            event_is("connector.ui", |p| p["session_id"] == sid.as_str()),
+        )
+        .await;
+    let payload = &shown["event"]["payload"];
+    assert_eq!(payload["connector_id"], id.as_str());
+    assert_eq!(payload["tool_name"], "echo");
+    super::assert_no_internal_keys(payload);
+
+    let opened = ok(
+        &h,
+        "connector.ui.open",
+        json!({ "instance_id": payload["instance_id"] }),
+    )
+    .await;
+    assert_eq!(opened["instance_id"], payload["instance_id"]);
+    assert_eq!(opened["session_id"], sid.as_str());
+    assert_eq!(opened["connector_id"], id.as_str());
+    assert_eq!(opened["tool_name"], "echo");
+    assert_eq!(opened["resource_uri"], "ui://echo/app");
+    assert_eq!(opened["html"], "<html>echo</html>");
+    assert_eq!(opened["input"], json!({ "text": "hi" }));
+    assert_eq!(opened["result"]["content"][0]["text"], "hi");
+    super::assert_no_internal_keys(&opened);
+}
+
+/// A connector whose `echo` shows an app and whose `save` is for that app
+/// alone, and the server it runs on.
+async fn app_connector(fake: &FakeMcp, h: &Host) -> (String, HttpServer) {
+    let ui = |visibility: Value| json!({ "ui": { "resourceUri": "ui://echo/app", "visibility": visibility } });
+    let mut echo = tool("echo", "Echoes");
+    echo["_meta"] = json!({ "ui": { "resourceUri": "ui://echo/app" } });
+    let mut save = tool("save", "Saves");
+    save["_meta"] = ui(json!(["app"]));
+    fake.set_tools(vec![echo, save]);
+    fake.set_resource("ui://echo/app", MCP_APP_MIME, "<html>echo</html>");
+    fake.set_resource("ui://echo/shapes", "application/json", "[1]");
+    let server = fake.serve_http().await;
+    (created(h, &server).await, server)
+}
+
+/// The app connector `id`'s `echo` shows in conversation `conv`.
+async fn shown_in(h: &Host, id: &str, conv: i32) -> String {
+    let mut session = allowed(h, id).await;
+    session.conversation_id = Some(conv);
+    let connectors = h.state.connectors().await;
+    let mut shown = connectors.subscribe_apps();
+    let arguments = json!({ "text": "hi" }).as_object().unwrap().clone();
+    assert!(
+        !connectors
+            .call(&session, id, "echo", arguments)
+            .await
+            .is_error
+    );
+    connectors.apps_settled().await;
+    shown.try_recv().expect("the app was shown").card.id
+}
+
+fn app_call(instance: &str, method: &str, params: Value) -> Value {
+    json!({ "instance_id": instance, "method": method, "params": params })
+}
+
+#[tokio::test]
+async fn an_app_calls_its_connector_through_its_chats_running_session() {
+    let fake = FakeMcp::new(Era::Modern);
+    let (h, _) = connected_host().await;
+    let (id, _server) = app_connector(&fake, &h).await;
+    let (_sid, _rx) = h.live_session().await;
+    let state = h
+        .state
+        .connection_manager
+        .get_state(super::CONN)
+        .await
+        .unwrap();
+    let conv = state.read().await.conversation_id.unwrap();
+    let app = shown_in(&h, &id, conv).await;
+
+    let saved = ok(
+        &h,
+        "connector.ui.call",
+        app_call(
+            &app,
+            "tools/call",
+            json!({ "name": "save", "arguments": { "text": "saved" } }),
+        ),
+    )
+    .await;
+    assert_eq!(saved["result"]["content"][0]["text"], "saved");
+    let read = ok(
+        &h,
+        "connector.ui.call",
+        app_call(&app, "resources/read", json!({ "uri": "ui://echo/shapes" })),
+    )
+    .await;
+    assert_eq!(
+        read["result"]["contents"],
+        json!([{ "uri": "ui://echo/shapes", "mimeType": "application/json", "text": "[1]" }])
+    );
+    super::assert_no_internal_keys(&read);
+
+    let (status, code) = h
+        .err(
+            "connector.ui.call",
+            app_call(&app, "ui/open-link", json!({})),
+        )
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (400, "invalid_request"));
+    // A paired device shows no app, so it makes no app's calls.
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, body) = h
+        .call_as(
+            &device,
+            "connector.ui.call",
+            app_call(&app, "resources/read", json!({ "uri": "ui://echo/shapes" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn an_app_whose_chat_has_no_running_agent_cant_call() {
+    let fake = FakeMcp::new(Era::Modern);
+    let (h, _) = connected_host().await;
+    let (id, _server) = app_connector(&fake, &h).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let app = shown_in(&h, &id, conv).await;
+
+    let (status, code) = h
+        .err(
+            "connector.ui.call",
+            app_call(
+                &app,
+                "tools/call",
+                json!({ "name": "save", "arguments": {} }),
+            ),
+        )
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (409, "session_not_live"));
+    let (status, code) = h
+        .err(
+            "connector.ui.call",
+            app_call("nope", "tools/call", json!({ "name": "save" })),
+        )
+        .await;
+    assert_eq!((status.as_u16(), code.as_str()), (404, "not_found"));
 }

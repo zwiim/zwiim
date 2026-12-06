@@ -130,6 +130,102 @@ async fn tool_definitions_keep_every_field() {
 }
 
 #[tokio::test]
+async fn a_tool_keeps_its_mcp_app() {
+    let fake = FakeMcp::new(Era::Modern);
+    let mut drawn = tool("draw", "Draws a diagram");
+    drawn["_meta"] =
+        json!({ "ui": { "resourceUri": "ui://excalidraw/app", "visibility": ["app"] } });
+    fake.set_tools(vec![drawn, echo_tool()]);
+    let (_server, upstream) = connect(&fake).await;
+    let tools = upstream.list_tools().await.unwrap().tools;
+    let ui = tools[0].ui.as_ref().expect("draw has an app");
+    assert_eq!(ui.resource_uri.as_deref(), Some("ui://excalidraw/app"));
+    assert!(ui.for_app());
+    assert!(!ui.for_model());
+    assert_eq!(tools[1].ui, None);
+}
+
+/// A tool only its app calls (Excalidraw's `save_checkpoint`) says who may
+/// call it and has no page of its own: agents still don't get it.
+#[tokio::test]
+async fn an_app_only_tool_without_a_page_is_still_the_apps() {
+    let fake = FakeMcp::new(Era::Modern);
+    let mut save = tool("save_checkpoint", "Saves the drawing");
+    save["_meta"] = json!({ "ui": { "visibility": ["app"] } });
+    fake.set_tools(vec![save]);
+    let (_server, upstream) = connect(&fake).await;
+    let tool = upstream.list_tools().await.unwrap().tools.remove(0);
+    let ui = tool.ui.as_ref().expect("its app's");
+    assert_eq!(ui.resource_uri, None);
+    assert!(!tool.for_agents());
+}
+
+#[tokio::test]
+async fn zwiim_says_it_can_show_mcp_apps() {
+    for era in [Era::Modern, Era::DualEra] {
+        let fake = FakeMcp::new(era);
+        let (_server, upstream) = connect(&fake).await;
+        upstream.list_tools().await.unwrap();
+        let said = fake.received().iter().any(|r| {
+            r.params.pointer("/capabilities/extensions/io.modelcontextprotocol~1ui/mimeTypes")
+                == Some(&json!(["text/html;profile=mcp-app"]))
+                || r.params.pointer(
+                    "/_meta/io.modelcontextprotocol~1clientCapabilities/extensions/io.modelcontextprotocol~1ui/mimeTypes",
+                ) == Some(&json!(["text/html;profile=mcp-app"]))
+        });
+        assert!(said, "{era:?}: {:#?}", fake.received());
+    }
+}
+
+#[tokio::test]
+async fn an_app_resource_is_read_with_its_type() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource(
+        "ui://excalidraw/app",
+        "text/html;profile=mcp-app",
+        "<html>draw</html>",
+    );
+    let (_server, upstream) = connect(&fake).await;
+    let resource = upstream.read_resource("ui://excalidraw/app").await.unwrap();
+    assert_eq!(
+        resource.mime_type.as_deref(),
+        Some("text/html;profile=mcp-app")
+    );
+    assert_eq!(resource.text, "<html>draw</html>");
+    assert!(matches!(
+        upstream.read_resource("ui://missing").await,
+        Err(ConnectorError::Rpc { .. })
+    ));
+}
+
+#[tokio::test]
+async fn an_app_resource_keeps_the_domains_it_declares() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource_with_meta(
+        "ui://map/app",
+        "text/html;profile=mcp-app",
+        "<html>map</html>",
+        json!({ "ui": { "csp": {
+            "connectDomains": ["https://api.maps.example", 7, ""],
+            "resourceDomains": ["https://cdn.example"],
+        } } }),
+    );
+    fake.set_resource(
+        "ui://plain/app",
+        "text/html;profile=mcp-app",
+        "<html></html>",
+    );
+    let (_server, upstream) = connect(&fake).await;
+
+    let csp = upstream.read_resource("ui://map/app").await.unwrap().csp;
+    assert_eq!(csp.connect_domains, ["https://api.maps.example"]);
+    assert_eq!(csp.resource_domains, ["https://cdn.example"]);
+    assert!(csp.frame_domains.is_empty() && csp.base_uri_domains.is_empty());
+    let plain = upstream.read_resource("ui://plain/app").await.unwrap().csp;
+    assert_eq!(plain, Default::default());
+}
+
+#[tokio::test]
 async fn tool_failures_and_refusals_are_told_apart() {
     let fake = FakeMcp::new(Era::DualEra);
     let (_server, upstream) = connect(&fake).await;

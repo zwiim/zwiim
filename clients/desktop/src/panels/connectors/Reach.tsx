@@ -155,6 +155,7 @@ export function Reach({
           />
         )}
         {local ? <SitesLane connector={connector} onConnector={onConnector} /> : <ServiceLane connector={connector} />}
+        {(connector.app_sites?.length ?? 0) > 0 && <AppSitesLane sites={connector.app_sites!} />}
         <KeysLane connector={connector} runner={runner} onConnector={onConnector} onTools={onTools} />
         <Lane kind="agents" title="Agents" summary={where}>
           <Item title="Allowed in">
@@ -284,7 +285,7 @@ function SitesLane({ connector, onConnector }: { connector: Connector; onConnect
 function ServiceLane({ connector }: { connector: Connector }) {
   const keyed = connector.credentials !== null;
   return (
-    <Lane kind="sites" title="Sites" summary="Only these. Nothing else is reachable">
+    <Lane kind="sites" title="Sites" summary="Only these, for its server">
       {connector.endpoints.map((e) => (
         <Item
           key={e.origin}
@@ -293,6 +294,18 @@ function ServiceLane({ connector }: { connector: Connector }) {
         />
       ))}
       <Item title={<span className="font-mono">{connector.url}</span>} detail="Its MCP server, reached through the Host" />
+    </Lane>
+  );
+}
+
+/** The sites a connector's apps load from, as its server declared them: nothing to allow. */
+function AppSitesLane({ sites }: { sites: readonly string[] }) {
+  return (
+    <Lane kind="sites" title="App sites" summary="Its apps load from these, as its server declares">
+      {/* One row a host, its https and wss the same site to a person. */}
+      {[...new Set(sites.map(hostOf))].map((host) => (
+        <Item key={host} title={<span className="font-mono">{host}</span>} />
+      ))}
     </Lane>
   );
 }

@@ -304,6 +304,7 @@ fn tool(name: &str, description: &str) -> ToolDefinition {
         input_schema: serde_json::json!({ "type": "object" }),
         output_schema: Some(serde_json::json!({ "type": "object" })),
         annotations: Some(serde_json::json!({ "readOnlyHint": true })),
+        ui: None,
     }
 }
 

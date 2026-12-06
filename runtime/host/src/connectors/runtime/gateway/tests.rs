@@ -21,15 +21,19 @@ use crate::connectors::egress::{EgressGuard, EgressHttpClient, EndpointRule, Sys
 use crate::connectors::executions::{executions, Execution, ExecutionState};
 use crate::connectors::fake_mcp::{tool, CallBehaviour, Era, FakeMcp};
 use crate::connectors::grants::{self, Fallback, Scope, ToolPolicy};
+use crate::connectors::mcp::MCP_APP_MIME;
 use crate::connectors::oauth::{
     self,
     support::{rig, Rig},
 };
 use crate::connectors::store;
+use crate::connectors::ui;
 use crate::connectors::upstream::{
     CallFailure, CallOutput, ConnectorError, DispatchMark, ShutdownReason, ToolListing, Upstream,
     UpstreamCall,
 };
+use crate::db::test_helpers::{seed_conversation, seed_folder};
+use crate::models::agent::AgentType;
 
 /// A session in no workspace, run by Codex, that no one can answer for.
 fn anyone() -> CallSession {
@@ -39,6 +43,7 @@ fn anyone() -> CallSession {
 fn session(cards: Arc<dyn ApprovalCards>) -> CallSession {
     CallSession {
         session_id: "s1".into(),
+        conversation_id: None,
         workspace_id: None,
         agent: "codex".into(),
         engine: false,
@@ -182,6 +187,300 @@ async fn an_active_connector_shows_its_tools_and_runs_calls() {
     assert!(record.dispatched_at.is_some() && record.finished_at.is_some());
     assert!(record.upstream_ms.is_some() && record.overhead_ms.is_some());
     assert!(record.detail.is_none());
+}
+
+#[tokio::test]
+async fn a_tool_only_its_app_may_call_is_hidden_from_agents() {
+    let fake = FakeMcp::new(Era::Modern);
+    let mut save = tool("save_scene", "Saves the drawing");
+    save["_meta"] = json!({ "ui": { "resourceUri": "ui://draw/app", "visibility": ["app"] } });
+    let mut draw = tool("draw", "Draws a diagram");
+    draw["_meta"] = json!({ "ui": { "resourceUri": "ui://draw/app" } });
+    fake.set_tools(vec![save, draw]);
+    let setup = active(&fake).await;
+    let id = &setup.connector;
+    let (_, tools) = setup.connectors.exposed_tools(&anyone(), id).await.unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["draw"]);
+
+    let output = setup
+        .connectors
+        .call(&anyone(), id, "save_scene", args(""))
+        .await;
+    assert!(output.is_error);
+    assert!(
+        text(&output).contains("nothing was sent"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(calls(&fake), 0);
+    let [record] = &records(&setup).await[..] else {
+        panic!("one record per call");
+    };
+    assert_eq!(record.reason.as_deref(), Some("not_exposed"));
+}
+
+const APP_URI: &str = "ui://draw/app";
+const APP_HTML: &str = "<html><body>draw</body></html>";
+
+/// A connector whose `draw` tool has an MCP App, and a conversation to show
+/// it in.
+async fn drawing(fake: &FakeMcp) -> (Setup, CallSession) {
+    let mut draw = tool("draw", "Draws a diagram");
+    draw["_meta"] = json!({ "ui": { "resourceUri": APP_URI } });
+    fake.set_tools(vec![draw]);
+    let setup = active(fake).await;
+    let folder = seed_folder(&setup.db, "/tmp/draw").await;
+    let conversation = seed_conversation(&setup.db, folder, AgentType::ClaudeCode).await;
+    let mut session = anyone();
+    session.conversation_id = Some(conversation);
+    (setup, session)
+}
+
+#[tokio::test]
+async fn an_app_shown_by_a_call_is_kept_for_its_chat() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource(APP_URI, MCP_APP_MIME, APP_HTML);
+    let (setup, session) = drawing(&fake).await;
+    let mut shown = setup.connectors.subscribe_apps();
+
+    let output = setup
+        .connectors
+        .call(&session, &setup.connector, "draw", args("a box"))
+        .await;
+    assert!(!output.is_error);
+    assert_eq!(text(&output), "a box");
+    setup.connectors.apps_settled().await;
+
+    let app = shown.try_recv().expect("the app was shown");
+    assert_eq!(Some(app.conversation_id), session.conversation_id);
+    assert_eq!(app.card.tool_name, "draw");
+    let opened = ui::open(&setup.db.conn, &app.card.id)
+        .await
+        .unwrap()
+        .expect("kept");
+    assert_eq!(opened.html, APP_HTML);
+    assert_eq!(opened.input, json!({ "text": "a box" }));
+    assert_eq!(opened.result["content"][0]["text"], "a box");
+    let [record] = &records(&setup).await[..] else {
+        panic!("one record per call");
+    };
+    assert_eq!(record.state, ExecutionState::Succeeded);
+}
+
+#[tokio::test]
+async fn an_app_whose_page_cant_be_used_is_not_kept() {
+    let too_large = "x".repeat(ui::MAX_BYTES + 1);
+    let pages: [Option<(&str, &str)>; 3] = [
+        None,
+        Some(("text/html", APP_HTML)),
+        Some((MCP_APP_MIME, &too_large)),
+    ];
+    for page in pages {
+        let fake = FakeMcp::new(Era::Modern);
+        if let Some((mime, html)) = page {
+            fake.set_resource(APP_URI, mime, html);
+        }
+        let (setup, session) = drawing(&fake).await;
+        let mut shown = setup.connectors.subscribe_apps();
+        let output = setup
+            .connectors
+            .call(&session, &setup.connector, "draw", args("a box"))
+            .await;
+        assert!(!output.is_error, "{page:?}");
+        assert_eq!(text(&output), "a box");
+        setup.connectors.apps_settled().await;
+        assert!(shown.try_recv().is_err(), "{page:?}");
+        let conversation = session.conversation_id.unwrap();
+        assert!(ui::cards(&setup.db.conn, conversation)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_app_is_kept_only_for_a_successful_call_in_a_chat() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource(APP_URI, MCP_APP_MIME, APP_HTML);
+    let (setup, session) = drawing(&fake).await;
+    let mut shown = setup.connectors.subscribe_apps();
+
+    // Outside a conversation: nowhere to show it.
+    let output = setup
+        .connectors
+        .call(&anyone(), &setup.connector, "draw", args("a box"))
+        .await;
+    assert!(!output.is_error);
+    // The tool failed: nothing to show.
+    fake.on_call("draw", CallBehaviour::ToolError("no canvas".into()));
+    let output = setup
+        .connectors
+        .call(&session, &setup.connector, "draw", args("a box"))
+        .await;
+    assert!(output.is_error);
+    setup.connectors.apps_settled().await;
+
+    assert!(shown.try_recv().is_err());
+    assert!(!fake
+        .received_methods()
+        .contains(&"resources/read".to_string()));
+}
+
+/// A drawing connector whose app saves through an app-only tool, and has a
+/// tool only agents may call.
+async fn drawing_with_app_tools(fake: &FakeMcp) -> (Setup, CallSession) {
+    let ui =
+        |visibility: Value| json!({ "ui": { "resourceUri": APP_URI, "visibility": visibility } });
+    let mut draw = tool("draw", "Draws a diagram");
+    draw["_meta"] = json!({ "ui": { "resourceUri": APP_URI } });
+    let mut save = tool("save_scene", "Saves the drawing");
+    save["_meta"] = ui(json!(["app"]));
+    let mut plan = tool("plan", "Plans a diagram");
+    plan["_meta"] = ui(json!(["model"]));
+    fake.set_tools(vec![draw, save, plan]);
+    let setup = active(fake).await;
+    let folder = seed_folder(&setup.db, "/tmp/draw").await;
+    let conversation = seed_conversation(&setup.db, folder, AgentType::ClaudeCode).await;
+    let mut session = anyone();
+    session.conversation_id = Some(conversation);
+    (setup, session)
+}
+
+#[tokio::test]
+async fn an_app_calls_the_tools_shared_with_it_and_shows_no_new_app() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource(APP_URI, MCP_APP_MIME, APP_HTML);
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+    let mut shown = setup.connectors.subscribe_apps();
+    let id = &setup.connector;
+
+    for tool in ["save_scene", "draw"] {
+        let output = setup
+            .connectors
+            .call_from_app(&session, id, tool, args("a box"))
+            .await;
+        assert!(!output.is_error, "{tool}: {}", text(&output));
+        assert_eq!(text(&output), "a box");
+    }
+    let output = setup
+        .connectors
+        .call_from_app(&session, id, "plan", args("a box"))
+        .await;
+    assert!(output.is_error);
+    assert!(
+        text(&output).contains("nothing was sent"),
+        "{}",
+        text(&output)
+    );
+    setup.connectors.apps_settled().await;
+
+    // An app's own calls draw in that app: none is kept as a new one.
+    assert!(shown.try_recv().is_err());
+    assert_eq!(calls(&fake), 2);
+    let reasons: Vec<_> = records(&setup)
+        .await
+        .iter()
+        .map(|r| r.reason.clone())
+        .collect();
+    assert_eq!(reasons.iter().filter(|r| r.is_none()).count(), 2);
+    assert!(reasons.contains(&Some("not_exposed".into())));
+}
+
+/// Sets connector tool `tool`'s switch for agents straight in the store.
+async fn switch(setup: &Setup, tool: &str, on: bool) {
+    use crate::db::entities::connector_tool;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    connector_tool::Entity::update_many()
+        .col_expr(connector_tool::Column::Enabled, on.into())
+        .filter(connector_tool::Column::ConnectorId.eq(setup.connector.as_str()))
+        .filter(connector_tool::Column::Name.eq(tool))
+        .exec(&setup.db.conn)
+        .await
+        .unwrap();
+}
+
+/// An app-only tool isn't the agents': their switch and their tool budget
+/// leave it alone, so one listed off (as a new tool is) still works for its
+/// app.
+#[tokio::test]
+async fn an_app_only_tool_ignores_the_agents_switch_and_budget() {
+    let fake = FakeMcp::new(Era::Modern);
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+    let id = &setup.connector;
+    let db = &setup.db.conn;
+
+    switch(&setup, "save_scene", true).await;
+    let tools = store::listed(db, id).await.unwrap();
+    let for_agents: u32 = tools
+        .iter()
+        .filter(|t| t.enabled && t.tool.name != "save_scene")
+        .map(|t| t.estimate)
+        .sum();
+    assert_eq!(store::used(&tools), for_agents);
+    assert!(matches!(
+        store::set_tool_enabled(db, id, "save_scene", true).await,
+        Err(store::StoreError::ToolNotFound(_))
+    ));
+
+    switch(&setup, "save_scene", false).await;
+    let output = setup
+        .connectors
+        .call_from_app(&session, id, "save_scene", args("a box"))
+        .await;
+    assert!(!output.is_error, "{}", text(&output));
+}
+
+#[tokio::test]
+async fn an_app_reads_its_connectors_resources() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource("ui://draw/shapes.json", "application/json", "[1,2]");
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+
+    let read = setup
+        .connectors
+        .read_for_app(&session, &setup.connector, "ui://draw/shapes.json")
+        .await
+        .unwrap();
+    assert_eq!(read.text, "[1,2]");
+    assert_eq!(read.mime_type.as_deref(), Some("application/json"));
+    assert!(setup
+        .connectors
+        .read_for_app(&session, &setup.connector, "ui://draw/missing")
+        .await
+        .is_err());
+}
+
+/// An app reads only `ui://` resources, and only where its connector may be
+/// used: no file or other resource of the server, and nothing in a
+/// workspace or for an agent the connector isn't allowed.
+#[tokio::test]
+async fn an_app_reads_only_ui_resources_where_its_connector_is_allowed() {
+    let fake = FakeMcp::new(Era::Modern);
+    fake.set_resource("file:///home/me/.ssh/id_rsa", "text/plain", "secret");
+    fake.set_resource("ui://draw/shapes.json", "application/json", "[1,2]");
+    let (setup, session) = drawing_with_app_tools(&fake).await;
+    let id = &setup.connector;
+
+    let refused = setup
+        .connectors
+        .read_for_app(&session, id, "file:///home/me/.ssh/id_rsa")
+        .await
+        .unwrap_err();
+    assert!(!refused.contains("secret"), "{refused}");
+
+    let grant = grants::grant_for(&setup.db.conn, id, None, &session.agent)
+        .await
+        .unwrap()
+        .expect("granted");
+    grants::remove_grant(&setup.db.conn, grant.id)
+        .await
+        .unwrap();
+    assert!(setup
+        .connectors
+        .read_for_app(&session, id, "ui://draw/shapes.json")
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -1018,6 +1317,7 @@ async fn fake_change(setup: &Setup) {
         input_schema: json!({ "type": "object" }),
         output_schema: None,
         annotations: None,
+        ui: None,
     };
     crate::connectors::store::save_tool_snapshot(&setup.db.conn, &setup.connector, &[changed])
         .await

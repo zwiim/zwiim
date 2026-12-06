@@ -242,3 +242,12 @@ runtime/host/src/db/migration/m20261204_000001_connector_local.rs
 runtime/host/src/db/entities/connector_folder.rs
 runtime/host/src/db/entities/connector_blocked_host.rs
 runtime/host/src/db/entities/connector_install.rs
+runtime/host/src/db/migration/m20261205_000001_connector_tool_ui.rs
+runtime/host/src/connectors/ui.rs
+runtime/host/src/connectors/ui/tests.rs
+runtime/host/src/db/migration/m20261205_000002_connector_ui.rs
+runtime/host/src/db/migration/m20261205_000003_connector_ui_csp.rs
+runtime/host/src/db/entities/connector_ui_instance.rs
+runtime/host/src/db/entities/connector_ui_resource.rs
+runtime/host/src/protocol/tests/connector_ui.rs
+clients/desktop/src-tauri/src/app_view.rs

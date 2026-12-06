@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 63 and reads the MCP Apps shown in a session", () => {
+    expect(CLIENT_REVISION).toBe(63);
+  });
+
   it("speaks revision 62 and runs local connectors where the Host can sandbox them", () => {
-    expect(CLIENT_REVISION).toBe(62);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(62);
     expect(CLIENT_CAPABILITIES).toContain("connector.stdio");
   });
 

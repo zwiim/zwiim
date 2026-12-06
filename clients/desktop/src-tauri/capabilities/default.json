@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: the native folder picker. Nothing else: on Windows, preview frames share the window's IPC, and the app needs no core commands.",
-  "windows": ["main"],
+  "description": "Main webview: the native folder picker. Nothing else: on Windows, preview frames share the window's IPC, and the app needs no core commands. An MCP App is a sandboxed frame without Tauri's invoke key, so it reaches none of this on macOS.",
+  "webviews": ["main"],
   "permissions": ["dialog:allow-open"]
 }

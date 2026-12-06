@@ -93,6 +93,9 @@ pub struct ConnectorView {
     pub enabled: bool,
     /// What only a local connector has (revision 62); null for a remote one.
     pub local: Option<LocalView>,
+    /// The sites its MCP Apps reach: each secure origin their pages
+    /// declared, in the order first shown (revision 63).
+    pub app_sites: Vec<String>,
 }
 
 /// An npm or PyPI package, without the hashes the Host pins it by.
@@ -364,6 +367,9 @@ pub async fn view_in(
         ),
         Auth::None | Auth::Oauth { .. } => None,
     };
+    let app_sites = crate::connectors::ui::app_sites(conn, &connector.id)
+        .await
+        .map_err(internal)?;
     let local_view = match &definition.runtime {
         Runtime::McpStdio(stdio) => Some(
             local_view(
@@ -405,6 +411,7 @@ pub async fn view_in(
         tools_used: store::used(&tools),
         enabled: connector.enabled,
         local: local_view,
+        app_sites,
     })
 }
 
@@ -2344,8 +2351,13 @@ pub async fn connector_tools(
 }
 
 async fn tools_of(state: &AppState, id: &str) -> Result<Vec<ToolView>, ZwiimError> {
+    // The agents' tools: an app-only one is its app's, with no switch.
     let tools = store::listed(&state.db.conn, id).await.map_err(internal)?;
-    Ok(tools.into_iter().map(ToolView::from).collect())
+    Ok(tools
+        .into_iter()
+        .filter(|t| t.tool.for_agents())
+        .map(ToolView::from)
+        .collect())
 }
 
 // ── tool switches ────────────────────────────────────────────────────────
@@ -2881,4 +2893,167 @@ fn answer_error(e: AnswerError) -> ZwiimError {
         ),
         AnswerError::Store(message) => internal(message),
     }
+}
+
+// ── connector.ui ─────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiParams {
+    pub instance_id: String,
+}
+
+/// Apps show on the Host's computer only (spec §7, slice 5): a paired
+/// device neither draws one nor calls for it.
+fn on_the_host(principal: &Option<Extension<Principal>>) -> Result<(), ZwiimError> {
+    match principal {
+        Some(Extension(Principal::Device(_))) => Err(ZwiimError::permission_denied(
+            "Apps run on the Host's computer",
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct UiOpened {
+    pub instance_id: String,
+    pub session_id: String,
+    pub connector_id: String,
+    pub tool_name: String,
+    pub resource_uri: String,
+    pub html: String,
+    pub input: serde_json::Value,
+    pub result: serde_json::Value,
+    /// The domains the app may reach: the secure origins its page declared
+    /// (ADR 0002).
+    pub csp: crate::connectors::upstream::UiCsp,
+}
+
+/// `connector.ui.open {instance_id}` → `{instance_id, session_id,
+/// connector_id, tool_name, resource_uri, html, input, result, csp}`:
+/// everything an MCP App shown in a chat needs to draw again, and the
+/// domains it may reach. Not to a paired device.
+pub async fn connector_ui_open(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<UiParams>,
+) -> ZResult<UiOpened> {
+    on_the_host(&principal)?;
+    let conn = &state.db.conn;
+    let app = crate::connectors::ui::open(conn, &p.instance_id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    let session_id = public_session_id(conn, app.conversation_id)
+        .await
+        .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    Ok(Json(UiOpened {
+        csp: crate::connectors::ui::allowed_csp(&app.csp),
+        instance_id: app.id,
+        session_id,
+        connector_id: app.connector_id,
+        tool_name: app.tool_name,
+        resource_uri: app.resource_uri,
+        html: app.html,
+        input: app.input,
+        result: app.result,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiCallParams {
+    pub instance_id: String,
+    /// `tools/call` or `resources/read`, as the app sent it.
+    pub method: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppToolCall {
+    name: String,
+    #[serde(default)]
+    arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppRead {
+    uri: String,
+}
+
+/// `connector.ui.call {instance_id, method, params}` → `{result}`: an MCP
+/// App's `tools/call` or `resources/read`, to its own connector, answered
+/// as MCP answers it. A tool call is decided as the agent's calls are, by
+/// the chat's running session (`session_not_live` without one), and only
+/// for tools the server shares with apps. A paired device shows no app, so
+/// it makes none of their calls.
+pub async fn connector_ui_call(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<UiCallParams>,
+) -> ZResult<serde_json::Value> {
+    on_the_host(&principal)?;
+    let (conversation_id, connector_id) =
+        crate::connectors::ui::owner(&state.db.conn, &p.instance_id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| ZwiimError::not_found("No such app"))?;
+    let bad = |e: serde_json::Error| ZwiimError::invalid_input(format!("Bad {}: {e}", p.method));
+    enum Call {
+        Tool(AppToolCall),
+        Read(AppRead),
+    }
+    let call = match p.method.as_str() {
+        "tools/call" => Call::Tool(serde_json::from_value(p.params.clone()).map_err(bad)?),
+        "resources/read" => Call::Read(serde_json::from_value(p.params.clone()).map_err(bad)?),
+        other => {
+            return Err(ZwiimError::invalid_request(format!(
+                "An app can't send {other:?} to its connector"
+            )))
+        }
+    };
+    let session = crate::acp::connector_cards::ConnectorSessions::new(
+        state.db.conn.clone(),
+        state.connection_manager.clone_ref(),
+    )
+    .for_conversation(conversation_id)
+    .await
+    .ok_or_else(ZwiimError::session_not_live)?;
+    let connectors = state.connectors().await;
+    let result = match call {
+        Call::Tool(t) => serde_json::to_value(
+            connectors
+                .call_from_app(&session, &connector_id, &t.name, t.arguments)
+                .await,
+        )
+        .map_err(internal)?,
+        Call::Read(r) => {
+            let read = connectors
+                .read_for_app(&session, &connector_id, &r.uri)
+                .await
+                .map_err(ZwiimError::invalid_input)?;
+            serde_json::json!({ "contents": [{
+                "uri": r.uri,
+                "mimeType": read.mime_type,
+                "text": read.text,
+            }] })
+        }
+    };
+    Ok(Json(serde_json::json!({ "result": result })))
+}
+
+/// The public id of conversation `conversation_id`'s session, if it has
+/// one.
+pub(crate) async fn public_session_id(
+    conn: &sea_orm::DatabaseConnection,
+    conversation_id: i32,
+) -> Option<String> {
+    use sea_orm::EntityTrait;
+    crate::db::entities::conversation::Entity::find_by_id(conversation_id)
+        .one(conn)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|row| row.session_id)
 }

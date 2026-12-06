@@ -148,6 +148,7 @@ impl Rig {
     async fn call(&self, session: &str, tool: &str, arguments: Value) -> CallOutput {
         let session = CallSession {
             session_id: session.into(),
+            conversation_id: None,
             workspace_id: None,
             agent: "codex".into(),
             engine: false,

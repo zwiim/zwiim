@@ -19,6 +19,8 @@ pub mod connector_folder;
 pub mod connector_grant;
 pub mod connector_install;
 pub mod connector_tool;
+pub mod connector_ui_instance;
+pub mod connector_ui_resource;
 pub mod conversation;
 pub mod custom_agent;
 pub mod folder;

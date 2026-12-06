@@ -2047,6 +2047,46 @@ export interface SessionHistory {
    * message can be sent with this alone. Absent before revision 30.
    */
   pending_transcript?: AttachmentBlock | null;
+  /** The MCP Apps shown in this session, oldest first. Absent before revision 63. */
+  connector_ui?: ConnectorUiCard[];
+}
+
+/** An MCP App shown in a session (revision 63, capability `connector.apps`). */
+export interface ConnectorUiCard {
+  instance_id: string;
+  connector_id: string;
+  tool_name: string;
+  title: string | null;
+  /** The turn it goes after; `null`: before every turn. */
+  after_turn: string | null;
+}
+
+/** What `connector.ui.open` returns: all an MCP App needs to draw again. */
+export interface ConnectorUiOpened {
+  instance_id: string;
+  session_id: string;
+  connector_id: string;
+  tool_name: string;
+  /** The app's `ui://` resource. */
+  resource_uri: string;
+  html: string;
+  /** The tool input the app was shown. */
+  input: Record<string, unknown>;
+  /** The tool result as the service sent it (`content`, `structuredContent`, `isError`). */
+  result: Record<string, unknown>;
+  /**
+   * The origins the app may reach: the secure (`https`, `wss`) ones its
+   * page declared. It reaches no others.
+   */
+  csp: ConnectorUiCsp;
+}
+
+/** An MCP App's allowed origins, by what it uses them for (MCP Apps `_meta.ui.csp`). */
+export interface ConnectorUiCsp {
+  connect_domains: string[];
+  resource_domains: string[];
+  frame_domains: string[];
+  base_uri_domains: string[];
 }
 
 // ─── pull requests ───────────────────────────────────────────────────────
@@ -2214,6 +2254,21 @@ export type HostFeedEvent = { seq: number } & (
    * When one becomes `ready`, list the connectors again. Not in the snapshot.
    */
   | { type: "connector.runtime.updated"; payload: { runtime: RuntimeName; state: RuntimeState } }
+  /**
+   * Revision 63: an agent call showed an MCP App in a session. Show it after
+   * the turn it happened in, once that turn ends. Not in the snapshot;
+   * `session.history` carries it as `connector_ui`.
+   */
+  | {
+      type: "connector.ui";
+      payload: {
+        session_id: string;
+        instance_id: string;
+        connector_id: string;
+        tool_name: string;
+        title: string | null;
+      };
+    }
   /** Capability `playbooks`: an item parked on an outward approval (spec 8.5.1). */
   | { type: "run.approval_requested"; payload: PendingApproval }
   /** Capability `playbooks`: the approval no longer waits (answered, stopped, or its item moved on). */
@@ -2549,6 +2604,11 @@ export interface Connector {
   enabled: boolean;
   /** What only a local connector has; `null` for a remote one. Absent before revision 62. */
   local?: LocalConnector | null;
+  /**
+   * The sites its MCP Apps reach: each secure origin their pages declared, in
+   * the order first shown. Absent before revision 63.
+   */
+  app_sites?: string[];
 }
 
 /** An npm or PyPI package, by exact version (revision 62). The Host holds its hashes; a client never sends one. */
@@ -3575,6 +3635,17 @@ export interface Operations {
   "connector.executions": [
     { connector_id: string; cursor?: string; limit?: number },
     { executions: ConnectorExecution[]; next_cursor: string | null },
+  ];
+  /** An MCP App shown in a chat, to draw again (revision 63); `not_found` once it is gone. */
+  "connector.ui.open": [{ instance_id: string }, ConnectorUiOpened];
+  /**
+   * An MCP App's `tools/call` or `resources/read` to its own connector (revision 63); `result` is
+   * MCP's answer. A tool call is decided as agents' calls are, by the chat's running session
+   * (`session_not_live` without one), and only for tools shared with apps.
+   */
+  "connector.ui.call": [
+    { instance_id: string; method: "tools/call" | "resources/read"; params: Record<string, unknown> },
+    { result: Record<string, unknown> },
   ];
   /**
    * Turn one tool on or off for agents (revision 50). Turning one on that

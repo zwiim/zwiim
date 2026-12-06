@@ -299,6 +299,7 @@ impl DelegationListener {
         }
         Some(crate::connectors::runtime::CallSession {
             session_id: entry.parent_connection_id,
+            conversation_id: None,
             workspace_id: None,
             agent: String::new(),
             engine: entry.engine.is_some(),

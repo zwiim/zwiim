@@ -24,7 +24,7 @@ use super::egress::{EndpointRule, NetworkClass};
 use super::upstream::ToolDefinition;
 use crate::db::entities::{
     connector, connector_blocked_host, connector_definition, connector_endpoint, connector_folder,
-    connector_install, connector_tool,
+    connector_grant, connector_install, connector_tool, grant_tool_policy,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -556,6 +556,9 @@ pub async fn save_tool_snapshot(
             input_schema_json: Set(tool.input_schema.to_string()),
             output_schema_json: Set(tool.output_schema.as_ref().map(|v| v.to_string())),
             annotations_json: Set(tool.annotations.as_ref().map(|v| v.to_string())),
+            // `null` for none: no ui_json at all is a row kept before
+            // Zwiim read tools' apps.
+            ui_json: Set(serde_json::to_string(&tool.ui).ok()),
             schema_hash: Set(hash.clone()),
             status: Set(TOOL_ACTIVE.into()),
             last_seen_at: Set(now),
@@ -572,7 +575,35 @@ pub async fn save_tool_snapshot(
                 if old.status == TOOL_REMOVED {
                     changes.added.push(tool.name.clone());
                 }
-                if old.schema_hash != hash {
+                // Kept before apps were read, so hashed without its app:
+                // listed again with only that app, it is the same tool, and
+                // the allows pinned to it move to its new hash.
+                let before_apps = old.ui_json.is_none()
+                    && old.schema_hash
+                        == ToolDefinition {
+                            ui: None,
+                            ..tool.clone()
+                        }
+                        .hash();
+                if before_apps && old.schema_hash != hash {
+                    let grant_ids: Vec<i32> = connector_grant::Entity::find()
+                        .filter(connector_grant::Column::ConnectorId.eq(id))
+                        .all(&txn)
+                        .await?
+                        .into_iter()
+                        .map(|g| g.id)
+                        .collect();
+                    grant_tool_policy::Entity::update_many()
+                        .col_expr(
+                            grant_tool_policy::Column::SchemaHash,
+                            Expr::value(hash.clone()),
+                        )
+                        .filter(grant_tool_policy::Column::GrantId.is_in(grant_ids))
+                        .filter(grant_tool_policy::Column::ToolName.eq(tool.name.as_str()))
+                        .filter(grant_tool_policy::Column::SchemaHash.eq(old.schema_hash.as_str()))
+                        .exec(&txn)
+                        .await?;
+                } else if old.schema_hash != hash {
                     row.changed_at = Set(Some(now));
                     if old.status != TOOL_REMOVED {
                         changes.changed.push(tool.name.clone());
@@ -636,6 +667,15 @@ pub async fn listed(conn: &impl ConnectionTrait, id: &str) -> Result<Vec<ListedT
                 input_schema: json(&row.input_schema_json)?,
                 output_schema: row.output_schema_json.as_deref().map(json).transpose()?,
                 annotations: row.annotations_json.as_deref().map(json).transpose()?,
+                ui: row
+                    .ui_json
+                    .as_deref()
+                    .map(|text| {
+                        serde_json::from_str::<Option<_>>(text)
+                            .map_err(|e| StoreError::Corrupt(format!("tool app: {e}")))
+                    })
+                    .transpose()?
+                    .flatten(),
                 name: row.name,
                 title: row.title,
                 description: row.description,
@@ -650,9 +690,13 @@ pub async fn listed(conn: &impl ConnectionTrait, id: &str) -> Result<Vec<ListedT
         .collect()
 }
 
-/// What connector `id`'s enabled tools take together, about.
+/// What connector `id`'s tools on for agents take together, about.
 pub fn used(tools: &[ListedTool]) -> u32 {
-    tools.iter().filter(|t| t.enabled).map(|t| t.estimate).sum()
+    tools
+        .iter()
+        .filter(|t| t.enabled && t.tool.for_agents())
+        .map(|t| t.estimate)
+        .sum()
 }
 
 /// Turns connector `id`'s tool `tool` on or off for agents. Turning one on
@@ -668,7 +712,7 @@ pub async fn set_tool_enabled(
     let tools = listed(&txn, id).await?;
     let target = tools
         .iter()
-        .find(|t| t.tool.name == tool)
+        .find(|t| t.tool.name == tool && t.tool.for_agents())
         .ok_or_else(|| StoreError::ToolNotFound(tool.into()))?;
     if enabled && !target.enabled {
         let left = budget.saturating_sub(used(&tools));

@@ -106,7 +106,11 @@ impl crate::acp::delegation::listener::ConnectorSessionLookup for ConnectorSessi
         engine: bool,
     ) -> Option<CallSession> {
         let state = self.manager.get_state(parent_connection_id).await?;
-        let agent = agent_name(state.read().await.agent_type)?;
+        let (agent_type, conversation_id) = {
+            let state = state.read().await;
+            (state.agent_type, state.conversation_id)
+        };
+        let agent = agent_name(agent_type)?;
         let workspace_id =
             crate::workspace::root_workspace_id_for_dir(&self.db, &working_dir.to_string_lossy())
                 .await
@@ -114,6 +118,7 @@ impl crate::acp::delegation::listener::ConnectorSessionLookup for ConnectorSessi
                 .flatten();
         Some(CallSession {
             session_id: parent_connection_id.into(),
+            conversation_id,
             workspace_id,
             agent,
             engine,
@@ -122,6 +127,25 @@ impl crate::acp::delegation::listener::ConnectorSessionLookup for ConnectorSessi
                 connection_id: parent_connection_id.into(),
             }),
         })
+    }
+}
+
+impl ConnectorSessions {
+    /// Who calls for an MCP App shown in conversation `conversation_id`:
+    /// its running agent session, whose cards ask the person. None while no
+    /// agent runs it.
+    pub async fn for_conversation(&self, conversation_id: i32) -> Option<CallSession> {
+        use crate::acp::delegation::listener::ConnectorSessionLookup;
+        let connection_id = self
+            .manager
+            .find_connection_by_conversation_id(conversation_id)
+            .await?;
+        let state = self.manager.get_state(&connection_id).await?;
+        let (working_dir, engine) = {
+            let state = state.read().await;
+            (state.working_dir.clone()?, state.engine.is_some())
+        };
+        self.session(&connection_id, &working_dir, engine).await
     }
 }
 

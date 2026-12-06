@@ -22,6 +22,7 @@ use crate::web::shutdown::ShutdownSignal;
 
 mod agents;
 mod connector;
+mod connector_ui;
 mod local;
 
 pub(crate) const HOST_TOKEN: &str = "host-token";
@@ -222,6 +223,8 @@ const OPS: &[&str] = &[
     "connector.endpoint.remove",
     "connector.runtime.status",
     "connector.runtime.install",
+    "connector.ui.open",
+    "connector.ui.call",
 ];
 
 pub(crate) fn git(dir: &std::path::Path, args: &[&str]) {

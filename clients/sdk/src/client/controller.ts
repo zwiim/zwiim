@@ -179,6 +179,10 @@ export class HostController {
         if (update.type === "event" && update.event.type === "session.changed") {
           void this.loadHistory(update.event.payload.session.session_id);
         }
+        // An agent call showed an MCP App: the history places it after its turn.
+        if (update.type === "event" && update.event.type === "connector.ui") {
+          void this.loadHistory(update.event.payload.session_id);
+        }
         // An adapter's setup or health moved on the Host, or the feed started
         // over (connect, or missed events) and may have skipped such a move:
         // agents are not in the snapshot. Reads coalesce in `refreshAgents`; a
@@ -795,7 +799,7 @@ export class HostController {
     try {
       do {
         this.historyDirty.delete(session_id);
-        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, pending_transcript } = await this.client.request("session.history", { session_id });
+        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, pending_transcript, connector_ui } = await this.client.request("session.history", { session_id });
         if (!this.openSessions.has(session_id)) return;
         const settled = this.store.getState().sessions[session_id]?.settled ?? null;
         const delay = HISTORY_SETTLE_DELAYS_MS[settleAttempt];
@@ -820,6 +824,7 @@ export class HostController {
             continuedIn: continued_in?.session_id ?? null,
             forkedFrom: forked_from ?? null,
             pendingTranscript: pending_transcript ?? null,
+            connectorUi: connector_ui ?? [],
           },
         });
       } while (this.historyDirty.has(session_id));
@@ -1043,6 +1048,20 @@ export class HostController {
 
   connectorTools(connector_id: string): Promise<OpResult<"connector.tools">> {
     return this.client.request("connector.tools", { connector_id });
+  }
+
+  /** An MCP App shown in a chat: its HTML and what it was shown. */
+  openConnectorUi(instance_id: string): Promise<OpResult<"connector.ui.open">> {
+    return this.client.request("connector.ui.open", { instance_id });
+  }
+
+  /** An MCP App's `tools/call` or `resources/read` to its own connector. */
+  callConnectorUi(
+    instance_id: string,
+    method: "tools/call" | "resources/read",
+    params: Record<string, unknown>,
+  ): Promise<OpResult<"connector.ui.call">> {
+    return this.client.request("connector.ui.call", { instance_id, method, params });
   }
 
   /** A connector's tool calls, newest first; pass `next_cursor` for the next page. */

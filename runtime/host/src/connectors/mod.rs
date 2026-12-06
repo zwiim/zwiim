@@ -26,6 +26,7 @@ pub mod policy;
 pub mod registry;
 pub mod runtime;
 pub mod store;
+pub mod ui;
 pub mod upstream;
 
 #[cfg(test)]

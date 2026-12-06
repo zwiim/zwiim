@@ -327,6 +327,7 @@ async fn start(
     let executions_rx = state.connectors().await.subscribe_executions();
     let connector_changes_rx = state.connectors().await.subscribe_changes();
     let runtime_rx = state.connectors().await.subscribe_runtime();
+    let apps_rx = state.connectors().await.subscribe_apps();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
     let pr_cmd = pr_watch::spawn(state.db.conn.clone(), state.data_dir.clone(), prs, pr_results);
     let (conflict_results, conflict_rx) = mpsc::unbounded_channel();
@@ -401,6 +402,7 @@ async fn start(
         executions_rx,
         connector_changes_rx,
         runtime_rx,
+        apps_rx,
     ));
     Ok(shared)
 }
@@ -609,6 +611,25 @@ fn runtime_updated(event: crate::connectors::local::RuntimeEvent) -> (&'static s
     )
 }
 
+/// `connector.ui {session_id, instance_id, connector_id, tool_name, title}`:
+/// an MCP App a call showed in that session. None once the session is gone.
+async fn app_shown(
+    db: &sea_orm::DatabaseConnection,
+    app: crate::connectors::ui::ShownApp,
+) -> Option<(&'static str, Value)> {
+    let session_id = crate::protocol::connector::public_session_id(db, app.conversation_id).await?;
+    Some((
+        "connector.ui",
+        json!({
+            "session_id": session_id,
+            "instance_id": app.card.id,
+            "connector_id": app.card.connector_id,
+            "tool_name": app.card.tool_name,
+            "title": app.card.title,
+        }),
+    ))
+}
+
 fn execution_changed(execution: Execution) -> (&'static str, Value) {
     (
         "connector.execution",
@@ -672,6 +693,7 @@ impl FeedTask {
         mut executions_rx: broadcast::Receiver<Execution>,
         mut connector_changes_rx: broadcast::Receiver<String>,
         mut runtime_rx: broadcast::Receiver<crate::connectors::local::RuntimeEvent>,
+        mut apps_rx: broadcast::Receiver<crate::connectors::ui::ShownApp>,
     ) {
         let (recheck_tx, mut recheck_rx) = mpsc::unbounded_channel::<Recheck>();
         let mut stale = Stale::default();
@@ -746,6 +768,17 @@ impl FeedTask {
                         continue;
                     }
                     // Clients list what they missed.
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                },
+                r = apps_rx.recv() => match r {
+                    Ok(app) => {
+                        if let Some(event) = app_shown(&self.db, app).await {
+                            self.publish(&shared, vec![event]);
+                        }
+                        continue;
+                    }
+                    // Clients read the session's history again.
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return,
                 },

@@ -210,6 +210,61 @@ describe("HostController", () => {
     expect(view.continuedIn).toBeNull();
   });
 
+  describe("MCP Apps shown in the open session", () => {
+    const card = {
+      instance_id: "app-1",
+      connector_id: "c1",
+      tool_name: "draw",
+      title: "Draw",
+      after_turn: "turn-0",
+    };
+
+    it("come with the history, and a new one reads it again", async () => {
+      const t = setup();
+      let cards: (typeof card)[] = [];
+      t.transport.handlers["session.history"] = (p: { session_id: string }) => ({
+        session_id: p.session_id,
+        turns: [],
+        connector_ui: cards,
+      });
+      t.client.start();
+      await flush();
+      t.transport.channel.open();
+      await flush();
+      t.controller.openSession("s1");
+      await flush();
+      expect(t.store.getState().sessions.s1!.connectorUi).toEqual([]);
+      const reads = t.transport.count("session.history");
+
+      cards = [card];
+      const shown = { session_id: "s1", instance_id: "app-1", connector_id: "c1", tool_name: "draw", title: "Draw" };
+      t.transport.feedEvent("connector.ui", shown);
+      await flush();
+      expect(t.transport.count("session.history")).toBe(reads + 1);
+      expect(t.store.getState().sessions.s1!.connectorUi).toEqual([card]);
+
+      // Another session's app reads nothing here.
+      t.transport.feedEvent("connector.ui", { ...shown, session_id: "other" });
+      await flush();
+      expect(t.transport.count("session.history")).toBe(reads + 1);
+    });
+
+    it("are none from a Host before revision 63", async () => {
+      const t = setup();
+      t.transport.handlers["session.history"] = (p: { session_id: string }) => ({
+        session_id: p.session_id,
+        turns: [],
+      });
+      t.client.start();
+      await flush();
+      t.transport.channel.open();
+      await flush();
+      t.controller.openSession("s1");
+      await flush();
+      expect(t.store.getState().sessions.s1!.connectorUi).toEqual([]);
+    });
+  });
+
   describe("session.changed for the open session", () => {
     const changed = (id: string) => ({
       session_id: id,

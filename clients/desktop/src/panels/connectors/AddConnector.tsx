@@ -22,12 +22,13 @@ import { LocalPackage } from "./LocalPackage";
 import { ErrorLine, Field, GroupHeading, INPUT, LinkButton, LocalTag, Logo, More, MONO_INPUT, SetupSheet, Steps } from "./parts";
 import { RegistryService, titleOf, useRegistrySearch } from "./Registry";
 
-type KeyAs = "bearer" | "x-api-key" | "custom" | "oauth";
+type KeyAs = "none" | "bearer" | "x-api-key" | "custom" | "oauth";
 
 const KEY_HINT: Record<KeyAs, string> = {
-  bearer: "Just the key: it goes out as Bearer <key>. Saved on the Host. Agents never see it. Leave it empty for a server without one.",
-  "x-api-key": "Just the key. Saved on the Host. Agents never see it. Leave it empty for a server without one.",
-  custom: "The header's whole value, such as Token <key>. Saved on the Host. Agents never see it. Leave it empty for a server without one.",
+  none: "Nothing to enter. If its service asks you to sign in, Sign in shows once it's added.",
+  bearer: "Just the key: it goes out as Bearer <key>. Saved on the Host. Agents never see it.",
+  "x-api-key": "Just the key. Saved on the Host. Agents never see it.",
+  custom: "The header's whole value, such as Token <key>. Saved on the Host. Agents never see it.",
   oauth: "You sign in with your browser once it's added, on the Host's computer. Agents never see the sign-in.",
 };
 
@@ -430,13 +431,14 @@ function AddByAddress({
   const [name, setName] = useState<string | null>(null);
   const [label, setLabel] = useState("Default");
   const [key, setKey] = useState("");
-  const [keyAs, setKeyAs] = useState<KeyAs>("bearer");
+  const [keyAs, setKeyAs] = useState<KeyAs>("none");
   const [header, setHeader] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shownName = name ?? guessName(url);
-  const headerReady = keyAs !== "custom" || !key.trim() || header.trim() !== "";
   const signIn = keyAs === "oauth";
+  const keyed = keyAs !== "none" && !signIn;
+  const headerReady = !keyed || (key.trim() !== "" && (keyAs !== "custom" || header.trim() !== ""));
   const addressReady = /^https?:\/\//.test(url.trim()) && shownName.trim() !== "";
   const ready = online && !busy && addressReady && label.trim() !== "" && headerReady;
 
@@ -444,7 +446,7 @@ function AddByAddress({
     setBusy(true);
     setError(null);
     try {
-      const secret = key.trim();
+      const secret = keyed ? key.trim() : "";
       await add({
         name: shownName.trim(),
         url: url.trim(),
@@ -457,7 +459,7 @@ function AddByAddress({
             : keyAs === "bearer"
               ? { kind: "bearer" }
               : { kind: "header", header: keyAs === "custom" ? header.trim() : "X-API-Key" },
-        ...(secret && !signIn ? { secret } : {}),
+        ...(secret ? { secret } : {}),
       });
     } catch (e) {
       setError(errorMessage(e));
@@ -508,15 +510,16 @@ function AddByAddress({
             key: "auth",
             title: "How it signs in",
             ready: headerReady,
-            summary: signIn ? "With your browser" : key.trim() ? "With a key" : "No key",
+            summary: signIn ? "With your browser" : keyed ? "With a key" : "No key",
             body: (
               <>
                 <div className="flex gap-3">
-                  <Field label="Send the key as">
-                    <select aria-label="Send key as" className={INPUT} value={keyAs} onChange={(e) => setKeyAs(e.target.value as KeyAs)}>
-                      <option value="bearer">Authorization: Bearer</option>
-                      <option value="x-api-key">X-API-Key</option>
-                      <option value="custom">Custom header…</option>
+                  <Field label="Sign-in">
+                    <select aria-label="Sign-in" className={INPUT} value={keyAs} onChange={(e) => setKeyAs(e.target.value as KeyAs)}>
+                      <option value="none">No key</option>
+                      <option value="bearer">Key as Authorization: Bearer</option>
+                      <option value="x-api-key">Key as X-API-Key</option>
+                      <option value="custom">Key in a custom header…</option>
                       {canSignIn && <option value="oauth">Sign in with the browser</option>}
                     </select>
                   </Field>
@@ -532,8 +535,8 @@ function AddByAddress({
                     </Field>
                   )}
                 </div>
-                {signIn ? (
-                  <p className="text-muted-foreground text-xs">{KEY_HINT.oauth}</p>
+                {!keyed ? (
+                  <p className="text-muted-foreground text-xs">{KEY_HINT[keyAs]}</p>
                 ) : (
                   <Field label="API key" hint={KEY_HINT[keyAs]}>
                     <input type="password" aria-label="API key" className={MONO_INPUT} value={key} onChange={(e) => setKey(e.target.value)} />
