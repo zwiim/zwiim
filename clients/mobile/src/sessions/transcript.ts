@@ -620,8 +620,22 @@ export function transcriptBuilder(): (view: SessionView | undefined, retry?: boo
     }
     // A turn not yet in the history gets its time once the history has it.
     if (stopped && shownLive) rows.push({ type: "footer", key: "footer", text: stopped, stopped: true, files: [], fork: null });
-    return rows;
+    return uniqueKeys(rows);
   };
+}
+
+/**
+ * A turn the history lists twice must not give two rows one key: a list
+ * would drop or repeat them. The first keeps its key (and its object); a
+ * repeat gets `#2`, `#3`.
+ */
+function uniqueKeys(rows: TranscriptRow[]): TranscriptRow[] {
+  const seen = new Map<string, number>();
+  return rows.map((r) => {
+    const n = (seen.get(r.key) ?? 0) + 1;
+    seen.set(r.key, n);
+    return n === 1 ? r : { ...r, key: `${r.key}#${n}` };
+  });
 }
 
 function historyPieces(
