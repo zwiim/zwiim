@@ -6,6 +6,8 @@ import {
   inkOn,
   needTokens,
   normalizeHex,
+  paletteFor,
+  resolveScheme,
   swatchRow,
 } from "../src/appearance/color";
 import { AppearanceStore } from "../src/appearance/store";
@@ -147,5 +149,53 @@ describe("AppearanceStore", () => {
     expect(calls).toBe(1);
     expect(store.state.theme).toBe("dark");
     expect(writes).toEqual([{ theme: "dark", highlight: "#39b5ef" }]);
+  });
+});
+
+describe("resolveScheme", () => {
+  it("follows the phone only when the choice is System", () => {
+    expect(resolveScheme("system", "light")).toBe("light");
+    expect(resolveScheme("system", "dark")).toBe("dark");
+    expect(resolveScheme("system", null)).toBe("dark");
+    expect(resolveScheme("dark", "light")).toBe("dark");
+    expect(resolveScheme("light", "dark")).toBe("light");
+  });
+});
+
+describe("paletteFor", () => {
+  it("draws dark in warm graphite with ink actions", () => {
+    const p = paletteFor("dark", "#39b5ef");
+    expect(p).toMatchObject({
+      bg: "#0F0E0C",
+      surface: "#191715",
+      accent: "#F2F0EC",
+      accentInk: "#0F0E0C",
+      need: "#39b5ef",
+      needInk: "#0D0B09",
+      done: "#6AC48C",
+      err: "#F0646F",
+    });
+  });
+
+  it("draws light on warm paper with ink actions", () => {
+    const p = paletteFor("light", "#39b5ef");
+    expect(p).toMatchObject({
+      bg: "#F5F3F0",
+      surface: "#FEFDFB",
+      accent: "#191512",
+      accentInk: "#FEFDFB",
+      done: "#187C49",
+      doneInk: "#FFFFFF",
+      err: "#C92F33",
+    });
+  });
+
+  it("keeps secondary text and action ink readable in both themes", () => {
+    for (const scheme of ["dark", "light"] as const) {
+      const p = paletteFor(scheme, "#39b5ef");
+      expect(contrast(p.mut, p.surface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.accentInk, p.accent)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.doneInk, p.done)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

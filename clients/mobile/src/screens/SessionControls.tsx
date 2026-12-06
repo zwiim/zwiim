@@ -458,7 +458,7 @@ export function SessionOptionsSheet({
               disabled={locked}
               testID="options-mode"
             />
-            <T variant="callout" color={options?.mode?.current === "unattended" ? theme.need : theme.mut} testID="options-mode-hint">
+            <T variant="callout" color={options?.mode?.current === "unattended" ? theme.needText : theme.mut} testID="options-mode-hint">
               {modes[modeAt]?.hint}
             </T>
           </View>

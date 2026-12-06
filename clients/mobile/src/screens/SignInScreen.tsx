@@ -142,7 +142,7 @@ function Orbit() {
       x: r * 0.866,
       y: r / 2,
       icon: MessagesSquare,
-      // Muted while running: the needs-you color is the accent, so it would not show over it.
+      // Muted while running, so the needs-you color shows over it.
       color: theme.mut,
       over: { color: theme.need, opacity: sessionsNeed },
     },

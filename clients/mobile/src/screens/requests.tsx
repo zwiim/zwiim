@@ -98,7 +98,7 @@ export function RequestCard({
         <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
           {meta || "agent"}
         </T>
-        <T variant="monoSm" color={theme.need} style={styles.tabular}>
+        <T variant="monoSm" color={theme.needText} style={styles.tabular}>
           {item.waitingSince ? `waiting ${elapsed(item.waitingSince, now)}` : "waiting"}
         </T>
       </View>
@@ -425,7 +425,7 @@ function QuestionBody({
                 }
                 style={[styles.choice, { backgroundColor: on ? theme.surface : "transparent", borderColor: on ? theme.need : theme.line }]}
               >
-                <T variant="mono" color={on ? theme.need : theme.mut}>
+                <T variant="mono" color={on ? theme.needText : theme.mut}>
                   {q.multi_select ? (on ? "[x]" : "[ ]") : on ? "(•)" : "( )"}
                 </T>
                 <View style={styles.flex}>

@@ -2,18 +2,13 @@
 // readable text, ink, fill and ring from it for each theme. Pure, so the
 // math is tested without a phone.
 
-import { dark, HIGHLIGHT_PRESETS, INK_ON_DARK, INK_ON_LIGHT, light } from "../ui/tokens";
+import type { ThemeChoice } from "../platform/capabilities";
+import { dark, HIGHLIGHT_PRESETS, INK_ON_DARK, INK_ON_LIGHT, light, type NeedColors, type Palette } from "../ui/tokens";
 
 type Rgb = [number, number, number];
 type Scheme = "dark" | "light";
 
-export interface NeedTokens {
-  need: string;
-  needText: string;
-  needInk: string;
-  needSoft: string;
-  needLine: string;
-}
+export type NeedTokens = NeedColors;
 
 /** Needs-you text aims for body-text contrast on the theme's surface. */
 const TEXT_CONTRAST = 4.5;
@@ -141,4 +136,15 @@ export function swatchRow(current: string): { name: string; hex: string; selecte
   const presets = HIGHLIGHT_PRESETS.map((p) => ({ ...p, selected: p.hex === current }));
   if (presets.some((p) => p.selected)) return presets;
   return [{ name: "Yours", hex: current, selected: true }, ...presets.slice(0, -1)];
+}
+
+/** The theme drawn: the choice, or the phone's setting under System (dark when it has none). */
+export function resolveScheme(choice: ThemeChoice, os: string | null | undefined): Scheme {
+  if (choice !== "system") return choice;
+  return os === "light" ? "light" : "dark";
+}
+
+/** A theme's palette with the highlight's needs-you colors. */
+export function paletteFor(scheme: Scheme, highlight: string): Palette {
+  return { ...(scheme === "dark" ? dark : light), ...needTokens(highlight, scheme) };
 }

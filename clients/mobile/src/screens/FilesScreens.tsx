@@ -64,7 +64,7 @@ export function useChanges(workspace: WorkspaceInfo | null): Loaded<Changes> {
 export function letterColor(letter: string, theme: Palette): string {
   if (letter === "A" || letter === "?") return theme.done;
   if (letter === "D") return theme.err;
-  if (letter === "U") return theme.need;
+  if (letter === "U") return theme.needText;
   return theme.fg;
 }
 

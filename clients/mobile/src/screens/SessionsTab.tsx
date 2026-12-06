@@ -72,7 +72,7 @@ export function SessionsTab() {
       <>
         {sections.needsYou.length ? (
           <View testID="needs-you">
-            <SectionHeader title="Needs you" count={sections.needsYou.length} color={theme.need} />
+            <SectionHeader title="Needs you" count={sections.needsYou.length} color={theme.needText} />
             {sections.needsYou.map((item) => (
               <RequestCard
                 key={`${item.session_id}:${item.request!.request_id}`}

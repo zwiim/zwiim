@@ -10,15 +10,26 @@ export interface Palette {
   raised: string;
   code: string;
   fg: string;
+  /** Rendered markdown body: agent replies, previews. */
+  prose: string;
   mut: string;
   faint: string;
   line: string;
   /** A hairline that must read on `raised`: secondary buttons in sheets. */
   lineStrong: string;
+  /** Ink: the primary action, send, the selected tab, selection, links, focus. */
   accent: string;
+  /** Text on ink. */
   accentInk: string;
+  /** The person's highlight: needs you, and only that (Host tab → Appearance). */
   need: string;
+  /** Needs-you text: the highlight shaded to read on `surface`. */
+  needText: string;
   needInk: string;
+  /** A needs-you card's fill. */
+  needSoft: string;
+  /** A needs-you card's ring. */
+  needLine: string;
   done: string;
   /** Text on `done`: the Merge button. */
   doneInk: string;
@@ -29,24 +40,28 @@ export interface Palette {
   syntax: { keyword: string; string: string; number: string };
 }
 
-export const dark: Palette = {
-  bg: "#121416",
-  surface: "#1E2123",
-  raised: "#282A2D",
-  code: "#0D0E10",
-  fg: "#EDEFF0",
-  mut: "#A3A6A9",
-  faint: "#75787C",
-  line: "rgba(255,255,255,0.07)",
-  lineStrong: "rgba(255,255,255,0.12)",
-  accent: "#6CB4F0",
-  accentInk: "#071A2B",
-  // Needs you is the accent: the app has no amber.
-  need: "#6CB4F0",
-  needInk: "#071A2B",
-  done: "#4CC38A",
-  doneInk: "#0B2A1B",
-  err: "#FF6467",
+/** The colors that come from the highlight rather than the theme. */
+export type NeedColors = Pick<Palette, "need" | "needText" | "needInk" | "needSoft" | "needLine">;
+/** A theme's own colors; `paletteFor` adds the highlight's. */
+export type BasePalette = Omit<Palette, keyof NeedColors>;
+
+/** Warm graphite (DESIGN.md, Color, 2026-12-06). */
+export const dark: BasePalette = {
+  bg: "#0F0E0C",
+  surface: "#191715",
+  raised: "#252220",
+  code: "#080706",
+  fg: "#F2F0EC",
+  prose: "#D3D1CD",
+  mut: "#A4A19C",
+  faint: "#6F6B67",
+  line: "rgba(242,236,226,0.08)",
+  lineStrong: "rgba(242,236,226,0.15)",
+  accent: "#F2F0EC",
+  accentInk: "#0F0E0C",
+  done: "#6AC48C",
+  doneInk: "#04150B",
+  err: "#F0646F",
   ansi: [
     "#3A3A3E", "#FF6467", "#4CC38A", "#F5B544", "#7AA2F7", "#C597F0", "#5BC8D6", "#D6D6DA",
     "#75787C", "#FF8587", "#6FD8A3", "#F8C86B", "#9BB8FA", "#D5B0F5", "#7FD8E3", "#EDEFF0",
@@ -54,24 +69,23 @@ export const dark: Palette = {
   syntax: { keyword: "#8EC5F3", string: "#9FD3B5", number: "#E3BFA0" },
 };
 
-export const light: Palette = {
-  bg: "#FFFFFF",
-  surface: "#EFF1F4",
-  raised: "#ECEEF1",
-  code: "#F3F5F6",
-  fg: "#101214",
-  mut: "#5F6368",
-  faint: "#8C9094",
-  line: "rgba(0,0,0,0.08)",
-  lineStrong: "rgba(0,0,0,0.12)",
-  accent: "#1A68B3",
-  accentInk: "#FFFFFF",
-  // Needs you is the accent: the app has no amber.
-  need: "#1A68B3",
-  needInk: "#FFFFFF",
-  done: "#1B7A50",
+/** Warm paper (DESIGN.md, Color, 2026-12-06). */
+export const light: BasePalette = {
+  bg: "#F5F3F0",
+  surface: "#FEFDFB",
+  raised: "#E9E6E1",
+  code: "#F8F7F4",
+  fg: "#191512",
+  prose: "#36322F",
+  mut: "#625D58",
+  faint: "#908B86",
+  line: "rgba(40,30,20,0.09)",
+  lineStrong: "rgba(40,30,20,0.16)",
+  accent: "#191512",
+  accentInk: "#FEFDFB",
+  done: "#187C49",
   doneInk: "#FFFFFF",
-  err: "#C8343A",
+  err: "#C92F33",
   ansi: [
     "#101214", "#C8343A", "#1B7A50", "#B7791F", "#2F5FD0", "#8A3FC4", "#0F7F8C", "#5F6368",
     "#8C9094", "#E0524F", "#23A06A", "#C98A24", "#4574E0", "#9C55D4", "#1596A5", "#2B2B2E",

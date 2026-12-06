@@ -5,7 +5,7 @@
 // the dev screen instead; release builds leave the dev screen out.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AppState, Linking, Platform, useColorScheme } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
@@ -34,7 +34,7 @@ import { SignInScreen } from "./src/screens/SignInScreen";
 import { TerminalScreenView } from "./src/screens/TerminalScreens";
 import { appearance, auth, currentHost } from "./src/services";
 import { CONTENT_MAX_WIDTH } from "./src/ui/tokens";
-import { useTheme } from "./src/ui/theme";
+import { useScheme, useTheme } from "./src/ui/theme";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -82,7 +82,7 @@ export default function App() {
     GeistMono_500Medium,
   });
   const theme = useTheme();
-  const scheme = useColorScheme();
+  const scheme = useScheme();
   // undefined while reading the store.
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const [initialState, setInitialState] = useState<InitialState | undefined>(undefined);
@@ -186,7 +186,7 @@ export default function App() {
             </NavigationContainer>
           </AccountScope.Provider>
         )}
-        <StatusBar style="auto" />
+        <StatusBar style={scheme === "light" ? "dark" : "light"} />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

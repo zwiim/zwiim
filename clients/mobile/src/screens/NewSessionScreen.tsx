@@ -289,7 +289,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               <Field
                 label="Mode"
                 value={MODE_LABELS[mode].label}
-                color={mode === "unattended" ? theme.need : theme.fg}
+                color={mode === "unattended" ? theme.needText : theme.fg}
                 onPress={() => setPicking("mode")}
                 testID="new-session-mode"
               />
@@ -315,7 +315,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
             </T>
           ) : null}
           {mode === "unattended" ? (
-            <T variant="callout" color={theme.need} testID="new-session-unattended">
+            <T variant="callout" color={theme.needText} testID="new-session-unattended">
               Auto: the agent runs commands and edits files without asking.
             </T>
           ) : null}

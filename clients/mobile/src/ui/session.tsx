@@ -57,7 +57,7 @@ import {
 } from "../sessions/transcript";
 import { Button, Sheet, StatusDot, T, useBreathing, useReduceMotion } from "./components";
 import { ArrowUp, Bot, ChevronRight, CircleAlert, FileText, GitFork, Icon, Image, Paperclip, RotateCcw, Search, Square, X } from "./icons";
-import { fixed, fonts, PRESSED_OPACITY, radius, space, type } from "./tokens";
+import { fonts, PRESSED_OPACITY, radius, space, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
 
@@ -1020,7 +1020,7 @@ export function NowBar({
   const line = (
     <>
       {pips ? <Pips states={pips} /> : dot ? <StatusDot state={dot} /> : null}
-      <T variant="monoSm" numberOfLines={1} color={tone === "need" ? theme.need : theme.fg} style={styles.shrink} testID="now-text">
+      <T variant="monoSm" numberOfLines={1} color={tone === "need" ? theme.needText : theme.fg} style={styles.shrink} testID="now-text">
         {text}
       </T>
       {time ? (
@@ -1032,7 +1032,7 @@ export function NowBar({
   );
   return (
     <View
-      style={[styles.now, { backgroundColor: tone === "need" ? `${theme.need}26` : `${theme.accent}14`, borderBottomColor: theme.line }]}
+      style={[styles.now, { backgroundColor: tone === "need" ? theme.needSoft : `${theme.accent}14`, borderBottomColor: theme.line }]}
       testID="now-bar"
       accessibilityLiveRegion="polite"
     >
@@ -1671,10 +1671,10 @@ export function Composer({
             onPress={onStop}
             disabled={disabled || stopping}
             hitSlop={6}
-            style={({ pressed }) => [styles.send, { backgroundColor: theme.err, opacity: pressed ? PRESSED_OPACITY : 1 }]}
+            style={({ pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: pressed ? PRESSED_OPACITY : 1 }]}
             testID="composer-stop"
           >
-            {stopping ? <ActivityIndicator size="small" color={fixed.white} /> : <Icon icon={Square} color={fixed.white} size={14} />}
+            {stopping ? <ActivityIndicator size="small" color={theme.accentInk} /> : <Icon icon={Square} color={theme.accentInk} size={14} />}
           </Pressable>
         ) : null}
         {buttons.send ? (
