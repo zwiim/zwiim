@@ -22,7 +22,7 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { isClientError, type TerminalMeta, type WorkspaceInfo } from "@zwiim/sdk";
 import { useCurrentHost, useHostState, useTerminalScreen } from "../app/hooks";
 import { useRootNavigation, type RootStack } from "../app/navigation";
-import { contextLabel, contextText, terminalsIn, terminalSummary, workspaceLabel } from "../host/workspace";
+import { contextLabel, contextText, noTerminals, terminalsIn, terminalSummary, workspaceLabel } from "../host/workspace";
 import { currentHost } from "../services";
 import { keySequence, type TermLine } from "../terminal/screen";
 import { Banner, Button, EmptyState, ScreenHeader, Sheet, T } from "../ui/components";
@@ -132,8 +132,8 @@ function TerminalsSheet({
             <T variant="mono" color={theme.faint}>
               &gt;_
             </T>
-            <T variant="title">No terminals in {scope}</T>
-            <T color={theme.mut}>Start one to run commands on {name}.</T>
+            <T variant="title">{noTerminals(scope, name).title}</T>
+            <T color={theme.mut}>{noTerminals(scope, name).body}</T>
           </View>
         ) : null}
       </ScrollView>
@@ -142,7 +142,7 @@ function TerminalsSheet({
           {error}
         </T>
       ) : null}
-      <Button tall label="New terminal" loading={spawning} onPress={() => void spawn()} testID="terminal-new" />
+      <Button tall label={COPY.newTerminal} loading={spawning} onPress={() => void spawn()} testID="terminal-new" />
     </Sheet>
   );
 }
@@ -235,6 +235,9 @@ export function TerminalBody({ terminal_id, inset = true, onBack }: { terminal_i
   const bottom = inset ? insets.bottom : 0;
   const [error, setError] = useState<string | null>(null);
   const [line, setLine] = useState("");
+  // Inside the drawer the body starts well below the window's top; the keyboard is measured from there.
+  const frame = useRef<View>(null);
+  const [top, setTop] = useState(0);
 
   const send = useCallback(
     (data: string) => {
@@ -260,52 +263,64 @@ export function TerminalBody({ terminal_id, inset = true, onBack }: { terminal_i
     );
   }
   return (
-    <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-      <View style={[styles.page, !live && styles.dim]}>
-        <Output lines={screen?.lines() ?? []} />
-      </View>
-      {error ? <Banner text={error} /> : null}
-      {alive ? (
-        <View style={[styles.bar, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: Math.max(bottom, space.sm) }]}>
-          <View style={styles.inputRow}>
-            <TextInput
-              value={line}
-              onChangeText={setLine}
-              placeholder="Run a command…"
-              placeholderTextColor={theme.faint}
-              editable={live}
-              autoCapitalize="none"
-              autoCorrect={false}
-              spellCheck={false}
-              returnKeyType="send"
-              submitBehavior="submit"
-              onSubmitEditing={submit}
-              maxFontSizeMultiplier={MONO_MAX_SCALE}
-              style={[type.mono, styles.input, { color: theme.fg, backgroundColor: theme.surface }]}
-              accessibilityLabel="Command"
-              testID="terminal-input"
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={COPY.send}
-              disabled={!live}
-              onPress={submit}
-              style={({ pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: !live ? 0.4 : pressed ? PRESSED_OPACITY : 1 }]}
-              testID="terminal-send"
-            >
-              <Icon icon={ArrowUp} color={theme.accentInk} size={20} />
-            </Pressable>
+    <View
+      ref={frame}
+      style={styles.page}
+      onLayout={() => {
+        if (!inset) frame.current?.measureInWindow((_x, y) => setTop(y));
+      }}
+    >
+      <KeyboardAvoidingView
+        style={styles.page}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={inset ? 0 : top}
+      >
+        <View style={[styles.page, !live && styles.dim]}>
+          <Output lines={screen?.lines() ?? []} />
+        </View>
+        {error ? <Banner text={error} /> : null}
+        {alive ? (
+          <View style={[styles.bar, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: Math.max(bottom, space.sm) }]}>
+            <View style={styles.inputRow}>
+              <TextInput
+                value={line}
+                onChangeText={setLine}
+                placeholder="Run a command…"
+                placeholderTextColor={theme.faint}
+                editable={live}
+                autoCapitalize="none"
+                autoCorrect={false}
+                spellCheck={false}
+                returnKeyType="send"
+                submitBehavior="submit"
+                onSubmitEditing={submit}
+                maxFontSizeMultiplier={MONO_MAX_SCALE}
+                style={[type.mono, styles.input, { color: theme.fg, backgroundColor: theme.surface }]}
+                accessibilityLabel="Command"
+                testID="terminal-input"
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={COPY.send}
+                disabled={!live}
+                onPress={submit}
+                style={({ pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: !live ? 0.4 : pressed ? PRESSED_OPACITY : 1 }]}
+                testID="terminal-send"
+              >
+                <Icon icon={ArrowUp} color={theme.accentInk} size={20} />
+              </Pressable>
+            </View>
+            <KeysRow onKey={key} disabled={!live} />
           </View>
-          <KeysRow onKey={key} disabled={!live} />
-        </View>
-      ) : meta ? (
-        <View style={[styles.exited, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: bottom }]}>
-          <T variant="monoSm" color={theme.mut} testID="terminal-exited">
-            Exited · output kept on {hostName}
-          </T>
-        </View>
-      ) : null}
-    </KeyboardAvoidingView>
+        ) : meta ? (
+          <View style={[styles.exited, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: bottom }]}>
+            <T variant="monoSm" color={theme.mut} testID="terminal-exited">
+              Exited · output kept on {hostName}
+            </T>
+          </View>
+        ) : null}
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 

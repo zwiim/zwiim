@@ -1,6 +1,6 @@
 // React views of the app's services.
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard, Platform } from "react-native";
 import {
   initialHostState,
@@ -95,7 +95,11 @@ export function useHostRead<T>(key: string | null, load: () => Promise<T>): Load
   }, [key, live, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
   const mine = state.key === key;
-  return { data: mine ? state.data : null, error: mine ? state.error : null, loading: !mine || state.loading, reload };
+  // The same object while nothing changed, so a memoized view that takes it skips a re-render.
+  return useMemo(
+    () => ({ data: mine ? state.data : null, error: mine ? state.error : null, loading: !mine || state.loading, reload }),
+    [mine, state, reload],
+  );
 }
 
 /** A terminal's screen while `terminal_id` is set, streamed from the host. */

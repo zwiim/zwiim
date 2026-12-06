@@ -48,3 +48,8 @@ export class SideButtonStore {
     void this.#prefs.setSideButton(this.#bottom).catch(() => {});
   }
 }
+
+/** The drawer's tool while it is still offered: a PR continued past or gone closes its panel. */
+export function offeredTool<T extends string>(tool: T | null, offered: readonly T[]): T | null {
+  return tool !== null && offered.includes(tool) ? tool : null;
+}

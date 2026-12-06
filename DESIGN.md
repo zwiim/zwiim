@@ -463,9 +463,10 @@ Top to bottom:
   button; under it segmented tool tabs (36pt, `surface` track, the selected one
   `raised` and twice as wide with its label; the others icon, count or dot).
   Switching tools keeps the drawer open and each tool's place; closing resets
-  them. The scrim, ✕, a swipe right on the header or the drawer's left edge (a
-  third of its width, or a fling), or Android back (an open file first) closes
-  it. Another worktree closes it.
+  them. The scrim, ✕, a swipe right on its header (a third of its width, or a
+  fling; it slides out from where the finger left it), or Android back (an open
+  file first) closes it. Another worktree closes it, and so does its tool going
+  away (the PR tool after Continue).
   - **Changes**: `n files +a −d`, then a row per changed file as on Changes; a
     row opens its diff inside the panel under a compact header (back, the name in
     mono, its folder), with Prev / Next, Preview, Copy and View file. Live as

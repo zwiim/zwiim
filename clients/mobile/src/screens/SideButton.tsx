@@ -4,7 +4,7 @@
 // out beside it; a drag moves it up or down, kept for this phone. While the
 // agent works it stays put (no grip), so a finger meant for the chat can't move it.
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
@@ -38,8 +38,10 @@ export interface WorktreeTool {
 const BLURS = Platform.OS === "ios";
 const LIFTED_SCALE = 1.06;
 const FAN_STAGGER_MS = 35;
+const CLOSE_TOOLS = "Close tools";
 
-export function SideButton({
+/** Memoized: the session screen re-renders on every streamed event; the button needn't. */
+export const SideButton = memo(function SideButton({
   changed,
   running,
   prColor,
@@ -71,37 +73,36 @@ export function SideButton({
     if (layout.track && layout.size) bottom.value = clampBottom(spot.bottom, layout.track, layout.size);
   }, [layout.track, layout.size]);
 
-  const lift = () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-  const drop = (at: number) => {
-    spot.set(at);
-    lift();
-  };
   const open = () => {
     pill.current?.measureInWindow((_x, y, _w, height) => setFan({ y, height }));
   };
 
-  const pan = Gesture.Pan()
-    .enabled(draggable)
-    .activeOffsetY([-SIDE_DRAG_SLOP, SIDE_DRAG_SLOP])
-    .onStart(() => {
-      start.value = bottom.value;
-      lifted.value = withTiming(1, { duration: motion.micro });
-      scheduleOnRN(lift);
-    })
-    .onUpdate((e) => {
-      bottom.value = clampBottom(start.value - e.translationY, track.value, size.value);
-    })
-    .onEnd(() => {
-      scheduleOnRN(drop, bottom.value);
-    })
-    .onFinalize(() => {
-      lifted.value = withTiming(0, { duration: motion.micro });
-    });
-  const tap = Gesture.Tap()
-    .maxDistance(SIDE_DRAG_SLOP)
-    .onEnd((_e, done) => {
-      if (done) scheduleOnRN(open);
-    });
+  // Built once per drag lock, not per render: each new gesture is sent to the UI thread again.
+  const gesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(draggable)
+      .activeOffsetY([-SIDE_DRAG_SLOP, SIDE_DRAG_SLOP])
+      .onStart(() => {
+        start.value = bottom.value;
+        lifted.value = withTiming(1, { duration: motion.micro });
+        scheduleOnRN(lift);
+      })
+      .onUpdate((e) => {
+        bottom.value = clampBottom(start.value - e.translationY, track.value, size.value);
+      })
+      .onEnd(() => {
+        scheduleOnRN(drop, bottom.value);
+      })
+      .onFinalize(() => {
+        lifted.value = withTiming(0, { duration: motion.micro });
+      });
+    const tap = Gesture.Tap()
+      .maxDistance(SIDE_DRAG_SLOP)
+      .onEnd((_e, done) => {
+        if (done) scheduleOnRN(open);
+      });
+    return Gesture.Race(pan, tap);
+  }, [draggable]);
 
   const placed = useAnimatedStyle(() => ({
     transform: [{ translateY: -bottom.value }, { scale: 1 + (LIFTED_SCALE - 1) * lifted.value }],
@@ -117,7 +118,7 @@ export function SideButton({
         setLayout((l) => ({ ...l, track: height }));
       }}
     >
-      <GestureDetector gesture={Gesture.Race(pan, tap)}>
+      <GestureDetector gesture={gesture}>
         <Animated.View
           ref={pill}
           accessible
@@ -157,7 +158,13 @@ export function SideButton({
       />
     </View>
   );
-}
+});
+
+const lift = () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+const drop = (at: number) => {
+  spot.set(at);
+  lift();
+};
 
 /** A count on ink, as the tab bar's badge but in the action color. */
 function Badge({ text }: { text: string }) {
@@ -197,10 +204,10 @@ function FanOut({
     direction === "up" ? { bottom: height - at.y + space.md } : { top: at.y + at.height + space.md };
   return (
     <Modal transparent visible statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={onClose}>
-      <Pressable accessibilityLabel="Close tools" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: SCRIM }]} />
+      <Pressable accessibilityLabel={CLOSE_TOOLS} onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: SCRIM }]} />
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Close tools"
+        accessibilityLabel={CLOSE_TOOLS}
         onPress={onClose}
         style={[styles.close, { top: at.y, height: at.height, backgroundColor: theme.fg }]}
         testID="side-button-close"

@@ -178,8 +178,8 @@ export const SCRIM = "rgba(0,0,0,0.45)";
 /** The session's side button (DESIGN.md, Screen 5): a pill on the right edge, rounded on the left. */
 export const sideButton = { width: 44, radius: 18 } as const;
 
-/** The session drawer: share of the screen's width, its left corners, and the strip along its edge that drags it closed. */
-export const drawer = { widthRatio: 0.92, radius: 30, edgeGrab: 20 } as const;
+/** The session drawer: share of the screen's width and its left corners. */
+export const drawer = { widthRatio: 0.92, radius: 30 } as const;
 
 /** The shadow under surfaces that float over content (the tab bar, the review bar). */
 export const FLOATING_SHADOW = {

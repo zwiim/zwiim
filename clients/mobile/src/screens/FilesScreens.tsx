@@ -4,7 +4,7 @@
 // under its title; back goes up one level. What the host won't show as text
 // (binary, too large, gone) says so.
 
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackNavigationProp, NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -45,19 +45,28 @@ export interface Changes {
 }
 
 /**
- * The worktree's uncommitted changes (`git.status`, `git.diff`), read again
- * when its files change on disk. Git is never asked about a plain folder.
+ * The worktree's changes (`git.status`, `git.diff`), read again when its files
+ * change on disk, the last list kept on screen meanwhile (the side button's
+ * count never blinks while an agent edits). Git is never asked about a plain folder.
  */
 export function useChanges(workspace: WorkspaceInfo | null): Loaded<Changes> {
   const id = workspace?.workspace_id ?? "";
   const revision = useHostState().diffRevision[id] ?? 0;
-  return useHostRead(workspace?.is_git_repo ? `${id}:${revision}` : null, async () => {
+  const read = useHostRead(workspace?.is_git_repo ? id : null, async () => {
     const [status, diff] = await Promise.all([
       currentHost.request("git.status", { workspace_id: id, show_all_untracked: true }),
       currentHost.request("git.diff", { workspace_id: id }),
     ]);
     return { items: changeItems(status, diff), truncated: diff.truncated };
   });
+  const seen = useRef(revision);
+  const { reload } = read;
+  useEffect(() => {
+    if (seen.current === revision) return;
+    seen.current = revision;
+    reload();
+  }, [revision, reload]);
+  return read;
 }
 
 /** A change's letter in its status color: added green, deleted red, the rest neutral. */
@@ -195,7 +204,7 @@ export function ChangesScreen({ route, navigation }: NativeStackScreenProps<Root
           {items.length === 0 ? (
             <EmptyState
               glyph="✓"
-              title="No uncommitted changes"
+              title={COPY.noUncommitted}
               body={`${worktree} matches its last commit.`}
               action={<Button kind="secondary" label="Browse files" onPress={back} />}
             />

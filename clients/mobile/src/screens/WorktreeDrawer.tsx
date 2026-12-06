@@ -2,9 +2,9 @@
 // chat, slid in from the right. Its header names the worktree; tabs switch
 // between Changes, Files, Terminal and the PR without closing it, each tool
 // keeping its place until the drawer closes. A tap on the dim, the close
-// button, a swipe right on its header or edge, or Android back closes it.
+// button, a swipe right on its header, or Android back closes it.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BackHandler, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -14,7 +14,7 @@ import type { WorkspaceInfo } from "@zwiim/sdk";
 import { useHostState, type Loaded } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import { changeTotals, fileProblem, notGitProblem } from "../files/model";
-import { terminalsIn } from "../host/workspace";
+import { noTerminals, terminalsIn } from "../host/workspace";
 import { openTarget } from "../preview/model";
 import { currentHost } from "../services";
 import { Button, EmptyState, SkeletonRows, StatusDot, T, useReduceMotion } from "../ui/components";
@@ -69,7 +69,8 @@ export function WorktreeDrawer({
     }
   }, [tool]);
   useEffect(() => {
-    drag.value = 0;
+    // A swipe that closed it slides out from where the finger left it.
+    if (open) drag.value = 0;
     const closed = () => {
       setShown(null);
       setVisited([]);
@@ -89,18 +90,21 @@ export function WorktreeDrawer({
     return () => sub.remove();
   }, [open, onClose]);
 
-  // One per place it is attached: a gesture belongs to one detector.
-  const swipe = () =>
-    Gesture.Pan()
-      .activeOffsetX(12)
-      .failOffsetY([-12, 12])
-      .onUpdate((e) => {
-        drag.value = Math.max(0, e.translationX);
-      })
-      .onEnd((e) => {
-        if (e.translationX > width / 3 || e.velocityX > FLING_VELOCITY) scheduleOnRN(onClose);
-        else drag.value = withTiming(0, { duration: motion.short });
-      });
+  // On the header only: the panels below scroll sideways (code, diffs, terminal output).
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX(12)
+        .failOffsetY([-12, 12])
+        .onUpdate((e) => {
+          drag.value = Math.max(0, e.translationX);
+        })
+        .onEnd((e) => {
+          if (e.translationX > width / 3 || e.velocityX > FLING_VELOCITY) scheduleOnRN(onClose);
+          else drag.value = withTiming(0, { duration: motion.short });
+        }),
+    [width, onClose],
+  );
 
   const panelStyle = useAnimatedStyle(() =>
     reduce
@@ -124,7 +128,7 @@ export function WorktreeDrawer({
         ]}
         testID="drawer"
       >
-        <GestureDetector gesture={swipe()}>
+        <GestureDetector gesture={swipe}>
           <View>
             <View style={styles.head}>
               <View style={styles.flex}>
@@ -184,10 +188,6 @@ export function WorktreeDrawer({
             </View>
           ))}
         </View>
-        {/* The edge is a handle too: the panels below scroll sideways. */}
-        <GestureDetector gesture={swipe()}>
-          <View style={styles.edge} />
-        </GestureDetector>
       </Animated.View>
     </View>
   );
@@ -272,7 +272,7 @@ function OpenedView({ workspace_id, opened }: { workspace_id: string; opened: Re
  * The worktree's changes: totals and one row per file; a row opens its diff
  * here, with Prev / Next and View file. Live as files change.
  */
-export function ChangesPanel({
+export const ChangesPanel = memo(function ChangesPanel({
   workspace,
   changes,
   active,
@@ -298,7 +298,7 @@ export function ChangesPanel({
   if (!changes.data) return <SkeletonRows />;
   const { items, truncated } = changes.data;
   if (!items.length) {
-    return <EmptyState glyph="✓" title="No uncommitted changes" body="This worktree matches its last commit." />;
+    return <EmptyState glyph="✓" title={COPY.noUncommitted} body="This worktree matches its last commit." />;
   }
   const totals = changeTotals(items);
   return (
@@ -319,13 +319,13 @@ export function ChangesPanel({
       ) : null}
     </ScrollView>
   );
-}
+});
 
 /**
  * The worktree's files: folders, back and Find, as on the Files tab. A text
  * file opens here; an image, page or PDF opens Preview over the session.
  */
-export function FilesPanel({
+export const FilesPanel = memo(function FilesPanel({
   workspace,
   changes,
   active,
@@ -350,14 +350,22 @@ export function FilesPanel({
       </View>
     </>
   );
-}
+});
 
 /**
  * The worktree's terminals: a chip each (a breathing dot while it runs), the
  * chosen one's output and command line, `+` for another, `⋯` to kill it. Its
  * output streams only while this panel shows. Never resizes the terminal.
  */
-export function TerminalPanel({ workspace, scope, active }: { workspace: WorkspaceInfo; scope: string; active: boolean }) {
+export const TerminalPanel = memo(function TerminalPanel({
+  workspace,
+  scope,
+  active,
+}: {
+  workspace: WorkspaceInfo;
+  scope: string;
+  active: boolean;
+}) {
   const theme = useTheme();
   const hostName = useHostName();
   const { terminals } = useHostState();
@@ -384,8 +392,8 @@ export function TerminalPanel({ workspace, scope, active }: { workspace: Workspa
     return (
       <EmptyState
         glyph=">_"
-        title={`No terminals in ${scope}`}
-        body={`Start one to run commands on ${hostName}.`}
+        title={noTerminals(scope, hostName).title}
+        body={noTerminals(scope, hostName).body}
         action={
           <>
             {error ? (
@@ -393,7 +401,7 @@ export function TerminalPanel({ workspace, scope, active }: { workspace: Workspa
                 {error}
               </T>
             ) : null}
-            <Button label="New terminal" loading={spawning} onPress={() => void spawn()} testID="terminal-new" />
+            <Button label={COPY.newTerminal} loading={spawning} onPress={() => void spawn()} testID="terminal-new" />
           </>
         }
       />
@@ -454,7 +462,7 @@ export function TerminalPanel({ workspace, scope, active }: { workspace: Workspa
       {current ? <TerminalKillSheet terminal_id={current.terminal_id} visible={killing} onClose={() => setKilling(false)} /> : null}
     </View>
   );
-}
+});
 
 const TAB_HEIGHT = 36;
 const DOT = 7;
@@ -486,7 +494,6 @@ const styles = StyleSheet.create({
   },
   tabLabel: { fontFamily: fonts.sansSemi },
   dot: { width: DOT, height: DOT, borderRadius: DOT / 2 },
-  edge: { position: "absolute", left: 0, top: 0, bottom: 0, width: drawer.edgeGrab },
   panelHead: {
     flexDirection: "row",
     alignItems: "center",

@@ -1,6 +1,6 @@
 import type { SessionView } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
-import { canDragSideButton, clampBottom, fanDirection, SIDE_EDGE_GAP, SideButtonStore } from "../src/sessions/side-button";
+import { canDragSideButton, clampBottom, fanDirection, offeredTool, SIDE_EDGE_GAP, SideButtonStore } from "../src/sessions/side-button";
 import { SIDE_BUTTON_DEFAULT_BOTTOM } from "../src/constants";
 
 describe("clampBottom", () => {
@@ -61,5 +61,14 @@ describe("SideButtonStore", () => {
     expect(store.bottom).toBe(SIDE_BUTTON_DEFAULT_BOTTOM);
     store.set(50);
     expect(store.bottom).toBe(50);
+  });
+});
+
+describe("offeredTool", () => {
+  it("closes the drawer when its tool is no longer offered", () => {
+    // The PR panel after Continue: the PR tool is gone.
+    expect(offeredTool("pr", ["changes", "files", "terminal"])).toBeNull();
+    expect(offeredTool("files", ["changes", "files", "terminal"])).toBe("files");
+    expect(offeredTool(null, ["changes"])).toBeNull();
   });
 });

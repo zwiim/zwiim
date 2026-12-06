@@ -1532,8 +1532,12 @@ export function Composer({
 }) {
   const theme = useTheme();
   const input = useRef<TextInput>(null);
+  // Only a raise while mounted: a composer remounted for another session keeps the keyboard down.
+  const asked = useRef(focusRequest);
   useEffect(() => {
-    if (focusRequest) input.current?.focus();
+    if (focusRequest === asked.current) return;
+    asked.current = focusRequest;
+    input.current?.focus();
   }, [focusRequest]);
   const can = !disabled && !sending && (value.trim().length > 0 || files.length > 0 || !!transcript);
   const buttons = composerButtons({ canSend: can, canStop: !!onStop && !sending });

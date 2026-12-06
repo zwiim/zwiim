@@ -50,7 +50,7 @@ import { useRootNavigation, type RootStack } from "../app/navigation";
 import { connectionText } from "../host/status";
 import { prHeader, withPrompt } from "../host/pr";
 import { contextLabel, terminalsIn } from "../host/workspace";
-import { canDragSideButton } from "../sessions/side-button";
+import { canDragSideButton, offeredTool } from "../sessions/side-button";
 import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
@@ -190,12 +190,21 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const prColor = head.pill ? toneColor(head.pill.tone, theme) : null;
   const changed = changes.data?.items.length ?? 0;
   const terminalRunning = workspace ? terminalsIn(state.terminals, workspace.workspace_id).some((t) => t.alive) : false;
-  const tools: WorktreeTool[] = [
-    { tool: "changes", label: "Changes", icon: FileDiff, badge: changed ? String(changed) : null },
-    { tool: "files", label: "Files", icon: Folder },
-    { tool: "terminal", label: "Terminal", icon: SquareTerminal, dot: terminalRunning ? theme.mut : null },
-    ...(head.tool ? [{ tool: "pr" as const, label: head.tool, icon: GitPullRequest, dot: prColor }] : []),
-  ];
+  // Kept the same while nothing in it changes: the side button skips the stream's re-renders.
+  const tools = useMemo<WorktreeTool[]>(
+    () => [
+      { tool: "changes", label: "Changes", icon: FileDiff, badge: changed ? String(changed) : null },
+      { tool: "files", label: "Files", icon: Folder },
+      { tool: "terminal", label: "Terminal", icon: SquareTerminal, dot: terminalRunning ? theme.mut : null },
+      ...(head.tool ? [{ tool: "pr" as const, label: head.tool, icon: GitPullRequest, dot: prColor }] : []),
+    ],
+    [changed, terminalRunning, head.tool, prColor, theme.mut],
+  );
+  // A tool no longer offered (the PR after Continue) closes the drawer rather than leave it blank.
+  const shownTool = offeredTool(tool, tools.map((t) => t.tool));
+  useEffect(() => {
+    if (tool && !shownTool) setTool(null);
+  }, [tool, shownTool]);
   const showButton = !!item && !!workspace && !keyboard;
   const where = worktree
     ? [contextLabel(state.workspaces, worktree.workspace_id)?.workspace, worktree.label, worktree.removed ? "removed" : null]
@@ -344,7 +353,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
       {body}
       {workspace && worktree ? (
         <WorktreeDrawer
-          tool={tool}
+          tool={shownTool}
           title={worktree.label}
           subtitle={drawerSubtitle}
           tools={tools}

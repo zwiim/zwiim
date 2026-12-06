@@ -135,6 +135,11 @@ export function terminalSummary(list: readonly TerminalMeta[], scope: string): s
   return list.map((t) => `${t.title ?? "terminal"} ${t.alive ? "running" : "exited"}`).join(" · ");
 }
 
+/** A worktree with no terminals, on the Terminals sheet and in the session drawer. */
+export function noTerminals(scope: string, hostName: string): { title: string; body: string } {
+  return { title: `No terminals in ${scope}`, body: `Start one to run commands on ${hostName}.` };
+}
+
 /** Why New worktree didn't work, in words. */
 export function worktreeError(e: unknown, root: WorkspaceInfo, hostName: string): string {
   if (isClientError(e, "not_a_git_repository")) return `${workspaceLabel(root)} isn't a Git repository, so it can't have worktrees.`;
