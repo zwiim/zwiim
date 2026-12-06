@@ -32,6 +32,8 @@ export const COPY = {
   signIn: "Sign in",
   signOut: "Sign out",
   stopAgent: "Stop agent",
+  tabMac: "Mac",
+  tabSessions: "Sessions",
   tryAgain: "Try again",
   tryAgainPeriod: "Try again.",
   tryAgainWhenBack: "Try again when it's back.",

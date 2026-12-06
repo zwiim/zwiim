@@ -13,6 +13,7 @@ import { useRootNavigation } from "../app/navigation";
 import { connectionText, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
+import { floatingBarSpace } from "../ui/floating";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { COPY, MS_PER_SECOND } from "../constants";
@@ -28,12 +29,15 @@ export function HostFrame({
   always,
   accessory,
   fill,
+  bottomExtra = 0,
   children,
 }: {
   title?: string;
   always?: boolean;
   accessory?: ReactNode;
   fill?: boolean;
+  /** Room for something floating above the tab bar (the review bar). */
+  bottomExtra?: number;
   children: ReactNode;
 }) {
   const theme = useTheme();
@@ -48,6 +52,7 @@ export function HostFrame({
   const problem = hostProblem(view, openError, name);
   const banner = problem?.kind === "banner" ? problem : null;
   const status = view?.status;
+  const clearance = floatingBarSpace(insets.bottom, bottomExtra);
 
   let content: ReactNode = null;
   if (always || status === "live") content = children;
@@ -79,9 +84,9 @@ export function HostFrame({
         />
       ) : null}
       {fill ? (
-        <View style={styles.page}>{content}</View>
+        <View style={[styles.page, { paddingBottom: clearance }]}>{content}</View>
       ) : (
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={{ paddingBottom: clearance }} keyboardShouldPersistTaps="handled">
           <View style={styles.titleRow}>
             <T variant="display" style={styles.title}>
               {title}
@@ -150,7 +155,6 @@ function HostSwitcher({ visible, onClose }: { visible: boolean; onClose(): void 
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
-  scroll: { paddingBottom: space.xl },
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.sm },
   title: { flex: 1 },
   dim: { opacity: 0.6 },

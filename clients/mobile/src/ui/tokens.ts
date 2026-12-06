@@ -165,6 +165,9 @@ export const radius = { sm: 6, md: 10, lg: 14, xl: 16, sheet: 20, full: 999 } as
 /** Durations (DESIGN.md, Motion): micro for a press, short for a row change, medium for a sheet. */
 export const motion = { micro: 80, short: 180, medium: 280 } as const;
 
+/** The floating pill tab bar (DESIGN.md, Information Architecture): item size, inner padding, gap, fill alpha over the blur, blur intensity. */
+export const tabBar = { itemWidth: 84, itemHeight: 54, pad: 5, gap: 2, alpha: 0.78, blur: 40 } as const;
+
 /** A pressed control dims to this. */
 export const PRESSED_OPACITY = 0.8;
 /** A pressed button shrinks to this, as feedback under the thumb. */

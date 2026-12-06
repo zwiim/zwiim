@@ -34,7 +34,7 @@ import { releasesUrl } from "../config";
 import { auth, cloud, currentHost } from "../services";
 import { Button, PathPill, Sheet, StatusDot, T } from "../ui/components";
 import { Folder, Icon, Laptop, MessagesSquare } from "../ui/icons";
-import { fonts, radius, space, type } from "../ui/tokens";
+import { fonts, radius, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { FilesTab } from "./FilesTab";
 import { HostFrame } from "./HostFrame";
@@ -43,6 +43,7 @@ import { ConnectorsGroup } from "./connectors";
 import { InstructionsGroup } from "./instructions";
 import { LimitSheet } from "./LimitSheet";
 import { SessionsTab } from "./SessionsTab";
+import { FloatingTabBar } from "../ui/tabbar";
 import { COPY } from "../constants";
 
 const Tabs = createBottomTabNavigator<HostTabs>();
@@ -100,30 +101,25 @@ export function HostShell() {
     <>
       <Tabs.Navigator
         backBehavior="none"
-        screenOptions={{
-          headerShown: false,
-          tabBarActiveTintColor: theme.fg,
-          tabBarInactiveTintColor: theme.mut,
-          tabBarStyle: { backgroundColor: theme.bg, borderTopColor: theme.line },
-          tabBarLabelStyle: { fontFamily: fonts.sansMedium, fontSize: type.caption.fontSize },
-        }}
+        tabBar={(props) => <FloatingTabBar {...props} />}
+        screenOptions={{ headerShown: false }}
       >
         <Tabs.Screen
           name="Sessions"
           component={SessionsTab}
           options={{
+            title: COPY.tabSessions,
             tabBarIcon: ICONS.Sessions,
             tabBarButtonTestID: "tab-sessions",
             // Requests waiting across the host.
             tabBarBadge: pending || undefined,
-            tabBarBadgeStyle: { backgroundColor: theme.need, color: theme.needInk, fontFamily: fonts.mono, fontSize: type.monoSm.fontSize },
           }}
         />
         <Tabs.Screen name="Files" component={FilesTab} options={{ tabBarIcon: ICONS.Files, tabBarButtonTestID: "tab-files" }} />
         <Tabs.Screen
           name="HostTab"
           component={HostTab}
-          options={{ title: "Host", tabBarIcon: ICONS.Host, tabBarButtonTestID: "tab-host" }}
+          options={{ title: COPY.tabMac, tabBarIcon: ICONS.Host, tabBarButtonTestID: "tab-host" }}
         />
       </Tabs.Navigator>
       {/* Once for every tab: the account's total relay limit. */}
@@ -323,7 +319,7 @@ function HostTab() {
   const reach = reachabilityText(keepAwake, view);
   const mode = MODES.find((m) => m.mode === (view?.mode ?? "auto"))!;
   return (
-    <HostFrame title="Host" always>
+    <HostFrame title={COPY.tabMac} always>
       <View style={styles.groups}>
         <T variant="caption" color={theme.mut}>
           Connection

@@ -109,7 +109,7 @@ export function SessionsTab() {
     </Pressable>
   );
   return (
-    <HostFrame title="Sessions" accessory={accessory}>
+    <HostFrame title={COPY.tabSessions} accessory={accessory}>
       {body}
     </HostFrame>
   );
