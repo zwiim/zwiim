@@ -29,7 +29,8 @@ describe("Agent UI surface", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const onAction = vi.fn();
     const { container } = render(<Surface initial={sipState()} onAction={onAction} onOpenUrl={() => {}} />);
-    const lastPoint = () => [...container.querySelectorAll("svg title")].at(-1)?.textContent;
+    // The chart's screen-reader table holds the last year's value.
+    const lastPoint = () => container.querySelector("[data-chart-data] tbody tr:last-child td:last-child")?.textContent;
     const before = lastPoint();
     setSlider(/Monthly investment/, 20000);
     expect(screen.getByTestId("stat-total").textContent).toContain("₹46,46,782");
@@ -69,7 +70,7 @@ describe("Agent UI surface", () => {
       <Surface
         initial={tiny([
           { id: "root", component: "Column", children: ["bad", "ok"] },
-          { id: "bad", component: "Chart", kind: "bar", data: 5, x: "a", series: [{ field: "b" }] },
+          { id: "bad", component: "KeyValue", items: 5 },
           { id: "ok", component: "Text", text: "Still here" },
         ])}
         onAction={() => {}}

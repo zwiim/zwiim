@@ -59,7 +59,7 @@ import { Tabs as TabsRoot, TabsContent, TabsList, TabsTrigger } from "@/componen
 import { Textarea } from "@/components/ui/textarea";
 import { HighlightedCode, languageId } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
-import { Chart, type ChartSpec } from "./Chart";
+import { Chart, CHART_KINDS, type ChartSpec } from "./Chart";
 import { Avatar, Badge, Gauge, Grid, KeyValue, Link, Sparkline, Timeline } from "./display";
 import { Accordion, Carousel, Rating, Switch, Tooltip } from "./interactive";
 import { asBoolean, displayValue, type OpenUrlRequest } from "./functions";
@@ -518,7 +518,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       return (
         <Chart
           spec={{
-            kind: (["bar", "line", "area", "pie"].includes(String(c.kind)) ? c.kind : "bar") as ChartSpec["kind"],
+            kind: (CHART_KINDS.includes(c.kind as ChartSpec["kind"]) ? c.kind : "bar") as ChartSpec["kind"],
             title: c.title === undefined ? undefined : text("title"),
             x: String(c.x),
             series: c.series as ChartSpec["series"],

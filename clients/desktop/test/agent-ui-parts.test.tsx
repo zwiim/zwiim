@@ -1,6 +1,6 @@
 // Each Agent UI part draws what the catalog promises, from the props an agent sends.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Surface } from "@/agent-ui/Surface";
 import { createSurfaceState } from "@/agent-ui/store";
 import type { A2uiComponent } from "@/agent-ui/types";
@@ -237,5 +237,60 @@ describe("interactive parts", () => {
     expect(screen.getByText("First")).toBeTruthy();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Two" }));
     expect(screen.getByText("Second")).toBeTruthy();
+  });
+});
+
+describe("charts", () => {
+  // jsdom lays nothing out; recharts draws only into a box with a size, which it reads as client size.
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(224);
+  });
+  afterEach(() => vi.restoreAllMocks());
+  const phones = [
+    { name: "Pixel", price: 79999, score: 4.5 },
+    { name: "Galaxy", price: 80999, score: 4.4 },
+  ];
+  for (const kind of ["bar", "line", "area", "pie", "donut", "scatter", "radar"]) {
+    it(`draws a ${kind} chart`, () => {
+      const { container } = draw(
+        [{ id: "c", component: "Chart", kind, title: "Prices", data: { "@path": "/phones" }, x: "name", series: [{ field: "price" }] }],
+        { phones },
+      );
+      expect(screen.getByRole("figure", { name: "Prices" })).toBeTruthy();
+      expect(container.querySelector(".recharts-surface")).toBeTruthy();
+      expect(screen.queryByText(PLACEHOLDER)).toBeNull();
+    });
+  }
+
+  it("draws an empty chart, not a broken part, for data that isn't rows", () => {
+    for (const data of [[], "x", [{ name: "Pixel" }]]) {
+      draw([{ id: "c", component: "Chart", kind: "bar", title: "Prices", data, x: "name", series: [{ field: "price" }] }]);
+      expect(screen.getByRole("figure", { name: "Prices" })).toBeTruthy();
+      expect(screen.queryByText(PLACEHOLDER)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("keeps its numbers as a table for screen readers, written in the chart's format", () => {
+    draw(
+      [
+        {
+          id: "c",
+          component: "Chart",
+          kind: "bar",
+          title: "Prices",
+          data: { "@path": "/phones" },
+          x: "name",
+          series: [{ field: "price", label: "Price" }],
+          format: "currency",
+          currency: "INR",
+        },
+      ],
+      { phones },
+    );
+    const table = screen.getByRole("table", { name: "Prices" });
+    expect(table.textContent).toContain("Galaxy");
+    expect(table.textContent).toContain("₹80,999");
   });
 });
