@@ -3297,7 +3297,8 @@ async fn connector_ui_cards(
         }
     };
     let started: Vec<(&str, _)> = turns.iter().map(|t| (t.id.as_str(), t.timestamp)).collect();
-    let after = crate::connectors::ui::after_turns(&started, &cards);
+    let shown: Vec<_> = cards.iter().map(|card| card.created_at).collect();
+    let after = crate::connectors::ui::after_turns(&started, &shown);
     cards
         .into_iter()
         .zip(after)

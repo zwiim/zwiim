@@ -149,17 +149,21 @@ fn card(row: connector_ui_instance::Model) -> UiCard {
     }
 }
 
-/// The turn each card goes after: the last turn, in order, that started at
-/// or before the app was shown, so an app shown mid-turn goes after its
-/// whole turn. `None` goes before every turn. Turns are (id, start).
-pub fn after_turns(turns: &[(&str, DateTime<Utc>)], cards: &[UiCard]) -> Vec<Option<String>> {
-    cards
+/// The turn each card goes after, by when it was shown: the last turn, in
+/// order, that started at or before then, so a card shown mid-turn goes
+/// after its whole turn. `None` goes before every turn. Turns are (id,
+/// start). MCP Apps and Agent UI surfaces are placed alike.
+pub fn after_turns(
+    turns: &[(&str, DateTime<Utc>)],
+    shown: &[DateTime<Utc>],
+) -> Vec<Option<String>> {
+    shown
         .iter()
-        .map(|card| {
+        .map(|shown| {
             turns
                 .iter()
                 .rev()
-                .find(|(_, started)| *started <= card.created_at)
+                .find(|(_, started)| started <= shown)
                 .map(|(id, _)| id.to_string())
         })
         .collect()

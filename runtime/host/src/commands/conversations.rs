@@ -2490,6 +2490,10 @@ pub async fn delete_conversation_with_cleanup_core(
     if let Err(e) = crate::connectors::ui::remove_for_conversation(conn, conversation_id).await {
         tracing::warn!("[connectors] couldn't delete a conversation's apps: {e}");
     }
+    // The Agent UI surfaces shown in it, for the same reason.
+    if let Err(e) = crate::agent_ui::store::remove_for_conversation(conn, conversation_id).await {
+        tracing::warn!("[agent_ui] couldn't delete a conversation's surfaces: {e}");
+    }
     // Canvas is deferred product (not carried in this build); no canvas
     // references exist to scrub on conversation delete.
     if let Some(folder_id) = folder_id {

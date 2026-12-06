@@ -17,6 +17,8 @@ runtime/host/src/adapters/tests.rs
 runtime/host/src/adapters/verify.rs
 runtime/host/src/agent_ui.rs
 runtime/host/src/agent_ui/calc.rs
+runtime/host/src/agent_ui/store.rs
+runtime/host/src/agent_ui/store/tests.rs
 runtime/host/src/agent_ui/catalog.rs
 runtime/host/src/agent_ui/validate.rs
 runtime/host/src/agent_ui/validate/tests.rs
@@ -251,7 +253,9 @@ runtime/host/src/db/migration/m20261205_000001_connector_tool_ui.rs
 runtime/host/src/connectors/ui.rs
 runtime/host/src/connectors/ui/tests.rs
 runtime/host/src/db/migration/m20261205_000002_connector_ui.rs
+runtime/host/src/db/migration/m20261206_000001_agent_ui.rs
 runtime/host/src/db/migration/m20261205_000003_connector_ui_csp.rs
+runtime/host/src/db/entities/agent_ui_surface.rs
 runtime/host/src/db/entities/connector_ui_instance.rs
 runtime/host/src/db/entities/connector_ui_resource.rs
 runtime/host/src/protocol/tests/connector_ui.rs
