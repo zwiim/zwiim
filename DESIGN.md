@@ -148,7 +148,7 @@ picker lands. Token names in `clients/mobile/src/ui/tokens.ts` are unchanged:
 | `need` | highlight | highlight | Needs-you dot, badge, request edge, Review button |
 | `needText` | highlight mixed 72% with white (OKLab) | highlight mixed 62% with black | Needs-you text; stepped further until 4.5:1 on `surface` |
 | `needInk` | `#000000` or `#FFFFFF` | same rule | Text on `need`, whichever contrasts more |
-| `needSoft` / `needLine` | `need` at 10% / 40% | 10% / 45% | Needs-you card fill / ring |
+| `needSoft` / `needLine` | `need` at 10% / 40% | 10% / 45% | Needs-you row fill / ring |
 | `done` | `#6AC48C` | `#187C49` | Done, passed checks, `+` lines, Merge |
 | `doneInk` | `#04150B` | `#FFFFFF` | Text on Merge |
 | `err` | `#F0646F` | `#C92F33` | Failed, destructive, `−` lines |
@@ -205,9 +205,9 @@ Launch
 ├─ Signed out ─→ Sign in
 └─ Signed in ──→ Hosts                         (root, remembers last Host)
                   ├─ Pair (full-screen modal flow)
-                  └─ Host shell  ─ bottom tabs ─┬─ Sessions   (default)
+                  └─ Host shell  ─ bottom tabs ─┬─ Sessions   (default; Review-all bar → Queue sheet)
                      └─ Host bar (switch sheet) ├─ Files      (browse + Changes row + Terminals dock)
-                                                └─ Host
+                                                └─ Mac        (the Host tab)
                         Session (stack push, hides tabs)
                         Changes / File / Diff   (stack push)
                         Terminal view           (stack push)
@@ -218,14 +218,22 @@ Launch
 **Navigation model (`@react-navigation/native` / Expo Router):**
 
 - Root stack: `SignIn` → `Hosts` → `HostShell`. Pairing is a full-screen modal stack.
-- `HostShell` is a bottom-tab navigator with three tabs. Max depth from a tab: 2.
+- `HostShell` is a bottom-tab navigator with three tabs: **Sessions · Files · Mac**
+  (Mac is the Host tab; Files becomes Workspaces in stage 4 of the Work hub).
+  Max depth from a tab: 2.
+- The tab bar floats (2026-12-06): a centered pill above the home indicator
+  (or 12pt up without one), padding 5, gap 2, items 84×54 with full radius,
+  icon 22, label 11 semibold. Fill `raised` at 78% over a blur (Android without
+  blur: the fill alone), `line2` hairline ring, a soft shadow. The selected tab
+  sits on `raised` in `fg`, the others `mut`. It hides while the keyboard is up.
+  Tab content keeps room under it so the last row scrolls clear.
 - A **Host bar** sits at the top of every tab: host dot, host name, path pill, `▾`.
   Tapping it opens the Host switcher sheet. The user always knows which machine
   they are controlling.
 - On launch with a remembered, paired Host, open straight into its Sessions tab
   and connect in the background (Hosts is one tap back).
-- The Sessions tab icon carries a `need` badge with the count of pending requests
-  across the Host.
+- The Sessions tab carries a `need` badge (`need-ink` digits) with the count of
+  pending requests across the Host.
 - Sheets for contextual actions (switch host, connection mode, request review,
   session options, workspace and worktree, terminals). Never a full screen for a
   single decision.
@@ -335,18 +343,33 @@ Camera permission denied: explain once, button **Open Settings**.
 
 Approved layout (variant A):
 
-- Host bar → large title "Sessions". Every session on the Host, never filtered
-  by the Files selection (see Workspace context).
-- **NEEDS YOU `n`** section, oldest first. Each request is a card (`surface`,
-  3pt `need` left edge):
-  - meta line: agent · workspace · worktree (mono) · waiting time (mono, right)
-  - session title (`body` 600)
-  - **permission with a command:** the command in a `code` block, then the
-    agent's own options as buttons. The allow-once option is the `need` button on
-    the right; reject is a ghost button on the left. Resolves inline via `session.respond`.
-  - **permission with diffs, plan approval, question:** one full-width `need`
-    button ("Review changes", "Review plan", "Answer") that opens the Request
-    sheet. The session itself doesn't open.
+- Host bar → large title "Sessions", and under it in `mut` what works and what
+  waits ("2 working · 1 waiting on you"; zero parts left out). Every session on
+  the Host, never filtered by the Files selection (see Workspace context).
+- **NEEDS YOU `n`** section, oldest first (2026-12-06). Each request is a row on
+  `need-soft` with a 1pt `need-line` ring, radius 14, ≥56pt: the session title,
+  then one line with what the agent asks in `need-text` and ` · workspace ·
+  worktree` in mono `mut`, the waiting time in mono `need-text` on the right.
+  Tapping it opens the Request sheet (commands, diffs, plans, questions,
+  connector calls alike); the session itself doesn't open. The sheet closes
+  once the Host resolves the request, wherever it was answered.
+- **Review-all bar** (2026-12-06): while a request waits and the Host is live, a
+  bar floats 8pt above the tab bar, 16pt from each side, radius 20, `need` fill,
+  in `need-ink`: "1 agent needs you" / "N agents need you", and under it the
+  requests' titles joined by " · " at 75%, one line. On the right a 36pt
+  "Review all ›" in `need` on `need-ink`; the whole bar is the touch target.
+  The tab's content keeps room for it.
+- **Queue sheet** (from the bar): progress segments (4pt, gap 4; answered and
+  current `need`, the rest `line2`), "k of N", then the current request: agent ·
+  workspace and "Waiting 4m" in `need-text`, the session title, what it asks
+  (`title`), the kind's body (command, diffs, plan, question picker, connector
+  preview), "Open the session ›", and the kind's own answers, exactly as the
+  Request sheet has them. The primary answer reads "· next" while another
+  request waits after it. The queue is the requests waiting when it opened;
+  ones that arrive while it is open join the end. It moves on when the Host
+  resolves the current request (answered here or anywhere else), with a light
+  haptic; nothing left shows "All clear · Nothing needs you" and Done. A plan
+  handed off closes the queue and opens the new session.
 - **WORKING `n`**: rows with breathing dot, title, mono meta
   `claude · site · main · Editing pair.tsx` (latest tool call title), elapsed time right.
 - **RECENT**: completed/idle sessions, most recent first, relative time right.
@@ -737,7 +760,8 @@ A watching surface first, an input surface second.
 
 ### 8. Host tab
 
-Secondary settings, grouped list:
+Labelled **Mac** in the tab bar and its title (2026-12-06). Secondary settings,
+grouped list:
 
 - **Connection**
   - Status line: "Connected locally" / "Connected through Zwiim Cloud" /
@@ -835,7 +859,8 @@ glyph, a title, one line, one action.
    connecting → Sessions.
 2. **Returning:** launch → last Host's Sessions tab, connecting in the Host bar →
    live. Needs-you cards visible first.
-3. **Unblock an agent in two taps:** open app → NEEDS YOU card → **Allow once**.
+3. **Unblock an agent in two taps:** open app → Review all → **Allow once · next**
+   (or a NEEDS YOU row → **Allow once**).
    The card collapses with a short fade; the row moves to WORKING.
 4. **Answer a question:** card → **Answer** → Request sheet → pick → **Send answer**.
 5. **Steer:** Sessions → row → Session lands at "since you left" → read → type →
@@ -1684,3 +1709,5 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-05 | Desktop: MCP Apps are sandboxed iframes in the chat, folded until opened, with Expand | The native child webview couldn't scroll, clip or sit under menus with the chat. An iframe is part of the page, so scrolling is smooth and Expand moves only its box into the top layer, never the frame, so the app keeps its state. Folded by default and three open at most keep a long chat light. Links and messages the app sends wait for the person. Apps stay inline in the chat for now (user call, 2026-12-06), not in a side panel |
 | 2026-12-06 | Desktop: an MCP App reaches the sites its server declares, with nothing to allow | User call: asking the person to find App sites and allow each refused site (Excalidraw stayed blank until esm.sh was allowed) confused people who had no way to judge it. They trusted the server when they added it, and other hosts build the app's CSP from what it declares. Only secure declared origins; App sites lists them read only. Supersedes the per-site Allow for apps in the 2026-12-05 row |
 | 2026-12-06 | Mobile: warm graphite, ink actions, a highlight the person picks for needs you | The user found the phone dated and the needs-you blue lost among every link and selected tab. Actions turn ink so the only color left on screen is the one that asks for the person; they choose it (presets or any color) and the app derives readable text, ink, fill and ring per theme. The phone's values differ from the desktop's until the desktop accent picker (queued after the mobile redesign). Supersedes "needs you = accent" and "no amber" for the phone, and Amber as the needs-you color from 2026-09-26 |
+| 2026-12-06 | Mobile: floating pill tab bar; the Host tab is labelled Mac | Work hub stage 2. The pill matches the new look and leaves the content full height; "Mac" names the machine being steered. Files keeps its name until the Workspaces tab replaces it (stage 4), so no tab says Workspaces while showing Files |
+| 2026-12-06 | Mobile: NEEDS YOU cards become rows that open the Request sheet; a Review-all bar opens a queue | The user went back and forth answering agents one by one. One pass through every waiting request, with the agent's own answers, moving on when the Host resolves each (so an answer from the desktop never leaves a stale card); new requests join the end. Inline Allow on the card gives way to the sheet and the queue |
