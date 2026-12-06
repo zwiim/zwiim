@@ -57,6 +57,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { HighlightedCode, languageId } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 import { Chart, type ChartSpec } from "./Chart";
+import { Avatar, Badge, Gauge, Grid, KeyValue, Link, Sparkline, Timeline } from "./display";
 import { asBoolean, displayValue, type OpenUrlRequest } from "./functions";
 import { absolute, getPointer, resolve } from "./store";
 import type { A2uiComponent, Scope, SurfaceState } from "./types";
@@ -77,7 +78,7 @@ interface SurfaceContextValue {
 
 export const SurfaceContext = createContext<SurfaceContextValue | null>(null);
 
-function useSurface(): SurfaceContextValue {
+export function useSurface(): SurfaceContextValue {
   const ctx = useContext(SurfaceContext);
   if (!ctx) throw new Error("An Agent UI part is drawn outside its surface.");
   return ctx;
@@ -119,7 +120,7 @@ export function Node({ id, scope, depth = 0 }: { id: string; scope?: Scope; dept
   );
 }
 
-function Children({ list, scope, depth }: { list: unknown; scope?: Scope; depth: number }) {
+export function Children({ list, scope, depth }: { list: unknown; scope?: Scope; depth: number }) {
   const { state } = useSurface();
   if (Array.isArray(list)) {
     return (
@@ -211,14 +212,14 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 /** A prop's binding pointer, when its value is `{"@path"}`. */
-function pointerOf(value: unknown, scope?: Scope): string | null {
+export function pointerOf(value: unknown, scope?: Scope): string | null {
   return value && typeof value === "object" && typeof (value as { "@path"?: unknown })["@path"] === "string"
     ? absolute((value as { "@path": string })["@path"], scope)
     : null;
 }
 
 /** The messages of the `@checks` that fail now. */
-function failedChecks(c: A2uiComponent, state: SurfaceState, scope?: Scope): string[] {
+export function failedChecks(c: A2uiComponent, state: SurfaceState, scope?: Scope): string[] {
   const checks = c["@checks"];
   if (!Array.isArray(checks)) return [];
   return checks.flatMap((check: { condition?: unknown; message?: unknown }) =>
@@ -226,7 +227,7 @@ function failedChecks(c: A2uiComponent, state: SurfaceState, scope?: Scope): str
   );
 }
 
-function Problems({ messages }: { messages: string[] }) {
+export function Problems({ messages }: { messages: string[] }) {
   if (messages.length === 0) return null;
   return (
     <ul className="text-destructive text-xs">
@@ -466,6 +467,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
             {trend && <span className={cn("ml-1 text-sm", c.trend === "up" ? "text-done" : "text-destructive")}>{trend}</span>}
           </span>
           {c.caption !== undefined && <span className="text-muted-foreground text-xs">{text("caption")}</span>}
+          {c.trendData !== undefined && <Sparkline values={get("trendData")} />}
         </div>
       );
     }
@@ -536,6 +538,20 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
         </div>
       );
     }
+    case "Badge":
+      return <Badge c={c} scope={scope} depth={depth} />;
+    case "KeyValue":
+      return <KeyValue c={c} scope={scope} depth={depth} />;
+    case "Timeline":
+      return <Timeline c={c} scope={scope} depth={depth} />;
+    case "Avatar":
+      return <Avatar c={c} scope={scope} depth={depth} />;
+    case "Grid":
+      return <Grid c={c} scope={scope} depth={depth} />;
+    case "Gauge":
+      return <Gauge c={c} scope={scope} depth={depth} />;
+    case "Link":
+      return <Link c={c} scope={scope} depth={depth} />;
   }
   return <Placeholder />;
 }
