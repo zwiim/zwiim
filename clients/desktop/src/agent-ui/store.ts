@@ -56,7 +56,7 @@ export function setPointer(data: unknown, pointer: string, value: unknown): unkn
 }
 
 /** A template item's pointer joined with a relative one. */
-function absolute(pointer: string, scope: Scope | undefined): string {
+export function absolute(pointer: string, scope: Scope | undefined): string {
   if (pointer.startsWith("/") || !scope) return pointer.startsWith("/") ? pointer : `/${pointer}`;
   return pointer === "" ? scope.path : `${scope.path}/${pointer}`;
 }
