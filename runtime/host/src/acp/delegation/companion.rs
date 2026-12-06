@@ -486,9 +486,9 @@ pub async fn dispatch_line(
             });
             // Told to every agent that connects, beside its session
             // instructions, so any of them prefers the browser the user
-            // can watch.
-            if ctx.features.browser {
-                result["instructions"] = json!(crate::harness::BROWSER_LINES.join("\n"));
+            // can watch, and shows a tool rather than describing one.
+            if let Some(text) = server_instructions(&ctx.features) {
+                result["instructions"] = json!(text);
             }
             LineAction::Respond(ok(id, result))
         }
@@ -2854,6 +2854,18 @@ pub fn render_attach_result(outcome: &Value) -> Value {
     })
 }
 
+/// What the tool server tells an agent when it connects, for its groups.
+pub fn server_instructions(features: &CompanionFeatures) -> Option<String> {
+    let mut lines: Vec<&str> = Vec::new();
+    if features.browser {
+        lines.extend(crate::harness::BROWSER_LINES);
+    }
+    if features.ui {
+        lines.extend(crate::harness::AGENT_UI_LINES);
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// `show_ui`'s shape, checked before the round trip; the Host checks the
 /// A2UI itself and answers its errors as the tool result.
 fn show_ui_shape(arguments: &Value) -> Result<(), String> {
@@ -3163,6 +3175,33 @@ mod tests {
         for line in crate::harness::BROWSER_LINES {
             assert!(text.contains(line), "{line}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_agent_with_show_ui_is_told_when_to_use_it_when_it_connects() {
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
+        let ui = unwrap_respond(dispatch_with_features(UI_ONLY, line).await)
+            .result
+            .unwrap();
+        assert_eq!(
+            ui["instructions"].as_str().unwrap(),
+            crate::harness::AGENT_UI_LINES.join("\n")
+        );
+        let both = CompanionFeatures {
+            ui: true,
+            ..BROWSER_ONLY
+        };
+        let both = unwrap_respond(dispatch_with_features(both, line).await)
+            .result
+            .unwrap();
+        assert_eq!(
+            both["instructions"].as_str().unwrap(),
+            [
+                crate::harness::BROWSER_LINES.join("\n"),
+                crate::harness::AGENT_UI_LINES.join("\n")
+            ]
+            .join("\n")
+        );
     }
 
     #[tokio::test]

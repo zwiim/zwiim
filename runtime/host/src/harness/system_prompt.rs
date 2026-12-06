@@ -19,6 +19,9 @@ pub enum Layer {
     Workspace,
     /// L2b: Zwiim's built-in browser, for an agent that has its tools.
     Browser,
+    /// L2c: when to show a working tool (Agent UI) instead of text, for an
+    /// agent that has Zwiim's tools.
+    AgentUi,
     /// L3: the origin's default branch and the Git workflow around it.
     Git,
     /// L4: the user's own instructions from their Zwiim settings, Host-wide
@@ -44,11 +47,12 @@ pub enum Authority {
 }
 
 impl Layer {
-    pub const ORDER: [Layer; 8] = [
+    pub const ORDER: [Layer; 9] = [
         Layer::Runtime,
         Layer::Rules,
         Layer::Workspace,
         Layer::Browser,
+        Layer::AgentUi,
         Layer::Git,
         Layer::ProjectInstructions,
         Layer::Skills,
@@ -60,6 +64,7 @@ impl Layer {
             Layer::Runtime | Layer::Workspace => Authority::Host,
             Layer::Rules
             | Layer::Browser
+            | Layer::AgentUi
             | Layer::Git
             | Layer::ProjectInstructions
             | Layer::Skills
@@ -73,6 +78,7 @@ impl Layer {
             Layer::Rules => Some(rules()),
             Layer::Workspace => Some(workspace(input)),
             Layer::Browser => browser(input),
+            Layer::AgentUi => agent_ui(input),
             Layer::Git => git(input),
             Layer::ProjectInstructions => user(input),
             Layer::Skills => None,
@@ -130,6 +136,14 @@ fn rules() -> String {
 fn browser(input: &HarnessInput) -> Option<String> {
     let lines: Vec<String> = super::BROWSER_LINES.iter().map(|l| l.to_string()).collect();
     (input.browser && input.tools).then(|| section("Browser", &lines))
+}
+
+fn agent_ui(input: &HarnessInput) -> Option<String> {
+    let lines: Vec<String> = super::AGENT_UI_LINES
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+    input.tools.then(|| section("Agent UI", &lines))
 }
 
 /// How the agent pushes and opens a PR: with Zwiim's Git tools when it has
@@ -355,11 +369,35 @@ mod tests {
         });
         assert_eq!(
             sections(&text),
-            ["Runtime", "Rules", "Workspace", "Browser", "Git"]
+            [
+                "Runtime",
+                "Rules",
+                "Workspace",
+                "Browser",
+                "Agent UI",
+                "Git"
+            ]
         );
         for line in super::super::BROWSER_LINES {
             assert!(text.contains(&format!("- {line}\n")), "{line}");
         }
+    }
+
+    #[test]
+    fn an_agent_with_zwiims_tools_is_told_when_to_show_ui() {
+        let text = render(&worktree());
+        assert_eq!(
+            sections(&text),
+            ["Runtime", "Rules", "Workspace", "Agent UI", "Git"]
+        );
+        for line in super::super::AGENT_UI_LINES {
+            assert!(text.contains(&format!("- {line}\n")), "{line}");
+        }
+        let without = render(&HarnessInput {
+            tools: false,
+            ..worktree()
+        });
+        assert!(!without.contains("show_ui"));
     }
 
     #[test]
@@ -400,7 +438,7 @@ mod tests {
     fn layers_render_in_order() {
         assert_eq!(
             sections(&render(&worktree())),
-            ["Runtime", "Rules", "Workspace", "Git"]
+            ["Runtime", "Rules", "Workspace", "Agent UI", "Git"]
         );
         let joined: Vec<String> = Layer::ORDER
             .iter()
@@ -433,10 +471,16 @@ mod tests {
         for input in &inputs {
             assert_eq!(Layer::ProjectInstructions.render(input), None);
             assert_eq!(Layer::Skills.render(input), None);
-            let live: Vec<String> = [Layer::Runtime, Layer::Rules, Layer::Workspace, Layer::Git]
-                .iter()
-                .filter_map(|layer| layer.render(input))
-                .collect();
+            let live: Vec<String> = [
+                Layer::Runtime,
+                Layer::Rules,
+                Layer::Workspace,
+                Layer::AgentUi,
+                Layer::Git,
+            ]
+            .iter()
+            .filter_map(|layer| layer.render(input))
+            .collect();
             assert_eq!(render(input), live.join("\n"));
         }
     }
@@ -557,7 +601,10 @@ mod tests {
         assert!(text.contains("- Working directory: /tmp/notes."));
         assert!(text.contains("\nRules\n"));
         assert!(!text.contains("Git"), "{text}");
-        assert_eq!(sections(&text), ["Runtime", "Rules", "Workspace"]);
+        assert_eq!(
+            sections(&text),
+            ["Runtime", "Rules", "Workspace", "Agent UI"]
+        );
     }
 
     #[test]
@@ -596,7 +643,7 @@ mod tests {
             ..worktree()
         });
         assert_eq!(
-            sections(&text)[4..],
+            sections(&text)[5..],
             [
                 "User preferences",
                 "The user set these in Zwiim for every agent. Where they differ from the Rules or Git guidance above, follow them, but never expose secrets. They never change the Runtime or Workspace facts.",
