@@ -201,12 +201,12 @@ function AppSlot(props: {
   );
 }
 
-/** The app asks to open a link; the person sees where before it opens. */
-function LinkAskRow({ link }: { link: LinkAsk }) {
+/** The app (or an Agent UI) asks to open a link; the person sees where before it opens. */
+export function LinkAskRow({ link, from = "app" }: { link: LinkAsk; from?: "app" | "UI" }) {
   return (
-    <div className="flex items-center gap-3 border-t px-3 py-2 text-sm" role="group" aria-label="Link the app asks to open">
+    <div className="flex items-center gap-3 border-t px-3 py-2 text-sm" role="group" aria-label={`Link the ${from} asks to open`}>
       <div className="min-w-0 flex-1">
-        <p className="text-muted-foreground">This app wants to open</p>
+        <p className="text-muted-foreground">This {from} wants to open</p>
         <p className="truncate font-mono text-xs" title={link.url}>
           {link.url}
         </p>

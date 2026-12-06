@@ -57,8 +57,8 @@ import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/useP
 import { Button } from "@/components/ui/button";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { offlinePlaceholder } from "@/panels/launch/ConnectionStrip";
-import { AppCards } from "./connector-ui/AppCard";
-import { placeAppCards } from "./connector-ui/cards";
+import { ChatCards } from "./agent-ui/AgentUiCard";
+import { mergeCards, placeCards } from "./connector-ui/cards";
 import { prefersReducedMotion } from "@/lib/motion";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
@@ -819,18 +819,19 @@ function OpenSession({
   // A turn that just ended keeps its list until the history that saves it is read.
   const livePlan = planned && currentPlan(view)?.state === "working";
   const planAt = planned && view && !livePlan ? (rowOf[planTurn(view)] ?? -1) : -1;
-  // The MCP Apps shown in the session, each after the reply it came in; one
-  // of the turn on screen live waits for the history to have that turn.
+  // The MCP Apps and Agent UI shown in the session, each after the reply it
+  // came in, in the order shown. Of the turn on screen live, an app waits for
+  // the history to have that turn; an Agent UI shows under it at once.
   const connectorUi = view?.connectorUi;
+  const agentUi = view?.agentUi;
   const appsLive = running || !!view?.settled;
   const appRows = useMemo(() => {
-    const placed = placeAppCards(connectorUi ?? [], before, rowOf, appsLive);
-    const after = new Map(
-      [...placed.after].map(([row, cards]) => [row, <AppCards cards={cards} onDraft={draftFromApp} />] as const),
-    );
-    const first = placed.first.length > 0 ? <AppCards cards={placed.first} onDraft={draftFromApp} /> : undefined;
-    return { after, first };
-  }, [connectorUi, before, rowOf, appsLive, draftFromApp]);
+    const placed = placeCards(mergeCards(connectorUi ?? [], agentUi ?? []), before, rowOf, appsLive);
+    const cards = (list: Parameters<typeof ChatCards>[0]["cards"]) =>
+      list.length > 0 ? <ChatCards sessionId={sessionId} cards={list} onDraft={draftFromApp} /> : undefined;
+    const after = new Map([...placed.after].map(([row, list]) => [row, cards(list)] as const));
+    return { after, first: cards(placed.first), pending: cards(placed.pending.filter((c) => c.kind === "ui")) };
+  }, [connectorUi, agentUi, before, rowOf, appsLive, draftFromApp, sessionId]);
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
   const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
@@ -1098,6 +1099,8 @@ function OpenSession({
                   keys={continues === view.live ? keys : sentKeys(view.live)}
                 />
               )}
+              {/* An Agent UI the running turn showed, under it until the history has that turn. */}
+              {appRows.pending}
               {receipts.length > 0 && (
                 <div className="flex flex-col" data-testid="approval-receipts">
                   {receipts.map((r) => (
