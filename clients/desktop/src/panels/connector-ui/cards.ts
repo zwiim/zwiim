@@ -61,7 +61,7 @@ export function mergeCards(apps: readonly ConnectorUiCard[], uis: readonly Agent
   while (a < apps.length || u < uis.length) {
     const app = apps[a];
     const ui = uis[u];
-    if (app && (!ui || app.shown_at === undefined || app.shown_at <= ui.shown_at)) {
+    if (app && (!ui || app.shown_at === undefined || Date.parse(app.shown_at) <= Date.parse(ui.shown_at))) {
       merged.push({ kind: "app", card: app, after_turn: app.after_turn });
       a++;
     } else {

@@ -55,10 +55,12 @@ const turns = [text("turn-0", "user", "show me a SIP calculator"), text("turn-1"
 /** The chat with the SIP calculator shown after its reply. */
 async function chat(remote = false) {
   const t = new FakeTransport();
+  // Each chat its own surface: the person's copies outlive a card.
+  history.shownAt = new Date(Date.UTC(2026, 11, 6, 10, 0, ++history.chats)).toISOString();
   t.handlers["session.history"] = () => ({
     session_id: "s1",
     turns,
-    agent_ui: [{ surface_id: "sip", title: "SIP calculator", version: 1, after_turn: "turn-1", shown_at: "2026-12-06T10:00:05Z" }],
+    agent_ui: [{ surface_id: "sip", title: "SIP calculator", version: 1, after_turn: "turn-1", shown_at: history.shownAt }],
   });
   t.handlers["agent_ui.open"] = () => ({
     surface_id: "sip",
@@ -85,6 +87,7 @@ async function chat(remote = false) {
   return { t, controller };
 }
 
+const history = { shownAt: "", chats: 0 };
 const opens = (t: FakeTransport) => t.calls.filter((c) => c.op === "agent_ui.open").length;
 const slider = (name: RegExp) => screen.getByRole("slider", { name }) as HTMLInputElement;
 
@@ -152,6 +155,41 @@ describe("Agent UI cards", () => {
     const { t, controller } = await chat(true);
     expect(screen.getByTestId("agent-ui-card").textContent).toContain("This UI shows in the Zwiim desktop app.");
     expect(opens(t)).toBe(0);
+    controller.dispose();
+  });
+
+  it("keep the person's values when folded and opened again", async () => {
+    const { controller } = await chat();
+    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    const header = screen.getByRole("button", { name: "SIP calculator" });
+    fireEvent.click(header);
+    expect(screen.queryByRole("slider", { name: /Monthly investment/ })).toBeNull();
+    await act(async () => {
+      fireEvent.click(header);
+      await tick();
+    });
+    expect(slider(/Monthly investment/).value).toBe("20000");
+    controller.dispose();
+  });
+
+  it("show a surface the agent deleted and made again afresh", async () => {
+    const { t, controller } = await chat();
+    fireEvent.change(slider(/Monthly investment/), { target: { value: "20000" } });
+    history.shownAt = "2026-12-06T10:05:00Z";
+    t.handlers["agent_ui.open"] = () => ({
+      surface_id: "sip",
+      title: "SIP calculator",
+      version: 1,
+      components: created.components,
+      data_model: { ...created.dataModel, monthly: 5000 },
+    });
+    await act(async () => {
+      t.feedEvent("agent_ui", { session_id: "s1", surface_id: "sip", title: "SIP calculator", version: 2, change: "deleted" });
+      t.feedEvent("agent_ui", { session_id: "s1", surface_id: "sip", title: "SIP calculator", version: 1, change: "shown" });
+      await tick();
+      await tick();
+    });
+    expect(slider(/Monthly investment/).value).toBe("5000");
     controller.dispose();
   });
 });

@@ -76,4 +76,9 @@ describe("mergeCards", () => {
     expect(order(merged)).toEqual(["old", "x", "y", "a"]);
     expect(merged.every((c) => c.after_turn === "turn-1")).toBe(true);
   });
+
+  it("compares times, not their text", () => {
+    // Fractions of a second are written with as many digits as they need.
+    expect(order(mergeCards([app("app", "2026-12-06T10:00:05.5Z")], [ui("sip", "2026-12-06T10:00:05Z")]))).toEqual(["sip", "app"]);
+  });
 });

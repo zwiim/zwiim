@@ -15,6 +15,21 @@ import type { LinkAsk } from "@/panels/connector-ui/useAppView";
 const locale = () => (typeof navigator !== "undefined" && navigator.language) || "en-US";
 
 /**
+ * The person's copy of each surface while Zwiim runs, by session, surface
+ * and when it was shown, so it outlives the card: scrolled out of the
+ * list, folded, or moved from the live turn into the history. A reload of
+ * the app starts again from the agent's values.
+ */
+const kept = new Map<string, SurfaceState>();
+const MAX_KEPT = 100;
+
+function keep(key: string, state: SurfaceState) {
+  kept.delete(key);
+  kept.set(key, state);
+  if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!);
+}
+
+/**
  * A working tool an agent showed in the chat (Agent UI, design §6.4): its
  * title, open by default, and the surface drawn with Zwiim's own parts. It
  * works out its values itself; a button's click goes to the agent.
@@ -51,7 +66,11 @@ export function AgentUiCard({ sessionId, card }: { sessionId: string; card: Card
       {open && (
         <div id={id}>
           {here ? (
-            <LoadedSurface sessionId={sessionId} surfaceId={card.surface_id} />
+            <LoadedSurface
+              sessionId={sessionId}
+              surfaceId={card.surface_id}
+              keptAs={`${sessionId}/${card.surface_id}/${card.shown_at}`}
+            />
           ) : (
             <p className="text-muted-foreground px-3 py-3 text-sm">This UI shows in the Zwiim desktop app.</p>
           )}
@@ -61,10 +80,14 @@ export function AgentUiCard({ sessionId, card }: { sessionId: string; card: Card
   );
 }
 
-/** The surface as the Host keeps it, read again whenever this copy falls behind. */
-function LoadedSurface({ sessionId, surfaceId }: { sessionId: string; surfaceId: string }) {
+/**
+ * The surface: the person's kept copy at once when there is one, else the
+ * Host's. The Host's is read each time, and replaces the copy only when the
+ * agent changed it since (a newer version).
+ */
+function LoadedSurface({ sessionId, surfaceId, keptAs }: { sessionId: string; surfaceId: string; keptAs: string }) {
   const controller = useController();
-  const [surface, setSurface] = useState<SurfaceState | null>(null);
+  const [surface, setSurface] = useState<SurfaceState | null>(() => kept.get(keptAs) ?? null);
   const [failed, setFailed] = useState(false);
   const [reads, setReads] = useState(0);
   useEffect(() => {
@@ -73,20 +96,30 @@ function LoadedSurface({ sessionId, surfaceId }: { sessionId: string; surfaceId:
       .openAgentUi(sessionId, surfaceId)
       .then((opened) => {
         if (!live) return;
-        setSurface(
-          createSurfaceState(opened.surface_id, opened.components as A2uiComponent[], opened.data_model, opened.version, locale()),
+        const copy = kept.get(keptAs);
+        if (copy && opened.version <= copy.version) return;
+        const fresh = createSurfaceState(
+          opened.surface_id,
+          opened.components as A2uiComponent[],
+          opened.data_model,
+          opened.version,
+          locale(),
         );
+        keep(keptAs, fresh);
+        setSurface(fresh);
         setFailed(false);
       })
-      .catch(() => live && setFailed(true));
+      .catch(() => live && !kept.has(keptAs) && setFailed(true));
     return () => {
       live = false;
     };
-  }, [controller, sessionId, surfaceId, reads]);
+  }, [controller, sessionId, surfaceId, keptAs, reads]);
   const reread = useCallback(() => setReads((n) => n + 1), []);
   if (failed) return <p className="text-muted-foreground px-3 py-3 text-sm">This UI couldn't open.</p>;
   if (!surface) return <p className="text-muted-foreground px-3 py-3 text-sm">Opening…</p>;
-  return <LiveSurface key={`${surface.version}-${reads}`} sessionId={sessionId} initial={surface} onBehind={reread} />;
+  return (
+    <LiveSurface key={surface.version} sessionId={sessionId} keptAs={keptAs} initial={surface} onBehind={reread} />
+  );
 }
 
 /**
@@ -96,15 +129,18 @@ function LoadedSurface({ sessionId, surfaceId }: { sessionId: string; surfaceId:
  */
 function LiveSurface({
   sessionId,
+  keptAs,
   initial,
   onBehind,
 }: {
   sessionId: string;
+  keptAs: string;
   initial: SurfaceState;
   onBehind: () => void;
 }) {
   const controller = useController();
   const { state, setValue, applyUpdate } = useSurfaceState(initial);
+  useEffect(() => keep(keptAs, state), [keptAs, state]);
   const version = useRef(state.version);
   version.current = state.version;
   const [link, setLink] = useState<LinkAsk | null>(null);
@@ -162,7 +198,8 @@ export function ChatCards({
         c.kind === "app" ? (
           <AppCard key={`app-${c.card.instance_id}`} card={c.card} onDraft={onDraft} />
         ) : (
-          <AgentUiCard key={`ui-${c.card.surface_id}`} sessionId={sessionId} card={c.card} />
+          // A surface deleted and made again is a new card.
+          <AgentUiCard key={`ui-${c.card.surface_id}-${c.card.shown_at}`} sessionId={sessionId} card={c.card} />
         ),
       )}
     </>
