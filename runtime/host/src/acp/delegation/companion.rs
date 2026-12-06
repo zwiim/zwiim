@@ -58,14 +58,14 @@ use crate::acp::delegation::transport::{
     client_session_round_trip, client_status_round_trip, client_task_complete_round_trip,
     client_playbook_attach_round_trip, client_playbook_result_round_trip,
     client_task_progress_round_trip,
-    client_update_progress_round_trip, BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest, BrokerAskRequest, BrokerBrowserActRequest, BrokerBrowserCaptureRequest, BrokerBrowserConsoleRequest,
+    client_show_ui_round_trip, client_update_progress_round_trip, BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest, BrokerAskRequest, BrokerBrowserActRequest, BrokerBrowserCaptureRequest, BrokerBrowserConsoleRequest,
     BrokerBrowserEvalRequest, BrokerBrowserSnapshotRequest, BrokerBrowserTabOpRequest,
     BrokerBrowserTabsRequest,
     BrokerCancelRequest,
     BrokerCancelTaskRequest, BrokerCommitFeedbackRequest, BrokerCreateAutomationRequest,
     BrokerCreateWorkTaskRequest, BrokerFeedbackRequest, BrokerGitRequest, BrokerRequest,
     BrokerResponse,
-    BrokerResumeTaskRequest, BrokerSessionRequest, BrokerStatusRequest,
+    BrokerResumeTaskRequest, BrokerSessionRequest, BrokerShowUiRequest, BrokerStatusRequest,
     BrokerTaskCompleteRequest, BrokerTaskProgressRequest, BrokerUpdateProgressRequest,
 };
 use crate::acp::progress::Progress;
@@ -197,6 +197,10 @@ pub struct CompanionFeatures {
     /// remaining) to the user's session. Only surfaces Zwiim's own state, so
     /// the parent turns it on for every agent, sandboxed or not.
     pub progress: bool,
+    /// `show_ui` — show the person a working tool in the chat (Agent UI).
+    /// Only draws in Zwiim's own chat, so the parent turns it on for every
+    /// agent, like `progress`.
+    pub ui: bool,
 }
 
 impl CompanionFeatures {
@@ -220,6 +224,7 @@ impl CompanionFeatures {
                 browser_eval: false,
                 git: false,
                 progress: false,
+                ui: false,
             };
         };
         let mut f = Self {
@@ -234,6 +239,7 @@ impl CompanionFeatures {
             browser_eval: false,
             git: false,
             progress: false,
+            ui: false,
         };
         for tok in s.split(',').map(str::trim).filter(|t| !t.is_empty()) {
             match tok {
@@ -248,6 +254,7 @@ impl CompanionFeatures {
                 "browser_eval" => f.browser_eval = true,
                 "git" => f.git = true,
                 "progress" => f.progress = true,
+                "ui" => f.ui = true,
                 _ => {}
             }
         }
@@ -264,6 +271,7 @@ impl CompanionFeatures {
             "create_automation" => self.automations,
             "create_work_task" => self.taskboard,
             "update_progress" => self.progress,
+            "show_ui" => self.ui,
             "browser_list_tabs" | "browser_snapshot" | "browser_console_messages"
             | "browser_screenshot" | "browser_click" | "browser_hover" | "browser_type"
             | "browser_press_key" | "browser_select_option" | "browser_open_tab"
@@ -1022,6 +1030,18 @@ async fn build_tools_call_spawn(
             let round_trip =
                 Box::pin(async move { client_update_progress_round_trip(&socket, &req).await });
             register_and_spawn(inflight, id, None, round_trip, render_task_ack).await
+        }
+        "show_ui" => {
+            if let Err(message) = show_ui_shape(&arguments) {
+                return LineAction::Respond(err(id, -32602, message));
+            }
+            let req = BrokerShowUiRequest {
+                token: ctx.token.clone(),
+                arguments,
+            };
+            // No external_handle: the Host answers at once, shown or not.
+            let round_trip = Box::pin(async move { client_show_ui_round_trip(&socket, &req).await });
+            register_and_spawn(inflight, id, None, round_trip, render_show_ui).await
         }
         "task_progress" => {
             let message = arguments
@@ -2834,6 +2854,52 @@ pub fn render_attach_result(outcome: &Value) -> Value {
     })
 }
 
+/// `show_ui`'s shape, checked before the round trip; the Host checks the
+/// A2UI itself and answers its errors as the tool result.
+fn show_ui_shape(arguments: &Value) -> Result<(), String> {
+    if !arguments["title"]
+        .as_str()
+        .is_some_and(|t| !t.trim().is_empty())
+    {
+        return Err("show_ui needs a `title`: a short name for the UI".to_string());
+    }
+    let Some(messages) = arguments["messages"].as_array().filter(|m| !m.is_empty()) else {
+        return Err("show_ui needs `messages`: a list of A2UI 1.0 envelopes".to_string());
+    };
+    if !messages.iter().all(Value::is_object) {
+        return Err(
+            "each of `messages` is an envelope object: {\"version\": \"1.0\", \"createSurface\": {...}}"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// What `show_ui` tells the agent: the surface it showed and how to change
+/// it, or every mistake to fix (A2UI's validation errors) before calling again.
+pub fn render_show_ui(outcome: &Value) -> Value {
+    let (text, is_error) = if outcome["shown"].as_bool() == Some(true) {
+        let id = outcome["surface_id"].as_str().unwrap_or("");
+        (
+            format!(
+                "Shown in the chat (surface {id}). The person can use it now; it works out its values itself. \
+                 To change it, call show_ui again with updateComponents or updateDataModel for surfaceId \"{id}\"."
+            ),
+            false,
+        )
+    } else {
+        let errors = serde_json::to_string_pretty(&outcome["errors"]).unwrap_or_default();
+        (
+            format!("Not shown. Fix these and call show_ui again with the whole call:\n{errors}"),
+            true,
+        )
+    };
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "isError": is_error,
+    })
+}
+
 pub fn render_task_ack(outcome: &Value) -> Value {
     let recorded = outcome
         .get("recorded")
@@ -3042,6 +3108,7 @@ mod tests {
             browser_eval: false,
             git: false,
             progress: false,
+            ui: false,
         })
     }
 
@@ -3654,6 +3721,7 @@ mod tests {
     browser_eval: false,
     git: false,
     progress: false,
+    ui: false,
     };
     const BOTH: CompanionFeatures = CompanionFeatures {
         delegation: true,
@@ -3667,6 +3735,7 @@ mod tests {
     browser_eval: false,
     git: false,
     progress: false,
+    ui: false,
     };
     const ASK_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
@@ -3680,6 +3749,7 @@ mod tests {
     browser_eval: false,
     git: false,
     progress: false,
+    ui: false,
     };
     const SESSIONS_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
@@ -3693,6 +3763,7 @@ mod tests {
     browser_eval: false,
     git: false,
     progress: false,
+    ui: false,
     };
 
     fn list_tool_names(action: LineAction) -> Vec<String> {
@@ -4035,6 +4106,7 @@ mod tests {
     browser_eval: false,
     git: false,
     progress: false,
+    ui: false,
     };
     const TASKBOARD_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
@@ -4048,6 +4120,7 @@ mod tests {
     browser_eval: false,
     git: false,
     progress: false,
+    ui: false,
     };
 
     /// The two authoring groups gate independently: enabling one must not
@@ -4163,6 +4236,7 @@ mod tests {
         browser_eval: false,
         git: false,
         progress: true,
+        ui: false,
     };
 
     fn update_progress_call(arguments: Value) -> String {
@@ -4221,6 +4295,100 @@ mod tests {
             assert_eq!(e.code, -32602);
             assert!(e.message.contains(expect), "got: {}", e.message);
         }
+    }
+
+    const UI_ONLY: CompanionFeatures = CompanionFeatures {
+        progress: false,
+        ui: true,
+        ..PROGRESS_ONLY
+    };
+
+    fn show_ui_call(arguments: Value) -> String {
+        json!({
+            "jsonrpc": "2.0", "id": 46, "method": "tools/call",
+            "params": { "name": "show_ui", "arguments": arguments }
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn show_ui_listed_only_with_the_ui_group() {
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let names = list_tool_names(dispatch_for_test(list).await);
+        assert!(!names.contains(&"show_ui".to_string()));
+
+        let names = list_tool_names(dispatch_with_features(UI_ONLY, list).await);
+        assert_eq!(names, vec!["show_ui".to_string()]);
+        assert!(CompanionFeatures::parse(Some("progress,ui")).ui);
+    }
+
+    #[tokio::test]
+    async fn show_ui_rejected_as_unknown_when_feature_off() {
+        let line = show_ui_call(json!({ "title": "SIP", "messages": [{}] }));
+        let resp = unwrap_respond(dispatch_with_features(PROGRESS_ONLY, &line).await);
+        assert!(resp.error.unwrap().message.contains("unknown tool"));
+    }
+
+    #[tokio::test]
+    async fn show_ui_spawns_when_shaped_right() {
+        let sip: Value =
+            serde_json::from_str(include_str!("../../agent_ui/fixtures/sip.json")).unwrap();
+        assert!(matches!(
+            dispatch_with_features(UI_ONLY, &show_ui_call(sip)).await,
+            LineAction::Spawn(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn show_ui_bad_shape_rejected_synchronously() {
+        for (args, expect) in [
+            (json!({ "messages": [{}] }), "title"),
+            (json!({ "title": " ", "messages": [{}] }), "title"),
+            (json!({ "title": "SIP" }), "messages"),
+            (json!({ "title": "SIP", "messages": [] }), "messages"),
+            (json!({ "title": "SIP", "messages": [1] }), "envelope"),
+        ] {
+            let resp = unwrap_respond(dispatch_with_features(UI_ONLY, &show_ui_call(args)).await);
+            let e = resp.error.expect("bad arguments must be rejected");
+            assert_eq!(e.code, -32602);
+            assert!(e.message.contains(expect), "got: {}", e.message);
+        }
+    }
+
+    #[test]
+    fn show_ui_answers_what_it_showed_or_what_to_fix() {
+        let shown = render_show_ui(&json!({ "shown": true, "surface_id": "sip" }));
+        assert_eq!(shown["isError"], false);
+        let text = shown["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("surface sip"), "{text}");
+
+        let errors = json!([{ "error": {
+            "code": "VALIDATION_FAILED", "surfaceId": "sip",
+            "path": "/messages/0/version", "message": "version must be \"1.0\"."
+        }}]);
+        let refused = render_show_ui(&json!({ "shown": false, "errors": errors }));
+        assert_eq!(refused["isError"], true);
+        let text = refused["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Not shown."), "{text}");
+        assert!(text.contains("/messages/0/version"), "{text}");
+    }
+
+    /// The tool's description is the agent's whole guide to Agent UI; it
+    /// rides in every agent's context, so it stays small (design §6.2).
+    #[test]
+    fn show_ui_description_stays_small() {
+        let tools: Value = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
+        let show_ui = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "show_ui")
+            .expect("show_ui in the schema");
+        let description = show_ui["description"].as_str().unwrap();
+        assert!(description.contains(crate::agent_ui::CATALOG_ID));
+        assert!(description.contains("calc") && description.contains("series"));
+        // About four characters a token.
+        assert!(description.len() / 4 < 2500, "{} chars", description.len());
     }
 
     #[test]
@@ -4646,6 +4814,7 @@ mod tests {
         browser_eval: false,
         git: false,
         progress: false,
+        ui: false,
     };
 
     /// The browser group with `browser_eval` on top, which is the only way
@@ -4747,6 +4916,7 @@ mod tests {
             browser_eval: true,
             git: true,
             progress: true,
+            ui: false,
         };
         let person = list_tool_names(dispatch_with_features(everything, list).await);
         assert!(!person.iter().any(|n| n.starts_with("playbook_")), "{person:?}");
@@ -5801,6 +5971,7 @@ mod tests {
         browser_eval: false,
         git: true,
         progress: false,
+        ui: false,
     };
 
     fn git_call(name: &str, arguments: Value) -> String {

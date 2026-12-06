@@ -353,6 +353,7 @@ pub fn companion_features(
         browser_eval: false,
         git: false,
         progress: false,
+        ui: false,
     }
 }
 
