@@ -31,6 +31,7 @@ import { Button, Sheet, T } from "../ui/components";
 import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, Icon, ListChecks, Search, Shield, ShieldOff, X, Zap } from "../ui/icons";
 import { SlideSwitch } from "../ui/slide-switch";
 import { PRESSED_OPACITY, radius, space, type, useTheme, type Palette } from "../ui/tokens";
+import { COPY } from "../constants";
 
 const MODE_ICON = { normal: Shield, plan: ListChecks, unattended: ShieldOff } as const;
 
@@ -250,7 +251,7 @@ export function SessionOptionsSheet({
           <Button kind="secondary" label="Keep asking" onPress={() => setConfirmUnattended(false)} />
           <Button
             kind="destructive"
-            label="Turn on Auto"
+            label={COPY.turnOnAuto}
             onPress={() => void change({ mode: "unattended" })}
             testID="options-unattended-confirm"
           />
@@ -554,7 +555,7 @@ export function SessionMenuSheet({
       {live ? (
         <Button
           kind="destructive"
-          label="Stop agent"
+          label={COPY.stopAgent}
           disabled={!connected}
           onPress={() => {
             stopNext.current = true;

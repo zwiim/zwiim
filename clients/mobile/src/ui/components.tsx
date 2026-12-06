@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LucideIcon } from "lucide-react-native";
 import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons";
 import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, space, type, useTheme } from "./tokens";
+import { COPY } from "../constants";
 
 type Variant = keyof typeof type;
 
@@ -241,7 +242,7 @@ export function Sheet({
       <View style={styles.flex} pointerEvents={visible ? "auto" : "none"}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.scrim, { opacity: progress }]} />
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-          <Pressable style={styles.flex} onPress={onClose} accessibilityLabel="Close" />
+          <Pressable style={styles.flex} onPress={onClose} accessibilityLabel={COPY.close} />
           <Animated.View
             style={[
               styles.sheet,
@@ -465,7 +466,7 @@ export function ScreenHeader({
     <View style={[styles.screenHeader, { borderBottomColor: theme.line }]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={close ? "Close" : "Back"}
+        accessibilityLabel={close ? COPY.close : COPY.back}
         onPress={onBack}
         style={styles.back}
         testID={`${testID}-back`}

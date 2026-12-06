@@ -36,6 +36,7 @@ import { Markdown } from "../ui/markdown";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Eye, Icon, Search, X } from "../ui/icons";
 import { fonts, radius, space, type, useTheme, type Palette } from "../ui/tokens";
 import { useHostName } from "./HostFrame";
+import { COPIED_FEEDBACK_MS, COPY } from "../constants";
 
 export interface Changes {
   items: ChangeItem[];
@@ -153,7 +154,7 @@ export function ChangesScreen({ route, navigation }: NativeStackScreenProps<Root
     body = <EmptyState glyph="⎇" title={p.title} body={p.body} action={<Button kind="secondary" label="Browse files" onPress={back} />} />;
   } else if (changes.error) {
     const p = fileProblem(changes.error, hostName, "changes");
-    body = <EmptyState glyph="⎇" title={p.title} body={p.body} action={<Button kind="secondary" label="Try again" onPress={changes.reload} />} />;
+    body = <EmptyState glyph="⎇" title={p.title} body={p.body} action={<Button kind="secondary" label={COPY.tryAgain} onPress={changes.reload} />} />;
   } else if (!changes.data) body = <SkeletonRows />;
   else {
     const { items, truncated } = changes.data;
@@ -265,7 +266,7 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
     const p = binary
       ? { title: `Can't preview ${name}`, body: `Binary file. Open it on ${hostName} to view it.` }
       : fileProblem(file.error, hostName, "file");
-    body = <EmptyState glyph={binary ? "∅" : "✕"} title={p.title} body={p.body} action={binary ? undefined : <Button kind="secondary" label="Back" onPress={back} />} />;
+    body = <EmptyState glyph={binary ? "∅" : "✕"} title={p.title} body={p.body} action={binary ? undefined : <Button kind="secondary" label={COPY.back} onPress={back} />} />;
   } else if (!file.data || !preview) body = <SkeletonRows />;
   else if (file.data.content === "") body = <EmptyState glyph="∅" title="This file is empty" body={`${name} has no content.`} />;
   else {
@@ -302,7 +303,7 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
               <View style={styles.trailing}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Find in file"
+                  accessibilityLabel={COPY.findInFile}
                   onPress={() => (finding ? closeFind() : setFinding(true))}
                   style={[styles.wrap, { backgroundColor: finding ? theme.raised : theme.surface }]}
                   testID="file-find"
@@ -413,14 +414,14 @@ function FindRow({
             onChangeText={onQuery}
             onSubmitEditing={() => onStep(1)}
             submitBehavior="submit"
-            placeholder="Find in file"
+            placeholder={COPY.findInFile}
             placeholderTextColor={theme.faint}
             autoCapitalize="none"
             autoCorrect={false}
             spellCheck={false}
             returnKeyType="search"
             style={[type.mono, styles.findInput, { color: theme.fg }]}
-            accessibilityLabel="Find in file"
+            accessibilityLabel={COPY.findInFile}
             testID="file-find-input"
           />
         </View>
@@ -479,7 +480,7 @@ export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootSta
   let body;
   if (viewed.error) {
     const p = fileProblem(viewed.error, hostName, "changes");
-    body = <EmptyState glyph="✕" title={p.title} body={p.body} action={<Button kind="secondary" label="Back" onPress={back} />} />;
+    body = <EmptyState glyph="✕" title={p.title} body={p.body} action={<Button kind="secondary" label={COPY.back} onPress={back} />} />;
   } else if (!v) body = <SkeletonRows />;
   else if (v.kind === "binary") body = <EmptyState glyph="∅" title="Binary file" body="It can't be shown as text." />;
   else if (v.kind === "too_large") body = <EmptyState glyph="∅" title={TOO_LARGE} body={`Open it on ${hostName}.`} />;
@@ -580,13 +581,13 @@ function CopyButton({ content }: { content: string | null }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
+    const t = setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
     return () => clearTimeout(t);
   }, [copied]);
   return (
     <StripButton
       icon={copied ? Check : Copy}
-      label={copied ? "Copied" : "Copy"}
+      label={copied ? COPY.copied : "Copy"}
       disabled={content === null}
       onPress={() => {
         if (content === null) return;

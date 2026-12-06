@@ -31,10 +31,11 @@ import { ArrowUp, ChevronRight, ChevronUp, Icon } from "../ui/icons";
 import { KeysRow, TERM_LINE_HEIGHT, TermRow, type TermKey } from "../ui/terminal";
 import { fonts, MONO_MAX_SCALE, PRESSED_OPACITY, radius, space, type, useTheme } from "../ui/tokens";
 import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 function terminalError(e: unknown, hostName: string, doing: string): string {
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "not_found")) return "This terminal has ended.";
   return `Couldn't ${doing}. Try again.`;
 }
@@ -235,7 +236,7 @@ export function TerminalScreenView({ route, navigation }: NativeStackScreenProps
           !meta ? null : alive ? (
             <Button kind="destructive" label="Kill" disabled={!live} onPress={() => setConfirming(true)} testID="terminal-kill" />
           ) : (
-            <Button kind="destructive" label="Close" onPress={back} testID="terminal-close" />
+            <Button kind="destructive" label={COPY.close} onPress={back} testID="terminal-close" />
           )
         }
       />
@@ -244,7 +245,7 @@ export function TerminalScreenView({ route, navigation }: NativeStackScreenProps
           glyph=">_"
           title="This terminal is gone"
           body={`${hostName} no longer lists it.`}
-          action={<Button kind="secondary" label="Back" onPress={back} />}
+          action={<Button kind="secondary" label={COPY.back} onPress={back} />}
         />
       ) : (
         <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -274,7 +275,7 @@ export function TerminalScreenView({ route, navigation }: NativeStackScreenProps
                 />
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Send"
+                  accessibilityLabel={COPY.send}
                   disabled={!live}
                   onPress={submit}
                   style={({ pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: !live ? 0.4 : pressed ? PRESSED_OPACITY : 1 }]}
@@ -298,7 +299,7 @@ export function TerminalScreenView({ route, navigation }: NativeStackScreenProps
         <T variant="title">Kill {title}?</T>
         <T color={theme.mut}>Its process ends on {hostName}, for Desktop too.</T>
         <Button tall kind="destructive" label="Kill terminal" loading={killing} onPress={() => void kill()} testID="terminal-kill-confirm" />
-        <Button tall kind="secondary" label="Cancel" onPress={() => setConfirming(false)} />
+        <Button tall kind="secondary" label={COPY.cancel} onPress={() => setConfirming(false)} />
       </Sheet>
     </View>
   );

@@ -55,6 +55,7 @@ import { useHostName } from "./HostFrame";
 import { toneColor } from "./PrStrip";
 import { RemoveWorkspace, RemoveWorktree } from "./RemoveWorktree";
 import { Failure, GroupActions, moveStep, RepositoryActions, useLayoutWrite, type GroupStep, type RepositoryStep } from "./WorkspaceActions";
+import { COPY } from "../constants";
 
 type Level =
   | { kind: "workspaces" }
@@ -122,7 +123,7 @@ export function NewWorkspaceButton() {
   };
   return (
     <>
-      <Button kind="secondary" label="New workspace" onPress={canClone ? () => setLevel("new") : folder} testID="workspace-new" />
+      <Button kind="secondary" label={COPY.newWorkspace} onPress={canClone ? () => setLevel("new") : folder} testID="workspace-new" />
       <Sheet visible={level !== null} onClose={close}>
         {level === "new" ? (
           <NewWorkspaceChooser onFolder={folder} onGithub={() => setLevel("github")} />
@@ -147,7 +148,7 @@ export function NewWorktreeButton() {
   const [level, setLevel] = useState<Level | null>(null);
   return (
     <>
-      <Button kind="secondary" label="New worktree" onPress={() => setLevel({ kind: "workspaces" })} testID="worktree-open" />
+      <Button kind="secondary" label={COPY.newWorktree} onPress={() => setLevel({ kind: "workspaces" })} testID="worktree-open" />
       <WorkspaceSheet level={level} onLevel={setLevel} selected={null} />
     </>
   );
@@ -215,7 +216,7 @@ export function LargeFolder({
       </T>
       <View style={styles.optionHead}>
         <View style={styles.flex}>
-          <Button tall kind="secondary" label="Cancel" disabled={adding} onPress={onCancel} testID="worktree-large-cancel" />
+          <Button tall kind="secondary" label={COPY.cancel} disabled={adding} onPress={onCancel} testID="worktree-large-cancel" />
         </View>
         <View style={styles.flex}>
           <Button tall label="Add anyway" loading={adding} onPress={onAdd} testID="worktree-large-add" />
@@ -363,7 +364,7 @@ function Workspaces({
         accessibilityRole="button"
         accessibilityState={{ selected: on }}
         accessibilityActions={[
-          ...(layout ? [{ name: "move", label: "Move to group" }, ...stepActions(ref)] : []),
+          ...(layout ? [{ name: "move", label: COPY.moveToGroup }, ...stepActions(ref)] : []),
           ...(canRemove ? [{ name: "remove", label: "Remove workspace" }] : []),
         ]}
         onAccessibilityAction={(e) => {
@@ -417,7 +418,7 @@ function Workspaces({
           accessibilityRole="button"
           accessibilityState={{ expanded: !folded }}
           accessibilityActions={
-            layout ? [{ name: "rename", label: "Rename" }, ...stepActions(ref), { name: "delete", label: "Delete group" }] : []
+            layout ? [{ name: "rename", label: COPY.rename }, ...stepActions(ref), { name: "delete", label: "Delete group" }] : []
           }
           onAccessibilityAction={(e) => {
             const action = e.nativeEvent.actionName;
@@ -467,19 +468,19 @@ function Workspaces({
         <T variant="title" style={styles.flex}>
           Workspaces
         </T>
-        <Button kind="secondary" label="New workspace" onPress={onNew} testID="sheet-workspace-new" />
+        <Button kind="secondary" label={COPY.newWorkspace} onPress={onNew} testID="sheet-workspace-new" />
       </View>
       <CloneCards onStarted={onStarted} />
       <TextInput
         value={query}
         onChangeText={setQuery}
-        placeholder="Search workspaces"
+        placeholder={COPY.searchWorkspaces}
         placeholderTextColor={theme.faint}
         autoCapitalize="none"
         autoCorrect={false}
         clearButtonMode="while-editing"
         style={[type.body, styles.search, { color: theme.fg, backgroundColor: theme.surface }]}
-        accessibilityLabel="Search workspaces"
+        accessibilityLabel={COPY.searchWorkspaces}
         testID="workspace-search"
       />
       <Failure text={arrange.error} />
@@ -592,7 +593,7 @@ function Worktrees({
       <Button
         tall
         kind="secondary"
-        label="New worktree"
+        label={COPY.newWorktree}
         loading={worktree.creating !== null}
         onPress={() => worktree.open(root)}
         testID="worktree-new"
@@ -726,7 +727,7 @@ export function WorkspaceTree({
                 <View style={styles.optionHead}>
                   <Icon icon={Plus} color={creating === w.workspace_id ? theme.faint : theme.accent} size={16} />
                   <T variant="headline" color={creating === w.workspace_id ? theme.faint : theme.accent}>
-                    {creating === w.workspace_id ? "Creating worktree…" : "New worktree"}
+                    {creating === w.workspace_id ? "Creating worktree…" : COPY.newWorktree}
                   </T>
                 </View>
               </Pressable>
@@ -747,19 +748,19 @@ export function WorkspaceTree({
         <T variant="title" style={styles.flex}>
           {title}
         </T>
-        {onNewWorkspace ? <Button kind="secondary" label="New workspace" onPress={onNewWorkspace} testID="tree-workspace-new" /> : null}
+        {onNewWorkspace ? <Button kind="secondary" label={COPY.newWorkspace} onPress={onNewWorkspace} testID="tree-workspace-new" /> : null}
       </View>
       {tree.length > 1 ? (
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search workspaces"
+          placeholder={COPY.searchWorkspaces}
           placeholderTextColor={theme.faint}
           autoCapitalize="none"
           autoCorrect={false}
           clearButtonMode="while-editing"
           style={[type.body, styles.search, { color: theme.fg, backgroundColor: theme.surface }]}
-          accessibilityLabel="Search workspaces"
+          accessibilityLabel={COPY.searchWorkspaces}
           testID="tree-search"
         />
       ) : null}

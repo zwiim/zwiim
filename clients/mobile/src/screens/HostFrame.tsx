@@ -14,6 +14,7 @@ import { connectionText, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
 import { space, useTheme } from "../ui/tokens";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 /**
  * A tab's frame: the Host bar, the connection's banner, then the tab. The
@@ -69,9 +70,9 @@ export function HostFrame({
             banner.action === "switch" ? (
               <Button kind="secondary" label="Switch" onPress={() => void currentHost.setMode("auto")} />
             ) : banner.action === "sign_in" ? (
-              <Button kind="secondary" label="Sign in" onPress={() => void signOut()} />
+              <Button kind="secondary" label={COPY.signIn} onPress={() => void signOut()} />
             ) : (
-              <Button kind="secondary" label="Retry" onPress={() => currentHost.retry()} />
+              <Button kind="secondary" label={COPY.retry} onPress={() => currentHost.retry()} />
             )
           }
         />
@@ -109,7 +110,7 @@ function HostSwitcher({ visible, onClose }: { visible: boolean; onClose(): void 
     if (visible) void load();
   }, [visible, load]);
 
-  const now = Math.floor(Date.now() / 1000);
+  const now = Math.floor(Date.now() / MS_PER_SECOND);
   return (
     <Sheet visible={visible} onClose={onClose}>
       <T variant="title">Hosts</T>

@@ -39,6 +39,7 @@ import {
 } from "@zwiim/sdk";
 
 import type { TurnFork } from "./fork";
+import { COPY, MS_PER_SECOND, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
 export type ToolState = "running" | "done" | "failed" | "idle";
 
@@ -688,7 +689,7 @@ export function nowState(view: SessionView | undefined, connected: boolean): Now
       return waiting(view.background);
   }
   // The agent lost its server and is connecting again: not working on the turn.
-  if (view.reconnecting) return { type: "working", text: "Reconnecting…" };
+  if (view.reconnecting) return { type: "working", text: COPY.reconnecting };
   const calls = Object.values(view.live.toolCalls);
   for (let i = calls.length - 1; i >= 0; i--) {
     const tc = calls[i]!;
@@ -727,8 +728,8 @@ export function turnKey(session_id: string, view: SessionView | undefined): stri
 
 /** A running timer in mono: "0:42", "12:05", "1:02:10". */
 export function clock(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
+  const s = Math.max(0, Math.floor(ms / MS_PER_SECOND));
   const two = (n: number) => String(n).padStart(2, "0");
-  if (s < 3600) return `${Math.floor(s / 60)}:${two(s % 60)}`;
-  return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+  if (s < SECONDS_PER_HOUR) return `${Math.floor(s / SECONDS_PER_MINUTE)}:${two(s % SECONDS_PER_MINUTE)}`;
+  return `${Math.floor(s / SECONDS_PER_HOUR)}:${two(Math.floor(s / SECONDS_PER_MINUTE) % SECONDS_PER_MINUTE)}:${two(s % SECONDS_PER_MINUTE)}`;
 }

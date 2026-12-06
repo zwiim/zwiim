@@ -17,6 +17,7 @@ import { Button, EmptyState, ScreenHeader, SkeletonRows, T } from "../ui/compone
 import { radius, space, useTheme } from "../ui/tokens";
 import { fileSubtitle, Page, useBack, useWorkspaceInfo } from "./FilesScreens";
 import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 type Loaded =
   | { state: "loading" }
@@ -125,7 +126,7 @@ export function PreviewScreen({ route, navigation }: NativeStackScreenProps<Root
         glyph="∅"
         title={`No preview for ${name}`}
         body="Share it to open it in another app."
-        action={<Button kind="primary" label="Share" onPress={() => void share()} loading={sharing} />}
+        action={<Button kind="primary" label={COPY.share} onPress={() => void share()} loading={sharing} />}
       />
     );
   } else if (loaded.state === "failed") {
@@ -139,7 +140,7 @@ export function PreviewScreen({ route, navigation }: NativeStackScreenProps<Root
         action={
           <View style={styles.actions}>
             <Button kind="secondary" label="Reload" onPress={() => setReloads((n) => n + 1)} testID="preview-reload" />
-            <Button kind="secondary" label="Share" onPress={() => void share()} loading={sharing} />
+            <Button kind="secondary" label={COPY.share} onPress={() => void share()} loading={sharing} />
           </View>
         }
       />

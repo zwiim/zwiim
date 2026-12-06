@@ -32,6 +32,7 @@ import { currentHost } from "../services";
 import { Banner, Button, EmptyState, ScreenHeader, Sheet, SkeletonRows, T } from "../ui/components";
 import { fonts, radius, space, type, useTheme } from "../ui/tokens";
 import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<RootStack, "BrowseMac">) {
   const theme = useTheme();
@@ -103,9 +104,9 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
         body={p.body}
         action={
           path.length ? (
-            <Button kind="secondary" label="Up one folder" onPress={() => open(upPath(path))} />
+            <Button kind="secondary" label={COPY.upOneFolder} onPress={() => open(upPath(path))} />
           ) : (
-            <Button kind="secondary" label="Try again" onPress={listing.reload} />
+            <Button kind="secondary" label={COPY.tryAgain} onPress={listing.reload} />
           )
         }
       />
@@ -154,7 +155,7 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
               </T>
               <View style={styles.actions}>
                 <View style={styles.flex}>
-                  <Button tall kind="secondary" label="Cancel" disabled={adding} onPress={() => setLarge(null)} testID="browse-large-cancel" />
+                  <Button tall kind="secondary" label={COPY.cancel} disabled={adding} onPress={() => setLarge(null)} testID="browse-large-cancel" />
                 </View>
                 <View style={styles.flex}>
                   <Button tall label="Add anyway" loading={adding} disabled={!live} onPress={() => void add(counted.path, true)} testID="browse-large-add" />
@@ -299,7 +300,7 @@ function UpRow({ onPress }: { onPress(): void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Up one folder"
+      accessibilityLabel={COPY.upOneFolder}
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
       testID="browse-up"

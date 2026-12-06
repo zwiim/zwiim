@@ -11,6 +11,7 @@ import {
   type WorkspaceInfo,
   type WorkspaceNode,
 } from "@zwiim/sdk";
+import { COPY } from "../constants";
 
 export function workspaceLabel(w: WorkspaceInfo): string {
   return w.alias ?? w.name;
@@ -140,7 +141,7 @@ export function worktreeError(e: unknown, root: WorkspaceInfo, hostName: string)
   // From a root with no base given, the host's only other refusal: nothing committed to branch from.
   if (isClientError(e, "invalid_input")) return `${workspaceLabel(root)} has no commits yet. Commit once on ${hostName}, then try again.`;
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   return "Couldn't create a worktree. Try again.";
 }
 

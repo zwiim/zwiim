@@ -15,6 +15,7 @@ import {
 import { ago } from "../account/hosts";
 import { errorInfo } from "./connection";
 import { SIGN_IN_HERE } from "./github";
+import { BYTES_PER_KIB, MS_PER_SECOND } from "../constants";
 
 /** `signInOffered`: the Host signs its GitHub CLI in itself (`github.auth`), from the Host tab. */
 const GH_LINES: Record<string, (host: string, signInOffered: boolean) => string> = {
@@ -91,16 +92,16 @@ export function addedWorkspace(row: RepoRow): string | null {
 }
 
 function size(kb: number): string {
-  if (kb < 1024) return `${kb} KB`;
-  if (kb < 1024 * 1024) return `${(kb / 1024).toFixed(1)} MB`;
-  return `${(kb / (1024 * 1024)).toFixed(1)} GB`;
+  if (kb < BYTES_PER_KIB) return `${kb} KB`;
+  if (kb < BYTES_PER_KIB * BYTES_PER_KIB) return `${(kb / BYTES_PER_KIB).toFixed(1)} MB`;
+  return `${(kb / (BYTES_PER_KIB * BYTES_PER_KIB)).toFixed(1)} GB`;
 }
 
 /** "pushed 2h ago · 4.1 MB"; either part left out when unknown. `now` in unix seconds. */
 export function repoMeta(repo: GithubRepo, now: number): string {
   const parts: string[] = [];
   const pushed = repo.pushed_at === null ? NaN : Date.parse(repo.pushed_at);
-  if (!Number.isNaN(pushed)) parts.push(`pushed ${ago(Math.floor(pushed / 1000), now)}`);
+  if (!Number.isNaN(pushed)) parts.push(`pushed ${ago(Math.floor(pushed / MS_PER_SECOND), now)}`);
   if (repo.size_kb > 0) parts.push(size(repo.size_kb));
   return parts.join(" · ");
 }

@@ -11,6 +11,7 @@ import { auth } from "../services";
 import { Button, T, useReduceMotion } from "../ui/components";
 import { Bot, Folder, Icon, Laptop, MessagesSquare } from "../ui/icons";
 import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { COPY } from "../constants";
 
 const RING = 276;
 const ORBIT_MS = 31_000;
@@ -70,7 +71,7 @@ export function SignInScreen({ onSignedIn }: { onSignedIn(account: Account): voi
           testID="sign-in"
           kind="inverse"
           tall
-          label="Continue with Google"
+          label={COPY.continueWithGoogle}
           leading={<GoogleMark />}
           onPress={() => void signIn()}
           loading={pending}

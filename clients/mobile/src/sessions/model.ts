@@ -16,6 +16,7 @@ import {
 } from "@zwiim/sdk";
 import { contextLabel, contextText } from "../host/workspace";
 import type { DotState } from "../ui/components";
+import { COPY, MS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
 export type SessionState =
   | "needs_you"
@@ -313,7 +314,7 @@ export function togglePick(q: QuestionSpec, current: readonly string[], label: s
 
 /** What went wrong sending an answer, and what to do. */
 export function respondError(e: unknown, hostName: string): string {
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "not_found") || isClientError(e, "session_not_live")) {
     return "This request is no longer waiting. It was answered or the agent stopped.";
   }
@@ -366,10 +367,10 @@ export function diffCounts(lines: readonly DiffLine[]): { added: number; removed
 
 /** A duration in mono: "now", "42s", "3m", "2h", "4d". */
 export function elapsed(fromMs: number, nowMs: number): string {
-  const s = Math.max(0, Math.floor((nowMs - fromMs) / 1000));
+  const s = Math.max(0, Math.floor((nowMs - fromMs) / MS_PER_SECOND));
   if (s < 5) return "now";
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86_400)}d`;
+  if (s < SECONDS_PER_MINUTE) return `${s}s`;
+  if (s < SECONDS_PER_HOUR) return `${Math.floor(s / SECONDS_PER_MINUTE)}m`;
+  if (s < SECONDS_PER_DAY) return `${Math.floor(s / SECONDS_PER_HOUR)}h`;
+  return `${Math.floor(s / SECONDS_PER_DAY)}d`;
 }

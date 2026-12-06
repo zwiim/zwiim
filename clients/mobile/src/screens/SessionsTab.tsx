@@ -17,6 +17,7 @@ import { Icon, Plus } from "../ui/icons";
 import { space, useTheme } from "../ui/tokens";
 import { HostFrame, useHostName } from "./HostFrame";
 import { RequestCard } from "./requests";
+import { COPY } from "../constants";
 
 /** A row's mono meta: agent · workspace · what it is doing or its state. */
 export function sessionMeta(item: SessionItem): string {
@@ -62,7 +63,7 @@ export function SessionsTab() {
         glyph="●"
         title="No sessions yet"
         body={`Sessions you start in Zwiim on ${name} show up here.`}
-        action={<Button label="New session" onPress={create} testID="sessions-new-empty" />}
+        action={<Button label={COPY.newSession} onPress={create} testID="sessions-new-empty" />}
       />
     );
   } else {
@@ -102,7 +103,7 @@ export function SessionsTab() {
     );
   }
   const accessory = (
-    <Pressable accessibilityRole="button" accessibilityLabel="New session" onPress={create} style={styles.add} testID="sessions-new">
+    <Pressable accessibilityRole="button" accessibilityLabel={COPY.newSession} onPress={create} style={styles.add} testID="sessions-new">
       <Icon icon={Plus} color={theme.fg} size={24} />
     </Pressable>
   );

@@ -78,6 +78,9 @@ export const light: Palette = {
   syntax: { keyword: "#1A68B3", string: "#1F7A52", number: "#A1621B" },
 };
 
+/** Colors that stay the same in both themes: over the camera, on a filled control. */
+export const fixed = { white: "#FFFFFF", black: "#000000" } as const;
+
 const CUBE = [0, 95, 135, 175, 215, 255];
 const hex2 = (n: number) => n.toString(16).padStart(2, "0");
 

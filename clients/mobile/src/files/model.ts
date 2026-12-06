@@ -5,6 +5,7 @@
 
 import { isClientError, type DiffFile, type FileTreeNode, type GitStatusEntry, type WorkspaceDiff, type WorkspaceInfo } from "@zwiim/sdk";
 import { findMatches, type FindOptions } from "@zwiim/preview";
+import { COPY } from "../constants";
 
 export interface Crumb {
   label: string;
@@ -236,7 +237,7 @@ export function notGitProblem(workspace: WorkspaceInfo): Problem {
 /** Why a folder, file or diff can't be shown, and what to do. */
 export function fileProblem(e: unknown, hostName: string, what: "file" | "folder" | "changes"): Problem {
   if (isClientError(e, "network") || isClientError(e, "timeout") || isClientError(e, "unknown_outcome")) {
-    return { title: `Not connected to ${hostName}`, body: "Try again when it's back." };
+    return { title: `Not connected to ${hostName}`, body: COPY.tryAgainWhenBack };
   }
   if (isClientError(e, "workspace_removed")) {
     return { title: "This worktree was archived", body: "Choose another workspace." };
@@ -262,7 +263,7 @@ export function fileProblem(e: unknown, hostName: string, what: "file" | "folder
   if (isClientError(e, "invalid_input") && /not a file/i.test(message)) {
     return { title: "Not a file", body: "It can't be opened here." };
   }
-  return { title: `Couldn't load this ${what === "changes" ? "diff" : what}`, body: "Try again." };
+  return { title: `Couldn't load this ${what === "changes" ? "diff" : what}`, body: COPY.tryAgainPeriod };
 }
 
 export type SyntaxKind = "plain" | "keyword" | "string" | "number" | "comment" | "heading";

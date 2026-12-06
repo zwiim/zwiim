@@ -48,6 +48,7 @@ import {
 import type { LanAccess, NetworkReachability } from "../platform/capabilities";
 import { SessionFollower } from "../sessions/follow";
 import { TerminalScreen } from "../terminal/screen";
+import { COPY } from "../constants";
 
 export interface HostConnectionConfig {
   hostId: string;
@@ -416,7 +417,7 @@ export class HostConnection {
     const status = client?.state.status;
     // Incompatible: the SDK refuses with `update_required`, which says why.
     if (!client || (status !== "live" && status !== "incompatible")) {
-      throw new ZwiimClientError("network", "Not connected to the host");
+      throw new ZwiimClientError("network", COPY.notConnected);
     }
     return client.request(op, params, opts);
   }
@@ -444,7 +445,7 @@ export class HostConnection {
   #live(): HostController {
     const controller = this.#controller;
     if (!controller || controller.client.state.status !== "live") {
-      throw new ZwiimClientError("network", "Not connected to the host");
+      throw new ZwiimClientError("network", COPY.notConnected);
     }
     return controller;
   }

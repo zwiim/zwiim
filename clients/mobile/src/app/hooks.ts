@@ -17,6 +17,7 @@ import { pendingCount } from "../sessions/model";
 import { preferences, secureStore } from "../platform/native";
 import { auth, cloud, currentHost } from "../services";
 import { useAccount } from "./account";
+import { MS_PER_SECOND } from "../constants";
 
 /** The host being controlled, and its connection. */
 export function useCurrentHost(): CurrentHostState {
@@ -118,7 +119,7 @@ export function useNow(ticking: boolean): number {
   useEffect(() => {
     setNow(Date.now());
     if (!ticking) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), MS_PER_SECOND);
     return () => clearInterval(timer);
   }, [ticking]);
   return now;

@@ -54,6 +54,7 @@ import { worktreeError } from "../host/workspace";
 import { useHostName } from "./HostFrame";
 import { GithubProjects, NewWorkspaceChooser, useCanClone, useStartedClones } from "./github";
 import { LargeFolder, WorkspaceTree } from "./workspaces";
+import { COPY } from "../constants";
 
 type Picking = "workspace" | "agent" | "model" | "effort" | "mode" | "new" | "github" | null;
 
@@ -248,7 +249,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
-      <ScreenHeader testID="new-session" title="New session" subtitle={`on ${name}`} onBack={close} close />
+      <ScreenHeader testID="new-session" title={COPY.newSession} subtitle={`on ${name}`} onBack={close} close />
       <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={[styles.group, { backgroundColor: theme.surface }]}>
@@ -304,7 +305,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               <T color={theme.mut}>
                 No agent is available on {name}. Install one on the host (for example Claude Code), then check again.
               </T>
-              <Button kind="secondary" label="Check again" loading={checking} onPress={() => void checkAgents()} />
+              <Button kind="secondary" label={COPY.checkAgain} loading={checking} onPress={() => void checkAgents()} />
             </View>
           ) : null}
           {agent?.available && !options ? (
@@ -413,7 +414,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               <Button kind="secondary" label="Keep asking" onPress={closeSheet} />
               <Button
                 kind="destructive"
-                label="Turn on Auto"
+                label={COPY.turnOnAuto}
                 onPress={() => {
                   setPicks((p) => ({ ...p, mode: "unattended" }));
                   closeSheet();

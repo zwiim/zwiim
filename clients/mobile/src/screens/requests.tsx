@@ -31,6 +31,7 @@ import { currentHost } from "../services";
 import { Button, CommandBlock, Sheet, T } from "../ui/components";
 import { Check, Copy } from "../ui/icons";
 import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { COPIED_FEEDBACK_MS, COPY } from "../constants";
 
 /**
  * Sending one answer to a request. Once sent, `sending` stays set until the
@@ -322,7 +323,7 @@ function PlanActions({
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
+    const t = setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
     return () => clearTimeout(t);
   }, [copied]);
   const adjustments = feedback.trim();
@@ -348,7 +349,7 @@ function PlanActions({
         tall
         kind="ghost"
         icon={copied ? Check : Copy}
-        label={copied ? "Copied" : "Copy plan"}
+        label={copied ? COPY.copied : "Copy plan"}
         onPress={() => void Clipboard.setStringAsync(markdown).then(() => setCopied(true))}
       />
       {canHandOff ? (

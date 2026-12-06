@@ -41,6 +41,7 @@ import { ConnectorsGroup } from "./connectors";
 import { InstructionsGroup } from "./instructions";
 import { LimitSheet } from "./LimitSheet";
 import { SessionsTab } from "./SessionsTab";
+import { COPY } from "../constants";
 
 const Tabs = createBottomTabNavigator<HostTabs>();
 const APP = appInfo(Platform.OS);
@@ -286,7 +287,7 @@ function UpdateScreen({
             }
           />
         ) : null}
-        <Button testID="host-check-again" tall kind="secondary" label="Check again" onPress={() => currentHost.retry()} />
+        <Button testID="host-check-again" tall kind="secondary" label={COPY.checkAgain} onPress={() => currentHost.retry()} />
         <Button tall kind="ghost" label="Back to Hosts" onPress={() => nav.navigate("Hosts")} />
       </View>
     </View>
@@ -433,7 +434,7 @@ function HostTab() {
             <Button
               testID="sign-out"
               kind="destructive"
-              label="Sign out"
+              label={COPY.signOut}
               loading={signingOut}
               onPress={() => {
                 setSigningOut(true);
@@ -584,7 +585,7 @@ function GithubGroup({ host, live }: { host: string; live: boolean }) {
               <Button
                 testID="github-copy"
                 kind="ghost"
-                label={copied ? "Copied" : "Copy"}
+                label={copied ? COPY.copied : "Copy"}
                 onPress={() => void Clipboard.setStringAsync(auth.code!).then(() => setCopied(true))}
               />
             </View>
@@ -597,7 +598,7 @@ function GithubGroup({ host, live }: { host: string; live: boolean }) {
               <Button
                 testID="github-cancel"
                 kind="ghost"
-                label="Cancel"
+                label={COPY.cancel}
                 loading={busy === "cancel"}
                 disabled={off}
                 onPress={() => void flow.cancel()}

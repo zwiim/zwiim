@@ -3,6 +3,7 @@
 
 import { isClientError } from "@zwiim/sdk";
 import type { Problem } from "./model";
+import { COPY } from "../constants";
 
 /** "~" or "~/Projects/zwiim". */
 export function homeText(path: readonly string[]): string {
@@ -39,12 +40,12 @@ function notConnected(e: unknown): boolean {
 /** Why a folder didn't open. */
 export function browseProblem(e: unknown, path: readonly string[], hostName: string): Problem {
   const folder = folderName(path);
-  if (notConnected(e)) return { title: `Not connected to ${hostName}`, body: "Try again when it's back." };
+  if (notConnected(e)) return { title: `Not connected to ${hostName}`, body: COPY.tryAgainWhenBack };
   if (isClientError(e, "permission_denied")) {
     return { title: `Zwiim can't open ${folder} on ${hostName}.`, body: `Allow it in ${hostName}'s privacy settings, or choose another folder.` };
   }
   if (isClientError(e, "not_found")) return { title: `${folder} is gone.`, body: `${hostName} no longer has it.` };
-  return { title: `Couldn't open ${folder}`, body: "Try again." };
+  return { title: `Couldn't open ${folder}`, body: COPY.tryAgainPeriod };
 }
 
 /** Why adding a folder didn't work. */
@@ -75,7 +76,7 @@ export function canCreateFolder(name: string): boolean {
 /** Why New folder didn't work. */
 export function createFolderProblem(e: unknown, path: readonly string[], name: string, hostName: string): string {
   const folder = folderName(path);
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (notConnected(e)) return `Not connected to ${hostName}. Try again when it's back.`;
   if (isClientError(e, "already_exists")) return `There's already something named ${name.trim()} in ${homeText(path)}.`;
   if (isClientError(e, "permission_denied")) return `Zwiim can't create folders in ${folder} on ${hostName}.`;

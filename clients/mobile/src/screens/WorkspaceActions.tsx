@@ -14,6 +14,7 @@ import { Button, T } from "../ui/components";
 import { ChevronLeft, ChevronRight, Icon } from "../ui/icons";
 import { radius, space, type, useTheme } from "../ui/tokens";
 import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 /** Where a repository's actions open: the list, or straight at Move to group. */
 export type RepositoryStep = "menu" | "move";
@@ -78,7 +79,7 @@ export function RepositoryActions({
   return (
     <>
       <Head title={name} note={layoutPlaceText(place)} onBack={onBack} testID="repository-actions-back" />
-      <Action label="Move to group" more disabled={write.busy} onPress={() => setShown("move")} testID="repository-move" />
+      <Action label={COPY.moveToGroup} more disabled={write.busy} onPress={() => setShown("move")} testID="repository-move" />
       <StepActions layout={layout} source={ref} write={write} />
       {canRemove ? <Action label="Remove" color={theme.err} disabled={write.busy} onPress={onRemove} testID="repository-remove" /> : null}
       <Failure text={write.error} />
@@ -106,7 +107,7 @@ export function GroupActions({ group_id, step, onBack }: { group_id: string; ste
       <NameEntry
         title={`Rename ${group.name}`}
         initial={group.name}
-        label="Rename"
+        label={COPY.rename}
         write={write}
         onSave={(name) => write.run(() => currentHost.renameWorkspaceGroup(group_id, name))}
         onDone={() => setShown("menu")}
@@ -120,14 +121,14 @@ export function GroupActions({ group_id, step, onBack }: { group_id: string; ste
         <T color={theme.mut}>{deleteGroupText(members)}</T>
         <Failure text={write.error} />
         <Button tall kind="destructive" label="Delete" loading={write.busy} onPress={() => void remove()} testID="group-delete-confirm" />
-        <Button tall kind="secondary" label="Cancel" disabled={write.busy} onPress={() => setShown("menu")} testID="group-delete-cancel" />
+        <Button tall kind="secondary" label={COPY.cancel} disabled={write.busy} onPress={() => setShown("menu")} testID="group-delete-cancel" />
       </>
     );
   }
   return (
     <>
       <Head title={group.name} note={layoutPlaceText(place)} onBack={onBack} testID="group-actions-back" />
-      <Action label="Rename" more disabled={write.busy} onPress={() => setShown("rename")} testID="group-rename" />
+      <Action label={COPY.rename} more disabled={write.busy} onPress={() => setShown("rename")} testID="group-rename" />
       <StepActions layout={layout} source={ref} write={write} />
       <Action
         label="Delete"
@@ -191,7 +192,7 @@ function MoveToGroup({ layout, source, name, onBack }: { layout: WorkspaceLayout
   }
   return (
     <>
-      <Head title="Move to group" note={name} onBack={onBack} testID="move-to-group-back" />
+      <Head title={COPY.moveToGroup} note={name} onBack={onBack} testID="move-to-group-back" />
       <ScrollView keyboardShouldPersistTaps="handled">
         {layout.entries.map((e) =>
           e.kind === "group" ? (
@@ -260,7 +261,7 @@ function NameEntry({
       />
       <Failure text={write.error} />
       <Button tall label={label} loading={write.busy} disabled={!trimmed} onPress={() => void save()} testID="group-name-save" />
-      <Button tall kind="secondary" label="Cancel" disabled={write.busy} onPress={onCancel ?? onDone} testID="group-name-cancel" />
+      <Button tall kind="secondary" label={COPY.cancel} disabled={write.busy} onPress={onCancel ?? onDone} testID="group-name-cancel" />
     </>
   );
 }
@@ -269,7 +270,7 @@ function Head({ title, note, onBack, testID }: { title: string; note: string; on
   const theme = useTheme();
   return (
     <View style={styles.head}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={8} testID={testID}>
+      <Pressable accessibilityRole="button" accessibilityLabel={COPY.back} onPress={onBack} hitSlop={8} testID={testID}>
         <Icon icon={ChevronLeft} color={theme.fg} size={24} />
       </Pressable>
       <View style={styles.flex}>

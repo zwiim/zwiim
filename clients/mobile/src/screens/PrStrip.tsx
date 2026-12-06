@@ -47,6 +47,7 @@ import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
 import { Archive, ChevronRight, GitBranchPlus, GitMerge, GitPullRequest, Icon, X } from "../ui/icons";
 import { radius, space, useTheme, type Palette } from "../ui/tokens";
+import { COPY } from "../constants";
 
 export const toneColor = (tone: PrTone, theme: Palette) =>
   ({ done: theme.done, err: theme.err, work: theme.mut, mut: theme.mut })[tone];
@@ -357,7 +358,7 @@ function PrSheet({
           onPress={() => void archive(true)}
           testID="pr-archive-force"
         />
-        <Button tall kind="secondary" label="Cancel" disabled={archiving} onPress={() => setDiscarding(null)} />
+        <Button tall kind="secondary" label={COPY.cancel} disabled={archiving} onPress={() => setDiscarding(null)} />
       </Sheet>
     );
   }
@@ -367,7 +368,7 @@ function PrSheet({
       <Sheet visible={visible} onClose={close}>
         <T variant="title">{`Auto-merge #${pr.number}?`}</T>
         <T color={theme.mut} testID="pr-auto-confirm-body">
-          {`${look.method ?? "Merge"} into ${pr.base} once ${pr.checks.pending > 0 ? "checks pass" : "GitHub's requirements are met"}. GitHub merges it by itself, with ${hostName} asleep or not. Pushes you make before then are merged too, once they pass.`}
+          {`${look.method ?? COPY.merge} into ${pr.base} once ${pr.checks.pending > 0 ? "checks pass" : "GitHub's requirements are met"}. GitHub merges it by itself, with ${hostName} asleep or not. Pushes you make before then are merged too, once they pass.`}
         </T>
         <Button
           tall
@@ -379,7 +380,7 @@ function PrSheet({
           onPress={() => void setAuto(true)}
           testID="pr-auto-confirm"
         />
-        <Button tall kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
+        <Button tall kind="secondary" label={COPY.cancel} onPress={() => setConfirm(null)} />
       </Sheet>
     );
   }
@@ -389,10 +390,10 @@ function PrSheet({
       <Sheet visible={visible} onClose={close}>
         <T variant="title">{`Merge #${pr.number}?`}</T>
         <T color={theme.mut} testID="pr-confirm-body">
-          {`${look.method ?? "Merge"} into ${pr.base} at ${shortSha(pr.head_sha)}. GitHub merges it now, and only if nothing changed since; the branch stays.`}
+          {`${look.method ?? COPY.merge} into ${pr.base} at ${shortSha(pr.head_sha)}. GitHub merges it now, and only if nothing changed since; the branch stays.`}
         </T>
-        <Button tall kind="done" label="Merge" icon={GitMerge} loading={merging} onPress={() => void merge()} testID="pr-merge-confirm" />
-        <Button tall kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
+        <Button tall kind="done" label={COPY.merge} icon={GitMerge} loading={merging} onPress={() => void merge()} testID="pr-merge-confirm" />
+        <Button tall kind="secondary" label={COPY.cancel} onPress={() => setConfirm(null)} />
       </Sheet>
     );
   }
@@ -502,7 +503,7 @@ function PrSheet({
             <Button
               tall
               kind="done"
-              label="Merge"
+              label={COPY.merge}
               icon={GitMerge}
               disabled={!look.canMerge}
               onPress={() => setConfirm("merge")}
@@ -602,7 +603,7 @@ function ConflictBlock({
             testID="conflict-resolve"
           />
           {action.state === "resolving" ? (
-            <Button tall kind="secondary" label="Cancel" disabled={!connected} onPress={() => void stop()} testID="conflict-cancel" />
+            <Button tall kind="secondary" label={COPY.cancel} disabled={!connected} onPress={() => void stop()} testID="conflict-cancel" />
           ) : (
             <Button
               tall

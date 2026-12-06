@@ -25,6 +25,7 @@ import { currentHost } from "../services";
 import { Button, StatusDot, T } from "../ui/components";
 import { radius, space, useTheme } from "../ui/tokens";
 import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 type Shown = { step: "confirm" } | Exclude<RemovalStep, { step: "removed" }>;
 
@@ -195,7 +196,7 @@ function RemoveFlow({
               testID="remove-stop-agents"
             />
           ) : (
-            <Button tall kind="secondary" label="Check again" loading={working} onPress={() => void remove()} testID="remove-again" />
+            <Button tall kind="secondary" label={COPY.checkAgain} loading={working} onPress={() => void remove()} testID="remove-again" />
           )}
         </>
       );
@@ -222,7 +223,7 @@ function RemoveFlow({
   return (
     <>
       {body}
-      <Button tall kind="secondary" label="Cancel" disabled={working} onPress={onCancel} testID="remove-cancel" />
+      <Button tall kind="secondary" label={COPY.cancel} disabled={working} onPress={onCancel} testID="remove-cancel" />
     </>
   );
 }

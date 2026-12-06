@@ -34,6 +34,7 @@ import { Counts, letterColor, useChanges, type Changes } from "./FilesScreens";
 import { HostFrame, useHostName } from "./HostFrame";
 import { TerminalsDock } from "./TerminalScreens";
 import { ContextBar, NewWorkspaceButton, NewWorktreeButton } from "./workspaces";
+import { COPY } from "../constants";
 
 /** Read again when the tab is shown again (not on first show: it has just been read). */
 function useRefocus(reload: () => void) {
@@ -269,7 +270,7 @@ function PathTrail({
       {path ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Up one folder"
+          accessibilityLabel={COPY.upOneFolder}
           onPress={() => onPath(parentPath(path))}
           style={styles.iconButton}
           testID="folder-up"
@@ -364,7 +365,7 @@ function Folder({
   onPath(path: string): void;
   onOpen(path: string): void;
 }) {
-  const up = path ? <Button kind="secondary" label="Up one folder" onPress={() => onPath(parentPath(path))} /> : undefined;
+  const up = path ? <Button kind="secondary" label={COPY.upOneFolder} onPress={() => onPath(parentPath(path))} /> : undefined;
   if (loaded.error) {
     const p = fileProblem(loaded.error, hostName, "folder");
     return <EmptyState glyph="/" title={p.title} body={p.body} action={up} />;
@@ -411,7 +412,7 @@ function SearchResults({
   }
   if (loaded.error) {
     const p = fileProblem(loaded.error, hostName, "folder");
-    return <EmptyState glyph="/" title={p.title} body={p.body} action={<Button kind="secondary" label="Try again" onPress={loaded.reload} />} />;
+    return <EmptyState glyph="/" title={p.title} body={p.body} action={<Button kind="secondary" label={COPY.tryAgain} onPress={loaded.reload} />} />;
   }
   if (!loaded.data) return <SkeletonRows />;
   const found = findFiles(loaded.data, query);

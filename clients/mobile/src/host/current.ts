@@ -41,6 +41,7 @@ import type { Preferences, SecureStore } from "../platform/capabilities";
 import { settleClones } from "./clone";
 import { errorInfo, type ErrorInfo, type HostConnection, type HostConnectionView, type TerminalHold } from "./connection";
 import { emptyGroup, withGroup } from "./layout";
+import { COPY } from "../constants";
 
 export interface CurrentHostState {
   host: HostEntry | null;
@@ -178,7 +179,7 @@ export class CurrentHost {
    */
   async respond(session_id: string, request_id: string, answer: RequestAnswer): Promise<string | null> {
     const connection = this.#connection;
-    if (!connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!connection) throw new ZwiimClientError("network", COPY.notConnected);
     const result = await connection.request("session.respond", { session_id, request_id, ...answer });
     return result.session_id ?? null;
   }
@@ -220,13 +221,13 @@ export class CurrentHost {
    */
   async removeTranscript(session_id: string): Promise<void> {
     const connection = this.#connection;
-    if (!connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!connection) throw new ZwiimClientError("network", COPY.notConnected);
     await connection.removeTranscript(session_id);
   }
 
   async send(session_id: string, text: string, client_message_id: string, files: PromptBlock[] = []): Promise<void> {
     const connection = this.#connection;
-    if (!connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!connection) throw new ZwiimClientError("network", COPY.notConnected);
     await connection.send(session_id, text, client_message_id, files);
     if (this.draft(session_id).trim() === text) this.setDraft(session_id, "");
   }
@@ -248,7 +249,7 @@ export class CurrentHost {
   /** Stop the session's current turn. The host ends it on the session's stream. */
   async cancel(session_id: string): Promise<void> {
     const connection = this.#connection;
-    if (!connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!connection) throw new ZwiimClientError("network", COPY.notConnected);
     await connection.request("session.cancel", { session_id });
   }
 
@@ -258,14 +259,14 @@ export class CurrentHost {
    */
   async retrySession(session_id: string): Promise<void> {
     const connection = this.#connection;
-    if (!connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!connection) throw new ZwiimClientError("network", COPY.notConnected);
     await connection.retrySession(session_id);
   }
 
   /** Carry that turn into a new session; resolves to the new session's id. Never retried. */
   async retryInNewChat(session_id: string): Promise<string> {
     const connection = this.#connection;
-    if (!connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!connection) throw new ZwiimClientError("network", COPY.notConnected);
     return (await connection.request("session.retry_in_new_chat", { session_id })).session_id;
   }
 
@@ -276,7 +277,7 @@ export class CurrentHost {
    */
   async continuePlan(session_id: string, agent?: AgentType): Promise<string> {
     const connection = this.#connection;
-    if (!connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!connection) throw new ZwiimClientError("network", COPY.notConnected);
     return (await connection.request("session.continue_plan", agent ? { session_id, agent } : { session_id })).session_id;
   }
 
@@ -623,7 +624,7 @@ export class CurrentHost {
   }
 
   #opened(): HostConnection {
-    if (!this.#connection) throw new ZwiimClientError("network", "Not connected to the host");
+    if (!this.#connection) throw new ZwiimClientError("network", COPY.notConnected);
     return this.#connection;
   }
 

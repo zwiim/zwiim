@@ -113,6 +113,7 @@ import { RequestCard, RequestSheet } from "./requests";
 import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionControls";
 import { PrStrip } from "./PrStrip";
 import { SessionStrip } from "./SessionStrip";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 /** When this phone first saw each running turn; the protocol carries no times. */
 const turnStarts = new Map<string, number>();
@@ -223,7 +224,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
       <View style={[styles.header, { borderBottomColor: theme.line }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={back} style={styles.back} testID="session-back">
+        <Pressable accessibilityRole="button" accessibilityLabel={COPY.back} onPress={back} style={styles.back} testID="session-back">
           <Icon icon={ChevronLeft} color={theme.fg} size={24} />
         </Pressable>
         {worktree && item ? (
@@ -345,8 +346,8 @@ function StopAgentSheet({
           {error}
         </T>
       ) : null}
-      <Button tall kind="destructive" label="Stop agent" loading={stopping} onPress={() => void stop()} testID="stop-agent-confirm" />
-      <Button tall kind="secondary" label="Cancel" onPress={close} />
+      <Button tall kind="destructive" label={COPY.stopAgent} loading={stopping} onPress={() => void stop()} testID="stop-agent-confirm" />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
     </Sheet>
   );
 }
@@ -370,7 +371,7 @@ function sendError(e: unknown, hostName: string): string {
   if (refused) return refused;
   if (isClientError(e, "attachment_not_found")) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "turn_in_progress")) return "The agent is still working. Stop it or wait.";
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
   return "Couldn't send that. Try again.";
 }
@@ -382,7 +383,7 @@ function Ticking({ on, children }: { on: boolean; children(now: number): ReactNo
 }
 
 function stopError(e: unknown, hostName: string): string {
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
   return "Couldn't stop the agent. Try again.";
 }
@@ -775,8 +776,8 @@ function Live({
           />
         );
       case "reconnecting": {
-        const wait = connection?.retryAt ? Math.ceil((connection.retryAt - tick) / 1000) : 0;
-        return <NowBar tone="plain" dot="work" text={wait > 0 ? `Reconnecting… retry in ${wait}s` : "Reconnecting…"} />;
+        const wait = connection?.retryAt ? Math.ceil((connection.retryAt - tick) / MS_PER_SECOND) : 0;
+        return <NowBar tone="plain" dot="work" text={wait > 0 ? `Reconnecting… retry in ${wait}s` : COPY.reconnecting} />;
       }
       case "disconnected":
         return <NowBar tone="plain" dot="off" text="Agent disconnected" />;

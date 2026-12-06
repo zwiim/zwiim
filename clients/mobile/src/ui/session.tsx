@@ -57,7 +57,8 @@ import {
 } from "../sessions/transcript";
 import { Button, Sheet, StatusDot, T, useBreathing, useReduceMotion } from "./components";
 import { ArrowUp, Bot, ChevronRight, CircleAlert, FileText, GitFork, Icon, Image, Paperclip, RotateCcw, Search, Square, X } from "./icons";
-import { fonts, PRESSED_OPACITY, radius, space, type, useTheme } from "./tokens";
+import { fixed, fonts, PRESSED_OPACITY, radius, space, type, useTheme } from "./tokens";
+import { COPY } from "../constants";
 
 /** The streaming caret: blinks once a second (static under Reduce Motion). */
 export function Caret() {
@@ -121,7 +122,7 @@ export function RevertAction({ onPress, disabled }: { onPress(): void; disabled?
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Reset to here"
+      accessibilityLabel={COPY.resetToHere}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -207,7 +208,7 @@ export function RevertSheet({
         onPress={() => onReset(chat ? { files, chat: true } : { files: true, chat: false })}
         testID="reset-confirm"
       />
-      <Button tall kind="secondary" label="Cancel" onPress={onClose} />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={onClose} />
     </Sheet>
   );
 }
@@ -670,7 +671,7 @@ export function ToolSheet({ tool, onClose }: { tool: ToolItem | null; onClose():
             {tool.input ? <Output text={tool.input} /> : null}
             {tool.output ? <Output text={tool.output} error={tool.state === "failed"} /> : null}
           </ScrollView>
-          <Button kind="secondary" tall label="Close" onPress={onClose} />
+          <Button kind="secondary" tall label={COPY.close} onPress={onClose} />
         </>
       ) : null}
     </Sheet>
@@ -841,7 +842,7 @@ export function FooterRow({
               more
             />
           ) : files.length > FILES_SHOWN ? (
-            <FileChip label="Show less" onPress={() => setShown(FILES_SHOWN)} a11y="Show fewer files" more />
+            <FileChip label={COPY.showLess} onPress={() => setShown(FILES_SHOWN)} a11y="Show fewer files" more />
           ) : null}
         </View>
       ) : null}
@@ -896,7 +897,7 @@ export function ForkSheet({
       ) : (
         <Button tall label={FORK_LABELS[target]} loading={forking} disabled={disabled} onPress={onFork} testID="fork-confirm" />
       )}
-      <Button tall kind="secondary" label="Cancel" onPress={onClose} />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={onClose} />
     </Sheet>
   );
 }
@@ -1189,7 +1190,7 @@ export function StepSheet({
       <ScrollView style={styles.stepScroll}>
         <StepList steps={steps} states={states} activity={activity} />
       </ScrollView>
-      <Button tall kind="secondary" label="Close" onPress={onClose} />
+      <Button tall kind="secondary" label={COPY.close} onPress={onClose} />
     </Sheet>
   );
 }
@@ -1672,13 +1673,13 @@ export function Composer({
             style={({ pressed }) => [styles.send, { backgroundColor: theme.err, opacity: pressed ? PRESSED_OPACITY : 1 }]}
             testID="composer-stop"
           >
-            {stopping ? <ActivityIndicator size="small" color="#ffffff" /> : <Icon icon={Square} color="#ffffff" size={14} />}
+            {stopping ? <ActivityIndicator size="small" color={fixed.white} /> : <Icon icon={Square} color={fixed.white} size={14} />}
           </Pressable>
         ) : null}
         {buttons.send ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Send"
+            accessibilityLabel={COPY.send}
             accessibilityState={{ disabled: !can, busy: !!sending }}
             onPress={onSend}
             disabled={!can}

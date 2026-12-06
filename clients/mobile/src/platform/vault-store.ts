@@ -6,6 +6,7 @@
 
 import { decodeKey, devicePublicKey, encodeKey, type ConnectionMode, type HostLanEndpoint } from "@zwiim/sdk";
 import type { AccountSession, DeviceIdentity, LastHost, PinnedHost, Preferences, SecureStore } from "./capabilities";
+import { COPY } from "../constants";
 
 /** The part of `expo-secure-store` this uses. */
 export interface Vault {
@@ -76,7 +77,7 @@ export class VaultSecureStore implements SecureStore {
   }
 
   async pinHost(host: PinnedHost): Promise<void> {
-    if (!isHostId(host.host_id)) throw new Error("Not a host id");
+    if (!isHostId(host.host_id)) throw new Error(COPY.notAHostId);
     await this.#vault.setItemAsync(
       pinKey(host.host_id),
       JSON.stringify({
@@ -146,7 +147,7 @@ export class VaultPreferences implements Preferences {
   }
 
   async setConnectionMode(hostId: string, mode: ConnectionMode): Promise<void> {
-    if (!isHostId(hostId)) throw new Error("Not a host id");
+    if (!isHostId(hostId)) throw new Error(COPY.notAHostId);
     const modes = await this.connectionModes();
     modes[hostId] = mode;
     await this.#vault.setItemAsync(MODES, JSON.stringify(modes));
@@ -172,7 +173,7 @@ export class VaultPreferences implements Preferences {
   }
 
   async setWorkspace(hostId: string, workspace_id: string | null): Promise<void> {
-    if (!isHostId(hostId)) throw new Error("Not a host id");
+    if (!isHostId(hostId)) throw new Error(COPY.notAHostId);
     const chosen = await this.workspaces();
     if (workspace_id === null) delete chosen[hostId];
     else if (isWorkspaceId(workspace_id)) chosen[hostId] = workspace_id;
@@ -191,7 +192,7 @@ export class VaultPreferences implements Preferences {
   }
 
   async setFoldedGroups(hostId: string, group_ids: readonly string[]): Promise<void> {
-    if (!isHostId(hostId)) throw new Error("Not a host id");
+    if (!isHostId(hostId)) throw new Error(COPY.notAHostId);
     const folded = await this.foldedGroups();
     if (group_ids.length) folded[hostId] = group_ids.filter(isWorkspaceId);
     else delete folded[hostId];
