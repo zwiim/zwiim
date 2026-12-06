@@ -104,7 +104,7 @@ export function Chart({ spec, data, locale }: { spec: ChartSpec; data: unknown; 
         <p className="text-muted-foreground rounded-control border border-dashed px-3 py-6 text-center text-xs">No data to chart.</p>
       ) : (
         <ChartContainer config={config} className="h-56 w-full" aria-hidden>
-          {draw(spec, points, keys, full, short)}
+          {draw(spec, points, keys, config, full, short)}
         </ChartContainer>
       )}
       {!empty && <DataTable spec={spec} points={points} keys={keys} config={config} full={full} />}
@@ -114,7 +114,17 @@ export function Chart({ spec, data, locale }: { spec: ChartSpec; data: unknown; 
 
 const TOOLTIP_CURSOR = { strokeWidth: 1 };
 
-function draw(spec: ChartSpec, points: Point[], keys: string[], full: (v: unknown) => string, short: (v: unknown) => string) {
+// recharts' keyboard layer would make the picture a tab stop, but the picture is hidden from screen
+// readers (its table speaks for it), so it stays off: no focus on something no one can hear.
+
+function draw(
+  spec: ChartSpec,
+  points: Point[],
+  keys: string[],
+  config: ChartConfig,
+  full: (v: unknown) => string,
+  short: (v: unknown) => string,
+) {
   const tooltip = <ChartTooltip cursor={TOOLTIP_CURSOR} content={<ChartTooltipContent format={full} />} />;
   const legend = keys.length > 1 ? <ChartLegend content={<ChartLegendContent />} /> : null;
   const axes = (
@@ -128,7 +138,7 @@ function draw(spec: ChartSpec, points: Point[], keys: string[], full: (v: unknow
   switch (spec.kind) {
     case "line":
       return (
-        <LineChart data={points} accessibilityLayer>
+        <LineChart data={points} accessibilityLayer={false}>
           {axes}
           {tooltip}
           {legend}
@@ -139,7 +149,7 @@ function draw(spec: ChartSpec, points: Point[], keys: string[], full: (v: unknow
       );
     case "area":
       return (
-        <AreaChart data={points} accessibilityLayer>
+        <AreaChart data={points} accessibilityLayer={false}>
           {axes}
           {tooltip}
           {legend}
@@ -163,7 +173,7 @@ function draw(spec: ChartSpec, points: Point[], keys: string[], full: (v: unknow
       // One series: its values are the slices, named by x.
       const slices = points.map((p) => ({ name: p.x, value: typeof p[keys[0]!] === "number" ? p[keys[0]!] : 0 }));
       return (
-        <PieChart accessibilityLayer>
+        <PieChart accessibilityLayer={false}>
           <ChartTooltip content={<ChartTooltipContent format={full} hideLabel />} />
           <Pie
             data={slices}
@@ -185,16 +195,16 @@ function draw(spec: ChartSpec, points: Point[], keys: string[], full: (v: unknow
     }
     case "scatter":
       return (
-        <ScatterChart accessibilityLayer>
+        <ScatterChart accessibilityLayer={false}>
           <CartesianGrid />
-          <XAxis dataKey="xValue" type="number" name="x" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={(v) => short(v)} />
-          <YAxis dataKey="y" type="number" tickLine={false} axisLine={false} width={56} tickFormatter={short} />
+          <XAxis dataKey="xValue" type="number" name={spec.x} tickLine={false} axisLine={false} tickMargin={8} tickFormatter={(v) => short(v)} />
+          <YAxis dataKey="y" type="number" name={keys.length === 1 ? String(config[keys[0]!]?.label ?? "") : "value"} tickLine={false} axisLine={false} width={56} tickFormatter={short} />
           {tooltip}
           {legend}
           {keys.map((k) => (
             <Scatter
               key={k}
-              name={k}
+              name={String(config[k]?.label ?? k)}
               data={points.filter((p) => p.xValue !== null && p[k] !== null).map((p) => ({ xValue: p.xValue, y: p[k] }))}
               fill={`var(--color-${k})`}
               isAnimationActive={false}
@@ -204,7 +214,7 @@ function draw(spec: ChartSpec, points: Point[], keys: string[], full: (v: unknow
       );
     case "radar":
       return (
-        <RadarChart data={points} accessibilityLayer>
+        <RadarChart data={points} accessibilityLayer={false}>
           <PolarGrid />
           <PolarAngleAxis dataKey="x" />
           {tooltip}
@@ -216,7 +226,7 @@ function draw(spec: ChartSpec, points: Point[], keys: string[], full: (v: unknow
       );
     default:
       return (
-        <BarChart data={points} accessibilityLayer>
+        <BarChart data={points} accessibilityLayer={false}>
           {axes}
           {tooltip}
           {legend}

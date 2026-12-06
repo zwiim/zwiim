@@ -263,6 +263,38 @@ describe("charts", () => {
     });
   }
 
+  it("names a scatter's series by their labels, not internal keys", () => {
+    const { container } = draw(
+      [
+        {
+          id: "c",
+          component: "Chart",
+          kind: "scatter",
+          title: "Price vs score",
+          data: { "@path": "/phones" },
+          x: "price",
+          series: [
+            { field: "score", label: "Score" },
+            { field: "price", label: "Price again" },
+          ],
+        },
+      ],
+      { phones },
+    );
+    expect(container.querySelectorAll(".recharts-scatter-symbol").length).toBeGreaterThan(0);
+    const legend = container.querySelector("[data-slot=chart]")!.textContent ?? "";
+    expect(legend).toContain("Score");
+    expect(legend).not.toMatch(/\bs[01]\b/);
+  });
+
+  it("adds no tab stop a screen reader can't see", () => {
+    const { container } = draw(
+      [{ id: "c", component: "Chart", kind: "bar", title: "Prices", data: { "@path": "/phones" }, x: "name", series: [{ field: "price" }] }],
+      { phones },
+    );
+    expect(container.querySelector('[aria-hidden="true"] [tabindex="0"]')).toBeNull();
+  });
+
   it("draws an empty chart, not a broken part, for data that isn't rows", () => {
     for (const data of [[], "x", [{ name: "Pixel" }]]) {
       draw([{ id: "c", component: "Chart", kind: "bar", title: "Prices", data, x: "name", series: [{ field: "price" }] }]);
