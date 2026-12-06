@@ -158,6 +158,32 @@ describe("interactive parts", () => {
     expect(rows()).toBe(2);
   });
 
+  // Each height change makes the chat measure and redraw its rows, which lags typing in a long chat.
+  it("keeps its height while the person types in it, and lets go after", () => {
+    const { container } = draw(
+      [
+        { id: "box", component: "Column", children: ["q", "table"] },
+        { id: "q", component: "TextField", label: "Search phones", variant: "search", value: { "@path": "/q" } },
+        {
+          id: "table",
+          component: "Table",
+          columns: [{ field: "name", label: "Phone" }],
+          rows: { "@call": "filter", args: { rows: { "@path": "/phones" }, query: { "@path": "/q" } } },
+        },
+      ],
+      { q: "", phones: [{ name: "Pixel 9" }, { name: "Galaxy S25" }] },
+    );
+    const surface = container.querySelector<HTMLElement>("[data-a2ui-surface]")!;
+    // jsdom has no layout: the surface is as tall as its rows.
+    Object.defineProperty(surface, "offsetHeight", { get: () => 100 + 40 * surface.querySelectorAll("tr").length });
+    const box = screen.getByRole("searchbox", { name: "Search phones" });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "gal" } });
+    expect(surface.style.minHeight).toBe("220px");
+    fireEvent.blur(box);
+    expect(surface.style.minHeight).toBe("");
+  });
+
   it("sets an editable rating by its stars, and only reads one that isn't", () => {
     draw(
       [
