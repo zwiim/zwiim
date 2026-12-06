@@ -60,8 +60,8 @@ struct ZwiimClient {
 impl ClientHandler for ZwiimClient {
     fn get_info(&self) -> ClientConfig {
         let mut capabilities = ClientCapabilities::default();
-        // Zwiim can show MCP Apps; whether a connector's are shown is the
-        // person's switch, applied when its tools are used.
+        // Zwiim can show MCP Apps, for every connector (a per-connector
+        // Apps switch is later work).
         capabilities.extensions = Some(
             [(
                 "io.modelcontextprotocol/ui".to_string(),
