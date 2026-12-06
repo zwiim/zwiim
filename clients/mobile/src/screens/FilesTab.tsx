@@ -108,10 +108,13 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
 export function FilesBrowser({
   workspace,
   changes,
+  active = true,
   onOpen,
 }: {
   workspace: WorkspaceInfo;
   changes: Loaded<Changes>;
+  /** False while hidden behind another drawer tool: Android back is not its to take. */
+  active?: boolean;
   onOpen(path: string): void;
 }) {
   const theme = useTheme();
@@ -155,14 +158,14 @@ export function FilesBrowser({
   // Android back ends a search, then climbs out of a folder, before leaving the tab.
   useFocusEffect(
     useCallback(() => {
-      if (!searching && !path) return;
+      if (!active || (!searching && !path)) return;
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         if (searching) closeSearch();
         else setPath(parentPath(path));
         return true;
       });
       return () => sub.remove();
-    }, [searching, path]),
+    }, [active, searching, path]),
   );
 
   const items = changes.data?.items ?? [];

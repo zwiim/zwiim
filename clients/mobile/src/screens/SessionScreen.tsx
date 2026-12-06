@@ -118,7 +118,7 @@ import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionC
 import { PrStrip, toneColor } from "./PrStrip";
 import { useChanges } from "./FilesScreens";
 import { SideButton, type Tool, type WorktreeTool } from "./SideButton";
-import { ChangesPanel, WorktreeDrawer } from "./WorktreeDrawer";
+import { ChangesPanel, FilesPanel, TerminalPanel, WorktreeDrawer } from "./WorktreeDrawer";
 import { SessionStrip } from "./SessionStrip";
 import { COPY, MS_PER_SECOND } from "../constants";
 
@@ -322,8 +322,14 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
           onClose={closeDrawer}
           panels={{
             changes: (active) => <ChangesPanel workspace={workspace} changes={changes} active={active} />,
-            files: () => <EmptyState glyph="/" title="Files" body="Coming in the next step." />,
-            terminal: () => <EmptyState glyph=">_" title="Terminal" body="Coming in the next step." />,
+            files: (active) => <FilesPanel workspace={workspace} changes={changes} active={active} />,
+            terminal: (active) => (
+              <TerminalPanel
+                workspace={workspace}
+                scope={contextLabel(state.workspaces, workspace.workspace_id)?.worktree ?? worktree.label}
+                active={active}
+              />
+            ),
             pr: () => <EmptyState glyph="#" title="Pull request" body="Coming in the next step." />,
           }}
         />

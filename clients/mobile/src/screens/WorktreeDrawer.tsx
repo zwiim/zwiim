@@ -11,14 +11,20 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import type { WorkspaceInfo } from "@zwiim/sdk";
-import type { Loaded } from "../app/hooks";
+import { useHostState, type Loaded } from "../app/hooks";
+import { useRootNavigation } from "../app/navigation";
 import { changeTotals, fileProblem, notGitProblem } from "../files/model";
-import { Button, EmptyState, SkeletonRows, T, useReduceMotion } from "../ui/components";
-import { ChevronLeft, Icon, X } from "../ui/icons";
+import { terminalsIn } from "../host/workspace";
+import { openTarget } from "../preview/model";
+import { currentHost } from "../services";
+import { Button, EmptyState, SkeletonRows, StatusDot, T, useReduceMotion } from "../ui/components";
+import { ChevronLeft, Ellipsis, Icon, Plus, X } from "../ui/icons";
 import { drawer, fonts, motion, radius, SCRIM, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { ChangeRow, Counts, DiffView, FileView, type Changes, type HeaderProps } from "./FilesScreens";
+import { FilesBrowser } from "./FilesTab";
 import { useHostName } from "./HostFrame";
+import { TerminalBody, TerminalKillSheet, terminalError } from "./TerminalScreens";
 import type { Tool, WorktreeTool } from "./SideButton";
 import { COPY } from "../constants";
 
@@ -213,8 +219,58 @@ export function PanelHeader({ title, subtitle, onBack, trailing, testID }: Heade
 type Opened = { path: string; kind: "diff" | "file" };
 
 /**
- * The worktree's uncommitted changes: totals and one row per file; a row
- * opens its diff here, with Prev / Next and View file. Live as files change.
+ * Files opened inside a panel, newest last: diff ⇄ file of one path swap in
+ * place, anything else stacks. Android back closes the newest while `active`.
+ */
+function useOpened(active: boolean) {
+  const [stack, setStack] = useState<Opened[]>([]);
+  const show = (next: Opened) =>
+    setStack((s) => {
+      const below = s[s.length - 2];
+      return below && below.path === next.path && below.kind === next.kind ? s.slice(0, -1) : [...s, next];
+    });
+  const back = () => setStack((s) => s.slice(0, -1));
+  const step = (path: string) => setStack((s) => [...s.slice(0, -1), { path, kind: "diff" }]);
+  useEffect(() => {
+    if (!active || !stack.length) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      back();
+      return true;
+    });
+    return () => sub.remove();
+  }, [active, stack.length]);
+  return { top: stack[stack.length - 1] ?? null, show, back, step };
+}
+
+/** The newest opened file, as its diff or as it is now, under the drawer's compact header. */
+function OpenedView({ workspace_id, opened }: { workspace_id: string; opened: ReturnType<typeof useOpened> }) {
+  const { top, show, back, step } = opened;
+  if (!top) return null;
+  return top.kind === "diff" ? (
+    <DiffView
+      workspace_id={workspace_id}
+      path={top.path}
+      Header={PanelHeader}
+      inset={false}
+      onBack={back}
+      onPath={step}
+      onViewFile={(path) => show({ path, kind: "file" })}
+    />
+  ) : (
+    <FileView
+      workspace_id={workspace_id}
+      path={top.path}
+      Header={PanelHeader}
+      inset={false}
+      onBack={back}
+      onViewDiff={(path) => show({ path, kind: "diff" })}
+    />
+  );
+}
+
+/**
+ * The worktree's changes: totals and one row per file; a row opens its diff
+ * here, with Prev / Next and View file. Live as files change.
  */
 export function ChangesPanel({
   workspace,
@@ -227,51 +283,9 @@ export function ChangesPanel({
 }) {
   const theme = useTheme();
   const hostName = useHostName();
-  // Diff ⇄ file of one path swap in place; anything else stacks.
-  const [stack, setStack] = useState<Opened[]>([]);
-  const top = stack[stack.length - 1];
-  const show = (next: Opened) =>
-    setStack((s) => {
-      const below = s[s.length - 2];
-      return below && below.path === next.path && below.kind === next.kind ? s.slice(0, -1) : [...s, next];
-    });
-  const back = () => setStack((s) => s.slice(0, -1));
-
-  useEffect(() => {
-    if (!active || !stack.length) return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      back();
-      return true;
-    });
-    return () => sub.remove();
-  }, [active, stack.length]);
-
-  const id = workspace.workspace_id;
-  if (top?.kind === "diff") {
-    return (
-      <DiffView
-        workspace_id={id}
-        path={top.path}
-        Header={PanelHeader}
-        inset={false}
-        onBack={back}
-        onPath={(path) => setStack((s) => [...s.slice(0, -1), { path, kind: "diff" }])}
-        onViewFile={(path) => show({ path, kind: "file" })}
-      />
-    );
-  }
-  if (top?.kind === "file") {
-    return (
-      <FileView
-        workspace_id={id}
-        path={top.path}
-        Header={PanelHeader}
-        inset={false}
-        onBack={back}
-        onViewDiff={(path) => show({ path, kind: "diff" })}
-      />
-    );
-  }
+  const opened = useOpened(active);
+  if (opened.top) return <OpenedView workspace_id={workspace.workspace_id} opened={opened} />;
+  const show = opened.show;
 
   if (!workspace.is_git_repo) {
     const p = notGitProblem(workspace);
@@ -304,6 +318,141 @@ export function ChangesPanel({
         </T>
       ) : null}
     </ScrollView>
+  );
+}
+
+/**
+ * The worktree's files: folders, back and Find, as on the Files tab. A text
+ * file opens here; an image, page or PDF opens Preview over the session.
+ */
+export function FilesPanel({
+  workspace,
+  changes,
+  active,
+}: {
+  workspace: WorkspaceInfo;
+  changes: Loaded<Changes>;
+  active: boolean;
+}) {
+  const nav = useRootNavigation();
+  const opened = useOpened(active);
+  const id = workspace.workspace_id;
+  const open = (path: string) => {
+    if (openTarget(path) === "Preview") nav.navigate("Preview", { workspace_id: id, path });
+    else opened.show({ path, kind: "file" });
+  };
+  return (
+    <>
+      {opened.top ? <OpenedView workspace_id={id} opened={opened} /> : null}
+      {/* Kept under the opened file, so back returns to the same folder. */}
+      <View style={[styles.flex, opened.top && styles.hidden]}>
+        <FilesBrowser workspace={workspace} changes={changes} active={active && !opened.top} onOpen={open} />
+      </View>
+    </>
+  );
+}
+
+/**
+ * The worktree's terminals: a chip each (a breathing dot while it runs), the
+ * chosen one's output and command line, `+` for another, `⋯` to kill it. Its
+ * output streams only while this panel shows. Never resizes the terminal.
+ */
+export function TerminalPanel({ workspace, scope, active }: { workspace: WorkspaceInfo; scope: string; active: boolean }) {
+  const theme = useTheme();
+  const hostName = useHostName();
+  const { terminals } = useHostState();
+  const listed = terminalsIn(terminals, workspace.workspace_id);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [spawning, setSpawning] = useState(false);
+  const [killing, setKilling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const current = listed.find((t) => t.terminal_id === chosen) ?? listed.find((t) => t.alive) ?? listed[0] ?? null;
+
+  const spawn = async () => {
+    setSpawning(true);
+    setError(null);
+    try {
+      setChosen(await currentHost.spawnTerminal(workspace.workspace_id));
+    } catch (e) {
+      setError(terminalError(e, hostName, "start a terminal"));
+    } finally {
+      setSpawning(false);
+    }
+  };
+
+  if (!listed.length) {
+    return (
+      <EmptyState
+        glyph=">_"
+        title={`No terminals in ${scope}`}
+        body={`Start one to run commands on ${hostName}.`}
+        action={
+          <>
+            {error ? (
+              <T color={theme.err} testID="terminal-error">
+                {error}
+              </T>
+            ) : null}
+            <Button label="New terminal" loading={spawning} onPress={() => void spawn()} testID="terminal-new" />
+          </>
+        }
+      />
+    );
+  }
+  return (
+    <View style={styles.flex}>
+      <View style={styles.chipRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          {listed.map((t) => {
+            const on = t.terminal_id === current?.terminal_id;
+            return (
+              <Pressable
+                key={t.terminal_id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${t.title ?? "terminal"}, ${t.alive ? "running" : "exited"}`}
+                onPress={() => setChosen(t.terminal_id)}
+                style={[styles.chip, { backgroundColor: on ? theme.raised : theme.surface }]}
+                testID={`terminal-chip-${t.terminal_id}`}
+              >
+                <StatusDot state={t.alive ? "work" : "idle"} />
+                <T variant="monoSm" color={on ? theme.fg : theme.mut} numberOfLines={1}>
+                  {t.title ?? "terminal"}
+                </T>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`New terminal in ${scope}`}
+            disabled={spawning}
+            onPress={() => void spawn()}
+            style={[styles.chip, { backgroundColor: theme.surface }]}
+            testID="terminal-new"
+          >
+            <Icon icon={Plus} color={theme.mut} size={16} />
+          </Pressable>
+        </ScrollView>
+        {current?.alive ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Kill ${current.title ?? "terminal"}`}
+            onPress={() => setKilling(true)}
+            style={styles.more}
+            testID="terminal-more"
+          >
+            <Icon icon={Ellipsis} color={theme.fg} size={20} />
+          </Pressable>
+        ) : null}
+      </View>
+      {error ? (
+        <T variant="callout" color={theme.err} style={styles.note} testID="terminal-error">
+          {error}
+        </T>
+      ) : null}
+      {current && active ? <TerminalBody key={current.terminal_id} terminal_id={current.terminal_id} inset={false} /> : null}
+      {current ? <TerminalKillSheet terminal_id={current.terminal_id} visible={killing} onClose={() => setKilling(false)} /> : null}
+    </View>
   );
 }
 
@@ -351,4 +500,17 @@ const styles = StyleSheet.create({
   totals: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.md },
   totalsText: { fontFamily: fonts.sansSemi },
   note: { paddingHorizontal: space.lg, paddingVertical: space.md },
+  chipRow: { flexDirection: "row", alignItems: "center", paddingRight: space.sm },
+  chips: { gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.sm },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 36,
+    minWidth: 44,
+    justifyContent: "center",
+    paddingHorizontal: space.md,
+    borderRadius: radius.full,
+  },
+  more: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 });

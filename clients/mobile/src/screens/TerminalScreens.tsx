@@ -34,7 +34,7 @@ import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
 
-function terminalError(e: unknown, hostName: string, doing: string): string {
+export function terminalError(e: unknown, hostName: string, doing: string): string {
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
   if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "not_found")) return "This terminal has ended.";
