@@ -413,3 +413,84 @@ fn a_regex_that_could_hang_the_desktop_is_refused() {
     });
     assert_eq!(errors(&fine), vec![]);
 }
+
+fn gallery() -> Value {
+    serde_json::from_str(include_str!("../fixtures/gallery.json")).unwrap()
+}
+
+/// A surface whose root Column holds `component` (id `b`) and nothing else.
+fn tiny_with(component: Value) -> Value {
+    json!({
+        "title": "Tiny",
+        "messages": [{"version": "1.0", "createSurface": {
+            "surfaceId": "t",
+            "catalogId": CATALOG_ID,
+            "dataModel": {},
+            "components": [{"id": "root", "component": "Column", "children": ["b"]}, component],
+        }}],
+    })
+}
+
+#[test]
+fn the_gallery_uses_every_component_and_is_accepted() {
+    let args = gallery();
+    assert_eq!(errors(&args), Vec::<(String, String)>::new());
+    let used: std::collections::HashSet<&str> = args["messages"][0]["createSurface"]["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["component"].as_str())
+        .collect();
+    for c in catalog::COMPONENTS {
+        assert!(used.contains(c.name), "{} is not in the gallery", c.name);
+    }
+}
+
+#[test]
+fn new_props_are_checked() {
+    for (component, prop) in [
+        (
+            json!({"id": "b", "component": "Badge", "text": "x", "tone": "pink"}),
+            "tone",
+        ),
+        (
+            json!({"id": "b", "component": "Rating", "value": 3, "max": "5"}),
+            "max",
+        ),
+        (
+            json!({"id": "b", "component": "Grid", "children": [], "minColumnWidth": "wide"}),
+            "minColumnWidth",
+        ),
+        (
+            json!({"id": "b", "component": "Chart", "kind": "bubble", "data": [], "x": "a", "series": []}),
+            "kind",
+        ),
+        (json!({"id": "b", "component": "Link", "text": "x"}), "url"),
+    ] {
+        let errs = errors(&tiny_with(component));
+        assert!(
+            errs.iter().any(|(_, p)| p.ends_with(prop)),
+            "{prop}: {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn an_accordion_item_must_name_a_component() {
+    let errs = errors(&tiny_with(json!({
+        "id": "b", "component": "Accordion", "items": [{"title": "A", "child": "missing"}],
+    })));
+    assert!(!errs.is_empty());
+}
+
+#[test]
+fn filter_takes_rows_query_and_keys_only() {
+    let call = |args: Value| {
+        tiny_with(
+            json!({"id": "b", "component": "Text", "text": {"@call": "filter", "args": args}}),
+        )
+    };
+    assert!(errors(&call(json!({"rows": [], "query": "a", "keys": ["name"]}))).is_empty());
+    assert!(!errors(&call(json!({"query": "a"}))).is_empty());
+    assert!(!errors(&call(json!({"rows": [], "limit": 3}))).is_empty());
+}

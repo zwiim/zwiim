@@ -1,8 +1,9 @@
 //! Zwiim's Agent UI catalog (design §6.1): which components and functions a
 //! surface may use, and the shape of each prop. Component props follow the
 //! A2UI 1.0 basic catalog (`catalogs/basic/v1/catalog.json`); Stat, Chart,
-//! Table, Markdown, CodeBlock, Progress and Alert are Zwiim's. Video and
-//! AudioPlayer are left out.
+//! Table, Markdown, CodeBlock, Progress, Alert, Badge, Switch, Accordion,
+//! KeyValue, Timeline, Rating, Avatar, Grid, Gauge, Carousel, Tooltip and
+//! Link are Zwiim's. Video and AudioPlayer are left out.
 
 /// What a prop holds.
 #[derive(Debug, Clone, Copy)]
@@ -176,7 +177,7 @@ pub const COMPONENTS: &[Component] = &[
             opt("placeholder", Kind::Dynamic),
             opt(
                 "variant",
-                Kind::Enum(&["longText", "number", "shortText", "obscured"]),
+                Kind::Enum(&["longText", "number", "shortText", "obscured", "search"]),
             ),
         ],
         checkable: true,
@@ -196,7 +197,10 @@ pub const COMPONENTS: &[Component] = &[
                 "variant",
                 Kind::Enum(&["multipleSelection", "mutuallyExclusive"]),
             ),
-            opt("displayStyle", Kind::Enum(&["checkbox", "chips"])),
+            opt(
+                "displayStyle",
+                Kind::Enum(&["checkbox", "chips", "dropdown"]),
+            ),
             opt("filterable", Kind::Bool),
         ],
         checkable: true,
@@ -231,13 +235,17 @@ pub const COMPONENTS: &[Component] = &[
             req("value", Kind::Dynamic),
             opt("caption", Kind::Dynamic),
             opt("trend", Kind::Enum(&["up", "down", "flat"])),
+            opt("trendData", Kind::Dynamic),
         ],
         checkable: false,
     },
     Component {
         name: "Chart",
         props: &[
-            req("kind", Kind::Enum(&["bar", "line", "area", "pie"])),
+            req(
+                "kind",
+                Kind::Enum(&["bar", "line", "area", "pie", "donut", "scatter", "radar"]),
+            ),
             req("data", Kind::Dynamic),
             req("x", Kind::Str),
             req("series", Kind::ChartSeries),
@@ -254,6 +262,7 @@ pub const COMPONENTS: &[Component] = &[
             req("columns", Kind::Columns),
             req("rows", Kind::Dynamic),
             opt("currency", Kind::Dynamic),
+            opt("sortable", Kind::Bool),
         ],
         checkable: false,
     },
@@ -283,6 +292,91 @@ pub const COMPONENTS: &[Component] = &[
             opt("title", Kind::Dynamic),
             opt("tone", Kind::Enum(&["info", "success", "warning", "error"])),
         ],
+        checkable: false,
+    },
+    Component {
+        name: "Badge",
+        props: &[
+            req("text", Kind::Dynamic),
+            opt(
+                "tone",
+                Kind::Enum(&["neutral", "info", "success", "warning", "error", "brand"]),
+            ),
+        ],
+        checkable: false,
+    },
+    Component {
+        name: "Switch",
+        props: &[req("label", Kind::Dynamic), req("value", Kind::Dynamic)],
+        checkable: true,
+    },
+    Component {
+        name: "Accordion",
+        // The same `[{title, child}]` as Tabs, so its children are checked.
+        props: &[req("items", Kind::Tabs), opt("multiple", Kind::Bool)],
+        checkable: false,
+    },
+    Component {
+        name: "KeyValue",
+        props: &[req("items", Kind::Dynamic)],
+        checkable: false,
+    },
+    Component {
+        name: "Timeline",
+        props: &[req("items", Kind::Dynamic)],
+        checkable: false,
+    },
+    Component {
+        name: "Rating",
+        props: &[
+            req("value", Kind::Dynamic),
+            opt("max", Kind::Int),
+            opt("label", Kind::Dynamic),
+            opt("editable", Kind::Bool),
+        ],
+        checkable: true,
+    },
+    Component {
+        name: "Avatar",
+        props: &[
+            req("name", Kind::Dynamic),
+            opt("size", Kind::Enum(&["sm", "md", "lg"])),
+        ],
+        checkable: false,
+    },
+    Component {
+        name: "Grid",
+        props: &[
+            req("children", Kind::Children),
+            opt("minColumnWidth", Kind::Num),
+        ],
+        checkable: false,
+    },
+    Component {
+        name: "Gauge",
+        props: &[
+            req("value", Kind::Dynamic),
+            opt("min", Kind::Dynamic),
+            opt("max", Kind::Dynamic),
+            opt("label", Kind::Dynamic),
+            opt("format", Kind::Enum(&["number", "currency", "percent"])),
+            opt("currency", Kind::Dynamic),
+        ],
+        checkable: false,
+    },
+    Component {
+        name: "Carousel",
+        props: &[req("children", Kind::Children)],
+        checkable: false,
+    },
+    Component {
+        name: "Tooltip",
+        props: &[req("child", Kind::Child), req("text", Kind::Dynamic)],
+        checkable: false,
+    },
+    Component {
+        name: "Link",
+        props: &[req("text", Kind::Dynamic), req("url", Kind::Dynamic)],
         checkable: false,
     },
 ];
@@ -357,6 +451,7 @@ pub const FUNCTIONS: &[Function] = &[
         named: true,
         ..f("series", &["count", "item"], &["variable", "start"])
     },
+    f("filter", &["rows"], &["query", "keys"]),
 ];
 
 pub fn function(name: &str) -> Option<&'static Function> {
