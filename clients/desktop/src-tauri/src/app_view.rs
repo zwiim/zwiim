@@ -102,13 +102,14 @@ fn is_instance(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// `origins` as CSP sources: each a plain web origin, rebuilt from its
-/// parts so nothing else gets into the header; `'none'` for none.
+/// `origins` as CSP sources: each secure web origin (`https`, `wss`),
+/// rebuilt from its parts so nothing else gets into the header; `'none'`
+/// for none. The Host keeps only these too.
 fn sources(origins: &[String]) -> String {
     let kept: Vec<String> = origins
         .iter()
         .filter_map(|o| Url::parse(o).ok())
-        .filter(|u| matches!(u.scheme(), "https" | "http" | "wss" | "ws") && u.host().is_some())
+        .filter(|u| matches!(u.scheme(), "https" | "wss") && u.host().is_some())
         .map(|u| u.origin().ascii_serialization())
         .collect();
     if kept.is_empty() {
@@ -278,6 +279,8 @@ mod tests {
                 "https://x.example; script-src *".into(),
                 "javascript:alert(1)".into(),
                 "*".into(),
+                "http://plain.example".into(),
+                "ws://plain.example".into(),
             ],
             resource_domains: vec!["https://cdn.example".into()],
             ..AppCsp::default()

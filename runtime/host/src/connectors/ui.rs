@@ -78,7 +78,8 @@ pub struct OpenedUi {
     pub html: String,
     pub input: Value,
     pub result: Value,
-    /// The domains its page declared, before any is allowed.
+    /// The domains its page declared, as declared; [`allowed_csp`] keeps
+    /// what it reaches.
     pub csp: UiCsp,
 }
 
