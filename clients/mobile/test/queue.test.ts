@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRequest } from "@zwiim/sdk";
 import type { SessionItem } from "../src/sessions/model";
-import { sessionsSummary } from "../src/sessions/queue";
+import { sessionsSummary, withNext } from "../src/sessions/queue";
 
 function item(session_id: string, request: AgentRequest | null = null): SessionItem {
   return {
@@ -31,5 +31,12 @@ describe("sessionsSummary", () => {
     expect(sessionsSummary({ working: [a], needsYou: [] })).toBe("1 working");
     expect(sessionsSummary({ working: [], needsYou: [c, d] })).toBe("2 waiting on you");
     expect(sessionsSummary({ working: [], needsYou: [] })).toBeNull();
+  });
+});
+
+describe("withNext", () => {
+  it("adds · next only while more wait", () => {
+    expect(withNext("Allow once", true)).toBe("Allow once · next");
+    expect(withNext("Allow once", false)).toBe("Allow once");
   });
 });

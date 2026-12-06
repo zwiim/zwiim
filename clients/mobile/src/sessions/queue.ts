@@ -19,3 +19,8 @@ export function sessionsSummary(sections: Pick<SessionSections, "working" | "nee
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }
+
+/** The primary answer's label in the queue: "Allow once · next" while another request waits after it. */
+export function withNext(label: string, more: boolean): string {
+  return more ? `${label} · next` : label;
+}
