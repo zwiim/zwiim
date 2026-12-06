@@ -276,7 +276,17 @@ async fn local_view(
             }
         })
         .collect();
-    let (blocked_hosts, allowed_hosts) = hosts(conn, id).await?;
+    let blocked_hosts = store::blocked_hosts(conn, id)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|b| BlockedHostView {
+            origin: b.origin,
+            count: b.count,
+            last_at: b.last_at.to_rfc3339(),
+        })
+        .collect();
+    let allowed_hosts = store::allowed_hosts(conn, id).await.map_err(internal)?;
     let (mut install, mut install_error, mut runtime_needed) = ("none", None, None);
     if let Some(local) = local {
         match local.install_state(id).await {
@@ -324,26 +334,6 @@ async fn local_view(
         allowed_hosts,
         runtime_needed,
     })
-}
-
-/// Connector `id`'s refused origins, latest first, and the ones the user
-/// allowed.
-async fn hosts(
-    conn: &sea_orm::DatabaseConnection,
-    id: &str,
-) -> Result<(Vec<BlockedHostView>, Vec<String>), ZwiimError> {
-    let blocked = store::blocked_hosts(conn, id)
-        .await
-        .map_err(internal)?
-        .into_iter()
-        .map(|b| BlockedHostView {
-            origin: b.origin,
-            count: b.count,
-            last_at: b.last_at.to_rfc3339(),
-        })
-        .collect();
-    let allowed = store::allowed_hosts(conn, id).await.map_err(internal)?;
-    Ok((blocked, allowed))
 }
 
 /// `connector` as clients see it. `local` is this Host's local connectors,
