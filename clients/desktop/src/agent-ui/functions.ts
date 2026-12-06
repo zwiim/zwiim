@@ -1,6 +1,6 @@
 /**
  * The Agent UI catalog's functions (design §6.1): A2UI's basic catalog plus
- * `calc` and `series`. They only compute values; `openUrl` comes back as a
+ * `calc`, `series` and `filter`. They only compute values; `openUrl` comes back as a
  * request the renderer acts on when the person clicks.
  */
 
@@ -92,6 +92,32 @@ function series(args: Record<string, unknown>): unknown[] {
   return Array.from({ length: n }, (_, k) => fillItem(item, { ...rest, [name]: first + k }));
 }
 
+/** A value's text for `filter`: strings and numbers only; anything else has none. */
+const searchText = (v: unknown): string | null =>
+  typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : null;
+
+/** The rows where one of `keys` (else any field) holds `query`, as plain text, ignoring case. */
+function filter(args: Record<string, unknown>, locale: string): unknown[] {
+  const { rows, query, keys } = args;
+  if (!Array.isArray(rows)) return [];
+  if (rows.length > MAX_SERIES) throw new A2uiEvalError("EXECUTION_ERROR", `filter takes at most ${MAX_SERIES} rows.`);
+  const lower = (s: string) => s.toLocaleLowerCase(locale);
+  const needle = lower(query === undefined || query === null ? "" : String(query).trim());
+  if (needle === "") return rows;
+  const fields = Array.isArray(keys) ? keys.filter((k): k is string => typeof k === "string") : null;
+  const holds = (v: unknown) => {
+    const text = searchText(v);
+    return text !== null && lower(text).includes(needle);
+  };
+  return rows.filter((row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return holds(row);
+    const values = fields
+      ? fields.filter((k) => Object.prototype.hasOwnProperty.call(row, k)).map((k) => (row as Record<string, unknown>)[k])
+      : Object.values(row);
+    return values.some(holds);
+  });
+}
+
 const toNumber = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
@@ -154,6 +180,8 @@ export function callFunction(name: string, args: Record<string, unknown>, ctx: F
     }
     case "series":
       return series(args);
+    case "filter":
+      return filter(args, ctx.locale);
     case "required":
       return !isEmpty(args.value);
     case "regex": {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CalcError, evalCalc, parseCalc } from "@/agent-ui/calc";
+import { A2uiEvalError, callFunction } from "@/agent-ui/functions";
 
 // Reads with node fs, as design-lint.test.ts does; the package has no Node types.
 declare const process: { cwd(): string };
@@ -46,5 +47,22 @@ describe("calc", () => {
 
   it("joins no number that isn't finite into text", () => {
     expect(() => evalCalc(parseCalc("'₹' + a / b"), { a: 1, b: 0 })).toThrow(CalcError);
+  });
+});
+
+// Shared with the Host, which checks each one is a valid call.
+const filterVectors = JSON.parse(
+  fs.readFileSync(path.join(process.cwd(), "../../runtime/host/src/agent_ui/fixtures/filter_vectors.json"), "utf8"),
+) as { why: string; args: Record<string, unknown>; out: unknown[] }[];
+
+describe("filter", () => {
+  const ctx = { locale: "en-IN", read: () => undefined };
+  for (const v of filterVectors) {
+    it(v.why, () => expect(callFunction("filter", v.args, ctx)).toEqual(v.out));
+  }
+
+  it("refuses more rows than a series makes", () => {
+    const rows = Array.from({ length: 1001 }, (_, i) => ({ n: i }));
+    expect(() => callFunction("filter", { rows, query: "1" }, ctx)).toThrow(A2uiEvalError);
   });
 });

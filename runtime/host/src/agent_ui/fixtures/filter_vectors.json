@@ -1,0 +1,14 @@
+[
+  {"why": "case-insensitive substring", "args": {"rows": [{"name": "Galaxy S25", "brand": "Samsung", "gb": 128}, {"name": "Pixel 9", "brand": "Google", "gb": 256}], "query": "sam"}, "out": [{"name": "Galaxy S25", "brand": "Samsung", "gb": 128}]},
+  {"why": "keys limit the fields searched", "args": {"rows": [{"name": "Pixel 9", "brand": "Google"}], "query": "pixel", "keys": ["brand"]}, "out": []},
+  {"why": "an empty query keeps every row", "args": {"rows": [{"name": "A"}, {"name": "B"}], "query": ""}, "out": [{"name": "A"}, {"name": "B"}]},
+  {"why": "no query keeps every row", "args": {"rows": [{"name": "A"}, {"name": "B"}]}, "out": [{"name": "A"}, {"name": "B"}]},
+  {"why": "spaces around the query don't count", "args": {"rows": [{"name": "Galaxy"}, {"name": "Pixel"}], "query": "  gal "}, "out": [{"name": "Galaxy"}]},
+  {"why": "numbers match as text", "args": {"rows": [{"name": "A", "gb": 128}, {"name": "B", "gb": 256}], "query": "12"}, "out": [{"name": "A", "gb": 128}]},
+  {"why": "null and nested fields are skipped", "args": {"rows": [{"name": "A", "extra": null, "spec": {"chip": "A18"}}], "query": "a18"}, "out": []},
+  {"why": "a key a row lacks matches nothing", "args": {"rows": [{"name": "A"}], "query": "a", "keys": ["brand"]}, "out": []},
+  {"why": "regex characters are plain text", "args": {"rows": ["a.(x", "ab"], "query": "a.("}, "out": ["a.(x"]},
+  {"why": "a row that is a number matches as text", "args": {"rows": [10, 20, null], "query": "2"}, "out": [20]},
+  {"why": "rows that aren't a list give none", "args": {"rows": "abc", "query": "a"}, "out": []},
+  {"why": "a query that isn't text is written as text", "args": {"rows": [{"n": "x1"}, {"n": "x2"}], "query": 2}, "out": [{"n": "x2"}]}
+]

@@ -494,3 +494,20 @@ fn filter_takes_rows_query_and_keys_only() {
     assert!(!errors(&call(json!({"query": "a"}))).is_empty());
     assert!(!errors(&call(json!({"rows": [], "limit": 3}))).is_empty());
 }
+
+#[test]
+fn filter_vectors_are_valid_calls() {
+    let vectors: Vec<Value> =
+        serde_json::from_str(include_str!("../fixtures/filter_vectors.json")).unwrap();
+    for v in vectors {
+        let args = tiny_with(
+            json!({"id": "b", "component": "Text", "text": {"@call": "filter", "args": v["args"]}}),
+        );
+        assert_eq!(
+            errors(&args),
+            Vec::<(String, String)>::new(),
+            "{}",
+            v["why"]
+        );
+    }
+}
