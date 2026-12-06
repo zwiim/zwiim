@@ -511,3 +511,24 @@ fn filter_vectors_are_valid_calls() {
         );
     }
 }
+
+#[test]
+fn a_dropdown_is_one_choice_only() {
+    let picker = |variant: Option<&str>| {
+        let mut c = json!({
+            "id": "b", "component": "ChoicePicker", "displayStyle": "dropdown",
+            "options": [{"label": "A", "value": "a"}], "value": ["a"],
+        });
+        if let Some(v) = variant {
+            c["variant"] = json!(v);
+        }
+        errors(&tiny_with(c))
+    };
+    assert!(picker(Some("mutuallyExclusive")).is_empty());
+    assert!(picker(Some("multipleSelection"))
+        .iter()
+        .any(|(_, p)| p.ends_with("displayStyle")));
+    assert!(picker(None)
+        .iter()
+        .any(|(_, p)| p.ends_with("displayStyle")));
+}

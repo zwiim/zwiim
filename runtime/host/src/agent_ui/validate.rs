@@ -500,6 +500,16 @@ impl Check {
                 self.fail(&at(path, prop.name), format!("{name} needs {}.", prop.name));
             }
         }
+        // A dropdown holds one choice; the person couldn't see or keep a second.
+        if name == "ChoicePicker"
+            && obj.get("displayStyle").and_then(Value::as_str) == Some("dropdown")
+            && obj.get("variant").and_then(Value::as_str) != Some("mutuallyExclusive")
+        {
+            self.fail(
+                &at(path, "displayStyle"),
+                "A dropdown is one choice: set variant mutuallyExclusive, or use chips or checkbox.",
+            );
+        }
     }
 
     fn checks(&mut self, value: &Value, path: &str) {
