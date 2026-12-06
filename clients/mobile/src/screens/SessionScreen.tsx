@@ -107,7 +107,8 @@ import {
   ToolSheet,
   UserMessage,
 } from "../ui/session";
-import { space, useTheme } from "../ui/tokens";
+import { space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
 import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionControls";

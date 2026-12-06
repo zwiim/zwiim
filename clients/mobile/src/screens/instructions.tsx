@@ -9,7 +9,8 @@ import { instructionScopes, loadInstructions, saveInstructions, type Instruction
 import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
 import { ChevronRight, Icon } from "../ui/icons";
-import { radius, space, type, useTheme } from "../ui/tokens";
+import { radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 
 export function InstructionsGroup({ live }: { live: boolean }) {

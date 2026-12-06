@@ -11,7 +11,8 @@ import { opensInPreview, previewKind } from "@zwiim/preview";
 import { parseInline, parseMarkdown, spanText } from "../sessions/markdown";
 import { T } from "./components";
 import { AgentImageChip } from "./session";
-import { fonts, radius, space, type, useTheme } from "./tokens";
+import { fonts, radius, space, type } from "./tokens";
+import { useTheme } from "./theme";
 
 type Files = {
   /** The workspace path a link points at, or null when it leaves the workspace. */

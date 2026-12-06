@@ -13,7 +13,8 @@ import { useRootNavigation } from "../app/navigation";
 import { connectionText, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
-import { space, useTheme } from "../ui/tokens";
+import { space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPY, MS_PER_SECOND } from "../constants";
 
 /**

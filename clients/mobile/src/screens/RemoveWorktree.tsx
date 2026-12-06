@@ -23,7 +23,8 @@ import { workspaceLabel } from "../host/workspace";
 import { sessionItem, sessionLook } from "../sessions/model";
 import { currentHost } from "../services";
 import { Button, StatusDot, T } from "../ui/components";
-import { radius, space, useTheme } from "../ui/tokens";
+import { radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
 

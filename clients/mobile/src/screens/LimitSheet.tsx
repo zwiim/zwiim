@@ -8,7 +8,8 @@ import { StyleSheet, View } from "react-native";
 import { limitSheet, type RelayLimit } from "../account/usage";
 import { cloud } from "../services";
 import { Button, Sheet, T } from "../ui/components";
-import { space, useTheme } from "../ui/tokens";
+import { space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 
 export function LimitSheet({ limit, hit, hostName }: { limit: RelayLimit; hit: boolean; hostName: string }) {
   const theme = useTheme();

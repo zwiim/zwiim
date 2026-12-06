@@ -34,7 +34,8 @@ import { Button, EmptyState, ScreenHeader, SkeletonRows, T } from "../ui/compone
 import { CodeView, FileChangeView, type LineMarks } from "../ui/code";
 import { Markdown } from "../ui/markdown";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Eye, Icon, Search, X } from "../ui/icons";
-import { fonts, radius, space, type, useTheme, type Palette } from "../ui/tokens";
+import { fonts, radius, space, type, type Palette } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPIED_FEEDBACK_MS, COPY } from "../constants";
 

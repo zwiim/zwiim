@@ -24,7 +24,8 @@ import { secureStore } from "../platform/native";
 import { cloud } from "../services";
 import { Button, Sheet, StatusDot, T } from "../ui/components";
 import { CircleCheckBig, Folder, Icon, MessagesSquare, Shield } from "../ui/icons";
-import { fixed, fonts, radius, space, useTheme } from "../ui/tokens";
+import { fixed, fonts, radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPY, MS_PER_SECOND } from "../constants";
 
 const RETICLE = 240;

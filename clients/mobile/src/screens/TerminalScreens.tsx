@@ -29,7 +29,8 @@ import { Banner, Button, EmptyState, ScreenHeader, Sheet, T } from "../ui/compon
 import { useCharWidth, WideList } from "../ui/code";
 import { ArrowUp, ChevronRight, ChevronUp, Icon } from "../ui/icons";
 import { KeysRow, TERM_LINE_HEIGHT, TermRow, type TermKey } from "../ui/terminal";
-import { fonts, MONO_MAX_SCALE, PRESSED_OPACITY, radius, space, type, useTheme } from "../ui/tokens";
+import { fonts, MONO_MAX_SCALE, PRESSED_OPACITY, radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
 

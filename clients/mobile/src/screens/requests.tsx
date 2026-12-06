@@ -30,7 +30,8 @@ import {
 import { currentHost } from "../services";
 import { Button, CommandBlock, Sheet, T } from "../ui/components";
 import { Check, Copy } from "../ui/icons";
-import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { fonts, radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPIED_FEEDBACK_MS, COPY } from "../constants";
 
 /**

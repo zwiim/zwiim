@@ -14,7 +14,8 @@ import { elapsed, sessionLook, sessionSections, type SessionItem } from "../sess
 import { currentHost } from "../services";
 import { Button, EmptyState, SectionHeader, SessionRow, SkeletonRows, T } from "../ui/components";
 import { Icon, Plus } from "../ui/icons";
-import { space, useTheme } from "../ui/tokens";
+import { space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { HostFrame, useHostName } from "./HostFrame";
 import { RequestCard } from "./requests";
 import { COPY } from "../constants";

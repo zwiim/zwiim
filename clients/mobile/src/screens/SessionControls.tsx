@@ -30,7 +30,8 @@ import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
 import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, Icon, ListChecks, Search, Shield, ShieldOff, X, Zap } from "../ui/icons";
 import { SlideSwitch } from "../ui/slide-switch";
-import { PRESSED_OPACITY, radius, space, type, useTheme, type Palette } from "../ui/tokens";
+import { PRESSED_OPACITY, radius, space, type, type Palette } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 
 const MODE_ICON = { normal: Shield, plan: ListChecks, unattended: ShieldOff } as const;

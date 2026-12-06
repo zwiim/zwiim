@@ -33,7 +33,8 @@ import { SessionScreen } from "./src/screens/SessionScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
 import { TerminalScreenView } from "./src/screens/TerminalScreens";
 import { auth, currentHost } from "./src/services";
-import { CONTENT_MAX_WIDTH, useTheme } from "./src/ui/tokens";
+import { CONTENT_MAX_WIDTH } from "./src/ui/tokens";
+import { useTheme } from "./src/ui/theme";
 
 void SplashScreen.preventAutoHideAsync();
 

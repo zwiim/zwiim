@@ -46,7 +46,8 @@ import { archiveBusyText, removalError, removeWorktree } from "../host/removal";
 import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
 import { Archive, ChevronRight, GitBranchPlus, GitMerge, GitPullRequest, Icon, X } from "../ui/icons";
-import { radius, space, useTheme, type Palette } from "../ui/tokens";
+import { radius, space, type Palette } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 
 export const toneColor = (tone: PrTone, theme: Palette) =>

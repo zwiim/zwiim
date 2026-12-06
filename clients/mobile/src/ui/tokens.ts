@@ -1,7 +1,8 @@
 // The design tokens (DESIGN.md): both palettes, the type scale, spacing and
-// radii. Screens use these through `useTheme()`; no hex values in screens.
+// radii. Pure values (no React), so tests import them; screens take colors
+// through `useTheme()` (`./theme`); no hex values in screens.
 
-import { useColorScheme, type TextStyle } from "react-native";
+import type { TextStyle } from "react-native";
 
 export interface Palette {
   bg: string;
@@ -81,6 +82,24 @@ export const light: Palette = {
 /** Colors that stay the same in both themes: over the camera, on a filled control. */
 export const fixed = { white: "#FFFFFF", black: "#000000" } as const;
 
+/** Text on a highlight: whichever of these contrasts more with it. */
+export const INK_ON_LIGHT = "#0D0B09";
+export const INK_ON_DARK = "#FFFFFF";
+
+/** The needs-you highlight a new install starts with (Host tab → Appearance). */
+export const DEFAULT_HIGHLIGHT = "#39b5ef";
+
+/** The highlight swatches, in the order the Appearance section shows them. */
+export const HIGHLIGHT_PRESETS: readonly { name: string; hex: string }[] = [
+  { name: "Blue", hex: DEFAULT_HIGHLIGHT },
+  { name: "Teal", hex: "#2ec4b6" },
+  { name: "Lime", hex: "#a3d94f" },
+  { name: "Violet", hex: "#9b87ff" },
+  { name: "Rose", hex: "#ff5c8a" },
+  { name: "Coral", hex: "#ff6b4a" },
+  { name: "Orange", hex: "#ff7a1f" },
+];
+
 const CUBE = [0, 95, 135, 175, 215, 255];
 const hex2 = (n: number) => n.toString(16).padStart(2, "0");
 
@@ -136,7 +155,3 @@ export const PRESSED_SCALE = 0.98;
 
 /** The phone layout's width on iPad (DESIGN.md, Layout). */
 export const CONTENT_MAX_WIDTH = 560;
-
-export function useTheme(): Palette {
-  return useColorScheme() === "light" ? light : dark;
-}

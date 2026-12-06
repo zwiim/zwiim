@@ -10,7 +10,8 @@ import * as Haptics from "expo-haptics";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { heatLook, segmentAt, travelPath, type Heat } from "../sessions/picker";
 import { T, useReduceMotion } from "./components";
-import { fixed, fonts, radius, useTheme } from "./tokens";
+import { fixed, fonts, radius } from "./tokens";
+import { useTheme } from "./theme";
 import { MS_PER_SECOND } from "../constants";
 
 export interface SlideSegment {

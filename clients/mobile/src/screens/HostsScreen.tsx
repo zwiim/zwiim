@@ -16,7 +16,8 @@ import { hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostRow, SkeletonRows, T } from "../ui/components";
 import { Check, Icon, ScanLine } from "../ui/icons";
-import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { fonts, radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPY, MS_PER_SECOND } from "../constants";
 
 /** While setting up, how often to look for the Mac. */

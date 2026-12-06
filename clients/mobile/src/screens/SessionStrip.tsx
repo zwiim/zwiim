@@ -12,7 +12,8 @@ import { sessionLook, type SessionItem } from "../sessions/model";
 import type { WorktreeSessions } from "../sessions/worktree";
 import { Sheet, StatusDot, T } from "../ui/components";
 import { ChevronDown, Icon, Plus } from "../ui/icons";
-import { radius, space, useTheme } from "../ui/tokens";
+import { radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { WorkspaceTree } from "./workspaces";
 
 export function SessionStrip({

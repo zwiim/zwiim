@@ -30,7 +30,8 @@ import {
 import { addedWithoutWorktree } from "../host/workspace";
 import { currentHost } from "../services";
 import { Banner, Button, EmptyState, ScreenHeader, Sheet, SkeletonRows, T } from "../ui/components";
-import { fonts, radius, space, type, useTheme } from "../ui/tokens";
+import { fonts, radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
 

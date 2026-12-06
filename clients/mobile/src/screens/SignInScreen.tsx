@@ -10,7 +10,8 @@ import { SignInCancelled, type Account } from "../account/auth";
 import { auth } from "../services";
 import { Button, T, useReduceMotion } from "../ui/components";
 import { Bot, Folder, Icon, Laptop, MessagesSquare } from "../ui/icons";
-import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { fonts, radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 
 const RING = 276;

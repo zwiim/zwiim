@@ -5,7 +5,8 @@ import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { TermLine, TermSpan } from "../terminal/screen";
 import { T } from "./components";
-import { ansiColor, fonts, MONO_MAX_SCALE, radius, space, type, useTheme, type Palette } from "./tokens";
+import { ansiColor, fonts, MONO_MAX_SCALE, radius, space, type, type Palette } from "./tokens";
+import { useTheme } from "./theme";
 
 function spanStyle(s: TermSpan, theme: Palette) {
   let fg = s.fg === null ? theme.fg : ansiColor(s.fg, theme);

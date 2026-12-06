@@ -12,7 +12,8 @@ import { githubSignInOffered } from "../host/github";
 import { currentHost } from "../services";
 import { Button, T } from "../ui/components";
 import { ChevronLeft, ChevronRight, Folder, Icon, Lock, RotateCw } from "../ui/icons";
-import { radius, space, type, useTheme } from "../ui/tokens";
+import { radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY, MS_PER_SECOND } from "../constants";
 

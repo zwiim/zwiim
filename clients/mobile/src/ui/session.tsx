@@ -57,7 +57,8 @@ import {
 } from "../sessions/transcript";
 import { Button, Sheet, StatusDot, T, useBreathing, useReduceMotion } from "./components";
 import { ArrowUp, Bot, ChevronRight, CircleAlert, FileText, GitFork, Icon, Image, Paperclip, RotateCcw, Search, Square, X } from "./icons";
-import { fixed, fonts, PRESSED_OPACITY, radius, space, type, useTheme } from "./tokens";
+import { fixed, fonts, PRESSED_OPACITY, radius, space, type } from "./tokens";
+import { useTheme } from "./theme";
 import { COPY } from "../constants";
 
 /** The streaming caret: blinks once a second (static under Reduce Motion). */
