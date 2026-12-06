@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 64 and draws the Agent UI shown in a session", () => {
+    expect(CLIENT_REVISION).toBe(64);
+  });
+
   it("speaks revision 63 and reads the MCP Apps shown in a session", () => {
-    expect(CLIENT_REVISION).toBe(63);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(63);
   });
 
   it("speaks revision 62 and runs local connectors where the Host can sandbox them", () => {

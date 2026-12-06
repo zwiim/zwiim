@@ -10,6 +10,7 @@ import { backgroundMovedHistory, historyCovers, type SessionFrame, type SessionV
 import type {
   AdapterStatus,
   AgentSummary,
+  AgentUiEvent,
   AgentType,
   BrowserEngine,
   BrowserTab,
@@ -151,6 +152,7 @@ export class HostController {
    */
   private readonly optionsRevision = new Map<string, number>();
   private readonly terminalListeners = new Set<(id: string, out: TerminalOutput) => void>();
+  private readonly agentUiListeners = new Set<(event: AgentUiEvent) => void>();
   /** The last write the Host answered, and the layout the feed held then. */
   private answeredLayout: { layout: WorkspaceLayout; over: WorkspaceLayout | null } | null = null;
 
@@ -182,6 +184,13 @@ export class HostController {
         // An agent call showed an MCP App: the history places it after its turn.
         if (update.type === "event" && update.event.type === "connector.ui") {
           void this.loadHistory(update.event.payload.session_id);
+        }
+        // An agent showed or deleted a surface: the history places it. An
+        // update goes to the drawn surface, which keeps the person's values.
+        if (update.type === "event" && update.event.type === "agent_ui") {
+          const event = update.event.payload;
+          if (event.change !== "updated") void this.loadHistory(event.session_id);
+          for (const l of [...this.agentUiListeners]) l(event);
         }
         // An adapter's setup or health moved on the Host, or the feed started
         // over (connect, or missed events) and may have skipped such a move:
@@ -799,7 +808,7 @@ export class HostController {
     try {
       do {
         this.historyDirty.delete(session_id);
-        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, pending_transcript, connector_ui } = await this.client.request("session.history", { session_id });
+        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, pending_transcript, connector_ui, agent_ui } = await this.client.request("session.history", { session_id });
         if (!this.openSessions.has(session_id)) return;
         const settled = this.store.getState().sessions[session_id]?.settled ?? null;
         const delay = HISTORY_SETTLE_DELAYS_MS[settleAttempt];
@@ -825,6 +834,7 @@ export class HostController {
             forkedFrom: forked_from ?? null,
             pendingTranscript: pending_transcript ?? null,
             connectorUi: connector_ui ?? [],
+            agentUi: agent_ui ?? [],
           },
         });
       } while (this.historyDirty.has(session_id));
@@ -1048,6 +1058,32 @@ export class HostController {
 
   connectorTools(connector_id: string): Promise<OpResult<"connector.tools">> {
     return this.client.request("connector.tools", { connector_id });
+  }
+
+  /** Every `agent_ui` event, for the surfaces drawn: an update applies on top of the person's values. */
+  onAgentUi(listener: (event: AgentUiEvent) => void): () => void {
+    this.agentUiListeners.add(listener);
+    return () => this.agentUiListeners.delete(listener);
+  }
+
+  /** An Agent UI surface, as the agent last set it. */
+  openAgentUi(session_id: string, surface_id: string): Promise<OpResult<"agent_ui.open">> {
+    return this.client.request("agent_ui.open", { session_id, surface_id });
+  }
+
+  /** A click on a surface's button, for the session's agent. */
+  sendAgentUiAction(
+    session_id: string,
+    surface_id: string,
+    action: { name: string; context: Record<string, unknown>; userMessage?: string },
+  ): Promise<OpResult<"agent_ui.action">> {
+    return this.client.request("agent_ui.action", {
+      session_id,
+      surface_id,
+      name: action.name,
+      context: action.context,
+      ...(action.userMessage !== undefined && { user_message: action.userMessage }),
+    });
   }
 
   /** An MCP App shown in a chat: its HTML and what it was shown. */
