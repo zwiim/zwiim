@@ -78,6 +78,9 @@ export function DataTable({ c, scope }: { c: A2uiComponent; scope?: Scope }) {
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
+    // No pages to reset to. Left on, each new rows array (a search's, every render) queues a reset
+    // that renders the table again, with new rows again: a loop that froze the app on a key.
+    autoResetAll: false,
   });
 
   return (
