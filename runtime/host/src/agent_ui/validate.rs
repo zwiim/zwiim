@@ -20,6 +20,15 @@ pub const MAX_MESSAGES: usize = 20;
 pub const MAX_SERIES: u64 = 1000;
 /// How deep `@call`s nest in one value (A2UI's maximum evaluation depth).
 pub const MAX_CALL_DEPTH: usize = 8;
+/// The messages an envelope may hold.
+const MESSAGE_KINDS: &[&str] = &[
+    "createSurface",
+    "updateComponents",
+    "updateDataModel",
+    "deleteSurface",
+];
+/// The longest `regex` pattern a surface may hold.
+const MAX_PATTERN: usize = 200;
 /// The most errors one answer lists.
 const MAX_ERRORS: usize = 20;
 const MAX_TITLE: usize = 80;
@@ -195,6 +204,15 @@ impl Check {
             );
         };
         let path = at(base, kind);
+        if !MESSAGE_KINDS.contains(&kind.as_str()) {
+            return self.fail(
+                &path,
+                format!(
+                    "{kind} isn't an A2UI 1.0 message; use one of {}.",
+                    MESSAGE_KINDS.join(", ")
+                ),
+            );
+        }
         let Some(body) = envelope[kind.as_str()].as_object() else {
             return self.fail(&path, format!("{kind} is an object."));
         };
@@ -290,7 +308,7 @@ impl Check {
                     self.update(surface_id, message);
                 }
             }
-            _ => {
+            "deleteSurface" => {
                 self.only(body, &path, &["surfaceId"]);
                 if self.kept(known, surface_id, &path).is_some() && self.errors.len() == before {
                     known.remove(surface_id);
@@ -299,6 +317,7 @@ impl Check {
                     });
                 }
             }
+            _ => unreachable!("checked against MESSAGE_KINDS"),
         }
     }
 
@@ -836,6 +855,11 @@ impl Check {
                     self.series_item(v, &here, &names, depth, clicked);
                     names.pop();
                 }
+                ("regex", "pattern") => {
+                    if let Err(message) = safe_pattern(v) {
+                        self.fail(&here, message);
+                    }
+                }
                 ("series", "variable") if !v.is_string() => {
                     self.fail(&here, "variable is the loop variable's name, like \"i\".")
                 }
@@ -891,6 +915,33 @@ impl Check {
             _ => {}
         }
     }
+}
+
+/// A `regex` pattern the desktop may run on every change: written out,
+/// short, valid, and without a repeated group that itself repeats
+/// (`(a+)+`), which a backtracking engine can take seconds over.
+fn safe_pattern(pattern: &Value) -> Result<(), String> {
+    static NESTED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]").expect("valid")
+    });
+    let Some(pattern) = pattern.as_str() else {
+        return Err("A regex's pattern is written out as a string.".to_string());
+    };
+    if pattern.len() > MAX_PATTERN {
+        return Err(format!(
+            "A regex's pattern is at most {MAX_PATTERN} characters."
+        ));
+    }
+    if let Err(e) = regex::Regex::new(pattern) {
+        return Err(format!("This pattern isn't a valid regex: {e}"));
+    }
+    if NESTED.is_match(pattern) {
+        return Err(
+            "A group that repeats can't itself repeat (like (a+)+); write the pattern without nesting repeats."
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// The `${...}` expressions in `s`; `None` for one left open. `\${` is literal.

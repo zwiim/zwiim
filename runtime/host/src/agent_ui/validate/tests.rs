@@ -381,3 +381,35 @@ fn delete_then_create_in_one_call_is_allowed() {
     assert!(matches!(changes[0], Change::Delete { .. }));
     assert!(matches!(changes[1], Change::Create { .. }));
 }
+
+#[test]
+fn an_unknown_message_type_is_refused_not_taken_as_a_delete() {
+    let existing = HashMap::from([("sip".to_string(), json!([]))]);
+    let args = json!({ "title": "SIP", "messages": [
+        { "version": "1.0", "refreshSurface": { "surfaceId": "sip" } }
+    ]});
+    assert_eq!(
+        errors_with(&args, &existing),
+        vec![failed("/messages/0/refreshSurface")]
+    );
+}
+
+#[test]
+fn a_regex_that_could_hang_the_desktop_is_refused() {
+    for pattern in ["^(a+)+$", "(x*)*y", "([a-z]+){2,}", "(", &"a".repeat(201)] {
+        let args = sip_with(|c| {
+            c["components"][1]["text"] =
+                json!({ "@call": "regex", "args": { "value": "abc", "pattern": pattern } })
+        });
+        assert_eq!(
+            errors(&args),
+            vec![failed(&format!("{C}/components/1/text/args/pattern"))],
+            "{pattern}"
+        );
+    }
+    let fine = sip_with(|c| {
+        c["components"][1]["text"] =
+            json!({ "@call": "regex", "args": { "value": "abc", "pattern": "^\\d{10}$" } })
+    });
+    assert_eq!(errors(&fine), vec![]);
+}
