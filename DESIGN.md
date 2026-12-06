@@ -413,73 +413,118 @@ Approved layout (variant A):
 
 Top to bottom:
 
-- **Header** (one 52pt row, hairline below): back, the session strip, `⋯`.
-  There is no title row: the open tab names the session. `⋯` opens the
-  **session menu** sheet: the title (`title`), `agent · workspace · Host ⌂/☁` in
-  mono, the context line (opens the **Context** figures in place) and, while an
+- **Header** (52pt min, hairline below): back; the session title (`headline`,
+  one line) over a subtitle row: `workspace · ⎇ worktree ▾` (`callout` `mut`,
+  ellipsized in the middle, `· removed` for a removed worktree) → **Switch
+  worktree** sheet (the workspace tree with no create rows; picking one opens its
+  last session on screen, else its newest, else New session there), then the
+  **PR pill** when there is one; `⋯` at the right. The pill is 22pt, `surface`,
+  a 7pt dot in the PR's tone (breathing `mut` while checks run, `done` passed or
+  merged, `err` failed) and `PR #12 · Checks running` in 12pt semibold; with no
+  PR but conflicts with the base it reads `⚠ Conflicts` (`err` dot). The pill
+  never truncates; the worktree does. Tapping it opens the drawer on the PR.
+  `⋯` opens the **session menu** sheet: the title (`title`), `agent · workspace ·
+  Host ⌂/☁` in mono, the context line (opens the **Context** figures in place),
+  **New session here** (`secondary`, not for a removed worktree) and, while an
   agent is attached, **Stop agent** (`destructive`): it stops the agent, not only
   the turn (that is the composer's stop). A confirm sheet "Stop the agent?" says
   its background work stops too and that the session and transcript stay; the
   next message starts the agent again (R8.13).
-- **Session strip** (in the header row; R8.11): the sessions of this session's
-  worktree, Desktop's tabs made thumb-sized. Leading `⎇ fix-auth ▾`, a 30pt
-  `surface` pill, max 118pt, ellipsized in the middle (mono `mut`, `· removed` in
-  `faint`) → **Switch worktree** sheet: the workspace tree with no
-  create rows; picking one opens its last session on screen, else its newest,
-  else New session there. Then a horizontal scroll of pill tabs
-  (32pt, max 176, one-line title, fading out at the right edge), oldest first: the open one `surface` with an
-  accent border, the rest `mut` text; `need` / breathing `work` dot only while a
-  tab needs you or works. The open tab scrolls into view. Tapping a tab swaps the
-  session in place (no screen pushed); `+` pinned at the right → New session defaulting to
-  this worktree, and after Start the strip shows the new tab. A removed
+- **Session strip** (44pt, under the header; R8.11), only when the worktree has
+  more than one session: Desktop's tabs made thumb-sized. A horizontal scroll of
+  pill tabs (32pt, max 176, one-line title, fading out at the right edge), oldest
+  first: the open one `surface` with an accent border, the rest `mut` text;
+  `need` / breathing `work` dot only while a tab needs you or works. The open tab
+  scrolls into view. Tapping a tab swaps the session in place (no screen pushed);
+  `+` pinned at the right → New session defaulting to this worktree. A removed
   worktree has no `+`. Files' selection never changes from here.
-- **PR strip** (34pt, hairline below; V2.3), only while the worktree's branch has
-  a pull request: a GitPullRequest icon (GitMerge once merged) in the status
-  tone, mono `PR #12 · branch`, the status as a 20pt pill tinted 12% in its tone
-  (`Checks running` `mut`, `Checks passed` `done`, `Checks failed` `err`, `Draft` /
-  `Open` / `Closed` `mut`, `Merged` `done`), and `Open ↗` in `accent` at the
-  right; the row opens the PR sheet. The counts live in the sheet, not on the
-  strip; its spoken label says them while open and drops them once merged or closed. The Host follows the PR on GitHub and the strip only renders its feed;
-  the phone never asks GitHub. When the Host's GitHub CLI is missing or signed
-  out, the strip is one `mut` mono line saying so and what to run on the Mac.
-  Tapping opens the **PR sheet**: title, mono `#12 · main ← fix-auth`, the
-  status and counts, a scroll of checks (glyph `✓` `done` / `✕` `err` / `●`
-  `accent` / `–` `faint`, mono `workflow / name`, `›` opens its run), then the
-  merge line (`Squash and merge into main`, or GitHub's reason in `mut` when it
-  won't merge, or "Not connected to the Host"), a 48pt **Merge** button in
-  `done` / `done-ink` (disabled with the reason above it), and **Open on
-  GitHub**. Merge never fires from the sheet itself: it turns the sheet into its
-  confirm, "Merge #12?" and "Squash and merge into main at abc1234. GitHub
-  merges it now, and only if nothing changed since; the branch stays.", with
-  **Merge** (`done`) and **Cancel**. The Host merges at that head or refuses: a
-  push since then reads "The pull request changed since you looked", a block
-  reads GitHub's reason, both in `err` in the sheet. A success haptic, then the
-  strip reads `#12 Merged` at once. While GitHub waits on checks or review, on
-  a Host that serves it (protocol 22), **Auto-merge** (`done`, GitMerge) takes
-  Merge's place and also confirms first: "Auto-merge #12?" and "Squash and
-  merge into main once checks pass. GitHub merges it by itself, with Studio Mac
-  asleep or not. Pushes you make before then are merged too, once they pass.",
-  with **Turn on auto-merge** and **Cancel**. Once on, the merge line reads
-  "Merges when checks pass" (or "when GitHub's requirements are met" once no
-  check runs) and a `secondary` **Cancel auto-merge** (X) turns it off with no
-  confirm. A repository without auto-merge reads "Auto-merge is off for this
-  repository on GitHub." in `err`. Once merged, in a worktree whose Host serves
-  it (V2.4), the merge line becomes "Start a new branch from main, where #12
-  landed. Sessions stay; each agent is told on its next turn. The old branch
-  stays." in `mut` and a 48pt **Continue** button in `accent` (GitBranchPlus),
-  disabled while not connected, with no confirm. A success haptic, the sheet
-  closes and the strip goes. The Host's refusal reads in `err` in the sheet:
-  "An agent is still working here. Wait for it or stop it, then Continue.",
-  "Uncommitted changes here. Commit or discard them first.", "This branch has
-  commits #12 didn't merge. Continue would leave them behind.", "#12 isn't
-  merged on GitHub yet.", or the merge wording for GitHub and the connection.
-  Next to it (and on any Host, Continue or not) a 48pt **Archive** button
-  (`secondary`, Archive icon) removes the worktree in one tap; its sessions stay
-  readable. Nothing happens by itself on merge: the user picks. Running work is
-  refused in `err` ("1 agent running — stop it to archive."; the worktree sheet
-  stops agents). Uncommitted changes turn the sheet into "Discard n uncommitted
-  changes?" · **Discard and archive** (`destructive`) · **Cancel**. A success
-  haptic and the sheet closes.
+- **Side button** (Work hub stage 3): a pill on the right edge of the
+  transcript, 44pt wide, rounded on the left (18) and flat against the edge,
+  `raised` over a blur on iOS (solid on Android, as the tab bar), hairline
+  `line-strong`, the floating shadow. Top to bottom: a grip (only while it can be
+  dragged), the Layers icon, the change count on `accent` / `accent-ink`, a
+  breathing dot while a terminal in the worktree runs, and a small PR icon in the
+  pill's tone. The transcript keeps 48pt clear on the right for it. It hides
+  while the keyboard is up. **Tap** fans out labelled pills beside it (50pt,
+  `raised`, icon and label, the count or dot): Changes, Files, Terminal, and
+  `PR #12` (`Branch` for conflicts without a PR, `PR` when only the Host's GitHub
+  error is there to read), over the scrim; above the button, or below it when it
+  sits in the upper half; they enter nearest first, 35ms apart, over 180ms (a
+  fade under Reduce Motion). Tap outside or the ✕ in the button's place closes
+  them. **Drag** moves it up or down only (a 6pt slop keeps a drag from ever
+  being a tap), clamped between the header and the composer, lifted to 1.06 with
+  a light haptic on pick-up and drop. Where it was left is kept on the phone,
+  across screens and launches. **While the agent works it can't be dragged**:
+  no grip, drags ignored; a tap still opens the tools (user rule, 2026-12-06).
+- **Drawer**: picking a tool slides a panel in from the right over a scrim, 92%
+  of the width, from under the status bar to the bottom, rounded on the left
+  (30), over 280ms (a cross-fade under Reduce Motion). Header: `⎇ worktree`
+  (`headline`), `workspace · shared by n sessions` (`mut`) and a 44pt close
+  button; under it segmented tool tabs (36pt, `surface` track, the selected one
+  `raised` and twice as wide with its label; the others icon, count or dot).
+  Switching tools keeps the drawer open and each tool's place; closing resets
+  them. The scrim, ✕, a swipe right on the header or the drawer's left edge (a
+  third of its width, or a fling), or Android back (an open file first) closes
+  it. Another worktree closes it.
+  - **Changes**: `n files +a −d`, then a row per changed file as on Changes; a
+    row opens its diff inside the panel under a compact header (back, the name in
+    mono, its folder), with Prev / Next, Preview, Copy and View file. Live as
+    files change.
+  - **Files**: the worktree's folders and Find, as on the Files tab; a text file
+    opens inside the panel; images, pages and PDFs open Preview over the session,
+    and back returns to the drawer.
+  - **Terminal**: a chip per terminal of the worktree (breathing dot while it
+    runs, `faint` once exited; the chosen one `raised`), `+` starts one there,
+    `⋯` → Kill confirm. Below, the chosen one's output, the command line and the
+    keys row. Its output streams only while this tool shows. The phone never
+    resizes the terminal. None: "No terminals in fix-auth" and New terminal.
+  - **PR** (V2.3): the Host follows the PR on GitHub and the panel only renders
+    its feed; the phone never asks GitHub. Title, mono `#12 · main ← fix-auth`,
+    the status as a tag tinted 12% in its tone and the counts as a `surface` tag
+    (`2 passed · 1 failed · 1 running`), then a row per check (`✓` `done`, `✕`
+    `err`, breathing dot running, `–` `faint`; mono `workflow / name` over its
+    state; `›` opens its run in the browser). Then, while open:
+    - GitHub would merge it now: `Squash and merge into main. The branch
+      stays.` (the method the Host reports) and a 48pt **Merge #12** in `done` /
+      `done-ink`, the only green button.
+    - Otherwise GitHub's reason in `mut` ("Not connected to the Host" while
+      offline), and: **Ask the agent to fix it** (`primary`) when a check failed,
+      which puts "Fix the failing lint and test checks." into this session's
+      composer (after a blank line when there is a draft), closes the drawer and
+      puts the cursor there, sending nothing; **Auto-merge when checks pass**
+      (`secondary`, "Auto-merge" when waiting on review) on a Host that serves it
+      (protocol 22); **Cancel auto-merge** (`secondary`, X, no confirm) once on,
+      under "Merges when checks pass".
+    - Conflicts with the base (with or without a PR): the conflict line, the
+      files, and **Resolve conflicts** / **Rebase instead**, handing them to the
+      session's agent; they stand where Merge would.
+    - Always **Open on GitHub**.
+    Merge never fires from the panel itself: it turns into its confirm, "Merge
+    #12?" and "Squash and merge into main at abc1234. GitHub merges it now, and
+    only if nothing changed since; the branch stays.", with **Merge** (`done`)
+    and **Cancel**. The Host merges at that head or refuses: a push since then
+    reads "The pull request changed since you looked", a block reads GitHub's
+    reason, both in `err`. A success haptic, then the pill reads `Merged` at
+    once. Auto-merge confirms too: "Auto-merge #12?" and "Squash and merge into
+    main once checks pass. GitHub merges it by itself, with Studio Mac asleep or
+    not. Pushes you make before then are merged too, once they pass.", with
+    **Turn on auto-merge** and **Cancel**. A repository without auto-merge reads
+    "Auto-merge is off for this repository on GitHub." in `err`. Once merged, in
+    a worktree whose Host serves it (V2.4), "Start a new branch from main, where
+    #12 landed. Sessions stay; each agent is told on its next turn. The old
+    branch stays." and a 48pt **Continue** (`accent`, GitBranchPlus), no
+    confirm; then the pill and the PR tool go. The Host's refusals read in `err`:
+    "An agent is still working here. Wait for it or stop it, then Continue.",
+    "Uncommitted changes here. Commit or discard them first.", "This branch has
+    commits #12 didn't merge. Continue would leave them behind.", "#12 isn't
+    merged on GitHub yet.", or the merge wording for GitHub and the connection.
+    Next to it (on any Host) **Archive** (`secondary`, Archive icon) removes the
+    worktree in one tap; its sessions stay readable. Nothing happens by itself on
+    merge. Running work is refused in `err` ("1 agent running — stop it to
+    archive."). Uncommitted changes turn the panel into "Discard n uncommitted
+    changes?" · **Discard and archive** (`destructive`) · **Cancel**. When the
+    Host's GitHub CLI is missing or signed out, the panel says so and what to do
+    (GitHub sign-in on the Mac tab where the Host offers it).
 - **Transcript** (inverted `FlatList`, newest at the bottom):
   - user messages: right-aligned `surface` block, radius 16/16/4/16.
   - agent messages: full-width prose, no bubble, markdown rendered; inline code
@@ -1712,3 +1757,5 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-06 | Mobile: warm graphite, ink actions, a highlight the person picks for needs you | The user found the phone dated and the needs-you blue lost among every link and selected tab. Actions turn ink so the only color left on screen is the one that asks for the person; they choose it (presets or any color) and the app derives readable text, ink, fill and ring per theme. The phone's values differ from the desktop's until the desktop accent picker (queued after the mobile redesign). Supersedes "needs you = accent" and "no amber" for the phone, and Amber as the needs-you color from 2026-09-26 |
 | 2026-12-06 | Mobile: floating pill tab bar; the Host tab is labelled Mac | Work hub stage 2. The pill matches the new look and leaves the content full height; "Mac" names the machine being steered. Files keeps its name until the Workspaces tab replaces it (stage 4), so no tab says Workspaces while showing Files |
 | 2026-12-06 | Mobile: NEEDS YOU cards become rows that open the Request sheet; a Review-all bar opens a queue | The user went back and forth answering agents one by one. One pass through every waiting request, with the agent's own answers, moving on when the Host resolves each (so an answer from the desktop never leaves a stale card); new requests join the end. Inline Allow on the card gives way to the sheet and the queue |
+| 2026-12-07 | Mobile: a session's worktree tools move into a drawer behind a side button | Work hub stage 3. Checking what an agent changed meant leaving the chat for the Files tab and finding the worktree again. A button on the transcript's edge opens Changes, Files, Terminal and the PR over the chat, which stays where it was. It can be dragged off text, but not while the agent works (user rule), so a finger meant for the chat never moves it. Diffs and files open inside the drawer; rendered files still open Preview |
+| 2026-12-07 | Mobile: the PR strip gives way to a pill in the session header and the drawer's PR panel | The pill keeps the PR and its checks in sight with one line less above the chat; the panel holds everything the strip's sheet did (Merge with its confirm, auto-merge, Continue, Archive, conflicts) and adds Ask the agent to fix it, which fills the composer and sends nothing. Merge shows only when GitHub would merge now, so the one green button never sits disabled. Supersedes the strip in the 2026-10-03 row; Merge stays the one green button |
