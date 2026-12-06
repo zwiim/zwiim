@@ -51,6 +51,9 @@ export const SECONDS_PER_HOUR = 3600;
 export const SECONDS_PER_DAY = 86_400;
 export const BYTES_PER_KIB = 1024;
 
+/** While the highlight picker drags, the app recolors at most this often. */
+export const HIGHLIGHT_COMMIT_MS = 60;
+
 /** How long a "Copied" confirmation stays before the control returns. */
 export const COPIED_FEEDBACK_MS = 1500;
 
