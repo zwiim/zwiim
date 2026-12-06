@@ -4,7 +4,7 @@
  * so a slider moves the totals and chart with no call to the agent.
  */
 
-import { useCallback, useMemo, useState, type FocusEvent } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Node, SurfaceContext, type SurfaceAction } from "./components";
 import { applyMessages, setPointer } from "./store";
 import type { A2uiMessage, SurfaceState } from "./types";
@@ -46,28 +46,11 @@ export function SurfaceView({
   const ctx = useMemo(() => ({ state, setValue, onAction, onOpenUrl }), [state, setValue, onAction, onOpenUrl]);
   return (
     <SurfaceContext.Provider value={ctx}>
-      <div className="text-ui flex flex-col gap-3" data-a2ui-surface onFocus={holdHeight} onBlur={letGo}>
+      <div className="text-ui flex flex-col gap-3">
         <Node id="root" />
       </div>
     </SurfaceContext.Provider>
   );
-}
-
-/** What a person types into; a search narrowing a table is the case in mind. */
-const TYPED = "input:not([type=checkbox]):not([type=radio]), textarea";
-
-/**
- * While the person types in a field, the surface keeps the height it had: a
- * search that narrows a table would otherwise resize the chat's row on every
- * key, and the chat measures and redraws its rows each time. It settles when
- * they leave the field.
- */
-function holdHeight(e: FocusEvent<HTMLDivElement>) {
-  if (e.target instanceof Element && e.target.matches(TYPED)) e.currentTarget.style.minHeight = `${e.currentTarget.offsetHeight}px`;
-}
-
-function letGo(e: FocusEvent<HTMLDivElement>) {
-  e.currentTarget.style.minHeight = "";
 }
 
 /** A surface that keeps its own copy, from `initial`. */
