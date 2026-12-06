@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { CalcError, evalCalc, parseCalc } from "@/agent-ui/calc";
+
+// Reads with node fs, as design-lint.test.ts does; the package has no Node types.
+declare const process: { cwd(): string };
+const node = (m: string): Promise<any> => import(/* @vite-ignore */ m);
+const [fs, path] = await Promise.all(["node:fs", "node:path"].map(node));
+
+// Shared with the Host's parser (runtime/host/src/agent_ui/calc.rs), so both
+// sides accept and refuse the same expressions.
+const vectors = JSON.parse(
+  fs.readFileSync(path.join(process.cwd(), "../../runtime/host/src/agent_ui/fixtures/calc_vectors.json"), "utf8"),
+) as {
+  values: { expr: string; args: Record<string, unknown>; value: number | string | boolean; approx?: boolean }[];
+  refuses: { expr: string; why: string }[];
+};
+
+describe("calc", () => {
+  for (const v of vectors.values) {
+    it(`${v.expr} → ${String(v.value)}`, () => {
+      const got = evalCalc(parseCalc(v.expr), v.args);
+      if (v.approx) expect(got as number).toBeCloseTo(v.value as number, 2);
+      else expect(got).toBe(v.value);
+    });
+  }
+
+  for (const r of vectors.refuses) {
+    it(`refuses ${r.why}`, () => {
+      expect(() => evalCalc(parseCalc(r.expr), {})).toThrow(CalcError);
+    });
+  }
+
+  it("never reads a name from outside its args", () => {
+    expect(() => evalCalc(parseCalc("toString"), {})).toThrow(CalcError);
+    expect(() => evalCalc(parseCalc("__proto__"), {})).toThrow(CalcError);
+  });
+
+  it("gives NaN for a result that is not a finite number", () => {
+    expect(evalCalc(parseCalc("1 / 0"), {})).toBeNaN();
+  });
+});
