@@ -181,49 +181,19 @@ function TerminalRow({ meta, onPress }: { meta: TerminalMeta; onPress(): void })
   );
 }
 
+/** A terminal on its own screen: its header with Kill, then its output and input. */
 export function TerminalScreenView({ route, navigation }: NativeStackScreenProps<RootStack, "TerminalView">) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { terminal_id } = route.params;
-  const hostName = useHostName();
   const { view } = useCurrentHost();
   const { terminals, workspaces } = useHostState();
   const meta = terminals[terminal_id];
-  const screen = useTerminalScreen(terminal_id);
   const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
   const live = view?.status === "live";
   const alive = meta?.alive ?? false;
   const where = contextText(contextLabel(workspaces, meta?.workspace_id ?? null));
   const [confirming, setConfirming] = useState(false);
-  const [killing, setKilling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [line, setLine] = useState("");
-
-  const send = useCallback(
-    (data: string) => {
-      setError(null);
-      currentHost.writeTerminal(terminal_id, data).catch((e) => setError(terminalError(e, hostName, "send that")));
-    },
-    [terminal_id, hostName],
-  );
-  const key = (k: TermKey) => send(keySequence(k, screen?.applicationCursor ?? false));
-  const submit = () => {
-    send(`${line}\r`);
-    setLine("");
-  };
-  const kill = async () => {
-    setKilling(true);
-    setError(null);
-    try {
-      await currentHost.killTerminal(terminal_id);
-      setConfirming(false);
-    } catch (e) {
-      setError(terminalError(e, hostName, "kill the terminal"));
-      setConfirming(false);
-    } finally {
-      setKilling(false);
-    }
-  };
 
   const title = meta?.title ?? "Terminal";
   return (
@@ -241,68 +211,139 @@ export function TerminalScreenView({ route, navigation }: NativeStackScreenProps
           )
         }
       />
-      {!meta && workspaces !== null ? (
-        <EmptyState
-          glyph=">_"
-          title="This terminal is gone"
-          body={`${hostName} no longer lists it.`}
-          action={<Button kind="secondary" label={COPY.back} onPress={back} />}
-        />
-      ) : (
-        <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-          <View style={[styles.page, !live && styles.dim]}>
-            <Output lines={screen?.lines() ?? []} />
-          </View>
-          {error ? <Banner text={error} /> : null}
-          {alive ? (
-            <View style={[styles.bar, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: Math.max(insets.bottom, space.sm) }]}>
-              <View style={styles.inputRow}>
-                <TextInput
-                  value={line}
-                  onChangeText={setLine}
-                  placeholder="Run a command…"
-                  placeholderTextColor={theme.faint}
-                  editable={live}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  returnKeyType="send"
-                  submitBehavior="submit"
-                  onSubmitEditing={submit}
-                  maxFontSizeMultiplier={MONO_MAX_SCALE}
-                  style={[type.mono, styles.input, { color: theme.fg, backgroundColor: theme.surface }]}
-                  accessibilityLabel="Command"
-                  testID="terminal-input"
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={COPY.send}
-                  disabled={!live}
-                  onPress={submit}
-                  style={({ pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: !live ? 0.4 : pressed ? PRESSED_OPACITY : 1 }]}
-                  testID="terminal-send"
-                >
-                  <Icon icon={ArrowUp} color={theme.accentInk} size={20} />
-                </Pressable>
-              </View>
-              <KeysRow onKey={key} disabled={!live} />
-            </View>
-          ) : meta ? (
-            <View style={[styles.exited, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: insets.bottom }]}>
-              <T variant="monoSm" color={theme.mut} testID="terminal-exited">
-                Exited · output kept on {hostName}
-              </T>
-            </View>
-          ) : null}
-        </KeyboardAvoidingView>
-      )}
-      <Sheet visible={confirming} onClose={() => setConfirming(false)}>
-        <T variant="title">Kill {title}?</T>
-        <T color={theme.mut}>Its process ends on {hostName}, for Desktop too.</T>
-        <Button tall kind="destructive" label="Kill terminal" loading={killing} onPress={() => void kill()} testID="terminal-kill-confirm" />
-        <Button tall kind="secondary" label={COPY.cancel} onPress={() => setConfirming(false)} />
-      </Sheet>
+      <TerminalBody terminal_id={terminal_id} onBack={back} />
+      <TerminalKillSheet terminal_id={terminal_id} visible={confirming} onClose={() => setConfirming(false)} />
     </View>
+  );
+}
+
+/**
+ * A terminal's output, following its tail, with the command line and keys
+ * while it runs; "gone" once the host no longer lists it. `inset` false:
+ * inside the drawer, which keeps clear of the home indicator itself.
+ */
+export function TerminalBody({ terminal_id, inset = true, onBack }: { terminal_id: string; inset?: boolean; onBack?(): void }) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const hostName = useHostName();
+  const { view } = useCurrentHost();
+  const { terminals, workspaces } = useHostState();
+  const meta = terminals[terminal_id];
+  const screen = useTerminalScreen(terminal_id);
+  const live = view?.status === "live";
+  const alive = meta?.alive ?? false;
+  const bottom = inset ? insets.bottom : 0;
+  const [error, setError] = useState<string | null>(null);
+  const [line, setLine] = useState("");
+
+  const send = useCallback(
+    (data: string) => {
+      setError(null);
+      currentHost.writeTerminal(terminal_id, data).catch((e) => setError(terminalError(e, hostName, "send that")));
+    },
+    [terminal_id, hostName],
+  );
+  const key = (k: TermKey) => send(keySequence(k, screen?.applicationCursor ?? false));
+  const submit = () => {
+    send(`${line}\r`);
+    setLine("");
+  };
+
+  if (!meta && workspaces !== null) {
+    return (
+      <EmptyState
+        glyph=">_"
+        title="This terminal is gone"
+        body={`${hostName} no longer lists it.`}
+        action={onBack ? <Button kind="secondary" label={COPY.back} onPress={onBack} /> : undefined}
+      />
+    );
+  }
+  return (
+    <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <View style={[styles.page, !live && styles.dim]}>
+        <Output lines={screen?.lines() ?? []} />
+      </View>
+      {error ? <Banner text={error} /> : null}
+      {alive ? (
+        <View style={[styles.bar, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: Math.max(bottom, space.sm) }]}>
+          <View style={styles.inputRow}>
+            <TextInput
+              value={line}
+              onChangeText={setLine}
+              placeholder="Run a command…"
+              placeholderTextColor={theme.faint}
+              editable={live}
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              returnKeyType="send"
+              submitBehavior="submit"
+              onSubmitEditing={submit}
+              maxFontSizeMultiplier={MONO_MAX_SCALE}
+              style={[type.mono, styles.input, { color: theme.fg, backgroundColor: theme.surface }]}
+              accessibilityLabel="Command"
+              testID="terminal-input"
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={COPY.send}
+              disabled={!live}
+              onPress={submit}
+              style={({ pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: !live ? 0.4 : pressed ? PRESSED_OPACITY : 1 }]}
+              testID="terminal-send"
+            >
+              <Icon icon={ArrowUp} color={theme.accentInk} size={20} />
+            </Pressable>
+          </View>
+          <KeysRow onKey={key} disabled={!live} />
+        </View>
+      ) : meta ? (
+        <View style={[styles.exited, { backgroundColor: theme.bg, borderTopColor: theme.line, paddingBottom: bottom }]}>
+          <T variant="monoSm" color={theme.mut} testID="terminal-exited">
+            Exited · output kept on {hostName}
+          </T>
+        </View>
+      ) : null}
+    </KeyboardAvoidingView>
+  );
+}
+
+/** Kill a terminal, confirmed: its process ends on the host. A refusal stays in the sheet. */
+export function TerminalKillSheet({ terminal_id, visible, onClose }: { terminal_id: string; visible: boolean; onClose(): void }) {
+  const theme = useTheme();
+  const hostName = useHostName();
+  const meta = useHostState().terminals[terminal_id];
+  const [killing, setKilling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = () => {
+    setError(null);
+    onClose();
+  };
+  const kill = async () => {
+    setKilling(true);
+    setError(null);
+    try {
+      await currentHost.killTerminal(terminal_id);
+      close();
+    } catch (e) {
+      setError(terminalError(e, hostName, "kill the terminal"));
+    } finally {
+      setKilling(false);
+    }
+  };
+  return (
+    <Sheet visible={visible} onClose={close}>
+      <T variant="title">Kill {meta?.title ?? "Terminal"}?</T>
+      <T color={theme.mut}>Its process ends on {hostName}, for Desktop too.</T>
+      {error ? (
+        <T color={theme.err} testID="terminal-kill-error">
+          {error}
+        </T>
+      ) : null}
+      <Button tall kind="destructive" label="Kill terminal" loading={killing} onPress={() => void kill()} testID="terminal-kill-confirm" />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
+    </Sheet>
   );
 }
 

@@ -4,7 +4,7 @@
 // under its title; back goes up one level. What the host won't show as text
 // (binary, too large, gone) says so.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackNavigationProp, NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -118,19 +118,42 @@ function swapTo(navigation: NativeStackNavigationProp<RootStack>, to: "File" | "
   else navigation.push(to, { workspace_id, path });
 }
 
-/** The page under a pushed header, with the reconnecting dim; `surface` is the body's background. */
-export function Page({ header, surface, children }: { header: ReactNode; surface?: "code"; children: ReactNode }) {
+/** What a view's header takes: the pushed screen's `ScreenHeader`, or the drawer's compact one. */
+export interface HeaderProps {
+  title: string;
+  subtitle?: string;
+  onBack(): void;
+  trailing?: ReactNode;
+  testID: string;
+}
+export type HeaderComponent = ComponentType<HeaderProps>;
+
+/**
+ * The page under a header, with the reconnecting dim; `surface` is the body's
+ * background. `inset` false: inside the drawer, which keeps clear of the system bars itself.
+ */
+export function Page({
+  header,
+  surface,
+  inset = true,
+  children,
+}: {
+  header: ReactNode;
+  surface?: "code";
+  inset?: boolean;
+  children: ReactNode;
+}) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { view } = useCurrentHost();
   const reconnecting = view?.status === "reconnecting";
   return (
-    <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
+    <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: inset ? insets.top : 0 }]}>
       {header}
       <View
         style={[
           styles.page,
-          { paddingBottom: insets.bottom },
+          { paddingBottom: inset ? insets.bottom : 0 },
           surface === "code" && { backgroundColor: theme.code },
           reconnecting && styles.dim,
         ]}
@@ -195,7 +218,7 @@ export function ChangesScreen({ route, navigation }: NativeStackScreenProps<Root
 }
 
 /** A changed file: its letter in a tile, its name and folder, and `+n −n`. */
-function ChangeRow({ item, onPress }: { item: ChangeItem; onPress(): void }) {
+export function ChangeRow({ item, onPress }: { item: ChangeItem; onPress(): void }) {
   const theme = useTheme();
   const name = baseName(item.path);
   const folder = parentPath(item.path);
@@ -233,11 +256,37 @@ function ChangeRow({ item, onPress }: { item: ChangeItem; onPress(): void }) {
 }
 
 export function FileScreen({ route, navigation }: NativeStackScreenProps<RootStack, "File">) {
-  const theme = useTheme();
   const { workspace_id, path } = route.params;
+  return (
+    <FileView
+      workspace_id={workspace_id}
+      path={path}
+      Header={ScreenHeader}
+      onBack={useBack(navigation)}
+      onViewDiff={(p) => swapTo(navigation, "Diff", workspace_id, p)}
+    />
+  );
+}
+
+/** A file as it is now: wrap, Find, and a line to its diff when it changed. */
+export function FileView({
+  workspace_id,
+  path,
+  Header,
+  inset,
+  onBack: back,
+  onViewDiff,
+}: {
+  workspace_id: string;
+  path: string;
+  Header: HeaderComponent;
+  inset?: boolean;
+  onBack(): void;
+  onViewDiff(path: string): void;
+}) {
+  const theme = useTheme();
   const hostName = useHostName();
   const { workspace, context, worktree } = useWorkspaceInfo(workspace_id);
-  const back = useBack(navigation);
   const [wrap, setWrap] = useState(true);
   const file = useHostRead(`${workspace_id}:${path}`, () => currentHost.request("files.read", { workspace_id, path }));
   const changes = useChanges(workspace);
@@ -293,8 +342,9 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
   return (
     <Page
       surface={file.data?.content ? "code" : undefined}
+      inset={inset}
       header={
-        <ScreenHeader
+        <Header
           testID="file"
           title={name}
           subtitle={fileSubtitle(path, context)}
@@ -347,7 +397,7 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${changeName(change.letter)} on ${worktree}. Show diff`}
-          onPress={() => swapTo(navigation, "Diff", workspace_id, path)}
+          onPress={() => onViewDiff(path)}
           style={({ pressed }) => [
             styles.changed,
             { backgroundColor: pressed ? theme.raised : theme.surface, borderBottomColor: theme.line },
@@ -445,11 +495,41 @@ function FindRow({
 }
 
 export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootStack, "Diff">) {
-  const theme = useTheme();
   const { workspace_id, path } = route.params;
+  return (
+    <DiffView
+      workspace_id={workspace_id}
+      path={path}
+      Header={ScreenHeader}
+      onBack={useBack(navigation)}
+      onPath={(p) => navigation.setParams({ path: p })}
+      onViewFile={(p) => swapTo(navigation, "File", workspace_id, p)}
+    />
+  );
+}
+
+/** A changed file's diff with Preview and Copy, and Prev / Next through the worktree's changes. */
+export function DiffView({
+  workspace_id,
+  path,
+  Header,
+  inset,
+  onBack: back,
+  onPath,
+  onViewFile,
+}: {
+  workspace_id: string;
+  path: string;
+  Header: HeaderComponent;
+  inset?: boolean;
+  onBack(): void;
+  /** Prev / Next chose another changed file. */
+  onPath(path: string): void;
+  onViewFile(path: string): void;
+}) {
+  const theme = useTheme();
   const hostName = useHostName();
   const { workspace, context } = useWorkspaceInfo(workspace_id);
-  const back = useBack(navigation);
   const revision = useHostState().diffRevision[workspace_id] ?? 0;
   const viewed = useHostRead(`${workspace_id}:${path}:${revision}`, () =>
     loadViewed(
@@ -475,7 +555,7 @@ export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootSta
   const previewing = preview && canPreview;
   const step = (by: number) => {
     const next = list[index + by];
-    if (next) navigation.setParams({ path: next.path });
+    if (next) onPath(next.path);
   };
 
   let body;
@@ -512,8 +592,9 @@ export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootSta
   return (
     <Page
       surface={v?.kind === "lines" && !previewing ? "code" : undefined}
+      inset={inset}
       header={
-        <ScreenHeader
+        <Header
           testID="diff"
           title={baseName(path)}
           subtitle={fileSubtitle(path, context)}
@@ -522,7 +603,7 @@ export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootSta
             letter && letter !== "D" ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => swapTo(navigation, "File", workspace_id, path)}
+                onPress={() => onViewFile(path)}
                 hitSlop={8}
                 style={styles.headerLink}
                 testID="diff-view-file"

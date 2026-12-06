@@ -79,9 +79,42 @@ export function FilesTab() {
   );
 }
 
+/** The tab's worktree: its changes in one line, its files, and the Terminals dock. */
 function Files({ workspace }: { workspace: WorkspaceInfo }) {
-  const theme = useTheme();
   const nav = useRootNavigation();
+  const hostName = useHostName();
+  const { workspaces } = useHostState();
+  const label = contextLabel(workspaces, workspace.workspace_id);
+  const changes = useChanges(workspace);
+  const id = workspace.workspace_id;
+  return (
+    <View style={styles.flex}>
+      <ChangesLine workspace={workspace} loaded={changes} scope={label?.worktree ?? workspaceLabel(workspace)} hostName={hostName} />
+      <FilesBrowser
+        workspace={workspace}
+        changes={changes}
+        onOpen={(file) => nav.navigate(openTarget(file), { workspace_id: id, path: file })}
+      />
+      <TerminalsDock workspace={workspace} />
+    </View>
+  );
+}
+
+/**
+ * A worktree's folders, one at a time, and Find over all its files. Android
+ * back ends a search, then climbs out of a folder. Used by the Files tab and the
+ * session drawer's Files panel.
+ */
+export function FilesBrowser({
+  workspace,
+  changes,
+  onOpen,
+}: {
+  workspace: WorkspaceInfo;
+  changes: Loaded<Changes>;
+  onOpen(path: string): void;
+}) {
+  const theme = useTheme();
   const hostName = useHostName();
   const id = workspace.workspace_id;
   const { workspaces, diffRevision } = useHostState();
@@ -93,7 +126,6 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
 
-  const changes = useChanges(workspace);
   // Two levels: each folder listed knows how many entries it holds.
   const tree = useHostRead(`${id}:${path}`, () =>
     currentHost.request("workspace.tree", path ? { workspace_id: id, path, max_depth: 2 } : { workspace_id: id, max_depth: 2 }),
@@ -134,11 +166,9 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
   );
 
   const items = changes.data?.items ?? [];
-  const openFile = (file: string) => nav.navigate(openTarget(file), { workspace_id: id, path: file });
 
   return (
     <View style={styles.flex}>
-      <ChangesLine workspace={workspace} loaded={changes} scope={scope} hostName={hostName} />
       <View style={[styles.pathBar, { borderColor: theme.line }]}>
         {searching ? (
           <SearchField query={query} onQuery={setQuery} scope={scope} onCancel={closeSearch} />
@@ -153,7 +183,7 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
       </View>
       <View style={styles.flex}>
         {searching ? (
-          <SearchResults query={query} loaded={all} changes={items} where={where} hostName={hostName} onOpen={openFile} />
+          <SearchResults query={query} loaded={all} changes={items} where={where} hostName={hostName} onOpen={onOpen} />
         ) : (
           <Folder
             path={path}
@@ -162,11 +192,10 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
             where={where}
             hostName={hostName}
             onPath={setPath}
-            onOpen={openFile}
+            onOpen={onOpen}
           />
         )}
       </View>
-      <TerminalsDock workspace={workspace} />
     </View>
   );
 }
