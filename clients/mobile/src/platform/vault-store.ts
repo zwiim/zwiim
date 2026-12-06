@@ -13,12 +13,13 @@ import type {
   AppearancePrefs,
   DeviceIdentity,
   LastHost,
+  LayoutPrefs,
   PinnedHost,
   Preferences,
   SecureStore,
   ThemeChoice,
 } from "./capabilities";
-import { APPEARANCE_KEY, COPY } from "../constants";
+import { APPEARANCE_KEY, COPY, SIDE_BUTTON_KEY } from "../constants";
 
 /** The part of `expo-secure-store` this uses. */
 export interface Vault {
@@ -144,7 +145,7 @@ const isTheme = (v: unknown): v is ThemeChoice => v === "system" || v === "dark"
 const isMode = (v: unknown): v is ConnectionMode => v === "auto" || v === "local" || v === "cloud";
 
 /** The app's `Preferences`, one JSON item each in the same vault. */
-export class VaultPreferences implements Preferences, AppearancePrefs {
+export class VaultPreferences implements Preferences, AppearancePrefs, LayoutPrefs {
   readonly #vault: Vault;
 
   constructor(vault: Vault) {
@@ -224,5 +225,16 @@ export class VaultPreferences implements Preferences, AppearancePrefs {
   async setAppearance(choice: AppearanceChoice): Promise<void> {
     const highlight = normalizeHex(choice.highlight) ?? DEFAULT_HIGHLIGHT;
     await this.#vault.setItemAsync(APPEARANCE_KEY, JSON.stringify({ theme: choice.theme, highlight }));
+  }
+
+  /** A plain number of points; anything else reads as never moved. */
+  async sideButton(): Promise<number | null> {
+    const raw = await this.#vault.getItemAsync(SIDE_BUTTON_KEY);
+    const bottom = raw == null ? NaN : Number(raw);
+    return Number.isFinite(bottom) && bottom >= 0 ? bottom : null;
+  }
+
+  async setSideButton(bottom: number): Promise<void> {
+    await this.#vault.setItemAsync(SIDE_BUTTON_KEY, String(bottom));
   }
 }

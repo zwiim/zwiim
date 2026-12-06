@@ -12,6 +12,7 @@ import { CurrentHost } from "./host/current";
 import { cloudFor, openHostConnection } from "./host/open";
 import { appInfo } from "./platform/app-info";
 import { lanDial, preferences, secureStore } from "./platform/native";
+import { SideButtonStore } from "./sessions/side-button";
 
 export const auth = config
   ? new AccountAuth({
@@ -43,6 +44,9 @@ export const currentHost = new CurrentHost({
 
 /** The theme and needs-you highlight; `App` loads them before the first frame. */
 export const appearance = new AppearanceStore(preferences);
+
+/** Where the session's side button was left; `App` loads it with the Appearance settings. */
+export const sideButton = new SideButtonStore(preferences);
 
 // Native UI (keyboards, carets, alerts) follows the Appearance choice too.
 appearance.subscribe(() => Appearance.setColorScheme(nativeScheme(appearance.state.theme)));

@@ -60,7 +60,16 @@ export const HIGHLIGHT_COMMIT_MS = 60;
 /** How long a "Copied" confirmation stays before the control returns. */
 export const COPIED_FEEDBACK_MS = 1500;
 
+/** Where the session's side button sits until moved: points above the bottom of the transcript. */
+export const SIDE_BUTTON_DEFAULT_BOTTOM = 88;
+
+/** How far a finger moves on the side button before it is a drag, not a tap. */
+export const SIDE_DRAG_SLOP = 6;
+
 // ─── Storage keys ───────────────────────────────────────────────────────
 
 /** The vault item holding the Appearance settings. */
 export const APPEARANCE_KEY = "appearance";
+
+/** The vault item holding where the session's side button was left. */
+export const SIDE_BUTTON_KEY = "side-button";

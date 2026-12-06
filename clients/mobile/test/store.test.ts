@@ -186,3 +186,20 @@ describe("VaultPreferences appearance", () => {
     }
   });
 });
+
+describe("VaultPreferences side button", () => {
+  it("reads nothing kept as null and keeps a spot across instances", async () => {
+    const vault = new MapVault();
+    expect(await new VaultPreferences(vault).sideButton()).toBeNull();
+    await new VaultPreferences(vault).setSideButton(120);
+    expect(await new VaultPreferences(vault).sideButton()).toBe(120);
+  });
+
+  it("reads garbage as null", async () => {
+    for (const raw of ["abc", "-5", "NaN", "{}"]) {
+      const vault = new MapVault();
+      await vault.setItemAsync("side-button", raw);
+      expect(await new VaultPreferences(vault).sideButton()).toBeNull();
+    }
+  });
+});

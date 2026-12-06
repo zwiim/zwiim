@@ -92,6 +92,13 @@ export interface AppearancePrefs {
   setAppearance(choice: AppearanceChoice): Promise<void>;
 }
 
+/** Where this phone keeps things placed by hand: the session's side button. */
+export interface LayoutPrefs {
+  /** Points above the bottom of the transcript; null when never moved or unreadable. */
+  sideButton(): Promise<number | null>;
+  setSideButton(bottom: number): Promise<void>;
+}
+
 /** Finding hosts on the local network and dialing them: the SDK's LAN inputs. */
 export interface LanAccess {
   discover: LanDiscover;

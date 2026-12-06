@@ -1,6 +1,7 @@
 // React views of the app's services.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Keyboard, Platform } from "react-native";
 import {
   initialHostState,
   isClientError,
@@ -163,4 +164,19 @@ const appearanceState = () => appearance.state;
 /** The Appearance settings: the theme and the needs-you highlight. */
 export function useAppearance(): AppearanceChoice {
   return useSyncExternalStore(subscribeAppearance, appearanceState);
+}
+
+/** Whether the keyboard is up: the composer rides it; floating bars and buttons step aside. */
+export function useKeyboardShown(): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setShown(true));
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setShown(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return shown;
 }

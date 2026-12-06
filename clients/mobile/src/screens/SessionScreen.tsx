@@ -11,7 +11,7 @@
 // changed between turns.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
@@ -44,7 +44,7 @@ import { pickFiles, pickPhotos } from "../attachments/native";
 import { keepForkedFiles, takeForkedFiles, UPLOAD_FAILED_MESSAGE } from "../attachments/pending";
 import { usePendingAttachments } from "../attachments/usePendingAttachments";
 import { fileScreen, openTarget } from "../preview/model";
-import { useCurrentHost, useHostState, useNow } from "../app/hooks";
+import { useCurrentHost, useHostState, useKeyboardShown, useNow } from "../app/hooks";
 import { useRootNavigation, type RootStack } from "../app/navigation";
 import { connectionText } from "../host/status";
 import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
@@ -351,20 +351,6 @@ function StopAgentSheet({
       <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
     </Sheet>
   );
-}
-
-/** Keyboard up: the composer rides it, and the home indicator is covered. */
-function useKeyboardShown(): boolean {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setShown(true));
-    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setShown(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return shown;
 }
 
 function sendError(e: unknown, hostName: string): string {

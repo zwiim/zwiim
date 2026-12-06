@@ -3,11 +3,11 @@
 // sits on a raised fill; Sessions carries the count of waiting requests. It
 // steps aside while the keyboard is up.
 
-import { useEffect, useState } from "react";
-import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { BlurView } from "expo-blur";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
+import { useKeyboardShown } from "../app/hooks";
 import { withAlpha } from "../appearance/color";
 import { tabBarBottom } from "./floating";
 import { FLOATING_SHADOW, fonts, radius, space, tabBar, type } from "./tokens";
@@ -16,21 +16,6 @@ import { useScheme, useTheme } from "./theme";
 const ICON_SIZE = 22;
 /** Android draws no blur without an experimental method; there the bar is solid, so text behind never shows through. */
 const BLURS = Platform.OS === "ios";
-
-/** Whether the keyboard is up; the bar hides so it never sits on top of it. */
-function useKeyboardShown(): boolean {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const ios = Platform.OS === "ios";
-    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setShown(true));
-    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setShown(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return shown;
-}
 
 export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const theme = useTheme();

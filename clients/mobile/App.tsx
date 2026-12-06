@@ -32,7 +32,7 @@ import { NewSessionScreen } from "./src/screens/NewSessionScreen";
 import { SessionScreen } from "./src/screens/SessionScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
 import { TerminalScreenView } from "./src/screens/TerminalScreens";
-import { appearance, auth, currentHost } from "./src/services";
+import { appearance, auth, currentHost, sideButton } from "./src/services";
 import { CONTENT_MAX_WIDTH } from "./src/ui/tokens";
 import { useScheme, useTheme } from "./src/ui/theme";
 
@@ -55,8 +55,8 @@ const isDevLink = (link: string | null | undefined) => !!dev && !!link && dev.de
 
 /** The Appearance settings, the signed-in account, and the host it last opened if this phone is still paired with it. */
 async function launch(): Promise<{ account: Account | null; hostOpen: boolean }> {
-  // The kept theme and highlight, so the first frame is drawn in them.
-  await appearance.load().catch(() => {});
+  // The kept theme and highlight, so the first frame is drawn in them; and the side button's spot.
+  await Promise.all([appearance.load().catch(() => {}), sideButton.load().catch(() => {})]);
   const account = await (auth?.current() ?? Promise.resolve(null)).catch(() => null);
   if (!account) return { account, hostOpen: false };
   const last = await preferences.lastHost();
