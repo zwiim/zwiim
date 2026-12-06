@@ -64,7 +64,8 @@ export function HighlightSheet({ visible, onClose }: { visible: boolean; onClose
     setHue(hh);
     setHex(color);
     setText(color);
-    appearance.setHighlight(color);
+    if (final) appearance.setHighlight(color);
+    else appearance.previewHighlight(color);
   }, []);
 
   const tick = useCallback(() => void Haptics.selectionAsync(), []);

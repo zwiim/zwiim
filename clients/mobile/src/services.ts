@@ -3,8 +3,9 @@
 // store until a call needs them.
 
 import * as WebBrowser from "expo-web-browser";
-import { Platform } from "react-native";
+import { Appearance, Platform } from "react-native";
 import { AccountAuth } from "./account/auth";
+import { nativeScheme } from "./appearance/color";
 import { AppearanceStore } from "./appearance/store";
 import { config } from "./config";
 import { CurrentHost } from "./host/current";
@@ -42,3 +43,6 @@ export const currentHost = new CurrentHost({
 
 /** The theme and needs-you highlight; `App` loads them before the first frame. */
 export const appearance = new AppearanceStore(preferences);
+
+// Native UI (keyboards, carets, alerts) follows the Appearance choice too.
+appearance.subscribe(() => Appearance.setColorScheme(nativeScheme(appearance.state.theme)));

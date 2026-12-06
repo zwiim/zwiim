@@ -97,8 +97,8 @@ export const light: BasePalette = {
 export const fixed = { white: "#FFFFFF", black: "#000000" } as const;
 
 /** Text on a highlight: whichever of these contrasts more with it. */
-export const INK_ON_LIGHT = "#0D0B09";
-export const INK_ON_DARK = "#FFFFFF";
+export const INK_ON_LIGHT = fixed.black;
+export const INK_ON_DARK = fixed.white;
 
 /** The needs-you highlight a new install starts with (Host tab → Appearance). */
 export const DEFAULT_HIGHLIGHT = "#39b5ef";

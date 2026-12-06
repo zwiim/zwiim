@@ -147,7 +147,7 @@ picker lands. Token names in `clients/mobile/src/ui/tokens.ts` are unchanged:
 | `accentInk` | `#0F0E0C` | `#FEFDFB` | Text on ink |
 | `need` | highlight | highlight | Needs-you dot, badge, request edge, Review button |
 | `needText` | highlight mixed 72% with white (OKLab) | highlight mixed 62% with black | Needs-you text; stepped further until 4.5:1 on `surface` |
-| `needInk` | `#0D0B09` or `#FFFFFF` | same rule | Text on `need`, whichever contrasts more |
+| `needInk` | `#000000` or `#FFFFFF` | same rule | Text on `need`, whichever contrasts more |
 | `needSoft` / `needLine` | `need` at 10% / 40% | 10% / 45% | Needs-you card fill / ring |
 | `done` | `#6AC48C` | `#187C49` | Done, passed checks, `+` lines, Merge |
 | `doneInk` | `#04150B` | `#FFFFFF` | Text on Merge |

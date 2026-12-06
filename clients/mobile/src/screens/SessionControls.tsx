@@ -475,6 +475,8 @@ export function SessionOptionsSheet({
               disabled={locked}
               onValueChange={(on) => pick(fast, { fast: on }, on)}
               trackColor={{ true: theme.accent, false: theme.raised }}
+              // The track is ink, near white in dark: an ink-on thumb keeps "on" visible.
+              thumbColor={fast ? theme.accentInk : undefined}
               accessibilityLabel="Fast"
               testID="options-fast"
             />

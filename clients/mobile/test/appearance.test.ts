@@ -5,6 +5,7 @@ import {
   hsvToHex,
   inkOn,
   needTokens,
+  nativeScheme,
   normalizeHex,
   paletteFor,
   resolveScheme,
@@ -33,10 +34,14 @@ describe("normalizeHex", () => {
 
 describe("inkOn", () => {
   it("picks black or white, whichever contrasts more", () => {
-    expect(inkOn("#39b5ef")).toBe("#0D0B09");
+    expect(inkOn("#39b5ef")).toBe("#000000");
     expect(inkOn("#1a68b3")).toBe("#FFFFFF");
-    expect(inkOn("#ffffff")).toBe("#0D0B09");
+    expect(inkOn("#ffffff")).toBe("#000000");
     expect(inkOn("#000000")).toBe("#FFFFFF");
+  });
+
+  it("reaches 4.5:1 on mid-luminance picks", () => {
+    for (const hex of ["#c00cff", "#777777", "#8a8a8a", "#ff3f7f"]) expect(contrast(inkOn(hex), hex)).toBeGreaterThanOrEqual(4.5);
   });
 
   it("reaches 4.5:1 on every preset", () => {
@@ -65,7 +70,7 @@ describe("needTokens", () => {
     expect(t.need).toBe("#39b5ef");
     expect(t.needSoft).toBe("#39b5ef1a");
     expect(t.needLine).toBe("#39b5ef66");
-    expect(t.needInk).toBe("#0D0B09");
+    expect(t.needInk).toBe("#000000");
     expect(contrast(t.needText, DARK_SURFACE)).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -140,6 +145,19 @@ describe("AppearanceStore", () => {
     expect(writes).toEqual([]);
   });
 
+  it("previews a highlight while dragging without keeping it", () => {
+    const { prefs, writes } = fakePrefs();
+    const store = new AppearanceStore(prefs);
+    let calls = 0;
+    store.subscribe(() => calls++);
+    store.previewHighlight("#FF7A1F");
+    expect(calls).toBe(1);
+    expect(store.state.highlight).toBe("#ff7a1f");
+    expect(writes).toEqual([]);
+    store.previewHighlight("nope");
+    expect(calls).toBe(1);
+  });
+
   it("sets the theme", () => {
     const { prefs, writes } = fakePrefs();
     const store = new AppearanceStore(prefs);
@@ -162,6 +180,14 @@ describe("resolveScheme", () => {
   });
 });
 
+describe("nativeScheme", () => {
+  it("pins native UI to Dark or Light, and lets System follow the phone", () => {
+    expect(nativeScheme("dark")).toBe("dark");
+    expect(nativeScheme("light")).toBe("light");
+    expect(nativeScheme("system")).toBe("unspecified");
+  });
+});
+
 describe("paletteFor", () => {
   it("draws dark in warm graphite with ink actions", () => {
     const p = paletteFor("dark", "#39b5ef");
@@ -171,7 +197,7 @@ describe("paletteFor", () => {
       accent: "#F2F0EC",
       accentInk: "#0F0E0C",
       need: "#39b5ef",
-      needInk: "#0D0B09",
+      needInk: "#000000",
       done: "#6AC48C",
       err: "#F0646F",
     });

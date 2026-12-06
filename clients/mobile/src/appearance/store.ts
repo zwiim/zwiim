@@ -34,6 +34,15 @@ export class AppearanceStore {
     if (highlight) this.#set({ ...this.#state, highlight }, true);
   }
 
+  /**
+   * Shows a highlight without keeping it: the picker while a finger drags.
+   * Keeping only the final color means writes can't land out of order.
+   */
+  previewHighlight(hex: string): void {
+    const highlight = normalizeHex(hex);
+    if (highlight) this.#set({ ...this.#state, highlight }, false);
+  }
+
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);

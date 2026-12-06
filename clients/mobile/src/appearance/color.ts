@@ -144,6 +144,11 @@ export function resolveScheme(choice: ThemeChoice, os: string | null | undefined
   return os === "light" ? "light" : "dark";
 }
 
+/** What native UI (keyboards, carets, alerts) is pinned to: the choice, or the phone's own under System. */
+export function nativeScheme(choice: ThemeChoice): "light" | "dark" | "unspecified" {
+  return choice === "system" ? "unspecified" : choice;
+}
+
 /** A theme's palette with the highlight's needs-you colors. */
 export function paletteFor(scheme: Scheme, highlight: string): Palette {
   return { ...(scheme === "dark" ? dark : light), ...needTokens(highlight, scheme) };
