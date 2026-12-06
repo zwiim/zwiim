@@ -143,7 +143,7 @@ async fn an_app_reaches_the_secure_origins_its_page_declared() {
         resource_domains: vec!["https://esm.sh".into()],
         ..UiCsp::default()
     };
-    let (id, _) = app_declaring(&h, conv, &declared).await;
+    let (id, connector) = app_declaring(&h, conv, &declared).await;
 
     let opened = h
         .ok("connector.ui.open", json!({ "instance_id": id }))
@@ -158,5 +158,21 @@ async fn an_app_reaches_the_secure_origins_its_page_declared() {
             "frame_domains": [],
             "base_uri_domains": [],
         })
+    );
+    // Its connector lists them, for the person to see.
+    let listed = h.ok("connector.list", json!({})).await;
+    let view = listed["connectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["connector_id"] == connector.as_str())
+        .unwrap();
+    assert_eq!(
+        view["app_sites"],
+        json!([
+            "https://draw.example",
+            "wss://live.example",
+            "https://esm.sh"
+        ])
     );
 }

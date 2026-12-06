@@ -155,9 +155,7 @@ export function Reach({
           />
         )}
         {local ? <SitesLane connector={connector} onConnector={onConnector} /> : <ServiceLane connector={connector} />}
-        {!local && ((connector.blocked_hosts?.length ?? 0) > 0 || (connector.allowed_hosts?.length ?? 0) > 0) && (
-          <SitesLane connector={connector} onConnector={onConnector} forApps />
-        )}
+        {(connector.app_sites?.length ?? 0) > 0 && <AppSitesLane sites={connector.app_sites!} />}
         <KeysLane connector={connector} runner={runner} onConnector={onConnector} onTools={onTools} />
         <Lane kind="agents" title="Agents" summary={where}>
           <Item title="Allowed in">
@@ -202,26 +200,17 @@ export function Reach({
 }
 
 /**
- * Where a local connector's server may connect, or with `forApps` where a
- * remote connector's MCP Apps may (its server never goes there). It starts
- * with nowhere: the sites allowed are listed with Remove, and the ones it
- * tried and was refused are folded under one line with Review, each then
- * with Allow.
+ * Where a local connector's server may connect. It starts with nowhere: the
+ * sites allowed are listed with Remove, and the ones it tried and was refused
+ * are folded under one line with Review, each then with Allow.
  */
-function SitesLane({
-  connector,
-  onConnector,
-  forApps = false,
-}: {
-  connector: Connector;
-  onConnector(c: Connector): void;
-  forApps?: boolean;
-}) {
+function SitesLane({ connector, onConnector }: { connector: Connector; onConnector(c: Connector): void }) {
   const controller = useController();
   const online = useOnline();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  const local = connector.local!;
   const id = connector.connector_id;
 
   async function change(origin: string, allow: boolean) {
@@ -236,23 +225,14 @@ function SitesLane({
     setBusy(null);
   }
 
-  const blocked = connector.blocked_hosts ?? connector.local?.blocked_hosts ?? [];
-  const allowed = connector.allowed_hosts ?? connector.local?.allowed_hosts ?? [];
+  const blocked = local.blocked_hosts;
+  const allowed = local.allowed_hosts;
   const tried = blocked.length === 1 ? "1 site tried and was blocked" : `${blocked.length} sites tried and were blocked`;
-  const only = `Only ${allowed.length === 1 ? "this one" : `these ${allowed.length}`}`;
   return (
     <Lane
       kind="sites"
-      title={forApps ? "App sites" : "Sites"}
-      summary={
-        forApps
-          ? allowed.length
-            ? `${only}, for its apps. Apps opened next reach them`
-            : "None allowed for its apps"
-          : allowed.length
-            ? `${only}. Changes apply when it next starts`
-            : "None allowed"
-      }
+      title="Sites"
+      summary={allowed.length ? `Only ${allowed.length === 1 ? "this one" : `these ${allowed.length}`}. Changes apply when it next starts` : "None allowed"}
     >
       {allowed.map((origin) => (
         <Item key={origin} testId={`allowed-${origin}`} title={<span className="font-mono">{hostOf(origin)}</span>}>
@@ -305,7 +285,7 @@ function SitesLane({
 function ServiceLane({ connector }: { connector: Connector }) {
   const keyed = connector.credentials !== null;
   return (
-    <Lane kind="sites" title="Sites" summary="Only these. Nothing else is reachable">
+    <Lane kind="sites" title="Sites" summary="Only these, for its server">
       {connector.endpoints.map((e) => (
         <Item
           key={e.origin}
@@ -314,6 +294,18 @@ function ServiceLane({ connector }: { connector: Connector }) {
         />
       ))}
       <Item title={<span className="font-mono">{connector.url}</span>} detail="Its MCP server, reached through the Host" />
+    </Lane>
+  );
+}
+
+/** The sites a connector's apps load from, as its server declared them: nothing to allow. */
+function AppSitesLane({ sites }: { sites: readonly string[] }) {
+  return (
+    <Lane kind="sites" title="App sites" summary="Its apps load from these, as its server declares">
+      {/* One row a host, its https and wss the same site to a person. */}
+      {[...new Set(sites.map(hostOf))].map((host) => (
+        <Item key={host} title={<span className="font-mono">{host}</span>} />
+      ))}
     </Lane>
   );
 }

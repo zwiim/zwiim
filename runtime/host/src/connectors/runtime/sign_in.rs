@@ -119,7 +119,7 @@ impl Connectors {
         self.sign_in_cancel(id).await;
 
         let network = definition.security.network_class;
-        let mut rules = store::service_rules(&self.db, id).await?;
+        let mut rules = store::endpoint_rules(&self.db, id).await?;
         let guard = self.factory.guard(rules.clone());
         let challenge = challenge(&guard, &resource).await?;
         let found = answered(oauth::discover(

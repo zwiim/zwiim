@@ -598,7 +598,7 @@ async fn a_blocked_host_is_listed_and_allowing_it_moves_it_to_allowed() {
 }
 
 #[tokio::test]
-async fn a_remote_connector_allows_hosts_for_its_apps_and_has_no_local_part() {
+async fn a_remote_connector_takes_no_allowed_host_and_has_no_local_part() {
     let rig = rig(None).await;
     let created = rig
         .h
@@ -609,31 +609,18 @@ async fn a_remote_connector_allows_hosts_for_its_apps_and_has_no_local_part() {
         .await;
     let remote = &created["connector"];
     assert_eq!(remote["local"], Value::Null);
-    assert_eq!(remote["blocked_hosts"], json!([]));
-    assert_eq!(remote["allowed_hosts"], json!([]));
     let id = remote["connector_id"].as_str().unwrap();
-    // An MCP App of it was refused a host.
-    store::record_blocked(&rig.h.state.db.conn, id, "https://a.example")
-        .await
-        .unwrap();
-    let listed = rig.h.ok("connector.list", json!({})).await;
-    assert_eq!(
-        listed["connectors"][0]["blocked_hosts"][0]["origin"],
-        "https://a.example"
-    );
-    let allowed = rig
+    let (status, code) = rig
         .h
-        .ok(
+        .err(
             "connector.endpoint.allow",
             json!({ "connector_id": id, "origin": "https://a.example" }),
         )
         .await;
-    assert_eq!(allowed["connector"]["blocked_hosts"], json!([]));
     assert_eq!(
-        allowed["connector"]["allowed_hosts"],
-        json!(["https://a.example"])
+        (status, code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_input")
     );
-    assert_eq!(allowed["connector"]["local"], Value::Null);
     let (status, code) = rig
         .h
         .err(

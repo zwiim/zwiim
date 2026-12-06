@@ -987,11 +987,9 @@ use serde::{Deserialize, Serialize};
 /// app's `tools/call` or `resources/read` to its own connector, answered as
 /// MCP answers it; a tool call is decided as the agent's are, through the
 /// chat's running session (`session_not_live` without one), and only for
-/// tools the server shares with apps; a paired device is refused. A host an app is
-/// refused lands in its connector's `blocked_hosts`, now on every connector
-/// beside `allowed_hosts`, and `connector.endpoint.allow` takes a remote
-/// connector too: its origin is for that connector's apps alone, never its
-/// server's own requests. Apps go with their
+/// tools the server shares with apps; a paired device is refused. A
+/// connector's view gains `app_sites`: the secure origins its apps' pages
+/// declared, which they reach. Apps go with their
 /// session and their connector. The capability is advertised on macOS, the
 /// only desktop that can show them yet.
 pub const PROTOCOL_REVISION: u32 = 63;

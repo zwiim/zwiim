@@ -93,12 +93,9 @@ pub struct ConnectorView {
     pub enabled: bool,
     /// What only a local connector has (revision 62); null for a remote one.
     pub local: Option<LocalView>,
-    /// Origins its server or its MCP Apps tried to reach and were refused,
-    /// latest first (revision 63; `local.blocked_hosts` is the same list).
-    pub blocked_hosts: Vec<BlockedHostView>,
-    /// Origins the user allowed it to reach, beside its definition's own. A
-    /// remote connector's are for its MCP Apps alone (revision 63).
-    pub allowed_hosts: Vec<String>,
+    /// The sites its MCP Apps reach: each secure origin their pages
+    /// declared, in the order first shown (revision 63).
+    pub app_sites: Vec<String>,
 }
 
 /// An npm or PyPI package, without the hashes the Host pins it by.
@@ -265,7 +262,6 @@ async fn local_view(
     stdio: &StdioRuntime,
     slots: &[FolderSlot],
     auth: &Auth,
-    (blocked_hosts, allowed_hosts): (Vec<BlockedHostView>, Vec<String>),
 ) -> Result<LocalView, ZwiimError> {
     let approved = store::folders(conn, id).await.map_err(internal)?;
     let folders = slots
@@ -280,6 +276,7 @@ async fn local_view(
             }
         })
         .collect();
+    let (blocked_hosts, allowed_hosts) = hosts(conn, id).await?;
     let (mut install, mut install_error, mut runtime_needed) = ("none", None, None);
     if let Some(local) = local {
         match local.install_state(id).await {
@@ -380,7 +377,9 @@ pub async fn view_in(
         ),
         Auth::None | Auth::Oauth { .. } => None,
     };
-    let (blocked_hosts, allowed_hosts) = hosts(conn, &connector.id).await?;
+    let app_sites = crate::connectors::ui::app_sites(conn, &connector.id)
+        .await
+        .map_err(internal)?;
     let local_view = match &definition.runtime {
         Runtime::McpStdio(stdio) => Some(
             local_view(
@@ -390,7 +389,6 @@ pub async fn view_in(
                 stdio,
                 &definition.security.filesystem,
                 &definition.auth,
-                (blocked_hosts.clone(), allowed_hosts.clone()),
             )
             .await?,
         ),
@@ -423,8 +421,7 @@ pub async fn view_in(
         tools_used: store::used(&tools),
         enabled: connector.enabled,
         local: local_view,
-        blocked_hosts,
-        allowed_hosts,
+        app_sites,
     })
 }
 
@@ -1962,11 +1959,10 @@ async fn endpoint_change(
 }
 
 /// `connector.endpoint.allow {connector_id, origin}` → `{connector}`: lets a
-/// local connector's server, or a connector's MCP Apps, reach `origin` (a refused one from its
+/// local connector's server reach `origin` (a refused one from its
 /// `blocked_hosts`), from its next connection on, without credentials. The
-/// origin leaves `blocked_hosts` and is listed in `allowed_hosts`. A remote
-/// connector's is for its MCP Apps alone: its server's own requests never go
-/// there. Only on the Host itself: it
+/// origin leaves `blocked_hosts` and is listed in `allowed_hosts`. Only a
+/// local connector takes one (`invalid_input`). Only on the Host itself: it
 /// decides where a program may connect.
 pub async fn connector_endpoint_allow(
     Extension(state): Extension<Arc<AppState>>,

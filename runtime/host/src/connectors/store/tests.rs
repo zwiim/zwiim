@@ -7,9 +7,9 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use super::{
     allow_endpoint, allowed_hosts, blocked_hosts, connector, connectors, create_connector,
     definition, endpoint_rules, folders, lock, record_blocked, record_revocation, remove_allowed,
-    save_definition, save_discovered_endpoints, save_lock, save_tool_snapshot, service_rules,
-    set_folders, set_status, switch_to_oauth, tools, ApprovedFolder, ConnectorStatus,
-    CredentialStore, RevocationStep, SnapshotChanges, StoreError, MAX_BLOCKED_HOSTS,
+    save_definition, save_discovered_endpoints, save_lock, save_tool_snapshot, set_folders,
+    set_status, switch_to_oauth, tools, ApprovedFolder, ConnectorStatus, CredentialStore,
+    RevocationStep, SnapshotChanges, StoreError, MAX_BLOCKED_HOSTS,
 };
 use crate::connectors::definition::{
     from_user, Auth, Endpoint, FolderSlot, Package, Purpose, Runtime, StateScope, StdioRuntime,
@@ -815,16 +815,11 @@ async fn allowed_host_is_an_endpoint_rule() {
         ["https://api.github.com"]
     );
 
-    // A local connector's server reaches what the user allowed.
-    assert_eq!(service_rules(&db.conn, &id).await.unwrap(), rules);
-
-    // A private address needs a local connector.
+    // A private address needs a local connector, and a remote connector takes none.
     let err = allow_endpoint(&db.conn, &id, "http://127.0.0.1:9")
         .await
         .unwrap_err();
     assert!(matches!(err, StoreError::Definition(_)), "{err:?}");
-    // A remote connector's allowed host is for its MCP Apps alone: its
-    // server's own requests never go there.
     let remote = {
         let def_id = stored(&db, "Linear").await;
         create_connector(&db.conn, &def_id, "Work", CredentialStore::Keychain)
@@ -832,19 +827,10 @@ async fn allowed_host_is_an_endpoint_rule() {
             .unwrap()
             .id
     };
-    let own = endpoint_rules(&db.conn, &remote).await.unwrap();
-    allow_endpoint(&db.conn, &remote, "https://esm.sh")
+    let err = allow_endpoint(&db.conn, &remote, "https://api.github.com")
         .await
-        .unwrap();
-    assert_eq!(
-        allowed_hosts(&db.conn, &remote).await.unwrap(),
-        ["https://esm.sh"]
-    );
-    assert_eq!(endpoint_rules(&db.conn, &remote).await.unwrap().len(), 2);
-    assert_eq!(service_rules(&db.conn, &remote).await.unwrap(), own);
-    remove_allowed(&db.conn, &remote, "https://esm.sh")
-        .await
-        .unwrap();
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Definition(_)), "{err:?}");
 
     remove_allowed(&db.conn, &id, "https://api.github.com")
         .await

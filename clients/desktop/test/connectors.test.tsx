@@ -753,25 +753,19 @@ describe("ConnectorsDialog", () => {
     expect(sites.getByText("https://mcp.linear.app/mcp")).toBeTruthy();
   });
 
-  it("lists what a remote connector's apps were refused, and Allow lets one through for them", async () => {
-    const refused = [{ origin: "https://cdn.example", count: 2, last_at: "2026-12-05T10:00:00Z" }];
-    const { t, state } = connectorHost({ connectors: [connector({ blocked_hosts: refused, allowed_hosts: [] })] });
-    t.handlers["connector.endpoint.allow"] = (p: { origin: string }) => {
-      state.connectors = [connector({ blocked_hosts: [], allowed_hosts: [p.origin] })];
-      return { connector: state.connectors[0] };
-    };
+  it("lists the sites its apps load from, with nothing to allow", async () => {
+    const { t } = connectorHost({
+      connectors: [connector({ app_sites: ["https://esm.sh", "https://live.example", "wss://live.example"] })],
+    });
     await mount(t, "dialog", "closed");
     const apps = within(screen.getByRole("region", { name: "App sites" }));
-    fireEvent.click(apps.getByRole("button", { name: "Review" }));
-    fireEvent.click(apps.getByRole("button", { name: "Allow cdn.example" }));
-    await tick();
-    expect(ops(t, "connector.endpoint.allow")).toEqual([{ connector_id: "c1", origin: "https://cdn.example" }]);
-    expect(screen.getByTestId("allowed-https://cdn.example").textContent).toContain("cdn.exampleRemove");
-  });
+    expect(apps.getByText("esm.sh")).toBeTruthy();
+    expect(apps.getAllByText("live.example")).toHaveLength(1);
+    expect(apps.queryByRole("button")).toBeNull();
+    cleanup();
 
-  it("shows no app sites for a remote connector whose apps were refused nothing", async () => {
-    const { t } = connectorHost({ connectors: [connector({ blocked_hosts: [], allowed_hosts: [] })] });
-    await mount(t, "dialog", "closed");
+    const none = connectorHost();
+    await mount(none.t, "dialog", "closed");
     expect(screen.queryByRole("region", { name: "App sites" })).toBeNull();
   });
 

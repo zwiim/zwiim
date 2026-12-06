@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, Order, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -283,6 +283,37 @@ pub fn allowed_csp(declared: &UiCsp) -> UiCsp {
         frame_domains: keep(&declared.frame_domains),
         base_uri_domains: keep(&declared.base_uri_domains),
     }
+}
+
+/// The sites connector `id`'s apps reach: each secure origin their pages
+/// declared, in the order the apps were first shown.
+pub async fn app_sites(conn: &DatabaseConnection, id: &str) -> Result<Vec<String>, UiError> {
+    let kept: Vec<Option<String>> = connector_ui_instance::Entity::find()
+        .select_only()
+        .column(connector_ui_instance::Column::CspJson)
+        .filter(connector_ui_instance::Column::ConnectorId.eq(id))
+        .order_by_asc(connector_ui_instance::Column::CreatedAt)
+        .into_tuple()
+        .all(conn)
+        .await?;
+    let mut sites: Vec<String> = Vec::new();
+    for csp in kept {
+        let csp = allowed_csp(&csp_of(csp.as_deref())?);
+        for site in [
+            csp.connect_domains,
+            csp.resource_domains,
+            csp.frame_domains,
+            csp.base_uri_domains,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !sites.contains(&site) {
+                sites.push(site);
+            }
+        }
+    }
+    Ok(sites)
 }
 
 #[cfg(test)]

@@ -415,10 +415,6 @@ pub async fn endpoint_rules(
         .order_by_asc(connector_endpoint::Column::Id)
         .all(conn)
         .await?;
-    rules_of(rows)
-}
-
-fn rules_of(rows: Vec<connector_endpoint::Model>) -> Result<Vec<EndpointRule>, StoreError> {
     rows.into_iter()
         .map(|row| {
             let class: NetworkClass = parse_name(&row.network_class)?;
@@ -1076,6 +1072,11 @@ pub async fn allow_endpoint(
     let definition = definition(&txn, &current.definition_id)
         .await?
         .ok_or_else(|| StoreError::DefinitionNotFound(current.definition_id.clone()))?;
+    if !matches!(definition.runtime, Runtime::McpStdio(_)) {
+        return Err(
+            DefinitionError::Invalid("only a local connector takes allowed hosts".into()).into(),
+        );
+    }
     let class = definition.security.network_class;
     EndpointRule::new(origin, false, class).map_err(DefinitionError::Endpoint)?;
     let origin_text = normal_origin(origin)?;
@@ -1105,26 +1106,6 @@ pub async fn allow_endpoint(
         .await?;
     txn.commit().await?;
     Ok(())
-}
-
-/// What connector `id`'s server is reached under: its endpoint rules. A
-/// remote connector's user-allowed hosts are for its MCP Apps alone, so the
-/// Host's own requests to its server never go there.
-pub async fn service_rules(
-    conn: &DatabaseConnection,
-    id: &str,
-) -> Result<Vec<EndpointRule>, StoreError> {
-    let current = connector_in(conn, id).await?;
-    let definition = definition(conn, &current.definition_id)
-        .await?
-        .ok_or_else(|| StoreError::DefinitionNotFound(current.definition_id.clone()))?;
-    let mut rows = connector_endpoint::Entity::find()
-        .filter(connector_endpoint::Column::ConnectorId.eq(id))
-        .order_by_asc(connector_endpoint::Column::Id);
-    if !matches!(definition.runtime, Runtime::McpStdio(_)) {
-        rows = rows.filter(connector_endpoint::Column::Source.ne(USER_SOURCE));
-    }
-    rules_of(rows.all(conn).await?)
 }
 
 /// The origins the user allowed connector `id` to reach, in the order they
