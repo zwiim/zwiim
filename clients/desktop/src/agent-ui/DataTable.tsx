@@ -1,8 +1,9 @@
 /**
  * The Agent UI catalog's Table: columns over a list of row objects, drawn
  * with TanStack Table and shadcn's table parts. A header click sorts by its
- * column (ascending, descending, then the agent's order); the header stays in
- * view while the rows scroll.
+ * column (ascending, descending, then the agent's order). The chat scrolls
+ * its rows: a scroll box of its own inside the card leaves stray scrollbars
+ * and late paints in WebKit.
  */
 import { useMemo, useState } from "react";
 import {
@@ -80,8 +81,8 @@ export function DataTable({ c, scope }: { c: A2uiComponent; scope?: Scope }) {
   });
 
   return (
-    <Table containerClassName="max-h-96">
-      <TableHeader className="bg-muted sticky top-0 z-10">
+    <Table>
+      <TableHeader className="bg-muted">
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id} className="hover:bg-transparent">
             {group.headers.map((header) => {

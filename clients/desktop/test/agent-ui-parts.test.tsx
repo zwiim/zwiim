@@ -348,6 +348,16 @@ describe("tables", () => {
   const order = () => screen.getAllByRole("row").slice(1).map((r) => r.querySelector("td")!.textContent);
   const header = () => screen.getByRole("columnheader", { name: /Price/ });
 
+  // WebKit leaves a scroll box's scrollbars over the chat when it is nested in the card's rounded clip
+  // with a pinned header, and paints its rows late. The chat scrolls a table; the table only slides sideways.
+  it("scrolls only sideways inside the card, with nothing pinned", () => {
+    const { container } = draw([priceTable()], { rows });
+    const box = container.querySelector("[data-slot=table-container]")!;
+    expect(box.className).toContain("overflow-x-auto");
+    expect(box.className).not.toMatch(/(^|\s)(overflow-auto|overflow-y-auto|max-h-)/);
+    expect(container.querySelector(".sticky")).toBeNull();
+  });
+
   it("sorts by a column: ascending, descending, then the agent's order", () => {
     draw([priceTable()], { rows });
     expect(order()).toEqual(["A", "B", "C", "D", "E"]);

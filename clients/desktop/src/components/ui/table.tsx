@@ -2,10 +2,10 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-/** A data table's parts: plain table elements in Zwiim's type and borders. The box scrolls both ways. */
-function Table({ className, containerClassName, ...props }: React.ComponentProps<"table"> & { containerClassName?: string }) {
+/** A data table's parts: plain table elements in Zwiim's type and borders. A wide table slides sideways in its box. */
+function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
-    <div data-slot="table-container" className={cn("relative w-full overflow-auto rounded-control border", containerClassName)}>
+    <div data-slot="table-container" className="relative w-full overflow-x-auto rounded-control border">
       <table data-slot="table" className={cn("text-ui w-full border-collapse", className)} {...props} />
     </div>
   );
