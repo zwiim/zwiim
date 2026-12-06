@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { withAlpha } from "../appearance/color";
 import { tabBarBottom } from "./floating";
-import { fixed, fonts, radius, space, tabBar, type } from "./tokens";
+import { FLOATING_SHADOW, fonts, radius, space, tabBar, type } from "./tokens";
 import { useScheme, useTheme } from "./theme";
 
 const ICON_SIZE = 22;
@@ -37,7 +37,7 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
   if (useKeyboardShown()) return null;
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { bottom: tabBarBottom(insets.bottom) }]}>
-      <View style={[styles.bar, { borderColor: theme.lineStrong }]}>
+      <View accessibilityRole="tablist" style={[styles.bar, { borderColor: theme.lineStrong }]}>
         {/* Clipped apart from the bar, so the bar keeps its shadow on iOS. */}
         <View style={styles.clip}>
           <BlurView tint={scheme} intensity={tabBar.blur} style={StyleSheet.absoluteFill} />
@@ -56,7 +56,8 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
           return (
             <Pressable
               key={route.key}
-              accessibilityRole="tab"
+              // iOS has no tab trait; React Navigation's own bar uses button there too.
+              accessibilityRole={Platform.OS === "ios" ? "button" : "tab"}
               accessibilityState={{ selected }}
               accessibilityLabel={badge ? `${label}, ${badge}` : label}
               testID={options.tabBarButtonTestID}
@@ -91,11 +92,7 @@ const styles = StyleSheet.create({
     padding: tabBar.pad,
     borderRadius: radius.full,
     borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: fixed.black,
-    shadowOpacity: 0.25,
-    shadowRadius: 15,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 8,
+    ...FLOATING_SHADOW,
   },
   clip: { ...StyleSheet.absoluteFill, borderRadius: radius.full, overflow: "hidden" },
   item: {

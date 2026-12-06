@@ -133,6 +133,8 @@ export function SessionsTab() {
         {body}
         {sheetItem ? (
           <RequestSheet
+            // One sheet per request, so a draft (plan feedback, picks) never carries over.
+            key={requestKey(sheetItem)}
             visible={shown !== null}
             onClose={() => setReviewing(null)}
             session_id={sheetItem.session_id}

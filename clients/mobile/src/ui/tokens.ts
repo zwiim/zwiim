@@ -168,6 +168,18 @@ export const motion = { micro: 80, short: 180, medium: 280 } as const;
 /** The floating pill tab bar (DESIGN.md, Information Architecture): item size, inner padding, gap, fill alpha over the blur, blur intensity. */
 export const tabBar = { itemWidth: 84, itemHeight: 54, pad: 5, gap: 2, alpha: 0.78, blur: 40 } as const;
 
+/** The shadow under surfaces that float over content (the tab bar, the review bar). */
+export const FLOATING_SHADOW = {
+  shadowColor: fixed.black,
+  shadowOpacity: 0.28,
+  shadowRadius: 15,
+  shadowOffset: { width: 0, height: 9 },
+  elevation: 8,
+} as const;
+
+/** A list row's height (DESIGN.md, rows ≥52pt). */
+export const ROW_MIN_HEIGHT = 56;
+
 /** A pressed control dims to this. */
 export const PRESSED_OPACITY = 0.8;
 /** A pressed button shrinks to this, as feedback under the thumb. */

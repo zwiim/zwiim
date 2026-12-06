@@ -21,7 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LucideIcon } from "lucide-react-native";
 import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons";
-import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, space, type } from "./tokens";
+import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, space, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
 
@@ -616,10 +616,10 @@ const styles = StyleSheet.create({
     paddingTop: space.xl,
     paddingBottom: space.sm,
   },
-  sessionRow: { minHeight: 56, paddingHorizontal: space.lg, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: space.md },
+  sessionRow: { minHeight: ROW_MIN_HEIGHT, paddingHorizontal: space.lg, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: space.md },
   rowTitle: { fontFamily: fonts.sansMedium },
   needsYouRow: {
-    minHeight: 56,
+    minHeight: ROW_MIN_HEIGHT,
     marginHorizontal: space.md,
     marginBottom: space.sm,
     paddingHorizontal: space.md,
@@ -680,7 +680,7 @@ const styles = StyleSheet.create({
   skeletonLine: { height: 14, borderRadius: radius.sm },
   empty: { paddingHorizontal: space.lg, paddingVertical: space.xxl, gap: space.sm },
   screenHeader: {
-    minHeight: 56,
+    minHeight: ROW_MIN_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: space.sm,

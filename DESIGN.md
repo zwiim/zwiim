@@ -224,7 +224,7 @@ Launch
 - The tab bar floats (2026-12-06): a centered pill above the home indicator
   (or 12pt up without one), padding 5, gap 2, items 84×54 with full radius,
   icon 22, label 11 semibold. Fill `raised` at 78% over a blur (Android without
-  blur: the fill alone), `line2` hairline ring, a soft shadow. The selected tab
+  blur: the fill alone), `lineStrong` hairline ring, a soft shadow. The selected tab
   sits on `raised` in `fg`, the others `mut`. It hides while the keyboard is up.
   Tab content keeps room under it so the last row scrolls clear.
 - A **Host bar** sits at the top of every tab: host dot, host name, path pill, `▾`.
@@ -360,7 +360,7 @@ Approved layout (variant A):
   "Review all ›" in `need` on `need-ink`; the whole bar is the touch target.
   The tab's content keeps room for it.
 - **Queue sheet** (from the bar): progress segments (4pt, gap 4; answered and
-  current `need`, the rest `line2`), "k of N", then the current request: agent ·
+  current `need`, the rest `lineStrong`), "k of N", then the current request: agent ·
   workspace and "Waiting 4m" in `need-text`, the session title, what it asks
   (`title`), the kind's body (command, diffs, plan, question picker, connector
   preview), "Open the session ›", and the kind's own answers, exactly as the
@@ -758,7 +758,7 @@ A watching surface first, an input surface second.
   shows "Exited · output kept on {Host}" in place of the input bar and a
   **Close** action.
 
-### 8. Host tab
+### 8. Host tab (Mac)
 
 Labelled **Mac** in the tab bar and its title (2026-12-06). Secondary settings,
 grouped list:

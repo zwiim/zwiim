@@ -14,11 +14,11 @@ import { queueView, requestKey, reviewBarText, syncQueue, type Waiting } from ".
 import { Button, Sheet, T } from "../ui/components";
 import { ChevronRight, Icon } from "../ui/icons";
 import { TAB_BAR_HEIGHT, tabBarBottom } from "../ui/floating";
-import { fixed, fonts, radius, space } from "../ui/tokens";
+import { FLOATING_SHADOW, fonts, motion, PRESSED_OPACITY, radius, space } from "../ui/tokens";
+import { COPY } from "../constants";
 import { useTheme } from "../ui/theme";
 import { RequestBody, RequestControls, useRespond } from "./requests";
 
-const REVIEW_ALL = "Review all";
 /** The request titles' line on the bar, dimmed against its title. */
 const LINE_OPACITY = 0.75;
 
@@ -39,7 +39,7 @@ export function ReviewBar({
     <Pressable
       testID="review-all"
       accessibilityRole="button"
-      accessibilityLabel={`${title}. ${line}. ${REVIEW_ALL}`}
+      accessibilityLabel={`${title}. ${line}. ${COPY.reviewAll}`}
       onPress={onPress}
       onLayout={onLayout}
       style={({ pressed }) => [
@@ -61,7 +61,7 @@ export function ReviewBar({
       </View>
       <View style={[styles.go, { backgroundColor: theme.needInk }]}>
         <T variant="callout" color={theme.need} style={styles.goText}>
-          {REVIEW_ALL}
+          {COPY.reviewAll}
         </T>
         <Icon icon={ChevronRight} color={theme.need} size={16} />
       </View>
@@ -168,12 +168,18 @@ function QueueCard({
   const { sending, error, send } = useRespond(item.session_id, item.request.request_id, hostName, onClose);
   const answer = (a: Parameters<typeof send>[0], key: string) => void send(a, key);
   const meta = [item.agent, item.workspace].filter(Boolean).join(" · ");
+  // A tap meant for the request that just left must not land on this one.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setReady(true), motion.short);
+    return () => clearTimeout(t);
+  }, []);
   const openSession = () => {
     onClose();
     nav.navigate("Session", { session_id: item.session_id });
   };
   return (
-    <View style={styles.card}>
+    <View style={styles.card} pointerEvents={ready ? "auto" : "none"}>
       <View style={styles.meta}>
         <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
           {meta || "agent"}
@@ -209,7 +215,7 @@ function QueueCard({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   tabular: { fontVariant: ["tabular-nums"] },
-  pressed: { opacity: 0.9 },
+  pressed: { opacity: PRESSED_OPACITY },
   bar: {
     position: "absolute",
     left: space.lg,
@@ -221,12 +227,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingRight: 10,
     paddingLeft: space.lg,
-    borderRadius: 20,
-    shadowColor: fixed.black,
-    shadowOpacity: 0.3,
-    shadowRadius: 15,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 8,
+    borderRadius: radius.sheet,
+    ...FLOATING_SHADOW,
   },
   barText: { flex: 1, minWidth: 0 },
   barTitle: { fontFamily: fonts.sansSemi },
@@ -240,13 +242,14 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   goText: { fontFamily: fonts.sansSemi },
-  sheet: { gap: space.md },
+  // Everything above the answers gives way first, so they stay on screen.
+  sheet: { gap: space.md, flexShrink: 1 },
   progress: { flexDirection: "row", gap: space.xs },
   segment: { flex: 1, height: 4, borderRadius: 2 },
-  card: { gap: space.sm },
+  card: { gap: space.sm, flexShrink: 1 },
   meta: { flexDirection: "row", alignItems: "center", gap: space.sm },
   sessionTitle: { fontFamily: fonts.sansSemi },
-  body: { flexGrow: 0 },
+  body: { flexGrow: 0, flexShrink: 1 },
   bodyContent: { gap: space.md },
   clear: { gap: space.sm, paddingVertical: space.lg },
 });

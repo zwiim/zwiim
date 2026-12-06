@@ -29,7 +29,7 @@ import { Banner, Button, EmptyState, ScreenHeader, Sheet, T } from "../ui/compon
 import { useCharWidth, WideList } from "../ui/code";
 import { ArrowUp, ChevronRight, ChevronUp, Icon } from "../ui/icons";
 import { KeysRow, TERM_LINE_HEIGHT, TermRow, type TermKey } from "../ui/terminal";
-import { fonts, MONO_MAX_SCALE, PRESSED_OPACITY, radius, space, type } from "../ui/tokens";
+import { fonts, MONO_MAX_SCALE, PRESSED_OPACITY, radius, ROW_MIN_HEIGHT, space, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
@@ -367,7 +367,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   dim: { opacity: 0.6 },
   dock: {
-    minHeight: 56,
+    minHeight: ROW_MIN_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: space.md,
@@ -407,5 +407,5 @@ const styles = StyleSheet.create({
   inputRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
   input: { flex: 1, height: 44, borderRadius: radius.md, paddingHorizontal: space.md },
   send: { width: 44, height: 44, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
-  exited: { minHeight: 56, justifyContent: "center", paddingHorizontal: space.lg, borderTopWidth: StyleSheet.hairlineWidth },
+  exited: { minHeight: ROW_MIN_HEIGHT, justifyContent: "center", paddingHorizontal: space.lg, borderTopWidth: StyleSheet.hairlineWidth },
 });

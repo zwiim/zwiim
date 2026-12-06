@@ -25,6 +25,7 @@ export const COPY = {
   rename: "Rename",
   resetToHere: "Reset to here",
   retry: "Retry",
+  reviewAll: "Review all",
   searchWorkspaces: "Search workspaces",
   send: "Send",
   share: "Share",
