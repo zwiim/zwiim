@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ZwiimClientError, type Compatibility, type PrState, type WorkspaceInfo } from "@zwiim/sdk";
+import { ZwiimClientError, type Compatibility, type ConflictView, type PrCheckItem, type PrState, type WorkspaceInfo } from "@zwiim/sdk";
 import {
   checksLine,
   continueError,
   continueLine,
+  fixPrompt,
+  mergeNote,
   mergeError,
   offersArchive,
   offersContinue,
@@ -11,10 +13,13 @@ import {
   prBadge,
   prErrorText,
   prLabel,
+  prHeader,
   prLook,
+  prPanelActions,
   resolveError,
   stopResolveError,
   shortSha,
+  withPrompt,
 } from "../src/host/pr";
 
 const pr = (extra: Partial<PrState> = {}): PrState => ({
@@ -242,5 +247,92 @@ describe("continuing after a merge", () => {
     );
     expect(continueError(err("network"), 12, "Studio Mac")).toBe("Not connected to Studio Mac. Try again when it's back.");
     expect(continueError(new Error("boom"), 12, "Studio Mac")).toBe("Couldn't continue. Try again.");
+  });
+});
+
+const failedCheck = (name: string): PrCheckItem => ({ name, workflow: "ci", state: "failed", link: null });
+const conflicts = (resolve: boolean): ConflictView => ({
+  line: "2 files conflict with main",
+  files: ["a.ts", "b.ts"],
+  resolve: resolve ? ({ state: "ready", session_id: "s1" } as ConflictView["resolve"]) : null,
+});
+
+describe("prHeader", () => {
+  it("shows the PR and its checks, breathing while they run", () => {
+    expect(prHeader(pr(), null, false, true)).toEqual({
+      pill: { text: "PR #12 · Checks running", tone: "work", breathing: true },
+      tool: "PR #12",
+    });
+    expect(prHeader(pr({ checks: checks({ failed: 1 }) }), null, false, true).pill).toEqual({
+      text: "PR #12 · Checks failed",
+      tone: "err",
+      breathing: false,
+    });
+    expect(prHeader(pr({ state: "merged" }), null, false, true).pill).toMatchObject({ text: "PR #12 · Merged", tone: "done" });
+  });
+
+  it("shows conflicts without a PR, and the PR over its conflicts", () => {
+    expect(prHeader(null, conflicts(true), false, true)).toEqual({
+      pill: { text: "⚠ Conflicts", tone: "err", breathing: false },
+      tool: "Branch",
+    });
+    expect(prHeader(pr(), conflicts(true), false, true)).toMatchObject({ tool: "PR #12", pill: { text: "PR #12 · Checks running" } });
+  });
+
+  it("leads to the PR panel for an error alone, and to nothing without one", () => {
+    expect(prHeader(null, null, true, true)).toEqual({ pill: null, tool: "PR" });
+    expect(prHeader(null, null, false, true)).toEqual({ pill: null, tool: null });
+  });
+});
+
+describe("prPanelActions", () => {
+  const host: Compatibility = { status: "compatible", hostRevision: 23, capabilities: ["git.pr_auto_merge"] };
+  const passing = pr({ checks: checks({ pending: 0, passed: 2 }) });
+  const failing = pr({
+    checks: checks({ pending: 0, failed: 1, items: [failedCheck("lint")] }),
+    merge: { allowed: false, status: "blocked", reason: "Checks failed", method: "squash", methods: ["squash"], auto: null, auto_available: true },
+  });
+
+  it("offers Merge when GitHub would merge it now", () => {
+    expect(prPanelActions(passing, true, host, null, true)).toEqual({ merge: true, auto: null, fix: false, resolve: false });
+  });
+
+  it("offers the fix and auto-merge when a check failed", () => {
+    expect(prPanelActions(failing, true, host, null, true)).toEqual({ merge: false, auto: "offered", fix: true, resolve: false });
+    expect(prPanelActions(failing, true, host, null, false).fix).toBe(false);
+  });
+
+  it("offers Cancel once auto-merge is on", () => {
+    const queued = pr({ merge: { ...failing.merge, auto: { method: "squash" }, auto_available: false } });
+    expect(prPanelActions(queued, true, host, null, true).auto).toBe("on");
+  });
+
+  it("leaves conflicts to their resolve buttons", () => {
+    expect(prPanelActions(failing, true, host, conflicts(true), true)).toEqual({ merge: false, auto: null, fix: false, resolve: true });
+  });
+
+  it("offers nothing once settled, and no Merge while disconnected", () => {
+    expect(prPanelActions(pr({ state: "merged" }), true, host, null, true)).toEqual({ merge: false, auto: null, fix: false, resolve: false });
+    expect(prPanelActions(passing, false, host, null, true).merge).toBe(false);
+  });
+});
+
+describe("fixPrompt", () => {
+  const withChecks = (...names: string[]) => pr({ checks: checks({ failed: names.length, items: names.map(failedCheck) }) });
+
+  it("names the failing checks once each", () => {
+    expect(fixPrompt(withChecks("lint"))).toBe("Fix the failing lint check.");
+    expect(fixPrompt(withChecks("lint", "test"))).toBe("Fix the failing lint and test checks.");
+    expect(fixPrompt(withChecks("lint", "test", "build"))).toBe("Fix the failing lint, test and build checks.");
+    expect(fixPrompt(withChecks("lint", "lint"))).toBe("Fix the failing lint check.");
+  });
+
+  it("goes after a draft, or alone in an empty composer", () => {
+    expect(withPrompt("  ", "Fix it.")).toBe("Fix it.");
+    expect(withPrompt("look at x  ", "Fix it.")).toBe("look at x\n\nFix it.");
+  });
+
+  it("says what Merge does", () => {
+    expect(mergeNote(pr())).toBe("Squash and merge into main. The branch stays.");
   });
 });
