@@ -400,6 +400,60 @@ export function SessionRow({
   );
 }
 
+/**
+ * A NEEDS YOU row (DESIGN.md, Sessions tab): the session, what its agent asks
+ * in the readable highlight shade, where it runs, and how long it has waited,
+ * on the highlight's soft fill and ring. It opens the request.
+ */
+export function NeedsYouRow({
+  title,
+  ask,
+  where,
+  wait,
+  onPress,
+  testID,
+}: {
+  title: string;
+  ask: string;
+  where: string | null;
+  wait: string;
+  onPress(): void;
+  testID?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={[title, ask, where, `waiting ${wait}`].filter(Boolean).join(", ")}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.needsYouRow,
+        { backgroundColor: theme.needSoft, borderColor: theme.needLine, opacity: pressed ? PRESSED_OPACITY : 1 },
+      ]}
+    >
+      <View style={styles.hostRowText}>
+        <T numberOfLines={1} style={styles.rowTitle}>
+          {title}
+        </T>
+        <T variant="callout" numberOfLines={1}>
+          <T variant="callout" color={theme.needText}>
+            {ask}
+          </T>
+          {where ? (
+            <T variant="monoSm" color={theme.mut}>
+              {` · ${where}`}
+            </T>
+          ) : null}
+        </T>
+      </View>
+      <T variant="monoSm" color={theme.needText} style={styles.tabular}>
+        {wait}
+      </T>
+    </Pressable>
+  );
+}
+
 /** A command or other machine text, on the `code` surface; long lines scroll sideways. */
 export function CommandBlock({ text, testID }: { text: string; testID?: string }) {
   const theme = useTheme();
@@ -564,6 +618,18 @@ const styles = StyleSheet.create({
   },
   sessionRow: { minHeight: 56, paddingHorizontal: space.lg, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: space.md },
   rowTitle: { fontFamily: fonts.sansMedium },
+  needsYouRow: {
+    minHeight: 56,
+    marginHorizontal: space.md,
+    marginBottom: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: 11,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.md,
+  },
   command: { borderRadius: radius.md, flexGrow: 0 },
   commandContent: { padding: space.md },
   button: {

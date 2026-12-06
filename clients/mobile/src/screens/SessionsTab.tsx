@@ -1,23 +1,22 @@
 // The Sessions tab (DESIGN.md, Screen 4): every session of the host, what
-// waits for the user first. NEEDS YOU cards answer a command's permission in
-// place or open the request sheet; WORKING and RECENT rows open the session;
-// `+` starts a new one.
+// waits for the user first. NEEDS YOU rows open the request sheet; WORKING
+// and RECENT rows open the session; `+` starts a new one.
 // Everything follows the host's feed and each live session's stream, so it
 // updates without a refresh and rebuilds itself after a reconnect.
 
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import type { AgentRequest } from "@zwiim/sdk";
 import { useHostState, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
-import { elapsed, sessionLook, sessionSections, type SessionItem } from "../sessions/model";
+import { elapsed, requestTitle, sessionLook, sessionSections, type SessionItem } from "../sessions/model";
+import { requestKey, sessionsSummary, type Waiting } from "../sessions/queue";
 import { currentHost } from "../services";
-import { Button, EmptyState, SectionHeader, SessionRow, SkeletonRows, T } from "../ui/components";
+import { Button, EmptyState, NeedsYouRow, SectionHeader, SessionRow, SkeletonRows, T } from "../ui/components";
 import { Icon, Plus } from "../ui/icons";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { HostFrame, useHostName } from "./HostFrame";
-import { RequestCard } from "./requests";
+import { RequestSheet } from "./requests";
 import { COPY } from "../constants";
 
 /** A row's mono meta: agent · workspace · what it is doing or its state. */
@@ -43,6 +42,13 @@ export function SessionsTab() {
   const now = useNow(sections.needsYou.length > 0 || sections.working.length > 0);
   const open = (item: SessionItem) => nav.navigate("Session", { session_id: item.session_id });
   const create = () => nav.navigate("NewSession");
+  // The request whose sheet is open, by key, so it closes once the host resolves it.
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const waiting = sections.needsYou as Waiting[];
+  const shown = waiting.find((i) => requestKey(i) === reviewing) ?? null;
+  const lastShown = useRef<Waiting | null>(null);
+  if (shown) lastShown.current = shown;
+  const sheetItem = shown ?? lastShown.current;
 
   const row = (item: SessionItem, time: string) => (
     <SessionRow
@@ -73,12 +79,15 @@ export function SessionsTab() {
         {sections.needsYou.length ? (
           <View testID="needs-you">
             <SectionHeader title="Needs you" count={sections.needsYou.length} color={theme.needText} />
-            {sections.needsYou.map((item) => (
-              <RequestCard
-                key={`${item.session_id}:${item.request!.request_id}`}
-                item={item as SessionItem & { request: AgentRequest }}
-                hostName={name}
-                now={now}
+            {waiting.map((item) => (
+              <NeedsYouRow
+                key={requestKey(item)}
+                testID={`request-${item.session_id}`}
+                title={item.title}
+                ask={requestTitle(item.request)}
+                where={item.workspace}
+                wait={item.waitingSince ? elapsed(item.waitingSince, now) : "now"}
+                onPress={() => setReviewing(requestKey(item))}
               />
             ))}
           </View>
@@ -109,8 +118,17 @@ export function SessionsTab() {
     </Pressable>
   );
   return (
-    <HostFrame title={COPY.tabSessions} accessory={accessory}>
+    <HostFrame title={COPY.tabSessions} subtitle={sessionsSummary(sections)} accessory={accessory}>
       {body}
+      {sheetItem ? (
+        <RequestSheet
+          visible={shown !== null}
+          onClose={() => setReviewing(null)}
+          session_id={sheetItem.session_id}
+          request={sheetItem.request}
+          hostName={name}
+        />
+      ) : null}
     </HostFrame>
   );
 }

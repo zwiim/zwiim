@@ -26,6 +26,7 @@ import { COPY, MS_PER_SECOND } from "../constants";
  */
 export function HostFrame({
   title,
+  subtitle,
   always,
   accessory,
   fill,
@@ -33,6 +34,8 @@ export function HostFrame({
   children,
 }: {
   title?: string;
+  /** A line under the title, such as what works and what waits. */
+  subtitle?: string | null;
   always?: boolean;
   accessory?: ReactNode;
   fill?: boolean;
@@ -93,6 +96,11 @@ export function HostFrame({
             </T>
             {accessory && status === "live" ? accessory : null}
           </View>
+          {subtitle && status === "live" ? (
+            <T variant="callout" color={theme.mut} style={styles.subtitle} testID="frame-subtitle">
+              {subtitle}
+            </T>
+          ) : null}
           {content}
         </ScrollView>
       )}
@@ -157,6 +165,7 @@ const styles = StyleSheet.create({
   page: { flex: 1 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.sm },
   title: { flex: 1 },
+  subtitle: { paddingHorizontal: space.lg, marginTop: -space.xs, paddingBottom: space.sm },
   dim: { opacity: 0.6 },
   switcher: { marginHorizontal: -space.lg },
 });
