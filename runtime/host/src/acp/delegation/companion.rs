@@ -4426,6 +4426,16 @@ mod tests {
         let description = show_ui["description"].as_str().unwrap();
         assert!(description.contains(crate::agent_ui::CATALOG_ID));
         assert!(description.contains("calc") && description.contains("series"));
+        assert!(description.contains("filter {rows"));
+        for component in crate::agent_ui::catalog::COMPONENTS {
+            assert!(
+                description.contains(&format!("{} {{", component.name))
+                    || description.contains(&format!("{}/", component.name))
+                    || description.contains(&format!("/{} {{", component.name)),
+                "{} is not described",
+                component.name
+            );
+        }
         // About four characters a token.
         assert!(description.len() / 4 < 2500, "{} chars", description.len());
     }

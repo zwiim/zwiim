@@ -357,3 +357,25 @@ describe("tables", () => {
     expect(screen.getByText("25%")).toBeTruthy();
   });
 });
+
+describe("the shared gallery", () => {
+  // Reads with node fs, as design-lint.test.ts does; the package has no Node types.
+  const node = (m: string): Promise<any> => import(/* @vite-ignore */ m);
+
+  it("draws every component in the catalog, with no broken part", async () => {
+    const [fs, path] = await Promise.all(["node:fs", "node:path"].map(node));
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const gallery = JSON.parse(fs.readFileSync(path.join(cwd, "../../runtime/host/src/agent_ui/fixtures/gallery.json"), "utf8"));
+    const created = gallery.messages[0].createSurface;
+    const state = createSurfaceState("gallery", created.components, created.dataModel, 1, "en-IN");
+    render(<Surface initial={state} onAction={() => {}} onOpenUrl={() => {}} />);
+    // Every tab, and the modal, so each component draws at least once.
+    for (const tab of ["Inputs", "Data", "Content"]) {
+      fireEvent.mouseDown(screen.getByRole("tab", { name: tab }));
+      expect(screen.queryByText(PLACEHOLDER), tab).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByText("Prices include GST.")).toBeTruthy();
+    expect(screen.queryByText(PLACEHOLDER)).toBeNull();
+  });
+});
