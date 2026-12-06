@@ -38,4 +38,13 @@ describe("calc", () => {
   it("gives NaN for a result that is not a finite number", () => {
     expect(evalCalc(parseCalc("1 / 0"), {})).toBeNaN();
   });
+
+  it("takes an empty or blank value as missing, not as text to join", () => {
+    expect(() => evalCalc(parseCalc("p + 1"), { p: "" })).toThrow(CalcError);
+    expect(() => evalCalc(parseCalc("p + 1"), { p: "  " })).toThrow(CalcError);
+  });
+
+  it("joins no number that isn't finite into text", () => {
+    expect(() => evalCalc(parseCalc("'₹' + a / b"), { a: 1, b: 0 })).toThrow(CalcError);
+  });
 });

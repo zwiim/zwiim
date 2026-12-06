@@ -11,6 +11,12 @@ export const MAX_SERIES = 1000;
 /** How deep `@call`s may nest in one value (A2UI's maximum evaluation depth). */
 export const MAX_CALL_DEPTH = 8;
 
+/** The longest `regex` pattern run, and the longest value it is run on. */
+const MAX_PATTERN = 200;
+const MAX_REGEX_VALUE = 1000;
+/** A repeated group that itself repeats (`(a+)+`): backtracking can take seconds. */
+const NESTED_REPEAT = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]/;
+
 /** A value that couldn't be worked out; A2UI's error codes. */
 export class A2uiEvalError extends Error {
   constructor(
@@ -150,12 +156,17 @@ export function callFunction(name: string, args: Record<string, unknown>, ctx: F
       return series(args);
     case "required":
       return !isEmpty(args.value);
-    case "regex":
+    case "regex": {
+      const pattern = String(args.pattern);
+      const value = String(args.value ?? "");
+      // The Host refuses these; never run one that could hang the window.
+      if (pattern.length > MAX_PATTERN || value.length > MAX_REGEX_VALUE || NESTED_REPEAT.test(pattern)) return false;
       try {
-        return new RegExp(String(args.pattern)).test(String(args.value ?? ""));
+        return new RegExp(pattern).test(value);
       } catch {
         return false;
       }
+    }
     case "length": {
       const n = String(args.value ?? "").length;
       return (args.min === undefined || n >= Number(args.min)) && (args.max === undefined || n <= Number(args.max));

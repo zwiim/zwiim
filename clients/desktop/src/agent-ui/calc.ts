@@ -208,7 +208,9 @@ function argValue(name: string, args: Record<string, unknown>): CalcValue {
     const v = args[name];
     if (typeof v === "number" || typeof v === "boolean") return v;
     if (typeof v === "string") {
-      const n = v.trim() === "" ? NaN : Number(v);
+      // A cleared field has no value; it isn't text to join.
+      if (v.trim() === "") throw new CalcError("TYPE", `${name} has no value.`);
+      const n = Number(v);
       return Number.isFinite(n) ? n : v;
     }
     throw new CalcError("TYPE", `${name} has no value.`);
@@ -244,7 +246,14 @@ function walk(node: CalcNode, args: Record<string, unknown>): CalcValue {
       const r = walk(node.right, args);
       switch (node.op) {
         case "+":
-          return typeof l === "string" || typeof r === "string" ? `${l}${r}` : num(l) + num(r);
+          if (typeof l === "string" || typeof r === "string") {
+            // A number that isn't finite has no value to write.
+            for (const side of [l, r]) {
+              if (typeof side === "number" && !Number.isFinite(side)) throw new CalcError("TYPE", "No finite number to write.");
+            }
+            return `${l}${r}`;
+          }
+          return num(l) + num(r);
         case "==":
           return l === r;
         case "!=":

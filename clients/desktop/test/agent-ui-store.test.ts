@@ -101,4 +101,18 @@ describe("surface store", () => {
     const state = fresh();
     expect(resolve({ "@call": "formatString", args: { value: "For ${/years} years" } }, state)).toBe("For 10 years");
   });
+
+  it("shows a dash for a cleared field, not a wrong total", () => {
+    const state = { ...fresh(), data: { p: "" } };
+    const call = { "@call": "calc", args: { expression: "p + 1", p: { "@path": "/p" } } };
+    expect(displayValue(resolve(call, state))).toBe("—");
+  });
+
+  it("never runs a regex that could hang the window", () => {
+    const state = fresh();
+    const start = Date.now();
+    const call = { "@call": "regex", args: { value: "a".repeat(30) + "b", pattern: "^(a+)+$" } };
+    expect(resolve(call, state)).toBe(false);
+    expect(Date.now() - start).toBeLessThan(200);
+  });
 });
