@@ -8,6 +8,8 @@ clients/desktop/dist/
 clients/desktop/src-tauri/gen/
 clients/desktop/src-tauri/binaries/
 clients/desktop/public/pdfjs/
+# Throwaway local previews of desktop panels against a fake Host
+clients/desktop/.preview/
 
 # Local deployment configuration (may hold secrets)
 /deploy/dev/cloud.env
