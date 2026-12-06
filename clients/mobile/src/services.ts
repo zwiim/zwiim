@@ -1,10 +1,11 @@
 // The app's single instances: the secure store, the account, the account's
-// Cloud, the host being controlled. Outside React state: screens call these, and secrets stay in the
+// Cloud, the host being controlled, the Appearance settings. Outside React state: screens call these, and secrets stay in the
 // store until a call needs them.
 
 import * as WebBrowser from "expo-web-browser";
 import { Platform } from "react-native";
 import { AccountAuth } from "./account/auth";
+import { AppearanceStore } from "./appearance/store";
 import { config } from "./config";
 import { CurrentHost } from "./host/current";
 import { cloudFor, openHostConnection } from "./host/open";
@@ -38,3 +39,6 @@ export const currentHost = new CurrentHost({
       { mode, dial: lanDial, accessToken, client: appInfo(Platform.OS) },
     ),
 });
+
+/** The theme and needs-you highlight; `App` loads them before the first frame. */
+export const appearance = new AppearanceStore(preferences);

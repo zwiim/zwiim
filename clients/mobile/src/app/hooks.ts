@@ -15,7 +15,8 @@ import { currentWorkspace } from "../host/workspace";
 import type { TerminalScreen } from "../terminal/screen";
 import { pendingCount } from "../sessions/model";
 import { preferences, secureStore } from "../platform/native";
-import { auth, cloud, currentHost } from "../services";
+import type { AppearanceChoice } from "../platform/capabilities";
+import { appearance, auth, cloud, currentHost } from "../services";
 import { useAccount } from "./account";
 import { MS_PER_SECOND } from "../constants";
 
@@ -154,4 +155,12 @@ export function useAccountHosts() {
   }, [signedOut]);
 
   return { hosts, modes, loading, unreachable, load };
+}
+
+const subscribeAppearance = (listener: () => void) => appearance.subscribe(listener);
+const appearanceState = () => appearance.state;
+
+/** The Appearance settings: the theme and the needs-you highlight. */
+export function useAppearance(): AppearanceChoice {
+  return useSyncExternalStore(subscribeAppearance, appearanceState);
 }

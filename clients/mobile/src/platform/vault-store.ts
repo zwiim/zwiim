@@ -5,8 +5,20 @@
 // derived again on read.
 
 import { decodeKey, devicePublicKey, encodeKey, type ConnectionMode, type HostLanEndpoint } from "@zwiim/sdk";
-import type { AccountSession, DeviceIdentity, LastHost, PinnedHost, Preferences, SecureStore } from "./capabilities";
-import { COPY } from "../constants";
+import { normalizeHex } from "../appearance/color";
+import { DEFAULT_HIGHLIGHT } from "../ui/tokens";
+import type {
+  AccountSession,
+  AppearanceChoice,
+  AppearancePrefs,
+  DeviceIdentity,
+  LastHost,
+  PinnedHost,
+  Preferences,
+  SecureStore,
+  ThemeChoice,
+} from "./capabilities";
+import { APPEARANCE_KEY, COPY } from "../constants";
 
 /** The part of `expo-secure-store` this uses. */
 export interface Vault {
@@ -128,10 +140,11 @@ const LAST_HOST = "last-host";
 const WORKSPACES = "workspaces";
 const FOLDED_GROUPS = "folded-groups";
 const isWorkspaceId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+const isTheme = (v: unknown): v is ThemeChoice => v === "system" || v === "dark" || v === "light";
 const isMode = (v: unknown): v is ConnectionMode => v === "auto" || v === "local" || v === "cloud";
 
 /** The app's `Preferences`, one JSON item each in the same vault. */
-export class VaultPreferences implements Preferences {
+export class VaultPreferences implements Preferences, AppearancePrefs {
   readonly #vault: Vault;
 
   constructor(vault: Vault) {
@@ -197,5 +210,19 @@ export class VaultPreferences implements Preferences {
     if (group_ids.length) folded[hostId] = group_ids.filter(isWorkspaceId);
     else delete folded[hostId];
     await this.#vault.setItemAsync(FOLDED_GROUPS, JSON.stringify(folded));
+  }
+
+  /** Unreadable values read as the defaults: the phone's setting and the default highlight. */
+  async appearance(): Promise<AppearanceChoice> {
+    const o = parse(await this.#vault.getItemAsync(APPEARANCE_KEY)) ?? {};
+    return {
+      theme: isTheme(o.theme) ? o.theme : "system",
+      highlight: (typeof o.highlight === "string" && normalizeHex(o.highlight)) || DEFAULT_HIGHLIGHT,
+    };
+  }
+
+  async setAppearance(choice: AppearanceChoice): Promise<void> {
+    const highlight = normalizeHex(choice.highlight) ?? DEFAULT_HIGHLIGHT;
+    await this.#vault.setItemAsync(APPEARANCE_KEY, JSON.stringify({ theme: choice.theme, highlight }));
   }
 }

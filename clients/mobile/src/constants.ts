@@ -49,3 +49,8 @@ export const BYTES_PER_KIB = 1024;
 
 /** How long a "Copied" confirmation stays before the control returns. */
 export const COPIED_FEEDBACK_MS = 1500;
+
+// ─── Storage keys ───────────────────────────────────────────────────────
+
+/** The vault item holding the Appearance settings. */
+export const APPEARANCE_KEY = "appearance";

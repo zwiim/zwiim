@@ -8,6 +8,8 @@ import {
   normalizeHex,
   swatchRow,
 } from "../src/appearance/color";
+import { AppearanceStore } from "../src/appearance/store";
+import type { AppearanceChoice } from "../src/platform/capabilities";
 import { HIGHLIGHT_PRESETS } from "../src/ui/tokens";
 
 const DARK_SURFACE = "#191715";
@@ -93,5 +95,57 @@ describe("swatchRow", () => {
     expect(row[0]).toEqual({ name: "Yours", hex: "#123456", selected: true });
     expect(row[6]!.name).toBe("Coral");
     expect(row.filter((s) => s.selected)).toHaveLength(1);
+  });
+});
+
+describe("AppearanceStore", () => {
+  function fakePrefs(initial: AppearanceChoice = { theme: "system", highlight: "#39b5ef" }) {
+    const writes: AppearanceChoice[] = [];
+    return {
+      writes,
+      prefs: {
+        appearance: async () => initial,
+        setAppearance: async (a: AppearanceChoice) => void writes.push(a),
+      },
+    };
+  }
+
+  it("loads the stored choice", async () => {
+    const { prefs } = fakePrefs({ theme: "dark", highlight: "#2ec4b6" });
+    const store = new AppearanceStore(prefs);
+    await store.load();
+    expect(store.state).toEqual({ theme: "dark", highlight: "#2ec4b6" });
+  });
+
+  it("sets a highlight: notifies once, stores it lowercased", () => {
+    const { prefs, writes } = fakePrefs();
+    const store = new AppearanceStore(prefs);
+    let calls = 0;
+    store.subscribe(() => calls++);
+    store.setHighlight("#2EC4B6");
+    expect(calls).toBe(1);
+    expect(store.state.highlight).toBe("#2ec4b6");
+    expect(writes).toEqual([{ theme: "system", highlight: "#2ec4b6" }]);
+  });
+
+  it("ignores an invalid highlight", () => {
+    const { prefs, writes } = fakePrefs();
+    const store = new AppearanceStore(prefs);
+    let calls = 0;
+    store.subscribe(() => calls++);
+    store.setHighlight("nope");
+    expect(calls).toBe(0);
+    expect(writes).toEqual([]);
+  });
+
+  it("sets the theme", () => {
+    const { prefs, writes } = fakePrefs();
+    const store = new AppearanceStore(prefs);
+    let calls = 0;
+    store.subscribe(() => calls++);
+    store.setTheme("dark");
+    expect(calls).toBe(1);
+    expect(store.state.theme).toBe("dark");
+    expect(writes).toEqual([{ theme: "dark", highlight: "#39b5ef" }]);
   });
 });

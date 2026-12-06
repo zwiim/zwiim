@@ -72,6 +72,26 @@ export interface Preferences {
   setFoldedGroups(hostId: string, group_ids: readonly string[]): Promise<void>;
 }
 
+/** How this phone draws the app: Dark, Light or the phone's own setting. */
+export type ThemeChoice = "system" | "dark" | "light";
+
+/** The Appearance settings (Host tab): the theme and the needs-you highlight. */
+export interface AppearanceChoice {
+  theme: ThemeChoice;
+  /** `#rrggbb`, lowercase. */
+  highlight: string;
+}
+
+/**
+ * The Appearance settings, kept across launches. Apart from `Preferences`
+ * so the fakes that stand in for it stay as they are.
+ */
+export interface AppearancePrefs {
+  /** Missing or unreadable values read as the defaults. */
+  appearance(): Promise<AppearanceChoice>;
+  setAppearance(choice: AppearanceChoice): Promise<void>;
+}
+
 /** Finding hosts on the local network and dialing them: the SDK's LAN inputs. */
 export interface LanAccess {
   discover: LanDiscover;
