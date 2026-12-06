@@ -21,9 +21,6 @@ export interface LinkAsk {
 /** The room an app gets until it says how tall it is, and its bounds. */
 export const APP_HEIGHT = { initial: 360, min: 160, max: 720 } as const;
 
-/** No origin at all: what an app gets from a Host that sends none. */
-const NO_ORIGINS = { connect_domains: [], resource_domains: [], frame_domains: [], base_uri_domains: [] };
-
 /** Whether the app shows over the window, and what changes that. */
 export interface AppDisplay {
   expanded: boolean;
@@ -33,8 +30,19 @@ export interface AppDisplay {
 /** How many apps may be open at once. */
 export const MAX_OPEN_APPS = 3;
 
-// What folds each app open now, longest open first.
-const live: (() => void)[] = [];
+// Each app open now, longest open first: what folds it, and its frame.
+interface Live {
+  fold(): void;
+  frame: RefObject<HTMLIFrameElement | null>;
+}
+const live: Live[] = [];
+
+/** Whether `frame` shows any of itself in the window. */
+function inView(frame: HTMLIFrameElement | null): boolean {
+  if (!frame) return false;
+  const r = frame.getBoundingClientRect();
+  return r.bottom > 0 && r.top < window.innerHeight;
+}
 
 // Each app still closing, by instance: it opens again only once closed, or
 // the old close would drop the new page.
@@ -44,8 +52,8 @@ const closing = new Map<string, Promise<unknown>>();
  * Opens app `instanceId`'s page for `frame` while its card is mounted and
  * talks MCP Apps with it over `postMessage` (its calls go to its connector).
  * A message it sends goes to `draft`. `finish` asks the app to wrap up
- * before it is folded; past `MAX_OPEN_APPS`, the one open longest gets
- * `fold`. It may ask to show over the window or back in
+ * before it is folded; past `MAX_OPEN_APPS`, the one open longest that is
+ * out of view gets `fold`, else the one open longest. It may ask to show over the window or back in
  * its card (`display`), and is told when that changes. Unmounted (folded,
  * the chat closed), its page is dropped.
  */
@@ -105,9 +113,12 @@ export function useAppView(
         asking = decide;
         setLink({ url, decide });
       });
-    const me = () => folds.current();
+    const me: Live = { fold: () => folds.current(), frame };
     live.push(me);
-    if (live.length > MAX_OPEN_APPS) live[0]();
+    if (live.length > MAX_OPEN_APPS) {
+      const others = live.filter((l) => l !== me);
+      (others.find((l) => !inView(l.frame.current)) ?? others[0])!.fold();
+    }
     // The app posts to its parent, this window; only its own frame is heard.
     const onMessage = (e: MessageEvent) => {
       const own = frame.current?.contentWindow;
@@ -137,8 +148,7 @@ export function useAppView(
         },
         { theme: document.documentElement.classList.contains("dark") ? "dark" : "light" },
       );
-      // A Host from before `csp` sends none: the app then reaches nothing.
-      await appViewOpen(instanceId, app.html, app.csp ?? NO_ORIGINS);
+      await appViewOpen(instanceId, app.html, app.csp);
       if (!gone) setState("open");
     })().catch(() => !gone && setState("failed"));
     return () => {

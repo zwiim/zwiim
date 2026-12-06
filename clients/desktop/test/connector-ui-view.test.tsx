@@ -93,20 +93,6 @@ describe("an MCP App's card", () => {
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
   });
 
-  it("opens an app off the network when the Host sends no origins", async () => {
-    const t = transport();
-    t.handlers["connector.ui.open"] = () => ({ ...opened, csp: undefined });
-    await mount(t, <AppCard card={card} onDraft={() => true} />);
-    await click(header());
-    expect(views.appViewOpen).toHaveBeenCalledWith("app-1", "<html>draw</html>", {
-      connect_domains: [],
-      resource_domains: [],
-      frame_domains: [],
-      base_uri_domains: [],
-    });
-    expect(screen.getByTitle("Draw")).toBeTruthy();
-  });
-
   it("shows folded and opens nothing until opened; folding it closes the app", async () => {
     const t = transport();
     await mount(t, <AppCard card={card} onDraft={() => true} />);
@@ -268,10 +254,30 @@ describe("an MCP App's card", () => {
     expect(got()).toContainEqual({ jsonrpc: "2.0", id: 6, result: { mode: "fullscreen" } });
   });
 
-  it("keeps three apps open at most: opening a fourth folds the one open longest", async () => {
+  /** Puts the open apps' frames at `indexes` on screen; the rest stay at 0,0, out of view. */
+  function onScreen(indexes: number[]) {
+    const frames = screen.getAllByTestId("app-card").map((c) => c.querySelector("iframe"));
+    for (const i of indexes) vi.spyOn(frames[i]!, "getBoundingClientRect").mockReturnValue({ top: 100, bottom: 400 } as DOMRect);
+  }
+
+  it("keeps three apps open at most: a fourth folds the one open longest that is out of view", async () => {
     const cards = [1, 2, 3, 4].map((n) => ({ ...card, instance_id: `app-${n}`, title: `Draw ${n}` }));
     await mount(transport(), <AppCards cards={cards} onDraft={() => true} />);
-    for (const n of [1, 2, 3, 4]) await click(header(`Draw ${n}`));
+    for (const n of [1, 2, 3]) await click(header(`Draw ${n}`));
+    // The first is on screen; the second and third are scrolled away (jsdom puts every frame at 0,0).
+    onScreen([0]);
+    await click(header("Draw 4"));
+    const expanded = (n: number) => header(`Draw ${n}`).getAttribute("aria-expanded");
+    expect([1, 2, 3, 4].map(expanded)).toEqual(["true", "false", "true", "true"]);
+    expect(views.appViewClose).toHaveBeenCalledWith("app-2");
+  });
+
+  it("keeps three apps open at most: with every one in view, a fourth folds the one open longest", async () => {
+    const cards = [1, 2, 3, 4].map((n) => ({ ...card, instance_id: `app-${n}`, title: `Draw ${n}` }));
+    await mount(transport(), <AppCards cards={cards} onDraft={() => true} />);
+    for (const n of [1, 2, 3]) await click(header(`Draw ${n}`));
+    onScreen([0, 1, 2]);
+    await click(header("Draw 4"));
     const expanded = (n: number) => header(`Draw ${n}`).getAttribute("aria-expanded");
     expect([1, 2, 3, 4].map(expanded)).toEqual(["false", "true", "true", "true"]);
     expect(views.appViewClose).toHaveBeenCalledWith("app-1");
