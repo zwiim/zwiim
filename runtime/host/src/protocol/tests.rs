@@ -22,6 +22,7 @@ use crate::web::shutdown::ShutdownSignal;
 
 mod agents;
 mod connector;
+mod agent_ui;
 mod connector_ui;
 mod local;
 
@@ -225,6 +226,8 @@ const OPS: &[&str] = &[
     "connector.runtime.install",
     "connector.ui.open",
     "connector.ui.call",
+    "agent_ui.open",
+    "agent_ui.action",
 ];
 
 pub(crate) fn git(dir: &std::path::Path, args: &[&str]) {
@@ -372,7 +375,16 @@ impl Host {
             "{op} leaked a host path or connection id: {text}"
         );
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        assert_no_internal_keys(&value);
+        // A surface's components are A2UI's own, as the agent wrote them:
+        // A2UI names each component's `id`.
+        let mut checked = value.clone();
+        if op == "agent_ui.open" {
+            if let Some(obj) = checked.as_object_mut() {
+                obj.remove("components");
+                obj.remove("data_model");
+            }
+        }
+        assert_no_internal_keys(&checked);
         (status, value)
     }
 

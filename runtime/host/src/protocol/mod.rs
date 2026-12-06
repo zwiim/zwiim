@@ -13,6 +13,7 @@
 pub mod agents;
 pub mod browser;
 pub mod compat;
+pub mod agent_ui;
 pub mod connector;
 pub mod error;
 pub mod events;
@@ -320,6 +321,8 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/connector.list", post(connector::connector_list))
         .route("/connector.ui.open", post(connector::connector_ui_open))
         .route("/connector.ui.call", post(connector::connector_ui_call))
+        .route("/agent_ui.open", post(agent_ui::agent_ui_open))
+        .route("/agent_ui.action", post(agent_ui::agent_ui_action))
         .route("/connector.create", post(connector::connector_create))
         .route("/connector.validate", post(connector::connector_validate))
         .route(

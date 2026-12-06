@@ -20,6 +20,8 @@ runtime/host/src/agent_ui/calc.rs
 runtime/host/src/agent_ui/store.rs
 runtime/host/src/agent_ui/store/tests.rs
 runtime/host/src/agent_ui/catalog.rs
+runtime/host/src/agent_ui/service.rs
+runtime/host/src/agent_ui/service/tests.rs
 runtime/host/src/agent_ui/validate.rs
 runtime/host/src/agent_ui/validate/tests.rs
 runtime/host/src/agent_auth.rs
@@ -106,6 +108,7 @@ runtime/host/src/power/policy.rs
 runtime/host/src/power/supervisor.rs
 runtime/host/src/power/wake.rs
 runtime/host/src/pr_watch.rs
+runtime/host/src/protocol/agent_ui.rs
 runtime/host/src/protocol/compat.rs
 runtime/host/src/protocol/connector.rs
 runtime/host/src/protocol/tests/connector.rs
@@ -258,5 +261,6 @@ runtime/host/src/db/migration/m20261205_000003_connector_ui_csp.rs
 runtime/host/src/db/entities/agent_ui_surface.rs
 runtime/host/src/db/entities/connector_ui_instance.rs
 runtime/host/src/db/entities/connector_ui_resource.rs
+runtime/host/src/protocol/tests/agent_ui.rs
 runtime/host/src/protocol/tests/connector_ui.rs
 clients/desktop/src-tauri/src/app_view.rs

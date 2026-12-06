@@ -480,6 +480,7 @@ async fn async_main() -> Exit {
         connectors,
         agent_library: Default::default(),
         connector_registry: Default::default(),
+        agent_ui: Default::default(),
     });
 
     // Load (first boot: mint) the host's identity keys off the startup path.

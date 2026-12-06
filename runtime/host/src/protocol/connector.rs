@@ -2905,7 +2905,7 @@ pub struct UiParams {
 
 /// Apps show on the Host's computer only (spec §7, slice 5): a paired
 /// device neither draws one nor calls for it.
-fn on_the_host(principal: &Option<Extension<Principal>>) -> Result<(), ZwiimError> {
+pub(crate) fn on_the_host(principal: &Option<Extension<Principal>>) -> Result<(), ZwiimError> {
     match principal {
         Some(Extension(Principal::Device(_))) => Err(ZwiimError::permission_denied(
             "Apps run on the Host's computer",

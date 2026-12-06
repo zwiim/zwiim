@@ -42,4 +42,5 @@ impl Serialize for A2uiError {
         s.end()
     }
 }
+pub mod service;
 pub mod store;
