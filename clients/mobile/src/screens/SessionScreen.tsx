@@ -387,7 +387,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         />
       ) : null}
       <StopAgentSheet
-        key={session_id}
+        key={`stop-${session_id}`}
         visible={stopAgent && !!item?.live}
         session_id={session_id}
         hostName={name}
