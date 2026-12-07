@@ -103,10 +103,8 @@ impl ServerHandler for McpServer {
         config.server_info = Implementation::new("zwiim-mcp", env!("CARGO_PKG_VERSION"));
         // Told to every agent that connects, beside its session
         // instructions, so any of them prefers the browser the user can
-        // watch.
-        if self.ctx.features.browser {
-            config.instructions = Some(crate::harness::BROWSER_LINES.join("\n"));
-        }
+        // watch, and shows a tool rather than describing one.
+        config.instructions = super::companion::server_instructions(&self.ctx.features);
         config
     }
 

@@ -38,7 +38,7 @@ pub use user_instructions::InstructionTexts;
 
 /// The version of the instruction text. Bump it whenever the text rendered
 /// for the same facts changes.
-pub const INSTRUCTIONS_VERSION: &str = "zwiim-instructions/6";
+pub const INSTRUCTIONS_VERSION: &str = "zwiim-instructions/7";
 
 /// Git facts about a session's working directory. The current branch is
 /// left out on purpose, except the placeholder a Host-made worktree starts
@@ -90,6 +90,16 @@ pub const BROWSER_LINES: [&str; 3] = [
     "For anything you would use a web browser for (checking a dev server or a page you changed, testing a flow, reading a site), use Zwiim's built-in browser through the `browser_*` tools from zwiim-mcp. Start with `browser_list_tabs` or `browser_open_tab`.",
     "The user watches those tabs live in Zwiim's Browser panel and can use them with you.",
     "Don't open the user's own browser (`open`, `xdg-open`, `start`) or start another one (Playwright, Puppeteer, a Chrome of your own) unless the user asks for it.",
+];
+
+/// When an agent with Zwiim's tools shows a working tool instead of text
+/// (Agent UI design §6.2a), told in its session instructions and by the
+/// tool server when it connects. Some agents load MCP tools only on demand,
+/// so without these lines they may never look at `show_ui`.
+pub const AGENT_UI_LINES: [&str; 3] = [
+    "When the person wants something to use rather than read (a calculator, converter, planner, form, or a comparison or data to explore), show it in the chat with the `show_ui` tool from zwiim-mcp instead of describing it. Answer in text for explanations, facts, short answers and code.",
+    "Put the math in the UI with `calc` and `series` bound to its inputs, so it updates as they change; never fill in numbers you worked out.",
+    "If the person asks for text only, or `show_ui` isn't available, answer in text.",
 ];
 
 /// The instructions an agent session runs with, and their identity for logs.
@@ -725,7 +735,7 @@ mod tests {
                 instruct(&worktree()).version,
                 instruct(&worktree()).digest.as_str()
             ),
-            ("zwiim-instructions/6", "76b3ab3d67f7")
+            ("zwiim-instructions/7", "2aa654f7a4de")
         );
     }
 

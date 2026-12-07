@@ -227,6 +227,16 @@ pub struct BrokerUpdateProgressRequest {
     pub steps: Vec<ProgressStep>,
 }
 
+/// Show the person a working tool in the caller's chat: `show_ui`'s
+/// arguments as the agent sent them (`{title, messages}`), checked by the
+/// Host. Backs the `show_ui` MCP tool; authenticated by the per-launch
+/// `token`, whose parent connection names the chat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerShowUiRequest {
+    pub token: String,
+    pub arguments: serde_json::Value,
+}
+
 /// An automation engine session's one result (`playbook_item_result`,
 /// automation spec 7.1.4). The arguments are passed through as the agent sent
 /// them; the Host reads them against the session's kind.
@@ -436,6 +446,7 @@ pub enum BrokerMessage {
     TaskProgress(BrokerTaskProgressRequest),
     TaskComplete(BrokerTaskCompleteRequest),
     UpdateProgress(BrokerUpdateProgressRequest),
+    ShowUi(BrokerShowUiRequest),
     CreateAutomation(BrokerCreateAutomationRequest),
     CreateWorkTask(BrokerCreateWorkTaskRequest),
     BrowserTabs(BrokerBrowserTabsRequest),
@@ -649,6 +660,15 @@ pub async fn client_update_progress_round_trip(
     req: &BrokerUpdateProgressRequest,
 ) -> io::Result<BrokerResponse> {
     message_round_trip(socket_path, &BrokerMessage::UpdateProgress(req.clone())).await
+}
+
+/// Dispatch a `show_ui` call and read back `{shown, surface_id}` or
+/// `{shown: false, errors}`.
+pub async fn client_show_ui_round_trip(
+    socket_path: &str,
+    req: &BrokerShowUiRequest,
+) -> io::Result<BrokerResponse> {
+    message_round_trip(socket_path, &BrokerMessage::ShowUi(req.clone())).await
 }
 
 /// Dispatch a `playbook_item_result` and read back `{ok}` or a refusal.
@@ -929,6 +949,25 @@ mod tests {
                 assert_eq!(req.steps[0].status, StepStatus::InProgress);
             }
             other => panic!("expected UpdateProgress variant, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn show_ui_message_round_trip_in_memory() {
+        let (mut a, mut b) = duplex(8 * 1024);
+        let arguments = serde_json::json!({ "title": "SIP", "messages": [] });
+        let msg = BrokerMessage::ShowUi(BrokerShowUiRequest {
+            token: "tok".into(),
+            arguments: arguments.clone(),
+        });
+        write_frame(&mut a, &msg).await.unwrap();
+        let got: BrokerMessage = read_frame(&mut b).await.unwrap();
+        match got {
+            BrokerMessage::ShowUi(req) => {
+                assert_eq!(req.token, "tok");
+                assert_eq!(req.arguments, arguments);
+            }
+            other => panic!("expected ShowUi variant, got {other:?}"),
         }
     }
 

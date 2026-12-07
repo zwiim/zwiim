@@ -79,6 +79,11 @@ async fn history_carries_the_apps_shown_in_the_session() {
 
     let (id, connector) = app_in(&h, conv).await;
     let history = h.ok("session.history", json!({ "session_id": sid })).await;
+    let shown_at = history["connector_ui"][0]["shown_at"].clone();
+    assert!(
+        shown_at.as_str().is_some_and(|t| t.contains('T')),
+        "{history}"
+    );
     // No turns to go after: the agent's file has none.
     assert_eq!(
         history["connector_ui"],
@@ -88,6 +93,7 @@ async fn history_carries_the_apps_shown_in_the_session() {
             "tool_name": "draw",
             "title": "Draw",
             "after_turn": null,
+            "shown_at": shown_at,
         }])
     );
     super::assert_no_internal_keys(&history);

@@ -5508,6 +5508,9 @@ struct CompanionFeatureFlags {
     /// own step list to its session, so there is no setting and no sandbox
     /// reason to withhold it.
     progress: bool,
+    /// `show_ui`, on for every launch for the same reason: it only shows the
+    /// person a UI in their own chat.
+    ui: bool,
 }
 
 /// The tool groups of an engine session kind, from the lockdown policy.
@@ -5525,6 +5528,7 @@ fn engine_feature_flags(kind: crate::automation::lockdown::SessionKind) -> Compa
         browser_eval: f.browser_eval,
         git: f.git,
         progress: f.progress,
+        ui: f.ui,
     }
 }
 
@@ -5570,6 +5574,9 @@ fn companion_features_arg(flags: CompanionFeatureFlags) -> Option<String> {
     }
     if flags.progress {
         features.push("progress");
+    }
+    if flags.ui {
+        features.push("ui");
     }
     if features.is_empty() {
         return None;
@@ -5686,6 +5693,8 @@ where
             // Step progress is what keeps the user out of the dark while any agent
             // works, whatever the agent and whatever its sandbox.
             progress: true,
+            // Agent UI only draws in the person's own chat, like progress.
+            ui: true,
         };
         (flags, disabled)
     };
@@ -27768,9 +27777,10 @@ mod tests {
                 browser_eval: true,
                 git: true,
                 progress: true,
+                ui: true,
             }),
             Some(
-                "delegation,feedback,ask,sessions,tasks,automations,taskboard,browser,browser_eval,git,progress"
+                "delegation,feedback,ask,sessions,tasks,automations,taskboard,browser,browser_eval,git,progress,ui"
                     .to_string()
             )
         );
@@ -27778,6 +27788,8 @@ mod tests {
         assert_eq!(only(|f| f.git = true), Some("git".to_string()));
         // So does progress.
         assert_eq!(only(|f| f.progress = true), Some("progress".to_string()));
+        // And the Agent UI tool.
+        assert_eq!(only(|f| f.ui = true), Some("ui".to_string()));
         // `browser_eval` never travels on its own: the companion requires both
         // tokens, and a lone one in an agent's MCP config would read as if it
         // granted something.

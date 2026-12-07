@@ -12,3 +12,8 @@ modified for Zwiim. Source files carrying the line "Modified from upstream
 Apache-2.0 source" are such files. third_party/codeg/PROVENANCE.md records the
 source, version and changes. Embedded scripts under runtime/host/resources are
 covered by the same statement.
+
+The Desktop UI includes components adapted from shadcn/ui
+(https://github.com/shadcn-ui/ui), Copyright (c) 2023 shadcn, licensed under
+the MIT License. Source files carrying the line "Adapted from shadcn/ui (MIT)"
+are such files.

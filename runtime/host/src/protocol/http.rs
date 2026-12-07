@@ -3267,10 +3267,12 @@ pub async fn session_history(
     )
     .await;
     let connector_ui = connector_ui_cards(&state.db.conn, row.id, &turns).await;
+    let agent_ui = agent_ui_cards(&state.db.conn, row.id, &turns).await;
     Ok(Json(json!({
         "session_id": p.session_id,
         "turns": projected,
         "connector_ui": connector_ui,
+        "agent_ui": agent_ui,
         "history_generation": generation,
         "last_error": last_error,
         "progress": progress,
@@ -3297,7 +3299,8 @@ async fn connector_ui_cards(
         }
     };
     let started: Vec<(&str, _)> = turns.iter().map(|t| (t.id.as_str(), t.timestamp)).collect();
-    let after = crate::connectors::ui::after_turns(&started, &cards);
+    let shown: Vec<_> = cards.iter().map(|card| card.created_at).collect();
+    let after = crate::connectors::ui::after_turns(&started, &shown);
     cards
         .into_iter()
         .zip(after)
@@ -3308,6 +3311,40 @@ async fn connector_ui_cards(
                 "tool_name": card.tool_name,
                 "title": card.title,
                 "after_turn": after_turn,
+                "shown_at": card.created_at,
+            })
+        })
+        .collect()
+}
+
+/// The Agent UI surfaces shown in conversation `conversation_id`, each with
+/// the turn it goes after, placed as MCP Apps are. Surfaces that can't be
+/// read leave the history as it is.
+async fn agent_ui_cards(
+    conn: &sea_orm::DatabaseConnection,
+    conversation_id: i32,
+    turns: &[crate::models::message::MessageTurn],
+) -> Value {
+    let cards = match crate::agent_ui::store::cards(conn, conversation_id).await {
+        Ok(cards) => cards,
+        Err(e) => {
+            tracing::warn!("[agent_ui] couldn't read a session's surfaces: {e}");
+            Vec::new()
+        }
+    };
+    let started: Vec<(&str, _)> = turns.iter().map(|t| (t.id.as_str(), t.timestamp)).collect();
+    let shown: Vec<_> = cards.iter().map(|card| card.created_at).collect();
+    let after = crate::connectors::ui::after_turns(&started, &shown);
+    cards
+        .into_iter()
+        .zip(after)
+        .map(|(card, after_turn)| {
+            json!({
+                "surface_id": card.surface_id,
+                "title": card.title,
+                "version": card.version,
+                "after_turn": after_turn,
+                "shown_at": card.created_at,
             })
         })
         .collect()
