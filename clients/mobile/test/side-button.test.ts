@@ -1,6 +1,14 @@
 import type { SessionView } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
-import { canDragSideButton, clampBottom, fanDirection, offeredTool, SIDE_EDGE_GAP, SideButtonStore } from "../src/sessions/side-button";
+import {
+  canDragSideButton,
+  clampBottom,
+  fanDirection,
+  invertedListInset,
+  offeredTool,
+  SIDE_EDGE_GAP,
+  SideButtonStore,
+} from "../src/sessions/side-button";
 import { SIDE_BUTTON_DEFAULT_BOTTOM } from "../src/constants";
 
 describe("clampBottom", () => {
@@ -70,5 +78,15 @@ describe("offeredTool", () => {
     expect(offeredTool("pr", ["changes", "files", "terminal"])).toBeNull();
     expect(offeredTool("files", ["changes", "files", "terminal"])).toBe("files");
     expect(offeredTool(null, ["changes"])).toBeNull();
+  });
+});
+
+describe("invertedListInset", () => {
+  it("pads the right edge on iOS, which inverts the list vertically only", () => {
+    expect(invertedListInset("ios", 48)).toEqual({ paddingRight: 48 });
+  });
+
+  it("pads the left side of the content on Android, whose inverted list is mirrored on both axes", () => {
+    expect(invertedListInset("android", 48)).toEqual({ paddingLeft: 48 });
   });
 });

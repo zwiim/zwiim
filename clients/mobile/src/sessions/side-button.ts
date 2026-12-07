@@ -53,3 +53,12 @@ export class SideButtonStore {
 export function offeredTool<T extends string>(tool: T | null, offered: readonly T[]): T | null {
   return tool !== null && offered.includes(tool) ? tool : null;
 }
+
+/**
+ * Padding that keeps an inverted list's content clear of the button on the
+ * screen's right edge. Android inverts a list by mirroring it on both axes, so
+ * the content's left side is drawn on the right there.
+ */
+export function invertedListInset(os: string, inset: number): { paddingLeft: number } | { paddingRight: number } {
+  return os === "android" ? { paddingLeft: inset } : { paddingRight: inset };
+}

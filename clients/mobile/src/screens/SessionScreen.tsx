@@ -50,7 +50,7 @@ import { useRootNavigation, type RootStack } from "../app/navigation";
 import { connectionText } from "../host/status";
 import { prHeader, withPrompt } from "../host/pr";
 import { contextLabel, terminalsIn } from "../host/workspace";
-import { canDragSideButton, offeredTool } from "../sessions/side-button";
+import { canDragSideButton, invertedListInset, offeredTool } from "../sessions/side-button";
 import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
@@ -936,7 +936,7 @@ function Live({
             maxToRenderPerBatch={8}
             // On iOS, clipping an inverted list can leave it blank.
             removeClippedSubviews={Platform.OS === "android"}
-            contentContainerStyle={[styles.list, listInsetRight ? { paddingRight: space.lg + listInsetRight } : null]}
+            contentContainerStyle={[styles.list, listInsetRight ? invertedListInset(Platform.OS, space.lg + listInsetRight) : null]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             ListHeaderComponent={
