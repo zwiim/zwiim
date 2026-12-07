@@ -19,7 +19,6 @@ import * as Haptics from "expo-haptics";
 import { randomUUID } from "expo-crypto";
 import {
   ATTACHMENT_GONE_MESSAGE,
-  conflictView,
   derivePlanUi,
   hasCapability,
   isClientError,
@@ -48,9 +47,9 @@ import { fileScreen, openTarget } from "../preview/model";
 import { useCurrentHost, useHostState, useKeyboardShown, useNow } from "../app/hooks";
 import { useRootNavigation, type RootStack } from "../app/navigation";
 import { connectionText } from "../host/status";
-import { prHeader, withPrompt } from "../host/pr";
-import { contextLabel, terminalsIn } from "../host/workspace";
-import { canDragSideButton, invertedListInset, offeredTool } from "../sessions/side-button";
+import { withPrompt } from "../host/pr";
+import { contextLabel } from "../host/workspace";
+import { canDragSideButton, invertedListInset } from "../sessions/side-button";
 import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
@@ -83,7 +82,7 @@ import { offeredCommands } from "../sessions/commands";
 import { agentName, lockedNote } from "../sessions/controls";
 import { currentHost } from "../services";
 import { Button, EmptyState, Sheet, SkeletonRows, T } from "../ui/components";
-import { ChevronDown, ChevronLeft, Ellipsis, FileDiff, Folder, GitPullRequest, Icon, SquareTerminal } from "../ui/icons";
+import { ChevronDown, ChevronLeft, Ellipsis, Icon } from "../ui/icons";
 import { Markdown } from "../ui/markdown";
 import {
   AgentImageChip,
@@ -116,10 +115,8 @@ import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
 import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionControls";
-import { PrPanel, PrPill, toneColor, usePr } from "./PrPanel";
-import { useChanges } from "./FilesScreens";
-import { SideButton, type Tool, type WorktreeTool } from "./SideButton";
-import { ChangesPanel, FilesPanel, TerminalPanel, WorktreeDrawer } from "./WorktreeDrawer";
+import { PrPill } from "./PrPanel";
+import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
 import { SessionStrip } from "./SessionStrip";
 import { WorkspaceTree } from "./workspaces";
 import { COPY, MS_PER_SECOND } from "../constants";
@@ -138,10 +135,9 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     () => sessionItem(state, session_id, currentHost.requestSeenAt),
     [state.workspaces, state.sessionsByWorkspace, state.sessions, session_id],
   );
-  const worktree = useMemo(
-    () => (item?.workspace_id ? worktreeSessions(state, item.workspace_id, currentHost.requestSeenAt) : null),
-    [state.workspaces, state.sessionsByWorkspace, state.sessions, item?.workspace_id],
-  );
+  // The worktree's tools: the side button over the transcript, and the drawer it opens.
+  const wt = useWorktreeTools(item?.workspace_id ?? null, { session_id, initialTool: route.params.tool });
+  const { worktree, workspace, setTool } = wt;
   const view = state.sessions[session_id];
   // Just started here: the host lists it on its feed shortly. Once listed, a missing session is gone.
   const listed = useRef<string | null>(null);
@@ -154,7 +150,6 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const agent = agentName(state.agents, item?.agent);
   const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
   // An edited file opens on its own screen while its worktree is still there.
-  const workspace = state.workspaces?.find((w) => w.workspace_id === item?.workspace_id && !w.removed) ?? null;
   // Continue is refused in the repository folder and in an archived worktree, which `workspace` leaves out.
   const blocked = continueBlock(state.workspaces?.find((w) => w.workspace_id === item?.workspace_id));
   const fileOf = useCallback((path: string) => (workspace ? workspaceFile(path, workspace) : null), [workspace]);
@@ -167,29 +162,11 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     [workspace, navigation],
   );
 
-  // The worktree's tools: the side button over the transcript, and the drawer it opens.
-  const changes = useChanges(workspace);
   const keyboard = useKeyboardShown();
-  const [tool, setTool] = useState<Tool | null>(route.params.tool ?? null);
-  const closeDrawer = useCallback(() => setTool(null), []);
   // Asked for once, on opening: switching sessions in the strip must not reopen it.
   useEffect(() => {
     if (route.params.tool) navigation.setParams({ tool: undefined });
   }, []);
-  // Another worktree is another set of tools: the drawer closes. Not on the first worktree seen
-  // (it may arrive a render late), so a drawer asked for on opening stays open.
-  const seenWorktree = useRef<string | null>(null);
-  useEffect(() => {
-    const id = worktree?.workspace_id ?? null;
-    if (id === null) return;
-    if (seenWorktree.current !== null && seenWorktree.current !== id) setTool(null);
-    seenWorktree.current = id;
-  }, [worktree?.workspace_id]);
-  const conflicts = worktree ? conflictView(state, worktree.workspace_id, session_id) : null;
-  const prEntry = worktree ? state.prs[worktree.workspace_id] : undefined;
-  // The pill and the PR panel read one PR, with what this phone just did to it.
-  const prOverrides = usePr(worktree?.workspace_id ?? "", prEntry);
-  const head = prHeader(prOverrides.pr, conflicts, !!prEntry?.error, connected);
   const [switching, setSwitching] = useState(false);
   // Put into the composer, not sent: Live re-reads the draft and puts the cursor there.
   const [draftRevision, setDraftRevision] = useState(0);
@@ -198,37 +175,12 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     setDraftRevision((r) => r + 1);
     setTool(null);
   };
-  const prColor = head.pill ? toneColor(head.pill.tone, theme) : null;
-  const changed = changes.data?.items.length ?? 0;
-  const terminalRunning = workspace ? terminalsIn(state.terminals, workspace.workspace_id).some((t) => t.alive) : false;
-  // Kept the same while nothing in it changes: the side button skips the stream's re-renders.
-  const tools = useMemo<WorktreeTool[]>(
-    () => [
-      { tool: "changes", label: "Changes", icon: FileDiff, badge: changed ? String(changed) : null },
-      { tool: "files", label: "Files", icon: Folder },
-      { tool: "terminal", label: "Terminal", icon: SquareTerminal, dot: terminalRunning ? theme.mut : null },
-      ...(head.tool ? [{ tool: "pr" as const, label: head.tool, icon: GitPullRequest, dot: prColor }] : []),
-    ],
-    [changed, terminalRunning, head.tool, prColor, theme.mut],
-  );
-  // A tool no longer offered (the PR after Continue) closes the drawer rather than leave it blank.
-  const shownTool = offeredTool(tool, tools.map((t) => t.tool));
-  useEffect(() => {
-    if (tool && !shownTool) setTool(null);
-  }, [tool, shownTool]);
   const showButton = !!item && !!workspace && !keyboard;
   const where = worktree
     ? [contextLabel(state.workspaces, worktree.workspace_id)?.workspace, worktree.label, worktree.removed ? "removed" : null]
         .filter(Boolean)
         .join(" · ")
     : "";
-  const here = worktree?.sessions.length ?? 0;
-  const drawerSubtitle = [
-    contextLabel(state.workspaces, workspace?.workspace_id ?? null)?.workspace,
-    `shared by ${here} ${here === 1 ? "session" : "sessions"}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
 
   // On screen: stream the session and load its transcript until it's left.
   useEffect(() => {
@@ -293,14 +245,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         listInsetRight={showButton ? sideButton.width + space.xs : 0}
         overlay={
           showButton ? (
-            <SideButton
-              changed={changed}
-              running={terminalRunning}
-              prColor={prColor}
-              draggable={canDragSideButton(view)}
-              tools={tools}
-              onTool={setTool}
-            />
+            <WorktreeSideButton tools={wt} draggable={canDragSideButton(view)} />
           ) : null
         }
       />
@@ -332,7 +277,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
                 </T>
                 <Icon icon={ChevronDown} color={theme.faint} size={14} />
               </Pressable>
-              {head.pill && workspace ? <PrPill look={head.pill} onPress={() => setTool("pr")} /> : null}
+              {wt.head.pill && workspace ? <PrPill look={wt.head.pill} onPress={() => setTool("pr")} /> : null}
             </View>
           ) : null}
         </View>
@@ -362,41 +307,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         />
       </Sheet>
       {body}
-      {workspace && worktree ? (
-        <WorktreeDrawer
-          tool={shownTool}
-          title={worktree.label}
-          subtitle={drawerSubtitle}
-          tools={tools}
-          onTool={setTool}
-          onClose={closeDrawer}
-          panels={{
-            changes: (active) => <ChangesPanel workspace={workspace} changes={changes} active={active} />,
-            files: (active) => <FilesPanel workspace={workspace} changes={changes} active={active} />,
-            terminal: (active) => (
-              <TerminalPanel
-                workspace={workspace}
-                scope={contextLabel(state.workspaces, workspace.workspace_id)?.worktree ?? worktree.label}
-                active={active}
-              />
-            ),
-            pr: () => (
-              <PrPanel
-                workspace_id={workspace.workspace_id}
-                overrides={prOverrides}
-                entry={prEntry}
-                workspace={workspace}
-                compat={connection?.compat ?? null}
-                conflicts={conflicts}
-                connected={connected}
-                hostName={name}
-                canAsk={!!item && connected}
-                onAskFix={askFix}
-              />
-            ),
-          }}
-        />
-      ) : null}
+      <WorktreeToolsDrawer tools={wt} canAsk={!!item} onAskFix={askFix} />
       <StopAgentSheet
         key={`stop-${session_id}`}
         visible={stopAgent && !!item?.live}
