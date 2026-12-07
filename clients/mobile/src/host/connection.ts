@@ -104,6 +104,16 @@ export interface HostConnectionView {
   compat: Compatibility | null;
 }
 
+/**
+ * Whether two views say the same, counting events only as none or some: the count changes on every feed update,
+ * and only the dev screen shows it, so screens re-render for the rest and for the feed's first update.
+ */
+export function sameConnectionView(a: HostConnectionView, b: HostConnectionView): boolean {
+  return (Object.keys(a) as (keyof HostConnectionView)[]).every((k) =>
+    k === "events" ? (a.events > 0) === (b.events > 0) : a[k] === b[k],
+  );
+}
+
 /** A view's hold on a terminal's emulator; let go when the view goes. */
 export interface TerminalHold {
   screen: TerminalScreen;

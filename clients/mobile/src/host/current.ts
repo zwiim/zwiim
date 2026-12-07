@@ -39,7 +39,14 @@ import {
 import type { HostEntry } from "../account/hosts";
 import type { Preferences, SecureStore } from "../platform/capabilities";
 import { settleClones } from "./clone";
-import { errorInfo, type ErrorInfo, type HostConnection, type HostConnectionView, type TerminalHold } from "./connection";
+import {
+  errorInfo,
+  sameConnectionView,
+  type ErrorInfo,
+  type HostConnection,
+  type HostConnectionView,
+  type TerminalHold,
+} from "./connection";
 import { emptyGroup, withGroup } from "./layout";
 import { COPY } from "../constants";
 
@@ -598,6 +605,8 @@ export class CurrentHost {
 
   #onView(run: number, view: HostConnectionView): void {
     if (run !== this.#run) return;
+    // Every feed update bumps the event count; the screens reading this state need only the rest.
+    if (this.#state.view && sameConnectionView(this.#state.view, view)) return;
     const host = this.#state.host!;
     if (view.status !== "live") {
       this.#asked = false;
