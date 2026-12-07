@@ -24,6 +24,7 @@ import type { RootStack } from "./src/app/navigation";
 import { preferences, secureStore } from "./src/platform/native";
 import { BrowseMacScreen } from "./src/screens/BrowseMacScreen";
 import { ChangesScreen, DiffScreen, FileScreen } from "./src/screens/FilesScreens";
+import { WorktreeScreen } from "./src/screens/WorktreeScreen";
 import { HostShell } from "./src/screens/HostShell";
 import { HostsScreen } from "./src/screens/HostsScreen";
 import { PairingScreen } from "./src/screens/PairingScreen";
@@ -173,6 +174,7 @@ export default function App() {
                     <Stack.Screen name="Host" component={HostShell} />
                     <Stack.Screen name="Session" component={SessionScreen} />
                     <Stack.Screen name="NewSession" component={NewSessionScreen} />
+                    <Stack.Screen name="Worktree" component={WorktreeScreen} />
                     <Stack.Screen name="Changes" component={ChangesScreen} />
                     <Stack.Screen name="File" component={FileScreen} />
                     <Stack.Screen name="Preview" component={PreviewScreen} />

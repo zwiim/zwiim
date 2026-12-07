@@ -23,6 +23,8 @@ export type RootStack = {
   Session: { session_id: string; started?: boolean; tool?: "changes" };
   /** `workspace_id`: start there (a workspace just added from its Workspace sheet). */
   NewSession: { workspace_id?: string } | undefined;
+  /** A worktree with no session yet: its tools and Start a session here. */
+  Worktree: { workspace_id: string };
   Changes: { workspace_id: string };
   File: { workspace_id: string; path: string };
   /** A workspace file shown in-app (html, pdf, sheets, Word, images; Share for the rest). */
