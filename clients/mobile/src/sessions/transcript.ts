@@ -551,6 +551,20 @@ export function historyBefore(history: readonly HistoryTurn[], view: Pick<Sessio
 }
 
 /**
+ * The rows a long transcript draws, oldest first, leaving out its `hidden` oldest. Until scrolled up (`hidden` null)
+ * that is the newest `page`; after, the oldest shown stays put while new rows arrive. Always at least a page.
+ */
+export function transcriptPage<T>(
+  rows: readonly T[],
+  hidden: number | null,
+  page: number,
+): { rows: readonly T[]; hidden: number } {
+  const newest = Math.max(0, rows.length - page);
+  const left = hidden === null ? newest : Math.min(hidden, newest);
+  return { rows: left ? rows.slice(left) : rows, hidden: left };
+}
+
+/**
  * The transcript, oldest first. `retry`: the Host can retry a can't-reach turn
  * (capability `session.retry`), so that error gets its card; otherwise it is a plain error row.
  */

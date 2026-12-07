@@ -62,6 +62,9 @@ export const BYTES_PER_KIB = 1024;
 /** While the highlight picker drags, the app recolors at most this often. */
 export const HIGHLIGHT_COMMIT_MS = 60;
 
+/** A long session's transcript draws this many of its newest rows first, and this many more on each scroll up. */
+export const TRANSCRIPT_PAGE = 30;
+
 /** How long a "Copied" confirmation stays before the control returns. */
 export const COPIED_FEEDBACK_MS = 1500;
 

@@ -56,6 +56,7 @@ import {
   clock,
   nowState,
   transcriptBuilder,
+  transcriptPage,
   turnKey,
   turnRunning,
   type ToolItem,
@@ -119,7 +120,7 @@ import { PrPill } from "./PrPanel";
 import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
 import { SessionStrip } from "./SessionStrip";
 import { WorkspaceTree } from "./workspaces";
-import { COPY, MS_PER_SECOND } from "../constants";
+import { COPY, MS_PER_SECOND, TRANSCRIPT_PAGE } from "../constants";
 
 /** When this phone first saw each running turn; the protocol carries no times. */
 const turnStarts = new Map<string, number>();
@@ -478,6 +479,9 @@ function Live({
   const canContinue = hasCapability(connection?.compat ?? null, "session.continue_plan");
   const ui: PlanUi = showsPlan && view ? derivePlanUi(view) : { kind: "none" };
   const [stepsOpen, setStepsOpen] = useState(false);
+  // A long transcript draws its newest page, and a page more each time it's scrolled to the top.
+  const [hidden, setHidden] = useState<number | null>(null);
+  const page = useMemo(() => transcriptPage(rows, hidden, TRANSCRIPT_PAGE), [rows, hidden]);
   // A plan the Host said there is nothing to continue for, until history says otherwise.
   const [gonePlan, setGonePlan] = useState<string | null>(null);
   const continues = showsPlan ? view?.continues ?? null : null;
@@ -720,8 +724,8 @@ function Live({
   // the previous rows would keep the wrong gap (nothing redraws it after). A
   // render React throws away leaves rows the next render replaces before any
   // cell reads them.
-  const shownRows = useRef(rows);
-  shownRows.current = rows;
+  const shownRows = useRef(page.rows);
+  shownRows.current = page.rows;
   // Send the failed turn again, or carry it into a new chat and open that.
   const retryTurn = () => currentHost.retrySession(session_id);
   const retryInNewChat = () => currentHost.retryInNewChat(session_id);
@@ -751,8 +755,9 @@ function Live({
   const forkDisabled = forkDisabledNote(connected, running || forkBusy);
   // Each cell is memoized on its row and index, and its gap depends on the row
   // below it. That holds because a change to a row's neighbour always changes
-  // the row's index or identity: rows are added only at the newest end (every
-  // index shifts), live rows are rebuilt on each change, and anything that
+  // the row's index or identity: new rows are added at the newest end (every
+  // index shifts), a page of older rows at the oldest end (no row gets a new
+  // neighbour below), live rows are rebuilt on each change, and anything that
   // changes the history's rows rebuilds them all. Keep it so, or pass the
   // neighbour in.
   const renderRow = useCallback(
@@ -762,7 +767,7 @@ function Live({
       const newer = index > 0 ? rows[rows.length - index] : undefined;
       const gap = newer && (newer.type === "user" || row.type === "user") ? space.lg : space.sm;
       return (
-        <View style={{ marginTop: index === rows.length - 1 ? space.md : 0, marginBottom: index === 0 ? space.md : gap }}>
+        <View style={{ marginBottom: index === 0 ? space.md : gap }}>
           <Row
             row={row}
             onTool={actions.onTool}
@@ -832,7 +837,7 @@ function Live({
         return <NowBar tone="plain" dot="work" text={waitingText(now.count)} time={clock(tick - now.since)} />;
     }
   };
-  const newestFirst = useMemo(() => [...rows].reverse(), [rows]);
+  const newestFirst = useMemo(() => [...page.rows].reverse(), [page.rows]);
   useEffect(() => {
     if (ui.kind !== "working") setStepsOpen(false);
   }, [ui.kind]);
@@ -883,9 +888,17 @@ function Live({
                 ) : null}
               </View>
             }
+            // Inverted, the footer is the top: the gap above the oldest row, which sits in the footer and not on that
+            // row, because a page of older rows makes another row the oldest without redrawing it.
             ListFooterComponent={
-              view?.forkedFrom ? <ForkedFrom from={view.forkedFrom} onOpenSession={actions.openLinked} /> : null
+              <View style={styles.listTop}>
+                {view?.forkedFrom && !page.hidden ? (
+                  <ForkedFrom from={view.forkedFrom} onOpenSession={actions.openLinked} />
+                ) : null}
+              </View>
             }
+            onEndReached={page.hidden ? () => setHidden(Math.max(0, page.hidden - TRANSCRIPT_PAGE)) : undefined}
+            onEndReachedThreshold={0.5}
             testID="transcript"
           />
         )}
@@ -1346,6 +1359,7 @@ const styles = StyleSheet.create({
   whereText: { flexShrink: 1 },
   dim: { opacity: 0.6 },
   list: { paddingHorizontal: space.lg },
+  listTop: { paddingBottom: space.md },
   headerStack: { gap: space.sm, paddingBottom: space.md },
   notice: { paddingHorizontal: space.lg, paddingTop: space.sm },
 });
