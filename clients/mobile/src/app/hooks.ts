@@ -49,7 +49,7 @@ export function usePendingCount(): number {
   return useHostSelector(pendingCount);
 }
 
-/** The worktree Files shows: its changes, files and terminals. */
+/** The worktree last opened from Workspaces (New session's default). */
 export function useWorkspace(): WorkspaceInfo | null {
   const { workspaceId } = useCurrentHost();
   const workspaces = useHostSelector((s) => s.workspaces);

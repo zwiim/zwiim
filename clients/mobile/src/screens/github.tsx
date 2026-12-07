@@ -140,7 +140,7 @@ export function GithubProjects({
   onBack(): void;
   /** A repository already added: its root workspace. */
   onOpen(workspace_id: string): void;
-  /** Whether the clone's worktree becomes the Files selection when done. */
+  /** Whether the clone's worktree becomes the chosen worktree when done. */
   choose: boolean;
   onStarted(clone_id: string): void;
 }) {

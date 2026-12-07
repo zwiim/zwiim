@@ -1,6 +1,6 @@
 // New session (DESIGN.md, Screen 4), pushed from the Sessions tab's `+` or a
 // session strip's `+`: where it runs (that strip's worktree, else the one
-// chosen in Files, shown before Start; choosing here never changes Files), the agent, the
+// last opened from Workspaces, shown before Start; choosing here never changes it), the agent, the
 // options that agent offers (model, effort, mode), and the first prompt. One
 // `session.start`, as Desktop sends it; on success the new session replaces
 // this screen, on failure nothing is listed and the prompt stays. Where it
@@ -67,7 +67,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const state = useHostState();
   const live = view?.status === "live";
 
-  // The target starts as the worktree chosen in Files; choosing here doesn't change Files.
+  // The target starts as the worktree last opened from Workspaces; choosing here doesn't change it.
   const [targetId, setTargetId] = useState<string | null>(null);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [picks, setPicks] = useState<StartPicks>({});
@@ -193,7 +193,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   if (target.kind === "ready" || target.kind === "new_worktree") where = { text: target.label, color: theme.fg };
   else if (target.kind === "removed")
     where = { text: target.label ? `${target.label} was archived` : "Workspace removed", color: theme.err };
-  else if (target.kind === "none") where = { text: "No workspaces yet", color: theme.mut };
+  else if (target.kind === "none") where = { text: COPY.noWorkspaces, color: theme.mut };
   else where = { text: "Loading…", color: theme.mut };
 
   const noAgent = agents !== null && defaultAgent(agents) === null;
@@ -298,7 +298,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
           {target.kind === "removed" ? (
             <T color={theme.mut} testID="new-session-removed">
-              The worktree chosen in Files was archived. Choose where this session runs.
+              The worktree you last opened was archived. Choose where this session runs.
             </T>
           ) : null}
           {noAgent ? (

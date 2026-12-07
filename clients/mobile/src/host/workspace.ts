@@ -18,7 +18,7 @@ export function workspaceLabel(w: WorkspaceInfo): string {
 }
 
 /**
- * The worktree Files shows, never a root (the Host runs nothing there): the
+ * The chosen worktree, never a root (the Host runs nothing there): the
  * chosen worktree while it is live; for a chosen root, the worktree it opens
  * on (Desktop's `openTarget`), else none; for a removed worktree, its root's.
  * Only with nothing live chosen: the first root's that has one, else any live
@@ -82,6 +82,11 @@ export function workspaceRoots(tree: readonly WorkspaceNode[], query: string): W
     if (!q) return true;
     return [w.name, w.alias, w.display_path].some((s) => s?.toLowerCase().includes(q));
   });
+}
+
+/** What a workspace search with no result says. */
+export function noWorkspaceMatch(query: string): string {
+  return `No workspace matches “${query.trim()}”.`;
 }
 
 /**
@@ -166,11 +171,11 @@ export function worktreeError(e: unknown, root: WorkspaceInfo, hostName: string)
   return "Couldn't create a worktree. Try again.";
 }
 
-/** Why a folder was added but Files has no worktree of it: the workspace stays, so say so first. */
+/** Why a folder was added but has no worktree yet: the workspace stays, so say so first. */
 export function addedWithoutWorktree(e: unknown, root: WorkspaceInfo, hostName: string): string {
   const said = worktreeError(e, root, hostName);
   if (said === "Couldn't create a worktree. Try again.") {
-    return `Added ${workspaceLabel(root)}, but couldn't create a worktree in it. Try New worktree in Files.`;
+    return `Added ${workspaceLabel(root)}, but couldn't create a worktree in it. Try New worktree on its Workspaces card.`;
   }
   return `Added ${workspaceLabel(root)}. ${said}`;
 }

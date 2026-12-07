@@ -13,9 +13,9 @@ import { conflictView, hasCapability, selectSidebarTree, selectWorkspaceTree, ty
 import { useCurrentHost, useHostState } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import { workspaceSections } from "../host/layout";
-import { contextLabel, findWorkspaces, workspaceLabel } from "../host/workspace";
+import { contextLabel, findWorkspaces, noWorkspaceMatch, workspaceLabel } from "../host/workspace";
 import { sessionLook } from "../sessions/model";
-import { sessionToOpen, worktreeDots, worktreeSessions, worktreeStatus } from "../sessions/worktree";
+import { sessionCount, sessionToOpen, worktreeDots, worktreeSessions, worktreeStatus } from "../sessions/worktree";
 import { currentHost } from "../services";
 import { EmptyState, Sheet, SkeletonRows, StatusDot, T } from "../ui/components";
 import { ChevronDown, ChevronRight, Ellipsis, GitBranch, Icon, Plus } from "../ui/icons";
@@ -73,6 +73,10 @@ export function WorkspacesTab() {
           accessibilityState={{ expanded: !folded }}
           onPress={() => currentHost.foldGroup(group.group_id, !folded)}
           onLongPress={canArrange ? () => setLevel({ kind: "group", group_id: group.group_id, step: "menu" }) : undefined}
+          accessibilityActions={canArrange ? [{ name: "actions", label: `${group.name} actions` }] : []}
+          onAccessibilityAction={(e) => {
+            if (e.nativeEvent.actionName === "actions") setLevel({ kind: "group", group_id: group.group_id, step: "menu" });
+          }}
           style={styles.groupHead}
           testID={`group-${group.group_id}`}
         >
@@ -95,7 +99,7 @@ export function WorkspacesTab() {
     body = (
       <EmptyState
         glyph="/"
-        title="No workspaces yet"
+        title={COPY.noWorkspaces}
         body={`Add a folder on ${name} to work in it from here.`}
         action={<NewWorkspaceButton />}
       />
@@ -118,7 +122,7 @@ export function WorkspacesTab() {
         />
         {sections.length === 0 ? (
           <T color={theme.mut} style={styles.none}>
-            No workspace matches “{query.trim()}”.
+            {noWorkspaceMatch(query)}
           </T>
         ) : null}
         {sections.map((e) => (e.kind === "repo" ? card(e.node) : group(e)))}
@@ -162,14 +166,15 @@ function WorkspaceCard({
   const more = onActions ? () => onActions(w.workspace_id) : undefined;
   return (
     <View style={[styles.card, { backgroundColor: theme.surface }]} testID={`workspace-card-${w.workspace_id}`}>
-      <Pressable onLongPress={more} style={styles.cardHead} accessibilityRole="header">
+      {/* Not one element: screen readers reach the name and `⋯` separately (long-press is a sighted shortcut). */}
+      <Pressable onLongPress={more} style={styles.cardHead} accessible={false}>
         <View style={[styles.mark, { backgroundColor: theme.raised }]}>
           <T variant="headline" color={theme.mut}>
             {label.slice(0, 1).toUpperCase()}
           </T>
         </View>
         <View style={styles.flex}>
-          <T variant="headline" numberOfLines={1}>
+          <T variant="headline" numberOfLines={1} accessibilityRole="header">
             {label}
           </T>
           {w.display_path ? (
@@ -243,7 +248,7 @@ const WorktreeRow = memo(function WorktreeRow({ worktree, onRemove }: { worktree
     if (session_id) nav.navigate("Session", { session_id, tool: "changes" });
     else nav.navigate("Worktree", { workspace_id: id });
   };
-  const count = `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`;
+  const count = sessionCount(sessions.length);
   return (
     <Pressable
       accessibilityRole="button"

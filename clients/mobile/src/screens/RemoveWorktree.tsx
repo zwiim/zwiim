@@ -179,7 +179,7 @@ function RemoveFlow({
             ) : null}
           </View>
           {shown.busy.terminals > 0 ? (
-            <T color={theme.mut}>Kill its terminals from Terminals in Files, then check again.</T>
+            <T color={theme.mut}>Kill its terminals from a session's Terminal panel, then check again.</T>
           ) : null}
           {session_ids.length ? (
             <T color={theme.mut}>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRequest } from "@zwiim/sdk";
 import type { SessionItem, SessionState } from "../src/sessions/model";
-import { worktreeDots, worktreeStatus } from "../src/sessions/worktree";
+import { sessionCount, worktreeDots, worktreeStatus } from "../src/sessions/worktree";
 
 function item(session_id: string, state: SessionState, over: Partial<SessionItem> = {}): SessionItem {
   return {
@@ -64,5 +64,13 @@ describe("worktreeDots", () => {
   it("lists fewer when there are fewer sessions", () => {
     expect(worktreeDots([idle("a")]).map((x) => x.session_id)).toEqual(["a"]);
     expect(worktreeDots([])).toEqual([]);
+  });
+});
+
+describe("sessionCount", () => {
+  it("counts sessions in words", () => {
+    expect(sessionCount(1)).toBe("1 session");
+    expect(sessionCount(3)).toBe("3 sessions");
+    expect(sessionCount(0)).toBe("0 sessions");
   });
 });

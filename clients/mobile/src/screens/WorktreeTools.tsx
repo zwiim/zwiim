@@ -9,7 +9,7 @@ import { useCurrentHost, useHostState, type Loaded } from "../app/hooks";
 import { prHeader, type PrHeader } from "../host/pr";
 import { contextLabel, terminalsIn } from "../host/workspace";
 import { offeredTool } from "../sessions/side-button";
-import { worktreeSessions, type WorktreeSessions } from "../sessions/worktree";
+import { sessionCount, worktreeSessions, type WorktreeSessions } from "../sessions/worktree";
 import { currentHost } from "../services";
 import { FileDiff, Folder, GitPullRequest, SquareTerminal } from "../ui/icons";
 import { useTheme } from "../ui/theme";
@@ -136,7 +136,7 @@ export function WorktreeToolsDrawer({
   if (!workspace || !worktree) return null;
   const connected = connection?.status === "live";
   const here = worktree.sessions.length;
-  const subtitle = [contextLabel(workspaces, workspace.workspace_id)?.workspace, `shared by ${here} ${here === 1 ? "session" : "sessions"}`]
+  const subtitle = [contextLabel(workspaces, workspace.workspace_id)?.workspace, `shared by ${sessionCount(here)}`]
     .filter(Boolean)
     .join(" · ");
   return (

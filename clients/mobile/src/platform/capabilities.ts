@@ -64,7 +64,7 @@ export interface Preferences {
   setConnectionMode(hostId: string, mode: ConnectionMode): Promise<void>;
   lastHost(): Promise<LastHost | null>;
   setLastHost(host: LastHost | null): Promise<void>;
-  /** The worktree chosen in Files on each host; absent means its default. */
+  /** The worktree last opened from Workspaces on each host; absent means its default. */
   workspaces(): Promise<Record<string, string>>;
   setWorkspace(hostId: string, workspace_id: string | null): Promise<void>;
   /** The workspace groups folded on this phone, for each host. */

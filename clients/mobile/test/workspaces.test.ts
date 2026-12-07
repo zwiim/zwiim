@@ -22,6 +22,7 @@ import {
   worktreeError,
   workspaceRoots,
   findWorkspaces,
+  noWorkspaceMatch,
 } from "../src/host/workspace";
 
 const ws = (id: string, over: Partial<WorkspaceInfo> = {}): WorkspaceInfo => ({
@@ -147,7 +148,7 @@ describe("new worktree errors", () => {
   });
   it("says a folder was added even when its first worktree wasn't, and where to retry", () => {
     expect(addedWithoutWorktree(new Error("x"), root, "Studio Mac")).toBe(
-      "Added zwiim, but couldn't create a worktree in it. Try New worktree in Files.",
+      "Added zwiim, but couldn't create a worktree in it. Try New worktree on its Workspaces card.",
     );
     expect(addedWithoutWorktree(new ZwiimClientError("network", "x"), root, "Studio Mac")).toBe(
       "Added zwiim. Not connected to Studio Mac. Try again when it's back.",
@@ -259,5 +260,11 @@ describe("findWorkspaces", () => {
 
   it("drops roots with no match", () => {
     expect(ids("nothing")).toEqual([]);
+  });
+});
+
+describe("noWorkspaceMatch", () => {
+  it("quotes the trimmed query", () => {
+    expect(noWorkspaceMatch("  auth ")).toBe("No workspace matches “auth”.");
   });
 });

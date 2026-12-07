@@ -50,6 +50,11 @@ export function sessionToOpen(sessions: readonly Pick<SessionItem, "session_id">
   return sessions.at(-1)?.session_id ?? null;
 }
 
+/** "1 session", "3 sessions". */
+export function sessionCount(n: number): string {
+  return `${n} ${n === 1 ? "session" : "sessions"}`;
+}
+
 /**
  * A worktree row's one line on the Workspaces tab, first that applies: the
  * request waiting longest, what the most recently active agent is doing,
@@ -69,7 +74,7 @@ export function worktreeStatus(
   if (working) return { text: working.activity ?? "working", tone: "work" };
   const n = sessions.length;
   const parts = [
-    n === 0 ? "No sessions" : `${n} ${n === 1 ? "session" : "sessions"}`,
+    n === 0 ? "No sessions" : sessionCount(n),
     changed ? `${changed} changed` : null,
     pr !== null ? `PR #${pr}` : conflicts ? "Conflicts" : null,
   ];

@@ -1,6 +1,6 @@
 // The Host this phone is controlling: one connection at a time, shared by the
 // Hosts list, the Host bar and every tab of the Host shell. Choosing another
-// Host closes the first. The connection mode and the worktree chosen in Files
+// Host closes the first. The connection mode and the worktree last opened from Workspaces
 // are kept per Host across launches, and the Host itself is remembered to
 // open again on launch.
 
@@ -53,7 +53,7 @@ export interface CurrentHostState {
   openError: ErrorInfo | null;
   /** The host's workspaces and sessions, once the connection is open. */
   store: HostStore | null;
-  /** The worktree Files shows (a root or one of its worktrees), once chosen; kept per host. */
+  /** The worktree last opened from Workspaces (New session's default), once chosen; kept per host. */
   workspaceId: string | null;
   /** The workspace groups folded on this phone. */
   foldedGroups: readonly string[];
@@ -234,7 +234,7 @@ export class CurrentHost {
 
   /**
    * Start a session where `params.workspace_id` says, never elsewhere. The
-   * worktree chosen in Files stays as it is; nothing is listed until the
+   * worktree last opened from Workspaces stays as it is; nothing is listed until the
    * host reports the session on its feed.
    */
   async startSession(params: OpParams<"session.start">): Promise<string> {
@@ -340,8 +340,8 @@ export class CurrentHost {
 
   /**
    * After pull request `number` merged, move the worktree in place to a new
-   * branch from the PR's base; its sessions and terminals stay, and Files stays
-   * on it. The Host refuses while an agent works there (`workspace_busy`), with
+   * branch from the PR's base; its sessions and terminals stay, and so does
+   * the chosen worktree. The Host refuses while an agent works there (`workspace_busy`), with
    * uncommitted changes (`workspace_dirty`), or unless GitHub says it merged
    * this branch's head. Never retried.
    */
@@ -368,7 +368,7 @@ export class CurrentHost {
     return this.#opened().request(op, params, opts);
   }
 
-  /** Show `workspace_id` in Files, now and on later launches. */
+  /** Remember `workspace_id` as the worktree last opened (New session's default), now and on later launches. */
   chooseWorkspace(workspace_id: string): void {
     this.#set({ workspaceId: workspace_id });
     const host = this.#state.host;
@@ -377,10 +377,10 @@ export class CurrentHost {
 
   /**
    * Add a folder under the host's home as a workspace (the Host makes a plain
-   * folder a repository with its first commit), and open it in Files in a new
+   * folder a repository with its first commit), and choose it in a new
    * worktree, as Desktop opens a repository it adds. If the worktree fails the
    * workspace stays added and `worktreeError` says why. `choose: false` (New
-   * session) adds it without touching Files. `allowLarge`: the user confirmed a
+   * session) adds it without changing the chosen worktree. `allowLarge`: the user confirmed a
    * `large_folder` refusal.
    */
   async addWorkspaceAt(
@@ -400,7 +400,7 @@ export class CurrentHost {
 
   /**
    * Create a worktree of a root workspace from its current branch, and show it
-   * in Files. `choose: false` (New session) creates it without touching Files.
+   * as the chosen worktree. `choose: false` (New session) creates it without changing that.
    */
   async createWorktree(root_workspace_id: string, { choose = true }: { choose?: boolean } = {}): Promise<WorkspaceInfo> {
     const workspace = await this.#opened().createWorktree(root_workspace_id);
@@ -463,7 +463,7 @@ export class CurrentHost {
   /**
    * Remove a worktree. The host refuses while agents or terminals run there
    * (`workspace_busy`, even with `force`) and, without `force`, while it has
-   * uncommitted changes. Files moves to the worktree's workspace if it showed it.
+   * uncommitted changes. The chosen worktree moves to its workspace if it was this one.
    */
   async removeWorktree(workspace_id: string, opts: { force?: boolean } = {}): Promise<void> {
     const parent = this.#state.store?.getState().workspaces?.find((w) => w.workspace_id === workspace_id)?.parent_workspace_id;
@@ -474,7 +474,7 @@ export class CurrentHost {
   /**
    * Remove a workspace (a repository or a plain folder) and archive its
    * worktrees; its folder on the host is left as it is. Refused like
-   * `removeWorktree`. Files moves to another workspace if it showed this one.
+   * `removeWorktree`. The chosen worktree moves to another workspace if it was in this one.
    */
   async removeWorkspace(workspace_id: string, opts: { force?: boolean } = {}): Promise<void> {
     const open = (this.#state.store?.getState().workspaces ?? []).filter((w) => !w.removed);

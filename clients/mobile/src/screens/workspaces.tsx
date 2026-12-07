@@ -26,6 +26,7 @@ import { useCurrentHost, useHostState } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import {
   hasWorktreeLevel,
+  noWorkspaceMatch,
   openTile,
   workspaceCounts,
   workspaceLabel,
@@ -372,7 +373,7 @@ export function WorkspaceTree({
         {sections.length === 0 ? (
           <T color={theme.mut} style={styles.none}>
             {query.trim()
-              ? `No workspace matches “${query.trim()}”.`
+              ? noWorkspaceMatch(query)
               : onNewWorkspace
                 ? `No workspaces on ${hostName} yet. Add a folder with New workspace.`
                 : `No worktrees on ${hostName} yet.`}

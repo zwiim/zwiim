@@ -22,6 +22,7 @@ export const COPY = {
   newWorkspace: "New workspace",
   newWorktree: "New worktree",
   notAHostId: "Not a host id",
+  noWorkspaces: "No workspaces yet",
   notConnected: "Not connected to the host",
   noUncommitted: "No uncommitted changes",
   reconnecting: "Reconnecting…",
