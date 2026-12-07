@@ -3,7 +3,7 @@
 // math is tested without a phone.
 
 import type { ThemeChoice } from "../platform/capabilities";
-import { dark, HIGHLIGHT_PRESETS, INK_ON_DARK, INK_ON_LIGHT, light, type NeedColors, type Palette } from "../ui/tokens";
+import { dark, fixed, HIGHLIGHT_PRESETS, INK_ON_DARK, INK_ON_LIGHT, light, type NeedColors, type Palette } from "../ui/tokens";
 
 type Rgb = [number, number, number];
 type Scheme = "dark" | "light";
@@ -18,7 +18,7 @@ const SOFT_ALPHA = 0.1;
 const LINE_ALPHA = { dark: 0.4, light: 0.45 } as const;
 /** The share of the highlight in needs-you text; the rest is white (dark) or black (light). */
 const TEXT_SHARE = { dark: 0.72, light: 0.62 } as const;
-const MIX_WITH = { dark: "#ffffff", light: "#000000" } as const;
+const MIX_WITH = { dark: fixed.white, light: fixed.black } as const;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isNaN(n) ? lo : n));
 const hex2 = (n: number) => Math.round(clamp(n, 0, 255)).toString(16).padStart(2, "0");

@@ -11,7 +11,7 @@ import { sessionLook, type SessionItem } from "../sessions/model";
 import type { WorktreeSessions } from "../sessions/worktree";
 import { StatusDot, T } from "../ui/components";
 import { Icon, Plus } from "../ui/icons";
-import { radius, space } from "../ui/tokens";
+import { radius, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 
 export function SessionStrip({
@@ -134,7 +134,7 @@ function Tab({
 }
 
 const styles = StyleSheet.create({
-  strip: { height: 44, flexDirection: "row", alignItems: "center", paddingLeft: space.sm, paddingRight: space.xs },
+  strip: { height: TAP, flexDirection: "row", alignItems: "center", paddingLeft: space.sm, paddingRight: space.xs },
   fade: { position: "absolute", right: 0, top: 0, bottom: 0 },
   tabs: { alignItems: "center", gap: space.xs, paddingRight: space.lg },
   tab: {

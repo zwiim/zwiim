@@ -5,7 +5,7 @@ import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { TermLine, TermSpan } from "../terminal/screen";
 import { T } from "./components";
-import { ansiColor, fonts, MONO_MAX_SCALE, radius, space, type, type Palette } from "./tokens";
+import { ansiColor, fonts, MONO_MAX_SCALE, radius, space, TAP, type, type Palette } from "./tokens";
 import { useTheme } from "./theme";
 
 function spanStyle(s: TermSpan, theme: Palette) {
@@ -74,5 +74,5 @@ export function KeysRow({ onKey, disabled }: { onKey(key: TermKey): void; disabl
 
 const styles = StyleSheet.create({
   keys: { flexDirection: "row", gap: space.xs },
-  key: { flex: 1, height: 44, borderRadius: radius.sm, alignItems: "center", justifyContent: "center" },
+  key: { flex: 1, height: TAP, borderRadius: radius.sm, alignItems: "center", justifyContent: "center" },
 });

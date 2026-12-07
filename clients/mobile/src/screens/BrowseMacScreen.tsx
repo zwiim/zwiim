@@ -30,7 +30,7 @@ import {
 import { addedWithoutWorktree } from "../host/workspace";
 import { currentHost } from "../services";
 import { Banner, Button, EmptyState, ScreenHeader, Sheet, SkeletonRows, T } from "../ui/components";
-import { fonts, radius, space, type } from "../ui/tokens";
+import { fonts, radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
@@ -361,7 +361,7 @@ const styles = StyleSheet.create({
   tag: { borderRadius: radius.sm, paddingHorizontal: space.sm, paddingVertical: space.xxs },
   note: { paddingHorizontal: space.lg, paddingTop: space.sm },
   sheetHead: { gap: space.xxs },
-  input: { height: 44, borderRadius: radius.md, paddingHorizontal: space.md },
+  input: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md },
   bar: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.lg, paddingTop: space.sm },
   confirm: { gap: space.sm },
   actions: { flexDirection: "row", gap: space.sm },

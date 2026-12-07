@@ -12,7 +12,7 @@ import { workspaceLabel } from "../host/workspace";
 import { currentHost } from "../services";
 import { Button, T } from "../ui/components";
 import { ChevronLeft, ChevronRight, Icon } from "../ui/icons";
-import { radius, space, type } from "../ui/tokens";
+import { radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
@@ -354,5 +354,5 @@ const styles = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", gap: space.sm },
   action: { minHeight: 52, borderRadius: radius.md, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
   dot: { width: 8, height: 8, borderRadius: radius.full },
-  name: { height: 44, borderRadius: radius.md, paddingHorizontal: space.md },
+  name: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md },
 });

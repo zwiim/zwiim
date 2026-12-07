@@ -175,8 +175,11 @@ export const tabBar = { itemWidth: 84, itemHeight: 54, pad: 5, gap: 2, alpha: 0.
 /** The dim behind sheets, the side button's tools and the session drawer. */
 export const SCRIM = "rgba(0,0,0,0.45)";
 
+/** The smallest tap target, in points: buttons, rows and fields are at least this tall, icon buttons this wide. */
+export const TAP = 44;
+
 /** The session's side button (DESIGN.md, Screen 5): a pill on the right edge, rounded on the left. */
-export const sideButton = { width: 44, radius: 18 } as const;
+export const sideButton = { width: TAP, radius: 18 } as const;
 
 /** The session drawer: share of the screen's width and its left corners. */
 export const drawer = { widthRatio: 0.92, radius: 30 } as const;

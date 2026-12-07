@@ -14,7 +14,7 @@ import { useAppearance } from "../app/hooks";
 import { COPY, HIGHLIGHT_COMMIT_MS, HIGHLIGHT_PREVIEW } from "../constants";
 import { appearance } from "../services";
 import { Button, Sheet, StatusDot, T } from "../ui/components";
-import { fixed, fonts, HUE_STOPS, radius, space } from "../ui/tokens";
+import { fixed, fonts, HUE_STOPS, radius, space, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 
 const SQUARE_HEIGHT = 200;
@@ -252,5 +252,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: 1,
   },
-  hexInput: { flex: 1, fontFamily: fonts.mono, fontSize: 15 },
+  hexInput: { flex: 1, fontFamily: fonts.mono, fontSize: type.body.fontSize },
 });

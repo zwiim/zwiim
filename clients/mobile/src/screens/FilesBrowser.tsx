@@ -21,7 +21,7 @@ import { contextLabel, contextText, workspaceLabel } from "../host/workspace";
 import { currentHost } from "../services";
 import { Button, EmptyState, SkeletonRows, T } from "../ui/components";
 import { ChevronLeft, ChevronRight, Icon, Search } from "../ui/icons";
-import { fonts, radius, space, type } from "../ui/tokens";
+import { fonts, radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { letterColor, type Changes } from "./FilesScreens";
 import { useHostName } from "./HostFrame";
@@ -397,14 +397,14 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  iconButton: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   crumbs: { alignItems: "center", paddingRight: space.sm },
   crumbsTop: { paddingLeft: space.md },
   crumb: { flexDirection: "row", alignItems: "center" },
   crumbButton: { height: 40, justifyContent: "center", paddingHorizontal: 3 },
   searchBox: { flex: 1, height: 36, marginLeft: space.sm, borderRadius: radius.md, paddingHorizontal: space.sm, justifyContent: "center" },
   searchInput: { padding: 0 },
-  cancel: { height: 44, paddingHorizontal: space.md, justifyContent: "center" },
+  cancel: { height: TAP, paddingHorizontal: space.md, justifyContent: "center" },
   cancelText: { fontFamily: fonts.sansMedium },
   hint: { padding: space.lg },
   row: {

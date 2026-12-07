@@ -38,7 +38,7 @@ import { pickerSections, workspaceSections } from "../host/layout";
 import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
 import { ChevronDown, ChevronRight, Icon, Plus } from "../ui/icons";
-import { fonts, radius, space, type } from "../ui/tokens";
+import { fonts, radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { GithubProjects, NewWorkspaceChooser, useCanClone, useStartedClones } from "./github";
 import { useHostName } from "./HostFrame";
@@ -399,7 +399,7 @@ export function WorkspaceTree({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   head: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  search: { height: 44, borderRadius: radius.md, paddingHorizontal: space.md },
+  search: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md },
   none: { paddingVertical: space.md },
   option: { minHeight: 52, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.xxs, justifyContent: "center" },
   optionHead: { flexDirection: "row", alignItems: "center", gap: space.sm },
@@ -409,7 +409,7 @@ const styles = StyleSheet.create({
   lead: { width: 16, alignItems: "center" },
   treeIndent: { paddingLeft: 16 + space.sm },
   branch: { marginLeft: space.md + space.sm, paddingLeft: space.xs, borderLeftWidth: StyleSheet.hairlineWidth },
-  leaf: { minHeight: 44, borderRadius: radius.md, paddingHorizontal: space.sm, paddingVertical: space.xs, gap: space.xxs, justifyContent: "center" },
+  leaf: { minHeight: TAP, borderRadius: radius.md, paddingHorizontal: space.sm, paddingVertical: space.xs, gap: space.xxs, justifyContent: "center" },
   groupLabel: { paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.xxs },
   leafNote: { paddingHorizontal: space.sm, paddingVertical: space.xs },
   confirm: { gap: space.sm },

@@ -57,7 +57,7 @@ import {
 } from "../sessions/transcript";
 import { Button, Sheet, StatusDot, T, useBreathing, useReduceMotion } from "./components";
 import { ArrowUp, Bot, ChevronRight, CircleAlert, FileText, GitFork, Icon, Image, Paperclip, RotateCcw, Search, Square, X } from "./icons";
-import { fonts, PRESSED_OPACITY, radius, space, type } from "./tokens";
+import { fonts, PRESSED_OPACITY, radius, space, TAP, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
 
@@ -1724,7 +1724,7 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
   rowGap: { gap: space.xs },
   revert: { alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: space.xxs, paddingVertical: space.xxs },
-  checkRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: TAP },
   user: {
     alignSelf: "flex-end",
     maxWidth: "85%",
@@ -1790,7 +1790,7 @@ const styles = StyleSheet.create({
   stepHere: { fontFamily: fonts.sansMedium },
   stepScroll: { flexGrow: 0, maxHeight: 220 },
   resume: { marginHorizontal: space.md, borderRadius: radius.xl, padding: space.md, gap: space.sm },
-  resumeHead: { minHeight: 44, justifyContent: "center", gap: space.xs },
+  resumeHead: { minHeight: TAP, justifyContent: "center", gap: space.xs },
   resumeTitle: { fontFamily: fonts.sansMedium },
   stopMark: { width: 10, height: 10, borderRadius: radius.full, borderWidth: 1.5 },
   chips: { gap: space.sm },
@@ -1804,12 +1804,12 @@ const styles = StyleSheet.create({
   },
   continued: { borderRadius: radius.xl, padding: space.md, gap: space.sm },
   continuedFiles: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
-  linkRow: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
+  linkRow: { minHeight: TAP, justifyContent: "center", alignSelf: "flex-start" },
   forkStart: { textAlign: "center", paddingVertical: space.xl },
   forkCard: { gap: space.xxs, borderRadius: radius.xl, paddingHorizontal: space.lg, paddingVertical: space.md, margin: space.md },
   transcriptOpen: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1 },
-  forkIcon: { minWidth: 44, minHeight: 44, justifyContent: "center" },
-  continuedIn: { minHeight: 44, justifyContent: "center", paddingHorizontal: space.lg },
+  forkIcon: { minWidth: TAP, minHeight: TAP, justifyContent: "center" },
+  continuedIn: { minHeight: TAP, justifyContent: "center", paddingHorizontal: space.lg },
   composer: {
     marginHorizontal: space.md,
     marginTop: space.sm,
@@ -1826,10 +1826,10 @@ const styles = StyleSheet.create({
   slashMenu: { flexDirection: "row", alignItems: "flex-start", borderBottomWidth: StyleSheet.hairlineWidth, paddingTop: space.xs },
   // Five 44pt rows, then it scrolls.
   slashList: { flex: 1, maxHeight: 264 },
-  slashRow: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm },
+  slashRow: { minHeight: TAP, flexDirection: "row", alignItems: "center", gap: space.sm },
   slashName: { flexShrink: 0, maxWidth: "50%" },
   slashHint: { flexShrink: 0, maxWidth: "30%" },
-  slashClose: { width: 32, height: 44, alignItems: "center", justifyContent: "center" },
+  slashClose: { width: 32, height: TAP, alignItems: "center", justifyContent: "center" },
   commandsSheet: { gap: space.md },
   commandSearch: { height: 40, borderRadius: radius.md, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
   commandSearchInput: { flex: 1, padding: 0 },

@@ -19,7 +19,7 @@ import { openTarget } from "../preview/model";
 import { currentHost } from "../services";
 import { Button, EmptyState, SkeletonRows, StatusDot, T, useReduceMotion } from "../ui/components";
 import { ChevronLeft, Ellipsis, Icon, Plus, X } from "../ui/icons";
-import { drawer, fonts, motion, radius, SCRIM, space } from "../ui/tokens";
+import { drawer, fonts, motion, radius, SCRIM, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { ChangeRow, Counts, DiffView, FileView, type Changes, type HeaderProps } from "./FilesScreens";
 import { FilesBrowser } from "./FilesBrowser";
@@ -481,7 +481,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   head: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: space.lg, paddingLeft: space.xl - space.xs, paddingRight: space.md },
-  close: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  close: { width: TAP, height: TAP, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
   tabs: { flexDirection: "row", gap: space.xs, padding: space.xs, marginHorizontal: space.md, marginVertical: space.sm, borderRadius: radius.lg },
   tab: {
     flex: 1,
@@ -502,7 +502,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  back: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   panelTitle: { fontFamily: fonts.monoMedium },
   totals: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.md },
   totalsText: { fontFamily: fonts.sansSemi },
@@ -514,10 +514,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     height: 36,
-    minWidth: 44,
+    minWidth: TAP,
     justifyContent: "center",
     paddingHorizontal: space.md,
     borderRadius: radius.full,
   },
-  more: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  more: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
 });

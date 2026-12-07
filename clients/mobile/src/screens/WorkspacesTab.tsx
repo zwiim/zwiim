@@ -19,7 +19,7 @@ import { sessionCount, sessionToOpen, worktreeDots, worktreeSessions, worktreeSt
 import { currentHost } from "../services";
 import { EmptyState, Sheet, SkeletonRows, StatusDot, T } from "../ui/components";
 import { ChevronDown, ChevronRight, Ellipsis, GitBranch, Icon, Plus } from "../ui/icons";
-import { fonts, radius, space, type } from "../ui/tokens";
+import { fonts, radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useChanges } from "./FilesScreens";
 import { CloneCards, useStartedClones } from "./github";
@@ -285,14 +285,14 @@ const MARK = 38;
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  add: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  search: { marginHorizontal: space.md, marginBottom: space.md, borderRadius: radius.md, paddingHorizontal: space.md, minHeight: 44 },
+  add: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
+  search: { marginHorizontal: space.md, marginBottom: space.md, borderRadius: radius.md, paddingHorizontal: space.md, minHeight: TAP },
   none: { paddingHorizontal: space.lg, paddingVertical: space.md },
-  groupHead: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44, paddingHorizontal: space.lg },
+  groupHead: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: TAP, paddingHorizontal: space.lg },
   card: { marginHorizontal: space.md, marginBottom: space.md, borderRadius: radius.sheet, overflow: "hidden" },
   cardHead: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md },
   mark: { width: MARK, height: MARK, borderRadius: radius.lg, alignItems: "center", justifyContent: "center" },
-  more: { width: 44, height: 44, alignItems: "center", justifyContent: "center", marginRight: -space.sm },
+  more: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center", marginRight: -space.sm },
   row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 52, paddingVertical: space.sm, paddingHorizontal: space.lg },
   rowLine: { borderTopWidth: StyleSheet.hairlineWidth },
   name: { fontFamily: fonts.sansMedium },

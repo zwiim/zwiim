@@ -111,7 +111,7 @@ import {
   ToolSheet,
   UserMessage,
 } from "../ui/session";
-import { sideButton, space } from "../ui/tokens";
+import { sideButton, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
@@ -1351,8 +1351,8 @@ const styles = StyleSheet.create({
     paddingRight: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  more: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  back: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
+  more: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   headerText: { flex: 1, minWidth: 0, paddingVertical: space.xs },
   subtitle: { flexDirection: "row", alignItems: "center", gap: space.sm, overflow: "hidden" },
   where: { flexDirection: "row", alignItems: "center", gap: space.xxs, flexShrink: 1, minWidth: 0 },

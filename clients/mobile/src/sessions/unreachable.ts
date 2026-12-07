@@ -4,6 +4,7 @@
 // unknown outcome is shown, never sent again.
 
 import { isClientError } from "@zwiim/sdk";
+import { TAP } from "../ui/tokens";
 
 export type RetryChoice = "retry" | "new_chat";
 
@@ -11,7 +12,7 @@ export const RETRY_LABEL = "Retry →";
 export const RETRY_NEW_CHAT_LABEL = "Retry in new chat →";
 
 /** Each button is a full touch target, not just its text. */
-export const RETRY_TARGET = 44;
+export const RETRY_TARGET = TAP;
 
 /** What the card says: the agent that could not reach its provider, and why. */
 export const retryTitle = (agentName: string, message: string) => `${agentName} error: ${message}`;

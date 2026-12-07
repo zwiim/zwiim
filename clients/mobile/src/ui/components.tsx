@@ -21,7 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LucideIcon } from "lucide-react-native";
 import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons";
-import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, type } from "./tokens";
+import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, TAP, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
 
@@ -633,7 +633,7 @@ const styles = StyleSheet.create({
   command: { borderRadius: radius.md, flexGrow: 0 },
   commandContent: { padding: space.md },
   button: {
-    minWidth: 44,
+    minWidth: TAP,
     borderRadius: radius.md,
     paddingHorizontal: space.lg,
     paddingVertical: space.sm,
@@ -687,7 +687,7 @@ const styles = StyleSheet.create({
     paddingRight: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  back: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   chip: {
     height: 32,
     maxWidth: 200,
@@ -697,6 +697,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingHorizontal: space.sm,
   },
-  chipLarge: { height: 44, maxWidth: 220, gap: space.sm, paddingHorizontal: space.md },
+  chipLarge: { height: TAP, maxWidth: 220, gap: space.sm, paddingHorizontal: space.md },
   emptyAction: { marginTop: space.md, alignItems: "flex-start" },
 });

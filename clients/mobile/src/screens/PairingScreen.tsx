@@ -24,7 +24,7 @@ import { secureStore } from "../platform/native";
 import { cloud } from "../services";
 import { Button, Sheet, StatusDot, T } from "../ui/components";
 import { CircleCheckBig, Folder, Icon, MessagesSquare, Shield } from "../ui/icons";
-import { fixed, fonts, radius, space } from "../ui/tokens";
+import { fixed, fonts, radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { COPY, MS_PER_SECOND } from "../constants";
 
@@ -314,5 +314,5 @@ const styles = StyleSheet.create({
   hostText: { flex: 1, gap: 2 },
   can: { gap: 14, marginTop: space.md },
   canRow: { flexDirection: "row", alignItems: "center", gap: space.md },
-  input: { height: 44, borderRadius: radius.md, paddingHorizontal: space.md, fontFamily: fonts.sans, fontSize: 15 },
+  input: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md, fontFamily: fonts.sans, fontSize: type.body.fontSize },
 });

@@ -15,7 +15,7 @@ import { sessionToOpen } from "../sessions/worktree";
 import { currentHost } from "../services";
 import { Button, EmptyState, SkeletonRows, T } from "../ui/components";
 import { ChevronLeft, Icon } from "../ui/icons";
-import { space } from "../ui/tokens";
+import { space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { PrPill } from "./PrPanel";
 import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
@@ -104,7 +104,7 @@ const styles = StyleSheet.create({
     paddingRight: space.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  back: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   headerText: { flex: 1, minWidth: 0, paddingVertical: space.xs },
   subtitle: { flexDirection: "row", alignItems: "center", gap: space.sm, overflow: "hidden" },
   shrink: { flexShrink: 1 },

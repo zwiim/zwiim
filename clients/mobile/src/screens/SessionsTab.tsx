@@ -22,7 +22,7 @@ import {
   type DotState,
 } from "../ui/components";
 import { Icon, Plus } from "../ui/icons";
-import { space } from "../ui/tokens";
+import { space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { HostFrame, useHostName } from "./HostFrame";
 import { QueueSheet, ReviewBar } from "./QueueSheet";
@@ -198,5 +198,5 @@ export function SessionsTab() {
 const styles = StyleSheet.create({
   page: { flex: 1 },
   more: { paddingHorizontal: space.lg, paddingTop: space.sm },
-  add: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  add: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
 });

@@ -24,7 +24,7 @@ import { Banner, Button, EmptyState, Sheet, T } from "../ui/components";
 import { useCharWidth, WideList } from "../ui/code";
 import { ArrowUp, Icon } from "../ui/icons";
 import { KeysRow, TERM_LINE_HEIGHT, TermRow, type TermKey } from "../ui/terminal";
-import { MONO_MAX_SCALE, PRESSED_OPACITY, radius, ROW_MIN_HEIGHT, space, type } from "../ui/tokens";
+import { MONO_MAX_SCALE, PRESSED_OPACITY, radius, ROW_MIN_HEIGHT, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
@@ -252,7 +252,7 @@ const styles = StyleSheet.create({
   },
   bar: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.md, paddingTop: space.sm, gap: space.sm },
   inputRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  input: { flex: 1, height: 44, borderRadius: radius.md, paddingHorizontal: space.md },
-  send: { width: 44, height: 44, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
+  input: { flex: 1, height: TAP, borderRadius: radius.md, paddingHorizontal: space.md },
+  send: { width: TAP, height: TAP, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
   exited: { minHeight: ROW_MIN_HEIGHT, justifyContent: "center", paddingHorizontal: space.lg, borderTopWidth: StyleSheet.hairlineWidth },
 });

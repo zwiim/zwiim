@@ -32,7 +32,7 @@ import { Button, EmptyState, ScreenHeader, SkeletonRows, T } from "../ui/compone
 import { CodeView, FileChangeView, type LineMarks } from "../ui/code";
 import { Markdown } from "../ui/markdown";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Eye, Icon, Search, X } from "../ui/icons";
-import { fonts, radius, space, type, type Palette } from "../ui/tokens";
+import { fonts, radius, space, TAP, type, type Palette } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPIED_FEEDBACK_MS, COPY } from "../constants";
@@ -730,7 +730,7 @@ const styles = StyleSheet.create({
   findBox: { flex: 1, height: 36, borderRadius: radius.md, paddingHorizontal: space.sm, justifyContent: "center" },
   findInput: { padding: 0 },
   findCount: { minWidth: 64, textAlign: "center" },
-  findButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  findButton: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   findNote: { paddingTop: space.xs },
   clipped: { paddingTop: space.md, paddingLeft: space.lg },
   changed: {
@@ -742,9 +742,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   link: { fontFamily: fonts.sansMedium },
-  headerLink: { height: 44, justifyContent: "center" },
+  headerLink: { height: TAP, justifyContent: "center" },
   diffStrip: {
-    minHeight: 44,
+    minHeight: TAP,
     flexDirection: "row",
     alignItems: "center",
     gap: space.md,
@@ -770,6 +770,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xs,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  step: { height: 44, minWidth: 88, paddingHorizontal: space.md, justifyContent: "center" },
+  step: { height: TAP, minWidth: 88, paddingHorizontal: space.md, justifyContent: "center" },
   stepRight: { alignItems: "flex-end" },
 });

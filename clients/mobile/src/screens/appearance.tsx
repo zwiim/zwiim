@@ -12,7 +12,7 @@ import { appearance } from "../services";
 import { T } from "../ui/components";
 import { Icon, Plus } from "../ui/icons";
 import { SlideSwitch } from "../ui/slide-switch";
-import { fixed, HUE_STOPS, radius, space } from "../ui/tokens";
+import { fixed, HUE_STOPS, radius, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { HighlightPreview, HighlightSheet } from "./HighlightSheet";
 
@@ -109,7 +109,7 @@ const styles = StyleSheet.create({
   group: { borderRadius: radius.lg, padding: space.lg, gap: space.sm, marginBottom: space.lg },
   swatches: { flexDirection: "row", alignItems: "center", marginVertical: space.xs },
   // Equal slots across the row: 44pt tall, as wide as the row allows (about 42pt), with no gaps between.
-  hit: { flex: 1, height: 44, alignItems: "center", justifyContent: "center" },
+  hit: { flex: 1, height: TAP, alignItems: "center", justifyContent: "center" },
   swatch: { width: SWATCH, height: SWATCH, borderRadius: radius.full, overflow: "hidden" },
   plus: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
 });
