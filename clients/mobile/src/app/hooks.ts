@@ -1,6 +1,7 @@
 // React views of the app's services.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { NavigationContext } from "@react-navigation/native";
 import { Keyboard, Platform } from "react-native";
 import {
   initialHostState,
@@ -42,10 +43,36 @@ function throttledHostStore(store: HostStore): StoreSource<HostState> {
   return throttled;
 }
 
+/**
+ * Whether this screen is the one shown; true outside a navigator. Off screen, a screen keeps what it last read of
+ * the host and its clocks stop: the host's stream would otherwise re-render screens no one sees.
+ */
+export function useOnScreen(): boolean {
+  const navigation = useContext(NavigationContext);
+  const [on, setOn] = useState(() => navigation?.isFocused() ?? true);
+  useEffect(() => {
+    if (!navigation) return;
+    setOn(navigation.isFocused());
+    const offFocus = navigation.addListener("focus", () => setOn(true));
+    const offBlur = navigation.addListener("blur", () => setOn(false));
+    return () => {
+      offFocus();
+      offBlur();
+    };
+  }, [navigation]);
+  return on;
+}
+
 function useHostSelector<T>(select: (state: HostState) => T): T {
   const { store } = useCurrentHost();
+  const on = useOnScreen();
   const source = store ? throttledHostStore(store) : null;
-  return useSyncExternalStore<T>(source?.subscribe ?? noSubscription, () => select(source?.getState() ?? NO_HOST_STATE));
+  const last = useRef<{ value: T } | null>(null);
+  const read = () => {
+    if (on || !last.current) last.current = { value: select(source?.getState() ?? NO_HOST_STATE) };
+    return last.current.value;
+  };
+  return useSyncExternalStore<T>((on && source?.subscribe) || noSubscription, read);
 }
 
 /** The current host's workspaces, sessions and their live views. */
@@ -133,15 +160,16 @@ export function useTerminalScreen(terminal_id: string | null): TerminalScreen | 
   return screen;
 }
 
-/** The time in ms, ticking every second while `ticking`. */
+/** The time in ms, ticking every second while `ticking` and on screen. */
 export function useNow(ticking: boolean): number {
   const [now, setNow] = useState(Date.now);
+  const on = useOnScreen();
   useEffect(() => {
     setNow(Date.now());
-    if (!ticking) return;
+    if (!ticking || !on) return;
     const timer = setInterval(() => setNow(Date.now()), MS_PER_SECOND);
     return () => clearInterval(timer);
-  }, [ticking]);
+  }, [ticking, on]);
   return now;
 }
 
