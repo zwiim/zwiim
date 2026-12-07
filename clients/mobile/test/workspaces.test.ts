@@ -22,6 +22,7 @@ import {
   addedWithoutWorktree,
   worktreeError,
   workspaceRoots,
+  findWorkspaces,
 } from "../src/host/workspace";
 
 const ws = (id: string, over: Partial<WorkspaceInfo> = {}): WorkspaceInfo => ({
@@ -235,5 +236,36 @@ describe("groups on the phone", () => {
     expect(added.entries.at(-1)).toEqual({ kind: "group", ...made, workspaces: [] });
     expect(withGroup(added, made)).toBe(added);
     expect(withGroup(LAYOUT, undefined)).toBe(LAYOUT);
+  });
+});
+
+describe("findWorkspaces", () => {
+  const LIST2 = [...LIST, ws("gone", { removed: true }), ws("site", { display_path: "~/site" }), wt("main", "site", { branch: "main" })];
+  const tree2 = () => buildWorkspaceTree({ workspaces: LIST2, sessionsByWorkspace: {}, sessions: {} });
+  const name = (w: WorkspaceInfo) => contextLabel(LIST2, w.workspace_id)?.worktree ?? w.name;
+  const ids = (query: string) =>
+    findWorkspaces(tree2(), query, name).map((n) => [n.workspace.workspace_id, n.worktrees.map((t) => t.workspace.workspace_id)]);
+
+  it("lists live roots and their live worktrees with no query", () => {
+    expect(ids("")).toEqual([
+      ["zwiim", ["fix", "mobile"]],
+      ["api", []],
+      ["notes", []],
+      ["site", ["main"]],
+    ]);
+  });
+
+  it("keeps every worktree of a root whose name, alias or path matches", () => {
+    expect(ids("ZWIIM")).toEqual([["zwiim", ["fix", "mobile"]]]);
+    expect(ids("my-api")).toEqual([["api", []]]);
+    expect(ids("~/site")).toEqual([["site", ["main"]]]);
+  });
+
+  it("keeps only the matching worktrees when just a worktree name matches", () => {
+    expect(ids(" auth ")).toEqual([["zwiim", ["fix"]]]);
+  });
+
+  it("drops roots with no match", () => {
+    expect(ids("nothing")).toEqual([]);
   });
 });

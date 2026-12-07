@@ -84,6 +84,28 @@ export function workspaceRoots(tree: readonly WorkspaceNode[], query: string): W
   });
 }
 
+/**
+ * The Workspaces tab's search: live roots and their live worktrees. A root
+ * matching by name, alias or `~/…` path keeps all its worktrees; otherwise it
+ * stays with just the worktrees whose name matches, or drops out.
+ */
+export function findWorkspaces(
+  tree: readonly WorkspaceNode[],
+  query: string,
+  worktreeName: (w: WorkspaceInfo) => string,
+): WorkspaceNode[] {
+  const q = query.trim().toLowerCase();
+  const live = (n: WorkspaceNode) => !n.workspace.removed;
+  return tree.flatMap((n) => {
+    const w = n.workspace;
+    if (w.kind !== "root" || w.removed) return [];
+    const worktrees = n.worktrees.filter(live);
+    if (!q || [w.name, w.alias, w.display_path].some((s) => s?.toLowerCase().includes(q))) return [{ ...n, worktrees }];
+    const hits = worktrees.filter((t) => worktreeName(t.workspace).toLowerCase().includes(q));
+    return hits.length ? [{ ...n, worktrees: hits }] : [];
+  });
+}
+
 /** A workspace with worktrees to choose between. One with none opens straight into a new worktree, as Desktop's click does. */
 export function hasWorktreeLevel(node: WorkspaceNode): boolean {
   return node.worktrees.some((n) => !n.workspace.removed);
