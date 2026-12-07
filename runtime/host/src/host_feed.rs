@@ -328,6 +328,7 @@ async fn start(
     let connector_changes_rx = state.connectors().await.subscribe_changes();
     let runtime_rx = state.connectors().await.subscribe_runtime();
     let apps_rx = state.connectors().await.subscribe_apps();
+    let surfaces_rx = state.agent_ui().subscribe();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
     let pr_cmd = pr_watch::spawn(state.db.conn.clone(), state.data_dir.clone(), prs, pr_results);
     let (conflict_results, conflict_rx) = mpsc::unbounded_channel();
@@ -403,6 +404,7 @@ async fn start(
         connector_changes_rx,
         runtime_rx,
         apps_rx,
+        surfaces_rx,
     ));
     Ok(shared)
 }
@@ -630,6 +632,29 @@ async fn app_shown(
     ))
 }
 
+/// `agent_ui {session_id, surface_id, title, version, change, messages?}`:
+/// an agent showed, updated or deleted a surface in that session; an
+/// update carries its messages. None once the session is gone.
+async fn surface_changed(
+    db: &sea_orm::DatabaseConnection,
+    change: crate::agent_ui::service::SurfaceChange,
+) -> Option<(&'static str, Value)> {
+    let session_id =
+        crate::protocol::connector::public_session_id(db, change.conversation_id).await?;
+    let applied = change.applied;
+    let mut event = json!({
+        "session_id": session_id,
+        "surface_id": applied.surface_id,
+        "title": applied.title,
+        "version": applied.version,
+        "change": applied.change,
+    });
+    if let Some(messages) = applied.messages {
+        event["messages"] = messages;
+    }
+    Some(("agent_ui", event))
+}
+
 fn execution_changed(execution: Execution) -> (&'static str, Value) {
     (
         "connector.execution",
@@ -694,6 +719,7 @@ impl FeedTask {
         mut connector_changes_rx: broadcast::Receiver<String>,
         mut runtime_rx: broadcast::Receiver<crate::connectors::local::RuntimeEvent>,
         mut apps_rx: broadcast::Receiver<crate::connectors::ui::ShownApp>,
+        mut surfaces_rx: broadcast::Receiver<crate::agent_ui::service::SurfaceChange>,
     ) {
         let (recheck_tx, mut recheck_rx) = mpsc::unbounded_channel::<Recheck>();
         let mut stale = Stale::default();
@@ -779,6 +805,17 @@ impl FeedTask {
                         continue;
                     }
                     // Clients read the session's history again.
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                },
+                r = surfaces_rx.recv() => match r {
+                    Ok(change) => {
+                        if let Some(event) = surface_changed(&self.db, change).await {
+                            self.publish(&shared, vec![event]);
+                        }
+                        continue;
+                    }
+                    // A client that misses a version reads the surface again.
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return,
                 },

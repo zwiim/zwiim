@@ -1,0 +1,228 @@
+{
+  "title": "SIP calculator",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "sip",
+        "catalogId": "https://zwiim.dev/a2ui/catalogs/agent-ui/v1",
+        "dataModel": {
+          "monthly": 10000,
+          "rate": 12,
+          "years": 10
+        },
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": [
+              "intro",
+              "monthly",
+              "rate",
+              "years",
+              "stats",
+              "growth",
+              "explain"
+            ]
+          },
+          {
+            "id": "intro",
+            "component": "Text",
+            "text": "See how a monthly SIP could grow.",
+            "variant": "body"
+          },
+          {
+            "id": "monthly",
+            "component": "Slider",
+            "label": "Monthly investment (₹)",
+            "min": 500,
+            "max": 100000,
+            "steps": 199,
+            "value": {
+              "@path": "/monthly"
+            }
+          },
+          {
+            "id": "rate",
+            "component": "Slider",
+            "label": "Expected return (% a year)",
+            "min": 1,
+            "max": 30,
+            "steps": 29,
+            "value": {
+              "@path": "/rate"
+            }
+          },
+          {
+            "id": "years",
+            "component": "Slider",
+            "label": "Time period (years)",
+            "min": 1,
+            "max": 40,
+            "steps": 39,
+            "value": {
+              "@path": "/years"
+            }
+          },
+          {
+            "id": "stats",
+            "component": "Row",
+            "children": [
+              "invested",
+              "returns",
+              "total"
+            ],
+            "justify": "spaceBetween"
+          },
+          {
+            "id": "invested",
+            "component": "Stat",
+            "label": "Invested",
+            "value": {
+              "@call": "formatCurrency",
+              "args": {
+                "value": {
+                  "@call": "calc",
+                  "args": {
+                    "expression": "p * 12 * y",
+                    "p": {
+                      "@path": "/monthly"
+                    },
+                    "r": {
+                      "@path": "/rate"
+                    },
+                    "y": {
+                      "@path": "/years"
+                    }
+                  }
+                },
+                "currency": "INR",
+                "decimals": 0
+              }
+            }
+          },
+          {
+            "id": "returns",
+            "component": "Stat",
+            "label": "Est. returns",
+            "value": {
+              "@call": "formatCurrency",
+              "args": {
+                "value": {
+                  "@call": "calc",
+                  "args": {
+                    "expression": "p * ((1 + r/1200)^(y*12) - 1) / (r/1200) * (1 + r/1200) - p * 12 * y",
+                    "p": {
+                      "@path": "/monthly"
+                    },
+                    "r": {
+                      "@path": "/rate"
+                    },
+                    "y": {
+                      "@path": "/years"
+                    }
+                  }
+                },
+                "currency": "INR",
+                "decimals": 0
+              }
+            }
+          },
+          {
+            "id": "total",
+            "component": "Stat",
+            "label": "Total value",
+            "value": {
+              "@call": "formatCurrency",
+              "args": {
+                "value": {
+                  "@call": "calc",
+                  "args": {
+                    "expression": "p * ((1 + r/1200)^(y*12) - 1) / (r/1200) * (1 + r/1200)",
+                    "p": {
+                      "@path": "/monthly"
+                    },
+                    "r": {
+                      "@path": "/rate"
+                    },
+                    "y": {
+                      "@path": "/years"
+                    }
+                  }
+                },
+                "currency": "INR",
+                "decimals": 0
+              }
+            }
+          },
+          {
+            "id": "growth",
+            "component": "Chart",
+            "kind": "area",
+            "title": "Growth over time",
+            "data": {
+              "@call": "series",
+              "args": {
+                "count": {
+                  "@path": "/years"
+                },
+                "item": {
+                  "year": "${i}",
+                  "invested": "${p * 12 * i}",
+                  "value": "${p * ((1 + r/1200)^(i*12) - 1) / (r/1200) * (1 + r/1200)}"
+                },
+                "p": {
+                  "@path": "/monthly"
+                },
+                "r": {
+                  "@path": "/rate"
+                }
+              }
+            },
+            "x": "year",
+            "series": [
+              {
+                "field": "invested",
+                "label": "Invested"
+              },
+              {
+                "field": "value",
+                "label": "Total value"
+              }
+            ],
+            "format": "currency",
+            "currency": "INR"
+          },
+          {
+            "id": "explain",
+            "component": "Button",
+            "child": "explain_label",
+            "variant": "primary",
+            "action": {
+              "event": {
+                "name": "explain",
+                "userMessage": "Explain these numbers",
+                "context": {
+                  "monthly": {
+                    "@path": "/monthly"
+                  },
+                  "rate": {
+                    "@path": "/rate"
+                  },
+                  "years": {
+                    "@path": "/years"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "id": "explain_label",
+            "component": "Text",
+            "text": "Explain these numbers"
+          }
+        ]
+      }
+    }
+  ]
+}

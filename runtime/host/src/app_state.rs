@@ -131,6 +131,8 @@ pub struct AppState {
     /// The MCP Registry connectors are searched in (see
     /// [`AppState::connector_registry`]).
     pub connector_registry: Arc<tokio::sync::OnceCell<Arc<crate::connectors::registry::Registry>>>,
+    /// The Agent UI surfaces agents show in chats (see [`AppState::agent_ui`]).
+    pub agent_ui: Arc<std::sync::OnceLock<Arc<crate::agent_ui::service::AgentUi>>>,
 }
 
 pub fn default_system_op_lock() -> Arc<tokio::sync::Mutex<()>> {
@@ -374,6 +376,14 @@ impl AppState {
             .clone()
     }
 
+    /// The Agent UI surfaces agents show in chats, made on first use: the
+    /// `show_ui` tool, the host feed and the protocol share this one.
+    pub fn agent_ui(&self) -> Arc<crate::agent_ui::service::AgentUi> {
+        self.agent_ui
+            .get_or_init(|| Arc::new(crate::agent_ui::service::AgentUi::new(self.db.conn.clone())))
+            .clone()
+    }
+
     /// The official MCP Registry, made on first use.
     pub async fn connector_registry(&self) -> Arc<crate::connectors::registry::Registry> {
         self.connector_registry
@@ -487,6 +497,7 @@ impl AppState {
             connectors,
             agent_library: Default::default(),
             connector_registry: Default::default(),
+            agent_ui: Default::default(),
         }
     }
 }

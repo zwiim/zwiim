@@ -2049,6 +2049,8 @@ export interface SessionHistory {
   pending_transcript?: AttachmentBlock | null;
   /** The MCP Apps shown in this session, oldest first. Absent before revision 63. */
   connector_ui?: ConnectorUiCard[];
+  /** The Agent UI surfaces shown in this session, oldest first. Absent before revision 64. */
+  agent_ui?: AgentUiCard[];
 }
 
 /** An MCP App shown in a session (revision 63, capability `connector.apps`). */
@@ -2059,6 +2061,42 @@ export interface ConnectorUiCard {
   title: string | null;
   /** The turn it goes after; `null`: before every turn. */
   after_turn: string | null;
+  /** When it was shown (RFC 3339). Absent before revision 64. */
+  shown_at?: string;
+}
+
+/** An Agent UI surface an agent showed in a session (revision 64, capability `agent_ui`). */
+export interface AgentUiCard {
+  /** The agent's id for it, unique within the session. */
+  surface_id: string;
+  title: string;
+  /** Counts its changes; an `agent_ui` event one past the drawn version applies on top. */
+  version: number;
+  /** The turn it goes after; `null`: before every turn. */
+  after_turn: string | null;
+  /** When it was shown (RFC 3339). */
+  shown_at: string;
+}
+
+/** What `agent_ui.open` returns: an A2UI 1.0 surface as the agent last set it. */
+export interface AgentUiOpened {
+  surface_id: string;
+  title: string;
+  version: number;
+  /** A2UI components, by the catalog `https://zwiim.dev/a2ui/catalogs/agent-ui/v1`. */
+  components: Record<string, unknown>[];
+  data_model: unknown;
+}
+
+/** An `agent_ui` event: an agent showed, updated or deleted a surface. */
+export interface AgentUiEvent {
+  session_id: string;
+  surface_id: string;
+  title: string;
+  version: number;
+  change: "shown" | "updated" | "deleted";
+  /** An update's A2UI messages, to apply on top of the person's values. */
+  messages?: Record<string, unknown>[];
 }
 
 /** What `connector.ui.open` returns: all an MCP App needs to draw again. */
@@ -2269,6 +2307,12 @@ export type HostFeedEvent = { seq: number } & (
         title: string | null;
       };
     }
+  /**
+   * Revision 64: an agent showed, updated or deleted an Agent UI surface in a
+   * session. Not in the snapshot; `session.history` carries the surfaces as
+   * `agent_ui`.
+   */
+  | { type: "agent_ui"; payload: AgentUiEvent }
   /** Capability `playbooks`: an item parked on an outward approval (spec 8.5.1). */
   | { type: "run.approval_requested"; payload: PendingApproval }
   /** Capability `playbooks`: the approval no longer waits (answered, stopped, or its item moved on). */
@@ -3638,6 +3682,19 @@ export interface Operations {
   ];
   /** An MCP App shown in a chat, to draw again (revision 63); `not_found` once it is gone. */
   "connector.ui.open": [{ instance_id: string }, ConnectorUiOpened];
+  /** An Agent UI surface, as the agent last set it (revision 64); `not_found` once it is gone. */
+  "agent_ui.open": [{ session_id: string; surface_id: string }, AgentUiOpened];
+  /** A click on a surface's button, sent to the session's agent as a message (revision 64). */
+  "agent_ui.action": [
+    {
+      session_id: string;
+      surface_id: string;
+      name: string;
+      context: Record<string, unknown>;
+      user_message?: string;
+    },
+    Record<string, never>,
+  ];
   /**
    * An MCP App's `tools/call` or `resources/read` to its own connector (revision 63); `result` is
    * MCP's answer. A tool call is decided as agents' calls are, by the chat's running session

@@ -68,3 +68,18 @@ if (typeof window !== "undefined" && !window.matchMedia) {
 if (typeof window !== "undefined") {
   afterEach(() => document.querySelectorAll("[data-dialog-ghost]").forEach((g) => g.remove()));
 }
+
+// jsdom has no layout observers; the Agent UI's Radix slider, Embla carousel
+// and recharts read them. Quiet stand-ins (a test can install its own).
+if (typeof window !== "undefined") {
+  class Quiet {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  }
+  globalThis.ResizeObserver ??= Quiet as unknown as typeof ResizeObserver;
+  globalThis.IntersectionObserver ??= Quiet as unknown as typeof IntersectionObserver;
+}

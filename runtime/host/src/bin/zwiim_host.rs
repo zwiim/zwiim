@@ -480,6 +480,7 @@ async fn async_main() -> Exit {
         connectors,
         agent_library: Default::default(),
         connector_registry: Default::default(),
+        agent_ui: Default::default(),
     });
 
     // Load (first boot: mint) the host's identity keys off the startup path.
@@ -628,6 +629,9 @@ async fn async_main() -> Exit {
         ));
         // Their one result and their call count go to the engine.
         listener.set_engine_sessions(state.engine_sessions.clone());
+        // `show_ui`'s surfaces go to the one Agent UI the host feed and the
+        // protocol read.
+        listener.set_agent_ui(state.agent_ui());
         // Connector proxies are answered once the Host's connectors are
         // made (finishing revocations a Host exit interrupted, r3 §4.4).
         {

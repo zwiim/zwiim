@@ -41,6 +41,10 @@ pub struct FollowUp {
     #[serde(default)]
     pub attachments: usize,
     pub created_at: DateTime<Utc>,
+    /// For the agent only: a Host notice that rides on the turn it is sent
+    /// in (an Agent UI click's values), never shown in the transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 impl FollowUp {
@@ -51,7 +55,26 @@ impl FollowUp {
             rest,
             attachments,
             created_at: Utc::now(),
+            notice: None,
         }
+    }
+
+    /// The same, with `notice` for the agent on the turn it is sent in.
+    pub fn with_notice(mut self, notice: String) -> Self {
+        self.notice = Some(notice);
+        self
+    }
+
+    /// Its prompt, with its notice queued for that turn.
+    fn send_blocks(
+        &self,
+        connections: &ConnectionManager,
+        conversation_id: i32,
+    ) -> Vec<PromptInputBlock> {
+        if let Some(notice) = &self.notice {
+            connections.queue_notice(conversation_id, notice.clone());
+        }
+        self.blocks()
     }
 
     fn is_empty(&self) -> bool {
@@ -170,7 +193,7 @@ pub async fn add<L: AgentLauncher>(
             connections,
             launcher,
             &row,
-            follow_up.blocks(),
+            follow_up.send_blocks(connections, row.id),
             client_message_id,
             None,
         )
@@ -317,7 +340,7 @@ pub async fn send_now<L: AgentLauncher>(
             connections,
             launcher,
             &row,
-            item.blocks(),
+            item.send_blocks(connections, row.id),
             Some(item.id.clone()),
             None,
         )
@@ -369,7 +392,7 @@ pub(crate) async fn drain<L: AgentLauncher>(
         connections,
         launcher,
         &row,
-        next.blocks(),
+        next.send_blocks(connections, row.id),
         Some(next.id.clone()),
         None,
     )

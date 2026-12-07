@@ -992,7 +992,21 @@ use serde::{Deserialize, Serialize};
 /// declared, which they reach. Apps go with their
 /// session and their connector. The capability is advertised on macOS, the
 /// only desktop that can show them yet.
-pub const PROTOCOL_REVISION: u32 = 63;
+///
+/// 64 (Agent UI, capability `agent_ui`): an agent shows working tools in a
+/// chat as A2UI 1.0 surfaces through zwiim-mcp's `show_ui`. The host feed
+/// publishes `agent_ui {session_id, surface_id, title, version, change:
+/// shown|updated|deleted, messages?}` (`messages`: an update's A2UI
+/// messages, to apply on top of the person's values). `session.history`
+/// gains `agent_ui: [{surface_id, title, version, after_turn, shown_at}]`,
+/// and its `connector_ui` items gain `shown_at`, so both kinds keep the
+/// order they were shown in. `agent_ui.open {session_id, surface_id}`
+/// returns `{surface_id, title, version, components, data_model}`
+/// (`not_found` once it is gone); `agent_ui.action {session_id,
+/// surface_id, name, context, user_message?}` returns `{}` and sends the
+/// session's agent the click as a message. Neither to a paired device. The
+/// capability is advertised on macOS, as `connector.apps` is.
+pub const PROTOCOL_REVISION: u32 = 64;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1081,8 +1095,8 @@ pub const CAPABILITIES: &[&str] = &[
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
-/// connectors can be sandboxed, and `connector.apps` where a desktop on this
-/// computer can show MCP Apps.
+/// connectors can be sandboxed, and `connector.apps` and `agent_ui` where a
+/// desktop on this computer can show MCP Apps and Agent UI.
 pub fn capabilities() -> Vec<&'static str> {
     let mut all = CAPABILITIES.to_vec();
     if crate::connectors::local::seatbelt::supported().is_ok() {
@@ -1090,6 +1104,7 @@ pub fn capabilities() -> Vec<&'static str> {
     }
     if cfg!(target_os = "macos") {
         all.push("connector.apps");
+        all.push("agent_ui");
     }
     all
 }
@@ -1347,6 +1362,17 @@ mod tests {
         assert!(!CAPABILITIES.contains(&"connector.apps"));
         assert_eq!(
             capabilities().contains(&"connector.apps"),
+            cfg!(target_os = "macos")
+        );
+    }
+
+    #[test]
+    fn agent_ui_is_revision_64_and_a_capability_on_macos() {
+        const _: () = assert!(PROTOCOL_REVISION >= 64);
+        // Not in the fixed list: only a macOS desktop draws it yet.
+        assert!(!CAPABILITIES.contains(&"agent_ui"));
+        assert_eq!(
+            capabilities().contains(&"agent_ui"),
             cfg!(target_os = "macos")
         );
     }

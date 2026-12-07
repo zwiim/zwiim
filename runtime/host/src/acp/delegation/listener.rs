@@ -31,7 +31,7 @@ use crate::acp::delegation::transport::{
     BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest, BrokerGitRequest, BrokerResponse,
     BrokerResumeTaskRequest, BrokerSessionRequest, BrokerStatusRequest,
     BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest, BrokerTaskCompleteRequest, BrokerTaskProgressRequest,
-    BrokerUpdateProgressRequest, ConnectorRevision, ConnectorTools,
+    BrokerShowUiRequest, BrokerUpdateProgressRequest, ConnectorRevision, ConnectorTools,
 };
 use crate::acp::delegation::types::{
     DelegationRequest, DelegationTaskReport, ResumeDelegationRequest, TaskStatus,
@@ -46,7 +46,7 @@ use crate::acp::chat_authoring::{AuthoringContext, AuthoringOutcome, ChatAuthori
 use crate::acp::session_info::{SessionInfo, SessionInfoAccess};
 use crate::acp::work_task_tools::{TaskReportAck, WorkTaskToolAccess};
 use crate::models::AgentType;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// Hard ceiling on a *positive* `get_delegation_status` long-poll, so a single
 /// MCP tool call can't block the companion's round-trip unbounded. The child
@@ -214,6 +214,9 @@ pub struct DelegationListener {
     /// Who a connector call's session is. Set once at startup; unset, a
     /// call's session is known only by its token and nothing can be asked.
     connector_sessions: std::sync::OnceLock<Arc<dyn ConnectorSessionLookup>>,
+    /// Keeps and publishes `show_ui`'s surfaces. Set once at startup; unset
+    /// refuses.
+    agent_ui: std::sync::OnceLock<Arc<crate::agent_ui::service::AgentUi>>,
 }
 
 impl DelegationListener {
@@ -247,6 +250,7 @@ impl DelegationListener {
             engine_sessions: std::sync::OnceLock::new(),
             connectors: std::sync::OnceLock::new(),
             connector_sessions: std::sync::OnceLock::new(),
+            agent_ui: std::sync::OnceLock::new(),
         })
     }
 
@@ -278,6 +282,11 @@ impl DelegationListener {
     ) -> Option<(Arc<crate::connectors::runtime::Connectors>, String)> {
         let id = self.tokens.lookup(token).await?.connector?;
         Some((self.connectors.get()?.clone(), id))
+    }
+
+    /// Give the listener the Host's Agent UI. A second call is ignored.
+    pub fn set_agent_ui(&self, agent_ui: Arc<crate::agent_ui::service::AgentUi>) {
+        let _ = self.agent_ui.set(agent_ui);
     }
 
     pub fn set_connector_sessions(&self, sessions: Arc<dyn ConnectorSessionLookup>) {
@@ -679,6 +688,9 @@ impl DelegationListener {
             BrokerMessage::UpdateProgress(req) => {
                 progress_ack_response(self.process_update_progress(req).await)?
             }
+            BrokerMessage::ShowUi(req) => BrokerResponse {
+                outcome: self.process_show_ui(req).await,
+            },
             BrokerMessage::CreateAutomation(req) => {
                 // A bounded DB write. Like SessionInfo it never long-polls, so
                 // there is no peer-close race to run — and unlike Ask there is
@@ -1308,6 +1320,30 @@ impl DelegationListener {
     /// connection's session. The companion validated already; the steps are
     /// checked again here because the socket, not the companion, is the trust
     /// boundary.
+    /// Checks and keeps a `show_ui` call in the chat the token's parent
+    /// connection is in, never one the companion names.
+    pub(crate) async fn process_show_ui(&self, req: BrokerShowUiRequest) -> Value {
+        let refused = |message: &str| {
+            json!({ "shown": false, "errors": [{ "error": {
+                "code": "VALIDATION_FAILED", "surfaceId": "", "path": "", "message": message,
+            }}]})
+        };
+        let Some(agent_ui) = self.agent_ui.get() else {
+            return refused("Zwiim can't show UI here.");
+        };
+        let Some(entry) = self.tokens.lookup(&req.token).await else {
+            return refused("This session is no longer connected.");
+        };
+        let Some(conversation_id) = self
+            .parent_lookup
+            .current_conversation_id(&entry.parent_connection_id)
+            .await
+        else {
+            return refused("This session has no chat to show UI in.");
+        };
+        agent_ui.show(conversation_id, &req.arguments).await.to_json()
+    }
+
     async fn process_update_progress(&self, req: BrokerUpdateProgressRequest) -> ProgressAck {
         let Some(entry) = self.tokens.lookup(&req.token).await else {
             return ProgressAck::rejected("invalid token");
@@ -1443,6 +1479,7 @@ fn broker_token(msg: &BrokerMessage) -> Option<&str> {
         BrokerMessage::TaskProgress(r) => &r.token,
         BrokerMessage::TaskComplete(r) => &r.token,
         BrokerMessage::UpdateProgress(r) => &r.token,
+        BrokerMessage::ShowUi(r) => &r.token,
         BrokerMessage::CreateAutomation(r) => &r.token,
         BrokerMessage::CreateWorkTask(r) => &r.token,
         BrokerMessage::BrowserTabs(r) => &r.token,
@@ -4658,6 +4695,59 @@ pub(crate) mod tests {
                 progress_step("Build", StepStatus::InProgress),
             ]
         );
+    }
+
+    /// `show_ui` keeps its surface in the chat the token's parent connection
+    /// is in; an invalid call answers its errors; a forged token shows nothing.
+    #[tokio::test]
+    async fn show_ui_shows_in_the_tokens_chat() {
+        use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
+
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/ui").await;
+        let conversation =
+            seed_conversation(&db, folder, crate::models::agent::AgentType::Codex).await;
+        let tokens = Arc::new(TokenRegistry::default());
+        tokens
+            .register(
+                "tok".into(),
+                TokenEntry {
+                    parent_connection_id: "parent-conn".into(),
+                    working_dir: PathBuf::from("/tmp"),
+                    engine: None,
+                    connector: None,
+                },
+            )
+            .await;
+        let broker = Arc::new(DelegationBroker::new(
+            Arc::new(MockSpawner::new()) as Arc<dyn ConnectionSpawner>,
+            Arc::new(AlwaysRootLookup) as Arc<dyn ConversationDepthLookup>,
+        ));
+        let listener = make_listener(broker, tokens, Some(conversation));
+        let agent_ui = Arc::new(crate::agent_ui::service::AgentUi::new(db.conn.clone()));
+        listener.set_agent_ui(agent_ui);
+        let sip: Value =
+            serde_json::from_str(include_str!("../../agent_ui/fixtures/sip.json")).unwrap();
+        let call = |token: &str, arguments: Value| BrokerShowUiRequest {
+            token: token.into(),
+            arguments,
+        };
+
+        let mut broken = sip.clone();
+        broken["messages"][0]["version"] = json!("2");
+        let refused = listener.process_show_ui(call("tok", broken)).await;
+        assert_eq!(refused["shown"], false);
+        assert_eq!(refused["errors"][0]["error"]["path"], "/messages/0/version");
+
+        let forged = listener.process_show_ui(call("forged", sip.clone())).await;
+        assert_eq!(forged["shown"], false);
+
+        let shown = listener.process_show_ui(call("tok", sip)).await;
+        assert_eq!(shown, json!({ "shown": true, "surface_id": "sip" }));
+        assert!(crate::agent_ui::store::open(&db.conn, conversation, "sip")
+            .await
+            .unwrap()
+            .is_some());
     }
 
     /// An unknown token is rejected and nothing is published.

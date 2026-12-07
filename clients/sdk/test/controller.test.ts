@@ -210,6 +210,81 @@ describe("HostController", () => {
     expect(view.continuedIn).toBeNull();
   });
 
+  describe("Agent UI shown in the open session", () => {
+    const card = { surface_id: "sip", title: "SIP calculator", version: 1, after_turn: "turn-0", shown_at: "2026-12-06T10:00:00Z" };
+    const event = { session_id: "s1", surface_id: "sip", title: "SIP calculator", version: 1, change: "shown" as const };
+
+    async function opened(cards: () => (typeof card)[]) {
+      const t = setup();
+      t.transport.handlers["session.history"] = (p: { session_id: string }) => ({
+        session_id: p.session_id,
+        turns: [],
+        agent_ui: cards(),
+      });
+      t.client.start();
+      await flush();
+      t.transport.channel.open();
+      await flush();
+      t.controller.openSession("s1");
+      await flush();
+      return t;
+    }
+
+    it("comes with the history, and a new one reads it again", async () => {
+      let cards: (typeof card)[] = [];
+      const t = await opened(() => cards);
+      expect(t.store.getState().sessions.s1!.agentUi).toEqual([]);
+      const reads = t.transport.count("session.history");
+
+      cards = [card];
+      t.transport.feedEvent("agent_ui", event);
+      await flush();
+      expect(t.transport.count("session.history")).toBe(reads + 1);
+      expect(t.store.getState().sessions.s1!.agentUi).toEqual([card]);
+    });
+
+    it("hands an update to its listeners without reading the history", async () => {
+      const t = await opened(() => [card]);
+      const reads = t.transport.count("session.history");
+      const seen: unknown[] = [];
+      const stop = t.controller.onAgentUi((e) => seen.push(e));
+      const update = {
+        ...event,
+        version: 2,
+        change: "updated" as const,
+        messages: [{ version: "1.0", updateDataModel: { surfaceId: "sip", path: "/rate", value: 15 } }],
+      };
+      t.transport.feedEvent("agent_ui", update);
+      await flush();
+      expect(seen).toEqual([update]);
+      expect(t.transport.count("session.history")).toBe(reads);
+      stop();
+      t.transport.feedEvent("agent_ui", { ...update, version: 3 });
+      await flush();
+      expect(seen).toHaveLength(1);
+    });
+
+    it("opens a surface and sends a click", async () => {
+      const t = await opened(() => [card]);
+      const sent: unknown[] = [];
+      t.transport.handlers["agent_ui.open"] = (p: unknown) => {
+        sent.push(["open", p]);
+        return { surface_id: "sip", title: "SIP calculator", version: 1, components: [], data_model: {} };
+      };
+      t.transport.handlers["agent_ui.action"] = (p: unknown) => {
+        sent.push(["action", p]);
+        return {};
+      };
+      const surface = await t.controller.openAgentUi("s1", "sip");
+      expect(surface.version).toBe(1);
+      await t.controller.sendAgentUiAction("s1", "sip", { name: "explain", context: { rate: 12 }, userMessage: "Explain" });
+      expect(sent).toEqual([
+        ["open", { session_id: "s1", surface_id: "sip" }],
+        ["action", { session_id: "s1", surface_id: "sip", name: "explain", context: { rate: 12 }, user_message: "Explain" }],
+      ]);
+    });
+  });
+
   describe("MCP Apps shown in the open session", () => {
     const card = {
       instance_id: "app-1",

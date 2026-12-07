@@ -1,0 +1,111 @@
+{
+  "title": "Gallery",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "gallery",
+        "catalogId": "https://zwiim.dev/a2ui/catalogs/agent-ui/v1",
+        "dataModel": {
+          "q": "",
+          "on": true,
+          "pick": ["a"],
+          "rating": 4,
+          "when": "2026-12-06",
+          "note": "",
+          "budget": 50000,
+          "agree": false,
+          "phones": [
+            {"name": "Pixel 9", "brand": "Google", "price": 79999, "score": 4.5},
+            {"name": "Galaxy S25", "brand": "Samsung", "price": 80999, "score": 4.4},
+            {"name": "iPhone 16", "brand": "Apple", "price": 79900, "score": 4.6}
+          ],
+          "split": [
+            {"asset": "Equity", "share": 60},
+            {"asset": "Debt", "share": 30},
+            {"asset": "Gold", "share": 10}
+          ]
+        },
+        "components": [
+          {"id": "root", "component": "Column", "children": ["intro", "tabs"]},
+          {"id": "intro", "component": "Row", "children": ["avatar", "title", "badge", "help"], "align": "center"},
+          {"id": "avatar", "component": "Avatar", "name": "Asha Rao", "size": "md"},
+          {"id": "title", "component": "Text", "text": "Every part", "variant": "body"},
+          {"id": "badge", "component": "Badge", "text": "Recommended", "tone": "success"},
+          {"id": "help", "component": "Tooltip", "child": "helpIcon", "text": "What each part looks like"},
+          {"id": "helpIcon", "component": "Icon", "name": "info"},
+          {"id": "tabs", "component": "Tabs", "tabs": [
+            {"title": "Inputs", "child": "inputs"},
+            {"title": "Data", "child": "data"},
+            {"title": "Content", "child": "content"}
+          ]},
+
+          {"id": "inputs", "component": "Column", "children": ["search", "field", "toggle", "box", "picker", "dropdown", "budget", "date", "stars", "send"]},
+          {"id": "search", "component": "TextField", "label": "Search phones", "value": {"@path": "/q"}, "variant": "search", "placeholder": "Search…"},
+          {"id": "field", "component": "TextField", "label": "Note", "value": {"@path": "/note"}, "@checks": [{"condition": {"@call": "length", "args": {"value": {"@path": "/note"}, "max": 40}}, "message": "Keep it under 40 characters."}]},
+          {"id": "toggle", "component": "Switch", "label": "Include 5G", "value": {"@path": "/on"}},
+          {"id": "box", "component": "CheckBox", "label": "I agree", "value": {"@path": "/agree"}},
+          {"id": "picker", "component": "ChoicePicker", "label": "Colors", "options": [{"label": "Black", "value": "a"}, {"label": "Blue", "value": "b"}], "value": {"@path": "/pick"}, "variant": "multipleSelection", "displayStyle": "chips"},
+          {"id": "dropdown", "component": "ChoicePicker", "label": "Storage", "options": [{"label": "128 GB", "value": "a"}, {"label": "256 GB", "value": "b"}], "value": {"@path": "/pick"}, "variant": "mutuallyExclusive", "displayStyle": "dropdown"},
+          {"id": "budget", "component": "Slider", "label": "Budget", "min": 10000, "max": 150000, "steps": 140, "value": {"@path": "/budget"}},
+          {"id": "date", "component": "DateTimeInput", "label": "Buy by", "value": {"@path": "/when"}, "enableDate": true},
+          {"id": "stars", "component": "Rating", "label": "Your rating", "value": {"@path": "/rating"}, "max": 5, "editable": true},
+          {"id": "send", "component": "Button", "child": "sendText", "variant": "primary", "action": {"event": {"name": "pick", "context": {"budget": {"@path": "/budget"}}, "userMessage": "Pick a phone for me"}}},
+          {"id": "sendText", "component": "Text", "text": "Pick for me"},
+
+          {"id": "data", "component": "Column", "children": ["stats", "table", "grid", "chart", "donut", "scatter", "radar", "specs"]},
+          {"id": "stats", "component": "Row", "children": ["stat", "gauge", "progress"]},
+          {"id": "stat", "component": "Stat", "label": "Avg price", "value": {"@call": "formatCurrency", "args": {"value": 80266, "currency": "INR", "decimals": 0}}, "trend": "up", "trendData": [78000, 79500, 80266]},
+          {"id": "gauge", "component": "Gauge", "label": "Battery score", "value": 82, "min": 0, "max": 100, "format": "number"},
+          {"id": "progress", "component": "Progress", "label": "Compared", "value": 3, "max": 5},
+          {"id": "table", "component": "Table", "sortable": true, "currency": "INR", "columns": [
+            {"field": "name", "label": "Phone"},
+            {"field": "brand", "label": "Brand"},
+            {"field": "price", "label": "Price", "format": "currency"}
+          ], "rows": {"@call": "filter", "args": {"rows": {"@path": "/phones"}, "query": {"@path": "/q"}, "keys": ["name", "brand"]}}},
+          {"id": "grid", "component": "Grid", "minColumnWidth": 180, "children": {"componentId": "phoneCard", "path": "/phones"}},
+          {"id": "phoneCard", "component": "Card", "child": "phoneName"},
+          {"id": "phoneName", "component": "Text", "text": {"@path": "name"}},
+          {"id": "chart", "component": "Chart", "kind": "bar", "title": "Price", "data": {"@path": "/phones"}, "x": "name", "series": [{"field": "price", "label": "Price"}], "format": "currency", "currency": "INR"},
+          {"id": "donut", "component": "Chart", "kind": "donut", "title": "Portfolio", "data": {"@path": "/split"}, "x": "asset", "series": [{"field": "share"}], "format": "percent"},
+          {"id": "scatter", "component": "Chart", "kind": "scatter", "title": "Price vs score", "data": {"@path": "/phones"}, "x": "price", "series": [{"field": "score", "label": "Score"}]},
+          {"id": "radar", "component": "Chart", "kind": "radar", "title": "Scores", "data": {"@path": "/phones"}, "x": "name", "series": [{"field": "score"}]},
+          {"id": "specs", "component": "KeyValue", "items": [
+            {"label": "Display", "value": "6.3 in OLED"},
+            {"label": "Battery", "value": {"@call": "formatString", "args": {"value": "${/budget} mAh"}}}
+          ]},
+
+          {"id": "content", "component": "Column", "children": ["alert", "faq", "plan", "slides", "md", "code", "pic", "more", "rule", "list", "link"]},
+          {"id": "alert", "component": "Alert", "title": "Heads up", "text": "Prices change often.", "tone": "info"},
+          {"id": "faq", "component": "Accordion", "multiple": false, "items": [
+            {"title": "Which is fastest?", "child": "faqA"},
+            {"title": "Which lasts longest?", "child": "faqB"}
+          ]},
+          {"id": "faqA", "component": "Text", "text": "The Galaxy S25."},
+          {"id": "faqB", "component": "Text", "text": "The iPhone 16."},
+          {"id": "plan", "component": "Timeline", "items": [
+            {"title": "Shortlist", "time": "Mon", "status": "done"},
+            {"title": "Compare", "text": "Side by side", "time": "Tue", "status": "current"},
+            {"title": "Buy", "time": "Fri", "status": "upcoming"}
+          ]},
+          {"id": "slides", "component": "Carousel", "children": ["slideA", "slideB"]},
+          {"id": "slideA", "component": "Card", "child": "slideAText"},
+          {"id": "slideAText", "component": "Text", "text": "Pixel 9"},
+          {"id": "slideB", "component": "Card", "child": "slideBText"},
+          {"id": "slideBText", "component": "Text", "text": "Galaxy S25"},
+          {"id": "md", "component": "Markdown", "text": "**Tip:** compare at least three."},
+          {"id": "code", "component": "CodeBlock", "code": "price * 1.18", "language": "text"},
+          {"id": "pic", "component": "Image", "url": "https://example.com/pixel.png", "description": "A Pixel 9 in black"},
+          {"id": "more", "component": "Modal", "trigger": "moreButton", "content": "moreText"},
+          {"id": "moreButton", "component": "Button", "child": "moreLabel", "action": {"event": {"name": "more"}}},
+          {"id": "moreLabel", "component": "Text", "text": "More"},
+          {"id": "moreText", "component": "Text", "text": "Prices include GST."},
+          {"id": "rule", "component": "Divider", "axis": "horizontal"},
+          {"id": "list", "component": "List", "direction": "vertical", "children": {"componentId": "listItem", "path": "/phones"}},
+          {"id": "listItem", "component": "Text", "text": {"@path": "brand"}},
+          {"id": "link", "component": "Link", "text": "Read the review", "url": "https://example.com/review"}
+        ]
+      }
+    }
+  ]
+}
