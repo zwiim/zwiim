@@ -124,6 +124,10 @@ import { COPY, MS_PER_SECOND } from "../constants";
 /** When this phone first saw each running turn; the protocol carries no times. */
 const turnStarts = new Map<string, number>();
 
+// FlatList's `strictMode` (in its Flow props, missing from its TypeScript types): a cell re-renders only when its row
+// or index changes, not on every render of the screen, which a streaming session triggers many times a second.
+const STRICT_LIST = { strictMode: true };
+
 export function SessionScreen({ route, navigation }: NativeStackScreenProps<RootStack, "Session">) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -854,6 +858,7 @@ function Live({
             data={newestFirst}
             keyExtractor={rowKey}
             renderItem={renderRow}
+            {...STRICT_LIST}
             windowSize={11}
             maxToRenderPerBatch={8}
             // On iOS, clipping an inverted list can leave it blank.

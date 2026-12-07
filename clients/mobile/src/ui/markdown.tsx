@@ -5,7 +5,7 @@
 // while the agent streams renders as code so far. Links to previewable
 // workspace files and workspace images open the preview.
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { opensInPreview, previewKind } from "@zwiim/preview";
 import { parseInline, parseMarkdown, spanText } from "../sessions/markdown";
@@ -63,10 +63,15 @@ function Inline({ text, color, after, fileOf, onOpen }: { text: string; color?: 
   );
 }
 
-/** `caret` ends the text: inline after a closing paragraph, else below. */
-export function Markdown({ text, caret, fileOf, onOpen }: { text: string; caret?: ReactNode } & Files) {
+/** `caret` ends the text: inline after a closing paragraph, else below. Parsed again only when the text changes. */
+export const Markdown = memo(function Markdown({
+  text,
+  caret,
+  fileOf,
+  onOpen,
+}: { text: string; caret?: ReactNode } & Files) {
   const theme = useTheme();
-  const blocks = parseMarkdown(text);
+  const blocks = useMemo(() => parseMarkdown(text), [text]);
   const inline = blocks.at(-1)?.type === "p";
   return (
     <View style={styles.doc}>
@@ -132,7 +137,7 @@ export function Markdown({ text, caret, fileOf, onOpen }: { text: string; caret?
       {inline ? null : caret}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   doc: { gap: space.sm },
