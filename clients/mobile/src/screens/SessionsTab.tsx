@@ -4,14 +4,23 @@
 // Everything follows the host's feed and each live session's stream, so it
 // updates without a refresh and rebuilds itself after a reconnect.
 
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useCurrentHost, useHostState, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import { elapsed, requestTitle, sessionLook, sessionSections, type SessionItem } from "../sessions/model";
 import { requestKey, sessionsSummary, type Waiting } from "../sessions/queue";
 import { currentHost } from "../services";
-import { Button, EmptyState, NeedsYouRow, SectionHeader, SessionRow, SkeletonRows, T } from "../ui/components";
+import {
+  Button,
+  EmptyState,
+  NeedsYouRow,
+  SectionHeader,
+  SessionRow,
+  SkeletonRows,
+  T,
+  type DotState,
+} from "../ui/components";
 import { Icon, Plus } from "../ui/icons";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
@@ -25,6 +34,37 @@ export function sessionMeta(item: SessionItem): string {
   const doing = item.state === "working" ? (item.activity ?? "working") : sessionLook(item.state).label;
   return [item.agent, item.workspace, doing].filter(Boolean).join(" · ");
 }
+
+/**
+ * One session's row, drawn again only when what it shows changes: the tab
+ * re-renders on every clock tick and host update, with up to RECENT_LIMIT rows.
+ */
+const SessionListRow = memo(function SessionListRow({
+  session_id,
+  title,
+  meta,
+  dot,
+  time,
+  onOpen,
+}: {
+  session_id: string;
+  title: string;
+  meta: string;
+  dot: DotState;
+  time: string;
+  onOpen(session_id: string): void;
+}) {
+  return (
+    <SessionRow
+      testID={`session-${session_id}`}
+      title={title}
+      meta={meta}
+      dot={dot}
+      time={time}
+      onPress={() => onOpen(session_id)}
+    />
+  );
+});
 
 const ago = (ms: number, now: number) => {
   const e = elapsed(ms, now);
@@ -41,7 +81,7 @@ export function SessionsTab() {
     [state.workspaces, state.sessionsByWorkspace, state.sessions],
   );
   const now = useNow(sections.needsYou.length > 0 || sections.working.length > 0);
-  const open = (item: SessionItem) => nav.navigate("Session", { session_id: item.session_id });
+  const open = useCallback((session_id: string) => nav.navigate("Session", { session_id }), [nav]);
   const create = () => nav.navigate("NewSession");
   // The request whose sheet is open, by key, so it closes once the host resolves it.
   const [reviewing, setReviewing] = useState<string | null>(null);
@@ -56,14 +96,14 @@ export function SessionsTab() {
   const showBar = live && waiting.length > 0;
 
   const row = (item: SessionItem, time: string) => (
-    <SessionRow
+    <SessionListRow
       key={item.session_id}
-      testID={`session-${item.session_id}`}
+      session_id={item.session_id}
       title={item.title}
       meta={sessionMeta(item)}
       dot={sessionLook(item.state).dot}
       time={time}
-      onPress={() => open(item)}
+      onOpen={open}
     />
   );
 

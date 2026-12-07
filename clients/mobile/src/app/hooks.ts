@@ -7,10 +7,12 @@ import {
   isClientError,
   type ConnectionMode,
   type HostState,
+  type HostStore,
   type KeepAwakeStatus,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { accountHosts, byLastUsed, type HostEntry } from "../account/hosts";
+import { throttledStore, type StoreSource } from "../host/throttle";
 import type { CurrentHostState } from "../host/current";
 import { currentWorkspace } from "../host/workspace";
 import type { TerminalScreen } from "../terminal/screen";
@@ -29,9 +31,21 @@ export function useCurrentHost(): CurrentHostState {
 const NO_HOST_STATE = initialHostState();
 const noSubscription = () => () => {};
 
+// Screens read the host store at most this often, so streamed text also shows at this pace: a streaming
+// session changes the store many times a second, and each change re-renders every screen reading it.
+const HOST_RENDER_INTERVAL_MS = 200;
+const throttledStores = new WeakMap<HostStore, StoreSource<HostState>>();
+
+function throttledHostStore(store: HostStore): StoreSource<HostState> {
+  let throttled = throttledStores.get(store);
+  if (!throttled) throttledStores.set(store, (throttled = throttledStore(store, HOST_RENDER_INTERVAL_MS)));
+  return throttled;
+}
+
 function useHostSelector<T>(select: (state: HostState) => T): T {
   const { store } = useCurrentHost();
-  return useSyncExternalStore<T>(store?.subscribe ?? noSubscription, () => select(store?.getState() ?? NO_HOST_STATE));
+  const source = store ? throttledHostStore(store) : null;
+  return useSyncExternalStore<T>(source?.subscribe ?? noSubscription, () => select(source?.getState() ?? NO_HOST_STATE));
 }
 
 /** The current host's workspaces, sessions and their live views. */
