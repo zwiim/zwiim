@@ -1,0 +1,296 @@
+// The Workspaces tab (DESIGN.md, Screen 6): one card per workspace, in
+// Desktop's order and groups, listing its worktrees. A worktree row says, in
+// one line, what waits on you there, what an agent is doing, or its sessions,
+// changes and PR, with a dot per session. Tapping it opens its most recent
+// session with the drawer on Changes, or the empty worktree screen. `+` adds a
+// workspace; a card's `⋯` (or a long-press) keeps the workspace sheet's
+// actions; a long-press on a worktree archives it. Search filters workspace
+// and worktree names on the phone.
+
+import { memo, useMemo, useState } from "react";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { conflictView, hasCapability, selectSidebarTree, selectWorkspaceTree, type SidebarEntry, type WorkspaceInfo, type WorkspaceNode } from "@zwiim/sdk";
+import { useCurrentHost, useHostState } from "../app/hooks";
+import { useRootNavigation } from "../app/navigation";
+import { workspaceSections } from "../host/layout";
+import { contextLabel, findWorkspaces, workspaceLabel } from "../host/workspace";
+import { sessionLook } from "../sessions/model";
+import { sessionToOpen, worktreeDots, worktreeSessions, worktreeStatus } from "../sessions/worktree";
+import { currentHost } from "../services";
+import { EmptyState, Sheet, SkeletonRows, StatusDot, T } from "../ui/components";
+import { ChevronDown, ChevronRight, Ellipsis, GitBranch, Icon, Plus } from "../ui/icons";
+import { fonts, radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { useChanges } from "./FilesScreens";
+import { CloneCards, useStartedClones } from "./github";
+import { HostFrame, useHostName } from "./HostFrame";
+import { RemoveWorktree } from "./RemoveWorktree";
+import { LargeFolder, NewWorkspaceButton, useNewWorkspace, useOpenWorktree, WorkspaceSheet, type Level } from "./workspaces";
+import { COPY } from "../constants";
+
+export function WorkspacesTab() {
+  const theme = useTheme();
+  const state = useHostState();
+  const name = useHostName();
+  const { view, foldedGroups } = useCurrentHost();
+  const add = useNewWorkspace();
+  const started = useStartedClones(() => {});
+  const [query, setQuery] = useState("");
+  const [level, setLevel] = useState<Level | null>(null);
+  const [removing, setRemoving] = useState<WorkspaceInfo | null>(null);
+  const compat = view?.compat ?? null;
+  const canArrange = hasCapability(compat, "workspace.layout") && !!state.layout;
+  const canRemove = hasCapability(compat, "workspace.remove");
+  // A card's actions: moving and Remove where the Host keeps a layout, else Remove alone.
+  const actions = canArrange || canRemove
+    ? (root_id: string) =>
+        setLevel(canArrange ? { kind: "actions", root_id, step: "menu" } : { kind: "remove", root_id, back: null })
+    : null;
+  const worktreeName = (w: WorkspaceInfo) => contextLabel(state.workspaces, w.workspace_id)?.worktree ?? workspaceLabel(w);
+  const searching = query.trim() !== "";
+  const sections = useMemo<SidebarEntry[]>(
+    () =>
+      searching
+        ? findWorkspaces(selectWorkspaceTree(state), query, worktreeName).map((node) => ({ kind: "repo", node }))
+        : workspaceSections(selectSidebarTree(state), ""),
+    [state.workspaces, state.layout, state.sessionsByWorkspace, state.sessions, query],
+  );
+
+  const card = (node: WorkspaceNode) => (
+    <WorkspaceCard
+      key={node.workspace.workspace_id}
+      node={findWorkspaces([node], "", worktreeName)[0] ?? node}
+      onActions={actions}
+      onRemoveWorktree={setRemoving}
+    />
+  );
+  const group = ({ group, repos }: Extract<SidebarEntry, { kind: "group" }>) => {
+    const folded = foldedGroups.includes(group.group_id);
+    return (
+      <View key={group.group_id}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: !folded }}
+          onPress={() => currentHost.foldGroup(group.group_id, !folded)}
+          onLongPress={canArrange ? () => setLevel({ kind: "group", group_id: group.group_id, step: "menu" }) : undefined}
+          style={styles.groupHead}
+          testID={`group-${group.group_id}`}
+        >
+          <Icon icon={folded ? ChevronRight : ChevronDown} color={theme.mut} size={16} />
+          <T variant="caption" color={theme.mut} numberOfLines={1} style={styles.flex}>
+            {group.name}
+          </T>
+          <T variant="monoSm" color={theme.mut}>
+            {repos.length}
+          </T>
+        </Pressable>
+        {folded ? null : repos.map(card)}
+      </View>
+    );
+  };
+
+  let body;
+  if (state.workspaces === null) body = <SkeletonRows />;
+  else if (!state.workspaces.some((w) => w.kind === "root" && !w.removed)) {
+    body = (
+      <EmptyState
+        glyph="/"
+        title="No workspaces yet"
+        body={`Add a folder on ${name} to work in it from here.`}
+        action={<NewWorkspaceButton />}
+      />
+    );
+  } else {
+    body = (
+      <>
+        <CloneCards onStarted={started} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder={COPY.findWorkspace}
+          placeholderTextColor={theme.faint}
+          autoCapitalize="none"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          style={[type.body, styles.search, { color: theme.fg, backgroundColor: theme.surface }]}
+          accessibilityLabel={COPY.findWorkspace}
+          testID="workspaces-search"
+        />
+        {sections.length === 0 ? (
+          <T color={theme.mut} style={styles.none}>
+            No workspace matches “{query.trim()}”.
+          </T>
+        ) : null}
+        {sections.map((e) => (e.kind === "repo" ? card(e.node) : group(e)))}
+      </>
+    );
+  }
+
+  const accessory = (
+    <Pressable accessibilityRole="button" accessibilityLabel={COPY.newWorkspace} onPress={add.start} style={styles.add} testID="workspaces-new">
+      <Icon icon={Plus} color={theme.fg} size={24} />
+    </Pressable>
+  );
+  return (
+    <HostFrame title={COPY.tabWorkspaces} accessory={accessory}>
+      {body}
+      {add.sheet}
+      <WorkspaceSheet level={level} onLevel={setLevel} selected={null} back={null} />
+      <Sheet visible={removing !== null} onClose={() => setRemoving(null)}>
+        {removing ? <RemoveWorktree worktree={removing} onDone={() => setRemoving(null)} onCancel={() => setRemoving(null)} /> : null}
+      </Sheet>
+    </HostFrame>
+  );
+}
+
+/** A workspace: its letter, name and path, its worktrees, and New worktree. */
+function WorkspaceCard({
+  node,
+  onActions,
+  onRemoveWorktree,
+}: {
+  node: WorkspaceNode;
+  onActions: ((root_id: string) => void) | null;
+  onRemoveWorktree(worktree: WorkspaceInfo): void;
+}) {
+  const theme = useTheme();
+  const nav = useRootNavigation();
+  const w = node.workspace;
+  const label = workspaceLabel(w);
+  // A new worktree opens on its empty screen, its tools and Start a session here.
+  const worktree = useOpenWorktree(true, (made) => nav.navigate("Worktree", { workspace_id: made.workspace_id }));
+  const more = onActions ? () => onActions(w.workspace_id) : undefined;
+  return (
+    <View style={[styles.card, { backgroundColor: theme.surface }]} testID={`workspace-card-${w.workspace_id}`}>
+      <Pressable onLongPress={more} style={styles.cardHead} accessibilityRole="header">
+        <View style={[styles.mark, { backgroundColor: theme.raised }]}>
+          <T variant="headline" color={theme.mut}>
+            {label.slice(0, 1).toUpperCase()}
+          </T>
+        </View>
+        <View style={styles.flex}>
+          <T variant="headline" numberOfLines={1}>
+            {label}
+          </T>
+          {w.display_path ? (
+            <T variant="monoSm" color={theme.mut} numberOfLines={1} ellipsizeMode="head">
+              {w.display_path}
+            </T>
+          ) : null}
+        </View>
+        {more ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${label} actions`}
+            onPress={more}
+            hitSlop={8}
+            style={styles.more}
+            testID={`workspace-more-${w.workspace_id}`}
+          >
+            <Icon icon={Ellipsis} color={theme.mut} size={20} />
+          </Pressable>
+        ) : null}
+      </Pressable>
+      {node.worktrees.map((t) => (
+        <WorktreeRow key={t.workspace.workspace_id} worktree={t.workspace} onRemove={onRemoveWorktree} />
+      ))}
+      {worktree.large ? (
+        <View style={styles.inset}>
+          <LargeFolder {...worktree.large} adding={worktree.creating !== null} onCancel={worktree.cancel} onAdd={worktree.confirm} />
+        </View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          disabled={worktree.creating !== null}
+          onPress={() => worktree.open(w)}
+          style={({ pressed }) => [styles.row, styles.rowLine, { borderTopColor: theme.line }, pressed && { backgroundColor: theme.raised }]}
+          testID={`workspace-new-worktree-${w.workspace_id}`}
+        >
+          <Icon icon={Plus} color={theme.mut} size={16} />
+          <T color={theme.mut} style={styles.flex}>
+            {worktree.creating === w.workspace_id ? "Creating worktree…" : COPY.newWorktree}
+          </T>
+        </Pressable>
+      )}
+      {worktree.error ? (
+        <T color={theme.err} style={styles.inset} testID="workspace-worktree-error">
+          {worktree.error.text}
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+/** One worktree: its name, one status line and a dot per session. Memoized: rows re-read only their own changes. */
+const WorktreeRow = memo(function WorktreeRow({ worktree, onRemove }: { worktree: WorkspaceInfo; onRemove(w: WorkspaceInfo): void }) {
+  const theme = useTheme();
+  const nav = useRootNavigation();
+  const state = useHostState();
+  const id = worktree.workspace_id;
+  const changes = useChanges(worktree);
+  const sessions = useMemo(
+    () => worktreeSessions(state, id, currentHost.requestSeenAt)?.sessions ?? [],
+    [state.workspaces, state.sessionsByWorkspace, state.sessions, id],
+  );
+  const name = contextLabel(state.workspaces, id)?.worktree ?? workspaceLabel(worktree);
+  const pr = state.prs[id]?.pr?.number ?? null;
+  const conflicts = conflictView(state, id, null)?.line != null;
+  const status = worktreeStatus(sessions, changes.data?.items.length ?? null, pr, conflicts);
+  const tone = { need: theme.needText, work: theme.fg, mut: theme.mut }[status.tone];
+  const open = () => {
+    currentHost.chooseWorkspace(id);
+    const session_id = sessionToOpen(sessions, currentHost.lastSession(id));
+    if (session_id) nav.navigate("Session", { session_id, tool: "changes" });
+    else nav.navigate("Worktree", { workspace_id: id });
+  };
+  const count = `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${name}. ${status.text}. ${count}`}
+      accessibilityActions={[{ name: "archive", label: `Archive ${name}` }]}
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === "archive") onRemove(worktree);
+      }}
+      onPress={open}
+      onLongPress={() => onRemove(worktree)}
+      style={({ pressed }) => [styles.row, styles.rowLine, { borderTopColor: theme.line }, pressed && { backgroundColor: theme.raised }]}
+      testID={`worktree-row-${id}`}
+    >
+      <Icon icon={GitBranch} color={theme.mut} size={15} />
+      <View style={styles.flex}>
+        <T numberOfLines={1} style={styles.name}>
+          {name}
+        </T>
+        <T variant="callout" color={tone} numberOfLines={1}>
+          {status.text}
+        </T>
+      </View>
+      <View style={styles.dots}>
+        {worktreeDots(sessions).map((s) => (
+          <StatusDot key={s.session_id} state={sessionLook(s.state).dot} />
+        ))}
+      </View>
+      <Icon icon={ChevronRight} color={theme.faint} size={18} />
+    </Pressable>
+  );
+});
+
+const MARK = 38;
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  add: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  search: { marginHorizontal: space.md, marginBottom: space.md, borderRadius: radius.md, paddingHorizontal: space.md, minHeight: 44 },
+  none: { paddingHorizontal: space.lg, paddingVertical: space.md },
+  groupHead: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44, paddingHorizontal: space.lg },
+  card: { marginHorizontal: space.md, marginBottom: space.md, borderRadius: radius.sheet, overflow: "hidden" },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md },
+  mark: { width: MARK, height: MARK, borderRadius: radius.lg, alignItems: "center", justifyContent: "center" },
+  more: { width: 44, height: 44, alignItems: "center", justifyContent: "center", marginRight: -space.sm },
+  row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 52, paddingVertical: space.sm, paddingHorizontal: space.lg },
+  rowLine: { borderTopWidth: StyleSheet.hairlineWidth },
+  name: { fontFamily: fonts.sansMedium },
+  dots: { flexDirection: "row", gap: space.xs },
+  inset: { paddingHorizontal: space.lg, paddingBottom: space.md },
+});

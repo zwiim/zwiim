@@ -16,7 +16,7 @@
 // (WorkspaceTree): each workspace a tile that opens to its worktrees and New
 // worktree, under the same groups, so every choice is one sheet and a tap away.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import {
   hasCapability,
@@ -58,14 +58,14 @@ import { RemoveWorkspace, RemoveWorktree } from "./RemoveWorktree";
 import { Failure, GroupActions, moveStep, RepositoryActions, useLayoutWrite, type GroupStep, type RepositoryStep } from "./WorkspaceActions";
 import { COPY } from "../constants";
 
-type Level =
+export type Level =
   | { kind: "workspaces" }
   | { kind: "new" }
   | { kind: "github" }
   | { kind: "worktrees"; root_id: string; fromList: boolean }
   | { kind: "actions"; root_id: string; step: RepositoryStep }
   | { kind: "group"; group_id: string; step: GroupStep }
-  | { kind: "remove"; root_id: string; back: Level };
+  | { kind: "remove"; root_id: string; back: Level | null };
 
 /** The Host removes whole workspaces (`workspace.remove`). */
 function useCanRemoveWorkspace(): boolean {
@@ -109,6 +109,17 @@ export function ContextBar() {
 
 /** New workspace from the Files tab: a folder on the Mac, or a GitHub project. */
 export function NewWorkspaceButton() {
+  const add = useNewWorkspace();
+  return (
+    <>
+      <Button kind="secondary" label={COPY.newWorkspace} onPress={add.start} testID="workspace-new" />
+      {add.sheet}
+    </>
+  );
+}
+
+/** New workspace: the chooser (a folder on the Mac, or a GitHub project), or Browse Mac when the Host can't clone. */
+export function useNewWorkspace(): { start(): void; sheet: ReactNode } {
   const nav = useRootNavigation();
   const canClone = useCanClone();
   const [level, setLevel] = useState<"new" | "github" | null>(null);
@@ -122,26 +133,24 @@ export function NewWorkspaceButton() {
     close();
     nav.navigate("BrowseMac");
   };
-  return (
-    <>
-      <Button kind="secondary" label={COPY.newWorkspace} onPress={canClone ? () => setLevel("new") : folder} testID="workspace-new" />
-      <Sheet visible={level !== null} onClose={close}>
-        {level === "new" ? (
-          <NewWorkspaceChooser onFolder={folder} onGithub={() => setLevel("github")} />
-        ) : level === "github" ? (
-          <GithubProjects
-            onBack={() => setLevel("new")}
-            onOpen={(workspace_id) => {
-              currentHost.chooseWorkspace(workspace_id);
-              close();
-            }}
-            choose
-            onStarted={started}
-          />
-        ) : null}
-      </Sheet>
-    </>
+  const sheet = (
+    <Sheet visible={level !== null} onClose={close}>
+      {level === "new" ? (
+        <NewWorkspaceChooser onFolder={folder} onGithub={() => setLevel("github")} />
+      ) : level === "github" ? (
+        <GithubProjects
+          onBack={() => setLevel("new")}
+          onOpen={(workspace_id) => {
+            currentHost.chooseWorkspace(workspace_id);
+            close();
+          }}
+          choose
+          onStarted={started}
+        />
+      ) : null}
+    </Sheet>
   );
+  return { start: canClone ? () => setLevel("new") : folder, sheet };
 }
 
 /** New worktree from the Files tab while none is open: the workspace sheet, where tapping a workspace opens one. */
@@ -160,7 +169,7 @@ export function NewWorktreeButton() {
  * nothing committed) is made a repository first; a large first commit is
  * asked about (`large`) and retried with `confirm`.
  */
-function useOpenWorktree(choose: boolean, onOpened: (worktree: WorkspaceInfo) => void) {
+export function useOpenWorktree(choose: boolean, onOpened: (worktree: WorkspaceInfo) => void) {
   const hostName = useHostName();
   const [creating, setCreating] = useState<string | null>(null);
   const [error, setError] = useState<{ root_id: string; text: string } | null>(null);
@@ -227,7 +236,22 @@ export function LargeFolder({
   );
 }
 
-function WorkspaceSheet({ level, onLevel, selected }: { level: Level | null; onLevel(level: Level | null): void; selected: WorkspaceInfo | null }) {
+/**
+ * The workspace sheet at `level`. `back`: where Back from a workspace's or a
+ * group's actions goes; null closes the sheet (the Workspaces tab opens them
+ * straight from a card).
+ */
+export function WorkspaceSheet({
+  level,
+  onLevel,
+  selected,
+  back = { kind: "workspaces" },
+}: {
+  level: Level | null;
+  onLevel(level: Level | null): void;
+  selected: WorkspaceInfo | null;
+  back?: Level | null;
+}) {
   const nav = useRootNavigation();
   const canClone = useCanClone();
   const canRemove = useCanRemoveWorkspace();
@@ -276,11 +300,11 @@ function WorkspaceSheet({ level, onLevel, selected }: { level: Level | null; onL
           root_id={level.root_id}
           step={level.step}
           canRemove={canRemove}
-          onBack={() => onLevel({ kind: "workspaces" })}
+          onBack={() => onLevel(back)}
           onRemove={() => onLevel({ kind: "remove", root_id: level.root_id, back: { ...level, step: "menu" } })}
         />
       ) : level?.kind === "group" ? (
-        <GroupActions group_id={level.group_id} step={level.step} onBack={() => onLevel({ kind: "workspaces" })} />
+        <GroupActions group_id={level.group_id} step={level.step} onBack={() => onLevel(back)} />
       ) : level?.kind === "remove" ? (
         <RemoveRoot root_id={level.root_id} onDone={close} onCancel={() => onLevel(level.back)} />
       ) : null}

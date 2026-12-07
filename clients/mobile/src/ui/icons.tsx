@@ -24,6 +24,7 @@ export {
   FileText,
   Folder,
   Gauge,
+  GitBranch,
   GitBranchPlus,
   GitFork,
   GitMerge,
