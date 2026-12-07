@@ -206,11 +206,11 @@ Launch
 └─ Signed in ──→ Hosts                         (root, remembers last Host)
                   ├─ Pair (full-screen modal flow)
                   └─ Host shell  ─ bottom tabs ─┬─ Sessions   (default; Review-all bar → Queue sheet)
-                     └─ Host bar (switch sheet) ├─ Files      (browse + Changes row + Terminals dock)
+                     └─ Host bar (switch sheet) ├─ Workspaces (cards of workspaces and their worktrees)
                                                 └─ Mac        (the Host tab)
-                        Session (stack push, hides tabs)
-                        Changes / File / Diff   (stack push)
-                        Terminal view           (stack push)
+                        Session (stack push, hides tabs; drawer: Changes, Files, Terminal, PR)
+                        Worktree (stack push: a worktree with no session yet)
+                        File / Diff / Preview   (stack push)
                         Browse Mac              (stack push, from New workspace)
                         Request sheet           (modal sheet, from list or session)
 ```
@@ -218,8 +218,8 @@ Launch
 **Navigation model (`@react-navigation/native` / Expo Router):**
 
 - Root stack: `SignIn` → `Hosts` → `HostShell`. Pairing is a full-screen modal stack.
-- `HostShell` is a bottom-tab navigator with three tabs: **Sessions · Files · Mac**
-  (Mac is the Host tab; Files becomes Workspaces in stage 4 of the Work hub).
+- `HostShell` is a bottom-tab navigator with three tabs: **Sessions · Workspaces · Mac**
+  (Mac is the Host tab).
   Max depth from a tab: 2.
 - The tab bar floats (2026-12-06): a centered pill above the home indicator
   (or 12pt up without one), padding 5, gap 2, items 84×54 with full radius,
@@ -243,11 +243,11 @@ Launch
 
 The Host's hierarchy is explicit: **Host → Workspace → Worktree**. A workspace
 is a folder added on the Host (a root); a worktree is the root checkout itself
-or one of its Git worktrees. Files works in one selected worktree, remembered
-per Host on the phone. Sessions stay Host-wide and attention-first: every row
+or one of its Git worktrees. The phone remembers, per Host, the worktree last
+opened from Workspaces; New session starts there by default. Sessions stay Host-wide and attention-first: every row
 names where it lives as mono `workspace · worktree` (`zwiim · fix-auth`; the
 root checkout reads as its branch, `zwiim · main`) and the list is never
-filtered by the selection. Pushed File, Diff and Terminal screens carry the
+filtered by it. Pushed File and Diff screens carry the
 same `workspace · worktree` as their subtitle. The phone never shows a Host
 path; a workspace shows its `~/…` path only.
 
@@ -262,13 +262,10 @@ registered.
 Plain folders can still exist, such as a large folder the start-up sweep
 skipped. It reads as just its name (`notes`, never `notes · root`). The Host
 runs sessions and terminals only in worktrees, never in a root, so the phone
-never targets one. Files always shows a worktree; with none open it says "No
-worktree open" with a New worktree button. Choosing a workspace with live
-worktrees opens level two (its worktrees, no Root row); choosing one with none
-makes a worktree from its branch and opens it, as Desktop's click does. A plain
-folder, or a repository with no commits, becomes a repository with its first
-commit first, asking first when large. A workspace added from Files opens in a
-new worktree; if that fails it stays added.
+never targets one. A workspace's **New worktree** makes a worktree from its
+branch and opens it, as Desktop's click does. A plain folder, or a repository
+with no commits, becomes a repository with its first commit first, asking first
+when large.
 
 ## Screens
 
@@ -346,7 +343,7 @@ Approved layout (variant A):
 
 - Host bar → large title "Sessions", and under it in `mut` what works and what
   waits ("2 working · 1 waiting on you"; zero parts left out). Every session on
-  the Host, never filtered by the Files selection (see Workspace context).
+  the Host, never filtered by a worktree (see Workspace context).
 - **NEEDS YOU `n`** section, oldest first (2026-12-06). Each request is a row on
   `need-soft` with a 1pt `need-line` ring, radius 14, ≥56pt: the session title,
   then one line with what the agent asks in `need-text` and ` · workspace ·
@@ -379,8 +376,8 @@ Approved layout (variant A):
 - **New session:** `+` in the top-right of the title row (and **New session**
   on the empty list) → a pushed screen: one grouped card of rows, name left,
   mono value right, `›` to a picker sheet. Rows: **Workspace** (`todo · master`,
-  `todo · pune`; defaults to the Files selection, picking here does
-  not change Files; its sheet is the workspace tree below), **Agent** (`agent.list`, unavailable agents disabled with
+  `todo · pune`; defaults to the worktree last opened from Workspaces, picking
+  here does not change that; its sheet is the workspace tree below), **Agent** (`agent.list`, unavailable agents disabled with
   their reason), then only what the agent advertises: **Model**, **Effort**,
   **Mode** (Ask / Plan / Auto, the names the Session screen uses; Auto is `unattended`).
   Effort follows the Model row: the levels that model offers, and no Effort
@@ -391,15 +388,15 @@ Approved layout (variant A):
   selected worktree that was archived shows `zwiim · fix-auth was archived` in red
   (`Workspace removed` when the Host no longer lists it) and Start
   stays disabled until another is picked; it never falls back to the root.
-  Sessions never run in a repository's root: when the target is one (Files
-  chose the root, or nothing was chosen), Workspace reads `zwiim · new worktree`
+  Sessions never run in a repository's root: when the target is one (a
+  workspace with no worktree, or nothing was chosen), Workspace reads `zwiim · new worktree`
   and Start makes a worktree from the root's branch, then starts there, as
   Desktop's one click does. Once made, that worktree is the target, so a start
   that fails after it says "The worktree was created, but the session didn't
   start. …" and trying again only starts the session.
   Start opens the new session; a failure keeps the prompt and says why.
-- **Workspace tree** (New session's Workspace sheet): the Files sheet's look
-  with both levels in one list. Head: **Workspace** · **New workspace** (Browse
+- **Workspace tree** (New session's Workspace sheet): every workspace and its
+  worktrees in one list. Head: **Workspace** · **New workspace** (Browse
   Mac, which comes back to New session with the added folder chosen), then
   search. Each Git workspace is a tile, `›` closed / `⌄` open, name (accent
   when it holds the choice), counts in mono, `~/…` path under it. Open, it
@@ -437,7 +434,7 @@ Top to bottom:
   `need` / breathing `work` dot only while a tab needs you or works. The open tab
   scrolls into view. Tapping a tab swaps the session in place (no screen pushed);
   `+` pinned at the right → New session defaulting to this worktree. A removed
-  worktree has no `+`. Files' selection never changes from here.
+  worktree has no `+`.
 - **Side button** (Work hub stage 3): a pill on the right edge of the
   transcript, 44pt wide, rounded on the left (18) and flat against the edge,
   `raised` over a blur on iOS (solid on Android, as the tab bar), hairline
@@ -467,11 +464,13 @@ Top to bottom:
   fling; it slides out from where the finger left it), or Android back (an open
   file first) closes it. Another worktree closes it, and so does its tool going
   away (the PR tool after Continue).
-  - **Changes**: `n files +a −d`, then a row per changed file as on Changes; a
+  - **Changes**: `n files +a −d`, then one 60pt row per changed file (its letter
+    in a 24pt `surface` tile, the mono name, struck through when deleted, its folder
+    and status, `+n −n`, `›`); a
     row opens its diff inside the panel under a compact header (back, the name in
     mono, its folder), with Prev / Next, Preview, Copy and View file. Live as
     files change.
-  - **Files**: the worktree's folders and Find, as on the Files tab; a text file
+  - **Files**: the worktree's folders and Find (Screen 6, Files panel); a text file
     opens inside the panel; images, pages and PDFs open Preview over the session,
     and back returns to the drawer.
   - **Terminal**: a chip per terminal of the worktree (breathing dot while it
@@ -655,93 +654,84 @@ with the reason as a tooltip, as is the older-turn note.
 - plan approval: rendered markdown plan; **Approve** (`need`), **Request changes**
   (opens a feedback field), **Abandon** (ghost, `err` text, confirm).
 
-### 6. Files tab
+**Worktree screen** (Work hub stage 4): a Workspaces row for a worktree with
+no session opens the session screen's header (back, the worktree's name, the
+workspace in `mut`, the PR pill) over an empty chat: "No sessions in fix-auth
+yet" · "Start one and it will work in this worktree.", and **Start a session
+here** (`primary`, 48pt) in the thumb zone. The side button and drawer work as
+on a session, without Ask the agent to fix it. Starting one replaces this
+screen with New session; once the worktree lists a session, it takes this
+screen's place, so Back never returns to an empty screen. An archived or
+removed worktree says "This worktree is gone" with **Back**.
 
-Inspection, not editing. The filesystem is the page: Browse is the only root
-view, and everything under the context chips belongs to that worktree.
+### 6. Workspaces tab
 
-- No large title. Under the Host bar, the **context bar**: two 44pt mono chips,
-  `[ zwiim ▾ ]  [ ⎇ fix-auth ▾ ]`. The workspace chip opens the workspace sheet;
-  the worktree chip opens the worktree sheet for the current workspace. A plain
-  folder shows the workspace chip only. **New workspace** lives in the workspace
-  sheet. While the worktree's branch has a pull request, the worktree chip ends
-  in a mono `#12` in the PR's status tone (V2.3).
-- **Changes row** above the tree (Git only): a `surface` card, "4 changed files"
-  (`sans` medium) and mono `+12 −4`, `›`. It pushes **Changes**. Clean: a mono
-  line `✓ No changes on fix-auth`. A plain folder: `⎇ Not a Git repository ·
-  plain folder` (Git is never asked).
+Where the work lives, one tap from its hub (Work hub stage 4). Inspection of a
+worktree happens in its session's drawer (Screen 5), not here.
+
+- Host bar → large title "Workspaces" with `+` (New workspace: the chooser,
+  a folder on the Mac or a GitHub project; Browse Mac when the Host can't
+  clone). Clone cards under the title while a clone runs. A search field,
+  "Find a workspace", filters on the phone: a workspace matching by name, alias
+  or `~/…` path shows all its worktrees; one whose worktree name matches shows
+  just those; none: `No workspace matches “auth”.` Search is flat. File search
+  stays in a worktree's Files panel.
+- Workspaces follow Desktop's order and groups. A group is a `caption` header:
+  chevron, name, count; tapping folds it (kept on the phone), long-press opens
+  its actions (**Rename**, **Move up**, **Move down**, **Delete** in `err`).
+- **Workspace card** (`surface`, radius 20): a 38pt neutral letter mark
+  (`raised`, `mut` letter), `alias ?? name` (`headline`), mono `~/Projects/zwiim`,
+  and `⋯` (also long-press) for its actions: **Move to group** (the groups,
+  **No group**, **New group...**), **Move up**, **Move down**, last **Remove** in
+  `err`, which confirms "Remove zwiim?" · "Its 2 worktrees are archived. Files
+  in `~/Projects/zwiim` on {Host} aren't changed. Add the folder again to bring
+  it back, sessions and all." A Host without layouts offers Remove alone.
+  Moving is by menu, never by drag on the phone.
+- **Worktree row** (≥52pt, hairline above): branch icon, the worktree's name,
+  one status line, up to 4 session dots (needs you, then working, then the
+  newest), `›`. The status line, first that applies: the request waiting
+  longest, in `need-text`; what the most recently active agent is doing, in
+  `fg`; else `mut` `2 sessions · 3 changed · PR #14` (`No sessions`; changed
+  only when some; `Conflicts` when the branch conflicts and has no PR). The
+  count is the same as the side button's badge. Tapping opens the session last
+  on screen there (else the newest) with its drawer on Changes, or the
+  Worktree screen when it has none; it also becomes New session's default.
+  Long-press (and a screen-reader action) archives it: "Archive ⎇ fix-auth?" ·
+  **Archive** (`destructive`) · **Cancel**. The Host answers: agents or
+  terminals running there → "Still running in ⎇ fix-auth", the sessions it
+  names plus mono `1 terminal running` / `1 agent starting`, and **Stop n agents
+  and archive** (a remaining terminal keeps it blocked, with **Check again**).
+  Uncommitted changes → "Discard n uncommitted changes?" · **Discard and
+  archive**. The phone says "archive" for what the wire calls remove.
+  Archived worktrees are not listed here; their sessions stay on Sessions.
+- Last in each card, **New worktree** (`mut`, `+`): one tap, created from the
+  workspace's current branch, then its Worktree screen opens. A large plain
+  folder asks first in place ("Large folder", **Cancel** / **Add anyway**).
+- **Empty:** no workspaces: "No workspaces yet" · "Add a folder on {Host} to
+  work in it from here." · **New workspace**.
+
+**Files panel** (the session drawer's Files tool): one folder at a time.
+
 - **Path bar** (48pt, hairlines above and below): `‹` up one folder (below the
   top), the mono path `zwiim / src / auth` (the current folder in `fg`, the
   rest `mut`; tap a segment to jump up), and a search button on the right.
   Search swaps the bar for a field ("Find a file in fix-auth") and **Cancel**;
   it matches file names anywhere in the worktree (the Host skips build and
   dependency folders). Results show the name and its folder, `./` at the top.
-- **Tree** (`workspace.tree`, two levels per folder): one folder per screen,
-  folders first, then files. Rows are 52pt mono names with a hairline: a folder
-  ends in a `faint` `/`, says `3 items` / `empty` in `faint`, and has `›`; a
-  changed file carries its letter (M `fg`, A/? `done`, D `err`); a folder with
-  changes under it carries a small dot. No nested indentation.
-- **Terminals dock** above the tab bar: `>_ Terminals`, a mono summary of what
-  runs (`dev running · tests exited`, or `none in fix-auth`), a dot per
-  terminal (`accent` running, `faint` exited), `▲`. It opens the Terminals
-  sheet (Screen 7), which follows the selected worktree.
-- **Workspace sheet (level 1):** title "Workspaces" with **New workspace**
-  beside it, a search field (name, alias, `~/…` path), then one row per
-  workspace: accent dot when selected, `alias ?? name` (`headline`), mono
-  `~/Projects/zwiim`, and `2 worktrees · 1 working` when non-zero (a plain
-  folder adds `no Git`). Tapping a repository moves to level 2 (does not select
-  yet); tapping a plain folder selects it and closes the sheet. Workspaces in a
-  group sit under its header: chevron, muted semibold name, count. Tapping the
-  header folds it, kept on the phone; members carry the `branch` left rule, so
-  an ungrouped repository after a group never reads as a member. An empty group
-  says "No workspaces in this group". Search stays flat, with no move actions.
-  Moving happens by menu, never by drag on the phone: long-press a row (also
-  screen-reader actions, so plain folders have a way in) for its actions level:
-  **Move to group** (the groups, **No group**, **New group...**), **Move up**,
-  **Move down**, last **Remove** in `err`. A header's actions are **Rename**,
-  **Move up**, **Move down**, **Delete** in `err`. The sheet stays open between
-  moves, and the actions level names where the row sits ("backend · 2 of 3"),
-  so a move shows there. **New session**'s picker keeps the same groups and
-  order.
-- **Worktree sheet (level 2):** back chevron (when entered from level 1) and
-  the workspace name; first row **Root** `· ⎇ main`, then each live worktree
-  `⎇ fix-auth` with mono `from main@3f9e1a2`; last, **New worktree**
-  (`secondary`, 48pt): one tap, created from the root's current branch and
-  selected. Choosing another base stays a Desktop feature. Tapping a row
-  selects it and closes the sheet. Each worktree row has **Archive** (`mut`
-  text, right), which turns the sheet into its confirm: "Archive ⎇ fix-auth?"
-  · **Archive** (`destructive`) · **Cancel**. The Host answers:
-  agents or terminals running there → "Still running in ⎇ fix-auth", the
-  sessions it names (dot, title, `agent · agent running`) plus mono
-  `1 terminal running` / `1 agent starting`, a line that stopping an agent stops
-  its background work and keeps its session, and **Stop n agents and archive**
-  (only asks again once every stop succeeded; a remaining terminal keeps it
-  blocked and says to kill it in Terminals, with **Check again**).
-  Uncommitted changes → "Discard n uncommitted changes?" · **Discard and archive**.
-  Archiving the worktree Files shows moves Files to its workspace (R8.13). The
-  phone says "archive" for what the wire calls remove.
-  Last, **Remove workspace** (`ghost`, `err` text). It and a level-one row's
-  **Remove** turn the sheet into "Remove zwiim?" · "Its 2 worktrees are archived. Files in
-  `~/Projects/zwiim` on {Host} aren't changed. Add the folder again to bring it
-  back, sessions and all." · **Remove** (`destructive`) · **Cancel** (back to
-  where it came from). The Host answers as for Archive (**Stop n agents and
-  remove**, **Discard and remove**). Removing the workspace Files shows moves
-  Files to another workspace.
-- **Empty states:** no workspaces: "No workspaces yet" · "Add a folder on {Host}
-  to work in it from here." · **New workspace**. Empty folder: `∅` "This folder
-  is empty" · "archive/ has nothing in it on zwiim · fix-auth." · **Up one
-  folder**. No search results: `∅` "No files named “router”" · "Searched every
-  folder in zwiim · fix-auth." Before typing: mono "Type part of a file name".
+- **Tree** (`workspace.tree`, two levels per folder): folders first, then
+  files. Rows are 52pt mono names with a hairline: a folder ends in a `faint`
+  `/`, says `3 items` / `empty` in `faint`, and has `›`; a changed file carries
+  its letter (M `fg`, A/? `done`, D `err`); a folder with changes under it
+  carries a small dot. No nested indentation.
+- **Empty states:** empty folder: `∅` "This folder is empty" · "archive/ has
+  nothing in it on zwiim · fix-auth." · **Up one folder**. No search results:
+  `∅` "No files named “router”" · "Searched every folder in zwiim · fix-auth."
+  Before typing: mono "Type part of a file name".
 
-**Pushed screens.** Changes, File, Diff and Terminal are stack pushes with
+**Pushed screens.** File and Diff (also shown inside the drawer) are stack pushes with
 mono `workspace · worktree` as the subtitle (a file adds its folder first:
 `src/auth/ · zwiim · fix-auth`). Back always goes up one level.
 
-- **Changes** (`git.status`, `git.diff`): a mono branch line `⎇ fix-auth` with
-  the totals, then one 60pt row per file: its letter in a 24pt `surface` tile,
-  the mono name (struck through when deleted), mono `src/auth/ · modified`,
-  `+n −n`, `›`. Tap → Diff. Clean: `✓` "No uncommitted changes" · "fix-auth
-  matches its last commit." · **Browse files**.
 - **File** (`files.read`): read-only, mono, line numbers in `faint`, keyword-level
   syntax color in a muted palette on `code`, a `wrap` toggle (on by default). A
   changed file shows a `surface` strip under the header, `M Modified on fix-auth
@@ -771,26 +761,21 @@ one level per screen, to add a workspace.
   **Add ~/Projects/new-app**, which makes it a Git repository.
 - Bottom bar (hidden at `~`, which can't be a workspace): **Add ~/Projects/zwiim**
   (`primary`, 48pt). Adding selects the new workspace's root and returns to
-  Files; a folder that is already a workspace selects that one. Adding a plain
+  Workspaces; a folder that is already a workspace selects that one. Adding a plain
   folder makes it a repository with an "Initial Commit". A large one swaps the
   button for an inline prompt: "Large folder", the count, **Cancel** /
   **Add anyway** (48pt, side by side). Add anyway keeps its adding state until
   the add ends.
 - Android back climbs one folder before leaving.
 
-### 7. Terminals (the Files dock)
+### 7. Terminals (the drawer's Terminal panel)
 
-A watching surface first, an input surface second.
+A watching surface first, an input surface second. A worktree's terminals live
+in its session drawer (Screen 5): a chip per terminal, `+` for a new one.
 
-- **Terminals sheet** (from the dock): title "Terminals", mono `zwiim · fix-auth
-  · on {Host}`; one row per terminal of the selected worktree: a dot (`accent`
-  running, `faint` exited), the mono title and `running`/`exited`, the last two
-  lines of output live, `›`. **New terminal** (`primary`, 48pt) at the bottom
-  starts one in the selected worktree and opens it. Switching worktree swaps
-  the list; the other worktree's terminals keep running on the Host.
 - Empty: `>_` "No terminals in {worktree}" · "Start one to run commands on
   {Host}." · **New terminal**.
-- **Terminal view:** full-bleed `code` background, `term` type, output follows
+- **Terminal output:** full-bleed `code` background, `term` type, output follows
   the tail; scrolling up pauses follow and shows a `↓ Live` pill to resume.
   Default is **watch mode** (no keyboard). A bottom bar holds a single-line
   command field ("Run a command…", sends line + Enter) with a round `accent`
@@ -881,17 +866,17 @@ glyph, a title, one line, one action.
 | Device revoked (`device_refused`) | Full-screen state over Host shell | `err` glyph · "This phone was removed from MacBook Pro" · "Pair again to reconnect." · **Pair again**, secondary **Back to Hosts**. The local pairing record is cleared |
 | Host identity mismatch (`handshake_failed`, `host_identity_mismatch`) | Full-screen state | "Couldn't verify MacBook Pro" · "The Mac answering isn't the one you paired with. Pair again if you reinstalled Zwiim." · **Pair again** |
 | Session disconnected (`AgentStatus = disconnected`) | Now bar + composer | Now bar: `Agent disconnected`. Composer placeholder "Send to restart the agent". Transcript stays readable |
-| Empty workspace | Files → Browse | "This folder is empty." |
-| No workspaces | Files | "No workspaces yet" · **New workspace** |
+| Empty workspace | Session drawer → Files | "This folder is empty." |
+| No workspaces | Workspaces | "No workspaces yet" · **New workspace** |
 | Folder can't be read | Browse Mac | "Zwiim can't open {folder} on {Host}." |
 | Folder gone | Browse Mac | "{folder} is gone." · **Up one folder** |
 | Long folder | Browse Mac | "Showing the first 1,000 folders." |
 | Name taken | Browse Mac → New folder | "There's already something named {name} in ~/Projects." |
 | Can't create here | Browse Mac → New folder | "Zwiim can't create folders in {folder} on {Host}." |
-| Not a repository | Files → Changes | "Not a Git repository" · **Browse files** |
-| Not a repository | Worktree sheet → New worktree | "{name} isn't a Git repository, so it can't have worktrees." |
-| No terminals | Files → Terminals | "No terminals in {worktree}" · **New terminal** |
-| No changes | Files → Changes | "No uncommitted changes on r8-mobile." |
+| Not a repository | Session drawer → Changes | "Not a Git repository" |
+| Not a repository | Workspaces → New worktree | "{name} isn't a Git repository, so it can't have worktrees." |
+| No terminals | Session drawer → Terminal | "No terminals in {worktree}" · **New terminal** |
+| No changes | Session drawer → Changes | "No uncommitted changes" |
 | No active sessions | Sessions | "No sessions yet in {workspace}" · **New session** |
 | Agent waiting for user | List card, Now bar `need`, tab badge, sheet | As specified in Screens 4 and 5 |
 | Agent working | Breathing dot + Now bar | As specified |
@@ -1760,3 +1745,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-06 | Mobile: NEEDS YOU cards become rows that open the Request sheet; a Review-all bar opens a queue | The user went back and forth answering agents one by one. One pass through every waiting request, with the agent's own answers, moving on when the Host resolves each (so an answer from the desktop never leaves a stale card); new requests join the end. Inline Allow on the card gives way to the sheet and the queue |
 | 2026-12-07 | Mobile: a session's worktree tools move into a drawer behind a side button | Work hub stage 3. Checking what an agent changed meant leaving the chat for the Files tab and finding the worktree again. A button on the transcript's edge opens Changes, Files, Terminal and the PR over the chat, which stays where it was. It can be dragged off text, but not while the agent works (user rule), so a finger meant for the chat never moves it. Diffs and files open inside the drawer; rendered files still open Preview |
 | 2026-12-07 | Mobile: the PR strip gives way to a pill in the session header and the drawer's PR panel | The pill keeps the PR and its checks in sight with one line less above the chat; the panel holds everything the strip's sheet did (Merge with its confirm, auto-merge, Continue, Archive, conflicts) and adds Ask the agent to fix it, which fills the composer and sends nothing. Merge shows only when GitHub would merge now, so the one green button never sits disabled. Supersedes the strip in the 2026-10-03 row; Merge stays the one green button |
+| 2026-12-07 | Mobile: the Files tab becomes Workspaces; a worktree's files, changes and terminals live only in its session drawer | Work hub stage 4. With the tools in the drawer, the tab's job is getting to a worktree: cards per workspace with a status line per worktree (what waits on you, what an agent does, else sessions · changes · PR) and one tap to its session on Changes, or an empty worktree screen when it has none. The Files context chips, Terminals dock and workspace sheet's list levels go; New session keeps its own workspace tree. |
