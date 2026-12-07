@@ -170,10 +170,21 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   // The worktree's tools: the side button over the transcript, and the drawer it opens.
   const changes = useChanges(workspace);
   const keyboard = useKeyboardShown();
-  const [tool, setTool] = useState<Tool | null>(null);
+  const [tool, setTool] = useState<Tool | null>(route.params.tool ?? null);
   const closeDrawer = useCallback(() => setTool(null), []);
-  // Another worktree is another set of tools: the drawer closes.
-  useEffect(() => setTool(null), [worktree?.workspace_id]);
+  // Asked for once, on opening: switching sessions in the strip must not reopen it.
+  useEffect(() => {
+    if (route.params.tool) navigation.setParams({ tool: undefined });
+  }, []);
+  // Another worktree is another set of tools: the drawer closes. Not on the first worktree seen
+  // (it may arrive a render late), so a drawer asked for on opening stays open.
+  const seenWorktree = useRef<string | null>(null);
+  useEffect(() => {
+    const id = worktree?.workspace_id ?? null;
+    if (id === null) return;
+    if (seenWorktree.current !== null && seenWorktree.current !== id) setTool(null);
+    seenWorktree.current = id;
+  }, [worktree?.workspace_id]);
   const conflicts = worktree ? conflictView(state, worktree.workspace_id, session_id) : null;
   const prEntry = worktree ? state.prs[worktree.workspace_id] : undefined;
   // The pill and the PR panel read one PR, with what this phone just did to it.
