@@ -10,7 +10,7 @@ import type { HostEntry } from "../account/hosts";
 
 export type HostTabs = {
   Sessions: undefined;
-  Files: undefined;
+  Workspaces: undefined;
   HostTab: undefined;
 };
 
@@ -25,12 +25,10 @@ export type RootStack = {
   NewSession: { workspace_id?: string } | undefined;
   /** A worktree with no session yet: its tools and Start a session here. */
   Worktree: { workspace_id: string };
-  Changes: { workspace_id: string };
   File: { workspace_id: string; path: string };
   /** A workspace file shown in-app (html, pdf, sheets, Word, images; Share for the rest). */
   Preview: { workspace_id: string; path: string };
   Diff: { workspace_id: string; path: string };
-  TerminalView: { terminal_id: string };
   /** `then`: where to go once a folder is added (Files unless New session asked). */
   BrowseMac: { then?: "NewSession" } | undefined;
   /** `host`: the one chosen to pair; without it, any of `hosts` the scanned code is for. */

@@ -2,7 +2,6 @@ import { ZwiimClientError, type WorkspaceDiff, type WorkspaceInfo } from "@zwiim
 import { describe, expect, it } from "vitest";
 import {
   browseRows,
-  changedFilesText,
   changeItems,
   changeName,
   changeTotals,
@@ -102,8 +101,6 @@ describe("the tree and its changes", () => {
   it("totals the changes for the Changes row", () => {
     const items = [change("a", "M", 3, 1), { ...change("b.png", "A"), additions: null, deletions: null, binary: true }, change("c", "D", 0, 9)];
     expect(changeTotals(items)).toEqual({ additions: 3, deletions: 10 });
-    expect(changedFilesText(1)).toBe("1 changed file");
-    expect(changedFilesText(4)).toBe("4 changed files");
     expect(changeName("M")).toBe("Modified");
     expect(changeName("?")).toBe("Untracked");
     expect(changeName("X")).toBe("Changed");

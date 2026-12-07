@@ -22,7 +22,7 @@ import { ChevronLeft, Ellipsis, Icon, Plus, X } from "../ui/icons";
 import { drawer, fonts, motion, radius, SCRIM, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { ChangeRow, Counts, DiffView, FileView, type Changes, type HeaderProps } from "./FilesScreens";
-import { FilesBrowser } from "./FilesTab";
+import { FilesBrowser } from "./FilesBrowser";
 import { useHostName } from "./HostFrame";
 import { TerminalBody, TerminalKillSheet, terminalError } from "./TerminalScreens";
 import type { Tool, WorktreeTool } from "./SideButton";
@@ -322,7 +322,7 @@ export const ChangesPanel = memo(function ChangesPanel({
 });
 
 /**
- * The worktree's files: folders, back and Find, as on the Files tab. A text
+ * The worktree's files: folders, back and Find. A text
  * file opens here; an image, page or PDF opens Preview over the session.
  */
 export const FilesPanel = memo(function FilesPanel({

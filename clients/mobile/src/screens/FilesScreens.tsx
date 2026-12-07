@@ -1,5 +1,5 @@
-// The screens pushed over the Files tab (DESIGN.md, Screen 6): the worktree's
-// changed files, a file read-only with its line numbers, and a changed file's
+// A worktree's file and diff views (DESIGN.md, Screen 5, the session drawer),
+// and the screens that push them on their own: a file read-only with its line numbers, and a changed file's
 // whole text with its changes marked, stepping through the others. Each carries `workspace · worktree`
 // under its title; back goes up one level. What the host won't show as text
 // (binary, too large, gone) says so.
@@ -17,10 +17,8 @@ import {
   changeItems,
   changeLetter,
   changeName,
-  changeTotals,
   fileProblem,
   findInLines,
-  notGitProblem,
   parentPath,
   PREVIEW_MAX_LINES,
   previewLines,
@@ -171,59 +169,6 @@ export function Page({
       </View>
     </View>
   );
-}
-
-export function ChangesScreen({ route, navigation }: NativeStackScreenProps<RootStack, "Changes">) {
-  const theme = useTheme();
-  const { workspace_id } = route.params;
-  const hostName = useHostName();
-  const { workspace, context, worktree } = useWorkspaceInfo(workspace_id);
-  const back = useBack(navigation);
-  const changes = useChanges(workspace);
-
-  let body;
-  if (workspace && !workspace.is_git_repo) {
-    const p = notGitProblem(workspace);
-    body = <EmptyState glyph="⎇" title={p.title} body={p.body} action={<Button kind="secondary" label="Browse files" onPress={back} />} />;
-  } else if (changes.error) {
-    const p = fileProblem(changes.error, hostName, "changes");
-    body = <EmptyState glyph="⎇" title={p.title} body={p.body} action={<Button kind="secondary" label={COPY.tryAgain} onPress={changes.reload} />} />;
-  } else if (!changes.data) body = <SkeletonRows />;
-  else {
-    const { items, truncated } = changes.data;
-    const totals = changeTotals(items);
-    body = (
-      <>
-        <View style={styles.branchLine} testID="changes-branch">
-          <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
-            ⎇ {workspace?.branch ?? "detached HEAD"}
-          </T>
-          {items.length ? <Counts size="sm" additions={totals.additions} deletions={totals.deletions} /> : null}
-        </View>
-        <ScrollView style={[styles.flex, { borderTopColor: theme.line }, styles.topLine]}>
-          {items.length === 0 ? (
-            <EmptyState
-              glyph="✓"
-              title={COPY.noUncommitted}
-              body={`${worktree} matches its last commit.`}
-              action={<Button kind="secondary" label="Browse files" onPress={back} />}
-            />
-          ) : (
-            items.map((item) => (
-              <ChangeRow key={item.path} item={item} onPress={() => navigation.push("Diff", { workspace_id, path: item.path })} />
-            ))
-          )}
-          {truncated ? (
-            <T variant="monoSm" color={theme.mut} style={styles.note}>
-              More files changed than {hostName} lists here.
-            </T>
-          ) : null}
-        </ScrollView>
-      </>
-    );
-  }
-
-  return <Page header={<ScreenHeader testID="changes" title="Changes" subtitle={context} onBack={back} />}>{body}</Page>;
 }
 
 /** A changed file: its letter in a tile, its name and folder, and `+n −n`. */
@@ -765,8 +710,6 @@ const styles = StyleSheet.create({
   dim: { opacity: 0.6 },
   tabular: { fontVariant: ["tabular-nums"] },
   counts: { flexDirection: "row", gap: space.sm },
-  topLine: { borderTopWidth: StyleSheet.hairlineWidth },
-  branchLine: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg },
   changeRow: {
     minHeight: 60,
     flexDirection: "row",
@@ -780,7 +723,6 @@ const styles = StyleSheet.create({
   letter: { fontFamily: fonts.monoMedium },
   rowText: { flex: 1, gap: 3 },
   struck: { textDecorationLine: "line-through" },
-  note: { paddingHorizontal: space.lg, paddingTop: space.md },
   wrap: { height: 36, borderRadius: radius.sm, paddingHorizontal: space.md, justifyContent: "center" },
   trailing: { flexDirection: "row", gap: space.sm },
   findBar: { paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: StyleSheet.hairlineWidth },

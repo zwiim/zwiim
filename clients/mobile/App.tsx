@@ -23,7 +23,7 @@ import { AccountScope, useAccount, type AccountContext } from "./src/app/account
 import type { RootStack } from "./src/app/navigation";
 import { preferences, secureStore } from "./src/platform/native";
 import { BrowseMacScreen } from "./src/screens/BrowseMacScreen";
-import { ChangesScreen, DiffScreen, FileScreen } from "./src/screens/FilesScreens";
+import { DiffScreen, FileScreen } from "./src/screens/FilesScreens";
 import { WorktreeScreen } from "./src/screens/WorktreeScreen";
 import { HostShell } from "./src/screens/HostShell";
 import { HostsScreen } from "./src/screens/HostsScreen";
@@ -32,7 +32,6 @@ import { PreviewScreen } from "./src/screens/PreviewScreen";
 import { NewSessionScreen } from "./src/screens/NewSessionScreen";
 import { SessionScreen } from "./src/screens/SessionScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
-import { TerminalScreenView } from "./src/screens/TerminalScreens";
 import { appearance, auth, currentHost, sideButton } from "./src/services";
 import { CONTENT_MAX_WIDTH } from "./src/ui/tokens";
 import { useScheme, useTheme } from "./src/ui/theme";
@@ -175,11 +174,9 @@ export default function App() {
                     <Stack.Screen name="Session" component={SessionScreen} />
                     <Stack.Screen name="NewSession" component={NewSessionScreen} />
                     <Stack.Screen name="Worktree" component={WorktreeScreen} />
-                    <Stack.Screen name="Changes" component={ChangesScreen} />
                     <Stack.Screen name="File" component={FileScreen} />
                     <Stack.Screen name="Preview" component={PreviewScreen} />
                     <Stack.Screen name="Diff" component={DiffScreen} />
-                    <Stack.Screen name="TerminalView" component={TerminalScreenView} />
                     <Stack.Screen name="BrowseMac" component={BrowseMacScreen} />
                     <Stack.Screen name="Pair" component={PairRoute} options={{ presentation: "fullScreenModal", contentStyle: undefined }} />
                   </>

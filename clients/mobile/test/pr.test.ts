@@ -10,7 +10,6 @@ import {
   offersArchive,
   offersContinue,
   prAuto,
-  prBadge,
   prErrorText,
   prHeader,
   prLook,
@@ -69,13 +68,6 @@ describe("pull request look", () => {
     expect(checksLine(pr({ checks: checks({ passed: 2, failed: 1, pending: 1, skipped: 1 }) }))).toBe(
       "1 failed · 1 running · 2 passed · 1 skipped",
     );
-  });
-
-  it("badges the branch chip with the PR number in its tone", () => {
-    expect(prBadge(undefined)).toBeNull();
-    expect(prBadge({ pr: null, error: { code: "gh_unavailable", message: "gh missing" } })).toBeNull();
-    expect(prBadge({ pr: pr(), error: null })).toEqual({ text: "#12", tone: "work" });
-    expect(prBadge({ pr: pr({ state: "merged" }), error: null })).toEqual({ text: "#12", tone: "done" });
   });
 
   it("names the head as people read it", () => {

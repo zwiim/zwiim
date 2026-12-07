@@ -151,13 +151,7 @@ export function terminalsIn(terminals: Readonly<Record<string, TerminalMeta>>, w
   return Object.values(terminals).filter((t) => t.workspace_id === workspace_id);
 }
 
-/** What the Terminals dock says of a worktree's terminals: "dev running · tests exited", or "none in fix-auth". */
-export function terminalSummary(list: readonly TerminalMeta[], scope: string): string {
-  if (!list.length) return `none in ${scope}`;
-  return list.map((t) => `${t.title ?? "terminal"} ${t.alive ? "running" : "exited"}`).join(" · ");
-}
-
-/** A worktree with no terminals, on the Terminals sheet and in the session drawer. */
+/** A worktree with no terminals, in the session drawer's Terminal panel. */
 export function noTerminals(scope: string, hostName: string): { title: string; body: string } {
   return { title: `No terminals in ${scope}`, body: `Start one to run commands on ${hostName}.` };
 }

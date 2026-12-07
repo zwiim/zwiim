@@ -1,4 +1,4 @@
-// What the Files tab shows (DESIGN.md, Screen 6), from the host's answers:
+// What a worktree's Changes and Files panels show (DESIGN.md, Screen 5), from the host's answers:
 // a folder's entries and the path above it, the files a search finds, the
 // workspace's changes and where they sit in the tree, a file's patch as
 // numbered lines, and a file's text in color. Pure; screens render it.
@@ -129,11 +129,6 @@ export function changeTotals(items: readonly ChangeItem[]): { additions: number;
     (t, c) => ({ additions: t.additions + (c.additions ?? 0), deletions: t.deletions + (c.deletions ?? 0) }),
     { additions: 0, deletions: 0 },
   );
-}
-
-/** "4 changed files". */
-export function changedFilesText(n: number): string {
-  return `${n} changed ${n === 1 ? "file" : "files"}`;
 }
 
 export interface DiffLine {

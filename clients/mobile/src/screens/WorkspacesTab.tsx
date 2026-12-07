@@ -135,7 +135,7 @@ export function WorkspacesTab() {
     <HostFrame title={COPY.tabWorkspaces} accessory={accessory}>
       {body}
       {add.sheet}
-      <WorkspaceSheet level={level} onLevel={setLevel} selected={null} back={null} />
+      <WorkspaceSheet level={level} onLevel={setLevel} />
       <Sheet visible={removing !== null} onClose={() => setRemoving(null)}>
         {removing ? <RemoveWorktree worktree={removing} onDone={() => setRemoving(null)} onCancel={() => setRemoving(null)} /> : null}
       </Sheet>

@@ -36,7 +36,7 @@ import { Button, PathPill, Sheet, StatusDot, T } from "../ui/components";
 import { Folder, Icon, Laptop, MessagesSquare } from "../ui/icons";
 import { fonts, radius, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
-import { FilesTab } from "./FilesTab";
+import { WorkspacesTab } from "./WorkspacesTab";
 import { HostFrame } from "./HostFrame";
 import { AppearanceSection } from "./appearance";
 import { ConnectorsGroup } from "./connectors";
@@ -73,7 +73,7 @@ const tabIcon = (glyph: LucideIcon) =>
   };
 const ICONS = {
   Sessions: tabIcon(MessagesSquare),
-  Files: tabIcon(Folder),
+  Workspaces: tabIcon(Folder),
   Host: tabIcon(Laptop),
 };
 
@@ -115,7 +115,11 @@ export function HostShell() {
             tabBarBadge: pending || undefined,
           }}
         />
-        <Tabs.Screen name="Files" component={FilesTab} options={{ tabBarIcon: ICONS.Files, tabBarButtonTestID: "tab-files" }} />
+        <Tabs.Screen
+          name="Workspaces"
+          component={WorkspacesTab}
+          options={{ title: COPY.tabWorkspaces, tabBarIcon: ICONS.Workspaces, tabBarButtonTestID: "tab-workspaces" }}
+        />
         <Tabs.Screen
           name="HostTab"
           component={HostTab}

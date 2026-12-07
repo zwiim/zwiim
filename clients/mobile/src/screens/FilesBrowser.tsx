@@ -1,21 +1,14 @@
-// The Files tab (DESIGN.md, Screen 6): the filesystem is the page. The
-// context chips set the worktree and everything under them belongs to it: one
-// Changes row with the count and `+n −n` (it opens the changed files), the
-// worktree's folders one at a time with a path bar and a file search
-// (`workspace.tree`), and the Terminals dock above the tab bar. Changed files
-// carry their letter in the tree. A plain folder (not a Git repository) says
-// so in place of the Changes row, unasked.
+// A worktree's files (DESIGN.md, Screen 5, the drawer's Files panel): its
+// folders one at a time with a path bar, and a file search (`workspace.tree`).
+// Changed files carry their letter in the tree.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import type { FileTreeNode, WorkspaceInfo } from "@zwiim/sdk";
-import { useHostRead, useHostState, useWorkspace, type Loaded } from "../app/hooks";
-import { useRootNavigation } from "../app/navigation";
+import { useHostRead, useHostState, type Loaded } from "../app/hooks";
 import {
   browseRows,
-  changedFilesText,
-  changeTotals,
   crumbs,
   fileProblem,
   findFiles,
@@ -25,16 +18,13 @@ import {
   type FoundFile,
 } from "../files/model";
 import { contextLabel, contextText, workspaceLabel } from "../host/workspace";
-import { openTarget } from "../preview/model";
 import { currentHost } from "../services";
 import { Button, EmptyState, SkeletonRows, T } from "../ui/components";
 import { ChevronLeft, ChevronRight, Icon, Search } from "../ui/icons";
 import { fonts, radius, space, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
-import { Counts, letterColor, useChanges, type Changes } from "./FilesScreens";
-import { HostFrame, useHostName } from "./HostFrame";
-import { TerminalsDock } from "./TerminalScreens";
-import { ContextBar, NewWorkspaceButton, NewWorktreeButton } from "./workspaces";
+import { letterColor, type Changes } from "./FilesScreens";
+import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
 
 /** Read again when the tab is shown again (not on first show: it has just been read). */
@@ -48,62 +38,9 @@ function useRefocus(reload: () => void) {
   );
 }
 
-export function FilesTab() {
-  const workspace = useWorkspace();
-  const name = useHostName();
-  const { workspaces } = useHostState();
-  const hasRoot = (workspaces ?? []).some((w) => w.kind === "root" && !w.removed);
-  return (
-    <HostFrame fill>
-      {workspace ? (
-        <>
-          <ContextBar />
-          <Files key={workspace.workspace_id} workspace={workspace} />
-        </>
-      ) : hasRoot ? (
-        <EmptyState
-          glyph="/"
-          title="No worktree open"
-          body="Choose a workspace to open a worktree in it."
-          action={<NewWorktreeButton />}
-        />
-      ) : (
-        <EmptyState
-          glyph="/"
-          title="No workspaces yet"
-          body={`Add a folder on ${name} to work in it from here.`}
-          action={<NewWorkspaceButton />}
-        />
-      )}
-    </HostFrame>
-  );
-}
-
-/** The tab's worktree: its changes in one line, its files, and the Terminals dock. */
-function Files({ workspace }: { workspace: WorkspaceInfo }) {
-  const nav = useRootNavigation();
-  const hostName = useHostName();
-  const { workspaces } = useHostState();
-  const label = contextLabel(workspaces, workspace.workspace_id);
-  const changes = useChanges(workspace);
-  const id = workspace.workspace_id;
-  return (
-    <View style={styles.flex}>
-      <ChangesLine workspace={workspace} loaded={changes} scope={label?.worktree ?? workspaceLabel(workspace)} hostName={hostName} />
-      <FilesBrowser
-        workspace={workspace}
-        changes={changes}
-        onOpen={(file) => nav.navigate(openTarget(file), { workspace_id: id, path: file })}
-      />
-      <TerminalsDock workspace={workspace} />
-    </View>
-  );
-}
-
 /**
  * A worktree's folders, one at a time, and Find over all its files. Android
- * back ends a search, then climbs out of a folder. Used by the Files tab and the
- * session drawer's Files panel.
+ * back ends a search, then climbs out of a folder. The session drawer's Files panel.
  */
 export function FilesBrowser({
   workspace,
@@ -200,83 +137,6 @@ export function FilesBrowser({
         )}
       </View>
     </View>
-  );
-}
-
-/**
- * The worktree's changes in one line above the tree: `4 changed files +12 −4 ›`
- * (opens them), clean, or not a Git repository.
- */
-function ChangesLine({
-  workspace,
-  loaded,
-  scope,
-  hostName,
-}: {
-  workspace: WorkspaceInfo;
-  loaded: Loaded<Changes>;
-  scope: string;
-  hostName: string;
-}) {
-  const theme = useTheme();
-  const nav = useRootNavigation();
-  if (!workspace.is_git_repo) {
-    return (
-      <View style={styles.note} testID="changes-not-git">
-        <T variant="monoSm" color={theme.faint}>
-          ⎇
-        </T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1}>
-          Not a Git repository · plain folder
-        </T>
-      </View>
-    );
-  }
-  if (loaded.error) {
-    return (
-      <Pressable accessibilityRole="button" onPress={loaded.reload} style={styles.note} testID="changes-error">
-        <T variant="monoSm" color={theme.err}>
-          ✕
-        </T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
-          {fileProblem(loaded.error, hostName, "changes").title}
-        </T>
-        <T variant="monoSm" color={theme.accent}>
-          Retry
-        </T>
-      </Pressable>
-    );
-  }
-  if (!loaded.data) return <View style={styles.note} />;
-  const { items, truncated } = loaded.data;
-  if (items.length === 0) {
-    return (
-      <View style={styles.note} testID="changes-clean">
-        <T variant="monoSm" color={theme.done}>
-          ✓
-        </T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1}>
-          No changes on {scope}
-        </T>
-      </View>
-    );
-  }
-  const totals = changeTotals(items);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${changedFilesText(items.length)}, ${totals.additions} added, ${totals.deletions} removed`}
-      onPress={() => nav.navigate("Changes", { workspace_id: workspace.workspace_id })}
-      style={({ pressed }) => [styles.changesRow, { backgroundColor: pressed ? theme.raised : theme.surface }]}
-      testID="changes-row"
-    >
-      <T style={styles.changesTitle}>
-        {changedFilesText(items.length)}
-        {truncated ? "+" : ""}
-      </T>
-      <Counts additions={totals.additions} deletions={totals.deletions} />
-      <Icon icon={ChevronRight} color={theme.faint} size={18} />
-    </Pressable>
   );
 }
 
@@ -529,19 +389,6 @@ function FoundRow({ file, letter, onPress }: { file: FoundFile; letter: string |
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   tabular: { fontVariant: ["tabular-nums"] },
-  note: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.sm, marginHorizontal: space.lg, marginTop: space.xs, marginBottom: space.sm },
-  changesRow: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.md,
-    marginHorizontal: space.md,
-    marginTop: space.xs,
-    marginBottom: space.sm,
-    paddingHorizontal: space.md,
-    borderRadius: radius.md,
-  },
-  changesTitle: { flex: 1, fontFamily: fonts.sansMedium },
   pathBar: {
     height: 48,
     flexDirection: "row",

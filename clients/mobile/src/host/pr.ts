@@ -13,7 +13,6 @@ import {
   type Compatibility,
   type ConflictView,
   type MergeMethod,
-  type PrEntry,
   type PrState,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
@@ -173,13 +172,6 @@ export function withPrompt(draft: string, prompt: string): string {
 /** Under Merge #n: what it does. */
 export function mergeNote(pr: PrState): string {
   return `${pr.merge.method ? METHOD_LABELS[pr.merge.method] : COPY.merge} into ${pr.base}. The branch stays.`;
-}
-
-/** The branch chip's badge: `#12` in the PR's tone; null without a PR. */
-export function prBadge(entry: PrEntry | undefined): { text: string; tone: PrTone } | null {
-  const pr = entry?.pr;
-  if (!pr) return null;
-  return { text: `#${pr.number}`, tone: prLook(pr, true).tone };
 }
 
 /**

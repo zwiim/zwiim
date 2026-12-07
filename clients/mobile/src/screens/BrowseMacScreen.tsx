@@ -49,7 +49,7 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
   const counted = large && samePath(large.path, path) ? large : null;
   const [naming, setNaming] = useState(false);
   const listing = useHostRead(homeText(path), () => currentHost.request("workspace.browse", { path }));
-  const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host", { screen: "Files" }));
+  const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host", { screen: "Workspaces" }));
   const open = (next: string[]) => {
     setError(null);
     setLarge(null);
@@ -83,7 +83,7 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
         const { workspace, worktreeError } = await currentHost.addWorkspaceAt(target, { allowLarge });
         // Added, but no worktree to show: stay and say why rather than land on an empty Files.
         if (worktreeError) setError(addedWithoutWorktree(worktreeError, workspace, hostName));
-        else navigation.popTo("Host", { screen: "Files" });
+        else navigation.popTo("Host", { screen: "Workspaces" });
       }
       setLarge(null);
     } catch (e) {

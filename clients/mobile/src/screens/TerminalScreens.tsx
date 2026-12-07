@@ -1,7 +1,6 @@
-// Terminals (DESIGN.md, Screen 7): a watching surface first, an input surface
-// second. The dock under Files says what runs in the selected worktree and
-// opens a sheet listing its terminals with a live preview; a terminal follows
-// its output, takes a line or a key at a time, and can be killed. The phone never resizes the Host's
+// Terminals (DESIGN.md, Screen 5, the drawer's Terminal panel): a watching
+// surface first, an input surface second. A terminal follows its output, takes
+// a line or a key at a time, and can be killed. The phone never resizes the Host's
 // PTY: it is shared with Desktop, so the view scrolls sideways instead.
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,7 +9,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -18,18 +16,15 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { isClientError, type TerminalMeta, type WorkspaceInfo } from "@zwiim/sdk";
+import { isClientError } from "@zwiim/sdk";
 import { useCurrentHost, useHostState, useTerminalScreen } from "../app/hooks";
-import { useRootNavigation, type RootStack } from "../app/navigation";
-import { contextLabel, contextText, noTerminals, terminalsIn, terminalSummary, workspaceLabel } from "../host/workspace";
 import { currentHost } from "../services";
 import { keySequence, type TermLine } from "../terminal/screen";
-import { Banner, Button, EmptyState, ScreenHeader, Sheet, T } from "../ui/components";
+import { Banner, Button, EmptyState, Sheet, T } from "../ui/components";
 import { useCharWidth, WideList } from "../ui/code";
-import { ArrowUp, ChevronRight, ChevronUp, Icon } from "../ui/icons";
+import { ArrowUp, Icon } from "../ui/icons";
 import { KeysRow, TERM_LINE_HEIGHT, TermRow, type TermKey } from "../ui/terminal";
-import { fonts, MONO_MAX_SCALE, PRESSED_OPACITY, radius, ROW_MIN_HEIGHT, space, type } from "../ui/tokens";
+import { MONO_MAX_SCALE, PRESSED_OPACITY, radius, ROW_MIN_HEIGHT, space, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { COPY } from "../constants";
@@ -39,182 +34,6 @@ export function terminalError(e: unknown, hostName: string, doing: string): stri
   if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "not_found")) return "This terminal has ended.";
   return `Couldn't ${doing}. Try again.`;
-}
-
-/**
- * The Terminals dock above the tab bar: what runs in the selected worktree,
- * a dot per terminal. It opens the Terminals sheet.
- */
-export function TerminalsDock({ workspace }: { workspace: WorkspaceInfo }) {
-  const theme = useTheme();
-  const { terminals, workspaces } = useHostState();
-  const [open, setOpen] = useState(false);
-  const listed = terminalsIn(terminals, workspace.workspace_id);
-  const scope = contextLabel(workspaces, workspace.workspace_id)?.worktree ?? workspaceLabel(workspace);
-  const summary = terminalSummary(listed, scope);
-  return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Terminals, ${summary}`}
-        onPress={() => setOpen(true)}
-        style={({ pressed }) => [styles.dock, { backgroundColor: pressed ? theme.raised : theme.surface, borderTopColor: theme.line }]}
-        testID="terminals-dock"
-      >
-        <T variant="mono" color={theme.mut}>
-          &gt;_
-        </T>
-        <T style={styles.dockTitle}>Terminals</T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
-          {summary}
-        </T>
-        <View style={styles.dots}>
-          {listed.map((t) => (
-            <View key={t.terminal_id} style={[styles.dockDot, { backgroundColor: t.alive ? theme.mut : theme.faint }]} />
-          ))}
-        </View>
-        <Icon icon={ChevronUp} color={theme.faint} size={16} />
-      </Pressable>
-      <TerminalsSheet workspace={workspace} scope={scope} visible={open} onClose={() => setOpen(false)} />
-    </>
-  );
-}
-
-/** The selected worktree's terminals with a live preview, and New terminal. */
-function TerminalsSheet({
-  workspace,
-  scope,
-  visible,
-  onClose,
-}: {
-  workspace: WorkspaceInfo;
-  scope: string;
-  visible: boolean;
-  onClose(): void;
-}) {
-  const theme = useTheme();
-  const nav = useRootNavigation();
-  const name = useHostName();
-  const { terminals, workspaces } = useHostState();
-  const [spawning, setSpawning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const listed = terminalsIn(terminals, workspace.workspace_id);
-  const where = contextText(contextLabel(workspaces, workspace.workspace_id)) ?? workspaceLabel(workspace);
-  const open = (terminal_id: string) => {
-    onClose();
-    nav.navigate("TerminalView", { terminal_id });
-  };
-  const spawn = async () => {
-    setSpawning(true);
-    setError(null);
-    try {
-      open(await currentHost.spawnTerminal(workspace.workspace_id));
-    } catch (e) {
-      setError(terminalError(e, name, "start a terminal"));
-    } finally {
-      setSpawning(false);
-    }
-  };
-  return (
-    <Sheet visible={visible} onClose={onClose}>
-      <View style={styles.sheetHead}>
-        <T variant="title">Terminals</T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1}>
-          {where} · on {name}
-        </T>
-      </View>
-      <ScrollView style={[styles.sheetList, { borderTopColor: theme.line }]}>
-        {visible
-          ? listed.map((t) => <TerminalRow key={t.terminal_id} meta={t} onPress={() => open(t.terminal_id)} />)
-          : null}
-        {listed.length === 0 ? (
-          <View style={styles.sheetEmpty}>
-            <T variant="mono" color={theme.faint}>
-              &gt;_
-            </T>
-            <T variant="title">{noTerminals(scope, name).title}</T>
-            <T color={theme.mut}>{noTerminals(scope, name).body}</T>
-          </View>
-        ) : null}
-      </ScrollView>
-      {error ? (
-        <T color={theme.err} testID="terminal-error">
-          {error}
-        </T>
-      ) : null}
-      <Button tall label={COPY.newTerminal} loading={spawning} onPress={() => void spawn()} testID="terminal-new" />
-    </Sheet>
-  );
-}
-
-/** A terminal in the sheet: title, state and the last two lines it printed, live while shown. */
-function TerminalRow({ meta, onPress }: { meta: TerminalMeta; onPress(): void }) {
-  const theme = useTheme();
-  const screen = useTerminalScreen(meta.alive ? meta.terminal_id : null);
-  const preview = screen?.preview() ?? [];
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${meta.title ?? "Terminal"}, ${meta.alive ? "running" : "exited"}`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.row, { borderBottomColor: theme.line }, pressed && { backgroundColor: theme.surface }]}
-      testID={`terminal-${meta.terminal_id}`}
-    >
-      <View style={[styles.rowDot, { backgroundColor: meta.alive ? theme.mut : theme.faint }]} />
-      <View style={styles.rowText}>
-        <View style={styles.rowHead}>
-          <T variant="mono" numberOfLines={1} style={styles.rowTitle}>
-            {meta.title ?? "terminal"}
-          </T>
-          <T variant="monoSm" color={theme.mut}>
-            {meta.alive ? "running" : "exited"}
-          </T>
-        </View>
-        {preview.map((line, i) => (
-          <T key={i} variant="monoSm" color={theme.mut} numberOfLines={1}>
-            {line}
-          </T>
-        ))}
-      </View>
-      <Icon icon={ChevronRight} color={theme.faint} size={18} />
-    </Pressable>
-  );
-}
-
-/** A terminal on its own screen: its header with Kill, then its output and input. */
-export function TerminalScreenView({ route, navigation }: NativeStackScreenProps<RootStack, "TerminalView">) {
-  const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const { terminal_id } = route.params;
-  const { view } = useCurrentHost();
-  const { terminals, workspaces } = useHostState();
-  const meta = terminals[terminal_id];
-  const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
-  const live = view?.status === "live";
-  const alive = meta?.alive ?? false;
-  const where = contextText(contextLabel(workspaces, meta?.workspace_id ?? null));
-  const [confirming, setConfirming] = useState(false);
-
-  const title = meta?.title ?? "Terminal";
-  return (
-    <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
-      <ScreenHeader
-        testID="terminal"
-        title={title}
-        subtitle={[where, meta ? (alive ? "running" : "exited") : null].filter(Boolean).join(" · ")}
-        onBack={back}
-        trailing={
-          !meta ? null : alive ? (
-            <Button kind="destructive" label="Kill" disabled={!live} onPress={() => setConfirming(true)} testID="terminal-kill" />
-          ) : (
-            <Button kind="destructive" label={COPY.close} onPress={back} testID="terminal-close" />
-          )
-        }
-      />
-      <TerminalBody terminal_id={terminal_id} onBack={back} />
-      <TerminalKillSheet terminal_id={terminal_id} visible={confirming} onClose={() => setConfirming(false)} />
-    </View>
-  );
 }
 
 /**
@@ -420,35 +239,7 @@ function Output({ lines }: { lines: TermLine[] }) {
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
-  flex: { flex: 1 },
   dim: { opacity: 0.6 },
-  dock: {
-    minHeight: ROW_MIN_HEIGHT,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.md,
-    paddingHorizontal: space.lg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  dockTitle: { fontFamily: fonts.sansMedium },
-  dots: { flexDirection: "row", gap: space.xs },
-  dockDot: { width: 7, height: 7, borderRadius: radius.full },
-  sheetHead: { gap: 3 },
-  sheetList: { marginHorizontal: -space.lg, flexGrow: 0, borderTopWidth: StyleSheet.hairlineWidth },
-  sheetEmpty: { paddingHorizontal: space.lg, paddingTop: space.xl, paddingBottom: space.sm, gap: space.sm },
-  row: {
-    minHeight: 76,
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: space.md,
-    paddingHorizontal: space.lg,
-    paddingVertical: space.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  rowDot: { width: 8, height: 8, borderRadius: radius.full, marginTop: 6 },
-  rowText: { flex: 1, gap: space.xs },
-  rowHead: { flexDirection: "row", alignItems: "baseline", gap: space.md },
-  rowTitle: { flexShrink: 1, fontFamily: fonts.monoMedium },
   output: { paddingVertical: space.sm, paddingHorizontal: space.md },
   livePill: {
     position: "absolute",
