@@ -687,15 +687,20 @@ worktree happens in its session's drawer (Screen 5), not here.
   in `~/Projects/zwiim` on {Host} aren't changed. Add the folder again to bring
   it back, sessions and all." A Host without layouts offers Remove alone.
   Moving is by menu, never by drag on the phone.
-- **Worktree row** (≥52pt, hairline above): branch icon, the worktree's name,
-  one status line, up to 4 session dots (needs you, then working, then the
-  newest), `›`. The status line, first that applies: the request waiting
-  longest, in `need-text`; what the most recently active agent is doing, in
-  `fg`; else `mut` `2 sessions · 3 changed · PR #14` (`No sessions`; changed
-  only when some; `Conflicts` when the branch conflicts and has no PR). The
-  count is the same as the side button's badge. Tapping opens the session last
-  on screen there (else the newest) with its drawer on Changes, or the
-  Worktree screen when it has none; it also becomes New session's default.
+- **Worktree row** (≥52pt, hairline above): the worktrees hang under the card
+  as a tree. A `lineStrong` hairline trunk drops from the letter mark's middle,
+  an elbow runs into each row at its middle, and the last row's trunk stops at
+  its elbow (└). Rows start under the workspace's name, so their hairlines
+  never cross the trunk; the lines follow the row's height at any text size.
+  Then: branch icon, the worktree's name, one status line, up to 4 session
+  dots (needs you, then working, then the newest), `›`. The status line,
+  first that applies: the request waiting longest, in `need-text`; what the
+  most recently active agent is doing, in `fg`; else `mut`
+  `2 sessions · 3 changed · PR #14` (`No sessions`; changed only when some;
+  `Conflicts` when the branch conflicts and has no PR). The count is the same
+  as the side button's badge. Tapping opens the session last on screen there
+  (else the newest) with its drawer on Changes, or the Worktree screen when it
+  has none; it also becomes New session's default.
   Long-press (and a screen-reader action) archives it: "Archive ⎇ fix-auth?" ·
   **Archive** (`destructive`) · **Cancel**. The Host answers: agents or
   terminals running there → "Still running in ⎇ fix-auth", the sessions it
@@ -1767,3 +1772,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-07 | Mobile: a session's worktree tools move into a drawer behind a side button | Work hub stage 3. Checking what an agent changed meant leaving the chat for the Files tab and finding the worktree again. A button on the transcript's edge opens Changes, Files, Terminal and the PR over the chat, which stays where it was. It can be dragged off text, but not while the agent works (user rule), so a finger meant for the chat never moves it. Diffs and files open inside the drawer; rendered files still open Preview |
 | 2026-12-07 | Mobile: the PR strip gives way to a pill in the session header and the drawer's PR panel | The pill keeps the PR and its checks in sight with one line less above the chat; the panel holds everything the strip's sheet did (Merge with its confirm, auto-merge, Continue, Archive, conflicts) and adds Ask the agent to fix it, which fills the composer and sends nothing. Merge shows only when GitHub would merge now, so the one green button never sits disabled. Supersedes the strip in the 2026-10-03 row; Merge stays the one green button |
 | 2026-12-07 | Mobile: the Files tab becomes Workspaces; a worktree's files, changes and terminals live only in its session drawer | Work hub stage 4. With the tools in the drawer, the tab's job is getting to a worktree: cards per workspace with a status line per worktree (what waits on you, what an agent does, else sessions · changes · PR) and one tap to its session on Changes, or an empty worktree screen when it has none. The Files context chips, Terminals dock and workspace sheet's list levels go; New session keeps its own workspace tree. |
+| 2026-12-08 | Mobile: a workspace's worktrees hang under its card as a tree | User call: the rows sat at the card's edge like a flat list, so the repository → worktree hierarchy didn't read. A hairline trunk from the letter mark with an elbow per worktree, the last ending in └, and rows indented under the workspace's name make it a directory tree; drawn as lines, not text, so it stays quiet in both themes. New worktree stays the card's last row, outside the tree |

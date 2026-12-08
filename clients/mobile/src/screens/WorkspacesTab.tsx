@@ -1,11 +1,11 @@
 // The Workspaces tab (DESIGN.md, Screen 6): one card per workspace, in
-// Desktop's order and groups, listing its worktrees. A worktree row says, in
-// one line, what waits on you there, what an agent is doing, or its sessions,
-// changes and PR, with a dot per session. Tapping it opens its most recent
-// session with the drawer on Changes, or the empty worktree screen. `+` adds a
-// workspace; a card's `⋯` (or a long-press) keeps the workspace sheet's
-// actions; a long-press on a worktree archives it. Search filters workspace
-// and worktree names on the phone.
+// Desktop's order and groups, its worktrees hanging under it as a tree. A
+// worktree row says, in one line, what waits on you there, what an agent is
+// doing, or its sessions, changes and PR, with a dot per session. Tapping it
+// opens its most recent session with the drawer on Changes, or the empty
+// worktree screen. `+` adds a workspace; a card's `⋯` (or a long-press) keeps
+// the workspace sheet's actions; a long-press on a worktree archives it.
+// Search filters workspace and worktree names on the phone.
 
 import { memo, useMemo, useState } from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
@@ -168,6 +168,8 @@ function WorkspaceCard({
     <View style={[styles.card, { backgroundColor: theme.surface }]} testID={`workspace-card-${w.workspace_id}`}>
       {/* Not one element: screen readers reach the name and `⋯` separately (long-press is a sighted shortcut). */}
       <Pressable onLongPress={more} style={styles.cardHead} accessible={false}>
+        {/* The tree's trunk starts behind the mark and runs down to the first worktree. */}
+        {node.worktrees.length ? <View style={[styles.trunk, styles.trunkStart, { backgroundColor: theme.lineStrong }]} /> : null}
         <View style={[styles.mark, { backgroundColor: theme.raised }]}>
           <T variant="headline" color={theme.mut}>
             {label.slice(0, 1).toUpperCase()}
@@ -196,8 +198,13 @@ function WorkspaceCard({
           </Pressable>
         ) : null}
       </Pressable>
-      {node.worktrees.map((t) => (
-        <WorktreeRow key={t.workspace.workspace_id} worktree={t.workspace} onRemove={onRemoveWorktree} />
+      {node.worktrees.map((t, i) => (
+        <WorktreeRow
+          key={t.workspace.workspace_id}
+          worktree={t.workspace}
+          last={i === node.worktrees.length - 1}
+          onRemove={onRemoveWorktree}
+        />
       ))}
       {worktree.large ? (
         <View style={styles.inset}>
@@ -226,8 +233,19 @@ function WorkspaceCard({
   );
 }
 
-/** One worktree: its name, one status line and a dot per session. Memoized: rows re-read only their own changes. */
-const WorktreeRow = memo(function WorktreeRow({ worktree, onRemove }: { worktree: WorkspaceInfo; onRemove(w: WorkspaceInfo): void }) {
+/**
+ * One worktree: its name, one status line and a dot per session, on the card's tree (the last one's trunk ends at
+ * its elbow). Memoized: rows re-read only their own changes.
+ */
+const WorktreeRow = memo(function WorktreeRow({
+  worktree,
+  last,
+  onRemove,
+}: {
+  worktree: WorkspaceInfo;
+  last: boolean;
+  onRemove(w: WorkspaceInfo): void;
+}) {
   const theme = useTheme();
   const nav = useRootNavigation();
   const state = useHostState();
@@ -259,29 +277,37 @@ const WorktreeRow = memo(function WorktreeRow({ worktree, onRemove }: { worktree
       }}
       onPress={open}
       onLongPress={() => onRemove(worktree)}
-      style={({ pressed }) => [styles.row, styles.rowLine, { borderTopColor: theme.line }, pressed && { backgroundColor: theme.raised }]}
+      style={({ pressed }) => pressed && { backgroundColor: theme.raised }}
       testID={`worktree-row-${id}`}
     >
-      <Icon icon={GitBranch} color={theme.mut} size={15} />
-      <View style={styles.flex}>
-        <T numberOfLines={1} style={styles.name}>
-          {name}
-        </T>
-        <T variant="callout" color={tone} numberOfLines={1}>
-          {status.text}
-        </T>
+      <View style={[styles.trunk, last && styles.trunkEnd, { backgroundColor: theme.lineStrong }]} />
+      <View style={[styles.elbow, { backgroundColor: theme.lineStrong }]} />
+      <View style={[styles.row, styles.rowLine, styles.leaf, { borderTopColor: theme.line }]}>
+        <Icon icon={GitBranch} color={theme.mut} size={15} />
+        <View style={styles.flex}>
+          <T numberOfLines={1} style={styles.name}>
+            {name}
+          </T>
+          <T variant="callout" color={tone} numberOfLines={1}>
+            {status.text}
+          </T>
+        </View>
+        <View style={styles.dots}>
+          {worktreeDots(sessions).map((s) => (
+            <StatusDot key={s.session_id} state={sessionLook(s.state).dot} />
+          ))}
+        </View>
+        <Icon icon={ChevronRight} color={theme.faint} size={18} />
       </View>
-      <View style={styles.dots}>
-        {worktreeDots(sessions).map((s) => (
-          <StatusDot key={s.session_id} state={sessionLook(s.state).dot} />
-        ))}
-      </View>
-      <Icon icon={ChevronRight} color={theme.faint} size={18} />
     </Pressable>
   );
 });
 
 const MARK = 38;
+// The tree: a hairline trunk down from the mark's middle, an elbow into each worktree, whose row starts under the
+// workspace's name. Lines are placed in percent of the row, so they follow its height at any text size.
+const TRUNK = space.lg + MARK / 2;
+const INDENT = space.lg + MARK + space.md;
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
@@ -295,6 +321,11 @@ const styles = StyleSheet.create({
   more: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center", marginRight: -space.sm },
   row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 52, paddingVertical: space.sm, paddingHorizontal: space.lg },
   rowLine: { borderTopWidth: StyleSheet.hairlineWidth },
+  leaf: { marginLeft: INDENT, paddingLeft: 0 },
+  trunk: { position: "absolute", left: TRUNK, top: 0, bottom: 0, width: StyleSheet.hairlineWidth },
+  trunkStart: { top: "50%" },
+  trunkEnd: { bottom: "50%" },
+  elbow: { position: "absolute", left: TRUNK, top: "50%", width: INDENT - TRUNK - space.xs, height: StyleSheet.hairlineWidth },
   name: { fontFamily: fonts.sansMedium },
   dots: { flexDirection: "row", gap: space.xs },
   inset: { paddingHorizontal: space.lg, paddingBottom: space.md },
