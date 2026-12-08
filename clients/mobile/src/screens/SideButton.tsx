@@ -271,10 +271,11 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   grip: { width: 16, height: 6, borderTopWidth: 2, borderBottomWidth: 2, marginBottom: space.xxs },
+  // Grows with the text size rather than clipping the count.
   badge: {
     minWidth: BADGE,
-    height: BADGE,
-    borderRadius: BADGE / 2,
+    minHeight: BADGE,
+    borderRadius: radius.full,
     paddingHorizontal: space.xs,
     alignItems: "center",
     justifyContent: "center",
