@@ -64,12 +64,39 @@ export interface Preferences {
   setConnectionMode(hostId: string, mode: ConnectionMode): Promise<void>;
   lastHost(): Promise<LastHost | null>;
   setLastHost(host: LastHost | null): Promise<void>;
-  /** The worktree chosen in Files on each host; absent means its default. */
+  /** The worktree last opened from Workspaces on each host; absent means its default. */
   workspaces(): Promise<Record<string, string>>;
   setWorkspace(hostId: string, workspace_id: string | null): Promise<void>;
   /** The workspace groups folded on this phone, for each host. */
   foldedGroups(): Promise<Record<string, string[]>>;
   setFoldedGroups(hostId: string, group_ids: readonly string[]): Promise<void>;
+}
+
+/** How this phone draws the app: Dark, Light or the phone's own setting. */
+export type ThemeChoice = "system" | "dark" | "light";
+
+/** The Appearance settings (Host tab): the theme and the needs-you highlight. */
+export interface AppearanceChoice {
+  theme: ThemeChoice;
+  /** `#rrggbb`, lowercase. */
+  highlight: string;
+}
+
+/**
+ * The Appearance settings, kept across launches. Apart from `Preferences`
+ * so the fakes that stand in for it stay as they are.
+ */
+export interface AppearancePrefs {
+  /** Missing or unreadable values read as the defaults. */
+  appearance(): Promise<AppearanceChoice>;
+  setAppearance(choice: AppearanceChoice): Promise<void>;
+}
+
+/** Where this phone keeps things placed by hand: the session's side button. */
+export interface LayoutPrefs {
+  /** Points above the bottom of the transcript; null when never moved or unreadable. */
+  sideButton(): Promise<number | null>;
+  setSideButton(bottom: number): Promise<void>;
 }
 
 /** Finding hosts on the local network and dialing them: the SDK's LAN inputs. */

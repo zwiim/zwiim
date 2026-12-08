@@ -2,7 +2,7 @@
 // transcript's rows, the Now bar and the composer. They draw what they are
 // given; the screen decides what that is.
 
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from "react-native";
 import {
   basename,
@@ -57,7 +57,9 @@ import {
 } from "../sessions/transcript";
 import { Button, Sheet, StatusDot, T, useBreathing, useReduceMotion } from "./components";
 import { ArrowUp, Bot, ChevronRight, CircleAlert, FileText, GitFork, Icon, Image, Paperclip, RotateCcw, Search, Square, X } from "./icons";
-import { fonts, PRESSED_OPACITY, radius, space, type, useTheme } from "./tokens";
+import { fonts, PRESSED_OPACITY, radius, space, TAP, type } from "./tokens";
+import { useTheme } from "./theme";
+import { COPY } from "../constants";
 
 /** The streaming caret: blinks once a second (static under Reduce Motion). */
 export function Caret() {
@@ -121,7 +123,7 @@ export function RevertAction({ onPress, disabled }: { onPress(): void; disabled?
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Reset to here"
+      accessibilityLabel={COPY.resetToHere}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -207,7 +209,7 @@ export function RevertSheet({
         onPress={() => onReset(chat ? { files, chat: true } : { files: true, chat: false })}
         testID="reset-confirm"
       />
-      <Button tall kind="secondary" label="Cancel" onPress={onClose} />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={onClose} />
     </Sheet>
   );
 }
@@ -670,7 +672,7 @@ export function ToolSheet({ tool, onClose }: { tool: ToolItem | null; onClose():
             {tool.input ? <Output text={tool.input} /> : null}
             {tool.output ? <Output text={tool.output} error={tool.state === "failed"} /> : null}
           </ScrollView>
-          <Button kind="secondary" tall label="Close" onPress={onClose} />
+          <Button kind="secondary" tall label={COPY.close} onPress={onClose} />
         </>
       ) : null}
     </Sheet>
@@ -841,7 +843,7 @@ export function FooterRow({
               more
             />
           ) : files.length > FILES_SHOWN ? (
-            <FileChip label="Show less" onPress={() => setShown(FILES_SHOWN)} a11y="Show fewer files" more />
+            <FileChip label={COPY.showLess} onPress={() => setShown(FILES_SHOWN)} a11y="Show fewer files" more />
           ) : null}
         </View>
       ) : null}
@@ -896,7 +898,7 @@ export function ForkSheet({
       ) : (
         <Button tall label={FORK_LABELS[target]} loading={forking} disabled={disabled} onPress={onFork} testID="fork-confirm" />
       )}
-      <Button tall kind="secondary" label="Cancel" onPress={onClose} />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={onClose} />
     </Sheet>
   );
 }
@@ -1018,7 +1020,7 @@ export function NowBar({
   const line = (
     <>
       {pips ? <Pips states={pips} /> : dot ? <StatusDot state={dot} /> : null}
-      <T variant="monoSm" numberOfLines={1} color={tone === "need" ? theme.need : theme.fg} style={styles.shrink} testID="now-text">
+      <T variant="monoSm" numberOfLines={1} color={tone === "need" ? theme.needText : theme.fg} style={styles.shrink} testID="now-text">
         {text}
       </T>
       {time ? (
@@ -1030,7 +1032,7 @@ export function NowBar({
   );
   return (
     <View
-      style={[styles.now, { backgroundColor: tone === "need" ? `${theme.need}26` : `${theme.accent}14`, borderBottomColor: theme.line }]}
+      style={[styles.now, { backgroundColor: tone === "need" ? theme.needSoft : `${theme.accent}14`, borderBottomColor: theme.line }]}
       testID="now-bar"
       accessibilityLiveRegion="polite"
     >
@@ -1189,7 +1191,7 @@ export function StepSheet({
       <ScrollView style={styles.stepScroll}>
         <StepList steps={steps} states={states} activity={activity} />
       </ScrollView>
-      <Button tall kind="secondary" label="Close" onPress={onClose} />
+      <Button tall kind="secondary" label={COPY.close} onPress={onClose} />
     </Sheet>
   );
 }
@@ -1494,6 +1496,7 @@ export function Composer({
   status,
   onStop,
   stopping,
+  focusRequest = 0,
 }: {
   value: string;
   onChange(text: string): void;
@@ -1524,8 +1527,18 @@ export function Composer({
   /** A turn runs: a red stop ends it. */
   onStop?(): void;
   stopping?: boolean;
+  /** Raised to put the cursor in the input: text was just put there for the user to send. */
+  focusRequest?: number;
 }) {
   const theme = useTheme();
+  const input = useRef<TextInput>(null);
+  // Only a raise while mounted: a composer remounted for another session keeps the keyboard down.
+  const asked = useRef(focusRequest);
+  useEffect(() => {
+    if (focusRequest === asked.current) return;
+    asked.current = focusRequest;
+    input.current?.focus();
+  }, [focusRequest]);
   const can = !disabled && !sending && (value.trim().length > 0 || files.length > 0 || !!transcript);
   const buttons = composerButtons({ canSend: can, canStop: !!onStop && !sending });
   const [caret, setCaret] = useState(value.length);
@@ -1626,6 +1639,7 @@ export function Composer({
         onClose={() => setBrowsing(false)}
       />
       <TextInput
+        ref={input}
         value={value}
         onChangeText={change}
         onSelectionChange={(e) => {
@@ -1669,16 +1683,16 @@ export function Composer({
             onPress={onStop}
             disabled={disabled || stopping}
             hitSlop={6}
-            style={({ pressed }) => [styles.send, { backgroundColor: theme.err, opacity: pressed ? PRESSED_OPACITY : 1 }]}
+            style={({ pressed }) => [styles.send, { backgroundColor: theme.accent, opacity: pressed ? PRESSED_OPACITY : 1 }]}
             testID="composer-stop"
           >
-            {stopping ? <ActivityIndicator size="small" color="#ffffff" /> : <Icon icon={Square} color="#ffffff" size={14} />}
+            {stopping ? <ActivityIndicator size="small" color={theme.accentInk} /> : <Icon icon={Square} color={theme.accentInk} size={14} />}
           </Pressable>
         ) : null}
         {buttons.send ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Send"
+            accessibilityLabel={COPY.send}
             accessibilityState={{ disabled: !can, busy: !!sending }}
             onPress={onSend}
             disabled={!can}
@@ -1710,7 +1724,7 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ["tabular-nums"] },
   rowGap: { gap: space.xs },
   revert: { alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: space.xxs, paddingVertical: space.xxs },
-  checkRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: TAP },
   user: {
     alignSelf: "flex-end",
     maxWidth: "85%",
@@ -1776,7 +1790,7 @@ const styles = StyleSheet.create({
   stepHere: { fontFamily: fonts.sansMedium },
   stepScroll: { flexGrow: 0, maxHeight: 220 },
   resume: { marginHorizontal: space.md, borderRadius: radius.xl, padding: space.md, gap: space.sm },
-  resumeHead: { minHeight: 44, justifyContent: "center", gap: space.xs },
+  resumeHead: { minHeight: TAP, justifyContent: "center", gap: space.xs },
   resumeTitle: { fontFamily: fonts.sansMedium },
   stopMark: { width: 10, height: 10, borderRadius: radius.full, borderWidth: 1.5 },
   chips: { gap: space.sm },
@@ -1790,12 +1804,12 @@ const styles = StyleSheet.create({
   },
   continued: { borderRadius: radius.xl, padding: space.md, gap: space.sm },
   continuedFiles: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
-  linkRow: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
+  linkRow: { minHeight: TAP, justifyContent: "center", alignSelf: "flex-start" },
   forkStart: { textAlign: "center", paddingVertical: space.xl },
   forkCard: { gap: space.xxs, borderRadius: radius.xl, paddingHorizontal: space.lg, paddingVertical: space.md, margin: space.md },
   transcriptOpen: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1 },
-  forkIcon: { minWidth: 44, minHeight: 44, justifyContent: "center" },
-  continuedIn: { minHeight: 44, justifyContent: "center", paddingHorizontal: space.lg },
+  forkIcon: { minWidth: TAP, minHeight: TAP, justifyContent: "center" },
+  continuedIn: { minHeight: TAP, justifyContent: "center", paddingHorizontal: space.lg },
   composer: {
     marginHorizontal: space.md,
     marginTop: space.sm,
@@ -1812,10 +1826,10 @@ const styles = StyleSheet.create({
   slashMenu: { flexDirection: "row", alignItems: "flex-start", borderBottomWidth: StyleSheet.hairlineWidth, paddingTop: space.xs },
   // Five 44pt rows, then it scrolls.
   slashList: { flex: 1, maxHeight: 264 },
-  slashRow: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm },
+  slashRow: { minHeight: TAP, flexDirection: "row", alignItems: "center", gap: space.sm },
   slashName: { flexShrink: 0, maxWidth: "50%" },
   slashHint: { flexShrink: 0, maxWidth: "30%" },
-  slashClose: { width: 32, height: 44, alignItems: "center", justifyContent: "center" },
+  slashClose: { width: 32, height: TAP, alignItems: "center", justifyContent: "center" },
   commandsSheet: { gap: space.md },
   commandSearch: { height: 40, borderRadius: radius.md, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
   commandSearchInput: { flex: 1, padding: 0 },

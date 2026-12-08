@@ -1,10 +1,10 @@
-// The screens pushed over the Files tab (DESIGN.md, Screen 6): the worktree's
-// changed files, a file read-only with its line numbers, and a changed file's
+// A worktree's file and diff views (DESIGN.md, Screen 5, the session drawer),
+// and the screens that push them on their own: a file read-only with its line numbers, and a changed file's
 // whole text with its changes marked, stepping through the others. Each carries `workspace · worktree`
 // under its title; back goes up one level. What the host won't show as text
 // (binary, too large, gone) says so.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackNavigationProp, NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -17,10 +17,8 @@ import {
   changeItems,
   changeLetter,
   changeName,
-  changeTotals,
   fileProblem,
   findInLines,
-  notGitProblem,
   parentPath,
   PREVIEW_MAX_LINES,
   previewLines,
@@ -34,8 +32,10 @@ import { Button, EmptyState, ScreenHeader, SkeletonRows, T } from "../ui/compone
 import { CodeView, FileChangeView, type LineMarks } from "../ui/code";
 import { Markdown } from "../ui/markdown";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Eye, Icon, Search, X } from "../ui/icons";
-import { fonts, radius, space, type, useTheme, type Palette } from "../ui/tokens";
+import { fonts, radius, space, TAP, type, type Palette } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
+import { COPIED_FEEDBACK_MS, COPY } from "../constants";
 
 export interface Changes {
   items: ChangeItem[];
@@ -43,26 +43,35 @@ export interface Changes {
 }
 
 /**
- * The worktree's uncommitted changes (`git.status`, `git.diff`), read again
- * when its files change on disk. Git is never asked about a plain folder.
+ * The worktree's changes (`git.status`, `git.diff`), read again when its files
+ * change on disk, the last list kept on screen meanwhile (the side button's
+ * count never blinks while an agent edits). Git is never asked about a plain folder.
  */
 export function useChanges(workspace: WorkspaceInfo | null): Loaded<Changes> {
   const id = workspace?.workspace_id ?? "";
   const revision = useHostState().diffRevision[id] ?? 0;
-  return useHostRead(workspace?.is_git_repo ? `${id}:${revision}` : null, async () => {
+  const read = useHostRead(workspace?.is_git_repo ? id : null, async () => {
     const [status, diff] = await Promise.all([
       currentHost.request("git.status", { workspace_id: id, show_all_untracked: true }),
       currentHost.request("git.diff", { workspace_id: id }),
     ]);
     return { items: changeItems(status, diff), truncated: diff.truncated };
   });
+  const seen = useRef(revision);
+  const { reload } = read;
+  useEffect(() => {
+    if (seen.current === revision) return;
+    seen.current = revision;
+    reload();
+  }, [revision, reload]);
+  return read;
 }
 
 /** A change's letter in its status color: added green, deleted red, the rest neutral. */
 export function letterColor(letter: string, theme: Palette): string {
   if (letter === "A" || letter === "?") return theme.done;
   if (letter === "D") return theme.err;
-  if (letter === "U") return theme.need;
+  if (letter === "U") return theme.needText;
   return theme.fg;
 }
 
@@ -116,19 +125,42 @@ function swapTo(navigation: NativeStackNavigationProp<RootStack>, to: "File" | "
   else navigation.push(to, { workspace_id, path });
 }
 
-/** The page under a pushed header, with the reconnecting dim; `surface` is the body's background. */
-export function Page({ header, surface, children }: { header: ReactNode; surface?: "code"; children: ReactNode }) {
+/** What a view's header takes: the pushed screen's `ScreenHeader`, or the drawer's compact one. */
+export interface HeaderProps {
+  title: string;
+  subtitle?: string;
+  onBack(): void;
+  trailing?: ReactNode;
+  testID: string;
+}
+export type HeaderComponent = ComponentType<HeaderProps>;
+
+/**
+ * The page under a header, with the reconnecting dim; `surface` is the body's
+ * background. `inset` false: inside the drawer, which keeps clear of the system bars itself.
+ */
+export function Page({
+  header,
+  surface,
+  inset = true,
+  children,
+}: {
+  header: ReactNode;
+  surface?: "code";
+  inset?: boolean;
+  children: ReactNode;
+}) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { view } = useCurrentHost();
   const reconnecting = view?.status === "reconnecting";
   return (
-    <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
+    <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: inset ? insets.top : 0 }]}>
       {header}
       <View
         style={[
           styles.page,
-          { paddingBottom: insets.bottom },
+          { paddingBottom: inset ? insets.bottom : 0 },
           surface === "code" && { backgroundColor: theme.code },
           reconnecting && styles.dim,
         ]}
@@ -139,61 +171,8 @@ export function Page({ header, surface, children }: { header: ReactNode; surface
   );
 }
 
-export function ChangesScreen({ route, navigation }: NativeStackScreenProps<RootStack, "Changes">) {
-  const theme = useTheme();
-  const { workspace_id } = route.params;
-  const hostName = useHostName();
-  const { workspace, context, worktree } = useWorkspaceInfo(workspace_id);
-  const back = useBack(navigation);
-  const changes = useChanges(workspace);
-
-  let body;
-  if (workspace && !workspace.is_git_repo) {
-    const p = notGitProblem(workspace);
-    body = <EmptyState glyph="⎇" title={p.title} body={p.body} action={<Button kind="secondary" label="Browse files" onPress={back} />} />;
-  } else if (changes.error) {
-    const p = fileProblem(changes.error, hostName, "changes");
-    body = <EmptyState glyph="⎇" title={p.title} body={p.body} action={<Button kind="secondary" label="Try again" onPress={changes.reload} />} />;
-  } else if (!changes.data) body = <SkeletonRows />;
-  else {
-    const { items, truncated } = changes.data;
-    const totals = changeTotals(items);
-    body = (
-      <>
-        <View style={styles.branchLine} testID="changes-branch">
-          <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
-            ⎇ {workspace?.branch ?? "detached HEAD"}
-          </T>
-          {items.length ? <Counts size="sm" additions={totals.additions} deletions={totals.deletions} /> : null}
-        </View>
-        <ScrollView style={[styles.flex, { borderTopColor: theme.line }, styles.topLine]}>
-          {items.length === 0 ? (
-            <EmptyState
-              glyph="✓"
-              title="No uncommitted changes"
-              body={`${worktree} matches its last commit.`}
-              action={<Button kind="secondary" label="Browse files" onPress={back} />}
-            />
-          ) : (
-            items.map((item) => (
-              <ChangeRow key={item.path} item={item} onPress={() => navigation.push("Diff", { workspace_id, path: item.path })} />
-            ))
-          )}
-          {truncated ? (
-            <T variant="monoSm" color={theme.mut} style={styles.note}>
-              More files changed than {hostName} lists here.
-            </T>
-          ) : null}
-        </ScrollView>
-      </>
-    );
-  }
-
-  return <Page header={<ScreenHeader testID="changes" title="Changes" subtitle={context} onBack={back} />}>{body}</Page>;
-}
-
 /** A changed file: its letter in a tile, its name and folder, and `+n −n`. */
-function ChangeRow({ item, onPress }: { item: ChangeItem; onPress(): void }) {
+export function ChangeRow({ item, onPress }: { item: ChangeItem; onPress(): void }) {
   const theme = useTheme();
   const name = baseName(item.path);
   const folder = parentPath(item.path);
@@ -231,11 +210,37 @@ function ChangeRow({ item, onPress }: { item: ChangeItem; onPress(): void }) {
 }
 
 export function FileScreen({ route, navigation }: NativeStackScreenProps<RootStack, "File">) {
-  const theme = useTheme();
   const { workspace_id, path } = route.params;
+  return (
+    <FileView
+      workspace_id={workspace_id}
+      path={path}
+      Header={ScreenHeader}
+      onBack={useBack(navigation)}
+      onViewDiff={(p) => swapTo(navigation, "Diff", workspace_id, p)}
+    />
+  );
+}
+
+/** A file as it is now: wrap, Find, and a line to its diff when it changed. */
+export function FileView({
+  workspace_id,
+  path,
+  Header,
+  inset,
+  onBack: back,
+  onViewDiff,
+}: {
+  workspace_id: string;
+  path: string;
+  Header: HeaderComponent;
+  inset?: boolean;
+  onBack(): void;
+  onViewDiff(path: string): void;
+}) {
+  const theme = useTheme();
   const hostName = useHostName();
   const { workspace, context, worktree } = useWorkspaceInfo(workspace_id);
-  const back = useBack(navigation);
   const [wrap, setWrap] = useState(true);
   const file = useHostRead(`${workspace_id}:${path}`, () => currentHost.request("files.read", { workspace_id, path }));
   const changes = useChanges(workspace);
@@ -265,7 +270,7 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
     const p = binary
       ? { title: `Can't preview ${name}`, body: `Binary file. Open it on ${hostName} to view it.` }
       : fileProblem(file.error, hostName, "file");
-    body = <EmptyState glyph={binary ? "∅" : "✕"} title={p.title} body={p.body} action={binary ? undefined : <Button kind="secondary" label="Back" onPress={back} />} />;
+    body = <EmptyState glyph={binary ? "∅" : "✕"} title={p.title} body={p.body} action={binary ? undefined : <Button kind="secondary" label={COPY.back} onPress={back} />} />;
   } else if (!file.data || !preview) body = <SkeletonRows />;
   else if (file.data.content === "") body = <EmptyState glyph="∅" title="This file is empty" body={`${name} has no content.`} />;
   else {
@@ -291,8 +296,9 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
   return (
     <Page
       surface={file.data?.content ? "code" : undefined}
+      inset={inset}
       header={
-        <ScreenHeader
+        <Header
           testID="file"
           title={name}
           subtitle={fileSubtitle(path, context)}
@@ -302,7 +308,7 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
               <View style={styles.trailing}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Find in file"
+                  accessibilityLabel={COPY.findInFile}
                   onPress={() => (finding ? closeFind() : setFinding(true))}
                   style={[styles.wrap, { backgroundColor: finding ? theme.raised : theme.surface }]}
                   testID="file-find"
@@ -345,7 +351,7 @@ export function FileScreen({ route, navigation }: NativeStackScreenProps<RootSta
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${changeName(change.letter)} on ${worktree}. Show diff`}
-          onPress={() => swapTo(navigation, "Diff", workspace_id, path)}
+          onPress={() => onViewDiff(path)}
           style={({ pressed }) => [
             styles.changed,
             { backgroundColor: pressed ? theme.raised : theme.surface, borderBottomColor: theme.line },
@@ -413,14 +419,14 @@ function FindRow({
             onChangeText={onQuery}
             onSubmitEditing={() => onStep(1)}
             submitBehavior="submit"
-            placeholder="Find in file"
+            placeholder={COPY.findInFile}
             placeholderTextColor={theme.faint}
             autoCapitalize="none"
             autoCorrect={false}
             spellCheck={false}
             returnKeyType="search"
             style={[type.mono, styles.findInput, { color: theme.fg }]}
-            accessibilityLabel="Find in file"
+            accessibilityLabel={COPY.findInFile}
             testID="file-find-input"
           />
         </View>
@@ -443,11 +449,41 @@ function FindRow({
 }
 
 export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootStack, "Diff">) {
-  const theme = useTheme();
   const { workspace_id, path } = route.params;
+  return (
+    <DiffView
+      workspace_id={workspace_id}
+      path={path}
+      Header={ScreenHeader}
+      onBack={useBack(navigation)}
+      onPath={(p) => navigation.setParams({ path: p })}
+      onViewFile={(p) => swapTo(navigation, "File", workspace_id, p)}
+    />
+  );
+}
+
+/** A changed file's diff with Preview and Copy, and Prev / Next through the worktree's changes. */
+export function DiffView({
+  workspace_id,
+  path,
+  Header,
+  inset,
+  onBack: back,
+  onPath,
+  onViewFile,
+}: {
+  workspace_id: string;
+  path: string;
+  Header: HeaderComponent;
+  inset?: boolean;
+  onBack(): void;
+  /** Prev / Next chose another changed file. */
+  onPath(path: string): void;
+  onViewFile(path: string): void;
+}) {
+  const theme = useTheme();
   const hostName = useHostName();
   const { workspace, context } = useWorkspaceInfo(workspace_id);
-  const back = useBack(navigation);
   const revision = useHostState().diffRevision[workspace_id] ?? 0;
   const viewed = useHostRead(`${workspace_id}:${path}:${revision}`, () =>
     loadViewed(
@@ -473,13 +509,13 @@ export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootSta
   const previewing = preview && canPreview;
   const step = (by: number) => {
     const next = list[index + by];
-    if (next) navigation.setParams({ path: next.path });
+    if (next) onPath(next.path);
   };
 
   let body;
   if (viewed.error) {
     const p = fileProblem(viewed.error, hostName, "changes");
-    body = <EmptyState glyph="✕" title={p.title} body={p.body} action={<Button kind="secondary" label="Back" onPress={back} />} />;
+    body = <EmptyState glyph="✕" title={p.title} body={p.body} action={<Button kind="secondary" label={COPY.back} onPress={back} />} />;
   } else if (!v) body = <SkeletonRows />;
   else if (v.kind === "binary") body = <EmptyState glyph="∅" title="Binary file" body="It can't be shown as text." />;
   else if (v.kind === "too_large") body = <EmptyState glyph="∅" title={TOO_LARGE} body={`Open it on ${hostName}.`} />;
@@ -510,8 +546,9 @@ export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootSta
   return (
     <Page
       surface={v?.kind === "lines" && !previewing ? "code" : undefined}
+      inset={inset}
       header={
-        <ScreenHeader
+        <Header
           testID="diff"
           title={baseName(path)}
           subtitle={fileSubtitle(path, context)}
@@ -520,7 +557,7 @@ export function DiffScreen({ route, navigation }: NativeStackScreenProps<RootSta
             letter && letter !== "D" ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => swapTo(navigation, "File", workspace_id, path)}
+                onPress={() => onViewFile(path)}
                 hitSlop={8}
                 style={styles.headerLink}
                 testID="diff-view-file"
@@ -580,13 +617,13 @@ function CopyButton({ content }: { content: string | null }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
+    const t = setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
     return () => clearTimeout(t);
   }, [copied]);
   return (
     <StripButton
       icon={copied ? Check : Copy}
-      label={copied ? "Copied" : "Copy"}
+      label={copied ? COPY.copied : "Copy"}
       disabled={content === null}
       onPress={() => {
         if (content === null) return;
@@ -673,8 +710,6 @@ const styles = StyleSheet.create({
   dim: { opacity: 0.6 },
   tabular: { fontVariant: ["tabular-nums"] },
   counts: { flexDirection: "row", gap: space.sm },
-  topLine: { borderTopWidth: StyleSheet.hairlineWidth },
-  branchLine: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg },
   changeRow: {
     minHeight: 60,
     flexDirection: "row",
@@ -688,7 +723,6 @@ const styles = StyleSheet.create({
   letter: { fontFamily: fonts.monoMedium },
   rowText: { flex: 1, gap: 3 },
   struck: { textDecorationLine: "line-through" },
-  note: { paddingHorizontal: space.lg, paddingTop: space.md },
   wrap: { height: 36, borderRadius: radius.sm, paddingHorizontal: space.md, justifyContent: "center" },
   trailing: { flexDirection: "row", gap: space.sm },
   findBar: { paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: StyleSheet.hairlineWidth },
@@ -696,7 +730,7 @@ const styles = StyleSheet.create({
   findBox: { flex: 1, height: 36, borderRadius: radius.md, paddingHorizontal: space.sm, justifyContent: "center" },
   findInput: { padding: 0 },
   findCount: { minWidth: 64, textAlign: "center" },
-  findButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  findButton: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   findNote: { paddingTop: space.xs },
   clipped: { paddingTop: space.md, paddingLeft: space.lg },
   changed: {
@@ -708,9 +742,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   link: { fontFamily: fonts.sansMedium },
-  headerLink: { height: 44, justifyContent: "center" },
+  headerLink: { height: TAP, justifyContent: "center" },
   diffStrip: {
-    minHeight: 44,
+    minHeight: TAP,
     flexDirection: "row",
     alignItems: "center",
     gap: space.md,
@@ -736,6 +770,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xs,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  step: { height: 44, minWidth: 88, paddingHorizontal: space.md, justifyContent: "center" },
+  step: { height: TAP, minWidth: 88, paddingHorizontal: space.md, justifyContent: "center" },
   stepRight: { alignItems: "flex-end" },
 });

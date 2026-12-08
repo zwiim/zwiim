@@ -11,13 +11,14 @@ import {
   type WorkspaceInfo,
   type WorkspaceNode,
 } from "@zwiim/sdk";
+import { COPY } from "../constants";
 
 export function workspaceLabel(w: WorkspaceInfo): string {
   return w.alias ?? w.name;
 }
 
 /**
- * The worktree Files shows, never a root (the Host runs nothing there): the
+ * The chosen worktree, never a root (the Host runs nothing there): the
  * chosen worktree while it is live; for a chosen root, the worktree it opens
  * on (Desktop's `openTarget`), else none; for a removed worktree, its root's.
  * Only with nothing live chosen: the first root's that has one, else any live
@@ -83,6 +84,33 @@ export function workspaceRoots(tree: readonly WorkspaceNode[], query: string): W
   });
 }
 
+/** What a workspace search with no result says. */
+export function noWorkspaceMatch(query: string): string {
+  return `No workspace matches “${query.trim()}”.`;
+}
+
+/**
+ * The Workspaces tab's search: live roots and their live worktrees. A root
+ * matching by name, alias or `~/…` path keeps all its worktrees; otherwise it
+ * stays with just the worktrees whose name matches, or drops out.
+ */
+export function findWorkspaces(
+  tree: readonly WorkspaceNode[],
+  query: string,
+  worktreeName: (w: WorkspaceInfo) => string,
+): WorkspaceNode[] {
+  const q = query.trim().toLowerCase();
+  const live = (n: WorkspaceNode) => !n.workspace.removed;
+  return tree.flatMap((n) => {
+    const w = n.workspace;
+    if (w.kind !== "root" || w.removed) return [];
+    const worktrees = n.worktrees.filter(live);
+    if (!q || [w.name, w.alias, w.display_path].some((s) => s?.toLowerCase().includes(q))) return [{ ...n, worktrees }];
+    const hits = worktrees.filter((t) => worktreeName(t.workspace).toLowerCase().includes(q));
+    return hits.length ? [{ ...n, worktrees: hits }] : [];
+  });
+}
+
 /** A workspace with worktrees to choose between. One with none opens straight into a new worktree, as Desktop's click does. */
 export function hasWorktreeLevel(node: WorkspaceNode): boolean {
   return node.worktrees.some((n) => !n.workspace.removed);
@@ -128,10 +156,9 @@ export function terminalsIn(terminals: Readonly<Record<string, TerminalMeta>>, w
   return Object.values(terminals).filter((t) => t.workspace_id === workspace_id);
 }
 
-/** What the Terminals dock says of a worktree's terminals: "dev running · tests exited", or "none in fix-auth". */
-export function terminalSummary(list: readonly TerminalMeta[], scope: string): string {
-  if (!list.length) return `none in ${scope}`;
-  return list.map((t) => `${t.title ?? "terminal"} ${t.alive ? "running" : "exited"}`).join(" · ");
+/** A worktree with no terminals, in the session drawer's Terminal panel. */
+export function noTerminals(scope: string, hostName: string): { title: string; body: string } {
+  return { title: `No terminals in ${scope}`, body: `Start one to run commands on ${hostName}.` };
 }
 
 /** Why New worktree didn't work, in words. */
@@ -140,15 +167,15 @@ export function worktreeError(e: unknown, root: WorkspaceInfo, hostName: string)
   // From a root with no base given, the host's only other refusal: nothing committed to branch from.
   if (isClientError(e, "invalid_input")) return `${workspaceLabel(root)} has no commits yet. Commit once on ${hostName}, then try again.`;
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   return "Couldn't create a worktree. Try again.";
 }
 
-/** Why a folder was added but Files has no worktree of it: the workspace stays, so say so first. */
+/** Why a folder was added but has no worktree yet: the workspace stays, so say so first. */
 export function addedWithoutWorktree(e: unknown, root: WorkspaceInfo, hostName: string): string {
   const said = worktreeError(e, root, hostName);
   if (said === "Couldn't create a worktree. Try again.") {
-    return `Added ${workspaceLabel(root)}, but couldn't create a worktree in it. Try New worktree in Files.`;
+    return `Added ${workspaceLabel(root)}, but couldn't create a worktree in it. Try New worktree on its Workspaces card.`;
   }
   return `Added ${workspaceLabel(root)}. ${said}`;
 }

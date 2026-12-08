@@ -23,8 +23,10 @@ import { workspaceLabel } from "../host/workspace";
 import { sessionItem, sessionLook } from "../sessions/model";
 import { currentHost } from "../services";
 import { Button, StatusDot, T } from "../ui/components";
-import { radius, space, useTheme } from "../ui/tokens";
+import { radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 type Shown = { step: "confirm" } | Exclude<RemovalStep, { step: "removed" }>;
 
@@ -177,7 +179,7 @@ function RemoveFlow({
             ) : null}
           </View>
           {shown.busy.terminals > 0 ? (
-            <T color={theme.mut}>Kill its terminals from Terminals in Files, then check again.</T>
+            <T color={theme.mut}>Kill its terminals from a session's Terminal panel, then check again.</T>
           ) : null}
           {session_ids.length ? (
             <T color={theme.mut}>
@@ -195,7 +197,7 @@ function RemoveFlow({
               testID="remove-stop-agents"
             />
           ) : (
-            <Button tall kind="secondary" label="Check again" loading={working} onPress={() => void remove()} testID="remove-again" />
+            <Button tall kind="secondary" label={COPY.checkAgain} loading={working} onPress={() => void remove()} testID="remove-again" />
           )}
         </>
       );
@@ -222,7 +224,7 @@ function RemoveFlow({
   return (
     <>
       {body}
-      <Button tall kind="secondary" label="Cancel" disabled={working} onPress={onCancel} testID="remove-cancel" />
+      <Button tall kind="secondary" label={COPY.cancel} disabled={working} onPress={onCancel} testID="remove-cancel" />
     </>
   );
 }

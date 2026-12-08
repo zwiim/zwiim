@@ -24,7 +24,9 @@ import { secureStore } from "../platform/native";
 import { cloud } from "../services";
 import { Button, Sheet, StatusDot, T } from "../ui/components";
 import { CircleCheckBig, Folder, Icon, MessagesSquare, Shield } from "../ui/icons";
-import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { fixed, fonts, radius, space, TAP, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 const RETICLE = 240;
 const TICK = 14;
@@ -101,7 +103,7 @@ export function PairingScreen({
           </View>
           <View style={styles.actions}>
             <Button testID="pair-scan" tall label="Scan code" onPress={() => dispatch({ type: "scan" })} />
-            <Button kind="ghost" label="Cancel" onPress={onClose} />
+            <Button kind="ghost" label={COPY.cancel} onPress={onClose} />
           </View>
         </View>
       );
@@ -162,16 +164,16 @@ export function PairingScreen({
           </View>
           <View style={styles.actions}>
             {copy.action === "sign_in" ? (
-              <Button tall label="Sign in" onPress={onSignIn} />
+              <Button tall label={COPY.signIn} onPress={onSignIn} />
             ) : (
               <Button
                 testID="pair-again"
                 tall
-                label={copy.action === "retry" ? "Try again" : "Scan again"}
+                label={copy.action === "retry" ? COPY.tryAgain : "Scan again"}
                 onPress={() => dispatch({ type: copy.action === "retry" ? "retry" : "scan" })}
               />
             )}
-            <Button kind="ghost" label="Cancel" onPress={onClose} />
+            <Button kind="ghost" label={COPY.cancel} onPress={onClose} />
           </View>
         </View>
       );
@@ -188,7 +190,7 @@ function Connected({ host, onOpen }: { host: HostEntry; onOpen(): void }) {
   const insets = useSafeAreaInsets();
   const current = useCurrentHost();
   const name = hostName(host);
-  const row = hostRowState({ ...host, paired: true }, current, undefined, Math.floor(Date.now() / 1000));
+  const row = hostRowState({ ...host, paired: true }, current, undefined, Math.floor(Date.now() / MS_PER_SECOND));
   const can = [
     { icon: Shield, text: "Approve what your agents ask" },
     { icon: MessagesSquare, text: "Start and steer sessions" },
@@ -256,7 +258,7 @@ function Scanner({ title, onCode, onCancel }: { title: string; onCode(text: stri
           ) : (
             <Button tall label="Open Settings" onPress={() => void Linking.openSettings()} />
           )}
-          <Button kind="ghost" label="Cancel" onPress={onCancel} />
+          <Button kind="ghost" label={COPY.cancel} onPress={onCancel} />
         </View>
       </View>
     );
@@ -272,7 +274,7 @@ function Scanner({ title, onCode, onCancel }: { title: string; onCode(text: stri
         onBarcodeScanned={({ data }) => onCode(data)}
       />
       <View style={[styles.overlay, { paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.lg }]}>
-        <T variant="headline" color="#FFFFFF">
+        <T variant="headline" color={fixed.white}>
           {title}
         </T>
         <View style={styles.reticle}>
@@ -281,10 +283,10 @@ function Scanner({ title, onCode, onCancel }: { title: string; onCode(text: stri
           <View style={[styles.tick, { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3 }]} />
           <View style={[styles.tick, { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3 }]} />
         </View>
-        <T color="#FFFFFF">Point at the code on your Mac</T>
+        <T color={fixed.white}>Point at the code on your Mac</T>
         <View style={styles.cameraBar}>
-          <Button kind="ghost" color="#FFFFFF" label={torch ? "Torch off" : "Torch"} onPress={() => setTorch((t) => !t)} />
-          <Button kind="ghost" color="#FFFFFF" label="Cancel" onPress={onCancel} />
+          <Button kind="ghost" color={fixed.white} label={torch ? "Torch off" : "Torch"} onPress={() => setTorch((t) => !t)} />
+          <Button kind="ghost" color={fixed.white} label={COPY.cancel} onPress={onCancel} />
         </View>
       </View>
     </View>
@@ -295,10 +297,10 @@ const styles = StyleSheet.create({
   page: { flex: 1, paddingHorizontal: space.lg, justifyContent: "space-between" },
   top: { gap: space.md },
   actions: { gap: space.sm },
-  fill: { flex: 1, backgroundColor: "#000000" },
+  fill: { flex: 1, backgroundColor: fixed.black },
   overlay: { flex: 1, alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg },
   reticle: { width: RETICLE, height: RETICLE },
-  tick: { position: "absolute", width: TICK, height: TICK, borderColor: "#FFFFFF" },
+  tick: { position: "absolute", width: TICK, height: TICK, borderColor: fixed.white },
   cameraBar: { alignSelf: "stretch", flexDirection: "row", justifyContent: "space-between" },
   progress: { paddingVertical: space.lg },
   hostCard: {
@@ -312,5 +314,5 @@ const styles = StyleSheet.create({
   hostText: { flex: 1, gap: 2 },
   can: { gap: 14, marginTop: space.md },
   canRow: { flexDirection: "row", alignItems: "center", gap: space.md },
-  input: { height: 44, borderRadius: radius.md, paddingHorizontal: space.md, fontFamily: fonts.sans, fontSize: 15 },
+  input: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md, fontFamily: fonts.sans, fontSize: type.body.fontSize },
 });

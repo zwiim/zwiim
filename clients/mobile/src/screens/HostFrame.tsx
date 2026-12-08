@@ -13,7 +13,10 @@ import { useRootNavigation } from "../app/navigation";
 import { connectionText, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
-import { space, useTheme } from "../ui/tokens";
+import { floatingBarSpace } from "../ui/floating";
+import { space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 /**
  * A tab's frame: the Host bar, the connection's banner, then the tab. The
@@ -23,15 +26,21 @@ import { space, useTheme } from "../ui/tokens";
  */
 export function HostFrame({
   title,
+  subtitle,
   always,
   accessory,
   fill,
+  bottomExtra = 0,
   children,
 }: {
   title?: string;
+  /** A line under the title, such as what works and what waits. */
+  subtitle?: string | null;
   always?: boolean;
   accessory?: ReactNode;
   fill?: boolean;
+  /** Room for something floating above the tab bar (the review bar). */
+  bottomExtra?: number;
   children: ReactNode;
 }) {
   const theme = useTheme();
@@ -46,6 +55,7 @@ export function HostFrame({
   const problem = hostProblem(view, openError, name);
   const banner = problem?.kind === "banner" ? problem : null;
   const status = view?.status;
+  const clearance = floatingBarSpace(insets.bottom, bottomExtra);
 
   let content: ReactNode = null;
   if (always || status === "live") content = children;
@@ -69,23 +79,28 @@ export function HostFrame({
             banner.action === "switch" ? (
               <Button kind="secondary" label="Switch" onPress={() => void currentHost.setMode("auto")} />
             ) : banner.action === "sign_in" ? (
-              <Button kind="secondary" label="Sign in" onPress={() => void signOut()} />
+              <Button kind="secondary" label={COPY.signIn} onPress={() => void signOut()} />
             ) : (
-              <Button kind="secondary" label="Retry" onPress={() => currentHost.retry()} />
+              <Button kind="secondary" label={COPY.retry} onPress={() => currentHost.retry()} />
             )
           }
         />
       ) : null}
       {fill ? (
-        <View style={styles.page}>{content}</View>
+        <View style={[styles.page, { paddingBottom: clearance }]}>{content}</View>
       ) : (
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={{ paddingBottom: clearance }} keyboardShouldPersistTaps="handled">
           <View style={styles.titleRow}>
             <T variant="display" style={styles.title}>
               {title}
             </T>
             {accessory && status === "live" ? accessory : null}
           </View>
+          {subtitle && status === "live" ? (
+            <T variant="callout" color={theme.mut} style={styles.subtitle} testID="frame-subtitle">
+              {subtitle}
+            </T>
+          ) : null}
           {content}
         </ScrollView>
       )}
@@ -109,7 +124,7 @@ function HostSwitcher({ visible, onClose }: { visible: boolean; onClose(): void 
     if (visible) void load();
   }, [visible, load]);
 
-  const now = Math.floor(Date.now() / 1000);
+  const now = Math.floor(Date.now() / MS_PER_SECOND);
   return (
     <Sheet visible={visible} onClose={onClose}>
       <T variant="title">Hosts</T>
@@ -148,9 +163,9 @@ function HostSwitcher({ visible, onClose }: { visible: boolean; onClose(): void 
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
-  scroll: { paddingBottom: space.xl },
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.sm },
   title: { flex: 1 },
+  subtitle: { paddingHorizontal: space.lg, marginTop: -space.xs, paddingBottom: space.sm },
   dim: { opacity: 0.6 },
   switcher: { marginHorizontal: -space.lg },
 });

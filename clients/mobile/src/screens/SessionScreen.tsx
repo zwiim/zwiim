@@ -1,8 +1,9 @@
-// A session (DESIGN.md, Screen 5), pushed over the Host shell: one header row
-// (back; the session strip: its worktree and the sessions there, switched in
-// place; `⋯`), the PR strip under it following the worktree branch's pull
-// request, the transcript as the agent writes it, and the composer with what
-// the agent is doing now. The request it waits on is answered here as on the
+// A session (DESIGN.md, Screen 5), pushed over the Host shell: the header
+// (back; the title over `workspace · ⎇ worktree ▾`, which switches worktree,
+// and the PR pill; `⋯`), the session strip under it when the worktree has more
+// than one session, the transcript as the agent writes it, and the composer
+// with what the agent is doing now. The side button over the transcript opens
+// the worktree's tools in a drawer: Changes, Files, Terminal and the PR. The request it waits on is answered here as on the
 // Sessions tab. Everything on screen is the host's: a message shows once the
 // host echoes it, and Stop holds until the host ends the turn. The `⋯` menu
 // names the session, shows its context and holds Stop agent, which ends the
@@ -10,15 +11,25 @@
 // opens Agent & model: the agent, model, effort and mode the Host reports,
 // changed between turns.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
 import { randomUUID } from "expo-crypto";
 import {
   ATTACHMENT_GONE_MESSAGE,
-  conflictView,
   derivePlanUi,
   hasCapability,
   isClientError,
@@ -44,15 +55,19 @@ import { pickFiles, pickPhotos } from "../attachments/native";
 import { keepForkedFiles, takeForkedFiles, UPLOAD_FAILED_MESSAGE } from "../attachments/pending";
 import { usePendingAttachments } from "../attachments/usePendingAttachments";
 import { fileScreen, openTarget } from "../preview/model";
-import { useCurrentHost, useHostState, useNow } from "../app/hooks";
+import { useCurrentHost, useHostState, useKeyboardShown, useNow } from "../app/hooks";
 import { useRootNavigation, type RootStack } from "../app/navigation";
 import { connectionText } from "../host/status";
+import { withPrompt } from "../host/pr";
+import { contextLabel } from "../host/workspace";
+import { canDragSideButton, invertedListInset } from "../sessions/side-button";
 import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
   clock,
   nowState,
   transcriptBuilder,
+  transcriptPage,
   turnKey,
   turnRunning,
   type ToolItem,
@@ -79,7 +94,7 @@ import { offeredCommands } from "../sessions/commands";
 import { agentName, lockedNote } from "../sessions/controls";
 import { currentHost } from "../services";
 import { Button, EmptyState, Sheet, SkeletonRows, T } from "../ui/components";
-import { ChevronLeft, Ellipsis, Icon } from "../ui/icons";
+import { ChevronDown, ChevronLeft, Ellipsis, Icon } from "../ui/icons";
 import { Markdown } from "../ui/markdown";
 import {
   AgentImageChip,
@@ -107,12 +122,16 @@ import {
   ToolSheet,
   UserMessage,
 } from "../ui/session";
-import { space, useTheme } from "../ui/tokens";
+import { sideButton, space, TAP } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
 import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionControls";
-import { PrStrip } from "./PrStrip";
+import { PrPill } from "./PrPanel";
+import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
 import { SessionStrip } from "./SessionStrip";
+import { WorkspaceTree } from "./workspaces";
+import { COPY, MS_PER_SECOND, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
 
 /** When this phone first saw each running turn; the protocol carries no times. */
 const turnStarts = new Map<string, number>();
@@ -128,10 +147,9 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     () => sessionItem(state, session_id, currentHost.requestSeenAt),
     [state.workspaces, state.sessionsByWorkspace, state.sessions, session_id],
   );
-  const worktree = useMemo(
-    () => (item?.workspace_id ? worktreeSessions(state, item.workspace_id, currentHost.requestSeenAt) : null),
-    [state.workspaces, state.sessionsByWorkspace, state.sessions, item?.workspace_id],
-  );
+  // The worktree's tools: the side button over the transcript, and the drawer it opens.
+  const wt = useWorktreeTools(item?.workspace_id ?? null, { session_id });
+  const { worktree, workspace, setTool } = wt;
   const view = state.sessions[session_id];
   // Just started here: the host lists it on its feed shortly. Once listed, a missing session is gone.
   const listed = useRef<string | null>(null);
@@ -144,7 +162,6 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const agent = agentName(state.agents, item?.agent);
   const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
   // An edited file opens on its own screen while its worktree is still there.
-  const workspace = state.workspaces?.find((w) => w.workspace_id === item?.workspace_id && !w.removed) ?? null;
   // Continue is refused in the repository folder and in an archived worktree, which `workspace` leaves out.
   const blocked = continueBlock(state.workspaces?.find((w) => w.workspace_id === item?.workspace_id));
   const fileOf = useCallback((path: string) => (workspace ? workspaceFile(path, workspace) : null), [workspace]);
@@ -156,6 +173,30 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     },
     [workspace, navigation],
   );
+
+  const keyboard = useKeyboardShown();
+  const [switching, setSwitching] = useState(false);
+  // Put into the composer, not sent: Live re-reads the draft and puts the cursor there.
+  const [draftRevision, setDraftRevision] = useState(0);
+  const askFix = (prompt: string) => {
+    currentHost.setDraft(session_id, withPrompt(currentHost.draft(session_id), prompt));
+    setDraftRevision((r) => r + 1);
+    setTool(null);
+  };
+  const showButton = !!item && !!workspace && !keyboard;
+  const openOptions = useCallback(() => setOptionsOpen(true), []);
+  const openMenu = useCallback(() => setMenuOpen(true), []);
+  const draggable = canDragSideButton(view);
+  const sideButtonOverlay = useMemo(
+    () => (showButton ? <WorktreeSideButton tools={wt} draggable={draggable} /> : null),
+    // The button reads only these of the tools; the drawer's open tool isn't one.
+    [showButton, draggable, wt.changed, wt.terminalRunning, wt.prColor, wt.tools, wt.setTool],
+  );
+  const where = worktree
+    ? [contextLabel(state.workspaces, worktree.workspace_id)?.workspace, worktree.label, worktree.removed ? "removed" : null]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
   // On screen: stream the session and load its transcript until it's left.
   useEffect(() => {
@@ -210,12 +251,15 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         hostName={name}
         agentName={agent ?? "Agent"}
         connected={connected}
-        onOptions={() => setOptionsOpen(true)}
-        onMenu={() => setMenuOpen(true)}
+        onOptions={openOptions}
+        onMenu={openMenu}
         fileOf={fileOf}
         onOpenFile={openFile}
         resettable={canReset(workspace)}
         continueBlocked={blocked}
+        draftRevision={draftRevision}
+        listInsetRight={showButton ? sideButton.width + space.xs : 0}
+        overlay={sideButtonOverlay}
       />
     );
   }
@@ -223,22 +267,32 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
       <View style={[styles.header, { borderBottomColor: theme.line }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={back} style={styles.back} testID="session-back">
+        <Pressable accessibilityRole="button" accessibilityLabel={COPY.back} onPress={back} style={styles.back} testID="session-back">
           <Icon icon={ChevronLeft} color={theme.fg} size={24} />
         </Pressable>
-        {worktree && item ? (
-          <SessionStrip
-            worktree={worktree}
-            session_id={session_id}
-            onOpen={open}
-            onNew={() => startIn(worktree.workspace_id)}
-            onWorktree={toWorktree}
-          />
-        ) : (
-          <T variant="headline" numberOfLines={1} style={styles.headerText} testID="session-title">
+        <View style={styles.headerText}>
+          <T variant="headline" numberOfLines={1} testID="session-title">
             {item?.title ?? (waiting ? "Starting…" : "Session")}
           </T>
-        )}
+          {worktree && item ? (
+            <View style={styles.subtitle}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${where}. Switch worktree`}
+                onPress={() => setSwitching(true)}
+                hitSlop={{ top: 11, bottom: 11 }}
+                style={styles.where}
+                testID="session-worktree"
+              >
+                <T variant="callout" color={theme.mut} numberOfLines={1} ellipsizeMode="middle" style={styles.whereText}>
+                  {where}
+                </T>
+                <Icon icon={ChevronDown} color={theme.faint} size={14} />
+              </Pressable>
+              {wt.head.pill && workspace ? <PrPill look={wt.head.pill} onPress={() => setTool("pr")} /> : null}
+            </View>
+          ) : null}
+        </View>
         {item ? (
           <Pressable
             accessibilityRole="button"
@@ -251,20 +305,23 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
           </Pressable>
         ) : null}
       </View>
-      {worktree && item ? (
-        <PrStrip
-          workspace_id={worktree.workspace_id}
-          entry={state.prs[worktree.workspace_id]}
-          workspace={state.workspaces?.find((w) => w.workspace_id === worktree.workspace_id)}
-          compat={connection?.compat ?? null}
-          conflicts={conflictView(state, worktree.workspace_id, session_id)}
-          connected={connected}
-          hostName={name}
-        />
+      {worktree && item && worktree.sessions.length > 1 ? (
+        <SessionStrip worktree={worktree} session_id={session_id} onOpen={open} onNew={() => startIn(worktree.workspace_id)} />
       ) : null}
+      <Sheet visible={switching} onClose={() => setSwitching(false)}>
+        <WorkspaceTree
+          title="Switch worktree"
+          selected={worktree?.workspace_id ?? null}
+          onChoose={(id) => {
+            setSwitching(false);
+            if (id !== worktree?.workspace_id) toWorktree(id);
+          }}
+        />
+      </Sheet>
       {body}
+      <WorktreeToolsDrawer tools={wt} canAsk={!!item} onAskFix={askFix} />
       <StopAgentSheet
-        key={session_id}
+        key={`stop-${session_id}`}
         visible={stopAgent && !!item?.live}
         session_id={session_id}
         hostName={name}
@@ -281,6 +338,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         live={!!item?.live}
         connected={connected}
         onStopAgent={() => setStopAgent(true)}
+        onNewSession={worktree && !worktree.removed ? () => startIn(worktree.workspace_id) : undefined}
       />
       <SessionOptionsSheet
         key={`options-${session_id}`}
@@ -345,24 +403,10 @@ function StopAgentSheet({
           {error}
         </T>
       ) : null}
-      <Button tall kind="destructive" label="Stop agent" loading={stopping} onPress={() => void stop()} testID="stop-agent-confirm" />
-      <Button tall kind="secondary" label="Cancel" onPress={close} />
+      <Button tall kind="destructive" label={COPY.stopAgent} loading={stopping} onPress={() => void stop()} testID="stop-agent-confirm" />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
     </Sheet>
   );
-}
-
-/** Keyboard up: the composer rides it, and the home indicator is covered. */
-function useKeyboardShown(): boolean {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setShown(true));
-    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setShown(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return shown;
 }
 
 function sendError(e: unknown, hostName: string): string {
@@ -370,7 +414,7 @@ function sendError(e: unknown, hostName: string): string {
   if (refused) return refused;
   if (isClientError(e, "attachment_not_found")) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "turn_in_progress")) return "The agent is still working. Stop it or wait.";
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
   return "Couldn't send that. Try again.";
 }
@@ -382,7 +426,7 @@ function Ticking({ on, children }: { on: boolean; children(now: number): ReactNo
 }
 
 function stopError(e: unknown, hostName: string): string {
-  if (isClientError(e, "unknown_outcome")) return "Not sure that went through. Refreshed from your Mac.";
+  if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
   return "Couldn't stop the agent. Try again.";
 }
@@ -391,7 +435,8 @@ function stopError(e: unknown, hostName: string): string {
 const echoed = (view: SessionView | undefined, id: string) =>
   view?.live.userMessage?.message_id === id || view?.settled?.userMessage?.message_id === id;
 
-function Live({
+/** Memoized: the drawer opening or closing re-renders the screen, and needn't redraw the chat under it. */
+const Live = memo(function Live({
   item,
   view,
   rows,
@@ -404,6 +449,9 @@ function Live({
   onOpenFile,
   resettable,
   continueBlocked,
+  overlay,
+  listInsetRight = 0,
+  draftRevision = 0,
 }: {
   item: SessionItem;
   view: SessionView | undefined;
@@ -418,6 +466,12 @@ function Live({
   resettable: boolean;
   /** Why Continue cannot run in this session's workspace; null when it can. */
   continueBlocked: string | null;
+  /** Drawn over the transcript only (the side button), between the header and the composer. */
+  overlay?: ReactNode;
+  /** Room kept on the right of the transcript for what `overlay` puts there. */
+  listInsetRight?: number;
+  /** Raised when the draft was changed for the user (Ask the agent to fix it): read it again and focus. */
+  draftRevision?: number;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -433,6 +487,13 @@ function Live({
   const canContinue = hasCapability(connection?.compat ?? null, "session.continue_plan");
   const ui: PlanUi = showsPlan && view ? derivePlanUi(view) : { kind: "none" };
   const [stepsOpen, setStepsOpen] = useState(false);
+  // A long transcript draws its newest page, and a page more each time it's scrolled to the top.
+  const [hidden, setHidden] = useState<number | null>(null);
+  const page = useMemo(() => transcriptPage(rows, hidden, TRANSCRIPT_PAGE), [rows, hidden]);
+  // A transcript cut short (a reset) shows older rows to keep a full page; they stay as it grows again.
+  useEffect(() => {
+    if (hidden !== null && page.hidden < hidden) setHidden(page.hidden);
+  }, [hidden, page.hidden]);
   // A plan the Host said there is nothing to continue for, until history says otherwise.
   const [gonePlan, setGonePlan] = useState<string | null>(null);
   const continues = showsPlan ? view?.continues ?? null : null;
@@ -452,6 +513,9 @@ function Live({
 
   // Kept per session by the host's controller, so switching tabs never loses it.
   const [draft, setDraftState] = useState(() => currentHost.draft(session_id));
+  useEffect(() => {
+    if (draftRevision) setDraftState(currentHost.draft(session_id));
+  }, [draftRevision]);
   const setDraft = (text: string) => {
     currentHost.setDraft(session_id, text);
     setDraftState(text);
@@ -672,8 +736,8 @@ function Live({
   // the previous rows would keep the wrong gap (nothing redraws it after). A
   // render React throws away leaves rows the next render replaces before any
   // cell reads them.
-  const shownRows = useRef(rows);
-  shownRows.current = rows;
+  const shownRows = useRef(page.rows);
+  shownRows.current = page.rows;
   // Send the failed turn again, or carry it into a new chat and open that.
   const retryTurn = () => currentHost.retrySession(session_id);
   const retryInNewChat = () => currentHost.retryInNewChat(session_id);
@@ -703,8 +767,9 @@ function Live({
   const forkDisabled = forkDisabledNote(connected, running || forkBusy);
   // Each cell is memoized on its row and index, and its gap depends on the row
   // below it. That holds because a change to a row's neighbour always changes
-  // the row's index or identity: rows are added only at the newest end (every
-  // index shifts), live rows are rebuilt on each change, and anything that
+  // the row's index or identity: new rows are added at the newest end (every
+  // index shifts), a page of older rows at the oldest end (no row gets a new
+  // neighbour below), live rows are rebuilt on each change, and anything that
   // changes the history's rows rebuilds them all. Keep it so, or pass the
   // neighbour in.
   const renderRow = useCallback(
@@ -714,7 +779,7 @@ function Live({
       const newer = index > 0 ? rows[rows.length - index] : undefined;
       const gap = newer && (newer.type === "user" || row.type === "user") ? space.lg : space.sm;
       return (
-        <View style={{ marginTop: index === rows.length - 1 ? space.md : 0, marginBottom: index === 0 ? space.md : gap }}>
+        <View style={{ marginBottom: index === 0 ? space.md : gap }}>
           <Row
             row={row}
             onTool={actions.onTool}
@@ -775,8 +840,8 @@ function Live({
           />
         );
       case "reconnecting": {
-        const wait = connection?.retryAt ? Math.ceil((connection.retryAt - tick) / 1000) : 0;
-        return <NowBar tone="plain" dot="work" text={wait > 0 ? `Reconnecting… retry in ${wait}s` : "Reconnecting…"} />;
+        const wait = connection?.retryAt ? Math.ceil((connection.retryAt - tick) / MS_PER_SECOND) : 0;
+        return <NowBar tone="plain" dot="work" text={wait > 0 ? `Reconnecting… retry in ${wait}s` : COPY.reconnecting} />;
       }
       case "disconnected":
         return <NowBar tone="plain" dot="off" text="Agent disconnected" />;
@@ -784,7 +849,7 @@ function Live({
         return <NowBar tone="plain" dot="work" text={waitingText(now.count)} time={clock(tick - now.since)} />;
     }
   };
-  const newestFirst = useMemo(() => [...rows].reverse(), [rows]);
+  const newestFirst = useMemo(() => [...page.rows].reverse(), [page.rows]);
   useEffect(() => {
     if (ui.kind !== "working") setStepsOpen(false);
   }, [ui.kind]);
@@ -810,11 +875,12 @@ function Live({
             data={newestFirst}
             keyExtractor={rowKey}
             renderItem={renderRow}
+            {...STRICT_LIST}
             windowSize={11}
             maxToRenderPerBatch={8}
             // On iOS, clipping an inverted list can leave it blank.
             removeClippedSubviews={Platform.OS === "android"}
-            contentContainerStyle={styles.list}
+            contentContainerStyle={[styles.list, listInsetRight ? invertedListInset(Platform.OS, space.lg + listInsetRight) : null]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             ListHeaderComponent={
@@ -834,12 +900,21 @@ function Live({
                 ) : null}
               </View>
             }
+            // Inverted, the footer is the top: the gap above the oldest row, which sits in the footer and not on that
+            // row, because a page of older rows makes another row the oldest without redrawing it.
             ListFooterComponent={
-              view?.forkedFrom ? <ForkedFrom from={view.forkedFrom} onOpenSession={actions.openLinked} /> : null
+              <View style={styles.listTop}>
+                {view?.forkedFrom && !page.hidden ? (
+                  <ForkedFrom from={view.forkedFrom} onOpenSession={actions.openLinked} />
+                ) : null}
+              </View>
             }
+            onEndReached={page.hidden ? () => setHidden(Math.max(0, page.hidden - TRANSCRIPT_PAGE)) : undefined}
+            onEndReachedThreshold={0.5}
             testID="transcript"
           />
         )}
+        {overlay}
       </View>
       <View
         style={{ paddingBottom: keyboard ? space.sm : Math.max(insets.bottom, space.sm) }}
@@ -897,6 +972,7 @@ function Live({
           status={<Ticking on={ticking}>{nowBar}</Ticking>}
           onStop={running && connected ? () => void stop() : undefined}
           stopping={stopping}
+          focusRequest={draftRevision}
         />
       </View>
       <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={pick} onClosed={openPicker} />
@@ -943,7 +1019,7 @@ function Live({
       ) : null}
     </KeyboardAvoidingView>
   );
-}
+});
 
 const rowKey = (row: TranscriptRow) => row.key;
 
@@ -1287,11 +1363,15 @@ const styles = StyleSheet.create({
     paddingRight: space.xs,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  more: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  headerText: { flex: 1 },
+  back: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
+  more: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
+  headerText: { flex: 1, minWidth: 0, paddingVertical: space.xs },
+  subtitle: { flexDirection: "row", alignItems: "center", gap: space.sm, overflow: "hidden" },
+  where: { flexDirection: "row", alignItems: "center", gap: space.xxs, flexShrink: 1, minWidth: 0 },
+  whereText: { flexShrink: 1 },
   dim: { opacity: 0.6 },
   list: { paddingHorizontal: space.lg },
+  listTop: { paddingBottom: space.md },
   headerStack: { gap: space.sm, paddingBottom: space.md },
   notice: { paddingHorizontal: space.lg, paddingTop: space.sm },
 });

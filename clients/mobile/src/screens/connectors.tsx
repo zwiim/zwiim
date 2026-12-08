@@ -8,7 +8,8 @@ import type { Connector } from "@zwiim/sdk";
 import { connectorRow, disconnectConnector, loadConnectors } from "../host/connectors";
 import { currentHost } from "../services";
 import { Button, StatusDot, T } from "../ui/components";
-import { radius, space, useTheme } from "../ui/tokens";
+import { radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 
 export function ConnectorsGroup({ host, live }: { host: string; live: boolean }) {
   const theme = useTheme();

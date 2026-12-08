@@ -1387,3 +1387,22 @@ describe("can't-reach error", () => {
     expect(nowState(back, true)).toEqual({ type: "working", text: "Working" });
   });
 });
+
+describe("row keys", () => {
+  it("are unique when the history lists a turn twice", () => {
+    const build = transcriptBuilder();
+    const rows = build(
+      view(
+        history([
+          turn("u1", "user", [{ type: "text", text: "go" }]),
+          turn("a1", "assistant", [{ type: "text", text: "on it" }]),
+          turn("u1", "user", [{ type: "text", text: "go" }]),
+        ]),
+      ),
+    );
+    const keys = rows.map((r) => r.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    // The first keeps its key, so a list keeps its row.
+    expect(keys[0]).toBe("u1");
+  });
+});

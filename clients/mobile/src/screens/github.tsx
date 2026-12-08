@@ -12,8 +12,10 @@ import { githubSignInOffered } from "../host/github";
 import { currentHost } from "../services";
 import { Button, T } from "../ui/components";
 import { ChevronLeft, ChevronRight, Folder, Icon, Lock, RotateCw } from "../ui/icons";
-import { radius, space, type, useTheme } from "../ui/tokens";
+import { radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 /** GitHub's mark: Primer Octicons `mark-github` (MIT). Lucide has none. */
 export function GithubMark({ color, size = 20 }: { color: string; size?: number }) {
@@ -138,7 +140,7 @@ export function GithubProjects({
   onBack(): void;
   /** A repository already added: its root workspace. */
   onOpen(workspace_id: string): void;
-  /** Whether the clone's worktree becomes the Files selection when done. */
+  /** Whether the clone's worktree becomes the chosen worktree when done. */
   choose: boolean;
   onStarted(clone_id: string): void;
 }) {
@@ -148,7 +150,7 @@ export function GithubProjects({
   const signIn = githubSignInOffered(view?.compat ?? null);
   const { clones } = useHostState();
   const live = view?.status === "live";
-  const now = Math.floor(useNow(false) / 1000);
+  const now = Math.floor(useNow(false) / MS_PER_SECOND);
   const [query, setQuery] = useState("");
   const [list, setList] = useState<List>({ kind: "loading" });
   const [refreshing, setRefreshing] = useState(false);
@@ -244,7 +246,7 @@ export function GithubProjects({
     ) : list.kind === "failed" ? (
       <View style={styles.none}>
         <T color={theme.mut}>{list.text}</T>
-        <Button kind="secondary" label="Try again" disabled={!live} onPress={() => void load(true)} testID="github-retry-list" />
+        <Button kind="secondary" label={COPY.tryAgain} disabled={!live} onPress={() => void load(true)} testID="github-retry-list" />
       </View>
     ) : list.repos.length === 0 && !query.trim() ? (
       <T color={theme.mut} style={styles.none}>
@@ -259,7 +261,7 @@ export function GithubProjects({
   return (
     <>
       <View style={styles.head}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={space.sm} testID="github-back">
+        <Pressable accessibilityRole="button" accessibilityLabel={COPY.back} onPress={onBack} hitSlop={space.sm} testID="github-back">
           <Icon icon={ChevronLeft} color={theme.fg} />
         </Pressable>
         <T variant="title" style={styles.flex}>
@@ -409,7 +411,7 @@ function RepoItem({
             <T variant="callout" color={theme.mut} style={styles.flex}>
               {progressLabel(active)}
             </T>
-            <Button kind="ghost" label="Cancel" disabled={!live} onPress={() => onCancel(active.clone_id)} />
+            <Button kind="ghost" label={COPY.cancel} disabled={!live} onPress={() => onCancel(active.clone_id)} />
           </View>
         </View>
       ) : null}
@@ -418,7 +420,7 @@ function RepoItem({
           <T variant="callout" color={theme.err} style={styles.flex}>
             {failed.text}
           </T>
-          {failed.retry ? <Button kind="ghost" icon={RotateCw} label="Retry" disabled={!live} onPress={onRetry} /> : null}
+          {failed.retry ? <Button kind="ghost" icon={RotateCw} label={COPY.retry} disabled={!live} onPress={onRetry} /> : null}
         </View>
       ) : null}
       {refused ? (
@@ -474,7 +476,7 @@ export function CloneCards({ onStarted }: { onStarted(clone_id: string): void })
                 {fullName(job)}
               </T>
               {problem ? null : (
-                <Button kind="ghost" label="Cancel" disabled={!live} onPress={() => void cancel(job.clone_id)} />
+                <Button kind="ghost" label={COPY.cancel} disabled={!live} onPress={() => void cancel(job.clone_id)} />
               )}
             </View>
             {problem ? (
@@ -483,7 +485,7 @@ export function CloneCards({ onStarted }: { onStarted(clone_id: string): void })
                   {problem.text}
                 </T>
                 <View style={styles.rowHead}>
-                  {problem.retry ? <Button kind="ghost" icon={RotateCw} label="Retry" disabled={!live} onPress={() => void retry(job)} /> : null}
+                  {problem.retry ? <Button kind="ghost" icon={RotateCw} label={COPY.retry} disabled={!live} onPress={() => void retry(job)} /> : null}
                   <Button kind="ghost" label="Dismiss" onPress={() => currentHost.dismissClone(job.clone_id)} />
                 </View>
               </>

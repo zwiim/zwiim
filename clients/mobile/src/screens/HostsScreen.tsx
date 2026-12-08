@@ -16,7 +16,9 @@ import { hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostRow, SkeletonRows, T } from "../ui/components";
 import { Check, Icon, ScanLine } from "../ui/icons";
-import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { fonts, radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 /** While setting up, how often to look for the Mac. */
 const SETUP_POLL_MS = 4000;
@@ -77,7 +79,7 @@ export function HostsScreen() {
     );
   }
 
-  const now = Math.floor(Date.now() / 1000);
+  const now = Math.floor(Date.now() / MS_PER_SECOND);
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
       <ScrollView
@@ -86,7 +88,7 @@ export function HostsScreen() {
       >
         <T variant="display">Hosts</T>
         {unreachable ? (
-          <Banner text="Can't reach Zwiim Cloud." action={<Button kind="secondary" label="Retry" onPress={() => void load()} />} />
+          <Banner text="Can't reach Zwiim Cloud." action={<Button kind="secondary" label={COPY.retry} onPress={() => void load()} />} />
         ) : null}
         {hosts === null && !unreachable ? <SkeletonRows /> : null}
         {hosts?.length ? (
@@ -120,7 +122,7 @@ export function HostsScreen() {
           <Button
             testID="sign-out"
             kind="secondary"
-            label="Sign out"
+            label={COPY.signOut}
             loading={signingOut}
             onPress={() => {
               setSigningOut(true);
@@ -185,7 +187,7 @@ function ConnectYourMac({
       </ScrollView>
       <View style={styles.setupActions}>
         <Button testID="scan-pairing-code" tall icon={ScanLine} label="Scan pairing code" onPress={onScan} />
-        <Button testID="sign-out" kind="ghost" label="Sign out" loading={signingOut} onPress={onSignOut} />
+        <Button testID="sign-out" kind="ghost" label={COPY.signOut} loading={signingOut} onPress={onSignOut} />
       </View>
     </View>
   );

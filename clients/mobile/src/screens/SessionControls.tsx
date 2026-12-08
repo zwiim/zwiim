@@ -28,9 +28,11 @@ import { agentNote, choiceLabel, offeredAgents } from "../sessions/start";
 import { useCurrentHost, useHostState } from "../app/hooks";
 import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
-import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, Icon, ListChecks, Search, Shield, ShieldOff, X, Zap } from "../ui/icons";
+import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, Icon, ListChecks, Plus, Search, Shield, ShieldOff, X, Zap } from "../ui/icons";
 import { SlideSwitch } from "../ui/slide-switch";
-import { PRESSED_OPACITY, radius, space, type, useTheme, type Palette } from "../ui/tokens";
+import { PRESSED_OPACITY, radius, space, TAP, type, type Palette } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { COPY } from "../constants";
 
 const MODE_ICON = { normal: Shield, plan: ListChecks, unattended: ShieldOff } as const;
 
@@ -250,7 +252,7 @@ export function SessionOptionsSheet({
           <Button kind="secondary" label="Keep asking" onPress={() => setConfirmUnattended(false)} />
           <Button
             kind="destructive"
-            label="Turn on Auto"
+            label={COPY.turnOnAuto}
             onPress={() => void change({ mode: "unattended" })}
             testID="options-unattended-confirm"
           />
@@ -456,7 +458,7 @@ export function SessionOptionsSheet({
               disabled={locked}
               testID="options-mode"
             />
-            <T variant="callout" color={options?.mode?.current === "unattended" ? theme.need : theme.mut} testID="options-mode-hint">
+            <T variant="callout" color={options?.mode?.current === "unattended" ? theme.needText : theme.mut} testID="options-mode-hint">
               {modes[modeAt]?.hint}
             </T>
           </View>
@@ -473,6 +475,8 @@ export function SessionOptionsSheet({
               disabled={locked}
               onValueChange={(on) => pick(fast, { fast: on }, on)}
               trackColor={{ true: theme.accent, false: theme.raised }}
+              // The track is ink, near white in dark: an ink-on thumb keeps "on" visible.
+              thumbColor={fast ? theme.accentInk : undefined}
               accessibilityLabel="Fast"
               testID="options-fast"
             />
@@ -498,6 +502,7 @@ export function SessionMenuSheet({
   live,
   connected,
   onStopAgent,
+  onNewSession,
 }: {
   visible: boolean;
   onClose(): void;
@@ -509,10 +514,13 @@ export function SessionMenuSheet({
   live: boolean;
   connected: boolean;
   onStopAgent(): void;
+  /** Another session in this worktree; absent when nothing new can start there. */
+  onNewSession?(): void;
 }) {
   const theme = useTheme();
   const [context, setContext] = useState(false);
   const stopNext = useRef(false);
+  const newNext = useRef(false);
   const close = () => {
     setContext(false);
     onClose();
@@ -522,6 +530,10 @@ export function SessionMenuSheet({
       visible={visible}
       onClose={close}
       onClosed={() => {
+        if (newNext.current) {
+          newNext.current = false;
+          onNewSession?.();
+        }
         if (!stopNext.current) return;
         stopNext.current = false;
         onStopAgent();
@@ -551,10 +563,22 @@ export function SessionMenuSheet({
           <Icon icon={ChevronRight} color={theme.faint} size={14} />
         </Pressable>
       )}
+      {onNewSession ? (
+        <Button
+          kind="secondary"
+          label="New session here"
+          icon={Plus}
+          onPress={() => {
+            newNext.current = true;
+            close();
+          }}
+          testID="session-new-here"
+        />
+      ) : null}
       {live ? (
         <Button
           kind="destructive"
-          label="Stop agent"
+          label={COPY.stopAgent}
           disabled={!connected}
           onPress={() => {
             stopNext.current = true;
@@ -672,8 +696,8 @@ const styles = StyleSheet.create({
   head: { gap: space.xxs },
   pageHead: { flexDirection: "row", alignItems: "center", gap: space.sm },
   pageTitle: { flex: 1, alignItems: "center", gap: space.xxs },
-  back: { width: 44, height: 44, justifyContent: "center" },
-  contextLine: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.xs },
+  back: { width: TAP, height: TAP, justifyContent: "center" },
+  contextLine: { minHeight: TAP, flexDirection: "row", alignItems: "center", gap: space.xs },
   search: { height: 40, borderRadius: radius.md, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
   searchInput: { flex: 1, padding: 0 },
   group: { borderRadius: radius.lg, overflow: "hidden" },
@@ -684,11 +708,11 @@ const styles = StyleSheet.create({
   fill: { height: 6, borderRadius: radius.full },
   summary: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: space.sm },
   agents: { gap: space.sm },
-  agentChip: { width: AGENT_CHIP, height: 44, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.sm },
-  agentLocked: { height: 44, borderRadius: radius.md, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
+  agentChip: { width: AGENT_CHIP, height: TAP, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.sm },
+  agentLocked: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
   searchRow: { flexDirection: "row", alignItems: "center", gap: space.md },
   more: { minHeight: 40, justifyContent: "center" },
-  modelRow: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm },
+  modelRow: { minHeight: TAP, flexDirection: "row", alignItems: "center", gap: space.sm },
   modelName: { flexShrink: 0, maxWidth: "60%" },
   fastRow: { height: 48, borderRadius: radius.md, paddingHorizontal: space.md, flexDirection: "row", alignItems: "center", gap: space.sm },
   fold: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: space.sm },

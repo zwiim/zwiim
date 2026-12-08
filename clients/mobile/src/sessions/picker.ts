@@ -4,6 +4,7 @@
 
 import type { ModeOption, OptionValue, SessionMode } from "@zwiim/sdk";
 import { filterChoices } from "./controls";
+import { COPY } from "../constants";
 
 /** Models shown before "Show all". */
 export const MODEL_PREVIEW = 5;
@@ -20,7 +21,7 @@ export function visibleModels(
 
 export function showAllLabel(total: number, expanded: boolean): string | null {
   if (total <= MODEL_PREVIEW) return null;
-  return expanded ? "Show less" : `Show all ${total}`;
+  return expanded ? COPY.showLess : `Show all ${total}`;
 }
 
 /** How an effort level's highlight looks: its gradient, and how much glow, shine and sparks. */

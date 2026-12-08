@@ -1,7 +1,7 @@
 import { CLIENT_REVISION, ZwiimClientError } from "@zwiim/sdk";
 import { hello } from "../../sdk/test/fakes";
 import { describe, expect, it, vi } from "vitest";
-import { errorInfo, type HostConnectionView } from "../src/host/connection";
+import { errorInfo, sameConnectionView, type HostConnectionView } from "../src/host/connection";
 import type { HostLanEndpoint } from "@zwiim/sdk";
 import { ReportedEndpoint } from "../src/platform/lan";
 import { waitFor, world } from "./support";
@@ -317,5 +317,32 @@ describe("the host's LAN endpoint", () => {
     expect(t.saved).toEqual([]);
     expect(c.view.lanKnown).toBe(true);
     c.close();
+  });
+});
+
+describe("sameConnectionView", () => {
+  const view: HostConnectionView = {
+    mode: "auto",
+    status: "live",
+    active: "lan",
+    hostId: "h1",
+    error: null,
+    events: 3,
+    retryAt: null,
+    lanKnown: true,
+    compat: null,
+  };
+
+  it("counts a view that differs only in its event count as the same", () => {
+    expect(sameConnectionView(view, { ...view, events: 4 })).toBe(true);
+  });
+
+  it("tells the first feed update, which says the feed has begun", () => {
+    expect(sameConnectionView({ ...view, events: 0 }, { ...view, events: 1 })).toBe(false);
+  });
+
+  it("tells a change in anything else", () => {
+    expect(sameConnectionView(view, { ...view, status: "reconnecting" })).toBe(false);
+    expect(sameConnectionView(view, { ...view, retryAt: 5 })).toBe(false);
   });
 });

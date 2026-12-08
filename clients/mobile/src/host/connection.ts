@@ -48,6 +48,7 @@ import {
 import type { LanAccess, NetworkReachability } from "../platform/capabilities";
 import { SessionFollower } from "../sessions/follow";
 import { TerminalScreen } from "../terminal/screen";
+import { COPY } from "../constants";
 
 export interface HostConnectionConfig {
   hostId: string;
@@ -101,6 +102,16 @@ export interface HostConnectionView {
   lanKnown: boolean;
   /** The SDK's verdict on this app and the host; null before the handshake. */
   compat: Compatibility | null;
+}
+
+/**
+ * Whether two views say the same, counting events only as none or some: the count changes on every feed update,
+ * and only the dev screen shows it, so screens re-render for the rest and for the feed's first update.
+ */
+export function sameConnectionView(a: HostConnectionView, b: HostConnectionView): boolean {
+  return (Object.keys(a) as (keyof HostConnectionView)[]).every((k) =>
+    k === "events" ? (a.events > 0) === (b.events > 0) : a[k] === b[k],
+  );
 }
 
 /** A view's hold on a terminal's emulator; let go when the view goes. */
@@ -416,7 +427,7 @@ export class HostConnection {
     const status = client?.state.status;
     // Incompatible: the SDK refuses with `update_required`, which says why.
     if (!client || (status !== "live" && status !== "incompatible")) {
-      throw new ZwiimClientError("network", "Not connected to the host");
+      throw new ZwiimClientError("network", COPY.notConnected);
     }
     return client.request(op, params, opts);
   }
@@ -444,7 +455,7 @@ export class HostConnection {
   #live(): HostController {
     const controller = this.#controller;
     if (!controller || controller.client.state.status !== "live") {
-      throw new ZwiimClientError("network", "Not connected to the host");
+      throw new ZwiimClientError("network", COPY.notConnected);
     }
     return controller;
   }

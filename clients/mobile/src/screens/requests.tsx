@@ -27,16 +27,20 @@ import {
   togglePick,
   type SessionItem,
 } from "../sessions/model";
+import { withNext } from "../sessions/queue";
 import { currentHost } from "../services";
 import { Button, CommandBlock, Sheet, T } from "../ui/components";
 import { Check, Copy } from "../ui/icons";
-import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { fonts, radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { COPIED_FEEDBACK_MS, COPY } from "../constants";
 
 /**
  * Sending one answer to a request. Once sent, `sending` stays set until the
  * request is gone: the host's resolution, not the reply, updates the screen.
+ * `onHandOff` runs before a handed-off plan's new session opens.
  */
-function useRespond(session_id: string, request_id: string, hostName: string) {
+export function useRespond(session_id: string, request_id: string, hostName: string, onHandOff?: () => void) {
   const nav = useRootNavigation();
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +55,7 @@ function useRespond(session_id: string, request_id: string, hostName: string) {
       const handedOff = await currentHost.respond(session_id, request_id, answer);
       // A plan handed off: its new session takes the old one's place on screen.
       if (handedOff) {
+        onHandOff?.();
         const top = nav.getState()?.routes.at(-1);
         if (top?.name === "Session") nav.replace("Session", { session_id: handedOff, started: true });
         else nav.navigate("Session", { session_id: handedOff, started: true });
@@ -96,7 +101,7 @@ export function RequestCard({
         <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
           {meta || "agent"}
         </T>
-        <T variant="monoSm" color={theme.need} style={styles.tabular}>
+        <T variant="monoSm" color={theme.needText} style={styles.tabular}>
           {item.waitingSince ? `waiting ${elapsed(item.waitingSince, now)}` : "waiting"}
         </T>
       </View>
@@ -169,8 +174,8 @@ export function RequestSheet({
   const theme = useTheme();
   const { height } = useWindowDimensions();
   const { sending, error, send } = useRespond(session_id, request.request_id, hostName);
-  const answer = async (a: RequestAnswer, key: string) => {
-    if (await send(a, key)) onClose();
+  const answer = (a: RequestAnswer, key: string) => {
+    void send(a, key).then((sent) => sent && onClose());
   };
   return (
     <Sheet visible={visible} onClose={onClose}>
@@ -182,56 +187,9 @@ export function RequestSheet({
         contentContainerStyle={styles.sheetBody}
         keyboardShouldPersistTaps="handled"
       >
-        {request.kind === "permission" ? (
-          <PermissionBody request={request} />
-        ) : request.kind === "plan_approval" ? (
-          <PlanText markdown={request.plan_markdown} />
-        ) : request.kind === "connector_approval" ? (
-          <T variant="mono">{request.preview}</T>
-        ) : (
-          <QuestionBody request={request} sending={sending} onAnswer={(a) => void answer(a, "answer")} />
-        )}
+        <RequestBody request={request} sending={sending} onAnswer={answer} />
       </ScrollView>
-      {request.kind === "permission" ? (
-        <View style={styles.stack}>
-          {orderOptions(request.options).map((o) => (
-            <Button
-              key={o.option_id}
-              testID={`sheet-option-${o.kind}`}
-              tall
-              label={o.name}
-              kind={isPrimaryOption(o, request.options) ? "need" : isRejectOption(o) ? "ghost" : "secondary"}
-              loading={sending === o.option_id}
-              disabled={sending !== null && sending !== o.option_id}
-              onPress={() => {
-                tapFeedback(o);
-                void answer(permission(o), o.option_id);
-              }}
-            />
-          ))}
-        </View>
-      ) : request.kind === "plan_approval" ? (
-        <PlanActions
-          markdown={request.plan_markdown}
-          sending={sending}
-          onAnswer={(a, key) => void answer(a, key)}
-        />
-      ) : request.kind === "connector_approval" ? (
-        <View style={styles.stack}>
-          {connectorAnswers(request).map(({ decision, label, kind, answer: reply }) => (
-            <Button
-              key={decision}
-              testID={`sheet-connector-${decision}`}
-              tall
-              label={label}
-              kind={kind}
-              loading={sending === decision}
-              disabled={sending !== null && sending !== decision}
-              onPress={() => void answer(reply, decision)}
-            />
-          ))}
-        </View>
-      ) : null}
+      <RequestControls request={request} sending={sending} onAnswer={answer} />
       {error ? (
         <T variant="callout" color={theme.err} testID="sheet-error">
           {error}
@@ -239,6 +197,79 @@ export function RequestSheet({
       ) : null}
     </Sheet>
   );
+}
+
+/** What the request controls need: the request, which answer is on its way, and how to send one. */
+export interface AnswerProps {
+  request: AgentRequest;
+  sending: string | null;
+  onAnswer(a: RequestAnswer, key: string): void;
+  /** In the queue: another request waits after this one, so the primary answer says "· next". */
+  more?: boolean;
+}
+
+/** What the agent asks, by kind, to read before answering; a question's picker is its own answer. */
+export function RequestBody({ request, sending, onAnswer, more = false }: AnswerProps) {
+  switch (request.kind) {
+    case "permission":
+      return <PermissionBody request={request} />;
+    case "plan_approval":
+      return <PlanText markdown={request.plan_markdown} />;
+    case "connector_approval":
+      return <T variant="mono">{request.preview}</T>;
+    case "question":
+      return <QuestionBody request={request} sending={sending} more={more} onAnswer={(a) => onAnswer(a, "answer")} />;
+  }
+}
+
+/** The answers to a request, by kind, primary last (nearest the thumb). A question answers in its body. */
+export function RequestControls({ request, sending, onAnswer, more = false }: AnswerProps) {
+  if (request.kind === "permission") {
+    return (
+      <View style={styles.stack}>
+        {orderOptions(request.options).map((o) => {
+          const primary = isPrimaryOption(o, request.options);
+          return (
+            <Button
+              key={o.option_id}
+              testID={`sheet-option-${o.kind}`}
+              tall
+              label={primary ? withNext(o.name, more) : o.name}
+              kind={primary ? "need" : isRejectOption(o) ? "ghost" : "secondary"}
+              loading={sending === o.option_id}
+              disabled={sending !== null && sending !== o.option_id}
+              onPress={() => {
+                tapFeedback(o);
+                onAnswer(permission(o), o.option_id);
+              }}
+            />
+          );
+        })}
+      </View>
+    );
+  }
+  if (request.kind === "plan_approval") {
+    return <PlanActions markdown={request.plan_markdown} sending={sending} more={more} onAnswer={onAnswer} />;
+  }
+  if (request.kind === "connector_approval") {
+    return (
+      <View style={styles.stack}>
+        {connectorAnswers(request).map(({ decision, label, kind, answer: reply }) => (
+          <Button
+            key={decision}
+            testID={`sheet-connector-${decision}`}
+            tall
+            label={kind === "need" ? withNext(label, more) : label}
+            kind={kind}
+            loading={sending === decision}
+            disabled={sending !== null && sending !== decision}
+            onPress={() => onAnswer(reply, decision)}
+          />
+        ))}
+      </View>
+    );
+  }
+  return null;
 }
 
 function PermissionBody({ request }: { request: Extract<AgentRequest, { kind: "permission" }> }) {
@@ -308,10 +339,12 @@ function PlanText({ markdown }: { markdown: string }) {
 function PlanActions({
   markdown,
   sending,
+  more,
   onAnswer,
 }: {
   markdown: string;
   sending: string | null;
+  more: boolean;
   onAnswer(a: RequestAnswer, key: string): void;
 }) {
   const theme = useTheme();
@@ -322,7 +355,7 @@ function PlanActions({
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
+    const t = setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
     return () => clearTimeout(t);
   }, [copied]);
   const adjustments = feedback.trim();
@@ -348,7 +381,7 @@ function PlanActions({
         tall
         kind="ghost"
         icon={copied ? Check : Copy}
-        label={copied ? "Copied" : "Copy plan"}
+        label={copied ? COPY.copied : "Copy plan"}
         onPress={() => void Clipboard.setStringAsync(markdown).then(() => setCopied(true))}
       />
       {canHandOff ? (
@@ -375,7 +408,7 @@ function PlanActions({
         testID="plan-approve"
         tall
         kind="need"
-        label={adjustments ? "Send adjustments" : "Approve"}
+        label={withNext(adjustments ? "Send adjustments" : "Approve", more)}
         loading={sending === primary}
         disabled={busy && sending !== primary}
         onPress={() => {
@@ -390,10 +423,12 @@ function PlanActions({
 function QuestionBody({
   request,
   sending,
+  more,
   onAnswer,
 }: {
   request: Extract<AgentRequest, { kind: "question" }>;
   sending: string | null;
+  more: boolean;
   onAnswer(a: RequestAnswer): void;
 }) {
   const theme = useTheme();
@@ -423,7 +458,7 @@ function QuestionBody({
                 }
                 style={[styles.choice, { backgroundColor: on ? theme.surface : "transparent", borderColor: on ? theme.need : theme.line }]}
               >
-                <T variant="mono" color={on ? theme.need : theme.mut}>
+                <T variant="mono" color={on ? theme.needText : theme.mut}>
                   {q.multi_select ? (on ? "[x]" : "[ ]") : on ? "(•)" : "( )"}
                 </T>
                 <View style={styles.flex}>
@@ -443,7 +478,7 @@ function QuestionBody({
         testID="question-send"
         tall
         kind="need"
-        label="Send answer"
+        label={withNext("Send answer", more)}
         loading={sending === "answer"}
         disabled={!questionsAnswered(questions, picked) || busy}
         onPress={() => onAnswer(questionAnswer(questions, picked))}

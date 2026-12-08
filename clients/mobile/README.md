@@ -114,6 +114,6 @@ built by `scripts/release/build-android.mjs`, which refuses any other key.
 - New session: image attachments, and remembering the last model and effort
   per agent the way Desktop does.
 - A plan reads as plain text, not Markdown.
-- The Host tab's Devices and Appearance sections.
+- The Host tab's Devices section.
 - A wrong host key over the relay reads as reconnecting, not "Couldn't
   verify" (the SDK retries it as a network failure).

@@ -14,6 +14,7 @@
 import { encodeKey, ZwiimClientError } from "@zwiim/sdk";
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { AccountSession, SecureStore } from "../platform/capabilities";
+import { MS_PER_SECOND } from "../constants";
 
 /** Where the provider page returns; Supabase must allow it as a redirect URL. */
 export const AUTH_REDIRECT = "zwiim://auth-callback";
@@ -118,7 +119,7 @@ export class AccountAuth {
     this.#store = options.store;
     this.#open = options.openAuthSession;
     this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
-    this.#now = options.now ?? (() => Math.floor(Date.now() / 1000));
+    this.#now = options.now ?? (() => Math.floor(Date.now() / MS_PER_SECOND));
   }
 
   /** The signed-in account, from the store alone: works offline. */

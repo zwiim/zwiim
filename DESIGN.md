@@ -121,9 +121,43 @@ Host dot: `done` = online, `faint` = offline, `mut` breathing = connecting/recon
 are shown as a mono pill with a glyph (`⌂ local`, `☁ cloud`). Color appears only
 when the path is degraded (reconnecting → breathing `mut` dot and dimmed content; offline → `faint`).
 
-**Dark mode** is default and follows the OS setting (`useColorScheme`). Light
+**Dark mode** is default and follows the OS setting (`useColorScheme`) unless the
+phone's Appearance setting picks Dark or Light. Light
 theme is a full token set, not an inversion: surfaces use `surface` tint, `raised`
 uses a hairline instead of tone, status colors are darkened for 4.5:1 on white.
+
+### Mobile palette (2026-12-06)
+
+The phone has moved to warm graphite neutrals, **ink** actions and a highlight the
+person chooses. It differs from the desktop values above until the desktop accent
+picker lands. Token names in `clients/mobile/src/ui/tokens.ts` are unchanged:
+`accent` now holds ink.
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `bg` | `#0F0E0C` | `#F5F3F0` | Screen |
+| `surface` | `#191715` | `#FEFDFB` | Cards, rows, composer |
+| `raised` | `#252220` | `#E9E6E1` | Sheets, secondary buttons |
+| `code` | `#080706` | `#F8F7F4` | Diffs, code |
+| `fg` | `#F2F0EC` | `#191512` | Text |
+| `prose` | `#D3D1CD` | `#36322F` | Markdown body |
+| `mut` | `#A4A19C` | `#625D58` | Secondary text, working dot |
+| `faint` | `#6F6B67` | `#908B86` | Placeholders, idle dots; never essential text |
+| `accent` (ink) | = `fg` | = `fg` | Primary button, send, stop, selected tab, selection, links, focus |
+| `accentInk` | `#0F0E0C` | `#FEFDFB` | Text on ink |
+| `need` | highlight | highlight | Needs-you dot, badge, request edge, Review button |
+| `needText` | highlight mixed 72% with white (OKLab) | highlight mixed 62% with black | Needs-you text; stepped further until 4.5:1 on `surface` |
+| `needInk` | `#000000` or `#FFFFFF` | same rule | Text on `need`, whichever contrasts more |
+| `needSoft` / `needLine` | `need` at 10% / 40% | 10% / 45% | Needs-you row fill / ring |
+| `done` | `#6AC48C` | `#187C49` | Done, passed checks, `+` lines, Merge |
+| `doneInk` | `#04150B` | `#FFFFFF` | Text on Merge |
+| `err` | `#F0646F` | `#C92F33` | Failed, destructive, `−` lines |
+
+The **highlight** means needs you and nothing else. It defaults to Blue `#39B5EF`.
+The presets are Blue, Teal `#2EC4B6`, Lime `#A3D94F`, Violet `#9B87FF`, Rose
+`#FF5C8A`, Coral `#FF6B4A` and Orange `#FF7A1F`, and any color can be picked. Since
+the person may pick amber, "Amber and yellow are not used anywhere" no longer holds
+on the phone; the app itself still uses neither.
 
 ## Spacing
 
@@ -171,12 +205,12 @@ Launch
 ├─ Signed out ─→ Sign in
 └─ Signed in ──→ Hosts                         (root, remembers last Host)
                   ├─ Pair (full-screen modal flow)
-                  └─ Host shell  ─ bottom tabs ─┬─ Sessions   (default)
-                     └─ Host bar (switch sheet) ├─ Files      (browse + Changes row + Terminals dock)
-                                                └─ Host
-                        Session (stack push, hides tabs)
-                        Changes / File / Diff   (stack push)
-                        Terminal view           (stack push)
+                  └─ Host shell  ─ bottom tabs ─┬─ Sessions   (default; Review-all bar → Queue sheet)
+                     └─ Host bar (switch sheet) ├─ Workspaces (cards of workspaces and their worktrees)
+                                                └─ Mac        (the Host tab)
+                        Session (stack push, hides tabs; drawer: Changes, Files, Terminal, PR)
+                        Worktree (stack push: a worktree with no session yet)
+                        File / Diff / Preview   (stack push)
                         Browse Mac              (stack push, from New workspace)
                         Request sheet           (modal sheet, from list or session)
 ```
@@ -184,14 +218,23 @@ Launch
 **Navigation model (`@react-navigation/native` / Expo Router):**
 
 - Root stack: `SignIn` → `Hosts` → `HostShell`. Pairing is a full-screen modal stack.
-- `HostShell` is a bottom-tab navigator with three tabs. Max depth from a tab: 2.
+- `HostShell` is a bottom-tab navigator with three tabs: **Sessions · Workspaces · Mac**
+  (Mac is the Host tab).
+  Max depth from a tab: 2.
+- The tab bar floats (2026-12-06): a centered pill above the home indicator
+  (or 12pt up without one), padding 5, gap 2, items 84×54 with full radius,
+  icon 22, label 11 semibold. Fill `raised` at 78% over a blur on iOS; solid
+  `raised` on Android, which has no blur (78% let text behind show through on a
+  device), `lineStrong` hairline ring, a soft shadow. The selected tab sits on
+  `fg` at 10% in `fg`, the others `mut`. It hides while the keyboard is up.
+  Tab content keeps room under it so the last row scrolls clear.
 - A **Host bar** sits at the top of every tab: host dot, host name, path pill, `▾`.
   Tapping it opens the Host switcher sheet. The user always knows which machine
   they are controlling.
 - On launch with a remembered, paired Host, open straight into its Sessions tab
   and connect in the background (Hosts is one tap back).
-- The Sessions tab icon carries a `need` badge with the count of pending requests
-  across the Host.
+- The Sessions tab carries a `need` badge (`need-ink` digits) with the count of
+  pending requests across the Host.
 - Sheets for contextual actions (switch host, connection mode, request review,
   session options, workspace and worktree, terminals). Never a full screen for a
   single decision.
@@ -200,11 +243,11 @@ Launch
 
 The Host's hierarchy is explicit: **Host → Workspace → Worktree**. A workspace
 is a folder added on the Host (a root); a worktree is the root checkout itself
-or one of its Git worktrees. Files works in one selected worktree, remembered
-per Host on the phone. Sessions stay Host-wide and attention-first: every row
+or one of its Git worktrees. The phone remembers, per Host, the worktree last
+opened from Workspaces; New session starts there by default. Sessions stay Host-wide and attention-first: every row
 names where it lives as mono `workspace · worktree` (`zwiim · fix-auth`; the
 root checkout reads as its branch, `zwiim · main`) and the list is never
-filtered by the selection. Pushed File, Diff and Terminal screens carry the
+filtered by it. Pushed File and Diff screens carry the
 same `workspace · worktree` as their subtitle. The phone never shows a Host
 path; a workspace shows its `~/…` path only.
 
@@ -219,13 +262,10 @@ registered.
 Plain folders can still exist, such as a large folder the start-up sweep
 skipped. It reads as just its name (`notes`, never `notes · root`). The Host
 runs sessions and terminals only in worktrees, never in a root, so the phone
-never targets one. Files always shows a worktree; with none open it says "No
-worktree open" with a New worktree button. Choosing a workspace with live
-worktrees opens level two (its worktrees, no Root row); choosing one with none
-makes a worktree from its branch and opens it, as Desktop's click does. A plain
-folder, or a repository with no commits, becomes a repository with its first
-commit first, asking first when large. A workspace added from Files opens in a
-new worktree; if that fails it stays added.
+never targets one. A workspace's **New worktree** makes a worktree from its
+branch and opens it, as Desktop's click does. A plain folder, or a repository
+with no commits, becomes a repository with its first commit first, asking first
+when large.
 
 ## Screens
 
@@ -301,18 +341,33 @@ Camera permission denied: explain once, button **Open Settings**.
 
 Approved layout (variant A):
 
-- Host bar → large title "Sessions". Every session on the Host, never filtered
-  by the Files selection (see Workspace context).
-- **NEEDS YOU `n`** section, oldest first. Each request is a card (`surface`,
-  3pt `need` left edge):
-  - meta line: agent · workspace · worktree (mono) · waiting time (mono, right)
-  - session title (`body` 600)
-  - **permission with a command:** the command in a `code` block, then the
-    agent's own options as buttons. The allow-once option is the `need` button on
-    the right; reject is a ghost button on the left. Resolves inline via `session.respond`.
-  - **permission with diffs, plan approval, question:** one full-width `need`
-    button ("Review changes", "Review plan", "Answer") that opens the Request
-    sheet. The session itself doesn't open.
+- Host bar → large title "Sessions", and under it in `mut` what works and what
+  waits ("2 working · 1 waiting on you"; zero parts left out). Every session on
+  the Host, never filtered by a worktree (see Workspace context).
+- **NEEDS YOU `n`** section, oldest first (2026-12-06). Each request is a row on
+  `need-soft` with a 1pt `need-line` ring, radius 14, ≥56pt: the session title,
+  then one line with what the agent asks in `need-text` and ` · workspace ·
+  worktree` in mono `mut`, the waiting time in mono `need-text` on the right.
+  Tapping it opens the Request sheet (commands, diffs, plans, questions,
+  connector calls alike); the session itself doesn't open. The sheet closes
+  once the Host resolves the request, wherever it was answered.
+- **Review-all bar** (2026-12-06): while a request waits and the Host is live, a
+  bar floats 8pt above the tab bar, 16pt from each side, radius 20, `need` fill,
+  in `need-ink`: "1 agent needs you" / "N agents need you", and under it the
+  requests' titles joined by " · " at 75%, one line. On the right a 36pt
+  "Review all ›" in `need` on `need-ink`; the whole bar is the touch target.
+  The tab's content keeps room for it.
+- **Queue sheet** (from the bar): progress segments (4pt, gap 4; answered and
+  current `need`, the rest `lineStrong`), "k of N", then the current request: agent ·
+  workspace and "Waiting 4m" in `need-text`, the session title, what it asks
+  (`title`), the kind's body (command, diffs, plan, question picker, connector
+  preview), "Open the session ›", and the kind's own answers, exactly as the
+  Request sheet has them. The primary answer reads "· next" while another
+  request waits after it. The queue is the requests waiting when it opened;
+  ones that arrive while it is open join the end. It moves on when the Host
+  resolves the current request (answered here or anywhere else), with a light
+  haptic; nothing left shows "All clear · Nothing needs you" and Done. A plan
+  handed off closes the queue and opens the new session.
 - **WORKING `n`**: rows with breathing dot, title, mono meta
   `claude · site · main · Editing pair.tsx` (latest tool call title), elapsed time right.
 - **RECENT**: completed/idle sessions, most recent first, relative time right.
@@ -321,8 +376,8 @@ Approved layout (variant A):
 - **New session:** `+` in the top-right of the title row (and **New session**
   on the empty list) → a pushed screen: one grouped card of rows, name left,
   mono value right, `›` to a picker sheet. Rows: **Workspace** (`todo · master`,
-  `todo · pune`; defaults to the Files selection, picking here does
-  not change Files; its sheet is the workspace tree below), **Agent** (`agent.list`, unavailable agents disabled with
+  `todo · pune`; defaults to the worktree last opened from Workspaces, picking
+  here does not change that; its sheet is the workspace tree below), **Agent** (`agent.list`, unavailable agents disabled with
   their reason), then only what the agent advertises: **Model**, **Effort**,
   **Mode** (Ask / Plan / Auto, the names the Session screen uses; Auto is `unattended`).
   Effort follows the Model row: the levels that model offers, and no Effort
@@ -333,15 +388,15 @@ Approved layout (variant A):
   selected worktree that was archived shows `zwiim · fix-auth was archived` in red
   (`Workspace removed` when the Host no longer lists it) and Start
   stays disabled until another is picked; it never falls back to the root.
-  Sessions never run in a repository's root: when the target is one (Files
-  chose the root, or nothing was chosen), Workspace reads `zwiim · new worktree`
+  Sessions never run in a repository's root: when the target is one (a
+  workspace with no worktree, or nothing was chosen), Workspace reads `zwiim · new worktree`
   and Start makes a worktree from the root's branch, then starts there, as
   Desktop's one click does. Once made, that worktree is the target, so a start
   that fails after it says "The worktree was created, but the session didn't
   start. …" and trying again only starts the session.
   Start opens the new session; a failure keeps the prompt and says why.
-- **Workspace tree** (New session's Workspace sheet): the Files sheet's look
-  with both levels in one list. Head: **Workspace** · **New workspace** (Browse
+- **Workspace tree** (New session's Workspace sheet): every workspace and its
+  worktrees in one list. Head: **Workspace** · **New workspace** (Browse
   Mac, which comes back to New session with the added folder chosen), then
   search. Each Git workspace is a tile, `›` closed / `⌄` open, name (accent
   when it holds the choice), counts in mono, `~/…` path under it. Open, it
@@ -355,73 +410,121 @@ Approved layout (variant A):
 
 Top to bottom:
 
-- **Header** (one 52pt row, hairline below): back, the session strip, `⋯`.
-  There is no title row: the open tab names the session. `⋯` opens the
-  **session menu** sheet: the title (`title`), `agent · workspace · Host ⌂/☁` in
-  mono, the context line (opens the **Context** figures in place) and, while an
+- **Header** (52pt min, hairline below): back; the session title (`headline`,
+  one line) over a subtitle row: `workspace · ⎇ worktree ▾` (`callout` `mut`,
+  ellipsized in the middle, `· removed` for a removed worktree) → **Switch
+  worktree** sheet (the workspace tree with no create rows; picking one opens its
+  last session on screen, else its newest, else New session there), then the
+  **PR pill** when there is one; `⋯` at the right. The pill is 22pt, `surface`,
+  a 7pt dot in the PR's tone (breathing `mut` while checks run, `done` passed or
+  merged, `err` failed) and `PR #12 · Checks running` in 12pt semibold; with no
+  PR but conflicts with the base it reads `⚠ Conflicts` (`err` dot). The pill
+  never truncates; the worktree does. Tapping it opens the drawer on the PR.
+  `⋯` opens the **session menu** sheet: the title (`title`), `agent · workspace ·
+  Host ⌂/☁` in mono, the context line (opens the **Context** figures in place),
+  **New session here** (`secondary`, not for a removed worktree) and, while an
   agent is attached, **Stop agent** (`destructive`): it stops the agent, not only
   the turn (that is the composer's stop). A confirm sheet "Stop the agent?" says
   its background work stops too and that the session and transcript stay; the
   next message starts the agent again (R8.13).
-- **Session strip** (in the header row; R8.11): the sessions of this session's
-  worktree, Desktop's tabs made thumb-sized. Leading `⎇ fix-auth ▾`, a 30pt
-  `surface` pill, max 118pt, ellipsized in the middle (mono `mut`, `· removed` in
-  `faint`) → **Switch worktree** sheet: the workspace tree with no
-  create rows; picking one opens its last session on screen, else its newest,
-  else New session there. Then a horizontal scroll of pill tabs
-  (32pt, max 176, one-line title, fading out at the right edge), oldest first: the open one `surface` with an
-  accent border, the rest `mut` text; `need` / breathing `work` dot only while a
-  tab needs you or works. The open tab scrolls into view. Tapping a tab swaps the
-  session in place (no screen pushed); `+` pinned at the right → New session defaulting to
-  this worktree, and after Start the strip shows the new tab. A removed
-  worktree has no `+`. Files' selection never changes from here.
-- **PR strip** (34pt, hairline below; V2.3), only while the worktree's branch has
-  a pull request: a GitPullRequest icon (GitMerge once merged) in the status
-  tone, mono `PR #12 · branch`, the status as a 20pt pill tinted 12% in its tone
-  (`Checks running` `mut`, `Checks passed` `done`, `Checks failed` `err`, `Draft` /
-  `Open` / `Closed` `mut`, `Merged` `done`), and `Open ↗` in `accent` at the
-  right; the row opens the PR sheet. The counts live in the sheet, not on the
-  strip; its spoken label says them while open and drops them once merged or closed. The Host follows the PR on GitHub and the strip only renders its feed;
-  the phone never asks GitHub. When the Host's GitHub CLI is missing or signed
-  out, the strip is one `mut` mono line saying so and what to run on the Mac.
-  Tapping opens the **PR sheet**: title, mono `#12 · main ← fix-auth`, the
-  status and counts, a scroll of checks (glyph `✓` `done` / `✕` `err` / `●`
-  `accent` / `–` `faint`, mono `workflow / name`, `›` opens its run), then the
-  merge line (`Squash and merge into main`, or GitHub's reason in `mut` when it
-  won't merge, or "Not connected to the Host"), a 48pt **Merge** button in
-  `done` / `done-ink` (disabled with the reason above it), and **Open on
-  GitHub**. Merge never fires from the sheet itself: it turns the sheet into its
-  confirm, "Merge #12?" and "Squash and merge into main at abc1234. GitHub
-  merges it now, and only if nothing changed since; the branch stays.", with
-  **Merge** (`done`) and **Cancel**. The Host merges at that head or refuses: a
-  push since then reads "The pull request changed since you looked", a block
-  reads GitHub's reason, both in `err` in the sheet. A success haptic, then the
-  strip reads `#12 Merged` at once. While GitHub waits on checks or review, on
-  a Host that serves it (protocol 22), **Auto-merge** (`done`, GitMerge) takes
-  Merge's place and also confirms first: "Auto-merge #12?" and "Squash and
-  merge into main once checks pass. GitHub merges it by itself, with Studio Mac
-  asleep or not. Pushes you make before then are merged too, once they pass.",
-  with **Turn on auto-merge** and **Cancel**. Once on, the merge line reads
-  "Merges when checks pass" (or "when GitHub's requirements are met" once no
-  check runs) and a `secondary` **Cancel auto-merge** (X) turns it off with no
-  confirm. A repository without auto-merge reads "Auto-merge is off for this
-  repository on GitHub." in `err`. Once merged, in a worktree whose Host serves
-  it (V2.4), the merge line becomes "Start a new branch from main, where #12
-  landed. Sessions stay; each agent is told on its next turn. The old branch
-  stays." in `mut` and a 48pt **Continue** button in `accent` (GitBranchPlus),
-  disabled while not connected, with no confirm. A success haptic, the sheet
-  closes and the strip goes. The Host's refusal reads in `err` in the sheet:
-  "An agent is still working here. Wait for it or stop it, then Continue.",
-  "Uncommitted changes here. Commit or discard them first.", "This branch has
-  commits #12 didn't merge. Continue would leave them behind.", "#12 isn't
-  merged on GitHub yet.", or the merge wording for GitHub and the connection.
-  Next to it (and on any Host, Continue or not) a 48pt **Archive** button
-  (`secondary`, Archive icon) removes the worktree in one tap; its sessions stay
-  readable. Nothing happens by itself on merge: the user picks. Running work is
-  refused in `err` ("1 agent running — stop it to archive."; the worktree sheet
-  stops agents). Uncommitted changes turn the sheet into "Discard n uncommitted
-  changes?" · **Discard and archive** (`destructive`) · **Cancel**. A success
-  haptic and the sheet closes.
+- **Session strip** (44pt, under the header; R8.11), only when the worktree has
+  more than one session: Desktop's tabs made thumb-sized. A horizontal scroll of
+  pill tabs (32pt, max 176, one-line title, fading out at the right edge), oldest
+  first: the open one `surface` with an accent border, the rest `mut` text;
+  `need` / breathing `work` dot only while a tab needs you or works. The open tab
+  scrolls into view. Tapping a tab swaps the session in place (no screen pushed);
+  `+` pinned at the right → New session defaulting to this worktree. A removed
+  worktree has no `+`.
+- **Side button** (Work hub stage 3): a pill on the right edge of the
+  transcript, 44pt wide, rounded on the left (18) and flat against the edge,
+  `raised` over a blur on iOS (solid on Android, as the tab bar), hairline
+  `line-strong`, the floating shadow. Top to bottom: a grip (only while it can be
+  dragged), the Layers icon, the change count on `accent` / `accent-ink`, a
+  breathing dot while a terminal in the worktree runs, and a small PR icon in the
+  pill's tone. The transcript keeps 48pt clear on the right for it. It hides
+  while the keyboard is up. **Tap** fans out labelled pills beside it (50pt,
+  `raised`, icon and label, the count or dot): Changes, Files, Terminal, and
+  `PR #12` (`Branch` for conflicts without a PR, `PR` when only the Host's GitHub
+  error is there to read), over the scrim; above the button, or below it when it
+  sits in the upper half; they enter nearest first, 35ms apart, over 180ms (a
+  fade under Reduce Motion). Tap outside or the ✕ in the button's place closes
+  them. **Drag** moves it up or down only (a 6pt slop keeps a drag from ever
+  being a tap), clamped between the header and the composer, lifted to 1.06 with
+  a light haptic on pick-up and drop. Where it was left is kept on the phone,
+  across screens and launches. **While the agent works it can't be dragged**:
+  no grip, drags ignored; a tap still opens the tools (user rule, 2026-12-06).
+- **Drawer**: picking a tool slides a panel in from the right over a scrim, 92%
+  of the width, from under the status bar to the bottom, rounded on the left
+  (30), over 280ms (a cross-fade under Reduce Motion). Header: `⎇ worktree`
+  (`headline`), `workspace · shared by n sessions` (`mut`) and a 44pt close
+  button; under it segmented tool tabs (36pt, `surface` track, the selected one
+  `raised` and twice as wide with its label; the others icon, count or dot).
+  Switching tools keeps the drawer open and each tool's place; closing resets
+  them. The scrim, ✕, a swipe right on its header (a third of its width, or a
+  fling; it slides out from where the finger left it), or Android back (an open
+  file first) closes it. Another worktree closes it, and so does its tool going
+  away (the PR tool after Continue).
+  - **Changes**: `n files +a −d`, then one 60pt row per changed file (its letter
+    in a 24pt `surface` tile, the mono name, struck through when deleted, its folder
+    and status, `+n −n`, `›`); a
+    row opens its diff inside the panel under a compact header (back, the name in
+    mono, its folder), with Prev / Next, Preview, Copy and View file. Live as
+    files change.
+  - **Files**: the worktree's folders and Find (Screen 6, Files panel); a text file
+    opens inside the panel; images, pages and PDFs open Preview over the session,
+    and back returns to the drawer.
+  - **Terminal**: a chip per terminal of the worktree (breathing dot while it
+    runs, `faint` once exited; the chosen one `raised`), `+` starts one there,
+    `⋯` → Kill confirm. Below, the chosen one's output, the command line and the
+    keys row. Its output streams only while this tool shows. The phone never
+    resizes the terminal. None: "No terminals in fix-auth" and New terminal.
+  - **PR** (V2.3): the Host follows the PR on GitHub and the panel only renders
+    its feed; the phone never asks GitHub. Title, mono `#12 · main ← fix-auth`,
+    the status as a tag tinted 12% in its tone and the counts as a `surface` tag
+    (`2 passed · 1 failed · 1 running`), then a row per check (`✓` `done`, `✕`
+    `err`, breathing dot running, `–` `faint`; mono `workflow / name` over its
+    state; `›` opens its run in the browser). Then, while open:
+    - GitHub would merge it now: `Squash and merge into main. The branch
+      stays.` (the method the Host reports) and a 48pt **Merge #12** in `done` /
+      `done-ink`, the only green button.
+    - Otherwise GitHub's reason in `mut` ("Not connected to the Host" while
+      offline), and: **Ask the agent to fix it** (`primary`) when a check failed,
+      which puts "Fix the failing lint and test checks." into this session's
+      composer (after a blank line when there is a draft), closes the drawer and
+      puts the cursor there, sending nothing; **Auto-merge when checks pass**
+      (`secondary`, "Auto-merge" when waiting on review) on a Host that serves it
+      (protocol 22); **Cancel auto-merge** (`secondary`, X, no confirm) once on,
+      under "Merges when checks pass".
+    - Conflicts with the base (with or without a PR): the conflict line, the
+      files, and **Resolve conflicts** / **Rebase instead**, handing them to the
+      session's agent; they stand where Merge would.
+    - Always **Open on GitHub**.
+    Merge never fires from the panel itself: it turns into its confirm, "Merge
+    #12?" and "Squash and merge into main at abc1234. GitHub merges it now, and
+    only if nothing changed since; the branch stays.", with **Merge** (`done`)
+    and **Cancel**. The Host merges at that head or refuses: a push since then
+    reads "The pull request changed since you looked", a block reads GitHub's
+    reason, both in `err`. A success haptic, then the pill reads `Merged` at
+    once. Auto-merge confirms too: "Auto-merge #12?" and "Squash and merge into
+    main once checks pass. GitHub merges it by itself, with Studio Mac asleep or
+    not. Pushes you make before then are merged too, once they pass.", with
+    **Turn on auto-merge** and **Cancel**. A repository without auto-merge reads
+    "Auto-merge is off for this repository on GitHub." in `err`. Once merged, in
+    a worktree whose Host serves it (V2.4), "Start a new branch from main, where
+    #12 landed. Sessions stay; each agent is told on its next turn. The old
+    branch stays." and a 48pt **Continue** (`accent`, GitBranchPlus), no
+    confirm; then the pill and the PR tool go. The Host's refusals read in `err`:
+    "An agent is still working here. Wait for it or stop it, then Continue.",
+    "Uncommitted changes here. Commit or discard them first.", "This branch has
+    commits #12 didn't merge. Continue would leave them behind.", "#12 isn't
+    merged on GitHub yet.", or the merge wording for GitHub and the connection.
+    Next to it (on any Host) **Archive** (`secondary`, Archive icon) removes the
+    worktree in one tap; its sessions stay readable. Nothing happens by itself on
+    merge. Running work is refused in `err` ("1 agent running — stop it to
+    archive."). Uncommitted changes turn the panel into "Discard n uncommitted
+    changes?" · **Discard and archive** (`destructive`) · **Cancel**. When the
+    Host's GitHub CLI is missing or signed out, the panel says so and what to do
+    (GitHub sign-in on the Mac tab where the Host offers it).
 - **Transcript** (inverted `FlatList`, newest at the bottom):
   - user messages: right-aligned `surface` block, radius 16/16/4/16.
   - agent messages: full-width prose, no bubble, markdown rendered; inline code
@@ -551,93 +654,88 @@ with the reason as a tooltip, as is the older-turn note.
 - plan approval: rendered markdown plan; **Approve** (`need`), **Request changes**
   (opens a feedback field), **Abandon** (ghost, `err` text, confirm).
 
-### 6. Files tab
+**Worktree screen** (Work hub stage 4): a Workspaces row for a worktree with
+no session opens the session screen's header (back, the worktree's name, the
+workspace in `mut`, the PR pill) over an empty chat: "No sessions in fix-auth
+yet" · "Start one and it will work in this worktree.", and **Start a session
+here** (`primary`, 48pt) in the thumb zone. The side button and drawer work as
+on a session, without Ask the agent to fix it. Starting one replaces this
+screen with New session; once the worktree lists a session, it takes this
+screen's place, so Back never returns to an empty screen. An archived or
+removed worktree says "This worktree is gone" with **Back**.
 
-Inspection, not editing. The filesystem is the page: Browse is the only root
-view, and everything under the context chips belongs to that worktree.
+### 6. Workspaces tab
 
-- No large title. Under the Host bar, the **context bar**: two 44pt mono chips,
-  `[ zwiim ▾ ]  [ ⎇ fix-auth ▾ ]`. The workspace chip opens the workspace sheet;
-  the worktree chip opens the worktree sheet for the current workspace. A plain
-  folder shows the workspace chip only. **New workspace** lives in the workspace
-  sheet. While the worktree's branch has a pull request, the worktree chip ends
-  in a mono `#12` in the PR's status tone (V2.3).
-- **Changes row** above the tree (Git only): a `surface` card, "4 changed files"
-  (`sans` medium) and mono `+12 −4`, `›`. It pushes **Changes**. Clean: a mono
-  line `✓ No changes on fix-auth`. A plain folder: `⎇ Not a Git repository ·
-  plain folder` (Git is never asked).
+Where the work lives, one tap from its hub (Work hub stage 4). Inspection of a
+worktree happens in its session's drawer (Screen 5), not here.
+
+- Host bar → large title "Workspaces" with `+` (New workspace: the chooser,
+  a folder on the Mac or a GitHub project; Browse Mac when the Host can't
+  clone). Clone cards under the title while a clone runs. A search field,
+  "Find a workspace", filters on the phone: a workspace matching by name, alias
+  or `~/…` path shows all its worktrees; one whose worktree name matches shows
+  just those; none: `No workspace matches “auth”.` Search is flat. File search
+  stays in a worktree's Files panel.
+- Workspaces follow Desktop's order and groups. A group is a `caption` header:
+  chevron, name, count; tapping folds it (kept on the phone), long-press opens
+  its actions (**Rename**, **Move up**, **Move down**, **Delete** in `err`).
+- **Workspace card** (`surface`, radius 20): a 38pt neutral letter mark
+  (`raised`, `mut` letter), `alias ?? name` (`headline`), mono `~/Projects/zwiim`,
+  and `⋯` (also long-press) for its actions: **Move to group** (the groups,
+  **No group**, **New group...**), **Move up**, **Move down**, last **Remove** in
+  `err`, which confirms "Remove zwiim?" · "Its 2 worktrees are archived. Files
+  in `~/Projects/zwiim` on {Host} aren't changed. Add the folder again to bring
+  it back, sessions and all." A Host without layouts offers Remove alone.
+  Moving is by menu, never by drag on the phone.
+- **Worktree row** (≥52pt, hairline above): the worktrees hang under the card
+  as a tree. A `faint` hairline trunk drops from the letter mark's middle,
+  an elbow runs into each row at its middle, and the last row's trunk stops at
+  its elbow (└). Rows start under the workspace's name, so their hairlines
+  never cross the trunk; the lines follow the row's height at any text size.
+  Then: branch icon, the worktree's name, one status line, up to 4 session
+  dots (needs you, then working, then the newest), `›`. The status line,
+  first that applies: the request waiting longest, in `need-text`; what the
+  most recently active agent is doing, in `fg`; else `mut`
+  `2 sessions · 3 changed · PR #14` (`No sessions`; changed only when some;
+  `Conflicts` when the branch conflicts and has no PR). The count is the same
+  as the side button's badge. Tapping opens the session last on screen there
+  (else the newest), or the Worktree screen when it has none; it also becomes New session's default.
+  Long-press (and a screen-reader action) archives it: "Archive ⎇ fix-auth?" ·
+  **Archive** (`destructive`) · **Cancel**. The Host answers: agents or
+  terminals running there → "Still running in ⎇ fix-auth", the sessions it
+  names plus mono `1 terminal running` / `1 agent starting`, and **Stop n agents
+  and archive** (a remaining terminal keeps it blocked, with **Check again**).
+  Uncommitted changes → "Discard n uncommitted changes?" · **Discard and
+  archive**. The phone says "archive" for what the wire calls remove.
+  Archived worktrees are not listed here; their sessions stay on Sessions.
+- Last in each card, **New worktree** (`mut`, `+`): one tap, created from the
+  workspace's current branch, then its Worktree screen opens. A large plain
+  folder asks first in place ("Large folder", **Cancel** / **Add anyway**).
+- **Empty:** no workspaces: "No workspaces yet" · "Add a folder on {Host} to
+  work in it from here." · **New workspace**.
+
+**Files panel** (the session drawer's Files tool): one folder at a time.
+
 - **Path bar** (48pt, hairlines above and below): `‹` up one folder (below the
   top), the mono path `zwiim / src / auth` (the current folder in `fg`, the
   rest `mut`; tap a segment to jump up), and a search button on the right.
   Search swaps the bar for a field ("Find a file in fix-auth") and **Cancel**;
   it matches file names anywhere in the worktree (the Host skips build and
   dependency folders). Results show the name and its folder, `./` at the top.
-- **Tree** (`workspace.tree`, two levels per folder): one folder per screen,
-  folders first, then files. Rows are 52pt mono names with a hairline: a folder
-  ends in a `faint` `/`, says `3 items` / `empty` in `faint`, and has `›`; a
-  changed file carries its letter (M `fg`, A/? `done`, D `err`); a folder with
-  changes under it carries a small dot. No nested indentation.
-- **Terminals dock** above the tab bar: `>_ Terminals`, a mono summary of what
-  runs (`dev running · tests exited`, or `none in fix-auth`), a dot per
-  terminal (`accent` running, `faint` exited), `▲`. It opens the Terminals
-  sheet (Screen 7), which follows the selected worktree.
-- **Workspace sheet (level 1):** title "Workspaces" with **New workspace**
-  beside it, a search field (name, alias, `~/…` path), then one row per
-  workspace: accent dot when selected, `alias ?? name` (`headline`), mono
-  `~/Projects/zwiim`, and `2 worktrees · 1 working` when non-zero (a plain
-  folder adds `no Git`). Tapping a repository moves to level 2 (does not select
-  yet); tapping a plain folder selects it and closes the sheet. Workspaces in a
-  group sit under its header: chevron, muted semibold name, count. Tapping the
-  header folds it, kept on the phone; members carry the `branch` left rule, so
-  an ungrouped repository after a group never reads as a member. An empty group
-  says "No workspaces in this group". Search stays flat, with no move actions.
-  Moving happens by menu, never by drag on the phone: long-press a row (also
-  screen-reader actions, so plain folders have a way in) for its actions level:
-  **Move to group** (the groups, **No group**, **New group...**), **Move up**,
-  **Move down**, last **Remove** in `err`. A header's actions are **Rename**,
-  **Move up**, **Move down**, **Delete** in `err`. The sheet stays open between
-  moves, and the actions level names where the row sits ("backend · 2 of 3"),
-  so a move shows there. **New session**'s picker keeps the same groups and
-  order.
-- **Worktree sheet (level 2):** back chevron (when entered from level 1) and
-  the workspace name; first row **Root** `· ⎇ main`, then each live worktree
-  `⎇ fix-auth` with mono `from main@3f9e1a2`; last, **New worktree**
-  (`secondary`, 48pt): one tap, created from the root's current branch and
-  selected. Choosing another base stays a Desktop feature. Tapping a row
-  selects it and closes the sheet. Each worktree row has **Archive** (`mut`
-  text, right), which turns the sheet into its confirm: "Archive ⎇ fix-auth?"
-  · **Archive** (`destructive`) · **Cancel**. The Host answers:
-  agents or terminals running there → "Still running in ⎇ fix-auth", the
-  sessions it names (dot, title, `agent · agent running`) plus mono
-  `1 terminal running` / `1 agent starting`, a line that stopping an agent stops
-  its background work and keeps its session, and **Stop n agents and archive**
-  (only asks again once every stop succeeded; a remaining terminal keeps it
-  blocked and says to kill it in Terminals, with **Check again**).
-  Uncommitted changes → "Discard n uncommitted changes?" · **Discard and archive**.
-  Archiving the worktree Files shows moves Files to its workspace (R8.13). The
-  phone says "archive" for what the wire calls remove.
-  Last, **Remove workspace** (`ghost`, `err` text). It and a level-one row's
-  **Remove** turn the sheet into "Remove zwiim?" · "Its 2 worktrees are archived. Files in
-  `~/Projects/zwiim` on {Host} aren't changed. Add the folder again to bring it
-  back, sessions and all." · **Remove** (`destructive`) · **Cancel** (back to
-  where it came from). The Host answers as for Archive (**Stop n agents and
-  remove**, **Discard and remove**). Removing the workspace Files shows moves
-  Files to another workspace.
-- **Empty states:** no workspaces: "No workspaces yet" · "Add a folder on {Host}
-  to work in it from here." · **New workspace**. Empty folder: `∅` "This folder
-  is empty" · "archive/ has nothing in it on zwiim · fix-auth." · **Up one
-  folder**. No search results: `∅` "No files named “router”" · "Searched every
-  folder in zwiim · fix-auth." Before typing: mono "Type part of a file name".
+- **Tree** (`workspace.tree`, two levels per folder): folders first, then
+  files. Rows are 52pt mono names with a hairline: a folder ends in a `faint`
+  `/`, says `3 items` / `empty` in `faint`, and has `›`; a changed file carries
+  its letter (M `fg`, A/? `done`, D `err`); a folder with changes under it
+  carries a small dot. No nested indentation.
+- **Empty states:** empty folder: `∅` "This folder is empty" · "archive/ has
+  nothing in it on zwiim · fix-auth." · **Up one folder**. No search results:
+  `∅` "No files named “router”" · "Searched every folder in zwiim · fix-auth."
+  Before typing: mono "Type part of a file name".
 
-**Pushed screens.** Changes, File, Diff and Terminal are stack pushes with
+**Pushed screens.** File and Diff (also shown inside the drawer) are stack pushes with
 mono `workspace · worktree` as the subtitle (a file adds its folder first:
 `src/auth/ · zwiim · fix-auth`). Back always goes up one level.
 
-- **Changes** (`git.status`, `git.diff`): a mono branch line `⎇ fix-auth` with
-  the totals, then one 60pt row per file: its letter in a 24pt `surface` tile,
-  the mono name (struck through when deleted), mono `src/auth/ · modified`,
-  `+n −n`, `›`. Tap → Diff. Clean: `✓` "No uncommitted changes" · "fix-auth
-  matches its last commit." · **Browse files**.
 - **File** (`files.read`): read-only, mono, line numbers in `faint`, keyword-level
   syntax color in a muted palette on `code`, a `wrap` toggle (on by default). A
   changed file shows a `surface` strip under the header, `M Modified on fix-auth
@@ -667,26 +765,21 @@ one level per screen, to add a workspace.
   **Add ~/Projects/new-app**, which makes it a Git repository.
 - Bottom bar (hidden at `~`, which can't be a workspace): **Add ~/Projects/zwiim**
   (`primary`, 48pt). Adding selects the new workspace's root and returns to
-  Files; a folder that is already a workspace selects that one. Adding a plain
+  Workspaces; a folder that is already a workspace selects that one. Adding a plain
   folder makes it a repository with an "Initial Commit". A large one swaps the
   button for an inline prompt: "Large folder", the count, **Cancel** /
   **Add anyway** (48pt, side by side). Add anyway keeps its adding state until
   the add ends.
 - Android back climbs one folder before leaving.
 
-### 7. Terminals (the Files dock)
+### 7. Terminals (the drawer's Terminal panel)
 
-A watching surface first, an input surface second.
+A watching surface first, an input surface second. A worktree's terminals live
+in its session drawer (Screen 5): a chip per terminal, `+` for a new one.
 
-- **Terminals sheet** (from the dock): title "Terminals", mono `zwiim · fix-auth
-  · on {Host}`; one row per terminal of the selected worktree: a dot (`accent`
-  running, `faint` exited), the mono title and `running`/`exited`, the last two
-  lines of output live, `›`. **New terminal** (`primary`, 48pt) at the bottom
-  starts one in the selected worktree and opens it. Switching worktree swaps
-  the list; the other worktree's terminals keep running on the Host.
 - Empty: `>_` "No terminals in {worktree}" · "Start one to run commands on
   {Host}." · **New terminal**.
-- **Terminal view:** full-bleed `code` background, `term` type, output follows
+- **Terminal output:** full-bleed `code` background, `term` type, output follows
   the tail; scrolling up pauses follow and shows a `↓ Live` pill to resume.
   Default is **watch mode** (no keyboard). A bottom bar holds a single-line
   command field ("Run a command…", sends line + Enter) with a round `accent`
@@ -701,9 +794,10 @@ A watching surface first, an input surface second.
   shows "Exited · output kept on {Host}" in place of the input bar and a
   **Close** action.
 
-### 8. Host tab
+### 8. Host tab (Mac)
 
-Secondary settings, grouped list:
+Labelled **Mac** in the tab bar and its title (2026-12-06). Secondary settings,
+grouped list:
 
 - **Connection**
   - Status line: "Connected locally" / "Connected through Zwiim Cloud" /
@@ -732,7 +826,12 @@ Secondary settings, grouped list:
   up in Zwiim on {Host}." with Refresh. Nothing else changes here; hidden when
   the Host has none or is from before connectors.
 - **Account**: email, Sign out.
-- **Appearance**: System / Dark / Light.
+- **Appearance** (kept on this phone): System / Dark / Light, then **Highlight
+  color**: "Marks the agents that need you. Everything else stays neutral.", seven
+  preset swatches (the person's own color shows first as "Yours", the last preset
+  dropped), a `+` swatch and a preview of a waiting request in the highlight. `+`
+  opens the picker sheet: a saturation/brightness square, a hue bar and a hex field.
+  The app recolors live while dragging. The preview and Done close it.
 
 ## Components (React Native)
 
@@ -746,7 +845,7 @@ Build these once in `clients/mobile/src/ui/`; screens compose them.
 - `CommandBlock`, `DiffView`, `ToolRow`, `ToolGroup`, `SinceDivider`
 - `NowBar`, `Composer`, `Chip`
 - `Button` (`primary` accent | `need` | `done` (Merge only) | `secondary` raised | `ghost` | `destructive`), 40pt default, 48pt in sheets
-- `Sheet` (`@gorhom/bottom-sheet`), `Segmented`, `EmptyState`, `Banner`
+- `Sheet` (a React Native `Modal` that slides up), `Segmented`, `EmptyState`, `Banner`
 - Theme: a `tokens.ts` exporting both palettes + type scale; a `useTheme()` hook.
   No inline hex values in screens.
 
@@ -771,17 +870,17 @@ glyph, a title, one line, one action.
 | Device revoked (`device_refused`) | Full-screen state over Host shell | `err` glyph · "This phone was removed from MacBook Pro" · "Pair again to reconnect." · **Pair again**, secondary **Back to Hosts**. The local pairing record is cleared |
 | Host identity mismatch (`handshake_failed`, `host_identity_mismatch`) | Full-screen state | "Couldn't verify MacBook Pro" · "The Mac answering isn't the one you paired with. Pair again if you reinstalled Zwiim." · **Pair again** |
 | Session disconnected (`AgentStatus = disconnected`) | Now bar + composer | Now bar: `Agent disconnected`. Composer placeholder "Send to restart the agent". Transcript stays readable |
-| Empty workspace | Files → Browse | "This folder is empty." |
-| No workspaces | Files | "No workspaces yet" · **New workspace** |
+| Empty workspace | Session drawer → Files | "This folder is empty." |
+| No workspaces | Workspaces | "No workspaces yet" · **New workspace** |
 | Folder can't be read | Browse Mac | "Zwiim can't open {folder} on {Host}." |
 | Folder gone | Browse Mac | "{folder} is gone." · **Up one folder** |
 | Long folder | Browse Mac | "Showing the first 1,000 folders." |
 | Name taken | Browse Mac → New folder | "There's already something named {name} in ~/Projects." |
 | Can't create here | Browse Mac → New folder | "Zwiim can't create folders in {folder} on {Host}." |
-| Not a repository | Files → Changes | "Not a Git repository" · **Browse files** |
-| Not a repository | Worktree sheet → New worktree | "{name} isn't a Git repository, so it can't have worktrees." |
-| No terminals | Files → Terminals | "No terminals in {worktree}" · **New terminal** |
-| No changes | Files → Changes | "No uncommitted changes on r8-mobile." |
+| Not a repository | Session drawer → Changes | "Not a Git repository" |
+| Not a repository | Workspaces → New worktree | "{name} isn't a Git repository, so it can't have worktrees." |
+| No terminals | Session drawer → Terminal | "No terminals in {worktree}" · **New terminal** |
+| No changes | Session drawer → Changes | "No uncommitted changes" |
 | No active sessions | Sessions | "No sessions yet in {workspace}" · **New session** |
 | Agent waiting for user | List card, Now bar `need`, tab badge, sheet | As specified in Screens 4 and 5 |
 | Agent working | Breathing dot + Now bar | As specified |
@@ -796,7 +895,8 @@ glyph, a title, one line, one action.
    connecting → Sessions.
 2. **Returning:** launch → last Host's Sessions tab, connecting in the Host bar →
    live. Needs-you cards visible first.
-3. **Unblock an agent in two taps:** open app → NEEDS YOU card → **Allow once**.
+3. **Unblock an agent in two taps:** open app → Review all → **Allow once · next**
+   (or a NEEDS YOU row → **Allow once**).
    The card collapses with a short fade; the row moves to WORKING.
 4. **Answer a question:** card → **Answer** → Request sheet → pick → **Send answer**.
 5. **Steer:** Sessions → row → Session lands at "since you left" → read → type →
@@ -1665,3 +1765,11 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-05 | Desktop: MCP Apps are sandboxed iframes in the chat, folded until opened, with Expand | The native child webview couldn't scroll, clip or sit under menus with the chat. An iframe is part of the page, so scrolling is smooth and Expand moves only its box into the top layer, never the frame, so the app keeps its state. Folded by default and three open at most keep a long chat light. Links and messages the app sends wait for the person. Apps stay inline in the chat for now (user call, 2026-12-06), not in a side panel |
 | 2026-12-06 | Desktop: an MCP App reaches the sites its server declares, with nothing to allow | User call: asking the person to find App sites and allow each refused site (Excalidraw stayed blank until esm.sh was allowed) confused people who had no way to judge it. They trusted the server when they added it, and other hosts build the app's CSP from what it declares. Only secure declared origins; App sites lists them read only. Supersedes the per-site Allow for apps in the 2026-12-05 row |
 | 2026-12-06 | Desktop: Agent UI draws agents' A2UI with Zwiim's own parts, open by default | Agents answer "show me a SIP calculator" with a working tool, not text. Drawn natively (no frame, no agent styling) it looks like Zwiim and is light, so it opens by default, unlike MCP Apps. The math runs in the desktop from the person's inputs, so it works after the agent stops; the person's values survive the agent's updates |
+| 2026-12-06 | Mobile: warm graphite, ink actions, a highlight the person picks for needs you | The user found the phone dated and the needs-you blue lost among every link and selected tab. Actions turn ink so the only color left on screen is the one that asks for the person; they choose it (presets or any color) and the app derives readable text, ink, fill and ring per theme. The phone's values differ from the desktop's until the desktop accent picker (queued after the mobile redesign). Supersedes "needs you = accent" and "no amber" for the phone, and Amber as the needs-you color from 2026-09-26 |
+| 2026-12-06 | Mobile: floating pill tab bar; the Host tab is labelled Mac | Work hub stage 2. The pill matches the new look and leaves the content full height; "Mac" names the machine being steered. Files keeps its name until the Workspaces tab replaces it (stage 4), so no tab says Workspaces while showing Files |
+| 2026-12-06 | Mobile: NEEDS YOU cards become rows that open the Request sheet; a Review-all bar opens a queue | The user went back and forth answering agents one by one. One pass through every waiting request, with the agent's own answers, moving on when the Host resolves each (so an answer from the desktop never leaves a stale card); new requests join the end. Inline Allow on the card gives way to the sheet and the queue |
+| 2026-12-07 | Mobile: a session's worktree tools move into a drawer behind a side button | Work hub stage 3. Checking what an agent changed meant leaving the chat for the Files tab and finding the worktree again. A button on the transcript's edge opens Changes, Files, Terminal and the PR over the chat, which stays where it was. It can be dragged off text, but not while the agent works (user rule), so a finger meant for the chat never moves it. Diffs and files open inside the drawer; rendered files still open Preview |
+| 2026-12-07 | Mobile: the PR strip gives way to a pill in the session header and the drawer's PR panel | The pill keeps the PR and its checks in sight with one line less above the chat; the panel holds everything the strip's sheet did (Merge with its confirm, auto-merge, Continue, Archive, conflicts) and adds Ask the agent to fix it, which fills the composer and sends nothing. Merge shows only when GitHub would merge now, so the one green button never sits disabled. Supersedes the strip in the 2026-10-03 row; Merge stays the one green button |
+| 2026-12-07 | Mobile: the Files tab becomes Workspaces; a worktree's files, changes and terminals live only in its session drawer | Work hub stage 4. With the tools in the drawer, the tab's job is getting to a worktree: cards per workspace with a status line per worktree (what waits on you, what an agent does, else sessions · changes · PR) and one tap to its session on Changes, or an empty worktree screen when it has none. The Files context chips, Terminals dock and workspace sheet's list levels go; New session keeps its own workspace tree. |
+| 2026-12-08 | Mobile: a workspace's worktrees hang under its card as a tree | User call: the rows sat at the card's edge like a flat list, so the repository → worktree hierarchy didn't read. A hairline trunk from the letter mark with an elbow per worktree, the last ending in └, and rows indented under the workspace's name make it a directory tree; drawn as lines, not text, so it stays quiet in both themes. New worktree stays the card's last row, outside the tree |
+| 2026-12-08 | Mobile: tapping a worktree opens its session without the drawer | User call: opening on Changes covered the chat the person came for; the side button opens the drawer in one tap |

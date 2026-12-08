@@ -5,10 +5,11 @@
 // the dev screen instead; release builds leave the dev screen out.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AppState, Linking, Platform, useColorScheme } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { DarkTheme, DefaultTheme, NavigationContainer, type InitialState } from "@react-navigation/native";
 import { createNativeStackNavigator, type NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -22,7 +23,8 @@ import { AccountScope, useAccount, type AccountContext } from "./src/app/account
 import type { RootStack } from "./src/app/navigation";
 import { preferences, secureStore } from "./src/platform/native";
 import { BrowseMacScreen } from "./src/screens/BrowseMacScreen";
-import { ChangesScreen, DiffScreen, FileScreen } from "./src/screens/FilesScreens";
+import { DiffScreen, FileScreen } from "./src/screens/FilesScreens";
+import { WorktreeScreen } from "./src/screens/WorktreeScreen";
 import { HostShell } from "./src/screens/HostShell";
 import { HostsScreen } from "./src/screens/HostsScreen";
 import { PairingScreen } from "./src/screens/PairingScreen";
@@ -30,9 +32,9 @@ import { PreviewScreen } from "./src/screens/PreviewScreen";
 import { NewSessionScreen } from "./src/screens/NewSessionScreen";
 import { SessionScreen } from "./src/screens/SessionScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
-import { TerminalScreenView } from "./src/screens/TerminalScreens";
-import { auth, currentHost } from "./src/services";
-import { CONTENT_MAX_WIDTH, useTheme } from "./src/ui/tokens";
+import { appearance, auth, currentHost, sideButton } from "./src/services";
+import { CONTENT_MAX_WIDTH } from "./src/ui/tokens";
+import { useScheme, useTheme } from "./src/ui/theme";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -44,13 +46,17 @@ const Stack = createNativeStackNavigator<RootStack>();
 const PAD_CONTENT = Platform.OS === "ios" && Platform.isPad
   ? { width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" } as const
   : undefined;
+/** Gesture handlers need a root view that fills the window. */
+const ROOT = { flex: 1 } as const;
 
 const dev: typeof import("./src/dev/DevScreen") | null = __DEV__ ? require("./src/dev/DevScreen") : null;
 
 const isDevLink = (link: string | null | undefined) => !!dev && !!link && dev.devProvisionUrl(link) !== null;
 
-/** The signed-in account, and the host it last opened if this phone is still paired with it. */
+/** The Appearance settings, the signed-in account, and the host it last opened if this phone is still paired with it. */
 async function launch(): Promise<{ account: Account | null; hostOpen: boolean }> {
+  // The kept theme and highlight, so the first frame is drawn in them; and the side button's spot.
+  await Promise.all([appearance.load().catch(() => {}), sideButton.load().catch(() => {})]);
   const account = await (auth?.current() ?? Promise.resolve(null)).catch(() => null);
   if (!account) return { account, hostOpen: false };
   const last = await preferences.lastHost();
@@ -76,7 +82,7 @@ export default function App() {
     GeistMono_500Medium,
   });
   const theme = useTheme();
-  const scheme = useColorScheme();
+  const scheme = useScheme();
   // undefined while reading the store.
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const [initialState, setInitialState] = useState<InitialState | undefined>(undefined);
@@ -151,36 +157,37 @@ export default function App() {
   if (!ready) return null;
 
   return (
-    <SafeAreaProvider>
-      {devMode && dev ? (
-        <dev.default link={devLink} />
-      ) : (
-        <AccountScope.Provider value={scope}>
-          <NavigationContainer theme={navTheme} initialState={initialState}>
-            <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: PAD_CONTENT }}>
-              {!account ? (
-                <Stack.Screen name="SignIn">{() => <SignInScreen onSignedIn={setAccount} />}</Stack.Screen>
-              ) : (
-                <>
-                  <Stack.Screen name="Hosts" component={HostsScreen} />
-                  <Stack.Screen name="Host" component={HostShell} />
-                  <Stack.Screen name="Session" component={SessionScreen} />
-                  <Stack.Screen name="NewSession" component={NewSessionScreen} />
-                  <Stack.Screen name="Changes" component={ChangesScreen} />
-                  <Stack.Screen name="File" component={FileScreen} />
-                  <Stack.Screen name="Preview" component={PreviewScreen} />
-                  <Stack.Screen name="Diff" component={DiffScreen} />
-                  <Stack.Screen name="TerminalView" component={TerminalScreenView} />
-                  <Stack.Screen name="BrowseMac" component={BrowseMacScreen} />
-                  <Stack.Screen name="Pair" component={PairRoute} options={{ presentation: "fullScreenModal", contentStyle: undefined }} />
-                </>
-              )}
-            </Stack.Navigator>
-          </NavigationContainer>
-        </AccountScope.Provider>
-      )}
-      <StatusBar style="auto" />
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={ROOT}>
+      <SafeAreaProvider>
+        {devMode && dev ? (
+          <dev.default link={devLink} />
+        ) : (
+          <AccountScope.Provider value={scope}>
+            <NavigationContainer theme={navTheme} initialState={initialState}>
+              <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: PAD_CONTENT }}>
+                {!account ? (
+                  <Stack.Screen name="SignIn">{() => <SignInScreen onSignedIn={setAccount} />}</Stack.Screen>
+                ) : (
+                  <>
+                    <Stack.Screen name="Hosts" component={HostsScreen} />
+                    <Stack.Screen name="Host" component={HostShell} />
+                    <Stack.Screen name="Session" component={SessionScreen} />
+                    <Stack.Screen name="NewSession" component={NewSessionScreen} />
+                    <Stack.Screen name="Worktree" component={WorktreeScreen} />
+                    <Stack.Screen name="File" component={FileScreen} />
+                    <Stack.Screen name="Preview" component={PreviewScreen} />
+                    <Stack.Screen name="Diff" component={DiffScreen} />
+                    <Stack.Screen name="BrowseMac" component={BrowseMacScreen} />
+                    <Stack.Screen name="Pair" component={PairRoute} options={{ presentation: "fullScreenModal", contentStyle: undefined }} />
+                  </>
+                )}
+              </Stack.Navigator>
+            </NavigationContainer>
+          </AccountScope.Provider>
+        )}
+        <StatusBar style={scheme === "light" ? "dark" : "light"} />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

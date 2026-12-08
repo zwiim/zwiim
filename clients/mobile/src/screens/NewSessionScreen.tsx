@@ -1,6 +1,6 @@
 // New session (DESIGN.md, Screen 4), pushed from the Sessions tab's `+` or a
 // session strip's `+`: where it runs (that strip's worktree, else the one
-// chosen in Files, shown before Start; choosing here never changes Files), the agent, the
+// last opened from Workspaces, shown before Start; choosing here never changes it), the agent, the
 // options that agent offers (model, effort, mode), and the first prompt. One
 // `session.start`, as Desktop sends it; on success the new session replaces
 // this screen, on failure nothing is listed and the prompt stays. Where it
@@ -49,11 +49,13 @@ import { ChoiceList, Field, type Choice } from "../ui/choices";
 import { Button, ScreenHeader, Sheet, T } from "../ui/components";
 import { Paperclip } from "../ui/icons";
 import { AttachSheet, PendingFiles } from "../ui/session";
-import { radius, space, type, useTheme } from "../ui/tokens";
+import { radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { worktreeError } from "../host/workspace";
 import { useHostName } from "./HostFrame";
 import { GithubProjects, NewWorkspaceChooser, useCanClone, useStartedClones } from "./github";
 import { LargeFolder, WorkspaceTree } from "./workspaces";
+import { COPY } from "../constants";
 
 type Picking = "workspace" | "agent" | "model" | "effort" | "mode" | "new" | "github" | null;
 
@@ -65,7 +67,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const state = useHostState();
   const live = view?.status === "live";
 
-  // The target starts as the worktree chosen in Files; choosing here doesn't change Files.
+  // The target starts as the worktree last opened from Workspaces; choosing here doesn't change it.
   const [targetId, setTargetId] = useState<string | null>(null);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [picks, setPicks] = useState<StartPicks>({});
@@ -191,7 +193,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   if (target.kind === "ready" || target.kind === "new_worktree") where = { text: target.label, color: theme.fg };
   else if (target.kind === "removed")
     where = { text: target.label ? `${target.label} was archived` : "Workspace removed", color: theme.err };
-  else if (target.kind === "none") where = { text: "No workspaces yet", color: theme.mut };
+  else if (target.kind === "none") where = { text: COPY.noWorkspaces, color: theme.mut };
   else where = { text: "Loading…", color: theme.mut };
 
   const noAgent = agents !== null && defaultAgent(agents) === null;
@@ -248,7 +250,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
-      <ScreenHeader testID="new-session" title="New session" subtitle={`on ${name}`} onBack={close} close />
+      <ScreenHeader testID="new-session" title={COPY.newSession} subtitle={`on ${name}`} onBack={close} close />
       <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={[styles.group, { backgroundColor: theme.surface }]}>
@@ -287,7 +289,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               <Field
                 label="Mode"
                 value={MODE_LABELS[mode].label}
-                color={mode === "unattended" ? theme.need : theme.fg}
+                color={mode === "unattended" ? theme.needText : theme.fg}
                 onPress={() => setPicking("mode")}
                 testID="new-session-mode"
               />
@@ -296,7 +298,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
           {target.kind === "removed" ? (
             <T color={theme.mut} testID="new-session-removed">
-              The worktree chosen in Files was archived. Choose where this session runs.
+              The worktree you last opened was archived. Choose where this session runs.
             </T>
           ) : null}
           {noAgent ? (
@@ -304,7 +306,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               <T color={theme.mut}>
                 No agent is available on {name}. Install one on the host (for example Claude Code), then check again.
               </T>
-              <Button kind="secondary" label="Check again" loading={checking} onPress={() => void checkAgents()} />
+              <Button kind="secondary" label={COPY.checkAgain} loading={checking} onPress={() => void checkAgents()} />
             </View>
           ) : null}
           {agent?.available && !options ? (
@@ -313,7 +315,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
             </T>
           ) : null}
           {mode === "unattended" ? (
-            <T variant="callout" color={theme.need} testID="new-session-unattended">
+            <T variant="callout" color={theme.needText} testID="new-session-unattended">
               Auto: the agent runs commands and edits files without asking.
             </T>
           ) : null}
@@ -413,7 +415,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               <Button kind="secondary" label="Keep asking" onPress={closeSheet} />
               <Button
                 kind="destructive"
-                label="Turn on Auto"
+                label={COPY.turnOnAuto}
                 onPress={() => {
                   setPicks((p) => ({ ...p, mode: "unattended" }));
                   closeSheet();

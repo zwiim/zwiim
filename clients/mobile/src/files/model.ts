@@ -1,10 +1,11 @@
-// What the Files tab shows (DESIGN.md, Screen 6), from the host's answers:
+// What a worktree's Changes and Files panels show (DESIGN.md, Screen 5), from the host's answers:
 // a folder's entries and the path above it, the files a search finds, the
 // workspace's changes and where they sit in the tree, a file's patch as
 // numbered lines, and a file's text in color. Pure; screens render it.
 
 import { isClientError, type DiffFile, type FileTreeNode, type GitStatusEntry, type WorkspaceDiff, type WorkspaceInfo } from "@zwiim/sdk";
 import { findMatches, type FindOptions } from "@zwiim/preview";
+import { COPY } from "../constants";
 
 export interface Crumb {
   label: string;
@@ -130,11 +131,6 @@ export function changeTotals(items: readonly ChangeItem[]): { additions: number;
   );
 }
 
-/** "4 changed files". */
-export function changedFilesText(n: number): string {
-  return `${n} changed ${n === 1 ? "file" : "files"}`;
-}
-
 export interface DiffLine {
   kind: "add" | "del" | "ctx" | "note";
   text: string;
@@ -236,7 +232,7 @@ export function notGitProblem(workspace: WorkspaceInfo): Problem {
 /** Why a folder, file or diff can't be shown, and what to do. */
 export function fileProblem(e: unknown, hostName: string, what: "file" | "folder" | "changes"): Problem {
   if (isClientError(e, "network") || isClientError(e, "timeout") || isClientError(e, "unknown_outcome")) {
-    return { title: `Not connected to ${hostName}`, body: "Try again when it's back." };
+    return { title: `Not connected to ${hostName}`, body: COPY.tryAgainWhenBack };
   }
   if (isClientError(e, "workspace_removed")) {
     return { title: "This worktree was archived", body: "Choose another workspace." };
@@ -262,7 +258,7 @@ export function fileProblem(e: unknown, hostName: string, what: "file" | "folder
   if (isClientError(e, "invalid_input") && /not a file/i.test(message)) {
     return { title: "Not a file", body: "It can't be opened here." };
   }
-  return { title: `Couldn't load this ${what === "changes" ? "diff" : what}`, body: "Try again." };
+  return { title: `Couldn't load this ${what === "changes" ? "diff" : what}`, body: COPY.tryAgainPeriod };
 }
 
 export type SyntaxKind = "plain" | "keyword" | "string" | "number" | "comment" | "heading";

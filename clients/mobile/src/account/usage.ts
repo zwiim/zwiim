@@ -4,6 +4,7 @@
 // same network nothing is limited.
 
 import type { CloudChannelUsage, CloudUsage } from "@zwiim/sdk";
+import { BYTES_PER_KIB, MS_PER_SECOND } from "../constants";
 
 /** Which limit a sheet is about. */
 export type RelayLimit = "browser" | "total";
@@ -14,7 +15,7 @@ export interface DateStyle {
   timeZone?: string;
 }
 
-const GB = 1024 ** 3;
+const GB = BYTES_PER_KIB ** 3;
 
 /** `4`, `3.2`, `12`: whole numbers from 10 GB, one decimal below. */
 function gb(bytes: number): string {
@@ -24,7 +25,7 @@ function gb(bytes: number): string {
 
 /** `12 Dec` (or `Dec 12`): the reset day in the person's own format. */
 export function resetDay(resetsAt: number, style: DateStyle = {}): string {
-  return new Date(resetsAt * 1000).toLocaleDateString(style.locale, {
+  return new Date(resetsAt * MS_PER_SECOND).toLocaleDateString(style.locale, {
     day: "numeric",
     month: "short",
     timeZone: style.timeZone,

@@ -10,7 +10,9 @@ import * as Haptics from "expo-haptics";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { heatLook, segmentAt, travelPath, type Heat } from "../sessions/picker";
 import { T, useReduceMotion } from "./components";
-import { fonts, radius, useTheme } from "./tokens";
+import { fixed, fonts, radius } from "./tokens";
+import { useTheme } from "./theme";
+import { MS_PER_SECOND } from "../constants";
 
 export interface SlideSegment {
   key: string;
@@ -251,7 +253,7 @@ function HeatFill({ heat, width, reduce }: { heat: Heat; width: number; reduce: 
   const spark = useRef(new Animated.Value(0)).current;
   const moving = !reduce && heat.shine > 0;
   const sparking = !reduce && heat.sparks > 0;
-  const shineMs = (3.4 - 2.6 * heat.glow) * 1000;
+  const shineMs = (3.4 - 2.6 * heat.glow) * MS_PER_SECOND;
 
   useEffect(() => {
     if (!moving) return;
@@ -318,7 +320,7 @@ const styles = StyleSheet.create({
   track: { height: HEIGHT + PAD * 2, borderRadius: 14, padding: PAD, flexDirection: "row" },
   pill: { position: "absolute", top: PAD, left: PAD, height: HEIGHT, borderRadius: radius.md, shadowOffset: { width: 0, height: 0 } },
   fill: { borderRadius: radius.md, overflow: "hidden" },
-  shine: { position: "absolute", top: 0, bottom: 0, width: "35%", backgroundColor: "#ffffff" },
+  shine: { position: "absolute", top: 0, bottom: 0, width: "35%", backgroundColor: fixed.white },
   spark: { position: "absolute", bottom: 10, width: 3, height: 3, borderRadius: 2, backgroundColor: "#ffe2a8" },
   segment: { flex: 1, minWidth: 0, height: HEIGHT, alignItems: "center", justifyContent: "center", gap: 2, paddingHorizontal: 4 },
   label: { fontSize: 12.5, lineHeight: 16 },

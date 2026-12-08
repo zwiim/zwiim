@@ -14,6 +14,7 @@ import { hostMeta, type HostEntry } from "../account/hosts";
 import type { DotState } from "../ui/components";
 import type { ErrorInfo, HostConnectionView } from "./connection";
 import type { CurrentHostState } from "./current";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 /** The connection as the Host bar and status line show it. `now` in ms. */
 export function connectionText(
@@ -28,8 +29,8 @@ export function connectionText(
     case "connecting":
       return { status: "Connecting…", pill: "connecting…", dot: "work" };
     case "reconnecting": {
-      const wait = view.retryAt ? Math.ceil((view.retryAt - now) / 1000) : 0;
-      return { status: "Reconnecting…", pill: wait > 0 ? `reconnecting · ${wait}s` : "reconnecting", dot: "work" };
+      const wait = view.retryAt ? Math.ceil((view.retryAt - now) / MS_PER_SECOND) : 0;
+      return { status: COPY.reconnecting, pill: wait > 0 ? `reconnecting · ${wait}s` : "reconnecting", dot: "work" };
     }
     default:
       return { status: "Offline", pill: "offline", dot: "idle" };

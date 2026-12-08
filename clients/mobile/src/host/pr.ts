@@ -1,6 +1,6 @@
 // A worktree's pull request as the Host follows it on GitHub (DESIGN.md,
-// Session strip → PR strip): what the strip, the branch chip's badge and the
-// PR sheet say about it, and a refused merge in words. The phone never asks
+// Screen 5): what the session header's pill, the branch chip's badge and the
+// PR panel say about it, which actions the panel offers, and a refused merge in words. The phone never asks
 // GitHub; the Host's feed keeps `HostState.prs` current, and Merge goes to the
 // Host pinned to the head shown here, or Auto-merge leaves the merge to GitHub
 // once its requirements are met. Once merged, Continue moves the worktree to a
@@ -11,12 +11,13 @@ import {
   isClientError,
   resolveRefusalText,
   type Compatibility,
+  type ConflictView,
   type MergeMethod,
-  type PrEntry,
   type PrState,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { SIGN_IN_HERE } from "./github";
+import { COPY } from "../constants";
 
 export type PrTone = "done" | "err" | "work" | "mut";
 
@@ -103,17 +104,74 @@ export function prAuto(pr: PrState, compat: Compatibility | null): PrAutoLook {
   };
 }
 
-/** What a screen reader says for the strip: the counts only while open. */
-export function prLabel(number: number, look: PrLook): string {
-  const label = `Pull request #${number}, ${look.status}`;
-  return look.settled ? label : `${label}. ${look.checks}`;
+export interface PrHeader {
+  /** The pill in the session header: `PR #14 · Checks running`, or `⚠ Conflicts`; null when there's nothing to show. */
+  pill: { text: string; tone: PrTone; breathing: boolean } | null;
+  /** The side button's tool for the PR panel: `PR #14`, `Branch` (conflicts only), `PR` (an error only), or none. */
+  tool: string | null;
 }
 
-/** The branch chip's badge: `#12` in the PR's tone; null without a PR. */
-export function prBadge(entry: PrEntry | undefined): { text: string; tone: PrTone } | null {
-  const pr = entry?.pr;
-  if (!pr) return null;
-  return { text: `#${pr.number}`, tone: prLook(pr, true).tone };
+/** What the session header and side button say of the worktree's PR, or of its conflicts when it has none. */
+export function prHeader(pr: PrState | null, conflicts: ConflictView | null, hasError: boolean, connected: boolean): PrHeader {
+  if (pr) {
+    const look = prLook(pr, connected);
+    return {
+      pill: { text: `PR #${pr.number} · ${look.status}`, tone: look.tone, breathing: look.tone === "work" },
+      tool: `PR #${pr.number}`,
+    };
+  }
+  if (conflicts) return { pill: { text: "⚠ Conflicts", tone: "err", breathing: false }, tool: "Branch" };
+  return { pill: null, tool: hasError ? "PR" : null };
+}
+
+export interface PrPanelActions {
+  /** Merge #n, the one green button. */
+  merge: boolean;
+  /** Auto-merge: on (Cancel), offered (turn it on), or neither. */
+  auto: "on" | "offered" | null;
+  /** Ask the agent to fix the failing checks. */
+  fix: boolean;
+  /** The conflicts' resolve buttons stand where Merge was. */
+  resolve: boolean;
+}
+
+/** Which actions the PR panel offers; `canAsk`: this session can be asked to fix things. */
+export function prPanelActions(
+  pr: PrState,
+  connected: boolean,
+  compat: Compatibility | null,
+  conflicts: ConflictView | null,
+  canAsk: boolean,
+): PrPanelActions {
+  const look = prLook(pr, connected);
+  const none: PrPanelActions = { merge: false, auto: null, fix: false, resolve: false };
+  if (look.settled) return none;
+  if (conflicts?.resolve) return { ...none, resolve: true };
+  const auto = prAuto(pr, compat);
+  return {
+    merge: !auto.on && !auto.offered && look.canMerge,
+    auto: auto.on ? "on" : auto.offered ? "offered" : null,
+    fix: canAsk && pr.checks.failed > 0,
+    resolve: false,
+  };
+}
+
+/** What Ask the agent to fix it puts in the composer: `Fix the failing lint and test checks.` */
+export function fixPrompt(pr: PrState): string {
+  const names = [...new Set(pr.checks.items.filter((c) => c.state === "failed").map((c) => c.name))];
+  if (!names.length) return "Fix the failing checks.";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `Fix the failing ${list} ${names.length === 1 ? "check" : "checks"}.`;
+}
+
+/** A prompt put into the composer: alone, or after what the user already wrote. */
+export function withPrompt(draft: string, prompt: string): string {
+  return draft.trim() ? `${draft.trimEnd()}\n\n${prompt}` : prompt;
+}
+
+/** Under Merge #n: what it does. */
+export function mergeNote(pr: PrState): string {
+  return `${pr.merge.method ? METHOD_LABELS[pr.merge.method] : COPY.merge} into ${pr.base}. The branch stays.`;
 }
 
 /**

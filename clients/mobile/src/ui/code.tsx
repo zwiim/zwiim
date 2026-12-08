@@ -8,7 +8,8 @@ import { fileSegments, revealStep, type FileLine } from "@zwiim/sdk";
 import { highlight, markSpans, type SyntaxKind } from "../files/model";
 import { T } from "./components";
 import { ChevronsUpDown, Icon } from "./icons";
-import { MONO_MAX_SCALE, space, type, useTheme, type Palette } from "./tokens";
+import { MONO_MAX_SCALE, space, type, type Palette } from "./tokens";
+import { useTheme } from "./theme";
 
 type MonoVariant = "mono" | "term";
 

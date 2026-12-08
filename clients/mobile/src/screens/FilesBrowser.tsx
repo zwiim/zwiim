@@ -1,21 +1,14 @@
-// The Files tab (DESIGN.md, Screen 6): the filesystem is the page. The
-// context chips set the worktree and everything under them belongs to it: one
-// Changes row with the count and `+n −n` (it opens the changed files), the
-// worktree's folders one at a time with a path bar and a file search
-// (`workspace.tree`), and the Terminals dock above the tab bar. Changed files
-// carry their letter in the tree. A plain folder (not a Git repository) says
-// so in place of the Changes row, unasked.
+// A worktree's files (DESIGN.md, Screen 5, the drawer's Files panel): its
+// folders one at a time with a path bar, and a file search (`workspace.tree`).
+// Changed files carry their letter in the tree.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import type { FileTreeNode, WorkspaceInfo } from "@zwiim/sdk";
-import { useHostRead, useHostState, useWorkspace, type Loaded } from "../app/hooks";
-import { useRootNavigation } from "../app/navigation";
+import { useHostRead, useHostState, type Loaded } from "../app/hooks";
 import {
   browseRows,
-  changedFilesText,
-  changeTotals,
   crumbs,
   fileProblem,
   findFiles,
@@ -25,15 +18,14 @@ import {
   type FoundFile,
 } from "../files/model";
 import { contextLabel, contextText, workspaceLabel } from "../host/workspace";
-import { openTarget } from "../preview/model";
 import { currentHost } from "../services";
 import { Button, EmptyState, SkeletonRows, T } from "../ui/components";
 import { ChevronLeft, ChevronRight, Icon, Search } from "../ui/icons";
-import { fonts, radius, space, type, useTheme } from "../ui/tokens";
-import { Counts, letterColor, useChanges, type Changes } from "./FilesScreens";
-import { HostFrame, useHostName } from "./HostFrame";
-import { TerminalsDock } from "./TerminalScreens";
-import { ContextBar, NewWorkspaceButton, NewWorktreeButton } from "./workspaces";
+import { fonts, radius, space, TAP, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { letterColor, type Changes } from "./FilesScreens";
+import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 /** Read again when the tab is shown again (not on first show: it has just been read). */
 function useRefocus(reload: () => void) {
@@ -46,40 +38,23 @@ function useRefocus(reload: () => void) {
   );
 }
 
-export function FilesTab() {
-  const workspace = useWorkspace();
-  const name = useHostName();
-  const { workspaces } = useHostState();
-  const hasRoot = (workspaces ?? []).some((w) => w.kind === "root" && !w.removed);
-  return (
-    <HostFrame fill>
-      {workspace ? (
-        <>
-          <ContextBar />
-          <Files key={workspace.workspace_id} workspace={workspace} />
-        </>
-      ) : hasRoot ? (
-        <EmptyState
-          glyph="/"
-          title="No worktree open"
-          body="Choose a workspace to open a worktree in it."
-          action={<NewWorktreeButton />}
-        />
-      ) : (
-        <EmptyState
-          glyph="/"
-          title="No workspaces yet"
-          body={`Add a folder on ${name} to work in it from here.`}
-          action={<NewWorkspaceButton />}
-        />
-      )}
-    </HostFrame>
-  );
-}
-
-function Files({ workspace }: { workspace: WorkspaceInfo }) {
+/**
+ * A worktree's folders, one at a time, and Find over all its files. Android
+ * back ends a search, then climbs out of a folder. The session drawer's Files panel.
+ */
+export function FilesBrowser({
+  workspace,
+  changes,
+  active = true,
+  onOpen,
+}: {
+  workspace: WorkspaceInfo;
+  changes: Loaded<Changes>;
+  /** False while hidden behind another drawer tool: Android back is not its to take. */
+  active?: boolean;
+  onOpen(path: string): void;
+}) {
   const theme = useTheme();
-  const nav = useRootNavigation();
   const hostName = useHostName();
   const id = workspace.workspace_id;
   const { workspaces, diffRevision } = useHostState();
@@ -91,7 +66,6 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
 
-  const changes = useChanges(workspace);
   // Two levels: each folder listed knows how many entries it holds.
   const tree = useHostRead(`${id}:${path}`, () =>
     currentHost.request("workspace.tree", path ? { workspace_id: id, path, max_depth: 2 } : { workspace_id: id, max_depth: 2 }),
@@ -121,22 +95,20 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
   // Android back ends a search, then climbs out of a folder, before leaving the tab.
   useFocusEffect(
     useCallback(() => {
-      if (!searching && !path) return;
+      if (!active || (!searching && !path)) return;
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
         if (searching) closeSearch();
         else setPath(parentPath(path));
         return true;
       });
       return () => sub.remove();
-    }, [searching, path]),
+    }, [active, searching, path]),
   );
 
   const items = changes.data?.items ?? [];
-  const openFile = (file: string) => nav.navigate(openTarget(file), { workspace_id: id, path: file });
 
   return (
     <View style={styles.flex}>
-      <ChangesLine workspace={workspace} loaded={changes} scope={scope} hostName={hostName} />
       <View style={[styles.pathBar, { borderColor: theme.line }]}>
         {searching ? (
           <SearchField query={query} onQuery={setQuery} scope={scope} onCancel={closeSearch} />
@@ -151,7 +123,7 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
       </View>
       <View style={styles.flex}>
         {searching ? (
-          <SearchResults query={query} loaded={all} changes={items} where={where} hostName={hostName} onOpen={openFile} />
+          <SearchResults query={query} loaded={all} changes={items} where={where} hostName={hostName} onOpen={onOpen} />
         ) : (
           <Folder
             path={path}
@@ -160,89 +132,11 @@ function Files({ workspace }: { workspace: WorkspaceInfo }) {
             where={where}
             hostName={hostName}
             onPath={setPath}
-            onOpen={openFile}
+            onOpen={onOpen}
           />
         )}
       </View>
-      <TerminalsDock workspace={workspace} />
     </View>
-  );
-}
-
-/**
- * The worktree's changes in one line above the tree: `4 changed files +12 −4 ›`
- * (opens them), clean, or not a Git repository.
- */
-function ChangesLine({
-  workspace,
-  loaded,
-  scope,
-  hostName,
-}: {
-  workspace: WorkspaceInfo;
-  loaded: Loaded<Changes>;
-  scope: string;
-  hostName: string;
-}) {
-  const theme = useTheme();
-  const nav = useRootNavigation();
-  if (!workspace.is_git_repo) {
-    return (
-      <View style={styles.note} testID="changes-not-git">
-        <T variant="monoSm" color={theme.faint}>
-          ⎇
-        </T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1}>
-          Not a Git repository · plain folder
-        </T>
-      </View>
-    );
-  }
-  if (loaded.error) {
-    return (
-      <Pressable accessibilityRole="button" onPress={loaded.reload} style={styles.note} testID="changes-error">
-        <T variant="monoSm" color={theme.err}>
-          ✕
-        </T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1} style={styles.flex}>
-          {fileProblem(loaded.error, hostName, "changes").title}
-        </T>
-        <T variant="monoSm" color={theme.accent}>
-          Retry
-        </T>
-      </Pressable>
-    );
-  }
-  if (!loaded.data) return <View style={styles.note} />;
-  const { items, truncated } = loaded.data;
-  if (items.length === 0) {
-    return (
-      <View style={styles.note} testID="changes-clean">
-        <T variant="monoSm" color={theme.done}>
-          ✓
-        </T>
-        <T variant="monoSm" color={theme.mut} numberOfLines={1}>
-          No changes on {scope}
-        </T>
-      </View>
-    );
-  }
-  const totals = changeTotals(items);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${changedFilesText(items.length)}, ${totals.additions} added, ${totals.deletions} removed`}
-      onPress={() => nav.navigate("Changes", { workspace_id: workspace.workspace_id })}
-      style={({ pressed }) => [styles.changesRow, { backgroundColor: pressed ? theme.raised : theme.surface }]}
-      testID="changes-row"
-    >
-      <T style={styles.changesTitle}>
-        {changedFilesText(items.length)}
-        {truncated ? "+" : ""}
-      </T>
-      <Counts additions={totals.additions} deletions={totals.deletions} />
-      <Icon icon={ChevronRight} color={theme.faint} size={18} />
-    </Pressable>
   );
 }
 
@@ -269,7 +163,7 @@ function PathTrail({
       {path ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Up one folder"
+          accessibilityLabel={COPY.upOneFolder}
           onPress={() => onPath(parentPath(path))}
           style={styles.iconButton}
           testID="folder-up"
@@ -364,7 +258,7 @@ function Folder({
   onPath(path: string): void;
   onOpen(path: string): void;
 }) {
-  const up = path ? <Button kind="secondary" label="Up one folder" onPress={() => onPath(parentPath(path))} /> : undefined;
+  const up = path ? <Button kind="secondary" label={COPY.upOneFolder} onPress={() => onPath(parentPath(path))} /> : undefined;
   if (loaded.error) {
     const p = fileProblem(loaded.error, hostName, "folder");
     return <EmptyState glyph="/" title={p.title} body={p.body} action={up} />;
@@ -411,7 +305,7 @@ function SearchResults({
   }
   if (loaded.error) {
     const p = fileProblem(loaded.error, hostName, "folder");
-    return <EmptyState glyph="/" title={p.title} body={p.body} action={<Button kind="secondary" label="Try again" onPress={loaded.reload} />} />;
+    return <EmptyState glyph="/" title={p.title} body={p.body} action={<Button kind="secondary" label={COPY.tryAgain} onPress={loaded.reload} />} />;
   }
   if (!loaded.data) return <SkeletonRows />;
   const found = findFiles(loaded.data, query);
@@ -495,19 +389,6 @@ function FoundRow({ file, letter, onPress }: { file: FoundFile; letter: string |
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   tabular: { fontVariant: ["tabular-nums"] },
-  note: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: space.sm, marginHorizontal: space.lg, marginTop: space.xs, marginBottom: space.sm },
-  changesRow: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.md,
-    marginHorizontal: space.md,
-    marginTop: space.xs,
-    marginBottom: space.sm,
-    paddingHorizontal: space.md,
-    borderRadius: radius.md,
-  },
-  changesTitle: { flex: 1, fontFamily: fonts.sansMedium },
   pathBar: {
     height: 48,
     flexDirection: "row",
@@ -516,14 +397,14 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  iconButton: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
   crumbs: { alignItems: "center", paddingRight: space.sm },
   crumbsTop: { paddingLeft: space.md },
   crumb: { flexDirection: "row", alignItems: "center" },
   crumbButton: { height: 40, justifyContent: "center", paddingHorizontal: 3 },
   searchBox: { flex: 1, height: 36, marginLeft: space.sm, borderRadius: radius.md, paddingHorizontal: space.sm, justifyContent: "center" },
   searchInput: { padding: 0 },
-  cancel: { height: 44, paddingHorizontal: space.md, justifyContent: "center" },
+  cancel: { height: TAP, paddingHorizontal: space.md, justifyContent: "center" },
   cancelText: { fontFamily: fonts.sansMedium },
   hint: { padding: space.lg },
   row: {

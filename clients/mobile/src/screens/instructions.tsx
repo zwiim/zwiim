@@ -9,7 +9,9 @@ import { instructionScopes, loadInstructions, saveInstructions, type Instruction
 import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
 import { ChevronRight, Icon } from "../ui/icons";
-import { radius, space, type, useTheme } from "../ui/tokens";
+import { radius, space, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { COPY } from "../constants";
 
 export function InstructionsGroup({ live }: { live: boolean }) {
   const theme = useTheme();
@@ -45,7 +47,7 @@ export function InstructionsGroup({ live }: { live: boolean }) {
           <T color={theme.err} style={styles.flex} numberOfLines={2} testID="instructions-load-error">
             {loadError}
           </T>
-          <Button kind="secondary" label="Retry" onPress={() => setAttempt((n) => n + 1)} testID="instructions-retry" />
+          <Button kind="secondary" label={COPY.retry} onPress={() => setAttempt((n) => n + 1)} testID="instructions-retry" />
         </View>
       </>
     );

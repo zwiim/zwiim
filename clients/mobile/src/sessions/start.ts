@@ -1,7 +1,7 @@
 // Starting a session from the phone (DESIGN.md, Screen 4, New session): where
 // it runs, which agent, the options that agent offers, and the first prompt,
 // sent as one `session.start` the way Desktop sends it. The target is the
-// worktree chosen in Files, never quietly swapped for its root: a chosen
+// worktree last opened from Workspaces, never quietly swapped for its root: a chosen
 // worktree that was removed asks for another choice instead. Sessions never
 // run in a repository's root: chosen there, Start makes a new worktree first,
 // the way Desktop opens a repository.
@@ -36,7 +36,7 @@ export type StartTarget =
 /**
  * The workspace a new session starts in: the one chosen, while the host still
  * has it. Only when nothing was ever chosen does it default: to the worktree
- * Files shows, else a new worktree of the first root.
+ * last opened from Workspaces, else a new worktree of the first root.
  */
 export function startTarget(workspaces: readonly WorkspaceInfo[] | null, chosen: string | null): StartTarget {
   if (workspaces === null) return { kind: "loading" };

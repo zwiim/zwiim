@@ -4,6 +4,7 @@
 
 import { isClientError, type ActiveConnection, type CloudClient, type CloudHost, type ConnectionMode } from "@zwiim/sdk";
 import type { SecureStore } from "../platform/capabilities";
+import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
 export interface HostEntry {
   host_id: string;
@@ -56,10 +57,10 @@ export function hostName(host: { host_id: string; name: string | null }): string
 /** "5m ago", "2h ago", "3d ago". */
 export function ago(seconds: number, now: number): string {
   const d = Math.max(0, now - seconds);
-  if (d < 60) return "just now";
-  if (d < 3600) return `${Math.floor(d / 60)}m ago`;
-  if (d < 86_400) return `${Math.floor(d / 3600)}h ago`;
-  return `${Math.floor(d / 86_400)}d ago`;
+  if (d < SECONDS_PER_MINUTE) return "just now";
+  if (d < SECONDS_PER_HOUR) return `${Math.floor(d / SECONDS_PER_MINUTE)}m ago`;
+  if (d < SECONDS_PER_DAY) return `${Math.floor(d / SECONDS_PER_HOUR)}h ago`;
+  return `${Math.floor(d / SECONDS_PER_DAY)}d ago`;
 }
 
 /** The last host opened first; the rest keep their order. */

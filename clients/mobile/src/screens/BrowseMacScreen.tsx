@@ -30,8 +30,10 @@ import {
 import { addedWithoutWorktree } from "../host/workspace";
 import { currentHost } from "../services";
 import { Banner, Button, EmptyState, ScreenHeader, Sheet, SkeletonRows, T } from "../ui/components";
-import { fonts, radius, space, type, useTheme } from "../ui/tokens";
+import { fonts, radius, space, TAP, type } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
+import { COPY } from "../constants";
 
 export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<RootStack, "BrowseMac">) {
   const theme = useTheme();
@@ -47,7 +49,7 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
   const counted = large && samePath(large.path, path) ? large : null;
   const [naming, setNaming] = useState(false);
   const listing = useHostRead(homeText(path), () => currentHost.request("workspace.browse", { path }));
-  const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host", { screen: "Files" }));
+  const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host", { screen: "Workspaces" }));
   const open = (next: string[]) => {
     setError(null);
     setLarge(null);
@@ -81,7 +83,7 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
         const { workspace, worktreeError } = await currentHost.addWorkspaceAt(target, { allowLarge });
         // Added, but no worktree to show: stay and say why rather than land on an empty Files.
         if (worktreeError) setError(addedWithoutWorktree(worktreeError, workspace, hostName));
-        else navigation.popTo("Host", { screen: "Files" });
+        else navigation.popTo("Host", { screen: "Workspaces" });
       }
       setLarge(null);
     } catch (e) {
@@ -103,9 +105,9 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
         body={p.body}
         action={
           path.length ? (
-            <Button kind="secondary" label="Up one folder" onPress={() => open(upPath(path))} />
+            <Button kind="secondary" label={COPY.upOneFolder} onPress={() => open(upPath(path))} />
           ) : (
-            <Button kind="secondary" label="Try again" onPress={listing.reload} />
+            <Button kind="secondary" label={COPY.tryAgain} onPress={listing.reload} />
           )
         }
       />
@@ -154,7 +156,7 @@ export function BrowseMacScreen({ navigation, route }: NativeStackScreenProps<Ro
               </T>
               <View style={styles.actions}>
                 <View style={styles.flex}>
-                  <Button tall kind="secondary" label="Cancel" disabled={adding} onPress={() => setLarge(null)} testID="browse-large-cancel" />
+                  <Button tall kind="secondary" label={COPY.cancel} disabled={adding} onPress={() => setLarge(null)} testID="browse-large-cancel" />
                 </View>
                 <View style={styles.flex}>
                   <Button tall label="Add anyway" loading={adding} disabled={!live} onPress={() => void add(counted.path, true)} testID="browse-large-add" />
@@ -299,7 +301,7 @@ function UpRow({ onPress }: { onPress(): void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Up one folder"
+      accessibilityLabel={COPY.upOneFolder}
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
       testID="browse-up"
@@ -359,7 +361,7 @@ const styles = StyleSheet.create({
   tag: { borderRadius: radius.sm, paddingHorizontal: space.sm, paddingVertical: space.xxs },
   note: { paddingHorizontal: space.lg, paddingTop: space.sm },
   sheetHead: { gap: space.xxs },
-  input: { height: 44, borderRadius: radius.md, paddingHorizontal: space.md },
+  input: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md },
   bar: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.lg, paddingTop: space.sm },
   confirm: { gap: space.sm },
   actions: { flexDirection: "row", gap: space.sm },

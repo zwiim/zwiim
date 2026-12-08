@@ -165,3 +165,41 @@ describe("VaultPreferences", () => {
     await expect(prefs.setConnectionMode("bad id", "auto")).rejects.toThrow("Not a host id");
   });
 });
+
+describe("VaultPreferences appearance", () => {
+  it("reads the defaults from an empty vault", async () => {
+    const prefs = new VaultPreferences(new MapVault());
+    expect(await prefs.appearance()).toEqual({ theme: "system", highlight: "#39b5ef" });
+  });
+
+  it("keeps the theme and highlight across instances, highlight lowercased", async () => {
+    const vault = new MapVault();
+    await new VaultPreferences(vault).setAppearance({ theme: "light", highlight: "#FF7A1F" });
+    expect(await new VaultPreferences(vault).appearance()).toEqual({ theme: "light", highlight: "#ff7a1f" });
+  });
+
+  it("reads garbage as the defaults", async () => {
+    for (const raw of ["{not json", JSON.stringify({ theme: "blue", highlight: "red" })]) {
+      const vault = new MapVault();
+      await vault.setItemAsync("appearance", raw);
+      expect(await new VaultPreferences(vault).appearance()).toEqual({ theme: "system", highlight: "#39b5ef" });
+    }
+  });
+});
+
+describe("VaultPreferences side button", () => {
+  it("reads nothing kept as null and keeps a spot across instances", async () => {
+    const vault = new MapVault();
+    expect(await new VaultPreferences(vault).sideButton()).toBeNull();
+    await new VaultPreferences(vault).setSideButton(120);
+    expect(await new VaultPreferences(vault).sideButton()).toBe(120);
+  });
+
+  it("reads garbage as null", async () => {
+    for (const raw of ["abc", "-5", "NaN", "{}"]) {
+      const vault = new MapVault();
+      await vault.setItemAsync("side-button", raw);
+      expect(await new VaultPreferences(vault).sideButton()).toBeNull();
+    }
+  });
+});

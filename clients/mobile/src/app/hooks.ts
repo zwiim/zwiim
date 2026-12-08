@@ -1,22 +1,28 @@
 // React views of the app's services.
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { NavigationContext } from "@react-navigation/native";
+import { Keyboard, Platform } from "react-native";
 import {
   initialHostState,
   isClientError,
   type ConnectionMode,
   type HostState,
+  type HostStore,
   type KeepAwakeStatus,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { accountHosts, byLastUsed, type HostEntry } from "../account/hosts";
+import { throttledStore, type StoreSource } from "../host/throttle";
 import type { CurrentHostState } from "../host/current";
 import { currentWorkspace } from "../host/workspace";
 import type { TerminalScreen } from "../terminal/screen";
 import { pendingCount } from "../sessions/model";
 import { preferences, secureStore } from "../platform/native";
-import { auth, cloud, currentHost } from "../services";
+import type { AppearanceChoice } from "../platform/capabilities";
+import { appearance, auth, cloud, currentHost } from "../services";
 import { useAccount } from "./account";
+import { MS_PER_SECOND } from "../constants";
 
 /** The host being controlled, and its connection. */
 export function useCurrentHost(): CurrentHostState {
@@ -26,9 +32,47 @@ export function useCurrentHost(): CurrentHostState {
 const NO_HOST_STATE = initialHostState();
 const noSubscription = () => () => {};
 
+// Screens read the host store at most this often, so streamed text also shows at this pace: a streaming
+// session changes the store many times a second, and each change re-renders every screen reading it.
+const HOST_RENDER_INTERVAL_MS = 200;
+const throttledStores = new WeakMap<HostStore, StoreSource<HostState>>();
+
+function throttledHostStore(store: HostStore): StoreSource<HostState> {
+  let throttled = throttledStores.get(store);
+  if (!throttled) throttledStores.set(store, (throttled = throttledStore(store, HOST_RENDER_INTERVAL_MS)));
+  return throttled;
+}
+
+/**
+ * Whether this screen is the one shown; true outside a navigator. Off screen, a screen keeps what it last read of
+ * the host and its clocks stop: the host's stream would otherwise re-render screens no one sees.
+ */
+export function useOnScreen(): boolean {
+  const navigation = useContext(NavigationContext);
+  const [on, setOn] = useState(() => navigation?.isFocused() ?? true);
+  useEffect(() => {
+    if (!navigation) return;
+    setOn(navigation.isFocused());
+    const offFocus = navigation.addListener("focus", () => setOn(true));
+    const offBlur = navigation.addListener("blur", () => setOn(false));
+    return () => {
+      offFocus();
+      offBlur();
+    };
+  }, [navigation]);
+  return on;
+}
+
 function useHostSelector<T>(select: (state: HostState) => T): T {
   const { store } = useCurrentHost();
-  return useSyncExternalStore<T>(store?.subscribe ?? noSubscription, () => select(store?.getState() ?? NO_HOST_STATE));
+  const on = useOnScreen();
+  const source = store ? throttledHostStore(store) : null;
+  const last = useRef<{ value: T } | null>(null);
+  const read = () => {
+    if (on || !last.current) last.current = { value: select(source?.getState() ?? NO_HOST_STATE) };
+    return last.current.value;
+  };
+  return useSyncExternalStore<T>((on && source?.subscribe) || noSubscription, read);
 }
 
 /** The current host's workspaces, sessions and their live views. */
@@ -46,7 +90,7 @@ export function usePendingCount(): number {
   return useHostSelector(pendingCount);
 }
 
-/** The worktree Files shows: its changes, files and terminals. */
+/** The worktree last opened from Workspaces (New session's default). */
 export function useWorkspace(): WorkspaceInfo | null {
   const { workspaceId } = useCurrentHost();
   const workspaces = useHostSelector((s) => s.workspaces);
@@ -92,7 +136,11 @@ export function useHostRead<T>(key: string | null, load: () => Promise<T>): Load
   }, [key, live, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
   const mine = state.key === key;
-  return { data: mine ? state.data : null, error: mine ? state.error : null, loading: !mine || state.loading, reload };
+  // The same object while nothing changed, so a memoized view that takes it skips a re-render.
+  return useMemo(
+    () => ({ data: mine ? state.data : null, error: mine ? state.error : null, loading: !mine || state.loading, reload }),
+    [mine, state, reload],
+  );
 }
 
 /** A terminal's screen while `terminal_id` is set, streamed from the host. */
@@ -112,15 +160,16 @@ export function useTerminalScreen(terminal_id: string | null): TerminalScreen | 
   return screen;
 }
 
-/** The time in ms, ticking every second while `ticking`. */
+/** The time in ms, ticking every second while `ticking` and on screen. */
 export function useNow(ticking: boolean): number {
   const [now, setNow] = useState(Date.now);
+  const on = useOnScreen();
   useEffect(() => {
     setNow(Date.now());
-    if (!ticking) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    if (!ticking || !on) return;
+    const timer = setInterval(() => setNow(Date.now()), MS_PER_SECOND);
     return () => clearInterval(timer);
-  }, [ticking]);
+  }, [ticking, on]);
   return now;
 }
 
@@ -153,4 +202,27 @@ export function useAccountHosts() {
   }, [signedOut]);
 
   return { hosts, modes, loading, unreachable, load };
+}
+
+const subscribeAppearance = (listener: () => void) => appearance.subscribe(listener);
+const appearanceState = () => appearance.state;
+
+/** The Appearance settings: the theme and the needs-you highlight. */
+export function useAppearance(): AppearanceChoice {
+  return useSyncExternalStore(subscribeAppearance, appearanceState);
+}
+
+/** Whether the keyboard is up: the composer rides it; floating bars and buttons step aside. */
+export function useKeyboardShown(): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setShown(true));
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setShown(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return shown;
 }

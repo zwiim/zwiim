@@ -10,7 +10,9 @@ import { SignInCancelled, type Account } from "../account/auth";
 import { auth } from "../services";
 import { Button, T, useReduceMotion } from "../ui/components";
 import { Bot, Folder, Icon, Laptop, MessagesSquare } from "../ui/icons";
-import { fonts, radius, space, useTheme } from "../ui/tokens";
+import { fonts, radius, space } from "../ui/tokens";
+import { useTheme } from "../ui/theme";
+import { COPY } from "../constants";
 
 const RING = 276;
 const ORBIT_MS = 31_000;
@@ -70,7 +72,7 @@ export function SignInScreen({ onSignedIn }: { onSignedIn(account: Account): voi
           testID="sign-in"
           kind="inverse"
           tall
-          label="Continue with Google"
+          label={COPY.continueWithGoogle}
           leading={<GoogleMark />}
           onPress={() => void signIn()}
           loading={pending}
@@ -140,7 +142,7 @@ function Orbit() {
       x: r * 0.866,
       y: r / 2,
       icon: MessagesSquare,
-      // Muted while running: the needs-you color is the accent, so it would not show over it.
+      // Muted while running, so the needs-you color shows over it.
       color: theme.mut,
       over: { color: theme.need, opacity: sessionsNeed },
     },

@@ -8,7 +8,8 @@ import type { LucideIcon } from "lucide-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { T } from "./components";
 import { Check, ChevronRight, Icon } from "./icons";
-import { fonts, radius, space, useTheme } from "./tokens";
+import { fonts, radius, space } from "./tokens";
+import { useTheme } from "./theme";
 
 export interface Choice {
   value: string;

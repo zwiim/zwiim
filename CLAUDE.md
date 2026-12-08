@@ -10,6 +10,14 @@ other devices. Read `README.md` for the layout and `CONTRIBUTING.md` for checks.
 - Run the checks in `CONTRIBUTING.md` before calling work done.
 - Do not add speculative abstractions or future infrastructure.
 - Visual changes follow `DESIGN.md`.
+- **One place for shared values.** A string, number, color, key, limit or
+  other literal used in more than one place lives once in the package's
+  constants module, and every use references it. A literal used once stays
+  where it is used. When you touch code that repeats a literal, move it
+  there. Constants modules: mobile `clients/mobile/src/constants.ts`, with
+  design values (colors, type, spacing, motion) in `src/ui/tokens.ts`.
+  Desktop: `clients/desktop/src/constants.ts`, design values in
+  `src/styles.css`. Other packages: a `constants` module at their source root.
 
 ## Architecture rules
 
