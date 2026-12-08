@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 65 and turns delegation on and off", () => {
+    expect(CLIENT_REVISION).toBe(65);
+    expect(CLIENT_CAPABILITIES).toContain("settings.delegation");
+  });
+
   it("speaks revision 64 and draws the Agent UI shown in a session", () => {
-    expect(CLIENT_REVISION).toBe(64);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(64);
   });
 
   it("speaks revision 63 and reads the MCP Apps shown in a session", () => {
