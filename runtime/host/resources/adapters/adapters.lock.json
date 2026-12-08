@@ -1370,51 +1370,51 @@
       ]
     },
     "codex": {
-      "version": "2.4.0",
+      "version": "2.13.0",
       "entry": "node_modules/@agentclientprotocol/codex-acp/dist/index.js",
       "packages": [
         {
           "path": "node_modules/@agentclientprotocol/codex-acp",
           "name": "@agentclientprotocol/codex-acp",
-          "version": "2.4.0",
-          "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.4.0.tgz",
-          "integrity": "sha512-vpY1sFxVQ4t/5nq0XaiHOnXFitIhtaPEf+sVNSGxUuAS/c2p67o4PzW01vTsH88LH7tGRnv9N4WV4V8Jsag86A==",
+          "version": "2.13.0",
+          "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.13.0.tgz",
+          "integrity": "sha512-qOQd2/H2o7vILcjkSome6njdXgBym5wg8csZCucDuPzgyuy4zkLpuGjrgM+XvpkLEt7zEizXg8bMKOhXhsV4ZQ==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCICvrPIubxtmyefGuSG75I5B7RnCNC4Kb7fAAYPloK6cZAiEAlttrac/UWlfiKEr06v/l4IHRyFu5GBpCDLAOYf0CZ1o="
+            "sig": "MEQCIEMPjSN4H7TCnKAPH4Qch4YxANbE7VqjAQyOSLcMkGlEAiBsIAlPr0wv+M61Dtb9ojNbOAtm2armhibqtG4r5gyhJA=="
           }
         },
         {
           "path": "node_modules/@agentclientprotocol/sdk",
           "name": "@agentclientprotocol/sdk",
-          "version": "2.0.2",
-          "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.0.2.tgz",
-          "integrity": "sha512-jLywRB42hZMRMc4aUgt0uRjkY9FQnMdybv4XgLl+ddi75QuJn8Vbl0+CHcVHJDC0+WDfi1KQXRWtHaR5vp6gHw==",
+          "version": "2.12.1",
+          "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.12.1.tgz",
+          "integrity": "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCIQDQs4+RlQepcq3+xaE8PqUuE5UUdvcmRhmvHTOldXAvoQIgeKbP8kdjdcWlj4I4OKAigNQtaz5o2mZLWNctTjzX8a0="
+            "sig": "MEUCIQDC54TmrIZZF5MTfHS4xqtlc9iNjO8reJXmUkrAyBT4xQIgHk3y26eg9yF5wLY/TfQSld32LQkRt0vOWVnAAs2HdqE="
           }
         },
         {
           "path": "node_modules/@openai/codex",
           "name": "@openai/codex",
-          "version": "0.165.0",
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.165.0.tgz",
-          "integrity": "sha512-aiwtQVp2KBhJld966CuU5bVfQ46VNB4mNTl6giX3WGZdt4euI3tv2RUqJpnupPNA8DXHg2z+RoQ0Zfw87dy8Lw==",
+          "version": "0.172.0",
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0.tgz",
+          "integrity": "sha512-yHf/6wbw4Zvha2M2ylDhDrU9FgfKLYgV6xSzSjlz3gxQNsiVLkXo+fPGwBqvP0A5geLtZs9wAbq+1v7+ZVWJ0g==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCIDgQXNyMoHdrQOTPqD0AjgiKYEF2mjxr3QGjeFAhOte2AiEAwjIrVm2tLfWXygmb5sjjPG4wr7sfwzg9Oh46VW0bhcE="
+            "sig": "MEYCIQCJ0yv+HXnC78yjBtwFPFXQlPMMz4+ChlL7czlmIzzxqgIhAO0TBIxUsmoNZsmgPSAksiGHPthOR9F2TyujnlMV7OHv"
           }
         },
         {
           "path": "node_modules/@openai/codex-darwin-arm64",
           "name": "@openai/codex",
-          "version": "0.165.0-darwin-arm64",
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.165.0-darwin-arm64.tgz",
-          "integrity": "sha512-MQ/Z0Xw9v08DHunnzodi9NwA844MI3+RO72IM8o0Lr/UemnlEoBMCxpojstxX6mf5ZQwUrIg0yekDd9cFZ29hg==",
+          "version": "0.172.0-darwin-arm64",
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-darwin-arm64.tgz",
+          "integrity": "sha512-B239wE7pGeOmjylfqLymDIwuL4QgQR7pQZc5phHpZ3t8UVkno9AS3dNPEprm7AzZHw3kf2I6Uf+uOFfjGegELQ==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEYCIQDap65Shy2yaXo0RrnUlboKzlctA+iOWn7rzkIpoQjcXQIhAIXS8LgevA7XtafKsafJH9UJUTxsUCVTSvZbb1yNzO5g"
+            "sig": "MEQCIEM9xv/7nymYzeO1J7jf+IVofSMjgJXXiI4MCoUTpd6uAiBV+WQdKbygfFVIIDlz1FTMmnvim3ixaXD2uYjlubb36g=="
           },
           "os": [
             "darwin"
@@ -1426,12 +1426,12 @@
         {
           "path": "node_modules/@openai/codex-darwin-x64",
           "name": "@openai/codex",
-          "version": "0.165.0-darwin-x64",
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.165.0-darwin-x64.tgz",
-          "integrity": "sha512-mxMtlntnUq0Xb8rjvHph3Ws045Q82BLbeKRRdkN70Es9mho/D/Blh1ShZvzQOnsoeVw8lbV9fOLjW1vncoufKQ==",
+          "version": "0.172.0-darwin-x64",
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-darwin-x64.tgz",
+          "integrity": "sha512-hrL9NQwH9E0WqK8Yofqe6fipE1XDSXx/C2fwSOagXdTRcjYXOrfQ9fSCKaKZXr/xm43ATdsRSjGGAn8IJhGmhA==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCIQC3Y8wnBLiae7BFQ2y2VFzNknYuA5imH6ys4PNMJ3PhFAIgfgzzCcMoYsfA1KyPVPPsowOy8rpXt4cs/AoZcphyjKc="
+            "sig": "MEUCIQDBpIRj051/5v2RnHIoBRtTzU2XwXbAAsqP0g42kamhEAIgM7NZ6mxpJOv1FyzJApRDLWRVpdV7Y925RfKdS5JInSc="
           },
           "os": [
             "darwin"
@@ -1443,12 +1443,12 @@
         {
           "path": "node_modules/@openai/codex-linux-arm64",
           "name": "@openai/codex",
-          "version": "0.165.0-linux-arm64",
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.165.0-linux-arm64.tgz",
-          "integrity": "sha512-qdrYdcabxn3biX2qTtb/GuuMk20ZAQYxcmY7lHcp6CkAzyqsXbL0vIJFwWJr83/pNM+CUZH4YaTPns2kN7ZIfA==",
+          "version": "0.172.0-linux-arm64",
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-linux-arm64.tgz",
+          "integrity": "sha512-qLH5VdeTkPlknWgKkU11IlGMyyxKXp9vcj65libT3Zp4P3Kt7gEbK4YDXlDBqWtA09+fGnIUpWERs6BaNo86DA==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCIFYCRO+s7hPzdrQpYZ2Af1etNEh172t9JGA1vdrkOC/EAiEA+zO3bEzicfhsTeuZY6LbzzwxdzUhFbTLfM/KsW8tEZk="
+            "sig": "MEUCIQCvcKruzh0ImQtyJZN7Jh8jrmg0WctVVqZo2jDKNaodcQIgaxre+WmoQvi2gjz5ldPFoznKockGOAkSGF29ARcnrEM="
           },
           "os": [
             "linux"
@@ -1460,12 +1460,12 @@
         {
           "path": "node_modules/@openai/codex-linux-x64",
           "name": "@openai/codex",
-          "version": "0.165.0-linux-x64",
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.165.0-linux-x64.tgz",
-          "integrity": "sha512-FotDc7bVHwaommtsdDP8PPrH0a5IwC/t8H/LhdEcH4EBqgeYFRCtptiHcuwgvNRCLbTbOyFE/Ur6GzYCljgaSQ==",
+          "version": "0.172.0-linux-x64",
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-linux-x64.tgz",
+          "integrity": "sha512-YJq6Wz3PFXV5LZ0OQc3/o+gpM3pLmQ/8n8uM2zF/m0O/8zED+uSPT8Ln1KGRrqR8Q6eon9YdWlhueAunVTZ+eg==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCIQCy3pedV2yArTf6R1E+mHlzCl3Ot7wp99KLGrvgeF0X5QIgBZou6q8fXqw7mXDsXu953XMUViOMq5QCE5yCC9HvCw8="
+            "sig": "MEUCIQC6aqKrmczqZ7JvDq4xddeI4HnMq8Z3I/6pJZsmF2GZZwIgbZ8SVWDBVUbtd0cCZsF+O2m1joA8Q7YR3WUL0vkfNQU="
           },
           "os": [
             "linux"
@@ -1477,12 +1477,12 @@
         {
           "path": "node_modules/@openai/codex-win32-arm64",
           "name": "@openai/codex",
-          "version": "0.165.0-win32-arm64",
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.165.0-win32-arm64.tgz",
-          "integrity": "sha512-6HLE44VQECPITRZN85NCV/w268Fw/083VKe+5ReOKO9wlL6Kyq1j1mLP2vZ3rmr0goG/HOykrJpZZT0aUD1ntg==",
+          "version": "0.172.0-win32-arm64",
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-win32-arm64.tgz",
+          "integrity": "sha512-lO+hS8rLV3xS5ZZZCBVfPTAqpI1VENId12qhzZ1jNPUBSzKQBOGKs+GHNplak1RHXXXpgK9UHkPQ3A2IvQ8lJg==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCIQDGE5Tx+A9c4R9+VgtJfRuSDFbiiPv28UHwLyahrZwjBwIgbUYMiDtEcCEGBtag30al7j9lADFt8hG5OEbUkdQmtCw="
+            "sig": "MEQCIFVj1bsmrsN/yanKP/wqnD+pwuoueS9QYLQLDX9+uCFmAiAXzewryW02GjBUFWAYO8EgS1ZjbyjTidp+lt2lWHghRQ=="
           },
           "os": [
             "win32"
@@ -1494,12 +1494,12 @@
         {
           "path": "node_modules/@openai/codex-win32-x64",
           "name": "@openai/codex",
-          "version": "0.165.0-win32-x64",
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.165.0-win32-x64.tgz",
-          "integrity": "sha512-f5LMyugPSnAovnTnR1N+SNHSTfWZ+ym5A4H3zZHz/zhuMGMGZD8IxUdlSUlEbiENYyPXrJ8G3Jh+CLyzTfQB6Q==",
+          "version": "0.172.0-win32-x64",
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-win32-x64.tgz",
+          "integrity": "sha512-48pULjlTwpBZ/TfbOnpnmloHaTQAYELbaiKHEX7qmrtLFIcnPigaNN3omyetPdAuvrRXrmNFRlKfvQme19ZmRA==",
           "signature": {
             "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
-            "sig": "MEUCIH+ELyye55ksPS/5NNJeR60QhcPj9kn0OC61MvzN2099AiEAmUom0/RQAIGQBam/wyVlHMSZrKGgAOZJlzVnNPHwlaY="
+            "sig": "MEQCIAaDddrCKYvHlRGDyiIu7eU5Cs7q3SPg6txSFszaKMRSAiAjtdMz7BLB2D0FO9YKn3BBRNLmuo0HJti60Y8ECfol0w=="
           },
           "os": [
             "win32"
@@ -1522,12 +1522,12 @@
         {
           "path": "node_modules/cross-spawn",
           "name": "cross-spawn",
-          "version": "7.0.6",
-          "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
-          "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+          "version": "7.1.2",
+          "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
+          "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
           "signature": {
-            "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
-            "sig": "MEUCIQCdXEXhFHQR/UhPwcpnO2Gp3L2/lh5roLTkR5Ozu5uwfQIgHOjOf19lt7Lxdfxw8kjmcjbwtpwAMrLNvYJqvlfkVss="
+            "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+            "sig": "MEUCIQC3XHjP0z5KaGuIaP0DFA3aFcKcwwvUe8ueu+PK4wt7xQIgXm72dDhHuXFedP8ggDzfYVSNhDmy2S2cm/bUof8n6zQ="
           }
         },
         {

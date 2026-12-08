@@ -109,6 +109,12 @@ pub struct TokenEntry {
     /// --connector`). Only such a token is answered the connector frames,
     /// and only for that connector.
     pub connector: Option<String>,
+    /// The tool groups the companion was launched with (`--features`). The
+    /// companion lists only those, but the agent can reach this socket with
+    /// the token itself (Codex hands its shell commands the token in
+    /// `CODEX_CONFIG`), so `Some` makes the Host refuse the rest. `None`
+    /// leaves each arm's own checks.
+    pub groups: Option<crate::acp::delegation::companion::CompanionFeatures>,
 }
 
 #[derive(Default)]
@@ -550,6 +556,10 @@ impl DelegationListener {
             write_frame(conn, &refusal).await?;
             return Ok(());
         }
+        if let Some(refusal) = self.group_refusal(&msg).await {
+            write_frame(conn, &refusal).await?;
+            return Ok(());
+        }
         let resp = match msg {
             // Untokened on purpose — see `BrokerMessage::Ping`. Answered before
             // anything else is touched so the probe measures the serve path and
@@ -881,6 +891,27 @@ impl DelegationListener {
             outcome: serde_json::json!({
                 "error": "lockdown_refused",
                 "note": crate::automation::lockdown::LOCKDOWN_REFUSAL,
+            }),
+        })
+    }
+
+    /// The refusal for a call outside the tool groups its token was launched
+    /// with (see [`TokenEntry::groups`]). `None` lets the call through: no
+    /// token, a token bound to no groups, or a call in one of them.
+    async fn group_refusal(&self, msg: &BrokerMessage) -> Option<BrokerResponse> {
+        let entry = self.tokens.lookup(broker_token(msg)?).await?;
+        let groups = entry.groups?;
+        if group_allows(&groups, msg) {
+            return None;
+        }
+        tracing::warn!(
+            "[delegation] refusing a call outside its tool groups for connection {}",
+            entry.parent_connection_id
+        );
+        Some(BrokerResponse {
+            outcome: serde_json::json!({
+                "error": "group_refused",
+                "note": "Refused: this tool is turned off for this session.",
             }),
         })
     }
@@ -1496,6 +1527,50 @@ fn broker_token(msg: &BrokerMessage) -> Option<&str> {
         BrokerMessage::ConnectorWatch(r) => &r.token,
         BrokerMessage::ConnectorCall(r) => &r.token,
     })
+}
+
+/// Whether a broker message falls in one of `groups`, by the tool it serves
+/// and the companion's own rule ([`CompanionFeatures::allows_tool`]). No group
+/// gates a cancel of a call already running, nor the engine and connector
+/// frames, which their own checks hold. Every variant is named, so a new one
+/// has to be placed.
+fn group_allows(
+    groups: &crate::acp::delegation::companion::CompanionFeatures,
+    msg: &BrokerMessage,
+) -> bool {
+    let tool = match msg {
+        BrokerMessage::Call(_) => "delegate_to_agent",
+        BrokerMessage::Status(_) => "get_delegation_status",
+        BrokerMessage::CancelTask(_) => "cancel_delegation",
+        BrokerMessage::ResumeTask(_) => "resume_delegation",
+        BrokerMessage::Feedback(_) | BrokerMessage::CommitFeedback(_) => "check_user_feedback",
+        BrokerMessage::Ask(_) => "ask_user_question",
+        BrokerMessage::SessionInfo(_) => "get_session_info",
+        BrokerMessage::TaskProgress(_) => "task_progress",
+        BrokerMessage::TaskComplete(_) => "task_complete",
+        BrokerMessage::UpdateProgress(_) => "update_progress",
+        BrokerMessage::ShowUi(_) => "show_ui",
+        BrokerMessage::CreateAutomation(_) => "create_automation",
+        BrokerMessage::CreateWorkTask(_) => "create_work_task",
+        BrokerMessage::Git(_) => return groups.git,
+        BrokerMessage::BrowserTabs(_)
+        | BrokerMessage::BrowserSnapshot(_)
+        | BrokerMessage::BrowserAct(_)
+        | BrokerMessage::BrowserConsole(_)
+        | BrokerMessage::BrowserCapture(_)
+        | BrokerMessage::BrowserEval(_)
+        | BrokerMessage::BrowserTabOp(_) => {
+            return engine_tool(msg).is_some_and(|tool| groups.allows_tool(tool))
+        }
+        BrokerMessage::Ping
+        | BrokerMessage::Cancel(_)
+        | BrokerMessage::PlaybookResult(_)
+        | BrokerMessage::PlaybookAttach(_)
+        | BrokerMessage::ConnectorTools(_)
+        | BrokerMessage::ConnectorWatch(_)
+        | BrokerMessage::ConnectorCall(_) => return true,
+    };
+    groups.allows_tool(tool)
 }
 
 /// The tool a broker message serves, by the name a session profile lists.
@@ -2483,6 +2558,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -2509,6 +2585,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -2536,6 +2613,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -2569,6 +2647,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -2645,6 +2724,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -2797,6 +2877,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -2903,6 +2984,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -2952,6 +3034,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3065,6 +3148,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3134,6 +3218,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3145,6 +3230,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3156,6 +3242,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3196,6 +3283,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3275,6 +3363,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3325,6 +3414,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3368,6 +3458,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3438,6 +3529,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/repo/app"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3487,6 +3579,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/repo/app"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3566,6 +3659,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3681,6 +3775,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3740,6 +3835,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3794,6 +3890,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3887,6 +3984,59 @@ pub(crate) mod tests {
         );
     }
 
+    /// A person's session token reaches only the tool groups its companion
+    /// was launched with. The agent can read the token (Codex hands it to its
+    /// shell commands) and talk to the socket itself, so the Host refuses a
+    /// withheld group, such as Git under the agent's own sandbox.
+    #[tokio::test]
+    async fn a_token_reaches_only_its_tool_groups() {
+        use crate::acp::delegation::companion::CompanionFeatures;
+        let tokens = Arc::new(TokenRegistry::default());
+        for (token, groups) in [
+            ("browser-only", Some(CompanionFeatures::parse(Some("browser,progress")))),
+            ("unbound", None),
+        ] {
+            tokens
+                .register(
+                    token.into(),
+                    TokenEntry {
+                        parent_connection_id: format!("conn-{token}"),
+                        working_dir: PathBuf::from("/tmp"),
+                        engine: None,
+                        connector: None,
+                        groups,
+                    },
+                )
+                .await;
+        }
+        let listener = make_browser_listener(tokens, Arc::new(StubBrowser::default()));
+        let session_info = |token: &str| {
+            BrokerMessage::SessionInfo(
+                serde_json::from_value(serde_json::json!({ "token": token, "session_id": 1 }))
+                    .unwrap(),
+            )
+        };
+        let tabs = |token: &str| BrokerMessage::BrowserTabs(BrokerBrowserTabsRequest { token: token.into() });
+
+        // A group it was launched with reaches its arm.
+        let listed = browser_round_trip(listener.clone(), tabs("browser-only")).await;
+        assert_ne!(listed.outcome["error"], "group_refused");
+        // Any other is refused before it runs, whatever the companion listed.
+        for msg in [
+            session_info("browser-only"),
+            BrokerMessage::Git(BrokerGitRequest {
+                token: "browser-only".into(),
+                op: crate::git_harness::GitOp::Status,
+            }),
+        ] {
+            let resp = browser_round_trip(listener.clone(), msg).await;
+            assert_eq!(resp.outcome["error"], "group_refused", "{:?}", resp.outcome);
+        }
+        // A token bound to no groups is left to the arms.
+        let resp = browser_round_trip(listener.clone(), session_info("unbound")).await;
+        assert_ne!(resp.outcome["error"], "group_refused");
+    }
+
     /// An engine session's token reaches only the tools of its kind's
     /// profile (automation spec 10.8); everything else is refused by the
     /// Host before any browser or broker hears of it, whatever the companion
@@ -3905,6 +4055,7 @@ pub(crate) mod tests {
                         working_dir: PathBuf::from("/tmp"),
                         engine: Some(EngineLaunch { kind, attempt: None }),
                         connector: None,
+                        groups: None,
                     },
                 )
                 .await;
@@ -3980,6 +4131,7 @@ pub(crate) mod tests {
                         attempt: None,
                     }),
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -3991,6 +4143,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -4048,6 +4201,7 @@ pub(crate) mod tests {
             working_dir: PathBuf::from("/tmp"),
             engine,
             connector: None,
+            groups: None,
         };
         tokens.register("person".into(), entry(None)).await;
         let engine = EngineLaunch {
@@ -4135,6 +4289,7 @@ pub(crate) mod tests {
             working_dir: PathBuf::from("/tmp"),
             engine: None,
             connector,
+            groups: None,
         };
         tokens
             .register("proxy".into(), entry(Some(created.id.clone())))
@@ -4256,6 +4411,7 @@ pub(crate) mod tests {
                         attempt: Some(ItemAttempt { item_id: 7, epoch: 2 }),
                     }),
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -4595,6 +4751,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -4668,6 +4825,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -4716,6 +4874,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -4783,6 +4942,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;
@@ -4864,6 +5024,7 @@ pub(crate) mod tests {
                     working_dir: PathBuf::from("/elsewhere"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;

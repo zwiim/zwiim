@@ -802,6 +802,7 @@ mod tests {
                         working_dir: std::path::PathBuf::from("/tmp"),
                         engine: None,
                         connector: None,
+                        groups: None,
                     },
                 )
                 .await;
@@ -814,6 +815,7 @@ mod tests {
                     working_dir: std::path::PathBuf::from("/tmp"),
                     engine: None,
                     connector: None,
+                    groups: None,
                 },
             )
             .await;

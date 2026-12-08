@@ -1726,9 +1726,15 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             // `workspace-write` (1.x's "ask for approval" `read-only`), `agent`
             // and `agent-full-access`; `normal` now lands on `workspace-write`.
             // No `engines.node`, so the 20.0.0 floor stays.
+            //
+            // 2.13.0: `@openai/codex` ^0.165.0 → ^0.172.0. It merges
+            // `CODEX_CONFIG`'s `mcp_servers` with the ACP servers by name (2.4.0
+            // dropped them when any ACP server came too), which is how Codex gets
+            // zwiim-mcp with its tools listed directly
+            // (`apply_codex_mcp_servers_policy`).
             distribution: AgentDistribution::Npx {
-                version: "2.4.0",
-                package: "@agentclientprotocol/codex-acp@2.4.0",
+                version: "2.13.0",
+                package: "@agentclientprotocol/codex-acp@2.13.0",
                 cmd: "codex-acp",
                 args: &[],
                 env: &[],
@@ -2950,8 +2956,8 @@ mod tests {
         );
         assert_npx_version(
             AgentType::Codex,
-            "2.4.0",
-            "@agentclientprotocol/codex-acp@2.4.0",
+            "2.13.0",
+            "@agentclientprotocol/codex-acp@2.13.0",
             Some("20.0.0"),
         );
         assert_npx_version(AgentType::Pi, "0.0.33", "pi-acp@0.0.33", Some("22.0.0"));

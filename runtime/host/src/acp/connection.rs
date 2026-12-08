@@ -1138,6 +1138,56 @@ fn apply_codex_instructions_policy(
     ));
 }
 
+/// Codex's `zwiim-mcp`, as a server in `CODEX_CONFIG` instead of an ACP
+/// `mcpServers` entry. Codex hides every MCP tool from the model behind its
+/// `exec` tool (`tool_search_always_defer_mcp_tools`, always on since Codex
+/// 0.164), so the model never finds Zwiim's tools. A server's
+/// `omit_tools_from = ["code_mode", "deferred"]` lists them directly, and only
+/// Codex's own config carries it: codex-acp forwards an ACP server as command,
+/// args and env alone. codex-acp merges these servers with the ACP ones by
+/// name (2.13.0; 2.4.0 dropped them when any ACP server came too). A
+/// `zwiim-mcp` the user put in their own `CODEX_CONFIG` wins, and a
+/// `CODEX_CONFIG` that is not a JSON object is left as it is.
+///
+/// Codex's shell commands inherit `CODEX_CONFIG`, token included. The Host
+/// refuses that token everything outside its tool groups
+/// (`TokenEntry::groups`), so reading it gains the agent nothing.
+fn apply_codex_mcp_servers_policy(
+    agent_type: AgentType,
+    merged: &mut Vec<(String, String)>,
+    companion: Option<&CompanionLaunch>,
+) {
+    const KEY: &str = "CODEX_CONFIG";
+    if agent_type != AgentType::Codex {
+        return;
+    }
+    let Some(companion) = companion else { return };
+    let mut config = match merged.iter().rev().find(|(k, _)| k == KEY) {
+        Some((_, raw)) => match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => return,
+        },
+        None => serde_json::Map::new(),
+    };
+    let servers = config
+        .entry("mcp_servers")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let Some(servers) = servers.as_object_mut() else { return };
+    if servers.contains_key("zwiim-mcp") {
+        return;
+    }
+    servers.insert(
+        "zwiim-mcp".to_string(),
+        serde_json::json!({
+            "command": companion.binary.to_string_lossy(),
+            "args": companion.args,
+            "omit_tools_from": ["code_mode", "deferred"],
+        }),
+    );
+    merged.retain(|(k, _)| k != KEY);
+    merged.push((KEY.to_string(), serde_json::Value::Object(config).to_string()));
+}
+
 /// Where an OpenCode launch keeps Zwiim's session instructions: a file in the
 /// launch's scratch directory, which lives as long as the agent process.
 const OPENCODE_INSTRUCTIONS_FILE: &str = "zwiim-instructions.md";
@@ -2014,6 +2064,8 @@ async fn build_agent(
     instructions: Option<&str>,
     stderr_tail: &Arc<StderrTail>,
     scratch: Option<&Path>,
+    // Codex only: its companion, which goes in `CODEX_CONFIG`.
+    codex_companion: Option<&CompanionLaunch>,
 ) -> Result<AcpAgent, AcpError> {
     // A conversation can outlive the custom-agent definition it was started
     // with (the user deleted it in settings). `get_agent_meta` cannot report
@@ -2089,6 +2141,7 @@ async fn build_agent(
                     .and(crate::commands::acp::codex_config_string("developer_instructions"))
                     .as_deref(),
             );
+            apply_codex_mcp_servers_policy(agent_type, &mut merged_env, codex_companion);
             if QODER_NATIVE_INSTRUCTIONS {
                 apply_qoder_instructions_policy(agent_type, &mut merged_env, instructions);
             }
@@ -2580,6 +2633,33 @@ pub async fn spawn_agent_connection(
     if agent_type == AgentType::Codex {
         crate::agent_auth::keep_codex_key_in_memory(&mut runtime_env);
     }
+    // Whether Zwiim hosts the `fs/*` + `terminal/*` channels at all, or hands
+    // them back to the agent so the agent's OWN sandbox covers them (#436).
+    // Resolved here for the same reason as `fs_policy` below: it reads the full
+    // per-agent `runtime_env`, which does not survive into `run_connection`.
+    // Codex's companion needs it even earlier, before the process starts.
+    let host_tools = HostToolsPolicy::from_env(&runtime_env);
+    // Task-engine launches (owner label "work_task") carry the
+    // task_progress / task_complete tool group.
+    let tasks_enabled = owner_window_label == "work_task";
+    // Codex reads its companion from `CODEX_CONFIG`, set when the process
+    // starts (`apply_codex_mcp_servers_policy`), so it is launched here and
+    // not at session start like everyone else's.
+    let codex_companion = match delegation_injection.as_ref() {
+        Some(inj) if agent_type == AgentType::Codex => {
+            launch_companion(
+                inj,
+                &connection_id,
+                &launch_cwd,
+                tasks_enabled,
+                host_tools,
+                engine,
+                locate_zwiim_mcp_binary,
+            )
+            .await
+        }
+        _ => None,
+    };
     // The harness's instructions for this connection, built once and shared
     // by every way its session opens (new, load, resume, fork).
     let user = delegation_injection
@@ -2643,6 +2723,7 @@ pub async fn spawn_agent_connection(
         instructions.as_deref(),
         &stderr_tail,
         scratch.as_ref().map(|s| s.path()),
+        codex_companion.as_ref(),
     )
     .await
     {
@@ -2652,6 +2733,10 @@ pub async fn spawn_agent_connection(
             // it. Hand the directory back here or it waits for a sweep.
             if let Some(scratch) = scratch {
                 scratch.release();
+            }
+            // Nor will a session ever record Codex's token to revoke.
+            if let (Some(inj), Some(companion)) = (&delegation_injection, &codex_companion) {
+                inj.tokens.revoke(&companion.injection.token).await;
             }
             return Err(e);
         }
@@ -2699,12 +2784,6 @@ pub async fn spawn_agent_connection(
     // relocation like `GROK_HOME` must move the allowed root along with the
     // agent's state. Uses the same `launch_cwd` the process and ACP session get.
     let fs_policy = FsAccessPolicy::from_env(&launch_cwd, agent_type, &runtime_env);
-
-    // Whether Zwiim hosts the `fs/*` + `terminal/*` channels at all, or hands
-    // them back to the agent so the agent's OWN sandbox covers them (#436).
-    // Resolved here for the same reason as `fs_policy`: it reads the full
-    // per-agent `runtime_env`, which does not survive into `run_connection`.
-    let host_tools = HostToolsPolicy::from_env(&runtime_env);
 
     // Whether Codex has an API key to sign in with; read here for the same
     // reason as `host_tools` (see `codex_api_key_sign_in`).
@@ -2784,6 +2863,9 @@ pub async fn spawn_agent_connection(
         connections: cleanup_connections,
         connection_id: cleanup_connection_id,
     };
+    // Codex's token exists before any session records it, so teardown
+    // revokes it by name too, even when the connection never got that far.
+    let codex_token = codex_companion.as_ref().map(|c| c.injection.token.clone());
     let connection_thread = std::thread::Builder::new()
         .name(format!("acp-conn-{conn_id}"))
         .stack_size(ACP_CONNECTION_STACK_SIZE)
@@ -2810,6 +2892,8 @@ pub async fn spawn_agent_connection(
             codex_api_key,
             stderr_tail,
             instructions,
+            codex_companion,
+            tasks_enabled,
         )
         .await;
 
@@ -2823,6 +2907,9 @@ pub async fn spawn_agent_connection(
                 snap.delegation_token.clone()
             };
             if let Some(tok) = token {
+                inj.tokens.revoke(&tok).await;
+            }
+            if let Some(tok) = codex_token {
                 inj.tokens.revoke(&tok).await;
             }
             // Its connector proxies' tokens, and what it was allowed.
@@ -5587,11 +5674,102 @@ fn companion_features_arg(flags: CompanionFeatureFlags) -> Option<String> {
 /// Outcome of injecting the `zwiim-mcp` companion: the per-launch token to
 /// stash for revocation, plus whether the `check_user_feedback` tool was exposed
 /// to this agent (so the session can gate submit + UI on its real capability).
+#[derive(Clone)]
 struct CompanionInjection {
     token: String,
     feedback_available: bool,
     /// Whether the `delegate_to_agent` tool group was exposed this launch.
     delegation_enabled: bool,
+}
+
+/// A launched `zwiim-mcp` companion: its command line, and what the session
+/// records of it. Every agent but Codex gets it as an ACP `mcpServers` entry;
+/// Codex gets it in `CODEX_CONFIG` (`apply_codex_mcp_servers_policy`), built
+/// before the process starts.
+#[derive(Clone)]
+struct CompanionLaunch {
+    binary: PathBuf,
+    args: Vec<String>,
+    injection: CompanionInjection,
+}
+
+/// The tool groups to expose in a companion launch, and the agents the user
+/// switched off (for `delegate_to_agent`'s enum).
+async fn companion_feature_flags(
+    injection: &DelegationInjection,
+    parent_connection_id: &str,
+    tasks_enabled: bool,
+    host_tools: HostToolsPolicy,
+    engine: Option<crate::automation::lockdown::EngineLaunch>,
+) -> (CompanionFeatureFlags, Vec<String>) {
+    // An engine launch takes its tools from its session kind alone, never
+    // from the person's switches (automation spec 10.8.3).
+    if let Some(launch) = engine {
+        return (engine_feature_flags(launch.kind), Vec::new());
+    }
+    // zwiim-mcp carries BOTH the delegation tools and the live-feedback tool.
+    // Inject it when EITHER feature is enabled; the `--features` arg tells the
+    // companion which tool groups to expose so a disabled feature's tools never
+    // surface to the LLM. (Historically this was gated on delegation alone.)
+    // `tasks_enabled` is per-spawn: true only for task-engine launches, which
+    // must get their reporting tools regardless of the settings toggles.
+    let feedback_enabled = injection.feedback.is_enabled().await;
+    let authoring = injection.authoring.snapshot().await;
+    // Delegation is a THIRD door into the same room as `fs/*` and `terminal/*`:
+    // `delegate_to_agent` has Zwiim spawn a second agent — in Zwiim's process
+    // tree, under ITS own (by default `Default`) policy — and hand its output
+    // back. A sandboxed agent that cannot read `.env` itself would just ask a
+    // sibling to read it. That defeats the boundary this switch advertises, for
+    // the same reason withholding only one of fs/terminal would, so `agent`
+    // withholds this group too. The other groups stay: they surface Zwiim's own
+    // state (feedback, ask, session info, task reporting), not arbitrary file
+    // or command execution on the user's machine.
+    let delegation_configured = injection.broker.config_snapshot().await.enabled;
+    let delegation_enabled = delegation_configured && host_tools.hosts_channels();
+    if delegation_configured && !delegation_enabled {
+        // The one combination that looks like a bug from the settings UI: the
+        // multi-agent switch reads "on" and the tools are still absent. Say so
+        // once per launch, naming the knob, so the log answers the question the
+        // user actually asks ("why did delegate_to_agent disappear?").
+        tracing::info!(
+            "[delegation] multi-agent delegation is enabled in settings but withheld from \
+             connection {parent_connection_id}: {HOST_TOOLS_ENV}=agent hands fs/terminal back \
+             to this agent, and delegate_to_agent would route the same work through Zwiim \
+             anyway. Turn that per-agent switch off to restore the delegation tools."
+        );
+    }
+    // Which agents the user switched off, so the companion's advertised enum
+    // tracks the live toggle. One indexed query, skipped outright when
+    // delegation is off, and it fails open: the spawn-time disabled check is
+    // the hard gate either way.
+    let disabled = if delegation_enabled {
+        injection.agent_availability.disabled_agent_wire_slugs().await
+    } else {
+        Vec::new()
+    };
+    let flags = CompanionFeatureFlags {
+        delegation: delegation_enabled,
+        feedback: feedback_enabled,
+        ask: injection.ask.is_enabled().await,
+        sessions: injection.sessions.is_enabled().await,
+        tasks: tasks_enabled,
+        automations: authoring.automations_enabled,
+        taskboard: authoring.work_tasks_enabled,
+        // The Host browser's tabs (design 10.2).
+        browser: injection.browser.is_enabled().await,
+        browser_eval: cfg!(feature = "tauri-runtime")
+            && injection.browser.is_eval_enabled().await,
+        // The Git Harness runs git and gh on the user's machine, outside an
+        // agent's own sandbox, so `agent` withholds it for the same reason it
+        // withholds delegation.
+        git: host_tools.hosts_channels(),
+        // Step progress is what keeps the user out of the dark while any agent
+        // works, whatever the agent and whatever its sandbox.
+        progress: true,
+        // Agent UI only draws in the person's own chat, like progress.
+        ui: true,
+    };
+    (flags, disabled)
 }
 
 async fn inject_zwiim_mcp(
@@ -5602,7 +5780,13 @@ async fn inject_zwiim_mcp(
     tasks_enabled: bool,
     host_tools: HostToolsPolicy,
     engine: Option<crate::automation::lockdown::EngineLaunch>,
+    // Codex's companion, launched before the process started and handed to
+    // it in `CODEX_CONFIG`: nothing goes on the wire, the session records it.
+    prelaunched: Option<&CompanionLaunch>,
 ) -> Option<CompanionInjection> {
+    if let Some(launch) = prelaunched {
+        return Some(launch.injection.clone());
+    }
     inject_zwiim_mcp_with_binary_locator(
         servers,
         injection,
@@ -5629,75 +5813,40 @@ async fn inject_zwiim_mcp_with_binary_locator<F>(
 where
     F: FnOnce() -> Option<PathBuf>,
 {
-    // An engine launch takes its tools from its session kind alone, never
-    // from the person's switches (automation spec 10.8.3).
-    let (flags, disabled) = if let Some(launch) = engine {
-        (engine_feature_flags(launch.kind), Vec::new())
-    } else {
-        // zwiim-mcp carries BOTH the delegation tools and the live-feedback tool.
-        // Inject it when EITHER feature is enabled; the `--features` arg tells the
-        // companion which tool groups to expose so a disabled feature's tools never
-        // surface to the LLM. (Historically this was gated on delegation alone.)
-        // `tasks_enabled` is per-spawn: true only for task-engine launches, which
-        // must get their reporting tools regardless of the settings toggles.
-        let feedback_enabled = injection.feedback.is_enabled().await;
-        let authoring = injection.authoring.snapshot().await;
-        // Delegation is a THIRD door into the same room as `fs/*` and `terminal/*`:
-        // `delegate_to_agent` has Zwiim spawn a second agent — in Zwiim's process
-        // tree, under ITS own (by default `Default`) policy — and hand its output
-        // back. A sandboxed agent that cannot read `.env` itself would just ask a
-        // sibling to read it. That defeats the boundary this switch advertises, for
-        // the same reason withholding only one of fs/terminal would, so `agent`
-        // withholds this group too. The other groups stay: they surface Zwiim's own
-        // state (feedback, ask, session info, task reporting), not arbitrary file
-        // or command execution on the user's machine.
-        let delegation_configured = injection.broker.config_snapshot().await.enabled;
-        let delegation_enabled = delegation_configured && host_tools.hosts_channels();
-        if delegation_configured && !delegation_enabled {
-            // The one combination that looks like a bug from the settings UI: the
-            // multi-agent switch reads "on" and the tools are still absent. Say so
-            // once per launch, naming the knob, so the log answers the question the
-            // user actually asks ("why did delegate_to_agent disappear?").
-            tracing::info!(
-                "[delegation] multi-agent delegation is enabled in settings but withheld from \
-                 connection {parent_connection_id}: {HOST_TOOLS_ENV}=agent hands fs/terminal back \
-                 to this agent, and delegate_to_agent would route the same work through Zwiim \
-                 anyway. Turn that per-agent switch off to restore the delegation tools."
-            );
-        }
-        // Which agents the user switched off, so the companion's advertised enum
-        // tracks the live toggle. One indexed query, skipped outright when
-        // delegation is off, and it fails open: the spawn-time disabled check is
-        // the hard gate either way.
-        let disabled = if delegation_enabled {
-            injection.agent_availability.disabled_agent_wire_slugs().await
-        } else {
-            Vec::new()
-        };
-        let flags = CompanionFeatureFlags {
-            delegation: delegation_enabled,
-            feedback: feedback_enabled,
-            ask: injection.ask.is_enabled().await,
-            sessions: injection.sessions.is_enabled().await,
-            tasks: tasks_enabled,
-            automations: authoring.automations_enabled,
-            taskboard: authoring.work_tasks_enabled,
-            // The Host browser's tabs (design 10.2).
-            browser: injection.browser.is_enabled().await,
-            browser_eval: cfg!(feature = "tauri-runtime")
-                && injection.browser.is_eval_enabled().await,
-            // The Git Harness runs git and gh on the user's machine, outside an
-            // agent's own sandbox, so `agent` withholds it for the same reason it
-            // withholds delegation.
-            git: host_tools.hosts_channels(),
-            // Step progress is what keeps the user out of the dark while any agent
-            // works, whatever the agent and whatever its sandbox.
-            progress: true,
-            // Agent UI only draws in the person's own chat, like progress.
-            ui: true,
-        };
-        (flags, disabled)
-    };
+    let launch = launch_companion(
+        injection,
+        parent_connection_id,
+        working_dir,
+        tasks_enabled,
+        host_tools,
+        engine,
+        locate_binary,
+    )
+    .await?;
+    servers.push(McpServer::Stdio(
+        McpServerStdio::new("zwiim-mcp", launch.binary).args(launch.args),
+    ));
+    Some(launch.injection)
+}
+
+/// Decide a companion's tool groups, register its token and build its
+/// command line. `None` when there is nothing to launch: no group enabled
+/// (outside an engine session) or no binary.
+async fn launch_companion<F>(
+    injection: &DelegationInjection,
+    parent_connection_id: &str,
+    working_dir: &Path,
+    tasks_enabled: bool,
+    host_tools: HostToolsPolicy,
+    engine: Option<crate::automation::lockdown::EngineLaunch>,
+    locate_binary: F,
+) -> Option<CompanionLaunch>
+where
+    F: FnOnce() -> Option<PathBuf>,
+{
+    let (flags, disabled) =
+        companion_feature_flags(injection, parent_connection_id, tasks_enabled, host_tools, engine)
+            .await;
     // `None` (no feature enabled) short-circuits BEFORE the binary lookup, the
     // token registration and the server append: there is no companion to launch,
     // and looking for a binary we would never use would also emit the "binary
@@ -5709,7 +5858,7 @@ where
         (None, Some(_)) => String::new(),
         (None, None) => return None,
     };
-    let Some(binary_path) = locate_binary() else {
+    let Some(binary) = locate_binary() else {
         tracing::warn!(
             "[delegation][WARN] zwiim-mcp companion binary not found (checked ZWIIM_MCP_BIN, \
              exe sibling, and PATH); skipping delegate_to_agent / check_user_feedback / \
@@ -5735,10 +5884,15 @@ where
                 working_dir: working_dir.to_path_buf(),
                 engine,
                 connector: None,
+                // An engine session's profile is held by its own check.
+                groups: engine.is_none().then(|| {
+                    crate::acp::delegation::companion::CompanionFeatures::parse(Some(
+                        &features_arg,
+                    ))
+                }),
             },
         )
         .await;
-    let mut server = McpServerStdio::new("zwiim-mcp", binary_path.clone());
     let mut args = vec![
         "--parent-connection-id".to_string(),
         parent_connection_id.to_string(),
@@ -5769,12 +5923,14 @@ where
         args.push("--disabled-agents".to_string());
         args.push(disabled_builtins.join(","));
     }
-    server = server.args(args);
-    servers.push(McpServer::Stdio(server));
-    Some(CompanionInjection {
-        token,
-        feedback_available: flags.feedback,
-        delegation_enabled: flags.delegation,
+    Some(CompanionLaunch {
+        binary,
+        args,
+        injection: CompanionInjection {
+            token,
+            feedback_available: flags.feedback,
+            delegation_enabled: flags.delegation,
+        },
     })
 }
 
@@ -5933,6 +6089,11 @@ async fn run_connection(
     stderr_tail: Arc<StderrTail>,
     // The connection's session instructions (`connection_instructions`).
     instructions: Option<String>,
+    // Codex only: its companion, launched with the process; the session
+    // records it instead of injecting one.
+    codex_companion: Option<CompanionLaunch>,
+    // Per-spawn: true only for work_task launches.
+    tasks_enabled: bool,
 ) -> Result<(), AcpError> {
     let pending_perms: PendingPermissions =
         Arc::new(tokio::sync::Mutex::new(PermissionQueue::default()));
@@ -6583,10 +6744,6 @@ async fn run_connection(
             // for agents that don't accept MCP over the wire (above).
             let delegate_injection = if agent_supports_mcp && agent_delivers_wire_mcp(agent_type) {
                 if let Some(inj) = delegation_injection.as_ref() {
-                    // Task-engine launches (owner label "work_task") carry the
-                    // task_progress / task_complete tool group.
-                    let tasks_enabled =
-                        { state.read().await.owner_window_label == "work_task" };
                     inject_zwiim_mcp(
                         &mut mcp_servers,
                         inj,
@@ -6595,6 +6752,7 @@ async fn run_connection(
                         tasks_enabled,
                         host_tools,
                         engine_launch,
+                        codex_companion.as_ref(),
                     )
                     .await
                 } else {
@@ -27541,6 +27699,7 @@ mod tests {
             false,
             HostToolsPolicy::Default,
             None,
+            None,
         )
         .await;
 
@@ -27619,6 +27778,120 @@ mod tests {
 
         // The person's own MCP servers never reach an engine session.
         assert!(user_mcp_servers(AgentType::ClaudeCode, true).is_empty());
+    }
+
+    /// A person's companion token is bound to the groups its `--features`
+    /// names, so the Host refuses the rest even to an agent that reads the
+    /// token (Codex hands it to its shell). Under the agent's own sandbox that
+    /// leaves Git out. An engine token is held by its profile instead.
+    #[tokio::test]
+    async fn a_persons_companion_token_holds_its_tool_groups() {
+        use crate::automation::lockdown::{EngineLaunch, SessionKind};
+        let injection = test_delegation_injection(
+            Arc::new(TestAllAgentsAvailable) as Arc<dyn AgentAvailabilityLookup>
+        );
+        let launch = launch_companion(
+            &injection,
+            "sandboxed-conn",
+            std::path::Path::new("/tmp"),
+            false,
+            HostToolsPolicy::Agent,
+            None,
+            || Some(PathBuf::from("/bin/zwiim-mcp")),
+        )
+        .await
+        .expect("a person's session gets the companion");
+        let entry = injection
+            .tokens
+            .lookup(&launch.injection.token)
+            .await
+            .expect("token");
+        let groups = entry.groups.expect("bound to its groups");
+        assert!(groups.allows_tool("show_ui"));
+        assert!(!groups.git, "the agent's own sandbox withholds Git");
+        assert!(!groups.delegation);
+
+        let engine = launch_companion(
+            &injection,
+            "engine-conn",
+            std::path::Path::new("/tmp"),
+            false,
+            HostToolsPolicy::Default,
+            Some(EngineLaunch { kind: SessionKind::Item, attempt: None }),
+            || Some(PathBuf::from("/bin/zwiim-mcp")),
+        )
+        .await
+        .expect("item sessions get the companion");
+        let entry = injection
+            .tokens
+            .lookup(&engine.injection.token)
+            .await
+            .expect("token");
+        assert!(entry.groups.is_none());
+    }
+
+    /// Codex gets zwiim-mcp in `CODEX_CONFIG`, listed directly
+    /// (`omit_tools_from`), with the same command line any other agent gets
+    /// over ACP: an engine session's `--tools` profile included.
+    #[tokio::test]
+    async fn codex_gets_its_companion_in_codex_config() {
+        use crate::automation::lockdown::{EngineLaunch, SessionKind};
+        let injection = test_delegation_injection(
+            Arc::new(TestAllAgentsAvailable) as Arc<dyn AgentAvailabilityLookup>
+        );
+        let companion = launch_companion(
+            &injection,
+            "codex-conn",
+            std::path::Path::new("/tmp"),
+            false,
+            HostToolsPolicy::Default,
+            Some(EngineLaunch { kind: SessionKind::Item, attempt: None }),
+            || Some(PathBuf::from("/bin/zwiim-mcp")),
+        )
+        .await
+        .expect("companion");
+        let config = |env: &[(String, String)]| -> serde_json::Value {
+            let raw = env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == "CODEX_CONFIG")
+                .map(|(_, v)| v.clone())
+                .expect("CODEX_CONFIG");
+            serde_json::from_str(&raw).unwrap()
+        };
+
+        // Merged into the user's own overrides and servers.
+        let mut env = vec![(
+            "CODEX_CONFIG".to_string(),
+            r#"{"model":"x","mcp_servers":{"theirs":{"command":"/bin/t"}}}"#.to_string(),
+        )];
+        apply_codex_mcp_servers_policy(AgentType::Codex, &mut env, Some(&companion));
+        let merged = config(&env);
+        assert_eq!(merged["model"], "x");
+        assert_eq!(merged["mcp_servers"]["theirs"]["command"], "/bin/t");
+        let ours = &merged["mcp_servers"]["zwiim-mcp"];
+        assert_eq!(ours["command"], "/bin/zwiim-mcp");
+        assert_eq!(ours["omit_tools_from"], serde_json::json!(["code_mode", "deferred"]));
+        assert_eq!(ours["args"], serde_json::json!(companion.args));
+        let args: Vec<&str> = companion.args.iter().map(String::as_str).collect();
+        let at = args.iter().position(|a| *a == "--tools").expect("--tools");
+        assert_eq!(args[at + 1], SessionKind::Item.allowed_tools().join(","));
+        assert_eq!(env.iter().filter(|(k, _)| k == "CODEX_CONFIG").count(), 1);
+
+        // The user's own zwiim-mcp wins; odd config is left alone.
+        let own = r#"{"mcp_servers":{"zwiim-mcp":{"command":"/mine"}}}"#;
+        let mut chosen = vec![("CODEX_CONFIG".to_string(), own.to_string())];
+        apply_codex_mcp_servers_policy(AgentType::Codex, &mut chosen, Some(&companion));
+        assert_eq!(chosen, [("CODEX_CONFIG".to_string(), own.to_string())]);
+        let mut odd = vec![("CODEX_CONFIG".to_string(), "not json".to_string())];
+        apply_codex_mcp_servers_policy(AgentType::Codex, &mut odd, Some(&companion));
+        assert_eq!(odd[0].1, "not json");
+
+        // Only Codex, and only with a companion.
+        let mut other = Vec::new();
+        apply_codex_mcp_servers_policy(AgentType::ClaudeCode, &mut other, Some(&companion));
+        apply_codex_mcp_servers_policy(AgentType::Codex, &mut other, None);
+        assert!(other.is_empty());
     }
 
     // ─── delegate_target_args: enable-toggle filtering ──────────
