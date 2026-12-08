@@ -11,7 +11,18 @@
 // opens Agent & model: the agent, model, effort and mode the Host reports,
 // changed between turns.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -177,6 +188,14 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     setTool(null);
   };
   const showButton = !!item && !!workspace && !keyboard;
+  const openOptions = useCallback(() => setOptionsOpen(true), []);
+  const openMenu = useCallback(() => setMenuOpen(true), []);
+  const draggable = canDragSideButton(view);
+  const sideButtonOverlay = useMemo(
+    () => (showButton ? <WorktreeSideButton tools={wt} draggable={draggable} /> : null),
+    // The button reads only these of the tools; the drawer's open tool isn't one.
+    [showButton, draggable, wt.changed, wt.terminalRunning, wt.prColor, wt.tools, wt.setTool],
+  );
   const where = worktree
     ? [contextLabel(state.workspaces, worktree.workspace_id)?.workspace, worktree.label, worktree.removed ? "removed" : null]
         .filter(Boolean)
@@ -236,19 +255,15 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         hostName={name}
         agentName={agent ?? "Agent"}
         connected={connected}
-        onOptions={() => setOptionsOpen(true)}
-        onMenu={() => setMenuOpen(true)}
+        onOptions={openOptions}
+        onMenu={openMenu}
         fileOf={fileOf}
         onOpenFile={openFile}
         resettable={canReset(workspace)}
         continueBlocked={blocked}
         draftRevision={draftRevision}
         listInsetRight={showButton ? sideButton.width + space.xs : 0}
-        overlay={
-          showButton ? (
-            <WorktreeSideButton tools={wt} draggable={canDragSideButton(view)} />
-          ) : null
-        }
+        overlay={sideButtonOverlay}
       />
     );
   }
@@ -424,7 +439,8 @@ function stopError(e: unknown, hostName: string): string {
 const echoed = (view: SessionView | undefined, id: string) =>
   view?.live.userMessage?.message_id === id || view?.settled?.userMessage?.message_id === id;
 
-function Live({
+/** Memoized: the drawer opening or closing re-renders the screen, and needn't redraw the chat under it. */
+const Live = memo(function Live({
   item,
   view,
   rows,
@@ -1007,7 +1023,7 @@ function Live({
       ) : null}
     </KeyboardAvoidingView>
   );
-}
+});
 
 const rowKey = (row: TranscriptRow) => row.key;
 
