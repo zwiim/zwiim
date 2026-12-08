@@ -263,7 +263,7 @@ const WorktreeRow = memo(function WorktreeRow({
   const open = () => {
     currentHost.chooseWorkspace(id);
     const session_id = sessionToOpen(sessions, currentHost.lastSession(id));
-    if (session_id) nav.navigate("Session", { session_id, tool: "changes" });
+    if (session_id) nav.navigate("Session", { session_id });
     else nav.navigate("Worktree", { workspace_id: id });
   };
   const count = sessionCount(sessions.length);

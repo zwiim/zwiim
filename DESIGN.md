@@ -699,8 +699,7 @@ worktree happens in its session's drawer (Screen 5), not here.
   `2 sessions · 3 changed · PR #14` (`No sessions`; changed only when some;
   `Conflicts` when the branch conflicts and has no PR). The count is the same
   as the side button's badge. Tapping opens the session last on screen there
-  (else the newest) with its drawer on Changes, or the Worktree screen when it
-  has none; it also becomes New session's default.
+  (else the newest), or the Worktree screen when it has none; it also becomes New session's default.
   Long-press (and a screen-reader action) archives it: "Archive ⎇ fix-auth?" ·
   **Archive** (`destructive`) · **Cancel**. The Host answers: agents or
   terminals running there → "Still running in ⎇ fix-auth", the sessions it
@@ -1773,3 +1772,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-07 | Mobile: the PR strip gives way to a pill in the session header and the drawer's PR panel | The pill keeps the PR and its checks in sight with one line less above the chat; the panel holds everything the strip's sheet did (Merge with its confirm, auto-merge, Continue, Archive, conflicts) and adds Ask the agent to fix it, which fills the composer and sends nothing. Merge shows only when GitHub would merge now, so the one green button never sits disabled. Supersedes the strip in the 2026-10-03 row; Merge stays the one green button |
 | 2026-12-07 | Mobile: the Files tab becomes Workspaces; a worktree's files, changes and terminals live only in its session drawer | Work hub stage 4. With the tools in the drawer, the tab's job is getting to a worktree: cards per workspace with a status line per worktree (what waits on you, what an agent does, else sessions · changes · PR) and one tap to its session on Changes, or an empty worktree screen when it has none. The Files context chips, Terminals dock and workspace sheet's list levels go; New session keeps its own workspace tree. |
 | 2026-12-08 | Mobile: a workspace's worktrees hang under its card as a tree | User call: the rows sat at the card's edge like a flat list, so the repository → worktree hierarchy didn't read. A hairline trunk from the letter mark with an elbow per worktree, the last ending in └, and rows indented under the workspace's name make it a directory tree; drawn as lines, not text, so it stays quiet in both themes. New worktree stays the card's last row, outside the tree |
+| 2026-12-08 | Mobile: tapping a worktree opens its session without the drawer | User call: opening on Changes covered the chat the person came for; the side button opens the drawer in one tap |

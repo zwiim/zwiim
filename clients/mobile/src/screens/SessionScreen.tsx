@@ -148,7 +148,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     [state.workspaces, state.sessionsByWorkspace, state.sessions, session_id],
   );
   // The worktree's tools: the side button over the transcript, and the drawer it opens.
-  const wt = useWorktreeTools(item?.workspace_id ?? null, { session_id, initialTool: route.params.tool });
+  const wt = useWorktreeTools(item?.workspace_id ?? null, { session_id });
   const { worktree, workspace, setTool } = wt;
   const view = state.sessions[session_id];
   // Just started here: the host lists it on its feed shortly. Once listed, a missing session is gone.
@@ -175,10 +175,6 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   );
 
   const keyboard = useKeyboardShown();
-  // Asked for once, on opening: switching sessions in the strip must not reopen it.
-  useEffect(() => {
-    if (route.params.tool) navigation.setParams({ tool: undefined });
-  }, []);
   const [switching, setSwitching] = useState(false);
   // Put into the composer, not sent: Live re-reads the draft and puts the cursor there.
   const [draftRevision, setDraftRevision] = useState(0);

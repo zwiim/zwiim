@@ -42,7 +42,7 @@ export interface WorktreeToolsState {
 
 export function useWorktreeTools(
   workspace_id: string | null,
-  { session_id, initialTool = null }: { session_id: string | null; initialTool?: Tool | null },
+  { session_id }: { session_id: string | null },
 ): WorktreeToolsState {
   const theme = useTheme();
   const state = useHostState();
@@ -53,10 +53,9 @@ export function useWorktreeTools(
   );
   const workspace = state.workspaces?.find((w) => w.workspace_id === workspace_id && !w.removed) ?? null;
   const changes = useChanges(workspace);
-  const [tool, setTool] = useState<Tool | null>(initialTool);
+  const [tool, setTool] = useState<Tool | null>(null);
   const closeDrawer = useCallback(() => setTool(null), []);
-  // Another worktree is another set of tools: the drawer closes. Not on the first worktree seen
-  // (it may arrive a render late), so a drawer asked for on opening stays open.
+  // Another worktree is another set of tools: the drawer closes.
   const seenWorktree = useRef<string | null>(null);
   useEffect(() => {
     const id = worktree?.workspace_id ?? null;

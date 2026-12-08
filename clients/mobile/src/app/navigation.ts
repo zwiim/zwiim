@@ -20,7 +20,7 @@ export type RootStack = {
   Host: NavigatorScreenParams<HostTabs> | undefined;
   /** `started`: this phone just started it, so the host may not list it yet. */
   /** `tool`: open with the worktree drawer on that panel (a Workspaces row opens Changes). */
-  Session: { session_id: string; started?: boolean; tool?: "changes" };
+  Session: { session_id: string; started?: boolean };
   /** `workspace_id`: start there (a workspace just added from its Workspace sheet). */
   NewSession: { workspace_id?: string } | undefined;
   /** A worktree with no session yet: its tools and Start a session here. */
