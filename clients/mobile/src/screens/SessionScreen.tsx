@@ -482,6 +482,10 @@ function Live({
   // A long transcript draws its newest page, and a page more each time it's scrolled to the top.
   const [hidden, setHidden] = useState<number | null>(null);
   const page = useMemo(() => transcriptPage(rows, hidden, TRANSCRIPT_PAGE), [rows, hidden]);
+  // A transcript cut short (a reset) shows older rows to keep a full page; they stay as it grows again.
+  useEffect(() => {
+    if (hidden !== null && page.hidden < hidden) setHidden(page.hidden);
+  }, [hidden, page.hidden]);
   // A plan the Host said there is nothing to continue for, until history says otherwise.
   const [gonePlan, setGonePlan] = useState<string | null>(null);
   const continues = showsPlan ? view?.continues ?? null : null;
