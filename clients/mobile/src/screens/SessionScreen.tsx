@@ -120,14 +120,10 @@ import { PrPill } from "./PrPanel";
 import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
 import { SessionStrip } from "./SessionStrip";
 import { WorkspaceTree } from "./workspaces";
-import { COPY, MS_PER_SECOND, TRANSCRIPT_PAGE } from "../constants";
+import { COPY, MS_PER_SECOND, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
 
 /** When this phone first saw each running turn; the protocol carries no times. */
 const turnStarts = new Map<string, number>();
-
-// FlatList's `strictMode` (in its Flow props, missing from its TypeScript types): a cell re-renders only when its row
-// or index changes, not on every render of the screen, which a streaming session triggers many times a second.
-const STRICT_LIST = { strictMode: true };
 
 export function SessionScreen({ route, navigation }: NativeStackScreenProps<RootStack, "Session">) {
   const theme = useTheme();

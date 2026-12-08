@@ -4,8 +4,8 @@
 // keeping its place until the drawer closes. A tap on the dim, the close
 // button, a swipe right on its header, or Android back closes it.
 
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { BackHandler, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { BackHandler, FlatList, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -13,7 +13,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import type { WorkspaceInfo } from "@zwiim/sdk";
 import { useHostState, type Loaded } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
-import { changeTotals, fileProblem, notGitProblem } from "../files/model";
+import { changeTotals, fileProblem, notGitProblem, type ChangeItem } from "../files/model";
 import { noTerminals, terminalsIn } from "../host/workspace";
 import { openTarget } from "../preview/model";
 import { currentHost } from "../services";
@@ -26,7 +26,7 @@ import { FilesBrowser } from "./FilesBrowser";
 import { useHostName } from "./HostFrame";
 import { TerminalBody, TerminalKillSheet, terminalError } from "./TerminalScreens";
 import type { Tool, WorktreeTool } from "./SideButton";
-import { COPY } from "../constants";
+import { COPY, STRICT_LIST } from "../constants";
 
 /** A flung swipe closes the drawer however short it was. */
 const FLING_VELOCITY = 800;
@@ -224,11 +224,14 @@ type Opened = { path: string; kind: "diff" | "file" };
  */
 function useOpened(active: boolean) {
   const [stack, setStack] = useState<Opened[]>([]);
-  const show = (next: Opened) =>
-    setStack((s) => {
-      const below = s[s.length - 2];
-      return below && below.path === next.path && below.kind === next.kind ? s.slice(0, -1) : [...s, next];
-    });
+  const show = useCallback(
+    (next: Opened) =>
+      setStack((s) => {
+        const below = s[s.length - 2];
+        return below && below.path === next.path && below.kind === next.kind ? s.slice(0, -1) : [...s, next];
+      }),
+    [],
+  );
   const back = () => setStack((s) => s.slice(0, -1));
   const step = (path: string) => setStack((s) => [...s.slice(0, -1), { path, kind: "diff" }]);
   useEffect(() => {
@@ -268,6 +271,8 @@ function OpenedView({ workspace_id, opened }: { workspace_id: string; opened: Re
   );
 }
 
+const pathOf = (item: ChangeItem) => item.path;
+
 /**
  * The worktree's changes: totals and one row per file; a row opens its diff
  * here, with Prev / Next and View file. Live as files change.
@@ -284,8 +289,13 @@ export const ChangesPanel = memo(function ChangesPanel({
   const theme = useTheme();
   const hostName = useHostName();
   const opened = useOpened(active);
+  const { show } = opened;
+  // A list, not a scroll view: a worktree can have hundreds of changed files, and the drawer opens over them.
+  const renderItem = useCallback(
+    ({ item }: { item: ChangeItem }) => <ChangeRow item={item} onPress={() => show({ path: item.path, kind: "diff" })} />,
+    [show],
+  );
   if (opened.top) return <OpenedView workspace_id={workspace.workspace_id} opened={opened} />;
-  const show = opened.show;
 
   if (!workspace.is_git_repo) {
     const p = notGitProblem(workspace);
@@ -302,22 +312,28 @@ export const ChangesPanel = memo(function ChangesPanel({
   }
   const totals = changeTotals(items);
   return (
-    <ScrollView testID="changes-panel">
-      <View style={styles.totals}>
-        <T variant="callout" style={styles.totalsText}>
-          {items.length === 1 ? "1 file" : `${items.length} files`}
-        </T>
-        <Counts size="sm" additions={totals.additions} deletions={totals.deletions} />
-      </View>
-      {items.map((item) => (
-        <ChangeRow key={item.path} item={item} onPress={() => show({ path: item.path, kind: "diff" })} />
-      ))}
-      {truncated ? (
-        <T variant="monoSm" color={theme.mut} style={styles.note}>
-          More files changed than {hostName} lists here.
-        </T>
-      ) : null}
-    </ScrollView>
+    <FlatList
+      testID="changes-panel"
+      data={items}
+      keyExtractor={pathOf}
+      renderItem={renderItem}
+      {...STRICT_LIST}
+      ListHeaderComponent={
+        <View style={styles.totals}>
+          <T variant="callout" style={styles.totalsText}>
+            {items.length === 1 ? "1 file" : `${items.length} files`}
+          </T>
+          <Counts size="sm" additions={totals.additions} deletions={totals.deletions} />
+        </View>
+      }
+      ListFooterComponent={
+        truncated ? (
+          <T variant="monoSm" color={theme.mut} style={styles.note}>
+            More files changed than {hostName} lists here.
+          </T>
+        ) : null
+      }
+    />
   );
 });
 

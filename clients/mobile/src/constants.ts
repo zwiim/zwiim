@@ -65,6 +65,12 @@ export const HIGHLIGHT_COMMIT_MS = 60;
 /** A long session's transcript draws this many of its newest rows first, and this many more on each scroll up. */
 export const TRANSCRIPT_PAGE = 30;
 
+/**
+ * FlatList's `strictMode` (in its Flow props, missing from its TypeScript types): a cell re-renders only when its row
+ * or index changes, not on every render of the list, which a streaming session triggers many times a second.
+ */
+export const STRICT_LIST = { strictMode: true };
+
 /** How long a "Copied" confirmation stays before the control returns. */
 export const COPIED_FEEDBACK_MS = 1500;
 
