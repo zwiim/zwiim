@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRequest } from "@zwiim/sdk";
 import type { SessionItem, SessionState } from "../src/sessions/model";
-import { sessionCount, worktreeDots, worktreeStatus } from "../src/sessions/worktree";
+import { sessionCount, sharedBy, worktreeDots, worktreeStatus } from "../src/sessions/worktree";
 
 function item(session_id: string, state: SessionState, over: Partial<SessionItem> = {}): SessionItem {
   return {
@@ -72,5 +72,16 @@ describe("sessionCount", () => {
     expect(sessionCount(1)).toBe("1 session");
     expect(sessionCount(3)).toBe("3 sessions");
     expect(sessionCount(0)).toBe("0 sessions");
+  });
+});
+
+describe("sharedBy", () => {
+  it("names how many sessions share the worktree", () => {
+    expect(sharedBy(1)).toBe("shared by 1 session");
+    expect(sharedBy(6)).toBe("shared by 6 sessions");
+  });
+
+  it("says none rather than shared by 0 sessions", () => {
+    expect(sharedBy(0)).toBe("No sessions");
   });
 });
