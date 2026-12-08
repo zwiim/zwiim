@@ -282,6 +282,7 @@ async fn connector_proxy_overhead() {
             working_dir: PathBuf::from("/tmp"),
             engine: None,
             connector: Some(created.id),
+            groups: None,
         };
         tokens.register(format!("proxy-{i}"), entry).await;
     }

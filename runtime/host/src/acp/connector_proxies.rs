@@ -74,6 +74,7 @@ pub(crate) async fn inject(
                     working_dir: working_dir.to_path_buf(),
                     engine: None,
                     connector: Some(connector.id.clone()),
+                    groups: None,
                 },
             )
             .await;

@@ -5735,6 +5735,11 @@ where
                 working_dir: working_dir.to_path_buf(),
                 engine,
                 connector: None,
+                groups: engine.is_none().then(|| {
+                    crate::acp::delegation::companion::CompanionFeatures::parse(Some(
+                        &features_arg,
+                    ))
+                }),
             },
         )
         .await;
