@@ -48,6 +48,7 @@ function ctx(over: Partial<SettingsContext> = {}): SettingsContext {
     steer: false,
     attachments: false,
     autoMerge: false,
+    delegationSettings: false,
     ...over,
   };
 }
@@ -129,6 +130,19 @@ describe("settings registry", () => {
     expect(searchSettings("upstream", ctx({ advancedSettings: true })).map((h) => h.target)).toContainEqual({
       tab: "git",
       settingId: "push-sets-upstream",
+    });
+  });
+
+  it("finds the delegation switch on Agents & models where the host has it", () => {
+    for (const q of ["delegate", "delegation", "subagent"]) {
+      expect(searchSettings(q, ctx({ delegationSettings: true })).map((h) => h.target)).toContainEqual({
+        tab: "agents",
+        settingId: "delegation",
+      });
+    }
+    expect(searchSettings("delegate", ctx()).map((h) => h.target)).not.toContainEqual({
+      tab: "agents",
+      settingId: "delegation",
     });
   });
 

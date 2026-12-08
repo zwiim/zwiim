@@ -1,19 +1,24 @@
 // The Agents & models page (spec §9.1): which of the host's agents are ready,
 // "Manage agents…" for the Agents library (setting up, signing in, keys and
-// adding agents), and what a new chat starts with.
+// adding agents), whether agents may delegate, and what a new chat starts with.
 
 import { useEffect } from "react";
 import { AgentIcon } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
-import { useController, useHost } from "@/lib/host-context";
+import { useController, useHost, useOnline } from "@/lib/host-context";
 import { useOpenAgents } from "@/panels/agents/open";
 import { ModelsSettings } from "@/settings/models";
-import { SettingGroup } from "@/settings/rows";
+import { LoadError, useHostSettings } from "@/settings/host-settings";
+import { SettingGroup, SwitchRow } from "@/settings/rows";
 
 /** The setting id of "Manage agents…", where sign-in and keys are now: a link to it marks the button. */
 export const AGENT_SIGN_IN = "agent-sign-in";
 
-export function AgentsPage({ hostSettings }: { hostSettings: boolean }) {
+export const DELEGATION_DESCRIPTION =
+  "An agent can hand a task to another agent on this Mac, such as Codex to Claude. Each runs in its own chat and " +
+  "uses its own account. Applies to chats started after you change it.";
+
+export function AgentsPage({ hostSettings, delegation }: { hostSettings: boolean; delegation: boolean }) {
   const controller = useController();
   const agents = useHost((s) => s.agents);
   const openAgents = useOpenAgents();
@@ -57,7 +62,30 @@ export function AgentsPage({ hostSettings }: { hostSettings: boolean }) {
           )}
         </div>
       </section>
+      {delegation && <DelegationSwitch />}
       {hostSettings && <ModelsSettings />}
+    </>
+  );
+}
+
+/** Whether an agent may hand a task to another agent (`delegation.enabled`, unset is off). */
+function DelegationSwitch() {
+  const online = useOnline();
+  const { values, error, update } = useHostSettings();
+  return (
+    <>
+      <SettingGroup title="Delegation" />
+      {values ? (
+        <SwitchRow
+          setting={{ id: "delegation", title: "Let agents delegate", description: DELEGATION_DESCRIPTION }}
+          testId="delegation"
+          checked={values["delegation.enabled"] === true}
+          disabled={!online}
+          onChange={(on) => update({ "delegation.enabled": on })}
+        />
+      ) : (
+        <LoadError error={error} />
+      )}
     </>
   );
 }
