@@ -688,7 +688,7 @@ worktree happens in its session's drawer (Screen 5), not here.
   it back, sessions and all." A Host without layouts offers Remove alone.
   Moving is by menu, never by drag on the phone.
 - **Worktree row** (≥52pt, hairline above): the worktrees hang under the card
-  as a tree. A `lineStrong` hairline trunk drops from the letter mark's middle,
+  as a tree. A `faint` hairline trunk drops from the letter mark's middle,
   an elbow runs into each row at its middle, and the last row's trunk stops at
   its elbow (└). Rows start under the workspace's name, so their hairlines
   never cross the trunk; the lines follow the row's height at any text size.

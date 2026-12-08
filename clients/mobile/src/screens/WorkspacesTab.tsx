@@ -169,7 +169,7 @@ function WorkspaceCard({
       {/* Not one element: screen readers reach the name and `⋯` separately (long-press is a sighted shortcut). */}
       <Pressable onLongPress={more} style={styles.cardHead} accessible={false}>
         {/* The tree's trunk starts behind the mark and runs down to the first worktree. */}
-        {node.worktrees.length ? <View style={[styles.trunk, styles.trunkStart, { backgroundColor: theme.lineStrong }]} /> : null}
+        {node.worktrees.length ? <View style={[styles.trunk, styles.trunkStart, { backgroundColor: theme.faint }]} /> : null}
         <View style={[styles.mark, { backgroundColor: theme.raised }]}>
           <T variant="headline" color={theme.mut}>
             {label.slice(0, 1).toUpperCase()}
@@ -280,8 +280,8 @@ const WorktreeRow = memo(function WorktreeRow({
       style={({ pressed }) => pressed && { backgroundColor: theme.raised }}
       testID={`worktree-row-${id}`}
     >
-      <View style={[styles.trunk, last && styles.trunkEnd, { backgroundColor: theme.lineStrong }]} />
-      <View style={[styles.elbow, { backgroundColor: theme.lineStrong }]} />
+      <View style={[styles.trunk, last && styles.trunkEnd, { backgroundColor: theme.faint }]} />
+      <View style={[styles.elbow, { backgroundColor: theme.faint }]} />
       <View style={[styles.row, styles.rowLine, styles.leaf, { borderTopColor: theme.line }]}>
         <Icon icon={GitBranch} color={theme.mut} size={15} />
         <View style={styles.flex}>
