@@ -55,12 +55,18 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
               style={[styles.item, selected && { backgroundColor: withAlpha(theme.fg, tabBar.selected) }]}
             >
               {options.tabBarIcon?.({ focused: selected, color, size: ICON_SIZE })}
-              <Text style={[styles.label, { color }]} numberOfLines={1}>
+              <Text
+                style={[styles.label, { color }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={tabBar.labelMaxScale}
+              >
                 {label}
               </Text>
               {badge !== undefined ? (
                 <View style={[styles.badge, { backgroundColor: theme.need }]}>
-                  <Text style={[styles.badgeText, { color: theme.needInk }]}>{badge}</Text>
+                  <Text style={[styles.badgeText, { color: theme.needInk }]} maxFontSizeMultiplier={tabBar.labelMaxScale}>
+                    {badge}
+                  </Text>
                 </View>
               ) : null}
             </Pressable>

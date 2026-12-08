@@ -168,9 +168,20 @@ export const motion = { micro: 80, short: 180, medium: 280 } as const;
 /**
  * The floating pill tab bar (DESIGN.md, Information Architecture): item size,
  * inner padding, gap, fill alpha over the blur (iOS; Android has no blur and
- * fills it solid), blur intensity, and the selected tab's `fg` tint.
+ * fills it solid), blur intensity, the selected tab's `fg` tint, and how far
+ * the labels grow with the text size: past it "Workspaces" no longer fits its
+ * item, and the icons carry the meaning (as in iOS's own tab bar).
  */
-export const tabBar = { itemWidth: 84, itemHeight: 54, pad: 5, gap: 2, alpha: 0.78, blur: 40, selected: 0.1 } as const;
+export const tabBar = {
+  itemWidth: 84,
+  itemHeight: 54,
+  pad: 5,
+  gap: 2,
+  alpha: 0.78,
+  blur: 40,
+  selected: 0.1,
+  labelMaxScale: 1.1,
+} as const;
 
 /** The dim behind sheets, the side button's tools and the session drawer. */
 export const SCRIM = "rgba(0,0,0,0.45)";
