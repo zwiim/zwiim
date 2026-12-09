@@ -1383,7 +1383,10 @@ export interface AgentDefaults {
  * session's browser recording the Host keeps (within `TIMELINE_MB_RANGE`
  * and `TIMELINE_DAYS_RANGE`; unset keeps the defaults), and from revision 36
  * `browser.search_engine`, where the address bar sends a search (one of
- * `SEARCH_ENGINES`; unset is Google). Null when unset.
+ * `SEARCH_ENGINES`; unset is Google), and from revision 65 (capability
+ * `settings.delegation`) `delegation.enabled`, whether an agent may hand a
+ * task to another agent on this computer (unset is off, and reads `false`).
+ * Null when unset.
  */
 export type HostSettingKey =
   | "defaults.agent"
@@ -1405,7 +1408,8 @@ export type HostSettingKey =
   | "browser.session_tabs"
   | "browser.timeline_mb"
   | "browser.timeline_days"
-  | "browser.search_engine";
+  | "browser.search_engine"
+  | "delegation.enabled";
 
 /** Longest `prompts.*` setting the Host accepts, in UTF-8 bytes. */
 export const MAX_PROMPT_BYTES = 8000;

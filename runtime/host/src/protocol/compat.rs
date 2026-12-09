@@ -1006,7 +1006,15 @@ use serde::{Deserialize, Serialize};
 /// surface_id, name, context, user_message?}` returns `{}` and sends the
 /// session's agent the click as a message. Neither to a paired device. The
 /// capability is advertised on macOS, as `connector.apps` is.
-pub const PROTOCOL_REVISION: u32 = 64;
+///
+/// 65 (delegation switch, capability `settings.delegation`): `settings`
+/// gains `delegation.enabled`, whether an agent may hand a task to another
+/// agent on this computer through zwiim-mcp's `delegate_to_agent` (unset is
+/// off, and `settings.get` reports `false`; `null` turns it off). Agents
+/// launched after it turns on get the delegation tools; open chats keep the
+/// tools they launched with. Turned off, a new delegation is refused at
+/// once. Older clients never send the key.
+pub const PROTOCOL_REVISION: u32 = 65;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1092,6 +1100,7 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.catalog",
     "connector.registry",
     "connector.import",
+    "settings.delegation",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1474,6 +1483,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn the_delegation_switch_is_revision_65() {
+        assert!(CAPABILITIES.contains(&"settings.delegation"));
+        const _: () = assert!(PROTOCOL_REVISION >= 65);
     }
 
     #[test]

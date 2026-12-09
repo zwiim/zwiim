@@ -44,7 +44,7 @@ import {
   ZoomSetting,
 } from "@/settings/appearance";
 import { AdvancedSettings } from "@/settings/advanced";
-import { AgentsPage } from "@/settings/agents";
+import { AgentsPage, DELEGATION_DESCRIPTION } from "@/settings/agents";
 import {
   AlwaysShowContextToggle,
   FollowUpModeSetting,
@@ -131,6 +131,8 @@ export interface SettingsContext {
   attachments: boolean;
   /** The host can turn on GitHub's auto-merge for a pull request (capability `git.pr_auto_merge`). */
   autoMerge: boolean;
+  /** The host lets agents hand tasks to other agents, on asking (capability `settings.delegation`). */
+  delegationSettings: boolean;
   /** What the window shows, whose repository the Repository page opens on. */
   workspaceId?: string | null;
   /** The setting a link or a search opened, so a page can open what holds it. */
@@ -227,8 +229,11 @@ export const TABS: readonly TabDef[] = [
       "reasoning",
       "plan",
       "mode",
+      "delegate",
+      "delegation",
+      "subagent",
     ],
-    panel: (ctx) => <AgentsPage hostSettings={ctx.hostSettings} />,
+    panel: (ctx) => <AgentsPage hostSettings={ctx.hostSettings} delegation={ctx.delegationSettings} />,
   },
   {
     id: "instructions",
@@ -537,6 +542,14 @@ export const SETTINGS: readonly SettingDef[] = [
       title: "Sign in to an agent",
       description: "Each agent's account sign-in, API keys and sign-out, in the Agents library (Manage agents…).",
       keywords: ["sign in", "sign out", "login", "api key", "key", "provider", "account", "claude", "codex", "opencode"],
+    },
+    {
+      id: "delegation",
+      group: "Delegation",
+      title: "Let agents delegate",
+      description: DELEGATION_DESCRIPTION,
+      keywords: ["delegate", "delegation", "subagent", "hand off", "multi-agent"],
+      available: (ctx) => ctx.delegationSettings,
     },
     {
       id: "default-agent",

@@ -5073,6 +5073,61 @@ async fn settings_round_trip_and_refuse_what_they_do_not_know() {
 }
 
 #[tokio::test]
+async fn settings_turn_delegation_on_and_off() {
+    use crate::db::service::app_metadata_service;
+    let h = host(false).await;
+    let enabled = || async { h.state.delegation_broker.config_snapshot().await.enabled };
+    let empty = h.ok("settings.get", json!({})).await;
+    assert_eq!(empty["values"]["delegation.enabled"], false);
+    assert!(!enabled().await);
+
+    let on = h
+        .ok(
+            "settings.update",
+            json!({"values": {"delegation.enabled": true}}),
+        )
+        .await;
+    assert_eq!(on["values"]["delegation.enabled"], true);
+    assert!(enabled().await);
+    // One stored copy, the key the broker reloads at startup.
+    let raw = app_metadata_service::get_value(&h.state.db.conn, "delegation.enabled")
+        .await
+        .unwrap();
+    assert_eq!(raw.as_deref(), Some("true"));
+    let shadow =
+        app_metadata_service::get_value(&h.state.db.conn, "zwiim.setting:delegation.enabled")
+            .await
+            .unwrap();
+    assert_eq!(shadow, None);
+
+    // A refused batch changes nothing.
+    h.err(
+        "settings.update",
+        json!({"values": {"delegation.enabled": false, "defaults.nope": "x"}}),
+    )
+    .await;
+    assert!(enabled().await);
+    assert_eq!(
+        h.err(
+            "settings.update",
+            json!({"values": {"delegation.enabled": "yes"}})
+        )
+        .await
+        .1,
+        "invalid_input"
+    );
+
+    let off = h
+        .ok(
+            "settings.update",
+            json!({"values": {"delegation.enabled": null}}),
+        )
+        .await;
+    assert_eq!(off["values"]["delegation.enabled"], false);
+    assert!(!enabled().await);
+}
+
+#[tokio::test]
 async fn advanced_settings_take_effect_on_the_host() {
     let h = host(false).await;
     let empty = h.ok("settings.get", json!({})).await;

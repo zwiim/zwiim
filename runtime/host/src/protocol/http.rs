@@ -539,6 +539,16 @@ pub async fn settings_update(
     ZJson(p): ZJson<SettingsUpdateParams>,
 ) -> ZResult<Value> {
     crate::settings::update(&state.db.conn, &p.values).await?;
+    if let Some(value) = p.values.get(crate::settings::DELEGATION_ENABLED) {
+        crate::commands::delegation::set_delegation_enabled_core(
+            &state.db.conn,
+            &state.delegation_broker,
+            &state.emitter,
+            value == &Value::Bool(true),
+        )
+        .await
+        .map_err(ZwiimError::from)?;
+    }
     // Playbooks going off pauses their active runs (automation spec 6.5.9).
     if p.values.get(crate::settings::PLAYBOOKS_ENABLED) == Some(&Value::Bool(false)) {
         crate::db::service::playbook_engine_service::pause_active_runs(

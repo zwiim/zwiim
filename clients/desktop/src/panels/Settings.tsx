@@ -52,6 +52,7 @@ export function useSettingsContext(
   const steer = useHost((s) => hasCapability(s.connection.compat, "session.steer"));
   const attachments = useHost((s) => hasCapability(s.connection.compat, "attachments"));
   const autoMerge = useHost((s) => hasCapability(s.connection.compat, "git.pr_auto_merge"));
+  const delegationSettings = useHost((s) => hasCapability(s.connection.compat, "settings.delegation"));
   return {
     ...base,
     githubOffered,
@@ -65,6 +66,7 @@ export function useSettingsContext(
     steer,
     attachments,
     autoMerge,
+    delegationSettings,
   };
 }
 

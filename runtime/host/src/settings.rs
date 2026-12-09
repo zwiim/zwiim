@@ -69,6 +69,12 @@ pub const BROWSER_TIMELINE_DAYS: &str = "browser.timeline_days";
 pub const BROWSER_SEARCH_ENGINE: &str = "browser.search_engine";
 /// Labs: the automation engine, off unless the person turns it on (spec 10.12).
 pub const PLAYBOOKS_ENABLED: &str = "playbooks.enabled";
+/// Whether an agent may hand a task to another agent (`delegate_to_agent`),
+/// off unless the person turns it on. The delegation module keeps it under
+/// its own key, where the broker reads it at startup, so it is never stored
+/// as a setting: [`get`] reads that key and the protocol handler applies a
+/// change through the broker.
+pub const DELEGATION_ENABLED: &str = "delegation.enabled";
 
 /// Every setting the Host keeps.
 const KEYS: &[(&str, Kind)] = &[
@@ -93,6 +99,7 @@ const KEYS: &[(&str, Kind)] = &[
     (BROWSER_OPEN_DEV_SERVERS, Kind::Bool),
     (BROWSER_SEARCH_ENGINE, Kind::SearchEngine),
     (PLAYBOOKS_ENABLED, Kind::Bool),
+    (DELEGATION_ENABLED, Kind::Bool),
 ];
 
 /// The search engines the browser's address bar offers; unset is Google.
@@ -128,10 +135,20 @@ fn db_error(e: crate::db::error::DbError) -> ZwiimError {
     ZwiimError::from(crate::app_error::AppCommandError::from(e))
 }
 
-/// Every setting, `null` when unset.
+/// Every setting, `null` when unset; `delegation.enabled` is always a boolean.
 pub async fn get(db: &DatabaseConnection) -> Result<Map<String, Value>, ZwiimError> {
     let mut out = Map::new();
     for (key, _) in KEYS {
+        if *key == DELEGATION_ENABLED {
+            let raw = app_metadata_service::get_value(
+                db,
+                crate::commands::delegation::KEY_DELEGATION_ENABLED,
+            )
+            .await
+            .map_err(db_error)?;
+            out.insert(key.to_string(), Value::Bool(raw.as_deref() == Some("true")));
+            continue;
+        }
         let raw = app_metadata_service::get_value(db, &storage_key(key))
             .await
             .map_err(db_error)?;
@@ -144,12 +161,16 @@ pub async fn get(db: &DatabaseConnection) -> Result<Map<String, Value>, ZwiimErr
 }
 
 /// Set each key in `values` to its value, or clear it for `null`. Every value
-/// is checked before any is written.
+/// is checked before any is written. `delegation.enabled` is checked here
+/// but left to the caller, which applies it through the broker.
 pub async fn update(db: &DatabaseConnection, values: &Map<String, Value>) -> Result<(), ZwiimError> {
     for (key, value) in values {
         check(key, value)?;
     }
     for (key, value) in values {
+        if key == DELEGATION_ENABLED {
+            continue;
+        }
         let stored = storage_key(key);
         if value.is_null() {
             app_metadata_service::delete_value(db, &stored).await.map_err(db_error)?;
