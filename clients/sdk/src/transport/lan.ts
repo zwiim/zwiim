@@ -54,6 +54,12 @@ export interface LanTransportOptions {
   discoverTimeoutMs?: number;
   /** Dial + Noise handshake budget, per address. */
   connectTimeoutMs?: number;
+  /**
+   * Budget for the whole attempt, discovery included, with every address
+   * dialed at once. Unset: addresses are dialed one after another, each
+   * with `connectTimeoutMs`.
+   */
+  raceBudgetMs?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -139,6 +145,7 @@ export class LanTransport extends TunnelTransport {
   private readonly dial: LanDial;
   private readonly discoverTimeoutMs: number;
   private readonly connectTimeoutMs: number;
+  private readonly raceBudgetMs: number | undefined;
 
   constructor(options: LanTransportOptions) {
     super(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -149,15 +156,77 @@ export class LanTransport extends TunnelTransport {
     this.dial = options.dial;
     this.discoverTimeoutMs = options.discoverTimeoutMs ?? DEFAULT_DISCOVER_TIMEOUT_MS;
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    this.raceBudgetMs = options.raceBudgetMs;
   }
 
-  protected async openTunnel(): Promise<Tunnel> {
-    const endpoints = await this.find();
+  protected openTunnel(): Promise<Tunnel> {
+    return this.raceBudgetMs === undefined ? this.openInTurn() : this.openAtOnce(this.raceBudgetMs);
+  }
+
+  /**
+   * Every address at once, within `budgetMs`: the first handshake wins and
+   * the rest are closed. A trust failure from any address fails the attempt
+   * at once.
+   */
+  private openAtOnce(budgetMs: number): Promise<Tunnel> {
+    const deadline = Date.now() + budgetMs;
+    const race: Race = { over: false, dialed: new Set() };
+    const end = () => {
+      race.over = true;
+      for (const channel of race.dialed) channel.close();
+      race.dialed.clear();
+    };
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        end();
+        reject(unavailable());
+      }, budgetMs);
+      this.find(Math.min(this.discoverTimeoutMs, budgetMs))
+        .then((endpoints) => {
+          const targets = endpoints.flatMap((e) => e.addresses.map((address) => ({ address, port: e.port })));
+          let left = targets.length;
+          let lastError: unknown = null;
+          for (const { address, port } of targets) {
+            this.connectTo(address, port, deadline, race).then(
+              (tunnel) => {
+                if (race.over) return tunnel.close();
+                clearTimeout(timer);
+                end();
+                resolve(tunnel);
+              },
+              (e: unknown) => {
+                left--;
+                if (race.over) return;
+                // The host answered and refused us, or is not the pinned
+                // host: another address will not change that.
+                if (isLanUnavailable(e) && left > 0) {
+                  lastError = e;
+                  return;
+                }
+                clearTimeout(timer);
+                end();
+                reject(isLanUnavailable(e) ? (lastError ?? e) : e);
+              },
+            );
+          }
+        })
+        .catch((e: unknown) => {
+          if (race.over) return;
+          clearTimeout(timer);
+          end();
+          reject(e);
+        });
+    });
+  }
+
+  /** One address after another, each with the connect timeout. */
+  private async openInTurn(): Promise<Tunnel> {
+    const endpoints = await this.find(this.discoverTimeoutMs);
     let lastError: unknown = null;
     for (const endpoint of endpoints) {
       for (const address of endpoint.addresses) {
         try {
-          return await this.connectTo(address, endpoint.port);
+          return await this.connectTo(address, endpoint.port, Date.now() + this.connectTimeoutMs);
         } catch (e) {
           // The host answered and refused us, or is not the pinned host:
           // another address will not change that.
@@ -170,10 +239,10 @@ export class LanTransport extends TunnelTransport {
   }
 
   /** The host's advertisements, checked against the pinned key. */
-  private async find(): Promise<LanEndpoint[]> {
+  private async find(timeoutMs: number): Promise<LanEndpoint[]> {
     let found: unknown[];
     try {
-      found = await this.discover(this.hostId, { timeoutMs: this.discoverTimeoutMs });
+      found = await this.discover(this.hostId, { timeoutMs });
     } catch {
       throw unavailable("Local network discovery is unavailable");
     }
@@ -193,14 +262,22 @@ export class LanTransport extends TunnelTransport {
     return endpoints;
   }
 
-  private async connectTo(address: string, port: number): Promise<Tunnel> {
-    const deadline = Date.now() + this.connectTimeoutMs;
+  /** Dial + handshake by `deadline`. In a race, a channel dialed after it is over is closed unused. */
+  private async connectTo(address: string, port: number, deadline: number, race?: Race): Promise<Tunnel> {
     let channel: ByteChannel;
     try {
-      channel = await this.dial({ address, port }, { timeoutMs: this.connectTimeoutMs });
+      channel = await this.dial(
+        { address, port },
+        { timeoutMs: Math.max(1, Math.min(this.connectTimeoutMs, deadline - Date.now())) },
+      );
     } catch {
       throw unavailable();
     }
+    if (race?.over) {
+      channel.close();
+      throw unavailable();
+    }
+    race?.dialed.add(channel);
     try {
       return await connectTunnel(
         channel,
@@ -219,6 +296,14 @@ export class LanTransport extends TunnelTransport {
         throw e;
       }
       throw unavailable();
+    } finally {
+      race?.dialed.delete(channel);
     }
   }
+}
+
+/** One racing attempt: once over, every channel still handshaking is closed. */
+interface Race {
+  over: boolean;
+  dialed: Set<ByteChannel>;
 }
