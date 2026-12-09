@@ -615,6 +615,8 @@ export function applyEvent(view: SessionView, ev: SessionEvent): SessionView {
       return { ...next, options: keepRewindHint(next.options, ev.payload.options) };
     case "session.commands":
       return { ...next, commands: ev.payload.commands };
+    case "session.delegation":
+      return { ...next, delegation: ev.payload.delegation };
     case "session.usage":
       return { ...next, usage: ev.payload };
     case "session.turn_usage":

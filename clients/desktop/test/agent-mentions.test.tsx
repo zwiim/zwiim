@@ -143,6 +143,28 @@ describe("agent mentions", () => {
     controller.dispose();
   });
 
+  it("follows the launch when the chat was opened while its agent launched", async () => {
+    const t = host(true);
+    const { controller, box } = await open(t, { delegation: null });
+    type(box, "@");
+    expect(agentsMenu()).toBeTruthy();
+    const decided = (delegation: boolean, seq: number) =>
+      act(async () =>
+        t.frame({
+          type: "event",
+          subscription_id: "sub-1",
+          event: { session_id: "s1", seq, type: "session.delegation", payload: { delegation } },
+        } as never),
+      );
+    await decided(false, 2);
+    expect(agentsMenu()).toBeNull();
+    await decided(true, 3);
+    type(box, "@ ");
+    type(box, "@");
+    expect(agentsMenu()).toBeTruthy();
+    controller.dispose();
+  });
+
   it("does not open inside a word", async () => {
     const { controller, box } = await open(host(true));
     type(box, "me@co");

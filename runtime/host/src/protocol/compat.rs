@@ -1018,8 +1018,9 @@ use serde::{Deserialize, Serialize};
 /// 66 (session delegation): a session snapshot carries `delegation`, whether
 /// its agent launched with the delegation tools. It is fixed for the life of
 /// the connection, so a chat open before `delegation.enabled` turned on stays
-/// without them; a client offers agent mentions by it. Older clients ignore
-/// the field.
+/// without them; a client offers agent mentions by it. It is null while the
+/// agent is still launching, and a `session.delegation` event says once the
+/// launch decides. Older clients ignore the field and the event.
 pub const PROTOCOL_REVISION: u32 = 66;
 
 /// Oldest client revision this Host serves. Raise only after a release that
