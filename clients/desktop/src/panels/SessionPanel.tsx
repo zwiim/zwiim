@@ -23,6 +23,7 @@ import {
   historyLaunches,
   historyReply,
   isClientError,
+  linkAgentMentions,
   offersChatRewind,
   offersFork,
   optionUnavailableDetails,
@@ -82,6 +83,7 @@ import { QueueChips } from "./tasks/QueueChips";
 import { TasksButton } from "./tasks/TasksButton";
 import { HostDownloads } from "./HostDownloads";
 import { Dictation } from "./Dictation";
+import { useDelegationAgents, useMentionMenu } from "./AgentMentions";
 import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
@@ -1816,6 +1818,8 @@ function Composer(props: {
   }, [putRef]);
   const canAttach = attachments.enabled && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
+  const delegation = useDelegationAgents();
+  const mention = useMentionMenu({ text, setText, area, agents: delegation.agents });
   const slash = useSlashMenu({
     text,
     setText,
@@ -1862,8 +1866,10 @@ function Composer(props: {
       // Sent once, tagged so the host's echo of it can be recognised; on an
       // unknown outcome the text stays for the user to decide.
       // Page picks follow the message, each its own block.
+      // Each `@Name` of an agent becomes the link the Host delegates by.
+      const message = delegation.agents ? linkAgentMentions(trimmed, delegation.agents) : trimmed;
       const blocks: PromptBlock[] = [
-        ...(trimmed ? [{ type: "text" as const, text: trimmed }] : []),
+        ...(message ? [{ type: "text" as const, text: message }] : []),
         ...picks.map((b) => ({ type: "text" as const, text: b.text })),
         ...files,
       ];
@@ -1944,6 +1950,7 @@ function Composer(props: {
           }}
         >
           {slash.menu}
+          {mention.menu}
           {props.banner}
           {props.queue?.((pulled) => {
             // A draft already in the box stays, after the message taken back.
@@ -1992,8 +1999,13 @@ function Composer(props: {
             onChange={(e) => {
               setText(e.target.value);
               slash.track(e);
+              mention.track(e);
             }}
-            onSelect={slash.track}
+            onSelect={(e) => {
+              slash.track(e);
+              mention.track(e);
+            }}
+            onFocus={delegation.refresh}
             onPaste={(e) => {
               if (!canAttach) return;
               const files = pastedFiles(e.clipboardData, autoConvertLongText());
@@ -2002,7 +2014,7 @@ function Composer(props: {
               attach(files);
             }}
             onKeyDown={(e) => {
-              if (slash.onKeyDown(e)) return;
+              if (slash.onKeyDown(e) || mention.onKeyDown(e)) return;
               if (isSendKey(e, sendMode)) {
                 e.preventDefault();
                 void send();
