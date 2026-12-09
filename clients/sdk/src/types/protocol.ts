@@ -1853,6 +1853,12 @@ export interface SessionSnapshot {
   history_generation?: number;
   /** The turn's current steps; null when it has none. Absent from Hosts before revision 26. */
   progress?: Progress | null;
+  /**
+   * Whether the agent launched with the delegation tools, fixed for its
+   * connection: agent mentions reach another agent only when true. Absent
+   * from Hosts before revision 66.
+   */
+  delegation?: boolean;
 }
 
 /** One task the agent launched to run in the background. */

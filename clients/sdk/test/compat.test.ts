@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 66 and knows which sessions can delegate", () => {
+    expect(CLIENT_REVISION).toBe(66);
+  });
+
   it("speaks revision 65 and turns delegation on and off", () => {
-    expect(CLIENT_REVISION).toBe(65);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(65);
     expect(CLIENT_CAPABILITIES).toContain("settings.delegation");
   });
 

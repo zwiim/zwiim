@@ -89,6 +89,8 @@ export interface SessionView {
   options: SessionOptions | null;
   /** The agent's slash commands; null until a live agent announces them. */
   commands: SessionCommand[] | null;
+  /** Whether the live agent launched with the delegation tools; null while no Host has said. */
+  delegation: boolean | null;
   history: HistoryTurn[] | null;
   /**
    * The Host's history generation `history` was read at; null when the Host
@@ -262,6 +264,7 @@ export function initialSessionView(session_id: string): SessionView {
     lastStopReason: null,
     options: null,
     commands: null,
+    delegation: null,
     history: null,
     historyGeneration: null,
     historyStale: true,
@@ -378,6 +381,7 @@ function applySnapshot(
     options: s.options ? keepRewindHint(view.options, s.options) : view.options,
     // Likewise its commands, announced shortly after it starts.
     commands: s.commands && s.commands.length > 0 ? s.commands : view.commands,
+    delegation: s.delegation ?? null,
     // The history on screen is current only if it was read at the Host's
     // present generation; an older Host does not say, so always re-read.
     historyStale:
