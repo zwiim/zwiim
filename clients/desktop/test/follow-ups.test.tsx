@@ -94,6 +94,17 @@ async function open(t: FakeTransport) {
 const calls = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
 
 describe("follow-ups", () => {
+  it("a queued mention shows as its name", async () => {
+    const t = host([queued("f1", "[@Codex](zwiim://agent/codex) later")]);
+    const { controller } = await open(t);
+    await tick();
+    const chip = screen.getByTestId("queued-chip");
+    expect(chip.textContent).toContain("@Codex later");
+    expect(chip.textContent).not.toContain("zwiim://");
+    expect(within(chip).getByLabelText("Edit queued message: @Codex later")).toBeTruthy();
+    controller.dispose();
+  });
+
   it("queues a message sent while the agent works, beside the stop button", async () => {
     const t = host();
     const { controller, status } = await open(t);

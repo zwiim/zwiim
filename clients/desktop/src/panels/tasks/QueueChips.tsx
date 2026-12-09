@@ -9,11 +9,12 @@ import type { QueuedFollowUp } from "@zwiim/sdk";
 
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
+import { MentionText, mentionPlain } from "@/components/MentionText";
 import { errorMessage, useController } from "@/lib/host-context";
 
 /** The start of a queued message, for the names of its chip's buttons. */
 function start(f: QueuedFollowUp): string {
-  const text = f.text.trim();
+  const text = mentionPlain(f.text).trim();
   if (!text) return "Attachments only";
   if (text.length <= 40) return text;
   // Cut at a word where one ends late enough.
@@ -186,7 +187,11 @@ function QueueChip({
       ) : (
         <Tooltip
           className="min-w-0"
-          content={<span className="block max-w-80 break-words whitespace-pre-wrap">{item.text || "Attachments only"}</span>}
+          content={
+            <span className="block max-w-80 break-words whitespace-pre-wrap">
+              {item.text ? <MentionText text={item.text} /> : "Attachments only"}
+            </span>
+          }
         >
           <button
             ref={text}
@@ -206,7 +211,7 @@ function QueueChip({
               if (!disabled) setMenu(true);
             }}
           >
-            {item.text || <span className="text-muted-foreground">Attachments only</span>}
+            {item.text ? <MentionText text={item.text} /> : <span className="text-muted-foreground">Attachments only</span>}
           </button>
         </Tooltip>
       )}

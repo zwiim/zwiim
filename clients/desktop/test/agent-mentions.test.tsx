@@ -150,4 +150,26 @@ describe("agent mentions", () => {
     expect(agentsMenu()).toBeNull();
     controller.dispose();
   });
+
+  it("a sent mention shows as its name", async () => {
+    const t = host(true);
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [
+        {
+          turn_id: "turn-0",
+          role: "user",
+          blocks: [{ type: "text", text: "[@Codex](zwiim://agent/codex) run it" }],
+          timestamp: "2026-12-09T10:00:00Z",
+        },
+      ],
+    });
+    const { controller } = await open(t);
+    await tick();
+    const mention = document.querySelector('[data-agent="codex"]');
+    expect(mention?.textContent).toBe("@Codex");
+    expect(mention?.parentElement?.textContent).toContain("@Codex run it");
+    expect(screen.queryByText(/zwiim:\/\/agent/)).toBeNull();
+    controller.dispose();
+  });
 });

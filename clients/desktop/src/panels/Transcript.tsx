@@ -34,6 +34,7 @@ import { AgentImageChip } from "@/attachments/AgentImageChip";
 import { WorkingMark } from "@/components/WorkingMark";
 import { SentAttachments } from "@/attachments/AttachmentChip";
 import { FileLinksContext, Markdown } from "@/components/Markdown";
+import { MentionText } from "@/components/MentionText";
 import { basename } from "@/lib/diff";
 import {
   delegationOf,
@@ -382,11 +383,18 @@ function UserMessage({
   className?: string;
 }) {
   if (!text) return <SentAttachments blocks={blocks} className={className} />;
-  if (!blocks.some((b) => b.type === "attachment")) return <UserBubble className={className}>{text}</UserBubble>;
+  if (!blocks.some((b) => b.type === "attachment"))
+    return (
+      <UserBubble className={className}>
+        <MentionText text={text} />
+      </UserBubble>
+    );
   return (
     <div className={cn("flex flex-col gap-2.5", className)}>
       <SentAttachments blocks={blocks} />
-      <UserBubble>{text}</UserBubble>
+      <UserBubble>
+        <MentionText text={text} />
+      </UserBubble>
     </div>
   );
 }
