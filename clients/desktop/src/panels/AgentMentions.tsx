@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { hasCapability, matchAgents, mentionQuery, type AgentSummary } from "@zwiim/sdk";
+import { hasCapability, matchAgents, mentionQuery, type AgentSummary, type MentionPart } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
 import { useController, useHost } from "@/lib/host-context";
 import { usePresence } from "@/lib/presence";
@@ -156,4 +156,37 @@ export function useMentionMenu({
   );
 
   return { menu, onKeyDown, track, open };
+}
+
+/**
+ * A message box's text drawn under the box, its typed agent mentions in brand
+ * blue (DESIGN.md "Color meaning"); the box's own text is clear while there are
+ * any. `className` matches the box's type and padding so the two line up.
+ */
+export function TypedMentions({
+  parts,
+  className,
+  layer,
+}: {
+  parts: readonly MentionPart[];
+  className: string;
+  layer: React.RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div
+      ref={layer}
+      aria-hidden="true"
+      className={cn("pointer-events-none absolute inset-0 overflow-hidden break-words whitespace-pre-wrap", className)}
+    >
+      {parts.map((p, i) =>
+        "mention" in p ? (
+          <span key={i} className="text-brand" data-typed-agent={p.mention.agent}>
+            {p.mention.label}
+          </span>
+        ) : (
+          p.text
+        ),
+      )}
+    </div>
+  );
 }

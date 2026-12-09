@@ -24,6 +24,7 @@ import {
   historyReply,
   isClientError,
   linkAgentMentions,
+  typedMentionParts,
   offersChatRewind,
   offersFork,
   optionUnavailableDetails,
@@ -83,7 +84,7 @@ import { QueueChips } from "./tasks/QueueChips";
 import { TasksButton } from "./tasks/TasksButton";
 import { HostDownloads } from "./HostDownloads";
 import { Dictation } from "./Dictation";
-import { useDelegationAgents, useMentionMenu } from "./AgentMentions";
+import { TypedMentions, useDelegationAgents, useMentionMenu } from "./AgentMentions";
 import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
@@ -1720,6 +1721,8 @@ function useStickToBottom(ref: React.RefObject<HTMLDivElement | null>, deps: unk
 const neverAdjust = () => false;
 
 const COMPOSER_MAX_PX = 240;
+/** The composer box's type and padding, shared with the colored copy drawn under it. */
+const COMPOSER_TEXT = "text-body px-4 pt-3.5 pb-1";
 
 /**
  * The control surface for the agent's next turn: the message, and in its
@@ -1824,6 +1827,9 @@ function Composer(props: {
   const delegation = useDelegationAgents();
   const mentionable = props.canDelegate === false ? null : delegation.agents;
   const mention = useMentionMenu({ text, setText, area, agents: mentionable });
+  const typed = mentionable ? typedMentionParts(text, mentionable) : null;
+  const colored = typed?.some((p) => "mention" in p) ? typed : null;
+  const layer = useRef<HTMLDivElement>(null);
   const slash = useSlashMenu({
     text,
     setText,
@@ -1989,11 +1995,20 @@ function Composer(props: {
             disabled={sending}
             onRemove={attachments.remove}
           />
+          <div className="relative">
+          {colored && <TypedMentions parts={colored} className={COMPOSER_TEXT} layer={layer} />}
           <textarea
             ref={area}
             autoFocus={props.autoFocus}
             // The composer's ring shows its focus.
-            className="placeholder:text-muted-foreground text-body block max-h-60 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 outline-none disabled:cursor-not-allowed"
+            className={cn(
+              "placeholder:text-muted-foreground relative block max-h-60 min-h-12 w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed",
+              COMPOSER_TEXT,
+              colored && "caret-foreground text-transparent",
+            )}
+            onScroll={(e) => {
+              if (layer.current) layer.current.scrollTop = e.currentTarget.scrollTop;
+            }}
             placeholder={placeholder}
             value={text}
             rows={1}
@@ -2031,6 +2046,7 @@ function Composer(props: {
               }
             }}
           />
+          </div>
           <input
             ref={fileInput}
             type="file"

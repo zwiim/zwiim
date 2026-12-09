@@ -165,6 +165,27 @@ describe("agent mentions", () => {
     controller.dispose();
   });
 
+  it("colors a typed mention in the box", async () => {
+    const { controller, box } = await open(host(true));
+    type(box, "@codex run it");
+    const mention = document.querySelector('[data-typed-agent="codex"]');
+    expect(mention?.textContent).toBe("@codex");
+    expect(mention?.classList.contains("text-brand")).toBe(true);
+    // The box's own text goes clear so the colored copy under it shows; the caret stays.
+    expect(box.classList.contains("text-transparent")).toBe(true);
+    type(box, "run it");
+    expect(document.querySelector("[data-typed-agent]")).toBeNull();
+    expect(box.classList.contains("text-transparent")).toBe(false);
+    controller.dispose();
+  });
+
+  it("does not color mentions while delegation is off", async () => {
+    const { controller, box } = await open(host(false));
+    type(box, "@Codex run it");
+    expect(document.querySelector("[data-typed-agent]")).toBeNull();
+    controller.dispose();
+  });
+
   it("does not open inside a word", async () => {
     const { controller, box } = await open(host(true));
     type(box, "me@co");
