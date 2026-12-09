@@ -4243,6 +4243,7 @@ async fn ws_subscribe_snapshot_live_replay_and_epoch() {
         [
             "background",
             "commands",
+            "delegation",
             "history_generation",
             "last_error",
             "live_message",
