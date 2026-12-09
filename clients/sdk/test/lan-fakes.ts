@@ -4,6 +4,7 @@
 // act out network changes.
 
 import type { ByteChannel } from "../src/remote/tunnel";
+import type { NetworkKind, NetworkSignal } from "../src/transport/connection-manager";
 import type { LanAdvertisement, LanDial, LanDiscover } from "../src/transport/lan";
 import type { FakeHost } from "./relay-fakes";
 
@@ -165,4 +166,24 @@ export class FakeLan {
     listener.host.accept(link.host);
     return link.device;
   };
+}
+
+/** The phone's network, as the platform reports it. */
+export class FakeNetwork implements NetworkSignal {
+  private readonly listeners = new Set<(kind: NetworkKind) => void>();
+  constructor(public kind: NetworkKind = "wifi") {}
+  current(): NetworkKind {
+    return this.kind;
+  }
+  subscribe(listener: (kind: NetworkKind) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  set(kind: NetworkKind): void {
+    this.kind = kind;
+    for (const l of [...this.listeners]) l(kind);
+  }
+  get watched(): number {
+    return this.listeners.size;
+  }
 }

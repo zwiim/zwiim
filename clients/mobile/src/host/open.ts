@@ -28,7 +28,7 @@ export async function openHostConnection(
     mode: ConnectionMode;
     dial: LanDial | null;
     accessToken: () => Promise<string>;
-  } & Pick<HostConnectionConfig, "reachability" | "tuning" | "client">,
+  } & Pick<HostConnectionConfig, "network" | "tuning" | "client">,
 ): Promise<HostConnection> {
   const pinned = await store.pinnedHost(target.hostId);
   const identity = await store.deviceIdentity();
@@ -45,7 +45,7 @@ export async function openHostConnection(
     lan: options.dial ? { discover: lanEndpoint.discover, dial: options.dial } : null,
     lanEndpoint,
     mode: options.mode,
-    reachability: options.reachability,
+    network: options.network,
     tuning: options.tuning,
     client: options.client,
   });

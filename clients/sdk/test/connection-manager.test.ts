@@ -11,13 +11,11 @@ import {
   type ConnectionManagerOptions,
   type ConnectionMode,
   type ConnectionPath,
-  type NetworkKind,
-  type NetworkSignal,
 } from "../src/transport/connection-manager";
 import { LanTransport, parseLanAdvertisement, type LanDial } from "../src/transport/lan";
 import { createTransport } from "../src/transport/select";
 import type { SessionEvent } from "../src/types/protocol";
-import { FakeLan, garbleChannel } from "./lan-fakes";
+import { FakeLan, FakeNetwork, garbleChannel } from "./lan-fakes";
 import { FakeCloud, FakeHost, waitFor } from "./relay-fakes";
 
 const BACKOFF = { baseMs: 5, maxMs: 20 };
@@ -41,26 +39,6 @@ const snapshot = {
   options: null,
   commands: [],
 };
-
-/** The phone's network, as the platform reports it. */
-class FakeNetwork implements NetworkSignal {
-  private readonly listeners = new Set<(kind: NetworkKind) => void>();
-  constructor(public kind: NetworkKind = "wifi") {}
-  current(): NetworkKind {
-    return this.kind;
-  }
-  subscribe(listener: (kind: NetworkKind) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-  set(kind: NetworkKind): void {
-    this.kind = kind;
-    for (const l of [...this.listeners]) l(kind);
-  }
-  get watched(): number {
-    return this.listeners.size;
-  }
-}
 
 /** A host with `host`'s key that does not trust this device (a stale pairing on the LAN side). */
 function twinOf(host: FakeHost): FakeHost {

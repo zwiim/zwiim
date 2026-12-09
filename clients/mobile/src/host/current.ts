@@ -589,7 +589,7 @@ export class CurrentHost {
   /** When this phone first saw a request still pending. */
   requestSeenAt = (request_id: string): number | null => this.#connection?.requestSeenAt(request_id) ?? null;
 
-  /** The app is in the foreground again: skip the rest of the backoff. */
+  /** The app is in the foreground again: skip the rest of the backoff, or move a Cloud connection to the LAN. */
   resume(): void {
     this.#connection?.resume();
   }

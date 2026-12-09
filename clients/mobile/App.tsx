@@ -103,7 +103,7 @@ export default function App() {
       if (hostOpen) setInitialState({ routes: [{ name: "Hosts" }, { name: "Host" }] });
       setAccount(account);
     });
-    // Back in the foreground: reconnect now rather than after the backoff.
+    // Back in the foreground: reconnect now rather than after the backoff, or move to the LAN.
     const app = AppState.addEventListener("change", (s) => s === "active" && currentHost.resume());
     return () => {
       sub.remove();

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { errorInfo, sameConnectionView, type HostConnectionView } from "../src/host/connection";
 import type { HostLanEndpoint } from "@zwiim/sdk";
 import { ReportedEndpoint } from "../src/platform/lan";
-import { waitFor, world } from "./support";
+import { FakeNetwork, TUNING, waitFor, world } from "./support";
 
 const live = (v: HostConnectionView) => v.status === "live";
 
@@ -218,25 +218,49 @@ describe("HostConnection", () => {
 
   it("reconnects at once when the network comes back", async () => {
     const w = world();
-    let notify: (online: boolean) => void = () => {};
-    const off = vi.fn();
-    const c = w.connect({
-      tuning: { backoff: { baseMs: 60_000, maxMs: 60_000 } },
-      reachability: {
-        subscribe(l) {
-          notify = l;
-          return off;
-        },
-      },
-    });
+    const network = new FakeNetwork("wifi");
+    const c = w.connect({ tuning: { ...TUNING, backoff: { baseMs: 60_000, maxMs: 60_000 } }, network });
     c.connect();
     await waitFor(() => live(c.view));
-    w.lan.cut();
+    w.cloud.down = true;
+    w.lan.leave();
     await waitFor(() => c.view.status === "reconnecting");
-    notify(true);
+    w.cloud.down = false;
+    w.lan.join();
+    network.set("unknown");
     await waitFor(() => live(c.view));
+    expect(c.view.active).toBe("lan");
     c.close();
-    expect(off).toHaveBeenCalled();
+    expect(network.watched).toBe(0);
+  });
+
+  it("on mobile data, goes straight to the Cloud; on Wi-Fi, moves to the LAN without reconnecting", async () => {
+    const w = world();
+    const network = new FakeNetwork("cellular");
+    const c = w.connect({ network });
+    c.connect();
+    await waitFor(() => live(c.view));
+    expect(c.view.active).toBe("relay");
+    expect(w.lan.discoveries).toBe(0);
+    const from = w.views.length;
+    network.set("wifi");
+    await waitFor(() => c.view.active === "lan");
+    expect(w.views.slice(from).map((v) => v.active)).not.toContain("reconnecting");
+    expect(w.views.slice(from).every((v) => v.status === "live")).toBe(true);
+    c.close();
+  });
+
+  it("back in the foreground, looks for the host on the LAN at once", async () => {
+    const w = world();
+    w.lan.leave();
+    const c = w.connect();
+    c.connect();
+    await waitFor(() => live(c.view));
+    expect(c.view.active).toBe("relay");
+    w.lan.join();
+    c.resume();
+    await waitFor(() => c.view.active === "lan");
+    c.close();
   });
 });
 
