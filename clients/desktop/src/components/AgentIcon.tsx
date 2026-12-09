@@ -7,22 +7,43 @@ export interface AgentBrand {
   dot: string;
 }
 
-const BRANDS: Record<string, AgentBrand> = {
-  claude_code: { short: "Claude", tile: "#D97757", ink: "#FFFFFF", dot: "#D97757" },
-  codex: { short: "Codex", tile: "#454B52", ink: "#FFFFFF", dot: "#B8BEC6" },
-  open_code: { short: "OpenCode", tile: "#F2F3F5", ink: "#111111", dot: "#F2F3F5" },
-  gemini: { short: "Gemini", tile: "#4E86F6", ink: "#FFFFFF", dot: "#4E86F6" },
+// Each agent's tile is its vendor's brand color, one solid color from its logo
+// (no gradients, DESIGN.md). The ink is whichever of white or near-black reads
+// better on it. A black brand's dot is its light ink, so it shows on dark surfaces.
+const LIGHT = "#FFFFFF";
+const DARK = "#111111";
+/** The light ink black brands use on dark backgrounds. */
+const PAPER = "#F2F3F5";
+const BLACK = { tile: "#000000", ink: LIGHT, dot: PAPER };
+const color = (tile: string, ink: string) => ({ tile, ink, dot: tile });
+
+const BRANDS: Record<string, Omit<AgentBrand, "short"> & { short?: string }> = {
+  claude_code: { short: "Claude", ...color("#D97757", LIGHT) },
+  codex: { short: "Codex", ...color("#3941FF", LIGHT) },
+  open_code: { short: "OpenCode", tile: PAPER, ink: DARK, dot: PAPER },
+  gemini: { short: "Gemini", ...color("#3186FF", LIGHT) },
+  open_claw: color("#FF4D4D", DARK),
+  cline: { tile: "#323B43", ink: LIGHT, dot: PAPER },
+  hermes: BLACK,
+  code_buddy: color("#6C4DFF", LIGHT),
+  kimi_code: color("#1783FF", DARK),
+  pi: BLACK,
+  grok: BLACK,
+  cursor: BLACK,
+  deepseek: color("#4D6BFE", LIGHT),
+  qoder: color("#2ADB5C", DARK),
+  antigravity: color("#00B95C", DARK),
 };
 
 export function agentBrand(agent: string, name: string): AgentBrand {
-  return (
-    (Object.hasOwn(BRANDS, agent) ? BRANDS[agent] : undefined) ?? {
-      short: name,
-      tile: "var(--secondary)",
-      ink: "var(--foreground)",
-      dot: "var(--muted-foreground)",
-    }
-  );
+  const brand = Object.hasOwn(BRANDS, agent) ? BRANDS[agent] : undefined;
+  if (brand) return { ...brand, short: brand.short ?? name };
+  return {
+    short: name,
+    tile: "var(--secondary)",
+    ink: "var(--foreground)",
+    dot: "var(--muted-foreground)",
+  };
 }
 
 const GLYPHS: Record<string, { strokeWidth?: number; fill?: boolean; body: ReactNode }> = {
