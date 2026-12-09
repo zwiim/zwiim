@@ -1,5 +1,6 @@
 import { backoffDelay, type BackoffOptions, type ConnectionStatus } from "../client/connection";
 import { ZwiimClientError } from "../client/errors";
+import type { HostClient } from "../client/host-client";
 import type { CloudClient } from "../remote/cloud";
 import type { ClientMessage, OpName, ServerFrame } from "../types/protocol";
 import { isLanUnavailable, LanTransport, type LanDial, type LanDiscover } from "./lan";
@@ -85,6 +86,8 @@ export const LAN_RACE_BUDGET_MS = 1_500;
 export const PROBE_INTERVAL_MS = 30_000;
 /** How long a move to the LAN waits: for no request to be waiting, then for the LAN feed. */
 export const HANDOVER_WAIT_MS = 10_000;
+/** After a network change, how long a direct connection has to answer a ping. */
+export const LAN_LIVENESS_TIMEOUT_MS = 2_000;
 
 /** Whether the host may be reachable directly on this network. */
 const mayBeLocal = (kind: NetworkKind) => kind === "wifi" || kind === "unknown";
@@ -753,6 +756,19 @@ export class ConnectionManager implements Transport {
     this.pathValue = path;
     for (const l of [...this.listeners]) l(path);
   }
+}
+
+/**
+ * Act on `manager`'s network changes for `client`, its owner: not live,
+ * retry now rather than after the backoff; live on the LAN, check the
+ * connection still answers. (On the relay, the manager itself looks for
+ * the LAN.) Returns the unsubscribe.
+ */
+export function followNetwork(client: HostClient, manager: ConnectionManager): () => void {
+  return manager.onNetwork(() => {
+    if (client.state.status !== "live") client.retryNow();
+    else if (manager.path === "lan") client.checkAlive(LAN_LIVENESS_TIMEOUT_MS);
+  });
 }
 
 /**

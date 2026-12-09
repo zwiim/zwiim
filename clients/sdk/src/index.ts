@@ -29,6 +29,7 @@ export {
 export {
   ConnectionManager,
   activeConnection,
+  followNetwork,
   type ActiveConnection,
   type ConnectionManagerOptions,
   type ConnectionMode,

@@ -624,3 +624,38 @@ describe("moving to another connection", () => {
     expect(t.transport.count("host.hello")).toBe(1);
   });
 });
+
+describe("liveness check", () => {
+  it("stays live when the host answers the ping", async () => {
+    const t = setup();
+    await goLive(t);
+    const ch = t.transport.channel;
+    t.client.checkAlive(2000);
+    expect(ch.sent).toContainEqual({ op: "ping" });
+    ch.frame({ type: "pong" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.client.state.status).toBe("live");
+    expect(t.transport.count("host.hello")).toBe(1);
+  });
+
+  it("without an answer in time, drops the connection and reconnects at once", async () => {
+    const t = setup();
+    await goLive(t);
+    const ch = t.transport.channel;
+    t.client.checkAlive(2000);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(t.client.state.status).toBe("live");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ch.closed).toBe(true);
+    // No backoff wait: the next attempt is already under way.
+    expect(t.transport.count("host.hello")).toBe(2);
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live", "reconnecting", "handshaking"]);
+  });
+
+  it("does nothing unless live", async () => {
+    const t = setup();
+    t.client.checkAlive(2000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.client.state.status).toBe("disconnected");
+  });
+});

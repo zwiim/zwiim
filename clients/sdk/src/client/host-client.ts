@@ -143,6 +143,7 @@ export class HostClient {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  private aliveTimer: ReturnType<typeof setTimeout> | null = null;
 
   private nextSubId = 0;
   private readonly sessions = new Map<string, SessionSub>(); // by session_id
@@ -365,6 +366,29 @@ export class HostClient {
     }
   }
 
+  /**
+   * Check that the event socket still answers: a ping now and, without a
+   * pong within `timeoutMs`, drop the connection and reconnect at once. For
+   * a network change under a direct connection, which can be dead without
+   * having closed. No-op unless live.
+   */
+  checkAlive(timeoutMs: number): void {
+    if (this.stateValue.status !== "live" || !this.channel || this.aliveTimer !== null) return;
+    const run = this.run;
+    this.channel.send({ op: "ping" });
+    this.aliveTimer = setTimeout(() => {
+      this.aliveTimer = null;
+      if (run !== this.run) return;
+      const channel = this.channel;
+      this.channel = null;
+      channel?.close();
+      // The connection under the socket is as dead: the next attempt chooses again.
+      this.transport?.close?.();
+      this.fail(new ZwiimClientError("timeout", "Host stopped responding"));
+      this.retryNow();
+    }, timeoutMs);
+  }
+
   // ─── heartbeat ─────────────────────────────────────────────────────────
 
   private startHeartbeat(): void {
@@ -388,8 +412,10 @@ export class HostClient {
   private stopHeartbeat(): void {
     if (this.pingTimer !== null) clearInterval(this.pingTimer);
     if (this.pongTimer !== null) clearTimeout(this.pongTimer);
+    if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
     this.pingTimer = null;
     this.pongTimer = null;
+    this.aliveTimer = null;
   }
 
   // ─── requests ──────────────────────────────────────────────────────────
@@ -648,7 +674,9 @@ export class HostClient {
         return;
       case "pong":
         if (this.pongTimer !== null) clearTimeout(this.pongTimer);
+        if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
         this.pongTimer = null;
+        this.aliveTimer = null;
         return;
       case "terminal":
         this.onTerminalEvent(frame.event.terminal_id, frame.event);

@@ -7,6 +7,7 @@ import type { SessionFrame } from "../src/state/session";
 import {
   activeConnection,
   ConnectionManager,
+  followNetwork,
   type ConnectionManagerOptions,
   type ConnectionMode,
   type ConnectionPath,
@@ -81,6 +82,7 @@ interface SetupOptions {
   lanRetry?: { baseMs: number; maxMs: number };
   network?: FakeNetwork;
   tuning?: Tuning;
+  backoff?: { baseMs: number; maxMs: number };
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -140,9 +142,10 @@ function setup(opts: SetupOptions = {}) {
   const client = new HostClient({
     transport: manager,
     expectedHostId: host.hostId,
-    backoff: BACKOFF,
+    backoff: opts.backoff ?? BACKOFF,
     random: () => 0.5,
   });
+  const unfollow = followNetwork(client, manager);
   const statuses: string[] = [];
   const frames: [string, SessionFrame][] = [];
   const feed: HostFeedUpdate[] = [];
@@ -170,6 +173,7 @@ function setup(opts: SetupOptions = {}) {
     shown,
     holdLan,
     garbled,
+    unfollow,
   };
 }
 
@@ -875,6 +879,75 @@ describe("moving to the LAN", () => {
       t.client.stop();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("network changes", () => {
+  it("retries at once when the network changes while reconnecting, on the Cloud alone on mobile data", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network, backoff: { baseMs: 60_000, maxMs: 60_000 } });
+    await live(t);
+    t.lan.leave();
+    await waitFor(() => t.client.state.status === "reconnecting");
+    await sleep(30);
+    expect(t.client.state.status).toBe("reconnecting");
+    const [discoveries, dials] = [t.lan.discoveries, t.lan.dials.length];
+    network.set("cellular");
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("relay");
+    expect([t.lan.discoveries, t.lan.dials.length]).toEqual([discoveries, dials]);
+    t.client.stop();
+  });
+
+  it("skips the backoff when the network comes back", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network, backoff: { baseMs: 60_000, maxMs: 60_000 } });
+    await live(t);
+    t.cloud.down = true;
+    t.lan.leave();
+    await waitFor(() => t.client.state.status === "reconnecting");
+    await sleep(30);
+    expect(t.client.state.status).toBe("reconnecting");
+    t.cloud.down = false;
+    t.lan.join();
+    network.set("unknown");
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    t.client.stop();
+  });
+
+  it("checks the LAN connection when leaving Wi-Fi, and lands on the Cloud without trying the LAN", async () => {
+    vi.useFakeTimers();
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.manager.path).toBe("lan");
+      const [discoveries, dials] = [t.lan.discoveries, t.lan.dials.length];
+      // The phone left Wi-Fi: the LAN socket is dead but has not closed (the host never answers the ping).
+      network.set("cellular");
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(t.client.state.status).toBe("live");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.client.state.status).toBe("live");
+      expect(t.manager.path).toBe("relay");
+      expect(t.statuses).toEqual(["connecting", "handshaking", "live", "reconnecting", "handshaking", "live"]);
+      expect([t.lan.discoveries, t.lan.dials.length]).toEqual([discoveries, dials]);
+      expect(t.lan.openLinks).toHaveLength(0);
+    } finally {
+      t.client.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops following the network once stopped", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network });
+    await live(t);
+    expect(network.watched).toBe(1);
+    t.client.stop();
+    expect(network.watched).toBe(0);
   });
 });
 
