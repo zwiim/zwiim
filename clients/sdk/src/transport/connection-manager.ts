@@ -1,7 +1,7 @@
 import { backoffDelay, type BackoffOptions, type ConnectionStatus } from "../client/connection";
 import { ZwiimClientError } from "../client/errors";
 import type { CloudClient } from "../remote/cloud";
-import type { ClientMessage, OpName } from "../types/protocol";
+import type { ClientMessage, OpName, ServerFrame } from "../types/protocol";
 import { isLanUnavailable, LanTransport, type LanDial, type LanDiscover } from "./lan";
 import { RelayTransport } from "./relay";
 import type {
@@ -61,15 +61,18 @@ export interface ConnectionManagerOptions {
   relayConnectTimeoutMs?: number;
   /** Tests: the LAN's head start over the Cloud in `auto` (default `LAN_HEAD_START_MS`). */
   lanHeadStartMs?: number;
-  /** Tests: the LAN attempt's budget in the `auto` race (default `LAN_RACE_BUDGET_MS`). */
+  /** Tests: the LAN attempt's budget in `auto` (default `LAN_RACE_BUDGET_MS`). */
   lanRaceBudgetMs?: number;
+  /** Tests: how often the LAN is looked at while on the relay (default `PROBE_INTERVAL_MS`). */
+  probeIntervalMs?: number;
+  /** Tests: how long a move to the LAN waits for the client (default `HANDOVER_WAIT_MS`). */
+  handoverWaitMs?: number;
   /**
-   * In `auto` mode, after the LAN path is found unavailable, how long to go
-   * straight to the relay before looking on the LAN again (grows with each
-   * miss, reset by a LAN connection).
+   * In `auto` mode, while on the relay, how the LAN is looked at less often
+   * after each miss (never more often than `PROBE_INTERVAL_MS`; reset by a
+   * LAN connection or a network change).
    */
   lanRetry?: BackoffOptions;
-  now?: () => number;
   random?: () => number;
 }
 
@@ -78,6 +81,10 @@ const DEFAULT_LAN_RETRY: BackoffOptions = { baseMs: 5_000, maxMs: 60_000 };
 export const LAN_HEAD_START_MS = 300;
 /** In `auto`, how long the LAN attempt may take, every saved address at once. */
 export const LAN_RACE_BUDGET_MS = 1_500;
+/** On the relay in `auto`, how often the LAN is looked at, at most. */
+export const PROBE_INTERVAL_MS = 30_000;
+/** How long a move to the LAN waits: for no request to be waiting, then for the LAN feed. */
+export const HANDOVER_WAIT_MS = 10_000;
 
 /** Whether the host may be reachable directly on this network. */
 const mayBeLocal = (kind: NetworkKind) => kind === "wifi" || kind === "unknown";
@@ -87,17 +94,53 @@ interface Selected {
   transport: LanTransport | RelayTransport;
 }
 
+/** A move to the LAN: `stop` ends it, rolling back whatever it changed. */
+interface Move {
+  stopped: boolean;
+  /** Set while the event channel is being switched. */
+  abort: (() => void) | null;
+  stop(): void;
+}
+
+/** The event channel a client holds: the channel under it can move to another connection. */
+interface MovableEvents {
+  readonly handlers: EventChannelHandlers;
+  /** The channel the client's frames come from and its messages go to. */
+  inner: EventChannel | null;
+  /** The connection `inner` is on. */
+  on: Selected | null;
+  /** `onOpen` reached the client. */
+  live: boolean;
+  closed: boolean;
+  /** How far the host feed delivered to the client has come. */
+  feed?: { epoch: string; seq: number };
+  /** While a move runs: sees each channel's events first; true when it took one. */
+  tap: {
+    open(inner: EventChannel): boolean;
+    frame(inner: EventChannel, frame: ServerFrame): boolean;
+    close(inner: EventChannel): boolean;
+  } | null;
+}
+
 /**
  * The one place a remote host's connection path is chosen. A `Transport`
  * like any other: `HostClient` and everything above it are the same
  * whichever path is taken.
  *
- * A path is chosen only when there is no open connection — on first use,
- * and after the previous connection ended. An open connection is never
- * dropped because another path became available; a reconnect is when
- * `auto` looks on the LAN again. Switching closes the old connection
- * before the new one carries anything, and `HostClient` takes a fresh
- * snapshot on it, so no state crosses paths.
+ * A path is chosen when there is no open connection — on first use, and
+ * after the previous connection ended; switching then closes the old
+ * connection before the new one carries anything, and `HostClient` takes a
+ * fresh snapshot on it, so no state crosses paths.
+ *
+ * In `auto`, an open relay connection also moves to the LAN once the host
+ * is reachable there (`moveToLocal`: on a network change, on
+ * `foreground()`, and every `PROBE_INTERVAL_MS` or less often on Wi-Fi or
+ * an unknown network). The move is make-before-break: the LAN connection
+ * is proven and greeted first; the event channel moves over while no
+ * request awaits a reply, new ones held meanwhile; `HostClient` subscribes
+ * again on it without leaving `live`; the relay's feed goes on until the
+ * LAN's has caught up, and only then is the relay connection closed. A
+ * failure on the way leaves everything on the relay.
  *
  * In `auto`:
  *
@@ -121,21 +164,35 @@ export class ConnectionManager implements Transport {
   readonly mode: ConnectionMode;
   private readonly options: ConnectionManagerOptions;
   private readonly lanRetry: BackoffOptions;
-  private readonly now: () => number;
   private readonly random: () => number;
   private current: Selected | null = null;
   private selecting: Promise<Selected> | null = null;
   /** Bumped by `close()`; a selection that finishes after it is discarded. */
   private generation = 0;
+  /** LAN attempts in `auto` that found the host unreachable since it was last reached there. */
   private lanMisses = 0;
   private pathValue: ConnectionPath | null = null;
   private readonly listeners = new Set<(path: ConnectionPath | null) => void>();
+  private readonly networkListeners = new Set<(kind: NetworkKind) => void>();
+  private network: { kind: NetworkKind; stop: () => void } | null = null;
+  /** The event channel `HostClient` holds on the current connection. */
+  private events: MovableEvents | null = null;
+  /** Requests sent and not yet answered. */
+  private inFlight = 0;
+  /** Called when `inFlight` drops to zero. */
+  private onIdle: (() => void) | null = null;
+  /** While set, new requests wait for it (a handover is switching). */
+  private gate: { opened: Promise<void>; open: () => void } | null = null;
+  /** The last `host.hello` params, sent again on a connection being moved to. */
+  private helloParams: unknown = {};
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A move to the LAN running now. */
+  private move: Move | null = null;
 
   constructor(options: ConnectionManagerOptions) {
     this.mode = options.mode;
     this.options = options;
     this.lanRetry = options.lanRetry ?? DEFAULT_LAN_RETRY;
-    this.now = options.now ?? Date.now;
     this.random = options.random ?? Math.random;
   }
 
@@ -149,51 +206,52 @@ export class ConnectionManager implements Transport {
     return this.current?.transport.connected ?? false;
   }
 
-  /** Called with the path of each new connection. */
+  /** Called with the path of each new connection, and when a connection moves to the LAN. */
   onPath(listener: (path: ConnectionPath | null) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
+  /** Called when the network signal reports another kind of network, while a connection is wanted. */
+  onNetwork(listener: (kind: NetworkKind) => void): () => void {
+    this.networkListeners.add(listener);
+    return () => this.networkListeners.delete(listener);
+  }
+
   async request(op: OpName, params: unknown, options?: RequestOptions): Promise<unknown> {
-    // A failure to connect happens before anything is sent: never
-    // `unknown_outcome`.
-    const { transport } = await this.active();
-    return transport.request(op, params, options);
+    if (op === "host.hello") this.helloParams = params;
+    while (this.gate) await this.gate.opened;
+    this.inFlight++;
+    try {
+      // A failure to connect happens before anything is sent: never
+      // `unknown_outcome`.
+      const { transport } = await this.active();
+      return await transport.request(op, params, options);
+    } finally {
+      if (--this.inFlight === 0) this.onIdle?.();
+    }
   }
 
   openEvents(handlers: EventChannelHandlers): EventChannel {
-    let closed = false;
-    let inner: EventChannel | null = null;
-    const finish = (code: number, reason: string) => {
-      if (closed) return;
-      closed = true;
-      handlers.onClose({ code, reason });
-    };
+    const events: MovableEvents = { handlers, inner: null, on: null, live: false, closed: false, tap: null };
     this.active().then(
-      ({ transport }) => {
-        if (closed) return;
-        inner = transport.openEvents({
-          onOpen: () => {
-            if (!closed) handlers.onOpen();
-          },
-          onFrame: (frame) => {
-            if (!closed) handlers.onFrame(frame);
-          },
-          onClose: ({ code, reason }) => finish(code, reason),
-        });
+      (selected) => {
+        if (events.closed) return;
+        this.events = events;
+        events.on = selected;
+        events.inner = this.openInner(events, selected.transport);
       },
-      (e: unknown) => finish(1006, e instanceof Error ? e.message : "connect failed"),
+      (e: unknown) => this.finish(events, { code: 1006, reason: e instanceof Error ? e.message : "connect failed" }),
     );
     return {
       send(msg: ClientMessage) {
-        if (!closed) inner?.send(msg);
+        if (!events.closed) events.inner?.send(msg);
       },
-      close() {
-        const i = inner;
-        inner = null;
-        finish(1000, "closed by client");
-        i?.close();
+      close: () => {
+        const inner = events.inner;
+        events.inner = null;
+        this.finish(events, { code: 1000, reason: "closed by client" });
+        inner?.close();
       },
     };
   }
@@ -202,9 +260,108 @@ export class ConnectionManager implements Transport {
   close(): void {
     this.generation++;
     this.selecting = null;
+    this.move?.stop();
+    this.stopProbe();
+    this.openGate();
+    this.network?.stop();
+    this.network = null;
     const current = this.current;
     this.current = null;
     current?.transport.close();
+  }
+
+  /** The app came back to the foreground: on the relay, look for the host on the LAN now. */
+  foreground(): void {
+    void this.moveToLocal();
+  }
+
+  /**
+   * On the relay in `auto`, move the open connection to the LAN if the host
+   * is reachable there, without closing it: the LAN connection is opened
+   * and proven first, then the event channel moves over while no request is
+   * waiting for a reply, and only then is the relay connection closed.
+   *
+   * `moved`: now on the LAN. `stayed`: still on the relay (the host is not
+   * reachable directly, the client stayed busy, or the move failed and was
+   * rolled back) — or, after a trust failure on the LAN, closed, the error
+   * reported on the event channel as a failed connect. `skipped`: nothing to
+   * do (not on the relay, no LAN access, mobile data or no network, or a
+   * move already running).
+   */
+  async moveToLocal(): Promise<"moved" | "stayed" | "skipped"> {
+    const relay = this.current;
+    const events = this.events;
+    if (
+      this.move ||
+      this.mode !== "auto" ||
+      !this.options.lan ||
+      relay?.path !== "relay" ||
+      !relay.transport.connected ||
+      !events?.live ||
+      events.on !== relay ||
+      !events.handlers.onRebind ||
+      !mayBeLocal(this.networkKind())
+    ) {
+      return "skipped";
+    }
+    const move: Move = {
+      stopped: false,
+      abort: null,
+      stop() {
+        this.stopped = true;
+        this.abort?.();
+      },
+    };
+    this.move = move;
+    this.stopProbe();
+    const generation = this.generation;
+    const here = () => !move.stopped && generation === this.generation && this.current === relay && !events.closed;
+    let lan: LanTransport | null = null;
+    try {
+      // 1. The LAN connection, proven against the pinned key.
+      lan = this.lanTransport(this.options.lanRaceBudgetMs ?? LAN_RACE_BUDGET_MS);
+      try {
+        await lan.connect();
+      } catch (e) {
+        if (!here()) return "stayed";
+        if (isLanUnavailable(e)) {
+          this.lanMisses++;
+          return "stayed";
+        }
+        this.refuse(events, e);
+        return "stayed";
+      }
+      if (!here()) return "stayed";
+      // 2. The same host: before anything else is sent on it.
+      let hello: { host_id?: unknown };
+      try {
+        hello = (await lan.request("host.hello", this.helloParams)) as { host_id?: unknown };
+      } catch {
+        return "stayed";
+      }
+      if (!here()) return "stayed";
+      if (hello.host_id !== this.options.hostId) {
+        this.refuse(events, new ZwiimClientError("host_mismatch", "A different host is running at this address"));
+        return "stayed";
+      }
+      // 3. No request waiting for a reply; new ones wait from here.
+      const wait = this.options.handoverWaitMs ?? HANDOVER_WAIT_MS;
+      if (!(await this.quiesce(wait, move)) || !here()) return "stayed";
+      // 4. The event channel moves over.
+      const to: Selected = { path: "lan", transport: lan };
+      const moved = await this.switchEvents(events, relay, to, wait, move);
+      if (moved) {
+        lan = null;
+        this.lanMisses = 0;
+        return "moved";
+      }
+      return "stayed";
+    } finally {
+      lan?.close();
+      this.openGate();
+      if (this.move === move) this.move = null;
+      this.scheduleProbe();
+    }
   }
 
   /** The open connection, or a newly chosen one. */
@@ -219,6 +376,7 @@ export class ConnectionManager implements Transport {
         this.current.transport.close();
         this.current = null;
       }
+      this.watchNetwork();
       const next = await this.select();
       if (generation !== this.generation) {
         next.transport.close();
@@ -226,6 +384,7 @@ export class ConnectionManager implements Transport {
       }
       this.current = next;
       this.setPath(next.path);
+      this.scheduleProbe();
       return next;
     })();
     this.selecting = attempt;
@@ -236,6 +395,260 @@ export class ConnectionManager implements Transport {
     return attempt;
   }
 
+  /** An event channel on `transport` for `events`; only the one `events` holds reaches the client. */
+  private openInner(events: MovableEvents, transport: Transport): EventChannel {
+    const inner: EventChannel = transport.openEvents({
+      onOpen: () => {
+        if (events.closed || events.tap?.open(inner)) return;
+        if (inner !== events.inner) return;
+        events.live = true;
+        events.handlers.onOpen();
+      },
+      onFrame: (frame) => {
+        if (events.closed || events.tap?.frame(inner, frame)) return;
+        if (inner === events.inner) this.deliver(events, frame);
+      },
+      onClose: (info) => {
+        if (events.closed || events.tap?.close(inner)) return;
+        if (inner === events.inner) this.finish(events, info);
+      },
+    });
+    return inner;
+  }
+
+  /** A frame to the client, noting how far the host feed has come. */
+  private deliver(events: MovableEvents, frame: ServerFrame): void {
+    if (frame.type === "host.snapshot") events.feed = { epoch: frame.epoch, seq: frame.seq };
+    else if (frame.type === "host.event" && events.feed?.epoch === frame.epoch) {
+      events.feed.seq = Math.max(events.feed.seq, frame.event.seq);
+    }
+    events.handlers.onFrame(frame);
+  }
+
+  private finish(events: MovableEvents, info: { code: number; reason: string; error?: unknown }): void {
+    if (events.closed) return;
+    events.closed = true;
+    if (this.events === events) this.events = null;
+    // The client let go of the channel being moved: the move ends here.
+    if (events.tap) this.move?.stop();
+    events.handlers.onClose(info);
+  }
+
+  /**
+   * A trust failure on the LAN while on the relay: the relay connection is
+   * closed too, and the client is told why, exactly as a failed connect.
+   */
+  private refuse(events: MovableEvents, error: unknown): void {
+    const current = this.current;
+    this.current = null;
+    const inner = events.inner;
+    events.inner = null;
+    this.finish(events, { code: 1006, reason: error instanceof Error ? error.message : String(error), error });
+    inner?.close();
+    current?.transport.close();
+  }
+
+  /**
+   * Wait until no request is waiting for a reply, then hold new ones (the
+   * gate, opened by `openGate`). False if still busy after `ms`, or stopped.
+   */
+  private quiesce(ms: number, move: Move): Promise<boolean> {
+    return new Promise((resolve) => {
+      const idle = () => {
+        if (this.inFlight > 0) return false;
+        let open = () => {};
+        const opened = new Promise<void>((r) => (open = r));
+        this.gate = { opened, open };
+        return true;
+      };
+      if (idle()) return resolve(true);
+      const end = (result: boolean) => {
+        clearTimeout(timer);
+        this.onIdle = null;
+        move.abort = null;
+        resolve(result);
+      };
+      const timer = setTimeout(() => end(false), ms);
+      move.abort = () => end(false);
+      this.onIdle = () => {
+        if (idle()) end(true);
+      };
+    });
+  }
+
+  private openGate(): void {
+    const gate = this.gate;
+    this.gate = null;
+    gate?.open();
+  }
+
+  /**
+   * Move `events` from the relay to the LAN (make-before-break): a channel is
+   * opened on the LAN; once open, it becomes the client's and the client
+   * subscribes again on it, while the relay's feed events still reach the
+   * client until the LAN's feed has caught up with them. Only then is the
+   * relay connection closed. A failure before that returns everything to the
+   * relay, which never closed. False if it stayed on the relay.
+   */
+  private switchEvents(
+    events: MovableEvents,
+    from: Selected,
+    to: Selected,
+    waitMs: number,
+    move: Move,
+  ): Promise<boolean> {
+    return new Promise((resolve) => {
+      const old = events.inner!;
+      let next: EventChannel | null = null;
+      let swapped = false;
+      let oldGone = false;
+      /** The LAN feed's first snapshot, held until the relay's feed has caught up with it. */
+      let snapshot: Extract<ServerFrame, { type: "host.snapshot" }> | null = null;
+      /** The LAN's other frames, held as long as the snapshot. */
+      const held: ServerFrame[] = [];
+      let settled = false;
+      const settle = (moved: boolean) => {
+        settled = true;
+        clearTimeout(timer);
+        events.tap = null;
+        move.abort = null;
+        resolve(moved);
+      };
+      // Before the switch, or the client let go: the relay stays as it was.
+      const abort = () => {
+        if (settled) return;
+        if (swapped) return back();
+        next?.close();
+        settle(false);
+      };
+      // After the switch: everything back to the relay, still open.
+      const back = () => {
+        if (settled) return;
+        settle(false);
+        this.current = from;
+        this.setPath(from.path);
+        // The client's channel is the relay's again before the LAN's closes.
+        if (oldGone || events.closed || !from.transport.connected) {
+          events.inner = null;
+          next?.close();
+          this.finish(events, { code: 1006, reason: "Event connection closed" });
+          old.close();
+          return;
+        }
+        events.inner = old;
+        events.on = from;
+        next?.close();
+        events.handlers.onRebind?.();
+      };
+      const caughtUp = () =>
+        !events.feed || oldGone || (events.feed.epoch === snapshot!.epoch && events.feed.seq >= snapshot!.seq);
+      const done = () => {
+        if (settled) return;
+        settle(true);
+        this.deliver(events, snapshot!);
+        for (const frame of held) this.deliver(events, frame);
+        old.close();
+        from.transport.close();
+      };
+      const timer = setTimeout(() => {
+        if (snapshot) done();
+        else abort();
+      }, waitMs);
+      move.abort = abort;
+      if (move.stopped) return abort();
+      events.tap = {
+        open: (inner) => {
+          if (inner !== next) return false;
+          swapped = true;
+          events.inner = next;
+          events.on = to;
+          this.current = to;
+          this.setPath(to.path);
+          events.handlers.onRebind?.();
+          return true;
+        },
+        frame: (inner, frame) => {
+          if (inner === old) {
+            // Before the switch as usual; after it, only the feed goes on.
+            if (!swapped) return false;
+            if (frame.type === "host.event") {
+              this.deliver(events, frame);
+              if (snapshot && caughtUp()) done();
+            }
+            return true;
+          }
+          if (inner !== next) return false;
+          if (!snapshot && frame.type === "host.snapshot") {
+            snapshot = frame;
+            if (caughtUp()) done();
+          } else if (!snapshot && frame.type === "error" && frame.subscription_id === null) {
+            back(); // the LAN feed could not start
+          } else held.push(frame);
+          return true;
+        },
+        close: (inner) => {
+          if (inner === next) {
+            abort();
+            return true;
+          }
+          if (inner !== old) return false;
+          if (!swapped) {
+            // The relay dropped first: the client reconnects as usual.
+            abort();
+            return false;
+          }
+          oldGone = true;
+          if (snapshot) done();
+          return true;
+        },
+      };
+      next = this.openInner(events, to.transport);
+    });
+  }
+
+  private scheduleProbe(): void {
+    if (this.probeTimer !== null || this.move) return;
+    const current = this.current;
+    if (
+      this.mode !== "auto" ||
+      !this.options.lan ||
+      current?.path !== "relay" ||
+      !current.transport.connected ||
+      !mayBeLocal(this.networkKind())
+    ) {
+      return;
+    }
+    const interval = this.options.probeIntervalMs ?? PROBE_INTERVAL_MS;
+    const delay = this.lanMisses === 0 ? interval : Math.max(interval, backoffDelay(this.lanMisses, this.random, this.lanRetry));
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
+      void this.moveToLocal().then(() => this.scheduleProbe());
+    }, delay);
+  }
+
+  private stopProbe(): void {
+    if (this.probeTimer !== null) clearTimeout(this.probeTimer);
+    this.probeTimer = null;
+  }
+
+  /** Follow the network signal while a connection is wanted. */
+  private watchNetwork(): void {
+    const signal = this.options.network;
+    if (!signal || this.network) return;
+    const network = { kind: signal.current(), stop: () => {} };
+    this.network = network;
+    network.stop = signal.subscribe((kind) => {
+      if (this.network !== network || kind === network.kind) return;
+      network.kind = kind;
+      // Another network: earlier misses say nothing about this one.
+      this.lanMisses = 0;
+      this.stopProbe();
+      if (this.current?.path === "relay") void this.moveToLocal();
+      this.scheduleProbe();
+      for (const l of [...this.networkListeners]) l(kind);
+    });
+  }
+
   private async select(): Promise<Selected> {
     switch (this.mode) {
       case "cloud":
@@ -243,7 +656,7 @@ export class ConnectionManager implements Transport {
       case "local":
         return { path: "lan", transport: await this.openLan() };
       case "auto": {
-        if (!this.options.lan || !mayBeLocal(this.network())) {
+        if (!this.options.lan || !mayBeLocal(this.networkKind())) {
           return { path: "relay", transport: await this.openRelay() };
         }
         // Without a relay there is nothing to race: the LAN as in `local`.
@@ -290,8 +703,8 @@ export class ConnectionManager implements Transport {
     return { path: "lan", transport: lan };
   }
 
-  private network(): NetworkKind {
-    return this.options.network?.current() ?? "unknown";
+  private networkKind(): NetworkKind {
+    return this.network?.kind ?? this.options.network?.current() ?? "unknown";
   }
 
   private async openLan(): Promise<LanTransport> {

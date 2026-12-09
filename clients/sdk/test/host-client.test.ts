@@ -543,3 +543,84 @@ describe("host state feed", () => {
     expect(t.client.state).toMatchObject({ status: "reconnecting", error: { code: "internal" } });
   });
 });
+
+describe("moving to another connection", () => {
+  const event = (seq: number) => ({
+    type: "host.event" as const,
+    epoch: "e1",
+    event: { seq, type: "workspace.removed" as const, payload: { workspace_id: `w${seq}` } },
+  });
+
+  it("subscribes everything again on the moved channel without leaving live or showing it", async () => {
+    const t = setup();
+    await goLive(t);
+    const ch = t.transport.channel;
+    t.client.attachSession("s1");
+    ch.frame({ type: "snapshot", subscription_id: "sub-1", session_id: "s1", epoch: "e1", snapshot, event_seq: 4 });
+    t.client.attachTerminal("t1");
+    await flush();
+    const sent = ch.sent.length;
+    const frames = t.frames.length;
+    const snapshots = t.transport.count("terminal.snapshot");
+
+    ch.rebind();
+    await flush();
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    expect(ch.sent.slice(sent).map((m) => m.op)).toEqual(["host.subscribe", "session.subscribe", "terminal.subscribe"]);
+    expect(ch.sent.slice(sent)[1]).toMatchObject({ subscription_id: "sub-1", epoch: "e1", since_seq: 4 });
+    expect(t.transport.count("terminal.snapshot")).toBe(snapshots + 1);
+    // No "attaching" frame: the session never looked detached.
+    expect(t.frames.slice(frames)).toEqual([]);
+  });
+
+  it("keeps the feed going: a snapshot no newer than the cursor is dropped", async () => {
+    const t = setup();
+    t.transport.answerFeed = false;
+    await goLive(t);
+    const ch = t.transport.channel;
+    ch.frame({ type: "host.snapshot", ...t.transport.snapshot() });
+    ch.frame(event(1));
+    ch.rebind();
+    ch.frame(event(2)); // the old connection's feed goes on
+    t.transport.feedSeq = 2;
+    ch.frame({ type: "host.snapshot", ...t.transport.snapshot() });
+    ch.frame(event(3));
+    expect(t.feed.map((u) => (u.type === "event" ? u.event.seq : "snap"))).toEqual(["snap", 1, 2, 3]);
+  });
+
+  it("takes a newer snapshot as the new baseline", async () => {
+    const t = setup();
+    t.transport.answerFeed = false;
+    await goLive(t);
+    const ch = t.transport.channel;
+    ch.frame({ type: "host.snapshot", ...t.transport.snapshot() });
+    ch.rebind();
+    t.transport.feedSeq = 3;
+    ch.frame({ type: "host.snapshot", ...t.transport.snapshot() });
+    ch.frame(event(4));
+    expect(t.feed.map((u) => (u.type === "event" ? u.event.seq : `snap${u.snapshot.seq}`))).toEqual([
+      "snap0",
+      "snap3",
+      4,
+    ]);
+  });
+
+  it("restarts the heartbeat on the moved channel", async () => {
+    const t = setup();
+    await goLive(t);
+    const ch = t.transport.channel;
+    await vi.advanceTimersByTimeAsync(20_000); // a ping, whose pong is lost with the old connection
+    ch.rebind();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.client.state.status).toBe("live");
+  });
+
+  it("reports why a channel was refused, as a failed connect", async () => {
+    const t = setup();
+    await goLive(t);
+    t.transport.channel.drop(new ZwiimClientError("handshake_failed", "The host's handshake reply did not authenticate"));
+    expect(t.client.state).toMatchObject({ status: "error", error: { code: "handshake_failed" } });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(t.transport.count("host.hello")).toBe(1);
+  });
+});

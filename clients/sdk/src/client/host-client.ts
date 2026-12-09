@@ -152,6 +152,11 @@ export class HostClient {
   private browserWatched = false;
   /** Host feed cursor; `epoch` is null while a snapshot is awaited. */
   private feed: { epoch: string | null; seq: number } = { epoch: null, seq: 0 };
+  /**
+   * The channel moved to another connection while the feed went on: the
+   * next snapshot is only used if it is ahead of the cursor.
+   */
+  private feedRebound = false;
   private readonly listeners = new Set<HostClientListener>();
 
   constructor(options: HostClientOptions) {
@@ -271,10 +276,14 @@ export class HostClient {
         if (channel !== this.channel || run !== this.run) return;
         this.onFrame(frame);
       },
-      onClose: () => {
+      onClose: ({ error }) => {
         if (channel !== this.channel || run !== this.run) return;
         this.channel = null;
-        this.fail(new ZwiimClientError("network", "Event connection closed"));
+        this.fail(error ?? new ZwiimClientError("network", "Event connection closed"));
+      },
+      onRebind: () => {
+        if (channel !== this.channel || run !== this.run) return;
+        this.onRebind();
       },
     });
     this.channel = channel;
@@ -284,12 +293,34 @@ export class HostClient {
     this.setState({ status: "live", attempt: 0, error: null, retryInMs: null });
     this.startHeartbeat();
     this.subscribeHost();
-    for (const sub of this.sessions.values()) this.sendSubscribe(sub);
+    this.resubscribe(false);
+  }
+
+  /**
+   * The channel moved to another connection to the same host without
+   * closing (`ConnectionManager` moving to the LAN): still `live`, nothing
+   * re-read. The feed keeps its cursor, sessions resume from theirs, and
+   * terminals take a snapshot, as after a reconnect but without showing one.
+   */
+  private onRebind(): void {
+    if (this.stateValue.status !== "live" || !this.channel) return;
+    this.startHeartbeat();
+    if (this.feed.epoch === null) this.subscribeHost();
+    else {
+      this.feedRebound = true;
+      this.channel.send({ op: "host.subscribe" });
+    }
+    this.resubscribe(true);
+  }
+
+  /** Sessions, terminals and the browser feed, again on a new channel; `quiet`: without showing them attaching. */
+  private resubscribe(quiet: boolean): void {
+    for (const sub of this.sessions.values()) this.sendSubscribe(sub, quiet);
     for (const id of this.terminals.keys()) {
       this.channel?.send({ op: "terminal.subscribe", terminal_id: id });
       void this.snapshotTerminal(id);
     }
-    this.subscribeBrowser();
+    this.subscribeBrowser(quiet);
   }
 
   private fail(e: unknown): void {
@@ -324,6 +355,7 @@ export class HostClient {
     this.channel = null;
     channel?.close();
     this.feed = { epoch: null, seq: 0 };
+    this.feedRebound = false;
     for (const sub of this.sessions.values()) {
       if (sub.state === "live") sub.state = "attaching";
     }
@@ -507,9 +539,9 @@ export class HostClient {
     await this.request("session.transcript_remove", params);
   }
 
-  private sendSubscribe(sub: SessionSub): void {
+  private sendSubscribe(sub: SessionSub, quiet = false): void {
     if (this.stateValue.status !== "live" || !this.channel) return;
-    this.emit((l) => l.session?.(sub.session_id, { type: "attaching" }));
+    if (!quiet) this.emit((l) => l.session?.(sub.session_id, { type: "attaching" }));
     this.channel.send({
       op: "session.subscribe",
       subscription_id: sub.subscription_id,
@@ -524,6 +556,7 @@ export class HostClient {
   private subscribeHost(): void {
     if (this.stateValue.status !== "live" || !this.channel) return;
     this.feed = { epoch: null, seq: 0 };
+    this.feedRebound = false;
     this.channel.send({ op: "host.subscribe" });
   }
 
@@ -558,11 +591,11 @@ export class HostClient {
     this.subscribeBrowser();
   }
 
-  private subscribeBrowser(): void {
+  private subscribeBrowser(quiet = false): void {
     if (!this.browserWatched || this.stateValue.status !== "live" || !this.channel) return;
     const compat = this.stateValue.compat;
     if (!compat || !("capabilities" in compat) || !compat.capabilities.includes("browser")) return;
-    this.emit((l) => l.browser?.({ type: "browser.subscribing" }));
+    if (!quiet) this.emit((l) => l.browser?.({ type: "browser.subscribing" }));
     this.channel.send({ op: "browser.subscribe" });
   }
 
@@ -600,6 +633,12 @@ export class HostClient {
         return;
       case "host.snapshot": {
         const { type: _, ...snapshot } = frame;
+        if (this.feedRebound) {
+          this.feedRebound = false;
+          // The feed went on over the old connection until this snapshot:
+          // one no newer than the cursor holds nothing new.
+          if (snapshot.epoch === this.feed.epoch && snapshot.seq <= this.feed.seq) return;
+        }
         this.feed = { epoch: snapshot.epoch, seq: snapshot.seq };
         this.emit((l) => l.feed?.({ type: "snapshot", snapshot }));
         return;

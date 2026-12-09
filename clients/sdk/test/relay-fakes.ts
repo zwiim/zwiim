@@ -48,6 +48,8 @@ class HostTunnel {
   private recv: CipherState | null = null;
   private readonly streams = new Map<number, EventChannel>();
   private message: Uint8Array[] = [];
+  /** Every decrypted message this tunnel received. */
+  readonly received: string[] = [];
   devicePubkey: string | null = null;
   ended = false;
 
@@ -72,6 +74,7 @@ class HostTunnel {
     const text = decoder.decode(concatBytes(...this.message));
     this.message = [];
     this.host.received.push(text);
+    this.received.push(text);
     const envelope = decodeEnvelope(text);
     if (!envelope) return this.end(true);
     this.dispatch(envelope);

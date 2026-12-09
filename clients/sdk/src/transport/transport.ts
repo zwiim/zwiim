@@ -10,7 +10,14 @@ export interface RequestOptions {
 export interface EventChannelHandlers {
   onOpen(): void;
   onFrame(frame: ServerFrame): void;
-  onClose(info: { code: number; reason: string }): void;
+  /** `error`: the connection was refused rather than lost (a trust failure), as a connect would report it. */
+  onClose(info: { code: number; reason: string; error?: unknown }): void;
+  /**
+   * The open channel now runs on another proven connection to the same host,
+   * without having closed: everything subscribed is to be asked for again on
+   * it. Only a transport that moves connections calls it (`ConnectionManager`).
+   */
+  onRebind?(): void;
 }
 
 /** One multiplexed event socket to a host. */
