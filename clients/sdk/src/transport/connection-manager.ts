@@ -27,6 +27,19 @@ export type ConnectionPath = "lan" | "relay";
 /** What a UI shows for a host connection. */
 export type ActiveConnection = ConnectionPath | "connecting" | "reconnecting" | "offline";
 
+/**
+ * The kind of network this device is on: `wifi` (Wi-Fi or Ethernet, where
+ * the host may be reachable directly), `cellular`, `none`, or `unknown`
+ * (not reported, as on a computer).
+ */
+export type NetworkKind = "wifi" | "cellular" | "none" | "unknown";
+
+/** The platform's report of which network this device is on, as it changes. */
+export interface NetworkSignal {
+  current(): NetworkKind;
+  subscribe(listener: (kind: NetworkKind) => void): () => void;
+}
+
 export interface ConnectionManagerOptions {
   mode: ConnectionMode;
   /** The selected host. */
@@ -39,11 +52,17 @@ export interface ConnectionManagerOptions {
   lan?: { discover: LanDiscover; dial: LanDial } | null;
   /** The account's Cloud. Without it, no relay path. */
   cloud?: CloudClient | null;
+  /** Which network this device is on. Absent: unknown, the LAN may be there. */
+  network?: NetworkSignal | null;
   /** Default request timeout. */
   timeoutMs?: number;
   lanDiscoverTimeoutMs?: number;
   lanConnectTimeoutMs?: number;
   relayConnectTimeoutMs?: number;
+  /** Tests: the LAN's head start over the Cloud in `auto` (default `LAN_HEAD_START_MS`). */
+  lanHeadStartMs?: number;
+  /** Tests: the LAN attempt's budget in the `auto` race (default `LAN_RACE_BUDGET_MS`). */
+  lanRaceBudgetMs?: number;
   /**
    * In `auto` mode, after the LAN path is found unavailable, how long to go
    * straight to the relay before looking on the LAN again (grows with each
@@ -55,6 +74,13 @@ export interface ConnectionManagerOptions {
 }
 
 const DEFAULT_LAN_RETRY: BackoffOptions = { baseMs: 5_000, maxMs: 60_000 };
+/** In `auto`, how long the LAN is tried alone before the Cloud is started too. */
+export const LAN_HEAD_START_MS = 300;
+/** In `auto`, how long the LAN attempt may take, every saved address at once. */
+export const LAN_RACE_BUDGET_MS = 1_500;
+
+/** Whether the host may be reachable directly on this network. */
+const mayBeLocal = (kind: NetworkKind) => kind === "wifi" || kind === "unknown";
 
 interface Selected {
   path: ConnectionPath;
@@ -75,14 +101,17 @@ interface Selected {
  *
  * In `auto`:
  *
- * 1. The LAN is tried first: the host's advertisement is checked against
- *    the pinned key and the tunnel handshake proves the host holds it.
- * 2. If the host is just not reachable directly (`lan_unavailable`), the
- *    relay is used, and the LAN is skipped for a while (bounded backoff) so
- *    that reconnecting does not keep paying for a LAN miss.
+ * 1. The LAN and the relay race, the LAN first by a short head start and
+ *    within a short budget (every saved address at once): the host's
+ *    advertisement is checked against the pinned key and the tunnel
+ *    handshake proves the host holds it. On mobile data or without a
+ *    network, only the relay is tried.
+ * 2. The LAN is used when it answers. A relay connection that is ready
+ *    first is held, unused, until the LAN attempt has ended; it is used
+ *    only if the host is just not reachable directly (`lan_unavailable`).
  * 3. An identity or trust failure on the LAN (`host_identity_mismatch`,
  *    `handshake_failed`, `device_refused`) is reported, never hidden
- *    behind the relay.
+ *    behind the relay: a held relay connection is closed unused.
  *
  * Errors: `lan_unavailable` in `local` mode when the host is not reachable
  * directly; relay errors (`host_offline`, `cloud_unavailable`, …) as
@@ -99,7 +128,6 @@ export class ConnectionManager implements Transport {
   /** Bumped by `close()`; a selection that finishes after it is discarded. */
   private generation = 0;
   private lanMisses = 0;
-  private lanRetryAt = 0;
   private pathValue: ConnectionPath | null = null;
   private readonly listeners = new Set<(path: ConnectionPath | null) => void>();
 
@@ -215,29 +243,67 @@ export class ConnectionManager implements Transport {
       case "local":
         return { path: "lan", transport: await this.openLan() };
       case "auto": {
-        const hasRelay = !!this.options.cloud;
-        // Without a relay there is nothing to save time for: always look.
-        if (this.options.lan && (!hasRelay || this.now() >= this.lanRetryAt)) {
-          try {
-            const transport = await this.openLan();
-            this.lanMisses = 0;
-            this.lanRetryAt = 0;
-            return { path: "lan", transport };
-          } catch (e) {
-            if (!isLanUnavailable(e) || !hasRelay) throw e;
-            this.lanRetryAt = this.now() + backoffDelay(this.lanMisses, this.random, this.lanRetry);
-            this.lanMisses++;
-          }
+        if (!this.options.lan || !mayBeLocal(this.network())) {
+          return { path: "relay", transport: await this.openRelay() };
         }
-        return { path: "relay", transport: await this.openRelay() };
+        // Without a relay there is nothing to race: the LAN as in `local`.
+        if (!this.options.cloud) return { path: "lan", transport: await this.openLan() };
+        return this.race();
       }
     }
   }
 
+  /**
+   * The LAN now, the Cloud after the head start. The LAN is used if it
+   * answers; a Cloud connection that is ready first is held, unused, until
+   * the LAN attempt has ended. Only `lan_unavailable` falls back to the
+   * Cloud: a trust failure fails the connect, and the held Cloud connection
+   * is closed.
+   */
+  private async race(): Promise<Selected> {
+    const lan = this.lanTransport(this.options.lanRaceBudgetMs ?? LAN_RACE_BUDGET_MS);
+    let relay: Promise<RelayTransport> | null = null;
+    let relayTransport: RelayTransport | null = null;
+    const startRelay = () => {
+      if (relay) return relay;
+      relayTransport = this.relayTransport();
+      const transport = relayTransport;
+      relay = transport.connect().then(() => transport);
+      relay.catch(() => {}); // awaited below, if the LAN is unreachable
+      return relay;
+    };
+    const headStart = setTimeout(startRelay, this.options.lanHeadStartMs ?? LAN_HEAD_START_MS);
+    try {
+      await lan.connect();
+    } catch (e) {
+      clearTimeout(headStart);
+      if (!isLanUnavailable(e)) {
+        (relayTransport as RelayTransport | null)?.close();
+        throw e;
+      }
+      this.lanMisses++;
+      return { path: "relay", transport: await startRelay() };
+    }
+    clearTimeout(headStart);
+    (relayTransport as RelayTransport | null)?.close();
+    this.lanMisses = 0;
+    return { path: "lan", transport: lan };
+  }
+
+  private network(): NetworkKind {
+    return this.options.network?.current() ?? "unknown";
+  }
+
   private async openLan(): Promise<LanTransport> {
+    const transport = this.lanTransport();
+    await transport.connect();
+    return transport;
+  }
+
+  private lanTransport(raceBudgetMs?: number): LanTransport {
     const lan = this.options.lan;
     if (!lan) throw new ZwiimClientError("lan_unavailable", "Local network access is not available here");
-    const transport = new LanTransport({
+    return new LanTransport({
       hostId: this.options.hostId,
       hostStaticPubkey: this.options.hostStaticPubkey,
       deviceSecret: this.options.deviceSecret,
@@ -246,15 +312,20 @@ export class ConnectionManager implements Transport {
       timeoutMs: this.options.timeoutMs,
       discoverTimeoutMs: this.options.lanDiscoverTimeoutMs,
       connectTimeoutMs: this.options.lanConnectTimeoutMs,
+      ...(raceBudgetMs === undefined ? {} : { raceBudgetMs }),
     });
+  }
+
+  private async openRelay(): Promise<RelayTransport> {
+    const transport = this.relayTransport();
     await transport.connect();
     return transport;
   }
 
-  private async openRelay(): Promise<RelayTransport> {
+  private relayTransport(): RelayTransport {
     const cloud = this.options.cloud;
     if (!cloud) throw new ZwiimClientError("cloud_unavailable", "Zwiim Cloud is not configured");
-    const transport = new RelayTransport({
+    return new RelayTransport({
       cloud,
       hostId: this.options.hostId,
       hostStaticPubkey: this.options.hostStaticPubkey,
@@ -262,8 +333,6 @@ export class ConnectionManager implements Transport {
       timeoutMs: this.options.timeoutMs,
       connectTimeoutMs: this.options.relayConnectTimeoutMs,
     });
-    await transport.connect();
-    return transport;
   }
 
   private setPath(path: ConnectionPath | null): void {

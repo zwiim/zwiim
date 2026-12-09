@@ -69,6 +69,28 @@ function pipe(onClose: () => void): Link {
   return link;
 }
 
+/** A byte stream whose far end answers the handshake with bytes that do not authenticate. */
+export function garbleChannel(): ByteChannel {
+  type Handlers = Parameters<ByteChannel["listen"]>[0];
+  let handlers: Handlers | null = null;
+  let closed = false;
+  return {
+    send() {
+      setTimeout(() => {
+        if (!closed) handlers?.onData(Uint8Array.of(0, 4, 1, 2, 3, 4));
+      }, 0);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      setTimeout(() => handlers?.onClose({ code: 1000, reason: "" }), 0);
+    },
+    listen(h) {
+      handlers = h;
+    },
+  };
+}
+
 export class FakeLan {
   private readonly listeners: Listener[] = [];
   /** Extra advertisements, e.g. an impostor's. */

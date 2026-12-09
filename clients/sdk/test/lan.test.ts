@@ -2,32 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateDeviceKeys } from "../src/remote/keys";
 import type { ByteChannel } from "../src/remote/tunnel";
 import { LanTransport, type LanDial } from "../src/transport/lan";
-import { FakeLan } from "./lan-fakes";
+import { FakeLan, garbleChannel } from "./lan-fakes";
 import { FakeHost } from "./relay-fakes";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** A channel that answers the handshake with bytes that do not authenticate. */
-function garbleChannel(): ByteChannel {
-  type Handlers = Parameters<ByteChannel["listen"]>[0];
-  let handlers: Handlers | null = null;
-  let closed = false;
-  return {
-    send() {
-      setTimeout(() => {
-        if (!closed) handlers?.onData(Uint8Array.of(0, 4, 1, 2, 3, 4));
-      }, 0);
-    },
-    close() {
-      if (closed) return;
-      closed = true;
-      setTimeout(() => handlers?.onClose({ code: 1000, reason: "" }), 0);
-    },
-    listen(h) {
-      handlers = h;
-    },
-  };
-}
 
 function setup() {
   const host = new FakeHost();

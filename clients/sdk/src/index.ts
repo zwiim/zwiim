@@ -33,6 +33,8 @@ export {
   type ConnectionManagerOptions,
   type ConnectionMode,
   type ConnectionPath,
+  type NetworkKind,
+  type NetworkSignal,
 } from "./transport/connection-manager";
 export { createTransport, type HostTarget } from "./transport/select";
 export {
