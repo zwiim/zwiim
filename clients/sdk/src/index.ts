@@ -87,6 +87,7 @@ export * from "./state/clones";
 export * from "./state/keep-awake";
 export * from "./state/instructions";
 export * from "./state/commands";
+export * from "./state/mentions";
 export * from "./changes/diff";
 export * from "./changes/turns";
 export * from "./changes/fullfile";

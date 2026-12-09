@@ -6819,6 +6819,10 @@ async fn run_connection(
                 }
             }
 
+            // Clients subscribed while the agent launched: tell them whether it can delegate.
+            let delegation = delegate_injection.as_ref().is_some_and(|i| i.delegation_enabled);
+            emit_with_state(&state, &emitter_clone, AcpEvent::Delegation { enabled: delegation }).await;
+
             // Emit fork support capability
             emit_with_state(
                 &state,

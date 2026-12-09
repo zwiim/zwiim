@@ -73,6 +73,28 @@ describe("session options state", () => {
   });
 });
 
+describe("session delegation state", () => {
+  it("knows whether the agent launched with the delegation tools, once a Host says", () => {
+    let v = initialSessionView("s1");
+    expect(v.delegation).toBeNull();
+    v = reduceSession(v, { type: "snapshot", epoch: "e", seq: 1, snapshot: { ...snapshot(null), delegation: true } });
+    expect(v.delegation).toBe(true);
+    v = reduceSession(v, { type: "snapshot", epoch: "e", seq: 2, snapshot: snapshot(null) });
+    expect(v.delegation).toBeNull();
+  });
+
+  it("learns it when the agent's launch decides, after a snapshot taken while it launched", () => {
+    let v = initialSessionView("s1");
+    v = reduceSession(v, { type: "snapshot", epoch: "e", seq: 1, snapshot: { ...snapshot(null), delegation: null } });
+    expect(v.delegation).toBeNull();
+    v = reduceSession(v, {
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "session.delegation", payload: { delegation: true } },
+    });
+    expect(v.delegation).toBe(true);
+  });
+});
+
 describe("session commands state", () => {
   it("follows command events, and keeps them across a respawn that has not announced yet", () => {
     const review = { name: "review", description: "Review a PR", hint: "pr number" };

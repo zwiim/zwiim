@@ -364,6 +364,7 @@ fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, 
             "session.commands",
             json!({ "commands": crate::session_commands::project(commands) }),
         ),
+        AcpEvent::Delegation { enabled } => ("session.delegation", json!({ "delegation": enabled })),
         AcpEvent::UsageUpdate { used, size } => {
             ("session.usage", json!({ "used": used, "size": size }))
         }
@@ -623,6 +624,7 @@ pub fn project_snapshot(s: &LiveSessionSnapshot, root: Option<&str>) -> Value {
             "cached_write_tokens": u.cached_write_tokens,
         })),
         "commands": crate::session_commands::project(&s.available_commands),
+        "delegation": s.delegation_enabled,
         "background": background(&s.background, root),
         "history_generation": s.history_generation,
         "progress": s.live_message.as_ref().and_then(|m| live_progress(m, root)),
@@ -2270,6 +2272,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn snapshot_says_whether_the_session_can_delegate() {
+        let mut state = SessionState::new("c".into(), AgentType::Codex, None, "w".into(), None);
+        // Still launching: not decided, so not "no" either.
+        assert_eq!(project_snapshot(&state.to_snapshot(), None)["delegation"], Value::Null);
+        state.apply_event(&AcpEvent::Delegation { enabled: true });
+        assert!(state.delegation_enabled);
+        assert_eq!(project_snapshot(&state.to_snapshot(), None)["delegation"], true);
+        state.apply_event(&AcpEvent::Delegation { enabled: false });
+        assert_eq!(project_snapshot(&state.to_snapshot(), None)["delegation"], false);
+    }
+
+    #[test]
+    fn the_launch_says_whether_the_session_can_delegate() {
+        let v = project_envelope("s", None, &env(AcpEvent::Delegation { enabled: true })).unwrap();
+        assert_eq!(v.kind, "session.delegation");
+        assert_eq!(v.payload, json!({ "delegation": true }));
+    }
+
+    #[test]
     fn snapshot_projection_carries_only_zwiim_fields() {
         let mut state = SessionState::new(
             "conn-secret".into(),
@@ -2288,6 +2309,7 @@ pub(crate) mod tests {
             [
                 "background",
                 "commands",
+                "delegation",
                 "history_generation",
                 "last_error",
                 "live_message",

@@ -630,6 +630,9 @@ pub struct SessionState {
     /// would just be told to route through something it cannot call. Backend-only
     /// and fixed for the connection's lifetime.
     pub delegation_enabled: bool,
+    /// Whether the launch has decided `delegation_enabled` yet (its
+    /// `AcpEvent::Delegation`): until then clients are told nothing either way.
+    pub delegation_decided: bool,
 
     /// Whether the `check_user_feedback` MCP tool was exposed to THIS agent at
     /// launch (the `feedback` feature was on when its companion was injected).
@@ -960,6 +963,7 @@ impl SessionState {
             recent_events: RecentEventsBuffer::new(),
             delegation_token: None,
             delegation_enabled: false,
+            delegation_decided: false,
             feedback_tool_available: false,
             native_steering_available: false,
             codex_user_input_shape: None,
@@ -1412,6 +1416,10 @@ impl SessionState {
             }
             AcpEvent::ForkSupported { supported } => {
                 self.fork_supported = *supported;
+            }
+            AcpEvent::Delegation { enabled } => {
+                self.delegation_enabled = *enabled;
+                self.delegation_decided = true;
             }
             AcpEvent::AvailableCommands { commands } => {
                 self.available_commands = commands.clone();
@@ -2724,6 +2732,7 @@ impl SessionState {
             fork_supported: self.fork_supported,
             available_commands: self.available_commands.clone(),
             selectors_ready: self.selectors_ready,
+            delegation_enabled: self.delegation_decided.then_some(self.delegation_enabled),
             config_stale: self.config_stale,
             config_stale_kind: self.config_stale_kind,
             last_error: self.last_error.clone(),
@@ -2880,6 +2889,11 @@ pub struct LiveSessionSnapshot {
     pub fork_supported: bool,
     pub available_commands: Vec<AvailableCommandInfo>,
     pub selectors_ready: bool,
+    /// Whether this connection launched with the delegation tools: what
+    /// clients offer agent mentions by, since it is fixed at launch. `None`
+    /// while the agent is still launching.
+    #[serde(default)]
+    pub delegation_enabled: Option<bool>,
     /// Whether the running session is on stale (launch-time) config after a
     /// later settings save (see `SessionState.config_stale`). `#[serde(default)]`
     /// so older server payloads without the field deserialize to `false`; always

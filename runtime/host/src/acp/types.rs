@@ -520,6 +520,9 @@ pub enum AcpEvent {
     },
     /// Whether the agent supports session/fork
     ForkSupported { supported: bool },
+    /// Whether the agent launched with the delegation tools, decided once its
+    /// companion is (or is not) injected; fixed for the connection.
+    Delegation { enabled: bool },
     /// Current session mode changed
     ModeChanged { mode_id: String },
     /// Agent reported plan update for current turn

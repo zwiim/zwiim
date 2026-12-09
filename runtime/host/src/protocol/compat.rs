@@ -1014,7 +1014,14 @@ use serde::{Deserialize, Serialize};
 /// launched after it turns on get the delegation tools; open chats keep the
 /// tools they launched with. Turned off, a new delegation is refused at
 /// once. Older clients never send the key.
-pub const PROTOCOL_REVISION: u32 = 65;
+///
+/// 66 (session delegation): a session snapshot carries `delegation`, whether
+/// its agent launched with the delegation tools. It is fixed for the life of
+/// the connection, so a chat open before `delegation.enabled` turned on stays
+/// without them; a client offers agent mentions by it. It is null while the
+/// agent is still launching, and a `session.delegation` event says once the
+/// launch decides. Older clients ignore the field and the event.
+pub const PROTOCOL_REVISION: u32 = 66;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1483,6 +1490,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn session_delegation_is_revision_66() {
+        // A session snapshot's `delegation`.
+        const _: () = assert!(PROTOCOL_REVISION >= 66);
     }
 
     #[test]

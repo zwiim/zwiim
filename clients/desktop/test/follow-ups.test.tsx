@@ -94,6 +94,17 @@ async function open(t: FakeTransport) {
 const calls = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
 
 describe("follow-ups", () => {
+  it("a queued mention shows as its name", async () => {
+    const t = host([queued("f1", "[@Codex](zwiim://agent/codex) later")]);
+    const { controller } = await open(t);
+    await tick();
+    const chip = screen.getByTestId("queued-chip");
+    expect(chip.textContent).toContain("@Codex later");
+    expect(chip.textContent).not.toContain("zwiim://");
+    expect(within(chip).getByLabelText("Edit queued message: @Codex later")).toBeTruthy();
+    controller.dispose();
+  });
+
   it("queues a message sent while the agent works, beside the stop button", async () => {
     const t = host();
     const { controller, status } = await open(t);
@@ -156,6 +167,17 @@ describe("follow-ups", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove queued message: Then open a PR against master with a…" }));
     await tick();
     expect(calls(t, "session.follow_up_remove")).toEqual([{ session_id: "s1", follow_up_id: "f1" }]);
+    controller.dispose();
+  });
+
+  it("pulls a queued mention back as the name it reads as", async () => {
+    const t = host([queued("f1", "[@Codex](zwiim://agent/codex) later")]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: @Codex later" }));
+    await tick();
+    const box = screen.getByPlaceholderText(/^Add a follow-up/) as HTMLTextAreaElement;
+    expect(box.value).toBe("@Codex later");
     controller.dispose();
   });
 
