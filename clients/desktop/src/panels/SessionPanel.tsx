@@ -1203,6 +1203,7 @@ function OpenSession({
           steerable={canSteer && running}
           unattended={options?.mode?.current === "unattended"}
           commands={view?.commands ?? agentCommands}
+          canDelegate={view?.delegation !== false}
           terminal={running ? null : terminal}
           notice={
             <>
@@ -1785,6 +1786,8 @@ function Composer(props: {
   action?: React.ReactNode;
   /** The agent's slash commands, offered when a word starts with `/`. */
   commands?: readonly SessionCommand[] | null;
+  /** False when the chat's agent launched without the delegation tools: `@` mentions no agent then. */
+  canDelegate?: boolean;
   /** Where a command the agent does not run itself runs. */
   terminal?: AgentTerminal | null;
   /** `steer`: into the running turn rather than after it. */
@@ -1819,7 +1822,8 @@ function Composer(props: {
   const canAttach = attachments.enabled && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
   const delegation = useDelegationAgents();
-  const mention = useMentionMenu({ text, setText, area, agents: delegation.agents });
+  const mentionable = props.canDelegate === false ? null : delegation.agents;
+  const mention = useMentionMenu({ text, setText, area, agents: mentionable });
   const slash = useSlashMenu({
     text,
     setText,
@@ -1867,7 +1871,7 @@ function Composer(props: {
       // unknown outcome the text stays for the user to decide.
       // Page picks follow the message, each its own block.
       // Each `@Name` of an agent becomes the link the Host delegates by.
-      const message = delegation.agents ? linkAgentMentions(trimmed, delegation.agents) : trimmed;
+      const message = mentionable ? linkAgentMentions(trimmed, mentionable) : trimmed;
       const blocks: PromptBlock[] = [
         ...(message ? [{ type: "text" as const, text: message }] : []),
         ...picks.map((b) => ({ type: "text" as const, text: b.text })),

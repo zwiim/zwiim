@@ -55,7 +55,7 @@ function host(delegation: boolean) {
   return t;
 }
 
-async function open(t: FakeTransport) {
+async function open(t: FakeTransport, launched: Partial<SessionSnapshot> = {}) {
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
   client.start();
@@ -67,7 +67,14 @@ async function open(t: FakeTransport) {
   );
   await tick();
   await act(async () =>
-    t.frame({ subscription_id: "sub-1", session_id: "s1", type: "snapshot", epoch: "e", event_seq: 1, snapshot } as never),
+    t.frame({
+      subscription_id: "sub-1",
+      session_id: "s1",
+      type: "snapshot",
+      epoch: "e",
+      event_seq: 1,
+      snapshot: { ...snapshot, ...launched },
+    } as never),
   );
   const box = screen.getByPlaceholderText(/^Send a message/) as HTMLTextAreaElement;
   fireEvent.focus(box);
@@ -115,6 +122,18 @@ describe("agent mentions", () => {
   it("stays plain text while delegation is off", async () => {
     const t = host(false);
     const { controller, box } = await open(t);
+    type(box, "@");
+    expect(agentsMenu()).toBeNull();
+    type(box, "@Codex run the tests");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await tick();
+    expect(sent(t)).toEqual([[{ type: "text", text: "@Codex run the tests" }]]);
+    controller.dispose();
+  });
+
+  it("stays plain text in a chat that launched without delegation", async () => {
+    const t = host(true);
+    const { controller, box } = await open(t, { delegation: false });
     type(box, "@");
     expect(agentsMenu()).toBeNull();
     type(box, "@Codex run the tests");
