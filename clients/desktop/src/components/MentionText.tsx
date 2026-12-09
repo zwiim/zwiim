@@ -1,12 +1,12 @@
 import { agentMentionParts } from "@zwiim/sdk";
 
-/** A message's text with each agent it hands work to shown as `@Name` in the accent (DESIGN.md: mentions). */
+/** A message's text with each agent it hands work to shown as `@Name` in brand blue (DESIGN.md "Color meaning"). */
 export function MentionText({ text }: { text: string }) {
   return (
     <>
       {agentMentionParts(text).map((p, i) =>
         "mention" in p ? (
-          <span key={i} className="text-accent font-medium" data-agent={p.mention.agent}>
+          <span key={i} className="text-brand font-medium" data-agent={p.mention.agent}>
             {p.mention.label}
           </span>
         ) : (

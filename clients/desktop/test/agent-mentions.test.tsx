@@ -168,6 +168,8 @@ describe("agent mentions", () => {
     await tick();
     const mention = document.querySelector('[data-agent="codex"]');
     expect(mention?.textContent).toBe("@Codex");
+    // Mentions are brand blue (DESIGN.md "Color meaning"); `accent` is a hover tint.
+    expect(mention?.classList.contains("text-brand")).toBe(true);
     expect(mention?.parentElement?.textContent).toContain("@Codex run it");
     expect(screen.queryByText(/zwiim:\/\/agent/)).toBeNull();
     controller.dispose();
