@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentMentionParts, linkAgentMentions, matchAgents, mentionQuery } from "../src/index";
+import { agentMentionParts, linkAgentMentions, matchAgents, mentionQuery, typedMentionParts } from "../src/index";
 
 const agents = [
   { agent: "claude_code", name: "Claude Code" },
@@ -56,5 +56,25 @@ describe("agentMentionParts", () => {
       { text: "!" },
     ]);
     expect(agentMentionParts("plain")).toEqual([{ text: "plain" }]);
+  });
+});
+
+describe("typedMentionParts", () => {
+  it("marks each typed mention as written, and the rest as text", () => {
+    const text = "@claude code plan it, then @Codex review";
+    const parts = typedMentionParts(text, agents);
+    expect(parts).toEqual([
+      { mention: { label: "@claude code", agent: "claude_code" } },
+      { text: " plan it, then " },
+      { mention: { label: "@Codex", agent: "codex" } },
+      { text: " review" },
+    ]);
+    // The parts spell the text exactly, so they can be drawn under it.
+    expect(parts.map((p) => ("mention" in p ? p.mention.label : p.text)).join("")).toBe(text);
+  });
+
+  it("leaves addresses and unknown names as text", () => {
+    expect(typedMentionParts("mail me@codex or @nobody", agents)).toEqual([{ text: "mail me@codex or @nobody" }]);
+    expect(typedMentionParts("@Codex", [])).toEqual([{ text: "@Codex" }]);
   });
 });

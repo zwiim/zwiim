@@ -41,26 +41,56 @@ const escapeLabel = (label: string) => label.replace(/[\\\]]/g, (c) => `\\${c}`)
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * `text` with each `@Name` of one of `agents` made its agent link. A mention
- * starts the text or follows whitespace and ends at whitespace, the end or
- * punctuation; names match regardless of case, the longest first. Links
- * already in the text stay as they are.
+ * `text` with each `@Name` of one of `agents` (see `agentNames`) made its agent
+ * link. Links already in the text stay as they are.
  */
 export function linkAgentMentions(text: string, agents: readonly MentionAgent[]): string {
+  const names = agentNames(agents);
+  if (!names) return text;
+  const pattern = new RegExp(`${AGENT_LINK.source}|${names.source}`, "gi");
+  return text.replace(pattern, (whole, _label, _agent, before: string | undefined, name: string | undefined) => {
+    if (name === undefined) return whole;
+    const a = names.byName.get(name.toLowerCase())!;
+    return `${before}[@${escapeLabel(a.name)}](zwiim://agent/${a.agent})`;
+  });
+}
+
+/**
+ * `text` split into plain runs and the `@Name` mentions typed in it, each as
+ * written, so the parts spell `text` exactly: what a message box draws under
+ * its text to color the mentions.
+ */
+export function typedMentionParts(text: string, agents: readonly MentionAgent[]): MentionPart[] {
+  const names = agentNames(agents);
+  if (!names) return [{ text }];
+  const parts: MentionPart[] = [];
+  let at = 0;
+  for (const m of text.matchAll(new RegExp(names.source, "gi"))) {
+    const start = m.index + m[1]!.length;
+    if (start > at) parts.push({ text: text.slice(at, start) });
+    const end = start + 1 + m[2]!.length;
+    parts.push({ mention: { label: text.slice(start, end), agent: names.byName.get(m[2]!.toLowerCase())!.agent } });
+    at = end;
+  }
+  if (at < text.length || parts.length === 0) parts.push({ text: text.slice(at) });
+  return parts;
+}
+
+/**
+ * A typed mention of one of `agents`: it starts the text or follows whitespace
+ * and ends at whitespace, the end or punctuation. Groups: what precedes the
+ * `@`, then the name. Names match regardless of case, the longest first.
+ */
+function agentNames(agents: readonly MentionAgent[]): { source: string; byName: Map<string, MentionAgent> } | null {
   const byName = new Map<string, MentionAgent>();
   for (const a of agents) if (!byName.has(a.name.toLowerCase())) byName.set(a.name.toLowerCase(), a);
-  if (byName.size === 0) return text;
+  if (byName.size === 0) return null;
   const names = [...byName.values()]
     .map((a) => a.name)
     .sort((x, y) => y.length - x.length)
     .map(escapeRegExp)
     .join("|");
-  const pattern = new RegExp(`${AGENT_LINK.source}|(^|\\s)@(${names})(?=$|[\\s.,;:!?)])`, "gi");
-  return text.replace(pattern, (whole, _label, _agent, before: string | undefined, name: string | undefined) => {
-    if (name === undefined) return whole;
-    const a = byName.get(name.toLowerCase())!;
-    return `${before}[@${escapeLabel(a.name)}](zwiim://agent/${a.agent})`;
-  });
+  return { source: `(^|\\s)@(${names})(?=$|[\\s.,;:!?)])`, byName };
 }
 
 /** `text` split into plain runs and the agents it links, labels unescaped. */
