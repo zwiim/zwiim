@@ -170,6 +170,17 @@ describe("follow-ups", () => {
     controller.dispose();
   });
 
+  it("pulls a queued mention back as the name it reads as", async () => {
+    const t = host([queued("f1", "[@Codex](zwiim://agent/codex) later")]);
+    const { controller, status } = await open(t);
+    await status("prompting");
+    fireEvent.click(screen.getByRole("button", { name: "Edit queued message: @Codex later" }));
+    await tick();
+    const box = screen.getByPlaceholderText(/^Add a follow-up/) as HTMLTextAreaElement;
+    expect(box.value).toBe("@Codex later");
+    controller.dispose();
+  });
+
   it("pulls a chip's message back into the box to edit, out of the queue", async () => {
     const t = host([queued("f1", "first"), queued("f2", "second")]);
     const { controller, status } = await open(t);

@@ -81,7 +81,8 @@ export function QueueChips({
             onPull={() =>
               void act(async () => {
                 await controller.removeFollowUp(sessionId, f.follow_up_id);
-                onPull(f.text);
+                // As it reads: the composer links its mentions again on send.
+                onPull(mentionPlain(f.text));
               })
             }
             onEdit={(text) => act(() => controller.editFollowUp(sessionId, f.follow_up_id, text))}
