@@ -214,6 +214,22 @@ async fn a_locked_keychain_stops_a_dcr_client_with_a_secret() {
 }
 
 #[tokio::test]
+async fn a_dcr_client_used_again_proves_itself_as_it_was_registered() {
+    let mut c = choosing().await;
+    c.rig.auth.configure(|s| {
+        s.dcr_secret = true;
+        s.dcr_auth = Some("client_secret_post");
+    });
+    c.metadata.token_endpoint_auth_methods_supported =
+        vec!["client_secret_basic".into(), "client_secret_post".into()];
+    let first = c.choose(REDIRECT, None).await.unwrap();
+    assert_eq!(first.auth, ClientAuth::Post);
+    let again = c.choose(REDIRECT, None).await.unwrap();
+    assert_eq!(again.client_id, first.client_id);
+    assert_eq!(again.auth, ClientAuth::Post);
+}
+
+#[tokio::test]
 async fn a_stored_dcr_client_is_reused() {
     let c = choosing().await;
     let first = c.choose(REDIRECT, None).await.unwrap();
@@ -333,6 +349,7 @@ async fn a_registration_is_replaced_and_forgotten_per_issuer() {
         kind: RegistrationKind::Dcr,
         redirect_uri: REDIRECT.into(),
         secret_ref: None,
+        auth_method: None,
     };
     save_registration(&db.conn, &made("https://a.example", "one"))
         .await

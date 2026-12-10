@@ -13,6 +13,7 @@ pub struct Model {
     pub registration: String,
     pub redirect_uri: String,
     pub secret_ref: Option<String>,
+    pub token_endpoint_auth_method: Option<String>,
     pub created_at: DateTimeUtc,
 }
 

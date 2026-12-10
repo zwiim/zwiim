@@ -188,6 +188,7 @@ async fn choose(
             kind,
             redirect_uri: redirect_uri.to_string(),
             secret_ref,
+            auth_method: registered_auth,
         };
         async move {
             save_registration(db, &registration)
@@ -195,7 +196,11 @@ async fn choose(
                 .map_err(internal)?;
             Ok::<_, OauthError>(Client {
                 client_id: registration.client_id,
-                auth: ClientAuth::pick(secret.is_some(), supported, registered_auth.as_deref()),
+                auth: ClientAuth::pick(
+                    secret.is_some(),
+                    supported,
+                    registration.auth_method.as_deref(),
+                ),
                 secret,
                 secret_ref: registration.secret_ref,
                 kind,
@@ -296,7 +301,7 @@ fn client_of(
     };
     Ok(Client {
         client_id: stored.client_id,
-        auth: ClientAuth::pick(secret.is_some(), supported, None),
+        auth: ClientAuth::pick(secret.is_some(), supported, stored.auth_method.as_deref()),
         secret,
         secret_ref: stored.secret_ref,
         kind: stored.kind,

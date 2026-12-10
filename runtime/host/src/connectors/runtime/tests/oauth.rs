@@ -290,6 +290,7 @@ async fn two_signed_in_with_different_clients(rig: &Rig) -> (Setup, String) {
             kind: oauth::RegistrationKind::Dcr,
             redirect_uri: "http://127.0.0.1:1/oauth/callback".into(),
             secret_ref: None,
+            auth_method: None,
         },
     )
     .await

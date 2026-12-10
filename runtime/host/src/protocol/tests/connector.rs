@@ -1215,6 +1215,7 @@ async fn a_dcr_client_kept_without_its_secret_is_registered_again() {
             kind: RegistrationKind::Dcr,
             redirect_uri: format!("http://127.0.0.1:{port}/oauth/callback"),
             secret_ref: None,
+            auth_method: None,
         },
     )
     .await

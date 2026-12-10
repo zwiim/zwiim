@@ -35,6 +35,9 @@ pub struct Registration {
     pub redirect_uri: String,
     /// The keychain name of the client's secret, if it has one.
     pub secret_ref: Option<String>,
+    /// The `token_endpoint_auth_method` the server registered it with, if
+    /// it named one.
+    pub auth_method: Option<String>,
 }
 
 /// The client registered for `issuer`, if any.
@@ -54,6 +57,7 @@ pub async fn registration(
                 kind,
                 redirect_uri: row.redirect_uri,
                 secret_ref: row.secret_ref,
+                auth_method: row.token_endpoint_auth_method,
             })
         })
         .transpose()
@@ -77,6 +81,7 @@ pub async fn save_registration(
         registration: Set(kind),
         redirect_uri: Set(registration.redirect_uri.clone()),
         secret_ref: Set(registration.secret_ref.clone()),
+        token_endpoint_auth_method: Set(registration.auth_method.clone()),
         created_at: Set(Utc::now()),
     }
     .insert(&txn)
