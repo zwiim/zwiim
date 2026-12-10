@@ -45,6 +45,39 @@ fn metadata_for_another_issuer_is_refused() {
 }
 
 #[test]
+fn an_issuer_is_the_same_spelled_with_a_trailing_slash() {
+    // As the MCP SDK's `issuersMatch`: parsed, one trailing `/` either way.
+    for (a, b) in [
+        ("https://auth.example.com", "https://auth.example.com/"),
+        (
+            "https://auth.example.com/tenant/",
+            "https://auth.example.com/tenant",
+        ),
+        ("https://Auth.Example.com:443", "https://auth.example.com"),
+    ] {
+        assert!(issuers_match(a, b), "{a} {b}");
+        assert!(issuers_match(b, a), "{b} {a}");
+    }
+    for (a, b) in [
+        (
+            "https://auth.example.com",
+            "https://auth.example.com.evil.com",
+        ),
+        (
+            "https://auth.example.com/tenant",
+            "https://auth.example.com/other",
+        ),
+        ("https://auth.example.com/a", "https://auth.example.com/a//"),
+        ("http://auth.example.com", "https://auth.example.com"),
+    ] {
+        assert!(!issuers_match(a, b), "{a} {b}");
+    }
+    assert!(metadata("https://auth.example.com/", &["S256"])
+        .check(ISSUER)
+        .is_ok());
+}
+
+#[test]
 fn endpoints_must_be_https_except_on_loopback() {
     let mut plain_http = metadata(ISSUER, &["S256"]);
     plain_http.token_endpoint = "http://auth.example.com/token".into();
@@ -206,6 +239,17 @@ async fn a_wrong_iss_is_refused() {
     .await;
     let error = wait.await.unwrap().unwrap_err();
     assert_eq!(error.code(), "oauth_issuer");
+}
+
+#[tokio::test]
+async fn an_iss_with_a_trailing_slash_is_the_issuer() {
+    let (addr, wait) = listen(true).await;
+    browse(
+        addr,
+        "/oauth/callback?code=c0de&state=st4te&iss=https%3A%2F%2Fauth.example.com%2F",
+    )
+    .await;
+    assert_eq!(wait.await.unwrap().unwrap(), "c0de");
 }
 
 #[tokio::test]

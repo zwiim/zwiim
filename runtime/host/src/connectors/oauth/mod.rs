@@ -18,7 +18,7 @@ pub use client::{
 };
 pub use discovery::{discover, Discovered};
 pub use metadata::{
-    challenge_param, resource_metadata_candidates, resource_metadata_url,
+    challenge_param, issuers_match, resource_metadata_candidates, resource_metadata_url,
     server_metadata_candidates, ResourceMetadata, ServerMetadata,
 };
 pub use pkce::{new_state, Pkce};

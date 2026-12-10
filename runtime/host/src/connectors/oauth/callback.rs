@@ -13,7 +13,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use url::Url;
 
-use super::OauthError;
+use super::{issuers_match, OauthError};
 
 pub const CALLBACK_PATH: &str = "/oauth/callback";
 /// How long a sign-in may wait for the browser.
@@ -168,7 +168,7 @@ fn check(
         return Err(OauthError::State);
     }
     match param("iss") {
-        Some(iss) if iss != expected_iss => {
+        Some(iss) if !issuers_match(&iss, expected_iss) => {
             return Err(OauthError::Issuer(
                 "the sign-in answer came from a different server than the one asked".into(),
             ))
