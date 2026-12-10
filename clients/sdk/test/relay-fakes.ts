@@ -279,6 +279,14 @@ export class FakeCloud {
   readonly http: { method: string; path: string; authorization: string | null }[] = [];
   readonly hellos: string[] = [];
   down = false;
+  /** While set, ticket requests wait for it. */
+  ticketGate: Promise<void> | null = null;
+  /** Ticket requests the device aborted while they waited. */
+  abortedTickets = 0;
+  /** While set, the Cloud does not answer a device's hello (the host has not joined yet). */
+  holdReady = false;
+  /** Every relay socket a device opened. */
+  readonly sockets: FakeWebSocket[] = [];
   private nextTicket = 0;
 
   addHost(host: FakeHost, owner = "u1", name: string | null = null): void {
@@ -333,6 +341,16 @@ export class FakeCloud {
       );
     }
     const m = /^\/v1\/hosts\/([^/]+)\/tickets$/.exec(url.pathname);
+    if (method === "POST" && m && this.ticketGate) {
+      const signal = init?.signal;
+      await new Promise<void>((resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          this.abortedTickets++;
+          reject(new DOMException("aborted", "AbortError"));
+        });
+        void this.ticketGate!.then(resolve);
+      });
+    }
     if (method === "POST" && m) {
       const h = this.hosts.get(m[1]!);
       if (!h || h.owner !== user) return error(404, "not_found");
@@ -358,6 +376,7 @@ export class FakeCloud {
 
   /** @internal */
   hello(ws: FakeWebSocket, text: string): void {
+    if (this.holdReady || ws.readyState !== 1) return;
     this.hellos.push(text);
     let ticket: unknown;
     try {
@@ -416,7 +435,7 @@ export class FakeCloud {
 }
 
 /** The device's relay socket. Delivery is asynchronous, like a network. */
-class FakeWebSocket {
+export class FakeWebSocket {
   binaryType = "blob";
   readyState = 0;
   onopen: (() => void) | null = null;
@@ -430,6 +449,7 @@ class FakeWebSocket {
     private readonly cloud: FakeCloud,
     readonly url: string,
   ) {
+    cloud.sockets.push(this);
     setTimeout(() => {
       if (cloud.down) {
         this.readyState = 3;

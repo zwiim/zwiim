@@ -1,3 +1,4 @@
+import { ZwiimClientError } from "../client/errors";
 import { relayCloseError, type CloudClient } from "../remote/cloud";
 import { decodeKey } from "../remote/keys";
 import { connectTunnel, type Tunnel } from "../remote/tunnel";
@@ -41,6 +42,8 @@ export class RelayTransport extends TunnelTransport {
   private readonly hostKey: Uint8Array;
   private readonly deviceSecret: Uint8Array;
   private readonly connectTimeoutMs: number;
+  /** Stops the tunnel being opened, wherever it is. */
+  private opening: AbortController | null = null;
 
   constructor(options: RelayTransportOptions) {
     super(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -51,21 +54,49 @@ export class RelayTransport extends TunnelTransport {
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   }
 
-  /** A fresh ticket, a relay socket, and the handshake. */
+  /** A fresh ticket, a relay socket, and the handshake; `close()` stops it at any step. */
   protected async openTunnel(): Promise<Tunnel> {
     const deadline = Date.now() + this.connectTimeoutMs;
-    const { ticket } = await this.cloud.ticket(this.hostId);
-    const channel = await this.cloud.dial(ticket);
-    return connectTunnel(
-      channel,
-      {
-        hostId: this.hostId,
-        deviceSecret: this.deviceSecret,
-        hostStaticPubkey: this.hostKey,
-        timeoutMs: Math.max(1, deadline - Date.now()),
-      },
-      relayCloseError,
-    );
+    const opening = new AbortController();
+    this.opening = opening;
+    const { signal } = opening;
+    const closed = () => new ZwiimClientError("network", "Transport closed");
+    try {
+      const { ticket } = await this.cloud.ticket(this.hostId, "control", { signal });
+      if (signal.aborted) throw closed();
+      const channel = await this.cloud.dial(ticket, { signal });
+      if (signal.aborted) {
+        channel.close();
+        throw closed();
+      }
+      const stop = () => channel.close();
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        return await connectTunnel(
+          channel,
+          {
+            hostId: this.hostId,
+            deviceSecret: this.deviceSecret,
+            hostStaticPubkey: this.hostKey,
+            timeoutMs: Math.max(1, deadline - Date.now()),
+          },
+          relayCloseError,
+        );
+      } finally {
+        signal.removeEventListener("abort", stop);
+      }
+    } catch (e) {
+      throw signal.aborted ? closed() : e;
+    } finally {
+      if (this.opening === opening) this.opening = null;
+    }
+  }
+
+  /** Close the tunnel, or stop the one being opened. */
+  override close(): void {
+    this.opening?.abort();
+    this.opening = null;
+    super.close();
   }
 }
 

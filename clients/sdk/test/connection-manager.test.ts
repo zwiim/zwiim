@@ -8,6 +8,7 @@ import {
   activeConnection,
   ConnectionManager,
   followNetwork,
+  LAN_HEAD_START_MS,
   type ConnectionManagerOptions,
   type ConnectionMode,
   type ConnectionPath,
@@ -415,6 +416,52 @@ describe("the start race", () => {
     expect(t.paths).toEqual(["lan"]);
     await waitFor(() => t.cloud.openRelays.length === 0);
     expect(t.cloud.relayed.length).toBeLessThanOrEqual(2);
+    t.client.stop();
+  });
+
+  it("gives the LAN 700 ms before starting the Cloud", async () => {
+    expect(LAN_HEAD_START_MS).toBe(700);
+    const t = setup();
+    const release = t.holdLan();
+    t.client.start();
+    await sleep(500);
+    expect(tickets(t)).toBe(0);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    expect(tickets(t)).toBe(0);
+    t.client.stop();
+  });
+
+  it("stops a losing Cloud attempt while it waits for its ticket", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.cloud.ticketGate = new Promise(() => {});
+    const release = t.holdLan();
+    t.client.start();
+    await waitFor(() => tickets(t) === 1);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    await waitFor(() => t.cloud.abortedTickets === 1);
+    expect(t.cloud.sockets).toHaveLength(0);
+    t.client.stop();
+  });
+
+  it("stops a losing Cloud attempt while it waits for the Mac to join", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.cloud.holdReady = true;
+    const release = t.holdLan();
+    t.client.start();
+    await waitFor(() => t.cloud.sockets.length === 1 && t.cloud.sockets[0]!.readyState === 1);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    // The relay socket is closed before the Mac joined: it never does.
+    await waitFor(() => t.cloud.sockets[0]!.readyState === 3);
+    t.cloud.holdReady = false;
+    await sleep(20);
+    expect(t.cloud.relays).toHaveLength(0);
+    expect(t.host.tunnels).toHaveLength(1); // the LAN's only
     t.client.stop();
   });
 

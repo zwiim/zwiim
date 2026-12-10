@@ -79,7 +79,7 @@ export interface ConnectionManagerOptions {
 
 const DEFAULT_LAN_RETRY: BackoffOptions = { baseMs: 5_000, maxMs: 60_000 };
 /** In `auto`, how long the LAN is tried alone before the Cloud is started too. */
-export const LAN_HEAD_START_MS = 300;
+export const LAN_HEAD_START_MS = 700;
 /** In `auto`, how long the LAN attempt may take, every saved address at once. */
 export const LAN_RACE_BUDGET_MS = 1_500;
 /** On the relay in `auto`, how often the LAN is looked at, at most. */

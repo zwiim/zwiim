@@ -217,9 +217,13 @@ export class CloudClient {
    * A single-use ticket for one of the account's hosts, for a relay on
    * `channel`. `host_unknown` if the account has no such host;
    * `host_offline` if it is not connected; a `RelayQuotaError` at a limit
-   * of the account's plan.
+   * of the account's plan. `signal` abandons the request.
    */
-  async ticket(hostId: string, channel: RelayChannel = "control"): Promise<CloudTicket> {
+  async ticket(
+    hostId: string,
+    channel: RelayChannel = "control",
+    options: { signal?: AbortSignal } = {},
+  ): Promise<CloudTicket> {
     if (!isValidHostId(hostId)) throw new ZwiimClientError("host_unknown", "Not a host id");
     // A control ticket sends no body, as before relay channels.
     const body = (await this.call(
@@ -227,6 +231,7 @@ export class CloudClient {
       `/v1/hosts/${hostId}/tickets`,
       true,
       channel === "control" ? undefined : { channel },
+      options.signal,
     )) as CloudTicket;
     if (typeof body?.ticket !== "string") {
       throw new ZwiimClientError("invalid_response", "Malformed ticket");
@@ -245,9 +250,10 @@ export class CloudClient {
 
   /**
    * Open a relay socket with `ticket` and wait until the host has joined.
-   * Rejects as `relayCloseError` classifies the Cloud's close.
+   * Rejects as `relayCloseError` classifies the Cloud's close. `signal`
+   * closes the socket if the host has not joined yet.
    */
-  dial(ticket: string): Promise<ByteChannel> {
+  dial(ticket: string, options: { signal?: AbortSignal } = {}): Promise<ByteChannel> {
     const wsUrl = `${this.origin.replace(/^http/, "ws")}/v1/relay/device`;
     return new Promise((resolve, reject) => {
       let socket: WebSocket;
@@ -266,6 +272,15 @@ export class CloudClient {
         socket.close();
         reject(new ZwiimClientError("host_offline", "The host did not answer in time"));
       }, this.dialTimeoutMs);
+      const abandon = () => {
+        if (ready || done) return;
+        done = true;
+        clearTimeout(timer);
+        socket.close();
+        reject(new ZwiimClientError("network", "Transport closed"));
+      };
+      if (options.signal?.aborted) abandon();
+      options.signal?.addEventListener("abort", abandon, { once: true });
 
       // After `ready`: the byte channel.
       const early: Uint8Array[] = [];
@@ -347,10 +362,19 @@ export class CloudClient {
     return typeof this.accessToken === "function" ? await this.accessToken() : this.accessToken;
   }
 
-  private async call(method: "GET" | "POST", path: string, hostScoped = false, json?: unknown): Promise<unknown> {
+  private async call(
+    method: "GET" | "POST",
+    path: string,
+    hostScoped = false,
+    json?: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     const token = await this.token();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const abandon = () => controller.abort();
+    if (signal?.aborted) abandon();
+    signal?.addEventListener("abort", abandon, { once: true });
     try {
       let res: Response;
       try {
@@ -397,6 +421,7 @@ export class CloudClient {
         res.status,
       );
     } finally {
+      signal?.removeEventListener("abort", abandon);
       clearTimeout(timer);
     }
   }
