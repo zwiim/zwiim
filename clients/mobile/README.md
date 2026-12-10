@@ -40,6 +40,10 @@ cd clients/mobile && npm install
 npm test && npm run typecheck
 ```
 
+The app uses native modules (`modules/zwiim-lan`, and NetInfo for which network the
+phone is on): after one is added or updated, rebuild the dev client
+(`npx expo run:ios` / `npx expo run:android`); an older build fails at launch.
+
 ## Run on the iOS simulator
 
 ```sh
