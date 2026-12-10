@@ -86,7 +86,7 @@ export const LAN_RACE_BUDGET_MS = 1_500;
 export const PROBE_INTERVAL_MS = 30_000;
 /** How long a move to the LAN waits: for no request to be waiting, then for the LAN feed. */
 export const HANDOVER_WAIT_MS = 10_000;
-/** After a network change, how long a direct connection has to answer a ping. */
+/** After a network change, how long the connection has to answer a ping. */
 export const LAN_LIVENESS_TIMEOUT_MS = 2_000;
 
 /** Whether the host may be reachable directly on this network. */
@@ -142,8 +142,10 @@ interface MovableEvents {
  * is proven and greeted first; the event channel moves over while no
  * request awaits a reply, new ones held meanwhile; `HostClient` subscribes
  * again on it without leaving `live`; the relay's feed goes on until the
- * LAN's has caught up, and only then is the relay connection closed. A
- * failure on the way leaves everything on the relay.
+ * LAN's has caught up, and only then is the relay connection closed and
+ * the path reported as `lan`. A failure on the way leaves everything on the
+ * relay. A request the client already gave up on (timed out) may still be
+ * running on the host when the relay connection closes.
  *
  * In `auto`:
  *
@@ -529,7 +531,6 @@ export class ConnectionManager implements Transport {
         if (settled) return;
         settle(false);
         this.current = from;
-        this.setPath(from.path);
         // The client's channel is the relay's again before the LAN's closes.
         if (oldGone || events.closed || !from.transport.connected) {
           events.inner = null;
@@ -548,6 +549,7 @@ export class ConnectionManager implements Transport {
       const done = () => {
         if (settled) return;
         settle(true);
+        this.setPath(to.path);
         this.deliver(events, snapshot!);
         for (const frame of held) this.deliver(events, frame);
         old.close();
@@ -566,11 +568,15 @@ export class ConnectionManager implements Transport {
           events.inner = next;
           events.on = to;
           this.current = to;
-          this.setPath(to.path);
           events.handlers.onRebind?.();
           return true;
         },
         frame: (inner, frame) => {
+          // A pong answers the client's liveness check whichever way it came.
+          if (swapped && frame.type === "pong" && (inner === old || inner === next)) {
+            this.deliver(events, frame);
+            return true;
+          }
           if (inner === old) {
             // Before the switch as usual; after it, only the feed goes on.
             if (!swapped) return false;
@@ -760,14 +766,15 @@ export class ConnectionManager implements Transport {
 
 /**
  * Act on `manager`'s network changes for `client`, its owner: not live,
- * retry now rather than after the backoff; live on the LAN, check the
- * connection still answers. (On the relay, the manager itself looks for
- * the LAN.) Returns the unsubscribe.
+ * retry now rather than after the backoff; live, check the connection
+ * still answers (a socket carried by the network just left can be dead
+ * without having closed). On the relay, the manager also looks for the
+ * LAN. Returns the unsubscribe.
  */
 export function followNetwork(client: HostClient, manager: ConnectionManager): () => void {
   return manager.onNetwork(() => {
     if (client.state.status !== "live") client.retryNow();
-    else if (manager.path === "lan") client.checkAlive(LAN_LIVENESS_TIMEOUT_MS);
+    else client.checkAlive(LAN_LIVENESS_TIMEOUT_MS);
   });
 }
 

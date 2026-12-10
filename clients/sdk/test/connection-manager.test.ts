@@ -15,6 +15,7 @@ import {
 import { LanTransport, parseLanAdvertisement, type LanDial } from "../src/transport/lan";
 import { createTransport } from "../src/transport/select";
 import type { SessionEvent } from "../src/types/protocol";
+import { hello } from "./fakes";
 import { FakeLan, FakeNetwork, garbleChannel } from "./lan-fakes";
 import { FakeCloud, FakeHost, waitFor } from "./relay-fakes";
 
@@ -616,14 +617,15 @@ describe("moving to the LAN", () => {
     t.host.backend.answerFeed = false;
     const moving = t.manager.moveToLocal();
     await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
-    expect(t.manager.path).toBe("lan");
+    // Not shown as local until the LAN's feed is live.
+    expect(t.manager.path).toBe("relay");
     const request = t.client.request("workspace.list", {});
     channel(t, 1).drop();
     expect(await moving).toBe("stayed");
     expect(await request).toEqual([]);
     expect(relayTunnel(t).received.some((m) => m.includes('"workspace.list"'))).toBe(true);
     expect(t.manager.path).toBe("relay");
-    expect(t.paths).toEqual(["relay", "lan", "relay"]);
+    expect(t.paths).toEqual(["relay"]);
     expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
     // Subscribed again on the Cloud, which never closed.
     expect(sentOn(t, 0, "host.subscribe")).toHaveLength(2);
@@ -645,12 +647,115 @@ describe("moving to the LAN", () => {
       expect(await moving).toBe("stayed");
       await sleep(30);
       expect(t.manager.path).toBe("relay");
+      expect(t.paths).toEqual(["relay"]);
       expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
       expect(sentOn(t, 0, "host.subscribe")).toHaveLength(2);
       expect(await t.client.request("workspace.list", {})).toEqual([]);
       await waitFor(() => t.lan.openLinks.length === 0);
       t.client.stop();
     }
+  });
+
+  it("shows the LAN only once the move is done", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    expect(t.paths).toEqual(["relay"]);
+    expect(t.shown()).toBe("relay");
+    channel(t, 1).frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    expect(await moving).toBe("moved");
+    expect(t.paths).toEqual(["relay", "lan"]);
+    t.client.stop();
+  });
+
+  it("keeps a liveness check answered while the LAN feed catches up", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network });
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    // The LAN's snapshot is ahead of the Cloud: the LAN's frames are held.
+    t.host.backend.feedSeq = 1;
+    channel(t, 1).frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    network.set("unknown");
+    await waitFor(() => sentOn(t, 1, "ping").length === 1);
+    channel(t, 1).frame({ type: "pong" });
+    await sleep(2100);
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    channel(t, 0).frame({
+      type: "host.event",
+      epoch: "e1",
+      event: { seq: 1, type: "workspace.removed", payload: { workspace_id: "w1" } },
+    });
+    expect(await moving).toBe("moved");
+    t.client.stop();
+  }, 5000);
+
+  it("reports a different host answering on the LAN while on the Cloud, and closes the Cloud", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.handlers["host.hello"] = () => hello({ host_id: "host-other" });
+    expect(await t.manager.moveToLocal()).toBe("stayed");
+    expect(t.client.state).toMatchObject({ status: "error", error: { code: "host_mismatch" } });
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+  });
+
+  it("ends a move when the client stops while it waits for requests", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.handlers["session.send"] = () => new Promise(() => {});
+    void t.client.sendMessage({ session_id: "s1", blocks: [{ type: "text", text: "hi" }] }).catch(() => {});
+    await waitFor(() => t.host.backend.count("session.send") === 1);
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => t.host.backend.count("host.hello") === 2); // greeted on the LAN, now waiting
+    t.client.stop();
+    expect(await moving).toBe("stayed");
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+    // Nothing is left held: the next connect works.
+    await live(t);
+    t.client.stop();
+  });
+
+  it("ends a move when the client stops after the switch", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    t.client.stop();
+    expect(await moving).toBe("stayed");
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+    t.host.backend.answerFeed = true;
+    await live(t);
+    t.client.stop();
+  });
+
+  it("ends a move when the manager is closed", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    t.manager.close();
+    expect(await moving).toBe("stayed");
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+    t.client.stop();
+  });
+
+  it("runs one move when the network changes and the app returns at once", async () => {
+    const network = new FakeNetwork("cellular");
+    const t = setup({ network });
+    await live(t);
+    network.set("wifi");
+    t.manager.foreground();
+    await waitFor(() => t.manager.path === "lan");
+    await sleep(30);
+    expect(t.lan.dials).toHaveLength(1);
+    expect(t.host.tunnels).toHaveLength(2); // the Cloud's and one on the LAN
+    t.client.stop();
   });
 
   it("neither loses nor repeats session events across the switch", async () => {
@@ -844,6 +949,21 @@ describe("moving to the LAN", () => {
     }
   });
 
+  it("stops looking on the LAN once closed", async () => {
+    vi.useFakeTimers();
+    const t = setup({ onLan: false, tuning: { probeIntervalMs: 1000 } });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.manager.path).toBe("relay");
+      t.client.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.lan.discoveries).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not look on the LAN while on it", async () => {
     vi.useFakeTimers();
     const t = setup({ tuning: { probeIntervalMs: 1000 } });
@@ -913,6 +1033,27 @@ describe("network changes", () => {
       expect(t.statuses).toEqual(["connecting", "handshaking", "live", "reconnecting", "handshaking", "live"]);
       expect([t.lan.discoveries, t.lan.dials.length]).toEqual([discoveries, dials]);
       expect(t.lan.openLinks).toHaveLength(0);
+    } finally {
+      t.client.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks a Cloud connection too when the network changes", async () => {
+    vi.useFakeTimers();
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network, onLan: false });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.manager.path).toBe("relay");
+      // Off Wi-Fi: the Cloud socket it carried may be dead (the host never answers the ping).
+      network.set("cellular");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.host.backend.channels[0]!.sent).toContainEqual({ op: "ping" });
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(t.statuses).toEqual(["connecting", "handshaking", "live", "reconnecting", "handshaking", "live"]);
+      expect(t.manager.path).toBe("relay");
     } finally {
       t.client.stop();
       vi.useRealTimers();

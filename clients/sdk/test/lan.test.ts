@@ -111,4 +111,20 @@ describe("a local attempt with a race budget", () => {
     expect(await transport.connect().catch((e) => e)).toMatchObject({ code: "handshake_failed" });
     expect(t.lan.dials.map((d) => d.split(":")[0])).toEqual(["192.168.1.20"]);
   });
+
+  it("is unavailable at once when no endpoint has an address to dial", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    const transport = t.transport(["192.168.1.20"], 1500);
+    vi.spyOn(transport as unknown as { find: () => Promise<unknown[]> }, "find").mockResolvedValue([
+      { hostId: t.host.hostId, hostStaticPubkey: t.host.publicKey, addresses: [], port: 1 },
+    ]);
+    let result: unknown = "pending";
+    void transport.connect().then(
+      () => (result = "connected"),
+      (e) => (result = e),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result).toMatchObject({ code: "lan_unavailable" });
+  });
 });

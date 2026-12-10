@@ -185,6 +185,11 @@ export class LanTransport extends TunnelTransport {
         .then((endpoints) => {
           const targets = endpoints.flatMap((e) => e.addresses.map((address) => ({ address, port: e.port })));
           let left = targets.length;
+          if (left === 0) {
+            clearTimeout(timer);
+            end();
+            return reject(unavailable());
+          }
           let lastError: unknown = null;
           for (const { address, port } of targets) {
             this.connectTo(address, port, deadline, race).then(
