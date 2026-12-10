@@ -47,6 +47,8 @@ class HostTunnel {
   private send: CipherState | null = null;
   private recv: CipherState | null = null;
   private readonly streams = new Map<number, EventChannel>();
+  /** Messages for a stream whose socket is not open yet. */
+  private readonly early = new Map<number, string[]>();
   private message: Uint8Array[] = [];
   /** Every decrypted message this tunnel received. */
   readonly received: string[] = [];
@@ -81,6 +83,8 @@ class HostTunnel {
   }
 
   private handshake(msg1: Uint8Array): void {
+    // Slow to answer: the handshake waits.
+    if (this.host.holdHandshake) return;
     let first;
     try {
       first = respond({ prologue: tunnelPrologue(this.host.hostId), staticSecret: this.host.secret }, msg1);
@@ -142,10 +146,26 @@ class HostTunnel {
           },
         });
         this.streams.set(id, ch);
-        (ch as { open?: () => void }).open?.();
+        const open = () => {
+          (ch as { open?: () => void }).open?.();
+          // As the Host does: messages that came before the socket opened, now, in order.
+          for (const data of this.early.get(id)?.splice(0) ?? []) ch.send(JSON.parse(data) as ClientMessage);
+          this.early.delete(id);
+        };
+        if (this.host.streamOpenDelayMs === null) open();
+        else {
+          this.early.set(id, []);
+          setTimeout(open, this.host.streamOpenDelayMs);
+        }
         return;
       }
       case "ws.msg": {
+        const early = this.early.get(envelope.id);
+        if (early) {
+          early.push(envelope.data);
+          this.host.earlyMessages++;
+          return;
+        }
         const ch = this.streams.get(envelope.id);
         ch?.send(JSON.parse(envelope.data) as ClientMessage);
         return;
@@ -190,6 +210,12 @@ export class FakeHost {
   readonly received: string[] = [];
   handshakes = 0;
   refuseStreams = false;
+  /** Never answers a device's handshake. */
+  holdHandshake = false;
+  /** Set: an event stream's socket opens this much later, holding messages until then. */
+  streamOpenDelayMs: number | null = null;
+  /** Stream messages held because they came before the socket opened. */
+  earlyMessages = 0;
   /** Outstanding pairing codes → expiry (ms). */
   readonly codes = new Map<string, number>();
   /** Devices paired by code: public key → device id and name. */

@@ -1181,6 +1181,29 @@ describe("a ticket asked for ahead of time", () => {
   });
 });
 
+describe("stopping a connect through the Cloud", () => {
+  const cases: [string, SetupOptions][] = [
+    ["Cloud only", { mode: "cloud" }],
+    ["Automatic on mobile data", { network: new FakeNetwork("cellular") }],
+    ["Automatic, racing the LAN", { tuning: { lanHeadStartMs: 1 } }],
+  ];
+  for (const [name, opts] of cases) {
+    it(`${name}: closes the relay socket before the Mac joins`, async () => {
+      const t = setup(opts);
+      t.holdLan();
+      t.cloud.holdReady = true;
+      t.client.start();
+      await waitFor(() => t.cloud.sockets.length === 1 && t.cloud.sockets[0]!.readyState === 1);
+      t.client.stop();
+      await waitFor(() => t.cloud.sockets[0]!.readyState === 3);
+      t.cloud.holdReady = false;
+      await sleep(20);
+      expect(t.cloud.relays).toHaveLength(0);
+      expect(t.host.tunnels).toHaveLength(0);
+    });
+  }
+});
+
 describe("cloud-only mode", () => {
   it("uses the relay and never looks on the LAN", async () => {
     const t = setup({ mode: "cloud" });

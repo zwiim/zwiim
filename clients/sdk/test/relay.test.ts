@@ -544,3 +544,54 @@ describe("failures", () => {
     expect(isClientError(new ZwiimClientError("host_offline", ""), "host_offline")).toBe(true);
   });
 });
+
+describe("opening a relay connection", () => {
+  function relayWorld() {
+    const cloud = new FakeCloud();
+    const host = new FakeHost();
+    cloud.addHost(host);
+    const device = generateDeviceKeys();
+    host.trusted.add(device.publicKey);
+    const cloudClient = new CloudClient({ url: cloud.origin, accessToken: "token-u1", fetch: cloud.fetch, WebSocket: cloud.WebSocket });
+    const relay = (ticket?: () => Promise<{ ticket: string; expires_at: number }> | null) =>
+      new RelayTransport({ cloud: cloudClient, hostId: host.hostId, hostStaticPubkey: host.publicKey, deviceSecret: device.secret, ticket });
+    return { cloud, host, relay, cloudClient };
+  }
+
+  it("stops waiting for a ticket asked for ahead of time when closed", async () => {
+    const w = relayWorld();
+    const transport = w.relay(() => new Promise(() => {}));
+    const connecting = transport.connect().catch((e) => e);
+    await new Promise((r) => setTimeout(r, 10));
+    transport.close();
+    const result = await Promise.race([connecting, new Promise((r) => setTimeout(() => r("still waiting"), 200))]);
+    expect(result).toMatchObject({ code: "network" });
+    expect(w.cloud.sockets).toHaveLength(0);
+  });
+
+  it("closed during the handshake: the relay closes, and only that is reported", async () => {
+    const w = relayWorld();
+    w.host.holdHandshake = true;
+    const transport = w.relay();
+    const connecting = transport.connect().catch((e) => e);
+    await waitFor(() => w.cloud.relays.length === 1); // the Mac joined; the handshake is out
+    transport.close();
+    expect(await connecting).toMatchObject({ code: "network", message: "Transport closed" });
+    await waitFor(() => w.cloud.openRelays.length === 0);
+    expect(w.host.handshakes).toBe(0);
+  });
+
+  it("asks for the host feed with the event stream: a Host holding it until the socket opens still answers", async () => {
+    const w = relayWorld();
+    w.host.streamOpenDelayMs = 20;
+    const client = new HostClient({ transport: w.relay(), expectedHostId: w.host.hostId, random: () => 0.5 });
+    const feed: HostFeedUpdate[] = [];
+    client.subscribe({ feed: (u) => feed.push(u) });
+    client.start();
+    await waitFor(() => client.state.status === "live" && feed.length === 1);
+    expect(feed[0]!.type).toBe("snapshot");
+    expect(w.host.earlyMessages).toBeGreaterThan(0); // `host.subscribe` came before the socket opened
+    client.stop();
+  });
+});
+

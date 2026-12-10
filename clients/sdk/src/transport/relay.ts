@@ -68,7 +68,15 @@ export class RelayTransport extends TunnelTransport {
     try {
       const ask = () => this.cloud.ticket(this.hostId, "control", { signal });
       const prefetched = this.prefetched?.();
-      const { ticket } = await (prefetched ? prefetched.catch(ask) : ask());
+      // A ticket asked for ahead of time is not waited for once stopped.
+      const stopped = new Promise<never>((_, reject) => {
+        if (signal.aborted) reject(closed());
+        signal.addEventListener("abort", () => reject(closed()), { once: true });
+      });
+      stopped.catch(() => {});
+      const { ticket } = await (prefetched
+        ? Promise.race([prefetched.catch((e: unknown) => (signal.aborted ? Promise.reject(e) : ask())), stopped])
+        : ask());
       if (signal.aborted) throw closed();
       const channel = await this.cloud.dial(ticket, { signal });
       if (signal.aborted) {

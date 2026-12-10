@@ -99,6 +99,12 @@ interface Selected {
   transport: LanTransport | RelayTransport;
 }
 
+/** A selection under way: what it opened, and whether `close()` stopped it. */
+interface Opening {
+  closed: boolean;
+  transports: Set<LanTransport | RelayTransport>;
+}
+
 /** A move to the LAN: `stop` ends it, rolling back whatever it changed. */
 interface Move {
   stopped: boolean;
@@ -195,6 +201,8 @@ export class ConnectionManager implements Transport {
   private probeTimer: ReturnType<typeof setTimeout> | null = null;
   /** A move to the LAN running now. */
   private move: Move | null = null;
+  /** The transports a selection running now has opened, closed with it by `close()`. */
+  private opening: Opening | null = null;
 
   constructor(options: ConnectionManagerOptions) {
     this.mode = options.mode;
@@ -273,6 +281,12 @@ export class ConnectionManager implements Transport {
   close(): void {
     this.generation++;
     this.selecting = null;
+    const opening = this.opening;
+    this.opening = null;
+    if (opening) {
+      opening.closed = true;
+      for (const transport of opening.transports) transport.close();
+    }
     this.move?.stop();
     this.stopProbe();
     this.openGate();
@@ -390,7 +404,14 @@ export class ConnectionManager implements Transport {
         this.current = null;
       }
       this.watchNetwork();
-      const next = await this.select();
+      const opening: Opening = { closed: false, transports: new Set() };
+      this.opening = opening;
+      let next: Selected;
+      try {
+        next = await this.select(opening);
+      } finally {
+        if (this.opening === opening) this.opening = null;
+      }
       if (generation !== this.generation) {
         next.transport.close();
         throw new ZwiimClientError("network", "Transport closed");
@@ -666,19 +687,19 @@ export class ConnectionManager implements Transport {
     });
   }
 
-  private async select(): Promise<Selected> {
+  private async select(opening: Opening): Promise<Selected> {
     switch (this.mode) {
       case "cloud":
-        return { path: "relay", transport: await this.openRelay() };
+        return { path: "relay", transport: await this.openRelay(opening) };
       case "local":
-        return { path: "lan", transport: await this.openLan() };
+        return { path: "lan", transport: await this.openLan(opening) };
       case "auto": {
         if (!this.options.lan || !mayBeLocal(this.networkKind())) {
-          return { path: "relay", transport: await this.openRelay() };
+          return { path: "relay", transport: await this.openRelay(opening) };
         }
         // Without a relay there is nothing to race: the LAN as in `local`.
-        if (!this.options.cloud) return { path: "lan", transport: await this.openLan() };
-        return this.race();
+        if (!this.options.cloud) return { path: "lan", transport: await this.openLan(opening) };
+        return this.race(opening);
       }
     }
   }
@@ -690,13 +711,17 @@ export class ConnectionManager implements Transport {
    * Cloud: a trust failure fails the connect, and the held Cloud connection
    * is closed.
    */
-  private async race(): Promise<Selected> {
+  private async race(opening: Opening): Promise<Selected> {
     const lan = this.lanTransport(this.options.lanRaceBudgetMs ?? LAN_RACE_BUDGET_MS);
+    opening.transports.add(lan);
     let relay: Promise<RelayTransport> | null = null;
     let relayTransport: RelayTransport | null = null;
     const startRelay = () => {
       if (relay) return relay;
+      // Stopped meanwhile: the Cloud is not contacted.
+      if (opening.closed) return Promise.reject(new ZwiimClientError("network", "Transport closed"));
       relayTransport = this.relayTransport();
+      opening.transports.add(relayTransport);
       const transport = relayTransport;
       relay = transport.connect().then(() => transport);
       relay.catch(() => {}); // awaited below, if the LAN is unreachable
@@ -724,8 +749,9 @@ export class ConnectionManager implements Transport {
     return this.network?.kind ?? this.options.network?.current() ?? "unknown";
   }
 
-  private async openLan(): Promise<LanTransport> {
+  private async openLan(opening: Opening): Promise<LanTransport> {
     const transport = this.lanTransport();
+    opening.transports.add(transport);
     await transport.connect();
     return transport;
   }
@@ -746,8 +772,9 @@ export class ConnectionManager implements Transport {
     });
   }
 
-  private async openRelay(): Promise<RelayTransport> {
+  private async openRelay(opening: Opening): Promise<RelayTransport> {
     const transport = this.relayTransport();
+    opening.transports.add(transport);
     await transport.connect();
     return transport;
   }
