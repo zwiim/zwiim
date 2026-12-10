@@ -32,6 +32,7 @@ import {
   type OpParams,
   type ForkTarget,
   type OpResult,
+  type TicketSource,
   type AgentType,
   type OptionsRequest,
   type PrAutoMerged,
@@ -60,6 +61,8 @@ export interface HostConnectionConfig {
   deviceSecret: Uint8Array;
   /** The relay path; none without an account. */
   cloud: CloudClient | null;
+  /** A Cloud ticket asked for ahead of time, for the first relay connection. */
+  ticket?: TicketSource | null;
   /** The direct path; none where the phone cannot reach the LAN. */
   lan: LanAccess | null;
   /**
@@ -470,6 +473,7 @@ export class HostConnection {
       deviceSecret: this.#config.deviceSecret,
       lan: this.#config.lan,
       cloud: this.#config.cloud,
+      ticket: this.#config.ticket,
       network: this.#config.network,
       timeoutMs: tuning?.timeoutMs,
       lanRetry: tuning?.lanRetry,

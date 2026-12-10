@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { HostController } from "../src/client/controller";
 import { HostClient, type HostFeedUpdate } from "../src/client/host-client";
-import { CloudClient } from "../src/remote/cloud";
+import { CloudClient, prefetchTicket, PREFETCHED_TICKET_MAX_AGE_MS, type TicketSource } from "../src/remote/cloud";
 import { generateDeviceKeys } from "../src/remote/keys";
 import type { SessionFrame } from "../src/state/session";
 import {
@@ -63,6 +63,7 @@ interface SetupOptions {
   network?: FakeNetwork;
   tuning?: Tuning;
   backoff?: { baseMs: number; maxMs: number };
+  ticket?: ConnectionManagerOptions["ticket"];
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -114,6 +115,7 @@ function setup(opts: SetupOptions = {}) {
     timeoutMs: 2000,
     lanRetry: opts.lanRetry ?? { baseMs: 60_000, maxMs: 60_000 },
     network: opts.network ?? null,
+    ticket: opts.ticket ?? null,
     random: () => 0.5,
     ...opts.tuning,
   });
@@ -1141,6 +1143,40 @@ describe("local-only mode", () => {
     t.lan.advertise(t.host);
     await waitFor(() => t.client.state.status === "live");
     expect(t.cloud.http).toEqual([]);
+    t.client.stop();
+  });
+});
+
+describe("a ticket asked for ahead of time", () => {
+  it("is handed out once, and only while young", async () => {
+    const t = setup({ mode: "cloud" });
+    let now = 1_000;
+    const fresh = prefetchTicket(t.cloudClient, t.host.hostId, () => now);
+    await waitFor(() => tickets(t) === 1); // asked at once
+    now += PREFETCHED_TICKET_MAX_AGE_MS - 1;
+    expect(await fresh()).toMatchObject({ ticket: "ticket-1" });
+    expect(fresh()).toBeNull();
+    const stale = prefetchTicket(t.cloudClient, t.host.hostId, () => now);
+    now += PREFETCHED_TICKET_MAX_AGE_MS;
+    expect(stale()).toBeNull();
+  });
+
+  it("is used by the first relay connection only", async () => {
+    let provider: TicketSource | null = null;
+    const t = setup({ mode: "cloud", ticket: () => provider?.() ?? null });
+    provider = prefetchTicket(t.cloudClient, t.host.hostId);
+    await waitFor(() => tickets(t) === 1);
+    await live(t);
+    expect(tickets(t)).toBe(1); // the prefetched one
+    t.cloud.cut();
+    await waitFor(() => t.client.state.status === "live" && tickets(t) === 2);
+    t.client.stop();
+  });
+
+  it("a prefetch that failed: the relay asks for its own", async () => {
+    const t = setup({ mode: "cloud", ticket: () => Promise.reject(new Error("offline then")) });
+    await live(t);
+    expect(tickets(t)).toBe(1);
     t.client.stop();
   });
 });

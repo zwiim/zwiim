@@ -17,7 +17,7 @@ import { MemorySecureStore } from "../src/platform/memory-store";
 import { VaultSecureStore, type Vault } from "../src/platform/vault-store";
 import { FakeCloud, FakeHost } from "../../sdk/test/relay-fakes";
 import { ANON_KEY, FakeSupabase, SUPABASE } from "./auth-fakes";
-import { TUNING, waitFor } from "./support";
+import { FakeNetwork, TUNING, waitFor } from "./support";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -273,3 +273,52 @@ describe("login → hosts → pairing → connection", () => {
     c.close();
   });
 });
+
+describe("the Cloud ticket at launch", () => {
+  async function paired() {
+    const { cloud, host } = pairingWorld();
+    vi.stubGlobal("fetch", cloud.fetch);
+    vi.stubGlobal("WebSocket", cloud.WebSocket);
+    const store = new MemorySecureStore();
+    const keys = generateDeviceKeys();
+    host.trusted.add(keys.publicKey);
+    await store.setDeviceIdentity({ device_id: "mobile-1", keys });
+    await store.pinHost({ host_id: host.hostId, host_static_pubkey: host.publicKey });
+    const tickets = () => cloud.http.filter((r) => r.path.endsWith("/tickets")).length;
+    const open = (mode: "auto" | "cloud" | "local", network: FakeNetwork | null = null) =>
+      openHostConnection(
+        store,
+        { hostId: host.hostId, cloudUrl: cloud.origin, lanEndpoint: null },
+        { mode, dial: null, accessToken: async () => "token-u1", tuning: TUNING, network },
+      );
+    return { cloud, tickets, open };
+  }
+
+  it("is asked for while the connection is set up, and used by it", async () => {
+    const w = await paired();
+    const c = await w.open("auto");
+    await waitFor(() => w.tickets() === 1); // before connecting
+    c.connect();
+    await waitFor(() => c.view.status === "live");
+    expect(c.view.active).toBe("relay");
+    expect(w.tickets()).toBe(1);
+    c.close();
+  });
+
+  it("is asked for in Cloud only on Wi-Fi too", async () => {
+    const w = await paired();
+    (await w.open("cloud", new FakeNetwork("wifi"))).close();
+    await waitFor(() => w.tickets() === 1);
+  });
+
+  it("is not asked for in Local only, without a network, or in Automatic on Wi-Fi", async () => {
+    const w = await paired();
+    (await w.open("local")).close();
+    (await w.open("auto", new FakeNetwork("none"))).close();
+    (await w.open("cloud", new FakeNetwork("none"))).close();
+    (await w.open("auto", new FakeNetwork("wifi"))).close();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(w.tickets()).toBe(0);
+  });
+});
+

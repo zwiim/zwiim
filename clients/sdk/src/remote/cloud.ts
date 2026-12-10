@@ -180,6 +180,27 @@ export function relayCloseError({ code, reason }: { code: number; reason: string
 }
 
 /** Account-scoped access to one Zwiim Cloud. */
+/** How long a ticket asked for ahead of time may still be used (tickets live 30 s). */
+export const PREFETCHED_TICKET_MAX_AGE_MS = 20_000;
+
+/** A ticket asked for ahead of time: handed out once, while young enough; else `null`. */
+export type TicketSource = () => Promise<CloudTicket> | null;
+
+/**
+ * Ask for a control ticket to `hostId` now, for a relay connection opened
+ * a little later. A failure surfaces only to the one who takes it.
+ */
+export function prefetchTicket(cloud: CloudClient, hostId: string, now: () => number = Date.now): TicketSource {
+  const askedAt = now();
+  let ticket: Promise<CloudTicket> | null = cloud.ticket(hostId);
+  ticket.catch(() => {});
+  return () => {
+    const taken = ticket;
+    ticket = null;
+    return taken && now() - askedAt < PREFETCHED_TICKET_MAX_AGE_MS ? taken : null;
+  };
+}
+
 export class CloudClient {
   readonly origin: string;
   private readonly accessToken: CloudClientOptions["accessToken"];

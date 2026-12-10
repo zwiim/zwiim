@@ -1,4 +1,4 @@
-import { CloudClient, ZwiimClientError, type ConnectionMode, type LanDial } from "@zwiim/sdk";
+import { CloudClient, prefetchTicket, ZwiimClientError, type ConnectionMode, type LanDial } from "@zwiim/sdk";
 import type { SecureStore } from "../platform/capabilities";
 import { ReportedEndpoint } from "../platform/lan";
 import { HostConnection, type HostConnectionConfig } from "./connection";
@@ -30,6 +30,16 @@ export async function openHostConnection(
     accessToken: () => Promise<string>;
   } & Pick<HostConnectionConfig, "network" | "tuning" | "client">,
 ): Promise<HostConnection> {
+  const cloud = target.cloudUrl ? cloudFor(target.cloudUrl, options.accessToken) : null;
+  // The relay's ticket is asked for now, while the rest is read: one round
+  // trip less when the connection goes through the Cloud. Not where it
+  // cannot: Local only, or no network; nor in Automatic on Wi-Fi, where the
+  // Mac usually answers directly and the Cloud is not contacted at all.
+  const network = options.network?.current() ?? "unknown";
+  const ticket =
+    cloud && options.mode !== "local" && network !== "none" && !(options.mode === "auto" && network === "wifi")
+      ? prefetchTicket(cloud, target.hostId)
+      : null;
   const pinned = await store.pinnedHost(target.hostId);
   const identity = await store.deviceIdentity();
   if (!pinned || !identity) throw new ZwiimClientError("device_refused", "This device is not paired with that host");
@@ -41,7 +51,8 @@ export async function openHostConnection(
     hostId: pinned.host_id,
     hostStaticPubkey: pinned.host_static_pubkey,
     deviceSecret: identity.keys.secret,
-    cloud: target.cloudUrl ? cloudFor(target.cloudUrl, options.accessToken) : null,
+    cloud,
+    ticket,
     lan: options.dial ? { discover: lanEndpoint.discover, dial: options.dial } : null,
     lanEndpoint,
     mode: options.mode,

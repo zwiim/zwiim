@@ -1,7 +1,7 @@
 import { backoffDelay, type BackoffOptions, type ConnectionStatus } from "../client/connection";
 import { ZwiimClientError } from "../client/errors";
 import type { HostClient } from "../client/host-client";
-import type { CloudClient } from "../remote/cloud";
+import type { CloudClient, TicketSource } from "../remote/cloud";
 import type { ClientMessage, OpName, ServerFrame } from "../types/protocol";
 import { isLanUnavailable, LanTransport, type LanDial, type LanDiscover } from "./lan";
 import { RelayTransport } from "./relay";
@@ -53,6 +53,8 @@ export interface ConnectionManagerOptions {
   lan?: { discover: LanDiscover; dial: LanDial } | null;
   /** The account's Cloud. Without it, no relay path. */
   cloud?: CloudClient | null;
+  /** A Cloud ticket asked for ahead of time, for the first relay connection. */
+  ticket?: TicketSource | null;
   /** Which network this device is on. Absent: unknown, the LAN may be there. */
   network?: NetworkSignal | null;
   /** Default request timeout. */
@@ -760,6 +762,7 @@ export class ConnectionManager implements Transport {
       deviceSecret: this.options.deviceSecret,
       timeoutMs: this.options.timeoutMs,
       connectTimeoutMs: this.options.relayConnectTimeoutMs,
+      ticket: this.options.ticket,
     });
   }
 

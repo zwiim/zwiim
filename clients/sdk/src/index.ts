@@ -41,6 +41,8 @@ export { createTransport, type HostTarget } from "./transport/select";
 export {
   CloudClient,
   normalizeCloudUrl,
+  prefetchTicket,
+  PREFETCHED_TICKET_MAX_AGE_MS,
   RelayQuotaError,
   type CloudChannelUsage,
   type CloudClientOptions,
@@ -49,6 +51,7 @@ export {
   type CloudUsage,
   type RelayChannel,
   type EnrollmentToken,
+  type TicketSource,
 } from "./remote/cloud";
 export {
   decodeKey,

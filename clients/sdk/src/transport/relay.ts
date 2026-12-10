@@ -1,5 +1,5 @@
 import { ZwiimClientError } from "../client/errors";
-import { relayCloseError, type CloudClient } from "../remote/cloud";
+import { relayCloseError, type CloudClient, type TicketSource } from "../remote/cloud";
 import { decodeKey } from "../remote/keys";
 import { connectTunnel, type Tunnel } from "../remote/tunnel";
 import { TunnelTransport } from "./tunneled";
@@ -21,6 +21,8 @@ export interface RelayTransportOptions {
   timeoutMs?: number;
   /** Ticket + relay + Noise handshake budget. */
   connectTimeoutMs?: number;
+  /** A ticket asked for ahead of time, tried before asking for one; a failed one is replaced. */
+  ticket?: TicketSource | null;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -42,6 +44,7 @@ export class RelayTransport extends TunnelTransport {
   private readonly hostKey: Uint8Array;
   private readonly deviceSecret: Uint8Array;
   private readonly connectTimeoutMs: number;
+  private readonly prefetched: TicketSource | null;
   /** Stops the tunnel being opened, wherever it is. */
   private opening: AbortController | null = null;
 
@@ -52,6 +55,7 @@ export class RelayTransport extends TunnelTransport {
     this.hostKey = pinnedKey(options.hostStaticPubkey);
     this.deviceSecret = deviceSecret(options.deviceSecret);
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    this.prefetched = options.ticket ?? null;
   }
 
   /** A fresh ticket, a relay socket, and the handshake; `close()` stops it at any step. */
@@ -62,7 +66,9 @@ export class RelayTransport extends TunnelTransport {
     const { signal } = opening;
     const closed = () => new ZwiimClientError("network", "Transport closed");
     try {
-      const { ticket } = await this.cloud.ticket(this.hostId, "control", { signal });
+      const ask = () => this.cloud.ticket(this.hostId, "control", { signal });
+      const prefetched = this.prefetched?.();
+      const { ticket } = await (prefetched ? prefetched.catch(ask) : ask());
       if (signal.aborted) throw closed();
       const channel = await this.cloud.dial(ticket, { signal });
       if (signal.aborted) {
