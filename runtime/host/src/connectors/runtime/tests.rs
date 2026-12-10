@@ -21,6 +21,7 @@ use crate::db::AppDatabase;
 use sea_orm::EntityTrait;
 
 mod create;
+mod live;
 pub(super) mod oauth;
 mod stdio;
 
