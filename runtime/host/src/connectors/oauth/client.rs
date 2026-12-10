@@ -51,7 +51,7 @@ impl fmt::Debug for ManualClient {
 #[derive(Clone)]
 pub struct Client {
     pub client_id: String,
-    /// Only a manual client may have one.
+    /// A manual client's, or one the server issued at registration.
     pub secret: Option<String>,
     /// The keychain name `secret` is kept under.
     pub secret_ref: Option<String>,
@@ -154,7 +154,21 @@ async fn choose(
     }
     if let Some(endpoint) = &metadata.registration_endpoint {
         match register(egress, endpoint, redirect_uri).await {
-            Ok(client_id) => return remember(client_id, RegistrationKind::Dcr, None).await,
+            Ok((client_id, secret)) => {
+                let secret_ref = match &secret {
+                    Some(secret) => {
+                        let name = secret_name(issuer, &client_id);
+                        secrets
+                            .set(&name, secret)
+                            .map_err(OauthError::StoreUnavailable)?;
+                        Some(name)
+                    }
+                    None => None,
+                };
+                let mut client = remember(client_id, RegistrationKind::Dcr, secret_ref).await?;
+                client.secret = secret;
+                return Ok(client);
+            }
             // The person can still enter a client.
             Err(reason) => tracing::warn!("[connectors] couldn't register with {issuer}: {reason}"),
         }
@@ -233,13 +247,14 @@ pub async fn signed_in_client(
 }
 
 /// Dynamic client registration as a public native client with the exact
-/// redirect. The reason for a failure is for the log; it never holds what the
-/// server sent.
+/// redirect: the client ID, and the secret if the server issued one anyway
+/// (RFC 7591 §3.2.1), which its token endpoint will then want. The reason for
+/// a failure is for the log; it never holds what the server sent.
 async fn register(
     egress: &EgressHttpClient,
     endpoint: &str,
     redirect_uri: &str,
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     let url = Url::parse(endpoint).map_err(|_| "the registration address isn't a URL")?;
     let body = json!({
         "client_name": "Zwiim",
@@ -269,11 +284,15 @@ async fn register(
         .bytes_up_to(MAX_REGISTRATION_BYTES)
         .await
         .map_err(|e| e.to_string())?;
-    serde_json::from_slice::<serde_json::Value>(&bytes)
-        .ok()
-        .and_then(|v| v["client_id"].as_str().map(str::to_string))
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| "its answer had no client_id".to_string())
+    let answer = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
+    let text = |key: &str| {
+        answer[key]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let client_id = text("client_id").ok_or("its answer had no client_id")?;
+    Ok((client_id, text("client_secret")))
 }
 
 fn internal(e: StoreError) -> OauthError {

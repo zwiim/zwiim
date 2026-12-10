@@ -62,7 +62,7 @@ pub struct Stored {
     /// issuer's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
-    /// The keychain name of that client's secret, for a manual client.
+    /// The keychain name of that client's secret, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_secret_ref: Option<String>,
     #[serde(flatten)]

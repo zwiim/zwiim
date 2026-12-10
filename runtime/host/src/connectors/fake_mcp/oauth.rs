@@ -62,6 +62,9 @@ pub struct Switches {
     pub cimd: bool,
     /// The metadata has a `registration_endpoint`.
     pub dcr: bool,
+    /// Registration issues a client secret even when asked for a public
+    /// client, as Supabase does.
+    pub dcr_secret: bool,
     /// The metadata lists `S256` (else only `plain`).
     pub s256: bool,
     pub iss: IssParam,
@@ -87,6 +90,7 @@ impl Default for Switches {
         Self {
             cimd: false,
             dcr: true,
+            dcr_secret: false,
             s256: true,
             iss: IssParam::On,
             rotate_refresh: true,
@@ -476,12 +480,16 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
 }
 
 async fn register(State(state): State<Shared>, Json(body): Json<Value>) -> Response {
-    if !state.switches.lock().unwrap().dcr {
+    let switches = state.switches.lock().unwrap().clone();
+    if !switches.dcr {
         return StatusCode::NOT_FOUND.into_response();
     }
     state.registrations.lock().unwrap().push(body);
-    let client_id = state.id("client");
-    (StatusCode::CREATED, Json(json!({ "client_id": client_id }))).into_response()
+    let mut answer = json!({ "client_id": state.id("client") });
+    if switches.dcr_secret {
+        answer["client_secret"] = json!(state.id("secret"));
+    }
+    (StatusCode::CREATED, Json(answer)).into_response()
 }
 
 /// RFC 7009: forgets the token it is sent and answers 200.

@@ -178,6 +178,42 @@ async fn dcr_registers_a_public_client_with_the_exact_redirect() {
 }
 
 #[tokio::test]
+async fn a_secret_dcr_issues_goes_to_the_keychain_and_is_used() {
+    let c = choosing().await;
+    c.rig.auth.configure(|s| s.dcr_secret = true);
+    let client = c.choose(REDIRECT, None).await.unwrap();
+    assert_eq!(client.kind, RegistrationKind::Dcr);
+    let secret = client.secret.clone().expect("the issued secret");
+    let name = secret_name(&c.metadata.issuer, &client.client_id);
+    assert_eq!(c.secrets.get(&name).unwrap(), Some(secret.clone()));
+    let stored = registration(&c.db.conn, &c.metadata.issuer)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.secret_ref.as_deref(), Some(name.as_str()));
+    assert!(!format!("{stored:?}").contains(&secret));
+    // Used again, secret and all.
+    let again = c.choose(REDIRECT, None).await.unwrap();
+    assert_eq!(again.secret, Some(secret));
+    assert_eq!(c.rig.auth.registrations().len(), 1);
+}
+
+#[tokio::test]
+async fn a_locked_keychain_stops_a_dcr_client_with_a_secret() {
+    let c = choosing().await;
+    c.rig.auth.configure(|s| s.dcr_secret = true);
+    c.secrets
+        .broken
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = c.choose(REDIRECT, None).await.unwrap_err();
+    assert_eq!(error.code(), "credential_store_unavailable");
+    assert!(registration(&c.db.conn, &c.metadata.issuer)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
 async fn a_stored_dcr_client_is_reused() {
     let c = choosing().await;
     let first = c.choose(REDIRECT, None).await.unwrap();

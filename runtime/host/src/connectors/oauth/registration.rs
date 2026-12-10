@@ -32,7 +32,7 @@ pub struct Registration {
     pub kind: RegistrationKind,
     /// The exact redirect it was registered with or used.
     pub redirect_uri: String,
-    /// The keychain name of the client's secret, for a manual client.
+    /// The keychain name of the client's secret, if it has one.
     pub secret_ref: Option<String>,
 }
 
