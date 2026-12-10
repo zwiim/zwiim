@@ -232,8 +232,9 @@ fn check(
         .ok_or_else(|| OauthError::Token("the sign-in answer had no code".into()))
 }
 
-/// A small page that reflects nothing from the request. A failure says why,
-/// in the words Zwiim shows too.
+/// A small page. A failure says why, in the words Zwiim shows too; of the
+/// request, only an `error` the sign-in server named can appear in it,
+/// escaped, and only after the state matched.
 async fn respond(stream: &mut TcpStream, failed: Option<&OauthError>) {
     let (status, text) = match failed {
         None => (

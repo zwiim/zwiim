@@ -235,7 +235,7 @@ async fn send(
 
 /// What an error answer says, in one line: RFC 6749 §5.2's `error` and
 /// `error_description`, or a `message` as some servers send instead. Every
-/// value in `hide` is left out, and it is cut short.
+/// value in `hide` is left out, encoded or not, and it is cut short.
 fn server_reason(body: &[u8], hide: &[&str]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let text = |key: &str| {
@@ -255,8 +255,16 @@ fn server_reason(body: &[u8], hide: &[&str]) -> Option<String> {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>();
+    // As sent, and as a form or a URL would carry it.
     for value in hide.iter().filter(|value| !value.is_empty()) {
-        reason = reason.replace(value, "…");
+        let form: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+        for spelling in [
+            value.to_string(),
+            form,
+            urlencoding::encode(value).into_owned(),
+        ] {
+            reason = reason.replace(&spelling, "…");
+        }
     }
     Some(reason.chars().take(MAX_REASON_CHARS).collect())
 }

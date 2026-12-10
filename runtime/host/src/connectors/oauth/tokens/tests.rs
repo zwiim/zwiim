@@ -386,6 +386,32 @@ async fn a_refused_code_says_what_the_server_said() {
     let down = exchange(&egress, &client(), &endpoint, "c", "v", "r", "r").await;
     assert!(matches!(down, Err(OauthError::Token(_))));
     assert_eq!(down.unwrap_err().code(), refused.unwrap_err().code());
+    // Encoded as the request carried it, too.
+    let mut secret_client = client();
+    secret_client.secret = Some("s3 cr+t/".into());
+    secret_client.auth = ClientAuth::Post;
+    let (egress, endpoint) = token_endpoint(
+        401,
+        r#"{"error":"invalid_client","error_description":"bad s3+cr%2Bt%2F and s3%20cr%2Bt%2F"}"#
+            .into(),
+    )
+    .await;
+    let said = exchange(
+        &egress,
+        &secret_client,
+        &endpoint,
+        "c0de-that-failed",
+        "v3rifier-of-43-characters-or-so-0123456789",
+        "r",
+        "r",
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        said,
+        "the sign-in server didn't accept the sign-in: bad … and … (invalid_client)"
+    );
     let long = format!(r#"{{"error":"{}"}}"#, "x".repeat(1000));
     assert!(exchanged(400, &long).await.chars().count() < 300);
 }
