@@ -12,7 +12,7 @@ mod registration;
 mod source;
 mod tokens;
 
-pub use callback::{CallbackListener, CALLBACK_DEADLINE, CALLBACK_PATH};
+pub use callback::{Browser, CallbackListener, CALLBACK_DEADLINE, CALLBACK_PATH};
 pub use client::{
     choose_client, secret_name, signed_in_client, Client, ClientAuth, ManualClient, CIMD_CLIENT_ID,
 };

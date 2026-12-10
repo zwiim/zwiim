@@ -112,8 +112,11 @@ impl Rig {
                 .await
         });
         let back = self.auth.consent(authorize.as_str()).await;
-        reqwest::get(back).await.unwrap();
-        let code = waiting.await.unwrap().unwrap();
+        // The page comes once the sign-in has ended.
+        let page = tokio::spawn(reqwest::get(back));
+        let (code, browser) = waiting.await.unwrap().unwrap();
+        browser.answer(None).await;
+        page.await.unwrap().unwrap();
         let tokens = exchange(
             &egress,
             &client,

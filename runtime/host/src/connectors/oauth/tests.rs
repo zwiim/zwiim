@@ -186,8 +186,12 @@ async fn listen(
 ) {
     let listener = CallbackListener::bind().await.unwrap();
     let addr = listener.local_addr();
-    let wait =
-        tokio::spawn(async move { listener.wait("st4te", ISSUER, iss_required, WAIT).await });
+    // The sign-in goes well once the code is back.
+    let wait = tokio::spawn(async move {
+        let (code, browser) = listener.wait("st4te", ISSUER, iss_required, WAIT).await?;
+        browser.answer(None).await;
+        Ok(code)
+    });
     (addr, wait)
 }
 
@@ -202,6 +206,31 @@ async fn the_code_comes_back_when_state_and_issuer_match() {
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     assert!(!page.contains("c0de"), "the page reflects nothing");
     assert_eq!(wait.await.unwrap().unwrap(), "c0de");
+}
+
+#[tokio::test]
+async fn the_browser_waits_for_the_sign_in_to_end_and_hears_why_it_failed() {
+    let listener = CallbackListener::bind().await.unwrap();
+    let addr = listener.local_addr();
+    let page = tokio::spawn(browse(addr, "/oauth/callback?code=c0de&state=st4te"));
+    let (code, browser) = listener.wait("st4te", ISSUER, false, WAIT).await.unwrap();
+    assert_eq!(code, "c0de");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !page.is_finished(),
+        "the page came before the sign-in ended"
+    );
+    let failed = OauthError::Token("the server said <no> & \"left\".".into());
+    browser.answer(Some(&failed)).await;
+    let page = page.await.unwrap();
+    assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+    assert!(
+        page.contains(
+            "Sign-in didn't finish: the server said &lt;no&gt; &amp; &quot;left&quot;. \
+             Close this tab, go back to Zwiim and choose Sign in again."
+        ),
+        "{page}"
+    );
 }
 
 #[tokio::test]
@@ -321,7 +350,7 @@ async fn the_listener_closes_after_its_deadline() {
     let outcome = listener
         .wait("st4te", ISSUER, false, CALLBACK_DEADLINE)
         .await;
-    assert_eq!(outcome, Err(OauthError::Timeout));
+    assert!(matches!(outcome, Err(OauthError::Timeout)));
     assert!(TcpStream::connect(addr).await.is_err());
     assert_eq!(CALLBACK_DEADLINE, Duration::from_secs(600));
 }

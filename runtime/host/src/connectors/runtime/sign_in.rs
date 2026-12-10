@@ -240,7 +240,9 @@ impl Connectors {
         }
     }
 
-    /// The browser's answer, then tokens, then a connector that works.
+    /// The browser's answer, then tokens, then a connector that works. The
+    /// browser's page waits until the tokens are kept, so it says how the
+    /// sign-in really ended.
     async fn finish_sign_in(&self, id: &str, pending: Pending) -> Result<(), OauthError> {
         let Pending {
             listener,
@@ -251,7 +253,7 @@ impl Connectors {
             found,
             egress,
         } = pending;
-        let code = listener
+        let (code, browser) = listener
             .wait(
                 &state,
                 &found.issuer,
@@ -259,13 +261,39 @@ impl Connectors {
                 CALLBACK_DEADLINE,
             )
             .await?;
+        let kept = self
+            .keep_sign_in(id, &code, &redirect, &pkce, &client, &found, &egress)
+            .await;
+        browser.answer(kept.as_ref().err()).await;
+        if kept? {
+            // Validating records its own failure on the connector.
+            if let Err(e) = self.validate(id).await {
+                tracing::warn!("[connectors] {id} signed in but didn't validate: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Trades `code` for tokens and keeps them for connector `id`. False when
+    /// the connector was revoked or blocked meanwhile, and took nothing.
+    #[allow(clippy::too_many_arguments)]
+    async fn keep_sign_in(
+        &self,
+        id: &str,
+        code: &str,
+        redirect: &str,
+        pkce: &Pkce,
+        client: &Client,
+        found: &Discovered,
+        egress: &EgressHttpClient,
+    ) -> Result<bool, OauthError> {
         let exchanged = oauth::exchange(
-            &egress,
-            &client,
+            egress,
+            client,
             &found.metadata.token_endpoint,
-            &code,
+            code,
             &pkce.verifier,
-            &redirect,
+            redirect,
             &found.resource,
         )
         .await;
@@ -290,10 +318,10 @@ impl Connectors {
                 ConnectorStatus::Revoking | ConnectorStatus::Revoked
             )
         }) else {
-            return Ok(());
+            return Ok(false);
         };
         if self.runtime(id).is_blocked() {
-            return Ok(());
+            return Ok(false);
         }
         let keyless = matches!(
             store::definition_auth(&self.db, &wanted.definition_id)
@@ -332,11 +360,7 @@ impl Connectors {
         store::save_discovered_endpoints(&self.db, id, &found.origins)
             .await
             .map_err(internal)?;
-        // Validating records its own failure on the connector.
-        if let Err(e) = self.validate(id).await {
-            tracing::warn!("[connectors] {id} signed in but didn't validate: {e}");
-        }
-        Ok(())
+        Ok(true)
     }
 
     /// Forgets `issuer`'s registered client if it is still `client_id`.

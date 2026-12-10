@@ -1221,9 +1221,18 @@ async fn a_dcr_client_kept_without_its_secret_is_registered_again() {
     .unwrap();
     let (mut feed, _) = h.feed().await;
 
-    // The server won't take the code from it, and it is forgotten.
+    // The server won't take the code from it, the browser says so, and it is
+    // forgotten.
     let started = sign_in_started(&h, &id).await;
-    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    let back = rig
+        .auth
+        .consent(started["authorize_url"].as_str().unwrap())
+        .await;
+    let page = reqwest::get(back).await.unwrap().text().await.unwrap();
+    assert!(
+        page.contains("Sign-in didn't finish: the sign-in server didn&#39;t accept the sign-in: invalid_client. Close this tab, go back to Zwiim and choose Sign in again."),
+        "{page}"
+    );
     h.host_event(
         &mut feed,
         "the sign-in failure",
