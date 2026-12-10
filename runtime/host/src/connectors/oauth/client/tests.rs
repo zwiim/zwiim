@@ -364,3 +364,51 @@ async fn a_registration_is_replaced_and_forgotten_per_issuer() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn the_client_proves_itself_as_the_mcp_sdk_would() {
+    use ClientAuth::{Basic, None as Public, Post};
+    let listed = |methods: &[&str]| methods.iter().map(|m| m.to_string()).collect::<Vec<_>>();
+    let cases: &[(bool, &[&str], Option<&str>, ClientAuth)] = &[
+        // Nothing listed: Basic for a secret (RFC 8414 §2's default).
+        (true, &[], None, Basic),
+        (false, &[], None, Public),
+        (
+            true,
+            &["client_secret_basic", "client_secret_post"],
+            None,
+            Basic,
+        ),
+        (true, &["client_secret_post"], None, Post),
+        (true, &["none", "client_secret_post"], None, Post),
+        (false, &["client_secret_basic", "none"], None, Public),
+        (true, &["none"], None, Public),
+        // Nothing that fits: the secret goes in the body.
+        (true, &["private_key_jwt"], None, Post),
+        (false, &["private_key_jwt"], None, Public),
+        // What the registration said, when the server lists it or lists nothing.
+        (
+            true,
+            &["client_secret_basic", "client_secret_post"],
+            Some("client_secret_post"),
+            Post,
+        ),
+        (true, &[], Some("client_secret_post"), Post),
+        (
+            true,
+            &["client_secret_basic"],
+            Some("client_secret_post"),
+            Basic,
+        ),
+        // A method that needs a secret the client doesn't have isn't used.
+        (false, &[], Some("client_secret_basic"), Public),
+        (true, &[], Some("private_key_jwt"), Basic),
+    ];
+    for (secret, methods, registered, expected) in cases {
+        assert_eq!(
+            ClientAuth::pick(*secret, &listed(methods), *registered),
+            *expected,
+            "secret {secret}, listed {methods:?}, registered {registered:?}"
+        );
+    }
+}

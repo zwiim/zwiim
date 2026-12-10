@@ -34,6 +34,8 @@ pub struct ServerMetadata {
     #[serde(default)]
     pub code_challenge_methods_supported: Vec<String>,
     #[serde(default)]
+    pub token_endpoint_auth_methods_supported: Vec<String>,
+    #[serde(default)]
     pub client_id_metadata_document_supported: Option<bool>,
     #[serde(default)]
     pub authorization_response_iss_parameter_supported: Option<bool>,

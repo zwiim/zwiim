@@ -10,6 +10,7 @@ use axum::body::Bytes;
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, Method};
 use sea_orm::DatabaseConnection;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use url::Url;
 
@@ -47,6 +48,65 @@ impl fmt::Debug for ManualClient {
     }
 }
 
+/// How a client proves itself at the token endpoint (RFC 6749 §2.3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientAuth {
+    /// The secret as HTTP Basic credentials.
+    #[serde(rename = "client_secret_basic")]
+    Basic,
+    /// The secret as the `client_secret` form field.
+    #[serde(rename = "client_secret_post")]
+    Post,
+    /// No secret: the `client_id` form field alone.
+    #[serde(rename = "none")]
+    None,
+}
+
+impl ClientAuth {
+    /// What the MCP SDK's `selectClientAuthMethod` picks, for a client with
+    /// or without a secret, at a server that lists `supported` methods: the
+    /// method its registration answered with, if the server lists it or lists
+    /// none; else, with nothing listed, Basic for a secret (RFC 8414 §2);
+    /// else Basic, the body, then none, as listed.
+    pub fn pick(has_secret: bool, supported: &[String], registered: Option<&str>) -> Self {
+        let listed = |method: Self| supported.iter().any(|m| m == method.name());
+        if let Some(method) = registered
+            .and_then(Self::named)
+            .filter(|method| *method == Self::None || has_secret)
+            .filter(|method| supported.is_empty() || listed(*method))
+        {
+            return method;
+        }
+        if supported.is_empty() {
+            return if has_secret { Self::Basic } else { Self::None };
+        }
+        if has_secret && listed(Self::Basic) {
+            return Self::Basic;
+        }
+        if has_secret && listed(Self::Post) {
+            return Self::Post;
+        }
+        if listed(Self::None) || !has_secret {
+            return Self::None;
+        }
+        Self::Post
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Basic => "client_secret_basic",
+            Self::Post => "client_secret_post",
+            Self::None => "none",
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        [Self::Basic, Self::Post, Self::None]
+            .into_iter()
+            .find(|method| method.name() == name)
+    }
+}
+
 /// The client to sign in as.
 #[derive(Clone)]
 pub struct Client {
@@ -58,6 +118,8 @@ pub struct Client {
     pub kind: RegistrationKind,
     /// The redirect it is registered for, which the sign-in must use.
     pub redirect_uri: String,
+    /// How it proves itself at the token endpoint.
+    pub auth: ClientAuth,
 }
 
 impl fmt::Debug for Client {
@@ -114,7 +176,12 @@ async fn choose(
     cimd: Option<&str>,
 ) -> Result<Client, OauthError> {
     let issuer = metadata.issuer.as_str();
-    let remember = |client_id: String, kind: RegistrationKind, secret_ref: Option<String>| {
+    let supported = &metadata.token_endpoint_auth_methods_supported;
+    let remember = |client_id: String,
+                    kind: RegistrationKind,
+                    secret_ref: Option<String>,
+                    secret: Option<String>,
+                    registered_auth: Option<String>| {
         let registration = Registration {
             issuer: issuer.to_string(),
             client_id,
@@ -128,7 +195,8 @@ async fn choose(
                 .map_err(internal)?;
             Ok::<_, OauthError>(Client {
                 client_id: registration.client_id,
-                secret: None,
+                auth: ClientAuth::pick(secret.is_some(), supported, registered_auth.as_deref()),
+                secret,
                 secret_ref: registration.secret_ref,
                 kind,
                 redirect_uri: registration.redirect_uri,
@@ -137,27 +205,41 @@ async fn choose(
     };
 
     if let Some((_, client_id)) = pre_registered.iter().find(|(i, _)| *i == issuer) {
-        return remember(client_id.to_string(), RegistrationKind::PreRegistered, None).await;
+        return remember(
+            client_id.to_string(),
+            RegistrationKind::PreRegistered,
+            None,
+            None,
+            None,
+        )
+        .await;
     }
     if let Some(client_id) =
         cimd.filter(|_| metadata.client_id_metadata_document_supported == Some(true))
     {
-        return remember(client_id.to_string(), RegistrationKind::Cimd, None).await;
+        return remember(
+            client_id.to_string(),
+            RegistrationKind::Cimd,
+            None,
+            None,
+            None,
+        )
+        .await;
     }
     if let Some(stored) = registration(db, issuer).await.map_err(internal)? {
         // A manual client the user is entering again replaces the one before.
         let replaced = stored.kind == RegistrationKind::Manual && manual.is_some();
         let moved = stored.kind == RegistrationKind::Dcr && stored.redirect_uri != redirect_uri;
         if !replaced && !moved {
-            return client_of(secrets, stored);
+            return client_of(secrets, stored, supported);
         }
     }
     if let Some(endpoint) = &metadata.registration_endpoint {
         match register(egress, endpoint, redirect_uri).await {
-            Ok((client_id, secret)) => {
-                let secret_ref = match &secret {
+            Ok(registered) => {
+                let secret_ref = match &registered.secret {
                     Some(secret) => {
-                        let name = secret_name(issuer, &client_id);
+                        let name = secret_name(issuer, &registered.client_id);
                         secrets
                             .set(&name, secret)
                             .map_err(OauthError::StoreUnavailable)?;
@@ -165,9 +247,14 @@ async fn choose(
                     }
                     None => None,
                 };
-                let mut client = remember(client_id, RegistrationKind::Dcr, secret_ref).await?;
-                client.secret = secret;
-                return Ok(client);
+                return remember(
+                    registered.client_id,
+                    RegistrationKind::Dcr,
+                    secret_ref,
+                    registered.secret,
+                    registered.auth,
+                )
+                .await;
             }
             // The person can still enter a client.
             Err(reason) => tracing::warn!("[connectors] couldn't register with {issuer}: {reason}"),
@@ -183,18 +270,30 @@ async fn choose(
     }
     .map_err(OauthError::StoreUnavailable)?;
     let secret_ref = manual.client_secret.is_some().then_some(name);
-    let mut client = remember(manual.client_id, RegistrationKind::Manual, secret_ref).await?;
-    client.secret = manual.client_secret;
-    Ok(client)
+    remember(
+        manual.client_id,
+        RegistrationKind::Manual,
+        secret_ref,
+        manual.client_secret,
+        None,
+    )
+    .await
 }
 
-fn client_of(secrets: &dyn SecretStore, stored: Registration) -> Result<Client, OauthError> {
+/// The registered client `stored`, at a server that lists `supported`
+/// ways for a client to prove itself.
+fn client_of(
+    secrets: &dyn SecretStore,
+    stored: Registration,
+    supported: &[String],
+) -> Result<Client, OauthError> {
     let secret = match &stored.secret_ref {
         Some(name) => secrets.get(name).map_err(OauthError::StoreUnavailable)?,
         None => None,
     };
     Ok(Client {
         client_id: stored.client_id,
+        auth: ClientAuth::pick(secret.is_some(), supported, None),
         secret,
         secret_ref: stored.secret_ref,
         kind: stored.kind,
@@ -210,7 +309,8 @@ async fn registered_client(
     issuer: &str,
 ) -> Result<Client, OauthError> {
     match registration(db, issuer).await.map_err(internal)? {
-        Some(stored) => client_of(secrets, stored),
+        // What the server lists isn't known here: as it was signed in with.
+        Some(stored) => client_of(secrets, stored, &[]),
         None => Err(OauthError::ClientNeeded),
     }
 }
@@ -235,6 +335,10 @@ pub async fn signed_in_client(
     };
     Ok(Client {
         client_id: client_id.clone(),
+        // Kept since the method was; before, a secret always went as Basic.
+        auth: stored
+            .client_auth
+            .unwrap_or(ClientAuth::pick(secret.is_some(), &[], None)),
         secret,
         secret_ref: stored.client_secret_ref.clone(),
         kind: if stored.client_secret_ref.is_some() {
@@ -246,15 +350,24 @@ pub async fn signed_in_client(
     })
 }
 
+/// What a registration answered (RFC 7591 §3.2.1).
+struct Registered {
+    client_id: String,
+    /// Issued even to a client that asked to be public, by some servers,
+    /// whose token endpoint then wants it.
+    secret: Option<String>,
+    /// The `token_endpoint_auth_method` the server registered it with.
+    auth: Option<String>,
+}
+
 /// Dynamic client registration as a public native client with the exact
-/// redirect: the client ID, and the secret if the server issued one anyway
-/// (RFC 7591 §3.2.1), which its token endpoint will then want. The reason for
-/// a failure is for the log; it never holds what the server sent.
+/// redirect. The reason for a failure is for the log; it never holds what
+/// the server sent.
 async fn register(
     egress: &EgressHttpClient,
     endpoint: &str,
     redirect_uri: &str,
-) -> Result<(String, Option<String>), String> {
+) -> Result<Registered, String> {
     let url = Url::parse(endpoint).map_err(|_| "the registration address isn't a URL")?;
     let body = json!({
         "client_name": "Zwiim",
@@ -291,8 +404,11 @@ async fn register(
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     };
-    let client_id = text("client_id").ok_or("its answer had no client_id")?;
-    Ok((client_id, text("client_secret")))
+    Ok(Registered {
+        client_id: text("client_id").ok_or("its answer had no client_id")?,
+        secret: text("client_secret"),
+        auth: text("token_endpoint_auth_method"),
+    })
 }
 
 fn internal(e: StoreError) -> OauthError {

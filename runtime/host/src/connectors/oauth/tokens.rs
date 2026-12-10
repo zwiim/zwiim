@@ -14,7 +14,7 @@ use http::{HeaderMap, HeaderValue, Method};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{Client, OauthError};
+use super::{Client, ClientAuth, OauthError};
 use crate::connectors::credentials::{secret_name, CredentialError, SecretStore};
 use crate::connectors::egress::{Credential, EgressHttpClient, EgressRequest};
 use crate::connectors::runtime::SERVICE_TIMEOUT;
@@ -65,6 +65,10 @@ pub struct Stored {
     /// The keychain name of that client's secret, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_secret_ref: Option<String>,
+    /// How that client proves itself. Entries from before it was kept have
+    /// none: a secret goes as Basic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_auth: Option<ClientAuth>,
     #[serde(flatten)]
     pub tokens: Tokens,
 }
@@ -165,7 +169,7 @@ async fn send(
 ) -> Result<Tokens, RefreshError> {
     let failed = |why: &str| RefreshError::Failed(why.to_string());
     let url = Url::parse(token_endpoint).map_err(|_| failed("the token address isn't a URL"))?;
-    let body = form_body(&client.client_id, form);
+    let body = form_body(client, form);
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,
@@ -200,11 +204,13 @@ async fn send(
     parse(&bytes, Utc::now()).ok_or_else(|| failed("its answer wasn't a token"))
 }
 
-/// A client with a secret proves it as RFC 6749 §2.3.1 says.
+/// The Basic credentials of a client that proves itself with them (RFC 6749
+/// §2.3.1).
 fn client_credential(client: &Client) -> Result<Option<Credential>, RefreshError> {
     client
         .secret
         .as_deref()
+        .filter(|_| client.auth == ClientAuth::Basic)
         .map(|secret| {
             let encode = |s: &str| urlencoding::encode(s).into_owned();
             let pair = format!("{}:{}", encode(&client.client_id), encode(secret));
@@ -244,7 +250,7 @@ pub async fn revoke(
             url,
             headers,
             body: Some(form_body(
-                &client.client_id,
+                client,
                 &[("token", token), ("token_type_hint", hint)],
             )),
             credential,
@@ -257,9 +263,16 @@ pub async fn revoke(
     }
 }
 
-fn form_body(client_id: &str, form: &[(&str, &str)]) -> Bytes {
+/// `form` with the client's ID, and its secret if it proves itself in the
+/// body.
+fn form_body(client: &Client, form: &[(&str, &str)]) -> Bytes {
     let mut body = url::form_urlencoded::Serializer::new(String::new());
-    body.append_pair("client_id", client_id);
+    body.append_pair("client_id", &client.client_id);
+    if let Some(secret) = client.secret.as_deref() {
+        if client.auth == ClientAuth::Post {
+            body.append_pair("client_secret", secret);
+        }
+    }
     for (name, value) in form {
         body.append_pair(name, value);
     }

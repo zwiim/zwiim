@@ -67,6 +67,7 @@ async fn a_client_secret_is_sent_as_basic_credentials() {
     let secrets = MemorySecrets::default();
     let mut signed = rig.sign_in(&db.conn, &secrets).await;
     signed.client.secret = Some("s3:cret".into());
+    signed.client.auth = ClientAuth::Basic;
     let egress = rig.egress(&signed.found);
     let _ = refresh(
         &egress,
@@ -80,6 +81,56 @@ async fn a_client_secret_is_sent_as_basic_credentials() {
     let sent = rig.auth.token_requests().pop().unwrap();
     let expected = STANDARD.encode(format!("{}:s3%3Acret", signed.client.client_id));
     assert_eq!(sent.authorization, Some(format!("Basic {expected}")));
+}
+
+#[tokio::test]
+async fn a_server_that_takes_the_secret_only_in_the_body_gets_it_there() {
+    let rig = rig().await;
+    rig.auth.configure(|s| {
+        s.dcr_secret = true;
+        s.token_auth = vec!["client_secret_post"];
+    });
+    let db = fresh_in_memory_db().await;
+    let secrets = MemorySecrets::default();
+    // The fake refuses a secret sent any other way.
+    let signed = rig.sign_in(&db.conn, &secrets).await;
+    assert_eq!(signed.client.auth, ClientAuth::Post);
+    let sent = rig.auth.token_requests().pop().unwrap();
+    assert_eq!(sent.authorization, None);
+    assert_eq!(
+        sent.form.get("client_secret"),
+        signed.client.secret.as_ref()
+    );
+
+    // Refreshing proves it the same way, from what the sign-in kept.
+    assert_eq!(signed.stored.client_auth, Some(ClientAuth::Post));
+    let client = crate::connectors::oauth::signed_in_client(&db.conn, &secrets, &signed.stored)
+        .await
+        .unwrap();
+    assert_eq!(client.auth, ClientAuth::Post);
+    refresh(
+        &rig.egress(&signed.found),
+        &client,
+        &signed.stored.token_endpoint,
+        &signed.stored.tokens,
+        &signed.stored.resource,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_method_a_registration_names_is_used() {
+    let rig = rig().await;
+    rig.auth.configure(|s| {
+        s.dcr_secret = true;
+        s.token_auth = vec!["client_secret_basic", "client_secret_post"];
+        s.dcr_auth = Some("client_secret_post");
+    });
+    let db = fresh_in_memory_db().await;
+    let signed = rig.sign_in(&db.conn, &MemorySecrets::default()).await;
+    assert_eq!(signed.client.auth, ClientAuth::Post);
+    assert_eq!(rig.auth.token_requests().pop().unwrap().authorization, None);
 }
 
 #[tokio::test]
@@ -236,6 +287,7 @@ fn client() -> Client {
         secret_ref: None,
         kind: crate::connectors::oauth::RegistrationKind::Dcr,
         redirect_uri: "http://127.0.0.1:1/oauth/callback".into(),
+        auth: ClientAuth::None,
     }
 }
 
@@ -299,6 +351,7 @@ fn tokens_are_kept_per_connector_and_only_for_their_issuer() {
         resource: "https://r.example/mcp".into(),
         client_id: None,
         client_secret_ref: None,
+        client_auth: None,
         tokens: Tokens {
             access_token: access.into(),
             ..old_tokens()

@@ -132,6 +132,7 @@ impl Rig {
             resource: found.resource.clone(),
             client_id: Some(client.client_id.clone()),
             client_secret_ref: client.secret_ref.clone(),
+            client_auth: Some(client.auth),
             tokens,
         };
         SignedIn {

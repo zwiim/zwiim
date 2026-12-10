@@ -379,6 +379,7 @@ async fn a_manual_clients_secret_survives_another_clients_sign_in() {
         resource: rig.auth.mcp_url(),
         client_id: Some(one.client_id.clone()),
         client_secret_ref: one.secret_ref.clone(),
+        client_auth: Some(one.auth),
         tokens: oauth::Tokens {
             access_token: "a".into(),
             refresh_token: Some("r".into()),

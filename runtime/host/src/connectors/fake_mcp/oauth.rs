@@ -65,6 +65,11 @@ pub struct Switches {
     /// Registration issues a client secret even when asked for a public
     /// client, as Supabase does.
     pub dcr_secret: bool,
+    /// `token_endpoint_auth_methods_supported`, if not empty. A client with
+    /// a secret must prove it in a way listed (Basic when none is).
+    pub token_auth: Vec<&'static str>,
+    /// The `token_endpoint_auth_method` a registration answers with.
+    pub dcr_auth: Option<&'static str>,
     /// The metadata lists `S256` (else only `plain`).
     pub s256: bool,
     pub iss: IssParam,
@@ -91,6 +96,8 @@ impl Default for Switches {
             cimd: false,
             dcr: true,
             dcr_secret: false,
+            token_auth: Vec::new(),
+            dcr_auth: None,
             s256: true,
             iss: IssParam::On,
             rotate_refresh: true,
@@ -151,6 +158,9 @@ impl Server {
             "client_id_metadata_document_supported": switches.cimd,
             "authorization_response_iss_parameter_supported": switches.iss != IssParam::Off,
         });
+        if !switches.token_auth.is_empty() {
+            metadata["token_endpoint_auth_methods_supported"] = json!(switches.token_auth);
+        }
         if switches.dcr {
             metadata["registration_endpoint"] = json!(format!("{}/register", self.issuer));
         }
@@ -441,7 +451,7 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
             {
                 return refused();
             }
-            // A client issued a secret must prove it.
+            // A client issued a secret must prove it, in a way the metadata lists.
             let secret = state
                 .client_secrets
                 .lock()
@@ -449,12 +459,19 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
                 .get(get("client_id"))
                 .cloned();
             if let Some(secret) = secret {
+                let listed = |method| {
+                    switches.token_auth.contains(&method)
+                        || (switches.token_auth.is_empty() && method == "client_secret_basic")
+                };
                 let pair = format!("{}:{secret}", get("client_id"));
                 let basic = format!("Basic {}", STANDARD.encode(pair));
-                if headers
+                let by_basic = headers
                     .get(header::AUTHORIZATION)
                     .and_then(|v| v.to_str().ok())
-                    != Some(basic.as_str())
+                    == Some(basic.as_str());
+                let by_post = form.get("client_secret") == Some(&secret);
+                if !(by_basic && listed("client_secret_basic")
+                    || by_post && listed("client_secret_post"))
                 {
                     return (
                         StatusCode::UNAUTHORIZED,
@@ -520,6 +537,9 @@ async fn register(State(state): State<Shared>, Json(body): Json<Value>) -> Respo
             .lock()
             .unwrap()
             .insert(client_id, secret);
+    }
+    if let Some(method) = switches.dcr_auth {
+        answer["token_endpoint_auth_method"] = json!(method);
     }
     (StatusCode::CREATED, Json(answer)).into_response()
 }
