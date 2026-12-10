@@ -93,7 +93,9 @@ impl CallbackListener {
         let (stream, line) = first?;
         // Closed before the answer is written: nothing else gets in.
         drop(listener);
-        let browser = Browser { stream };
+        let browser = Browser {
+            stream: Some(stream),
+        };
         match check(&line, expected_state, expected_iss, iss_required) {
             Ok(code) => Ok((code, browser)),
             Err(e) => {
@@ -105,15 +107,32 @@ impl CallbackListener {
 }
 
 /// The browser that brought the code back, waiting to be told how the
-/// sign-in ended.
+/// sign-in ended. Dropped unanswered, as when the sign-in is cancelled or
+/// started again, it is told the sign-in stopped.
 pub struct Browser {
-    stream: TcpStream,
+    stream: Option<TcpStream>,
 }
 
 impl Browser {
     /// Shows the sign-in's end: done, or `failed` and why.
     pub async fn answer(mut self, failed: Option<&OauthError>) {
-        respond(&mut self.stream, failed).await;
+        if let Some(mut stream) = self.stream.take() {
+            respond(&mut stream, failed).await;
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let Some(mut stream) = self.stream.take() else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let stopped = OauthError::Internal("the sign-in was stopped in Zwiim".into());
+                respond(&mut stream, Some(&stopped)).await;
+            });
+        }
     }
 }
 

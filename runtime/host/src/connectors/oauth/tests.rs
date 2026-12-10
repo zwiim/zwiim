@@ -234,6 +234,20 @@ async fn the_browser_waits_for_the_sign_in_to_end_and_hears_why_it_failed() {
 }
 
 #[tokio::test]
+async fn a_browser_left_unanswered_hears_the_sign_in_stopped() {
+    let listener = CallbackListener::bind().await.unwrap();
+    let addr = listener.local_addr();
+    let page = tokio::spawn(browse(addr, "/oauth/callback?code=c0de&state=st4te"));
+    let (_, browser) = listener.wait("st4te", ISSUER, false, WAIT).await.unwrap();
+    drop(browser);
+    let page = page.await.unwrap();
+    assert!(
+        page.contains("Sign-in didn't finish: the sign-in was stopped in Zwiim."),
+        "{page}"
+    );
+}
+
+#[tokio::test]
 async fn a_wrong_state_is_refused() {
     for target in [
         "/oauth/callback?code=c0de&state=other",
