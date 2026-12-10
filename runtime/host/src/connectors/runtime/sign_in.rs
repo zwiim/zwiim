@@ -20,7 +20,7 @@ use crate::connectors::definition::{Auth, Runtime};
 use crate::connectors::egress::{EgressGuard, EgressHttpClient, EgressRequest};
 use crate::connectors::oauth::{
     self, challenge_param, new_state, CallbackListener, Client, Discovered, ManualClient,
-    OauthError, Pkce, Stored, CALLBACK_DEADLINE,
+    OauthError, Pkce, RegistrationKind, Stored, CALLBACK_DEADLINE,
 };
 use crate::connectors::store::{self, ConnectorStatus, StoreError};
 use crate::connectors::upstream::ShutdownReason;
@@ -259,7 +259,7 @@ impl Connectors {
                 CALLBACK_DEADLINE,
             )
             .await?;
-        let tokens = oauth::exchange(
+        let exchanged = oauth::exchange(
             &egress,
             &client,
             &found.metadata.token_endpoint,
@@ -268,7 +268,19 @@ impl Connectors {
             &redirect,
             &found.resource,
         )
-        .await?;
+        .await;
+        let tokens = match exchanged {
+            Ok(tokens) => tokens,
+            Err(e) => {
+                // A registered client the server won't take a code from, like
+                // one kept without the secret it was issued or one the server
+                // dropped, is registered anew by the next sign-in.
+                if client.kind == RegistrationKind::Dcr {
+                    self.forget_client(&found.issuer, &client.client_id).await;
+                }
+                return Err(e);
+            }
+        };
         let internal = |e: StoreError| OauthError::Internal(e.to_string());
         // A connector revoked while the browser was open takes nothing.
         let wanted = store::connector(&self.db, id).await.map_err(internal)?;
@@ -324,6 +336,20 @@ impl Connectors {
             tracing::warn!("[connectors] {id} signed in but didn't validate: {e}");
         }
         Ok(())
+    }
+
+    /// Forgets `issuer`'s registered client if it is still `client_id`.
+    async fn forget_client(&self, issuer: &str, client_id: &str) {
+        let forgotten = match oauth::registration(&self.db, issuer).await {
+            Ok(Some(stored)) if stored.client_id == client_id => {
+                oauth::forget_registration(&self.db, issuer).await
+            }
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = forgotten {
+            tracing::warn!("[connectors] couldn't forget {issuer}'s client: {e}");
+        }
     }
 
     /// Says on connector `id` why its sign-in didn't finish, keeping its

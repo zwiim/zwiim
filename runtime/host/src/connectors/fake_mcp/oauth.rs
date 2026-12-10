@@ -25,7 +25,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -129,6 +129,8 @@ struct Server {
     token_requests: Mutex<Vec<TokenRequest>>,
     revocations: Mutex<Vec<TokenRequest>>,
     registrations: Mutex<Vec<Value>>,
+    /// The secret each client registered with one was issued.
+    client_secrets: Mutex<HashMap<String, String>>,
     /// Told when a request starts to stall, and when one may go on.
     stalled: tokio::sync::Notify,
     released: tokio::sync::Notify,
@@ -194,6 +196,7 @@ impl FakeAuthServer {
             token_requests: Mutex::default(),
             revocations: Mutex::default(),
             registrations: Mutex::default(),
+            client_secrets: Mutex::default(),
             stalled: tokio::sync::Notify::new(),
             released: tokio::sync::Notify::new(),
         });
@@ -438,6 +441,28 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
             {
                 return refused();
             }
+            // A client issued a secret must prove it.
+            let secret = state
+                .client_secrets
+                .lock()
+                .unwrap()
+                .get(get("client_id"))
+                .cloned();
+            if let Some(secret) = secret {
+                let pair = format!("{}:{secret}", get("client_id"));
+                let basic = format!("Basic {}", STANDARD.encode(pair));
+                if headers
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    != Some(basic.as_str())
+                {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({ "error": "invalid_client" })),
+                    )
+                        .into_response();
+                }
+            }
             let token = state.id("refresh");
             state.refresh_tokens.lock().unwrap().insert(token.clone());
             refresh = Some(token);
@@ -485,9 +510,16 @@ async fn register(State(state): State<Shared>, Json(body): Json<Value>) -> Respo
         return StatusCode::NOT_FOUND.into_response();
     }
     state.registrations.lock().unwrap().push(body);
-    let mut answer = json!({ "client_id": state.id("client") });
+    let client_id = state.id("client");
+    let mut answer = json!({ "client_id": client_id });
     if switches.dcr_secret {
-        answer["client_secret"] = json!(state.id("secret"));
+        let secret = state.id("secret");
+        answer["client_secret"] = json!(secret);
+        state
+            .client_secrets
+            .lock()
+            .unwrap()
+            .insert(client_id, secret);
     }
     (StatusCode::CREATED, Json(answer)).into_response()
 }

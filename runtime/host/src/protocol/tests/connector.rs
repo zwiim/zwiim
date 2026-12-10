@@ -1179,6 +1179,79 @@ async fn a_connector_that_takes_a_key_cannot_sign_in() {
 }
 
 #[tokio::test]
+async fn a_dcr_client_kept_without_its_secret_is_registered_again() {
+    use crate::connectors::oauth::{
+        registration, save_registration, Registration, RegistrationKind,
+    };
+    let rig = rig().await;
+    // Like Supabase: registering a public client issues a secret anyway, and
+    // the token endpoint wants it.
+    rig.auth.configure(|s| s.dcr_secret = true);
+    let (h, _) = connected_host_over(true).await;
+    let id = oauth_connector(&h, &rig).await;
+    let issuer = rig.auth.issuer();
+    let db = &h.state.db.conn;
+    // A client registered before its secret was kept, on a port that is free.
+    let answer: Value = reqwest::Client::new()
+        .post(format!("{issuer}/register"))
+        .json(&json!({ "redirect_uris": [] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let stale = answer["client_id"].as_str().unwrap().to_string();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    save_registration(
+        db,
+        &Registration {
+            issuer: issuer.clone(),
+            client_id: stale.clone(),
+            kind: RegistrationKind::Dcr,
+            redirect_uri: format!("http://127.0.0.1:{port}/oauth/callback"),
+            secret_ref: None,
+        },
+    )
+    .await
+    .unwrap();
+    let (mut feed, _) = h.feed().await;
+
+    // The server won't take the code from it, and it is forgotten.
+    let started = sign_in_started(&h, &id).await;
+    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    h.host_event(
+        &mut feed,
+        "the sign-in failure",
+        event_is("connector.updated", |p| {
+            p["connector"]["connector_id"] == id.as_str() && p["connector"]["error"].is_string()
+        }),
+    )
+    .await;
+    assert!(registration(db, &issuer).await.unwrap().is_none());
+
+    // The next sign-in registers anew, keeps the secret, and finishes.
+    let mut changes = h.state.connectors().await.subscribe_changes();
+    let started = sign_in_started(&h, &id).await;
+    browser(&rig, started["authorize_url"].as_str().unwrap()).await;
+    active(&h, &mut changes).await;
+    let fresh = registration(db, &issuer).await.unwrap().unwrap();
+    assert_ne!(fresh.client_id, stale);
+    assert!(fresh.secret_ref.is_some());
+    let asked = rig.auth.token_requests();
+    assert!(asked
+        .last()
+        .unwrap()
+        .authorization
+        .as_deref()
+        .is_some_and(|a| a.starts_with("Basic ")));
+}
+
+#[tokio::test]
 async fn a_sign_in_server_that_never_answers_ends_the_start_with_a_plain_error() {
     let rig = rig().await;
     rig.auth.configure(|s| s.stall_metadata = true);
