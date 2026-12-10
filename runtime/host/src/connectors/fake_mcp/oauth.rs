@@ -70,6 +70,9 @@ pub struct Switches {
     pub token_auth: Vec<&'static str>,
     /// The `token_endpoint_auth_method` a registration answers with.
     pub dcr_auth: Option<&'static str>,
+    /// The metadata and `iss` name the issuer with a trailing `/`, which the
+    /// resource's metadata doesn't.
+    pub issuer_slash: bool,
     /// The metadata lists `S256` (else only `plain`).
     pub s256: bool,
     pub iss: IssParam,
@@ -98,6 +101,7 @@ impl Default for Switches {
             dcr_secret: false,
             token_auth: Vec::new(),
             dcr_auth: None,
+            issuer_slash: false,
             s256: true,
             iss: IssParam::On,
             rotate_refresh: true,
@@ -346,7 +350,9 @@ async fn server_metadata(State(state): State<Shared>) -> Response {
         )
             .into_response();
     }
-    Json(state.metadata(&state.issuer)).into_response()
+    let slash = state.switches.lock().unwrap().issuer_slash;
+    let issuer = format!("{}{}", state.issuer, if slash { "/" } else { "" });
+    Json(state.metadata(&issuer)).into_response()
 }
 
 /// The metadata, as served from where it moved to.
@@ -378,9 +384,10 @@ async fn authorize(
     let Ok(mut back) = Url::parse(&get("redirect_uri")) else {
         return (StatusCode::BAD_REQUEST, "bad redirect_uri").into_response();
     };
+    let slash = state.switches.lock().unwrap().issuer_slash;
     let iss = match state.switches.lock().unwrap().iss {
         IssParam::Off => None,
-        IssParam::On => Some(state.issuer.clone()),
+        IssParam::On => Some(format!("{}{}", state.issuer, if slash { "/" } else { "" })),
         IssParam::Wrong => Some("https://evil.example".to_string()),
     };
     if state.switches.lock().unwrap().deny_consent {

@@ -129,7 +129,9 @@ pub async fn discover(
                 .filter(|scopes| !scopes.is_empty())
                 .unwrap_or_else(|| metadata.scopes_supported.clone());
             return Ok(Discovered {
-                issuer: issuer.clone(),
+                // The spelling the server uses for itself, which its `iss`
+                // and its registered clients go by.
+                issuer: metadata.issuer.clone(),
                 resource: protected
                     .map(|meta| meta.resource)
                     .unwrap_or_else(|| resource.to_string()),

@@ -15,7 +15,7 @@ use serde_json::json;
 use url::Url;
 
 use super::registration::{registration, save_registration, Registration, RegistrationKind};
-use super::{OauthError, ServerMetadata, Stored};
+use super::{issuers_match, OauthError, ServerMetadata, Stored};
 use crate::connectors::credentials::SecretStore;
 use crate::connectors::egress::{EgressHttpClient, EgressRequest};
 use crate::connectors::store::StoreError;
@@ -204,7 +204,10 @@ async fn choose(
         }
     };
 
-    if let Some((_, client_id)) = pre_registered.iter().find(|(i, _)| *i == issuer) {
+    if let Some((_, client_id)) = pre_registered
+        .iter()
+        .find(|(i, _)| issuers_match(i, issuer))
+    {
         return remember(
             client_id.to_string(),
             RegistrationKind::PreRegistered,

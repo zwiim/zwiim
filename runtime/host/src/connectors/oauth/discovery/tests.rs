@@ -102,3 +102,16 @@ async fn a_service_whose_metadata_is_about_another_server_is_refused() {
         .unwrap_err();
     assert_eq!(error.code(), "oauth_discovery");
 }
+
+#[tokio::test]
+async fn an_issuer_is_known_by_the_spelling_its_own_metadata_uses() {
+    let rig = rig().await;
+    rig.auth.configure(|s| s.issuer_slash = true);
+    let db = crate::db::test_helpers::fresh_in_memory_db().await;
+    let secrets = crate::connectors::credentials::MemorySecrets::default();
+    let first = rig.sign_in(&db.conn, &secrets).await;
+    assert_eq!(first.found.issuer, format!("{}/", rig.auth.issuer()));
+    // So its registered client is found again, port and all.
+    rig.sign_in(&db.conn, &secrets).await;
+    assert_eq!(rig.auth.registrations().len(), 1);
+}
