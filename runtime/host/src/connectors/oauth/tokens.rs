@@ -147,7 +147,8 @@ pub async fn refresh(
 }
 
 /// One request to the token endpoint, with the client's own credentials. It
-/// follows no redirects.
+/// follows a 307 or 308 within the endpoint's origin, as the MCP SDK does,
+/// and no other redirect.
 async fn request(
     egress: &EgressHttpClient,
     client: &Client,
@@ -178,7 +179,7 @@ async fn send(
     headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
     let credential = client_credential(client)?;
     let response = egress
-        .send_no_redirects(EgressRequest {
+        .send(EgressRequest {
             method: Method::POST,
             url,
             headers,

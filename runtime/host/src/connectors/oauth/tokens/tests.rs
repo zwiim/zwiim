@@ -301,6 +301,41 @@ fn old_tokens() -> Tokens {
 }
 
 #[tokio::test]
+async fn a_token_endpoint_that_moves_within_its_origin_is_followed() {
+    // As the MCP SDK's fetchWithinOrigin: 307 and 308 keep the POST.
+    let router = Router::new()
+        .route(
+            "/token",
+            post(|| async {
+                (
+                    axum::http::StatusCode::PERMANENT_REDIRECT,
+                    [(axum::http::header::LOCATION, "/token/")],
+                )
+            }),
+        )
+        .route(
+            "/token/",
+            post(|| async { r#"{"access_token":"moved","token_type":"Bearer"}"# }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let rule = EndpointRule::new(&origin, true, NetworkClass::Local).unwrap();
+    let guard = EgressGuard::new(vec![rule], std::sync::Arc::new(SystemResolver));
+    let egress = EgressHttpClient::new(std::sync::Arc::new(guard)).unwrap();
+    let tokens = refresh(
+        &egress,
+        &client(),
+        &format!("{origin}/token"),
+        &old_tokens(),
+        "r",
+    )
+    .await
+    .unwrap();
+    assert_eq!(tokens.access_token, "moved");
+}
+
+#[tokio::test]
 async fn a_token_response_over_64_kib_is_refused() {
     let huge = format!(r#"{{"access_token":"{}"}}"#, "a".repeat(70 * 1024));
     let (egress, endpoint) = token_endpoint(200, huge).await;
