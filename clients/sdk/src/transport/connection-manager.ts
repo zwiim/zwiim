@@ -239,18 +239,24 @@ export class ConnectionManager implements Transport {
 
   openEvents(handlers: EventChannelHandlers): EventChannel {
     const events: MovableEvents = { handlers, inner: null, on: null, live: false, closed: false, tap: null };
+    /** Sent before a connection was there. */
+    const queued: ClientMessage[] = [];
     this.active().then(
       (selected) => {
         if (events.closed) return;
         this.events = events;
         events.on = selected;
-        events.inner = this.openInner(events, selected.transport);
+        const inner = this.openInner(events, selected.transport);
+        events.inner = inner;
+        for (const msg of queued.splice(0)) inner.send(msg);
       },
       (e: unknown) => this.finish(events, { code: 1006, reason: e instanceof Error ? e.message : "connect failed" }),
     );
     return {
       send(msg: ClientMessage) {
-        if (!events.closed) events.inner?.send(msg);
+        if (events.closed) return;
+        if (events.inner) events.inner.send(msg);
+        else if (!events.on) queued.push(msg);
       },
       close: () => {
         const inner = events.inner;

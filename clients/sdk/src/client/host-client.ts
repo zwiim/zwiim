@@ -140,6 +140,8 @@ export class HostClient {
   };
   /** Bumped by start/stop; async steps of an older run are ignored. */
   private run = 0;
+  /** Bumped by each connection attempt and each failure: only the latest attempt acts. */
+  private attempts = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
@@ -151,6 +153,16 @@ export class HostClient {
   private readonly terminals = new Map<string, TerminalSub>();
   /** A view asked for the browser feed; it is subscribed on every connection from then on. */
   private browserWatched = false;
+  /**
+   * Until live: the event channel opened with the hello, and what it
+   * brought, held unused until the hello is checked and the channel open.
+   */
+  private early: {
+    checked: boolean;
+    opened: boolean;
+    frames: ServerFrame[];
+    closed: { error?: unknown } | null;
+  } | null = null;
   /** Host feed cursor; `epoch` is null while a snapshot is awaited. */
   private feed: { epoch: string | null; seq: number } = { epoch: null, seq: 0 };
   /**
@@ -210,22 +222,34 @@ export class HostClient {
 
   private async attempt(phase: "connecting" | "reconnecting"): Promise<void> {
     const run = this.run;
+    // A later attempt, or a failure since, supersedes this one.
+    const mine = ++this.attempts;
+    const current = () => run === this.run && mine === this.attempts;
     this.setState({ status: phase, retryInMs: null });
     let hello: HostHello;
+    let early: NonNullable<HostClient["early"]>;
     try {
       const previous = this.transport;
       this.transport = typeof this.source === "function" ? await this.source() : this.source;
       if (previous && previous !== this.transport) previous.close?.();
-      if (run !== this.run) return;
+      if (!current()) return;
+      // The event channel and the host feed are asked for with the hello, to
+      // save round trips: nothing they bring is used before it is checked.
+      early = { checked: false, opened: false, frames: [], closed: null };
+      this.early = early;
+      this.openChannel(run);
+      this.feed = { epoch: null, seq: 0 };
+      this.feedRebound = false;
+      this.channel!.send({ op: "host.subscribe" });
       hello = (await this.transport.request(
         "host.hello",
         this.client ? { client: helloClient(this.client) } : {},
       )) as HostHello;
     } catch (e) {
-      if (run === this.run) this.fail(e);
+      if (current()) this.fail(e);
       return;
     }
-    if (run !== this.run) return;
+    if (!current() || this.early !== early) return;
     const bound = this.expectedHostId ?? this.stateValue.hostId;
     if (bound && hello.host_id !== bound) {
       this.fail(new ZwiimClientError("host_mismatch", "A different host is running at this address"));
@@ -239,7 +263,23 @@ export class HostClient {
     }
     this.setState({ status: "handshaking", hostId: hello.host_id, compat });
     this.emit((l) => l.hello?.(hello));
-    this.openChannel(run);
+    if (!current() || this.early !== early) return;
+    if (early.closed) {
+      this.early = null;
+      this.channel = null;
+      this.fail(early.closed.error ?? new ZwiimClientError("network", "Event connection closed"));
+      return;
+    }
+    early.checked = true;
+    // Not open yet: `onOpen` goes live.
+    if (early.opened) this.goLive();
+  }
+
+  /** Live with what the channel brought before, applied now in order. */
+  private goLive(): void {
+    const frames = this.early?.frames ?? [];
+    this.early = null;
+    this.onLive(frames);
   }
 
   /**
@@ -271,14 +311,22 @@ export class HostClient {
     const channel = this.transport!.openEvents({
       onOpen: () => {
         if (channel !== this.channel || run !== this.run) return;
-        this.onLive();
+        if (!this.early) return this.onLive();
+        this.early.opened = true;
+        if (this.early.checked) this.goLive();
       },
       onFrame: (frame) => {
         if (channel !== this.channel || run !== this.run) return;
-        this.onFrame(frame);
+        if (this.early) this.early.frames.push(frame);
+        else this.onFrame(frame);
       },
       onClose: ({ error }) => {
         if (channel !== this.channel || run !== this.run) return;
+        if (this.early && !this.early.checked) {
+          this.early.closed = { error };
+          return;
+        }
+        this.early = null;
         this.channel = null;
         this.fail(error ?? new ZwiimClientError("network", "Event connection closed"));
       },
@@ -290,11 +338,17 @@ export class HostClient {
     this.channel = channel;
   }
 
-  private onLive(): void {
+  /** The channel is open and the hello checked; `held`: frames that came before, applied now in order. */
+  private onLive(held: ServerFrame[] = []): void {
+    const { channel, run } = this;
     this.setState({ status: "live", attempt: 0, error: null, retryInMs: null });
     this.startHeartbeat();
-    this.subscribeHost();
+    // The host feed was asked for with the hello.
     this.resubscribe(false);
+    for (const frame of held) {
+      if (channel !== this.channel || run !== this.run) return;
+      this.onFrame(frame);
+    }
   }
 
   /**
@@ -325,6 +379,7 @@ export class HostClient {
   }
 
   private fail(e: unknown): void {
+    this.attempts++;
     const code = isClientError(e) ? e.code : "network";
     const message = e instanceof Error ? e.message : String(e);
     this.teardown();
@@ -355,6 +410,7 @@ export class HostClient {
     const channel = this.channel;
     this.channel = null;
     channel?.close();
+    this.early = null;
     this.feed = { epoch: null, seq: 0 };
     this.feedRebound = false;
     for (const sub of this.sessions.values()) {

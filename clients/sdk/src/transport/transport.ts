@@ -20,7 +20,10 @@ export interface EventChannelHandlers {
   onRebind?(): void;
 }
 
-/** One multiplexed event socket to a host. */
+/**
+ * One multiplexed event socket to a host. Messages sent before it opened
+ * are carried once it does, in order, and lost with it if it never opens.
+ */
 export interface EventChannel {
   send(msg: ClientMessage): void;
   close(): void;

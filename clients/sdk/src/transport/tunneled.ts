@@ -66,6 +66,8 @@ export abstract class TunnelTransport implements Transport {
   openEvents(handlers: EventChannelHandlers): EventChannel {
     let closed = false;
     let stream: ReturnType<Tunnel["openStream"]> | null = null;
+    /** Sent before the tunnel was there. */
+    const queued: ClientMessage[] = [];
     const finish = (code: number, reason: string) => {
       if (closed) return;
       closed = true;
@@ -85,12 +87,15 @@ export abstract class TunnelTransport implements Transport {
           },
           onClose: ({ code, reason }) => finish(code, reason),
         });
+        for (const msg of queued.splice(0)) stream.send(JSON.stringify(msg));
       },
       (e: unknown) => finish(1006, e instanceof Error ? e.message : "connect failed"),
     );
     return {
       send(msg: ClientMessage) {
-        if (!closed) stream?.send(JSON.stringify(msg));
+        if (closed) return;
+        if (stream) stream.send(JSON.stringify(msg));
+        else queued.push(msg);
       },
       close() {
         const s = stream;

@@ -548,11 +548,11 @@ describe("HostClient compatibility", () => {
     expect(hasCapability(t.client.state.compat, "session.usage")).toBe(false);
   });
 
-  it("update_required blocks operations and opens no event channel", async () => {
+  it("update_required blocks operations and keeps no event channel", async () => {
     const t = setup({ hello: { revision: CLIENT_REVISION + 3, min_client_revision: CLIENT_REVISION + 1 } });
     t.client.start();
     await flush();
-    expect(t.transport.channels).toHaveLength(0);
+    expect(t.transport.channels.every((c) => c.closed)).toBe(true);
     expect(t.client.state).toMatchObject({
       status: "incompatible",
       hostId: "host-1",

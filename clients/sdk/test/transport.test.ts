@@ -244,12 +244,13 @@ describe("LocalTransport.openEvents", () => {
     expect(ws.url).toBe("ws://127.0.0.1:3080/zwiim/v1/ws");
     expect(ws.protocols).toEqual(["zwiim-events", "zwiim-token.c21va2UtdG9rZW4tMTIz"]);
 
-    ch.send({ op: "ping" }); // not open yet: dropped
+    ch.send({ op: "host.subscribe" }); // not open yet: sent once it is
+    expect(ws.sent).toEqual([]);
     ws.readyState = 1;
     ws.onopen?.();
     expect(onOpen).toHaveBeenCalled();
     ch.send({ op: "ping" });
-    expect(ws.sent).toEqual(['{"op":"ping"}']);
+    expect(ws.sent).toEqual(['{"op":"host.subscribe"}', '{"op":"ping"}']);
 
     ws.onmessage?.({ data: '{"type":"pong"}' });
     ws.onmessage?.({ data: "garbage" });

@@ -124,12 +124,17 @@ export class LocalTransport implements Transport, BrowserStreamTransport {
       `${TOKEN_SUBPROTOCOL_PREFIX}${base64Url(this.token)}`,
     ]);
     let closed = false;
+    /** Sent before the socket opened. */
+    const queued: string[] = [];
     const finish = (code: number, reason: string) => {
       if (closed) return;
       closed = true;
       handlers.onClose({ code, reason });
     };
-    socket.onopen = () => handlers.onOpen();
+    socket.onopen = () => {
+      for (const text of queued.splice(0)) socket.send(text);
+      handlers.onOpen();
+    };
     socket.onmessage = (ev: MessageEvent) => {
       if (typeof ev.data !== "string") return;
       const frame = decodeServerFrame(ev.data);
@@ -140,6 +145,7 @@ export class LocalTransport implements Transport, BrowserStreamTransport {
     return {
       send(msg: ClientMessage) {
         if (socket.readyState === 1) socket.send(JSON.stringify(msg));
+        else if (socket.readyState === 0) queued.push(JSON.stringify(msg));
       },
       close() {
         try {

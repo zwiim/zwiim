@@ -5,7 +5,9 @@ import { HostClient, type HostFeedUpdate } from "../src/client/host-client";
 import type { SessionFrame } from "../src/state/session";
 import type { TerminalOutput } from "../src/state/terminal";
 import type { SessionEvent } from "../src/types/protocol";
-import { FakeTransport, flush, hello } from "./fakes";
+import { CLIENT_REVISION } from "../src/client/compat";
+import type { EventChannelHandlers, RequestOptions } from "../src/transport/transport";
+import { FakeChannel, FakeTransport, flush, hello } from "./fakes";
 
 const snapshot = {
   status: "prompting" as const,
@@ -88,7 +90,10 @@ describe("connection lifecycle", () => {
     expect(t.client.state.status).toBe("unauthenticated");
     await vi.advanceTimersByTimeAsync(120_000);
     expect(t.transport.count("host.hello")).toBe(1);
-    expect(t.transport.channels).toHaveLength(0);
+    // The channel opened with the hello is closed, nothing from it used.
+    expect(t.transport.channels).toHaveLength(1);
+    expect(t.transport.channel.closed).toBe(true);
+    expect(t.feed).toEqual([]);
   });
 
   it("retries an unreachable host with growing backoff", async () => {
@@ -659,3 +664,123 @@ describe("liveness check", () => {
     expect(t.client.state.status).toBe("disconnected");
   });
 });
+
+describe("connecting in one round trip", () => {
+  /**
+   * A host `rtt` ms away: every request, the event channel's open, and a
+   * message's answer each take a round trip. Messages sent before the open
+   * reach the host with it and are answered after it.
+   */
+  class FarTransport extends FakeTransport {
+    constructor(readonly rtt: number) {
+      super();
+    }
+    override async request(op: Parameters<FakeTransport["request"]>[0], params: unknown, options?: RequestOptions) {
+      await new Promise((r) => setTimeout(r, this.rtt));
+      return super.request(op, params, options);
+    }
+    override openEvents(handlers: EventChannelHandlers) {
+      const ch = new FakeChannel(handlers, (c, msg) => {
+        if (msg.op !== "host.subscribe") return;
+        setTimeout(() => c.frame({ type: "host.snapshot", ...this.snapshot() }), this.rtt);
+      });
+      this.channels.push(ch);
+      setTimeout(() => ch.open(), this.rtt);
+      return ch;
+    }
+  }
+
+  it("is live with the host's state one round trip after the connection, not three", async () => {
+    const transport = new FarTransport(1000);
+    const client = new HostClient({ transport, random: () => 0.5 });
+    const feed: HostFeedUpdate[] = [];
+    client.subscribe({ feed: (u) => feed.push(u) });
+    client.start();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(client.state.status).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(1);
+    // hello, the event channel and the feed's snapshot: one round trip in all (was 3 s).
+    expect(client.state.status).toBe("live");
+    expect(feed.map((u) => u.type)).toEqual(["snapshot"]);
+    client.stop();
+  });
+
+  it("applies nothing until the hello is checked, then what came, in order", async () => {
+    const t = setup();
+    let answer: (v: unknown) => void = () => {};
+    t.transport.handlers["host.hello"] = () => new Promise((r) => (answer = r));
+    t.client.start();
+    await flush();
+    const ch = t.transport.channel;
+    expect(ch.sent).toEqual([{ op: "host.subscribe" }]);
+    ch.open();
+    ch.frame({ type: "host.event", epoch: "e1", event: { seq: 1, type: "workspace.removed", payload: { workspace_id: "w1" } } });
+    ch.frame({ type: "host.event", epoch: "e1", event: { seq: 2, type: "workspace.removed", payload: { workspace_id: "w2" } } });
+    await flush();
+    expect(t.client.state.status).toBe("connecting");
+    expect(t.feed).toEqual([]);
+    answer(hello());
+    await flush();
+    expect(t.client.state.status).toBe("live");
+    expect(t.feed.map((u) => (u.type === "event" ? u.event.seq : "snap"))).toEqual(["snap", 1, 2]);
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+  });
+
+  it("a different host's hello: nothing it sent is used, its channel closed", async () => {
+    const t = setup({ expectedHostId: "host-other" });
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    expect(t.client.state).toMatchObject({ status: "error", error: { code: "host_mismatch" } });
+    expect(t.transport.channel.closed).toBe(true);
+    expect(t.feed).toEqual([]);
+  });
+
+  it("a hello that needs an update: nothing used, the channel closed", async () => {
+    const t = setup();
+    t.transport.handlers["host.hello"] = () =>
+      hello({ revision: CLIENT_REVISION + 3, min_client_revision: CLIENT_REVISION + 1 });
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    expect(t.client.state.status).toBe("incompatible");
+    expect(t.transport.channel.closed).toBe(true);
+    expect(t.feed).toEqual([]);
+  });
+
+  it("a hello answered after its attempt was superseded changes nothing", async () => {
+    const t = setup();
+    const answers: ((v: unknown) => void)[] = [];
+    t.transport.handlers["host.hello"] = () => new Promise((r) => answers.push(r));
+    t.client.start();
+    await flush();
+    // The attempt fails some other way while its hello is out (a dead socket, say).
+    (t.client as unknown as { fail(e: unknown): void }).fail(new ZwiimClientError("timeout", "Host stopped responding"));
+    await vi.advanceTimersByTimeAsync(500);
+    answers[1]!(hello());
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    expect(t.client.state.status).toBe("live");
+    answers[0]!(hello());
+    await flush();
+    expect(t.client.state.status).toBe("live");
+    expect(t.transport.channels.filter((c) => !c.closed)).toHaveLength(1);
+  });
+
+  it("a channel that closed before the hello: reconnects as today", async () => {
+    const t = setup();
+    let answer: (v: unknown) => void = () => {};
+    t.transport.handlers["host.hello"] = () => new Promise((r) => (answer = r));
+    t.client.start();
+    await flush();
+    t.transport.channel.drop();
+    answer(hello());
+    await flush();
+    expect(t.client.state.status).toBe("reconnecting");
+    expect(t.feed).toEqual([]);
+  });
+});
+
