@@ -336,6 +336,53 @@ async fn a_token_endpoint_that_moves_within_its_origin_is_followed() {
 }
 
 #[tokio::test]
+async fn a_refused_code_says_what_the_server_said() {
+    let exchanged = |status: u16, body: &str| {
+        let body = body.to_string();
+        async move {
+            let (egress, endpoint) = token_endpoint(status, body).await;
+            exchange(
+                &egress,
+                &client(),
+                &endpoint,
+                "c0de-that-failed",
+                "v3rifier",
+                "http://127.0.0.1:1/oauth/callback",
+                "r",
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+        }
+    };
+    // Supabase's shape.
+    assert_eq!(
+        exchanged(422, r#"{"message":"Required parameter: client_secret"}"#).await,
+        "the sign-in server didn't accept the sign-in: Required parameter: client_secret"
+    );
+    // RFC 6749 §5.2's, with what was sent kept out and the lines made one.
+    assert_eq!(
+        exchanged(
+            400,
+            r#"{"error":"invalid_grant","error_description":"code c0de-that-failed\nexpired"}"#
+        )
+        .await,
+        "the sign-in server didn't accept the sign-in: code … expired (invalid_grant)"
+    );
+    assert_eq!(
+        exchanged(400, "<html>nope</html>").await,
+        "the sign-in server didn't accept the sign-in"
+    );
+    assert_eq!(
+        exchanged(503, r#"{"error":"temporarily_unavailable"}"#).await,
+        "the sign-in server couldn't be asked: it answered 503 Service Unavailable \
+         (temporarily_unavailable)"
+    );
+    let long = format!(r#"{{"error":"{}"}}"#, "x".repeat(1000));
+    assert!(exchanged(400, &long).await.chars().count() < 300);
+}
+
+#[tokio::test]
 async fn a_token_response_over_64_kib_is_refused() {
     let huge = format!(r#"{{"access_token":"{}"}}"#, "a".repeat(70 * 1024));
     let (egress, endpoint) = token_endpoint(200, huge).await;

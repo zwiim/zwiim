@@ -356,7 +356,8 @@ impl Connectors {
     /// Says on connector `id` why its sign-in didn't finish, keeping its
     /// status: one that works stays usable.
     async fn sign_in_failed(&self, id: &str, why: &OauthError) {
-        tracing::warn!("[connectors] {id}'s sign-in failed: {}", why.code());
+        // The message never holds a token, code or verifier.
+        tracing::warn!("[connectors] {id}'s sign-in failed: {}: {why}", why.code());
         let connector = match store::connector(&self.db, id).await {
             Ok(Some(connector)) => connector,
             _ => return,
