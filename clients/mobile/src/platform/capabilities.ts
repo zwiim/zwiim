@@ -104,8 +104,3 @@ export interface LanAccess {
   discover: LanDiscover;
   dial: LanDial;
 }
-
-/** Whether the phone has a network, as it changes. */
-export interface NetworkReachability {
-  subscribe(listener: (online: boolean) => void): () => void;
-}

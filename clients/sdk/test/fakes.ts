@@ -42,10 +42,14 @@ export class FakeChannel implements EventChannel {
   frame(frame: ServerFrame): void {
     this.handlers.onFrame(frame);
   }
-  drop(): void {
+  drop(error?: unknown): void {
     if (this.closed) return;
     this.closed = true;
-    this.handlers.onClose({ code: 1006, reason: "" });
+    this.handlers.onClose({ code: 1006, reason: "", ...(error ? { error } : {}) });
+  }
+  /** The transport moved this channel to another connection. */
+  rebind(): void {
+    this.handlers.onRebind?.();
   }
 }
 

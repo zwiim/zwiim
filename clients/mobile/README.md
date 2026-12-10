@@ -25,7 +25,7 @@ src/account/    the Zwiim account (Google via Supabase, PKCE) and its hosts from
 src/pairing/    reading a host's pairing QR and pairing through the Cloud
 src/host/       HostConnection: the SDK client + ConnectionManager, as screens see it;
                 CurrentHost: the one open host, in its remembered connection mode
-src/platform/   capability interfaces (secure store, LAN, reachability) and implementations;
+src/platform/   capability interfaces (secure store, LAN, network) and implementations;
                 the secure store is the Keychain / Android Keystore (expo-secure-store)
 modules/zwiim-lan/  native TCP for the LAN path (iOS Network.framework, Android sockets)
 src/dev/        DEV ONLY: a temporary screen and checks
@@ -39,6 +39,10 @@ npm install                 # at the repository root (the SDK's dependencies)
 cd clients/mobile && npm install
 npm test && npm run typecheck
 ```
+
+The app uses native modules (`modules/zwiim-lan`, and NetInfo for which network the
+phone is on): after one is added or updated, rebuild the dev client
+(`npx expo run:ios` / `npx expo run:android`); an older build fails at launch.
 
 ## Run on the iOS simulator
 
@@ -96,8 +100,8 @@ built by `scripts/release/build-android.mjs`, which refuses any other key.
 - mDNS discovery. Instead the Host tells a connected phone where it
   listens on its network (`host.lan_endpoint`) and the phone keeps that per
   Host, so the first connection goes through the Cloud and the next ones
-  go direct. A live Cloud connection isn't moved to the LAN; that happens
-  on the next connect.
+  go direct; a live Cloud connection moves to the LAN once the Mac is
+  reachable there.
 - Files: syntax color, copy/share of a file, and the branch's git log.
 - A terminal is shown in a 240×60 emulator (the Host's PTY size isn't on
   the wire; the phone never resizes it) and scrolls sideways; no cursor,

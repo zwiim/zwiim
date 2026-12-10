@@ -1,13 +1,18 @@
 // The phone's implementations of the capabilities, over native modules.
 
+import NetInfo from "@react-native-community/netinfo";
 import { randomUUID } from "expo-crypto";
 import * as SecureStoreModule from "expo-secure-store";
 import ZwiimLan from "../../modules/zwiim-lan";
 import { nativeDial } from "./lan";
+import { netInfoSignal } from "./network";
 import { VaultPreferences, VaultSecureStore, type Vault } from "./vault-store";
 
 /** TCP connections to hosts on the local network. */
 export const lanDial = nativeDial(ZwiimLan, randomUUID);
+
+/** Which network the phone is on, as it changes. */
+export const network = netInfoSignal(NetInfo);
 
 // Readable once the phone has been unlocked after a restart, and never
 // migrated to another device by a backup.

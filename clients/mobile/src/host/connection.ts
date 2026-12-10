@@ -10,6 +10,7 @@ import {
   activeConnection,
   ConnectionManager,
   createHostStore,
+  followNetwork,
   HostClient,
   HostController,
   isClientError,
@@ -26,10 +27,12 @@ import {
   type HostLanEndpoint,
   type HostStore,
   type MergeMethod,
+  type NetworkSignal,
   type OpName,
   type OpParams,
   type ForkTarget,
   type OpResult,
+  type TicketSource,
   type AgentType,
   type OptionsRequest,
   type PrAutoMerged,
@@ -45,7 +48,7 @@ import {
   type WorkspaceLayout,
   type WorkspaceInspection,
 } from "@zwiim/sdk";
-import type { LanAccess, NetworkReachability } from "../platform/capabilities";
+import type { LanAccess } from "../platform/capabilities";
 import { SessionFollower } from "../sessions/follow";
 import { TerminalScreen } from "../terminal/screen";
 import { COPY } from "../constants";
@@ -58,6 +61,8 @@ export interface HostConnectionConfig {
   deviceSecret: Uint8Array;
   /** The relay path; none without an account. */
   cloud: CloudClient | null;
+  /** A Cloud ticket asked for ahead of time, for the first relay connection. */
+  ticket?: TicketSource | null;
   /** The direct path; none where the phone cannot reach the LAN. */
   lan: LanAccess | null;
   /**
@@ -67,7 +72,8 @@ export interface HostConnectionConfig {
    */
   lanEndpoint?: LanEndpointRecord;
   mode?: ConnectionMode;
-  reachability?: NetworkReachability | null;
+  /** Which network the phone is on: no LAN attempt on mobile data, and a change reconnects or moves to the LAN at once. */
+  network?: NetworkSignal | null;
   /** This app, as it introduces itself in `host.hello`. */
   client?: ClientInfo;
   /** Tests: faster timings. */
@@ -145,15 +151,12 @@ export class HostConnection {
   #retryAt: number | null = null;
   #view: HostConnectionView;
   readonly #listeners = new Set<(view: HostConnectionView) => void>();
-  readonly #offReachability: (() => void) | null;
   #closed = false;
 
   constructor(config: HostConnectionConfig) {
     this.#config = config;
     this.#mode = config.mode ?? "auto";
     this.#view = this.#compute();
-    // Back online: skip the rest of the reconnect backoff.
-    this.#offReachability = config.reachability?.subscribe((online) => online && this.resume()) ?? null;
   }
 
   get view(): HostConnectionView {
@@ -196,9 +199,10 @@ export class HostConnection {
     this.#client?.stop();
   }
 
-  /** The app came back to the foreground, or the network came back. */
+  /** The app came back to the foreground: reconnect now, or on the Cloud look for the host on the LAN now. */
   resume(): void {
     this.#client?.retryNow();
+    this.#manager?.foreground();
   }
 
   /** A session is on screen: stream it and load its transcript, on this and later connections. */
@@ -437,7 +441,6 @@ export class HostConnection {
     if (this.#closed) return;
     this.#closed = true;
     this.#teardown();
-    this.#offReachability?.();
     this.#listeners.clear();
     for (const { screen } of this.#terminals.values()) screen.dispose();
     this.#terminals.clear();
@@ -470,6 +473,8 @@ export class HostConnection {
       deviceSecret: this.#config.deviceSecret,
       lan: this.#config.lan,
       cloud: this.#config.cloud,
+      ticket: this.#config.ticket,
+      network: this.#config.network,
       timeoutMs: tuning?.timeoutMs,
       lanRetry: tuning?.lanRetry,
     });
@@ -493,6 +498,8 @@ export class HostConnection {
         },
       }),
       manager.onPath(() => this.#update()),
+      // A network change: reconnect now, or check a direct connection still answers.
+      followNetwork(client, manager),
     ];
     const controller = new HostController(client, this.#store);
     this.#unsubscribe.push(controller.onTerminalOutput((id, out) => this.#terminals.get(id)?.screen.apply(out)));

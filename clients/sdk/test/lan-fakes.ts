@@ -4,6 +4,7 @@
 // act out network changes.
 
 import type { ByteChannel } from "../src/remote/tunnel";
+import type { NetworkKind, NetworkSignal } from "../src/transport/connection-manager";
 import type { LanAdvertisement, LanDial, LanDiscover } from "../src/transport/lan";
 import type { FakeHost } from "./relay-fakes";
 
@@ -67,6 +68,28 @@ function pipe(onClose: () => void): Link {
     }, 0);
   };
   return link;
+}
+
+/** A byte stream whose far end answers the handshake with bytes that do not authenticate. */
+export function garbleChannel(): ByteChannel {
+  type Handlers = Parameters<ByteChannel["listen"]>[0];
+  let handlers: Handlers | null = null;
+  let closed = false;
+  return {
+    send() {
+      setTimeout(() => {
+        if (!closed) handlers?.onData(Uint8Array.of(0, 4, 1, 2, 3, 4));
+      }, 0);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      setTimeout(() => handlers?.onClose({ code: 1000, reason: "" }), 0);
+    },
+    listen(h) {
+      handlers = h;
+    },
+  };
 }
 
 export class FakeLan {
@@ -143,4 +166,24 @@ export class FakeLan {
     listener.host.accept(link.host);
     return link.device;
   };
+}
+
+/** The phone's network, as the platform reports it. */
+export class FakeNetwork implements NetworkSignal {
+  private readonly listeners = new Set<(kind: NetworkKind) => void>();
+  constructor(public kind: NetworkKind = "wifi") {}
+  current(): NetworkKind {
+    return this.kind;
+  }
+  subscribe(listener: (kind: NetworkKind) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  set(kind: NetworkKind): void {
+    this.kind = kind;
+    for (const l of [...this.listeners]) l(kind);
+  }
+  get watched(): number {
+    return this.listeners.size;
+  }
 }

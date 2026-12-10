@@ -3,7 +3,10 @@ import { runChecks, type CheckResult } from "../src/dev/checks";
 import { provisionFromDevStack } from "../src/dev/provision";
 import { openHostConnection } from "../src/host/open";
 import { MemorySecureStore } from "../src/platform/memory-store";
-import { TUNING, world } from "./support";
+import { FakeNetwork, TUNING, world } from "./support";
+
+/** The dev stack runs on the same network as the phone. */
+const WIFI = new FakeNetwork("wifi");
 
 const PROVISION = "http://127.0.0.1:9/abc/provision";
 const token = async () => "token-u1";
@@ -66,7 +69,7 @@ describe("dev checks", () => {
     const marks: string[] = [];
     const reported: CheckResult[] = [];
     const results = await runChecks(
-      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, accessToken: token, tuning: TUNING }),
+      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, accessToken: token, tuning: TUNING, network: WIFI }),
       (r) => reported.push(r),
       async (e) => {
         marks.push(`${e} http=${w.cloud.http.length}`);
@@ -95,7 +98,7 @@ describe("dev checks", () => {
     const store = new MemorySecureStore();
     const target = await provisionFromDevStack(PROVISION, store, fetchProvision);
     const results = await runChecks(
-      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, accessToken: token, tuning: TUNING }),
+      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, accessToken: token, tuning: TUNING, network: WIFI }),
       () => {},
       undefined,
       500,

@@ -11,7 +11,7 @@ import { config } from "./config";
 import { CurrentHost } from "./host/current";
 import { cloudFor, openHostConnection } from "./host/open";
 import { appInfo } from "./platform/app-info";
-import { lanDial, preferences, secureStore } from "./platform/native";
+import { lanDial, network, preferences, secureStore } from "./platform/native";
 import { SideButtonStore } from "./sessions/side-button";
 
 export const auth = config
@@ -38,7 +38,7 @@ export const currentHost = new CurrentHost({
     openHostConnection(
       secureStore,
       { hostId, cloudUrl: config?.cloudUrl ?? null, lanEndpoint: null },
-      { mode, dial: lanDial, accessToken, client: appInfo(Platform.OS) },
+      { mode, dial: lanDial, accessToken, client: appInfo(Platform.OS), network },
     ),
 });
 

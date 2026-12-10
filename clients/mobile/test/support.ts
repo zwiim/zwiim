@@ -8,6 +8,7 @@ import { HostConnection, type HostConnectionConfig, type HostConnectionView } fr
 import type { Vault } from "../src/platform/vault-store";
 
 export { waitFor } from "../../sdk/test/relay-fakes";
+export { FakeNetwork } from "../../sdk/test/lan-fakes";
 
 export const TUNING = { backoff: { baseMs: 5, maxMs: 20 }, timeoutMs: 2000, lanRetry: { baseMs: 60_000, maxMs: 60_000 } };
 

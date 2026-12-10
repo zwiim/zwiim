@@ -342,7 +342,11 @@ export class Tunnel {
     });
   }
 
-  /** Open a `/zwiim/v1/ws` event stream through the tunnel. */
+  /**
+   * Open a `/zwiim/v1/ws` event stream through the tunnel. Messages may be
+   * sent at once: they follow the open in order, and the host holds them
+   * until its socket is open (dropping them if it never opens).
+   */
   openStream(handlers: StreamHandlers): TunnelStream {
     const id = this.nextId++;
     const entry = { ...handlers, opened: false };
@@ -354,7 +358,7 @@ export class Tunnel {
     this.write({ t: "ws.open", id });
     return {
       send: (data) => {
-        if (this.streams.get(id)?.opened) this.write({ t: "ws.msg", id, data });
+        if (this.streams.has(id)) this.write({ t: "ws.msg", id, data });
       },
       close: () => {
         if (!this.streams.delete(id)) return;

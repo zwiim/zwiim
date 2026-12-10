@@ -47,7 +47,11 @@ class HostTunnel {
   private send: CipherState | null = null;
   private recv: CipherState | null = null;
   private readonly streams = new Map<number, EventChannel>();
+  /** Messages for a stream whose socket is not open yet. */
+  private readonly early = new Map<number, string[]>();
   private message: Uint8Array[] = [];
+  /** Every decrypted message this tunnel received. */
+  readonly received: string[] = [];
   devicePubkey: string | null = null;
   ended = false;
 
@@ -72,12 +76,15 @@ class HostTunnel {
     const text = decoder.decode(concatBytes(...this.message));
     this.message = [];
     this.host.received.push(text);
+    this.received.push(text);
     const envelope = decodeEnvelope(text);
     if (!envelope) return this.end(true);
     this.dispatch(envelope);
   }
 
   private handshake(msg1: Uint8Array): void {
+    // Slow to answer: the handshake waits.
+    if (this.host.holdHandshake) return;
     let first;
     try {
       first = respond({ prologue: tunnelPrologue(this.host.hostId), staticSecret: this.host.secret }, msg1);
@@ -139,10 +146,26 @@ class HostTunnel {
           },
         });
         this.streams.set(id, ch);
-        (ch as { open?: () => void }).open?.();
+        const open = () => {
+          (ch as { open?: () => void }).open?.();
+          // As the Host does: messages that came before the socket opened, now, in order.
+          for (const data of this.early.get(id)?.splice(0) ?? []) ch.send(JSON.parse(data) as ClientMessage);
+          this.early.delete(id);
+        };
+        if (this.host.streamOpenDelayMs === null) open();
+        else {
+          this.early.set(id, []);
+          setTimeout(open, this.host.streamOpenDelayMs);
+        }
         return;
       }
       case "ws.msg": {
+        const early = this.early.get(envelope.id);
+        if (early) {
+          early.push(envelope.data);
+          this.host.earlyMessages++;
+          return;
+        }
         const ch = this.streams.get(envelope.id);
         ch?.send(JSON.parse(envelope.data) as ClientMessage);
         return;
@@ -187,6 +210,12 @@ export class FakeHost {
   readonly received: string[] = [];
   handshakes = 0;
   refuseStreams = false;
+  /** Never answers a device's handshake. */
+  holdHandshake = false;
+  /** Set: an event stream's socket opens this much later, holding messages until then. */
+  streamOpenDelayMs: number | null = null;
+  /** Stream messages held because they came before the socket opened. */
+  earlyMessages = 0;
   /** Outstanding pairing codes → expiry (ms). */
   readonly codes = new Map<string, number>();
   /** Devices paired by code: public key → device id and name. */
@@ -276,6 +305,14 @@ export class FakeCloud {
   readonly http: { method: string; path: string; authorization: string | null }[] = [];
   readonly hellos: string[] = [];
   down = false;
+  /** While set, ticket requests wait for it. */
+  ticketGate: Promise<void> | null = null;
+  /** Ticket requests the device aborted while they waited. */
+  abortedTickets = 0;
+  /** While set, the Cloud does not answer a device's hello (the host has not joined yet). */
+  holdReady = false;
+  /** Every relay socket a device opened. */
+  readonly sockets: FakeWebSocket[] = [];
   private nextTicket = 0;
 
   addHost(host: FakeHost, owner = "u1", name: string | null = null): void {
@@ -330,6 +367,16 @@ export class FakeCloud {
       );
     }
     const m = /^\/v1\/hosts\/([^/]+)\/tickets$/.exec(url.pathname);
+    if (method === "POST" && m && this.ticketGate) {
+      const signal = init?.signal;
+      await new Promise<void>((resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          this.abortedTickets++;
+          reject(new DOMException("aborted", "AbortError"));
+        });
+        void this.ticketGate!.then(resolve);
+      });
+    }
     if (method === "POST" && m) {
       const h = this.hosts.get(m[1]!);
       if (!h || h.owner !== user) return error(404, "not_found");
@@ -355,6 +402,7 @@ export class FakeCloud {
 
   /** @internal */
   hello(ws: FakeWebSocket, text: string): void {
+    if (this.holdReady || ws.readyState !== 1) return;
     this.hellos.push(text);
     let ticket: unknown;
     try {
@@ -413,7 +461,7 @@ export class FakeCloud {
 }
 
 /** The device's relay socket. Delivery is asynchronous, like a network. */
-class FakeWebSocket {
+export class FakeWebSocket {
   binaryType = "blob";
   readyState = 0;
   onopen: (() => void) | null = null;
@@ -427,6 +475,7 @@ class FakeWebSocket {
     private readonly cloud: FakeCloud,
     readonly url: string,
   ) {
+    cloud.sockets.push(this);
     setTimeout(() => {
       if (cloud.down) {
         this.readyState = 3;

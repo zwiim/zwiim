@@ -9,7 +9,7 @@ import type { ConnectionMode } from "@zwiim/sdk";
 import { errorInfo, type HostConnection, type HostConnectionView } from "../host/connection";
 import { openHostConnection, type HostTarget } from "../host/open";
 import { MemorySecureStore } from "../platform/memory-store";
-import { lanDial } from "../platform/native";
+import { lanDial, network } from "../platform/native";
 import { runtimeProblem } from "../runtime";
 import { runChecks, type CheckResult } from "./checks";
 import { provisionFromDevStack } from "./provision";
@@ -69,6 +69,7 @@ export default function DevScreen({ link: opened }: { link?: string | null } = {
       mode: m,
       dial: lanDial,
       accessToken: async () => (await store.accountToken()) ?? "",
+      network,
     });
   };
 

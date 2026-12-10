@@ -1,19 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HostController } from "../src/client/controller";
 import { HostClient, type HostFeedUpdate } from "../src/client/host-client";
-import { CloudClient } from "../src/remote/cloud";
+import { CloudClient, prefetchTicket, PREFETCHED_TICKET_MAX_AGE_MS, type TicketSource } from "../src/remote/cloud";
 import { generateDeviceKeys } from "../src/remote/keys";
 import type { SessionFrame } from "../src/state/session";
 import {
   activeConnection,
   ConnectionManager,
+  followNetwork,
+  LAN_HEAD_START_MS,
+  type ConnectionManagerOptions,
   type ConnectionMode,
   type ConnectionPath,
 } from "../src/transport/connection-manager";
-import { LanTransport, parseLanAdvertisement } from "../src/transport/lan";
+import { LanTransport, parseLanAdvertisement, type LanDial } from "../src/transport/lan";
 import { createTransport } from "../src/transport/select";
 import type { SessionEvent } from "../src/types/protocol";
-import { FakeLan } from "./lan-fakes";
+import { hello } from "./fakes";
+import { FakeLan, FakeNetwork, garbleChannel } from "./lan-fakes";
 import { FakeCloud, FakeHost, waitFor } from "./relay-fakes";
 
 const BACKOFF = { baseMs: 5, maxMs: 20 };
@@ -38,6 +42,17 @@ const snapshot = {
   commands: [],
 };
 
+/** A host with `host`'s key that does not trust this device (a stale pairing on the LAN side). */
+function twinOf(host: FakeHost): FakeHost {
+  const twin = new FakeHost(host.hostId);
+  Object.assign(twin, { secret: host.secret, publicKey: host.publicKey });
+  return twin;
+}
+
+type Tuning = Partial<
+  Pick<ConnectionManagerOptions, "lanHeadStartMs" | "lanRaceBudgetMs" | "probeIntervalMs" | "handoverWaitMs">
+>;
+
 interface SetupOptions {
   mode?: ConnectionMode;
   onLan?: boolean;
@@ -45,6 +60,10 @@ interface SetupOptions {
   trusted?: boolean;
   pinned?: string;
   lanRetry?: { baseMs: number; maxMs: number };
+  network?: FakeNetwork;
+  tuning?: Tuning;
+  backoff?: { baseMs: number; maxMs: number };
+  ticket?: ConnectionManagerOptions["ticket"];
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -53,6 +72,25 @@ function setup(opts: SetupOptions = {}) {
   cloud.addHost(host);
   const lan = new FakeLan();
   const listener = opts.onLan === false ? null : lan.advertise(host);
+  /** While set, LAN discovery waits for it: a slow local network. */
+  let lanGate: Promise<void> | null = null;
+  const holdLan = () => {
+    let release = () => {};
+    lanGate = new Promise<void>((r) => (release = r));
+    return () => {
+      lanGate = null;
+      release();
+    };
+  };
+  /** Addresses whose far end answers the handshake with garbage. */
+  const garbled = new Set<string>();
+  const dial: LanDial = async (endpoint, options) => {
+    if (garbled.has(endpoint.address)) {
+      lan.dials.push(`${endpoint.address}:${endpoint.port}`);
+      return garbleChannel();
+    }
+    return lan.dial(endpoint, options);
+  };
   const device = generateDeviceKeys();
   if (opts.trusted !== false) host.trusted.add(device.publicKey);
   const cloudClient = new CloudClient({
@@ -66,19 +104,30 @@ function setup(opts: SetupOptions = {}) {
     hostId: host.hostId,
     hostStaticPubkey: opts.pinned ?? host.publicKey,
     deviceSecret: device.secret,
-    lan: { discover: lan.discover, dial: lan.dial },
+    lan: {
+      discover: async (id, o) => {
+        if (lanGate) await lanGate;
+        return lan.discover(id, o);
+      },
+      dial,
+    },
     cloud: opts.withCloud === false ? null : cloudClient,
     timeoutMs: 2000,
     lanRetry: opts.lanRetry ?? { baseMs: 60_000, maxMs: 60_000 },
+    network: opts.network ?? null,
+    ticket: opts.ticket ?? null,
+    random: () => 0.5,
+    ...opts.tuning,
   });
   const paths: (ConnectionPath | null)[] = [];
   manager.onPath((p) => paths.push(p));
   const client = new HostClient({
     transport: manager,
     expectedHostId: host.hostId,
-    backoff: BACKOFF,
+    backoff: opts.backoff ?? BACKOFF,
     random: () => 0.5,
   });
+  const unfollow = followNetwork(client, manager);
   const statuses: string[] = [];
   const frames: [string, SessionFrame][] = [];
   const feed: HostFeedUpdate[] = [];
@@ -90,7 +139,24 @@ function setup(opts: SetupOptions = {}) {
     feed: (u) => feed.push(u),
   });
   const shown = () => activeConnection(client.state.status, manager.path);
-  return { cloud, host, lan, listener, device, cloudClient, manager, client, statuses, frames, feed, paths, shown };
+  return {
+    cloud,
+    host,
+    lan,
+    listener,
+    device,
+    cloudClient,
+    manager,
+    client,
+    statuses,
+    frames,
+    feed,
+    paths,
+    shown,
+    holdLan,
+    garbled,
+    unfollow,
+  };
 }
 
 type T = ReturnType<typeof setup>;
@@ -328,6 +394,731 @@ describe("automatic mode", () => {
   });
 });
 
+describe("the start race", () => {
+  /** Relay bytes moved: the two handshake messages only, when the tunnel never carried a request. */
+  const relayUnused = (t: T) => t.cloud.relayed.length === 2;
+
+  it("does not start the Cloud when the LAN answers within the head start", async () => {
+    const t = setup();
+    await live(t);
+    expect(t.manager.path).toBe("lan");
+    await sleep(400); // past the head start
+    expect(tickets(t)).toBe(0);
+    t.client.stop();
+  });
+
+  it("uses the LAN when it answers after the Cloud started, and closes the Cloud attempt", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    const release = t.holdLan();
+    t.client.start();
+    await waitFor(() => tickets(t) === 1);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    expect(t.paths).toEqual(["lan"]);
+    await waitFor(() => t.cloud.openRelays.length === 0);
+    expect(t.cloud.relayed.length).toBeLessThanOrEqual(2);
+    t.client.stop();
+  });
+
+  it("gives the LAN 700 ms before starting the Cloud", async () => {
+    expect(LAN_HEAD_START_MS).toBe(700);
+    const t = setup();
+    const release = t.holdLan();
+    t.client.start();
+    await sleep(500);
+    expect(tickets(t)).toBe(0);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    expect(tickets(t)).toBe(0);
+    t.client.stop();
+  });
+
+  it("stops a losing Cloud attempt while it waits for its ticket", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.cloud.ticketGate = new Promise(() => {});
+    const release = t.holdLan();
+    t.client.start();
+    await waitFor(() => tickets(t) === 1);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    await waitFor(() => t.cloud.abortedTickets === 1);
+    expect(t.cloud.sockets).toHaveLength(0);
+    t.client.stop();
+  });
+
+  it("stops a losing Cloud attempt while it waits for the Mac to join", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.cloud.holdReady = true;
+    const release = t.holdLan();
+    t.client.start();
+    await waitFor(() => t.cloud.sockets.length === 1 && t.cloud.sockets[0]!.readyState === 1);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    // The relay socket is closed before the Mac joined: it never does.
+    await waitFor(() => t.cloud.sockets[0]!.readyState === 3);
+    t.cloud.holdReady = false;
+    await sleep(20);
+    expect(t.cloud.relays).toHaveLength(0);
+    expect(t.host.tunnels).toHaveLength(1); // the LAN's only
+    t.client.stop();
+  });
+
+  it("holds a Cloud connection that finishes first until the LAN answers, then uses the LAN", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    const release = t.holdLan();
+    t.client.start();
+    await waitFor(() => t.cloud.relays.length === 1 && t.host.handshakes === 1);
+    await sleep(20);
+    // Connected through the Cloud, but nothing goes there while the LAN may still answer.
+    expect(t.client.state.status).toBe("connecting");
+    expect(t.manager.path).toBeNull();
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    expect(t.paths).toEqual(["lan"]);
+    await waitFor(() => t.cloud.openRelays.length === 0);
+    expect(relayUnused(t)).toBe(true);
+    t.client.stop();
+  });
+
+  it("uses the held Cloud connection when the LAN is unreachable", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.lan.stale = true; // still advertised, not answering
+    t.lan.leave();
+    const release = t.holdLan();
+    t.client.start();
+    await waitFor(() => t.host.handshakes === 1);
+    release();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("relay");
+    expect(t.lan.dials).toHaveLength(1);
+    t.client.stop();
+  });
+
+  it("is unavailable on the LAN within its budget, then on the Cloud", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1, lanRaceBudgetMs: 50 } });
+    t.holdLan(); // never answers
+    const started = Date.now();
+    await live(t);
+    expect(t.manager.path).toBe("relay");
+    expect(Date.now() - started).toBeLessThan(1000);
+    t.client.stop();
+  });
+
+  for (const [failure, status] of [
+    ["handshake_failed", "error"],
+    ["device_refused", "unauthenticated"],
+    ["host_identity_mismatch", "error"],
+  ] as const) {
+    it(`reports ${failure} on the LAN even when the Cloud connected first, and closes the Cloud unused`, async () => {
+      const t = setup({ tuning: { lanHeadStartMs: 1 }, onLan: failure !== "handshake_failed" ? false : true });
+      if (failure === "handshake_failed") t.garbled.add(t.listener!.address);
+      if (failure === "device_refused") t.lan.advertise(twinOf(t.host));
+      if (failure === "host_identity_mismatch") t.lan.advertise(new FakeHost(t.host.hostId), "192.168.1.66");
+      const release = t.holdLan();
+      t.client.start();
+      await waitFor(() => t.host.handshakes === 1); // through the Cloud
+      release();
+      await waitFor(() => t.client.state.status === status);
+      expect(t.client.state.error?.code).toBe(failure);
+      expect(t.shown()).toBe("offline");
+      await waitFor(() => t.cloud.openRelays.length === 0);
+      expect(relayUnused(t)).toBe(true);
+      expect(t.paths).toEqual([]);
+    });
+  }
+
+  it("goes straight to the Cloud on mobile data, without looking on the LAN", async () => {
+    const network = new FakeNetwork("cellular");
+    const t = setup({ network });
+    await live(t);
+    expect(t.manager.path).toBe("relay");
+    expect(t.lan.discoveries).toBe(0);
+    expect(t.lan.dials).toEqual([]);
+    t.client.stop();
+  });
+
+  it("goes straight to the Cloud without a network, and races on Wi-Fi", async () => {
+    const network = new FakeNetwork("none");
+    const t = setup({ network });
+    await live(t);
+    expect(t.lan.discoveries).toBe(0);
+    network.kind = "wifi";
+    t.client.stop();
+    await live(t);
+    expect(t.manager.path).toBe("lan");
+    t.client.stop();
+  });
+});
+
+describe("moving to the LAN", () => {
+  /** Live through the Cloud; then the LAN comes back. */
+  async function onRelay(t: T) {
+    t.lan.leave();
+    await live(t);
+    expect(t.manager.path).toBe("relay");
+    t.lan.join();
+  }
+  const relayTunnel = (t: T) => t.host.tunnels[0]!;
+  const lanTunnel = (t: T) => t.host.tunnels[1]!;
+  const channel = (t: T, i: number) => t.host.backend.channels[i]!;
+  const sentOn = (t: T, i: number, op: string) => (t.host.backend.channels[i]?.sent ?? []).filter((m) => m.op === op);
+
+  it("moves a live Cloud connection to the LAN without reconnecting or reloading", async () => {
+    const t = setup();
+    t.host.backend.handlers["workspace.list"] = () => [{ workspace_id: "w1", name: "a" }];
+    const controller = new HostController(t.client);
+    await onRelay(t);
+    await waitFor(() => controller.store.getState().workspaces?.length === 1);
+    await sleep(30); // the first reads are done
+    const diffs = controller.store.getState().diffRevision;
+    const reads = t.host.backend.requests.length;
+
+    expect(await t.manager.moveToLocal()).toBe("moved");
+    expect(t.manager.path).toBe("lan");
+    expect(t.shown()).toBe("lan");
+    expect(t.paths).toEqual(["relay", "lan"]);
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    await waitFor(() => t.cloud.openRelays.length === 0);
+    expect(t.lan.openLinks).toHaveLength(1);
+    // The LAN's feed held nothing the Cloud had not delivered: no new baseline, nothing re-read.
+    expect(snapshots(t)).toBe(1);
+    expect(controller.store.getState().diffRevision).toEqual(diffs);
+    // Only the LAN's `host.hello`, before anything else on it.
+    expect(t.host.backend.requests.slice(reads).map((r) => r.op)).toEqual(["host.hello"]);
+    expect(JSON.parse(lanTunnel(t).received[0]!)).toMatchObject({ op: "host.hello" });
+
+    // Requests and the feed go on over the LAN.
+    expect(await t.client.request("workspace.list", {})).toHaveLength(1);
+    expect(lanTunnel(t).received.some((m) => m.includes('"workspace.list"'))).toBe(true);
+    t.host.backend.feedEvent("workspace.removed", { workspace_id: "w2" });
+    await waitFor(() => t.feed.some((u) => u.type === "event"));
+
+    // A reconnect still takes a fresh baseline and reloads.
+    t.lan.cut();
+    await waitFor(() => t.client.state.status === "live" && snapshots(t) === 2);
+    expect(controller.store.getState().diffRevision.w1).toBe((diffs.w1 ?? 0) + 1);
+    controller.dispose();
+    t.client.stop();
+  });
+
+  it("holds new requests during the switch and sends them on the LAN", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    let answered = false;
+    const request = t.client.request("workspace.list", {}).then((r) => {
+      answered = true;
+      return r;
+    });
+    await sleep(20);
+    expect(answered).toBe(false);
+    channel(t, 1).frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    expect(await moving).toBe("moved");
+    expect(await request).toEqual([]);
+    expect(lanTunnel(t).received.some((m) => m.includes('"workspace.list"'))).toBe(true);
+    expect(relayTunnel(t).received.some((m) => m.includes('"workspace.list"'))).toBe(false);
+    t.client.stop();
+  });
+
+  it("waits for a request in flight, which completes on the Cloud", async () => {
+    const t = setup();
+    await onRelay(t);
+    let reply: (v: unknown) => void = () => {};
+    t.host.backend.handlers["session.send"] = () => new Promise((r) => (reply = r));
+    const send = t.client.sendMessage({ session_id: "s1", blocks: [{ type: "text", text: "hi" }] });
+    await waitFor(() => t.host.backend.count("session.send") === 1);
+    const moving = t.manager.moveToLocal();
+    await sleep(30);
+    expect(t.manager.path).toBe("relay");
+    reply({ session_id: "s1" });
+    await send;
+    expect(await moving).toBe("moved");
+    expect(t.host.backend.count("session.send")).toBe(1);
+    expect(relayTunnel(t).received.some((m) => m.includes('"session.send"'))).toBe(true);
+    t.client.stop();
+  });
+
+  it("stays on the Cloud when the client is still busy at the end of the wait", async () => {
+    const t = setup({ tuning: { handoverWaitMs: 50 } });
+    await onRelay(t);
+    t.host.backend.handlers["session.send"] = () => new Promise(() => {});
+    void t.client.sendMessage({ session_id: "s1", blocks: [{ type: "text", text: "hi" }] }).catch(() => {});
+    await waitFor(() => t.host.backend.count("session.send") === 1);
+    expect(await t.manager.moveToLocal()).toBe("stayed");
+    expect(t.manager.path).toBe("relay");
+    await waitFor(() => t.lan.openLinks.length === 0);
+    expect(t.client.state.status).toBe("live");
+    // Requests still go on.
+    expect(await t.client.request("workspace.list", {})).toEqual([]);
+    t.client.stop();
+  });
+
+  it("rolls back to the Cloud when the LAN channel fails during the switch", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    // Not shown as local until the LAN's feed is live.
+    expect(t.manager.path).toBe("relay");
+    const request = t.client.request("workspace.list", {});
+    channel(t, 1).drop();
+    expect(await moving).toBe("stayed");
+    expect(await request).toEqual([]);
+    expect(relayTunnel(t).received.some((m) => m.includes('"workspace.list"'))).toBe(true);
+    expect(t.manager.path).toBe("relay");
+    expect(t.paths).toEqual(["relay"]);
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    // Subscribed again on the Cloud, which never closed.
+    expect(sentOn(t, 0, "host.subscribe")).toHaveLength(2);
+    expect(t.cloud.openRelays).toHaveLength(1);
+    await waitFor(() => t.lan.openLinks.length === 0);
+    t.client.stop();
+  });
+
+  it("rolls back to the Cloud when the LAN feed does not start in time, or cannot start", async () => {
+    for (const how of ["silent", "refused"] as const) {
+      const t = setup({ tuning: { handoverWaitMs: 80 } });
+      await onRelay(t);
+      t.host.backend.answerFeed = false;
+      const moving = t.manager.moveToLocal();
+      await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+      if (how === "refused") {
+        channel(t, 1).frame({ type: "error", subscription_id: null, error: { code: "internal", message: "no feed" } });
+      }
+      expect(await moving).toBe("stayed");
+      await sleep(30);
+      expect(t.manager.path).toBe("relay");
+      expect(t.paths).toEqual(["relay"]);
+      expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+      expect(sentOn(t, 0, "host.subscribe")).toHaveLength(2);
+      expect(await t.client.request("workspace.list", {})).toEqual([]);
+      await waitFor(() => t.lan.openLinks.length === 0);
+      t.client.stop();
+    }
+  });
+
+  it("shows the LAN only once the move is done", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    expect(t.paths).toEqual(["relay"]);
+    expect(t.shown()).toBe("relay");
+    channel(t, 1).frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    expect(await moving).toBe("moved");
+    expect(t.paths).toEqual(["relay", "lan"]);
+    t.client.stop();
+  });
+
+  it("keeps a liveness check answered while the LAN feed catches up", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network });
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    // The LAN's snapshot is ahead of the Cloud: the LAN's frames are held.
+    t.host.backend.feedSeq = 1;
+    channel(t, 1).frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    network.set("unknown");
+    await waitFor(() => sentOn(t, 1, "ping").length === 1);
+    channel(t, 1).frame({ type: "pong" });
+    await sleep(2100);
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    channel(t, 0).frame({
+      type: "host.event",
+      epoch: "e1",
+      event: { seq: 1, type: "workspace.removed", payload: { workspace_id: "w1" } },
+    });
+    expect(await moving).toBe("moved");
+    t.client.stop();
+  }, 5000);
+
+  it("reports a different host answering on the LAN while on the Cloud, and closes the Cloud", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.handlers["host.hello"] = () => hello({ host_id: "host-other" });
+    expect(await t.manager.moveToLocal()).toBe("stayed");
+    expect(t.client.state).toMatchObject({ status: "error", error: { code: "host_mismatch" } });
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+  });
+
+  it("ends a move when the client stops while it waits for requests", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.handlers["session.send"] = () => new Promise(() => {});
+    void t.client.sendMessage({ session_id: "s1", blocks: [{ type: "text", text: "hi" }] }).catch(() => {});
+    await waitFor(() => t.host.backend.count("session.send") === 1);
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => t.host.backend.count("host.hello") === 2); // greeted on the LAN, now waiting
+    t.client.stop();
+    expect(await moving).toBe("stayed");
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+    // Nothing is left held: the next connect works.
+    await live(t);
+    t.client.stop();
+  });
+
+  it("ends a move when the client stops after the switch", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    t.client.stop();
+    expect(await moving).toBe("stayed");
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+    t.host.backend.answerFeed = true;
+    await live(t);
+    t.client.stop();
+  });
+
+  it("ends a move when the manager is closed", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    t.manager.close();
+    expect(await moving).toBe("stayed");
+    await waitFor(() => t.cloud.openRelays.length === 0 && t.lan.openLinks.length === 0);
+    t.client.stop();
+  });
+
+  it("runs one move when the network changes and the app returns at once", async () => {
+    const network = new FakeNetwork("cellular");
+    const t = setup({ network });
+    await live(t);
+    network.set("wifi");
+    t.manager.foreground();
+    await waitFor(() => t.manager.path === "lan");
+    await sleep(30);
+    expect(t.lan.dials).toHaveLength(1);
+    expect(t.host.tunnels).toHaveLength(2); // the Cloud's and one on the LAN
+    t.client.stop();
+  });
+
+  it("neither loses nor repeats session events across the switch", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.client.attachSession("s1");
+    await waitFor(() => sentOn(t, 0, "session.subscribe").length === 1);
+    const cloudCh = channel(t, 0);
+    cloudCh.frame({ type: "snapshot", subscription_id: "sub-1", session_id: "s1", epoch: "e1", snapshot, event_seq: 1 });
+    cloudCh.frame({ type: "event", subscription_id: "sub-1", event: delta(2, "a") });
+    await waitFor(() => events(t).includes(2));
+
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "session.subscribe").length === 1);
+    expect(sentOn(t, 1, "session.subscribe")[0]).toMatchObject({ subscription_id: "sub-1", epoch: "e1", since_seq: 2 });
+    // The old path's session events are no longer taken: the LAN replays them.
+    cloudCh.frame({ type: "event", subscription_id: "sub-1", event: delta(3, "b") });
+    const lanCh = channel(t, 1);
+    lanCh.frame({
+      type: "replay",
+      subscription_id: "sub-1",
+      session_id: "s1",
+      epoch: "e1",
+      events: [delta(2, "a"), delta(3, "b"), delta(4, "c")],
+      high_water_seq: 4,
+    });
+    lanCh.frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    expect(await moving).toBe("moved");
+    lanCh.frame({ type: "event", subscription_id: "sub-1", event: delta(5, "d") });
+    await waitFor(() => events(t).includes(5));
+    expect(events(t)).toEqual([2, 3, 4, 5]);
+    // Never shown attaching again.
+    expect(t.frames.filter(([, f]) => f.type === "attaching")).toHaveLength(1);
+    t.client.stop();
+  });
+
+  it("neither loses nor repeats host feed events across the switch", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const cloudCh = channel(t, 0);
+    const feedEvent = (seq: number) => ({
+      type: "host.event" as const,
+      epoch: "e1",
+      event: { seq, type: "workspace.removed" as const, payload: { workspace_id: `w${seq}` } },
+    });
+    const seen = () => t.feed.map((u) => (u.type === "event" ? u.event.seq : "snap"));
+
+    // The LAN's snapshot is ahead of the Cloud: held until the Cloud caught up.
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    const lanCh = channel(t, 1);
+    t.host.backend.feedSeq = 2;
+    lanCh.frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    lanCh.frame(feedEvent(3));
+    await sleep(20);
+    expect(seen()).toEqual(["snap"]);
+    cloudCh.frame(feedEvent(1));
+    cloudCh.frame(feedEvent(2));
+    expect(await moving).toBe("moved");
+    await waitFor(() => seen().length === 4);
+    lanCh.frame(feedEvent(4));
+    await waitFor(() => seen().length === 5);
+    expect(seen()).toEqual(["snap", 1, 2, 3, 4]);
+    t.client.stop();
+  });
+
+  it("takes the LAN's snapshot as a new baseline when the Cloud never catches up", async () => {
+    const t = setup({ tuning: { handoverWaitMs: 50 } });
+    await onRelay(t);
+    t.host.backend.answerFeed = false;
+    const moving = t.manager.moveToLocal();
+    await waitFor(() => sentOn(t, 1, "host.subscribe").length === 1);
+    t.host.backend.feedSeq = 2;
+    channel(t, 1).frame({ type: "host.snapshot", ...t.host.backend.snapshot() });
+    expect(await moving).toBe("moved");
+    await waitFor(() => snapshots(t) === 2);
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    t.client.stop();
+  });
+
+  for (const failure of ["handshake_failed", "host_identity_mismatch"] as const) {
+    it(`reports ${failure} on the LAN while on the Cloud, and closes the Cloud`, async () => {
+      const t = setup();
+      await onRelay(t);
+      if (failure === "handshake_failed") t.garbled.add(t.listener!.address);
+      else t.lan.advertise(new FakeHost(t.host.hostId), "192.168.1.66");
+      expect(await t.manager.moveToLocal()).toBe("stayed");
+      expect(t.client.state.status).toBe("error");
+      expect(t.client.state.error?.code).toBe(failure);
+      expect(t.shown()).toBe("offline");
+      await waitFor(() => t.cloud.openRelays.length === 0);
+      await sleep(30);
+      expect(t.client.state.status).toBe("error"); // not retried behind the user's back
+    });
+  }
+
+  it("reports a refused device on the LAN while on the Cloud", async () => {
+    const t = setup({ onLan: false });
+    t.lan.leave();
+    await live(t);
+    t.lan.join();
+    t.lan.advertise(twinOf(t.host));
+    expect(await t.manager.moveToLocal()).toBe("stayed");
+    expect(t.client.state).toMatchObject({ status: "unauthenticated", error: { code: "device_refused" } });
+    await waitFor(() => t.cloud.openRelays.length === 0);
+  });
+
+  it("stays on the Cloud, quietly, when the host is not on the LAN", async () => {
+    const t = setup({ onLan: false });
+    await live(t);
+    expect(await t.manager.moveToLocal()).toBe("stayed");
+    expect(t.manager.path).toBe("relay");
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    t.client.stop();
+  });
+
+  it("does nothing on the LAN, on mobile data, or outside automatic mode", async () => {
+    const onLan = setup();
+    await live(onLan);
+    expect(await onLan.manager.moveToLocal()).toBe("skipped");
+    onLan.client.stop();
+
+    const network = new FakeNetwork("cellular");
+    const cellular = setup({ network });
+    await live(cellular);
+    expect(await cellular.manager.moveToLocal()).toBe("skipped");
+    expect(cellular.lan.discoveries).toBe(0);
+    cellular.client.stop();
+
+    const cloudOnly = setup({ mode: "cloud" });
+    await live(cloudOnly);
+    expect(await cloudOnly.manager.moveToLocal()).toBe("skipped");
+    cloudOnly.client.stop();
+  });
+
+  it("looks on the LAN at once when the app returns to the foreground", async () => {
+    const t = setup();
+    await onRelay(t);
+    t.manager.foreground();
+    await waitFor(() => t.manager.path === "lan");
+    expect(t.client.state.status).toBe("live");
+    t.client.stop();
+  });
+
+  it("looks on the LAN at once when the phone joins Wi-Fi", async () => {
+    const network = new FakeNetwork("cellular");
+    const t = setup({ network });
+    await live(t);
+    expect(t.manager.path).toBe("relay");
+    network.set("wifi");
+    await waitFor(() => t.manager.path === "lan");
+    expect(t.statuses).toEqual(["connecting", "handshaking", "live"]);
+    t.client.stop();
+  });
+
+  it("looks on the LAN periodically, less often after misses, again at once on a network change", async () => {
+    vi.useFakeTimers();
+    const network = new FakeNetwork("wifi");
+    const t = setup({ onLan: false, network, tuning: { probeIntervalMs: 1000 }, lanRetry: { baseMs: 500, maxMs: 4000 } });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.client.state.status).toBe("live");
+      expect(t.manager.path).toBe("relay");
+      expect(t.lan.discoveries).toBe(1); // the start race
+      const after = async (ms: number) => {
+        await vi.advanceTimersByTimeAsync(ms);
+        return t.lan.discoveries;
+      };
+      // One miss: every interval; then the LAN retry backoff, never more often.
+      expect(await after(800)).toBe(1);
+      expect(await after(200)).toBe(2); // ~1 s
+      expect(await after(1800)).toBe(2);
+      expect(await after(200)).toBe(3); // ~2 s later
+      expect(await after(3800)).toBe(3);
+      expect(await after(200)).toBe(4); // ~4 s later, the cap
+      // Not on mobile data.
+      network.set("cellular");
+      expect(await after(5000)).toBe(4);
+      // Back on Wi-Fi: at once, and every interval again.
+      network.set("wifi");
+      expect(await after(0)).toBe(5);
+      expect(await after(900)).toBe(5);
+      expect(await after(200)).toBe(6);
+      expect(t.manager.path).toBe("relay");
+    } finally {
+      t.client.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops looking on the LAN once closed", async () => {
+    vi.useFakeTimers();
+    const t = setup({ onLan: false, tuning: { probeIntervalMs: 1000 } });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.manager.path).toBe("relay");
+      t.client.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.lan.discoveries).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not look on the LAN while on it", async () => {
+    vi.useFakeTimers();
+    const t = setup({ tuning: { probeIntervalMs: 1000 } });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.manager.path).toBe("lan");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(t.lan.discoveries).toBe(1);
+    } finally {
+      t.client.stop();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("network changes", () => {
+  it("retries at once when the network changes while reconnecting, on the Cloud alone on mobile data", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network, backoff: { baseMs: 60_000, maxMs: 60_000 } });
+    await live(t);
+    t.lan.leave();
+    await waitFor(() => t.client.state.status === "reconnecting");
+    await sleep(30);
+    expect(t.client.state.status).toBe("reconnecting");
+    const [discoveries, dials] = [t.lan.discoveries, t.lan.dials.length];
+    network.set("cellular");
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("relay");
+    expect([t.lan.discoveries, t.lan.dials.length]).toEqual([discoveries, dials]);
+    t.client.stop();
+  });
+
+  it("skips the backoff when the network comes back", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network, backoff: { baseMs: 60_000, maxMs: 60_000 } });
+    await live(t);
+    t.cloud.down = true;
+    t.lan.leave();
+    await waitFor(() => t.client.state.status === "reconnecting");
+    await sleep(30);
+    expect(t.client.state.status).toBe("reconnecting");
+    t.cloud.down = false;
+    t.lan.join();
+    network.set("unknown");
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    t.client.stop();
+  });
+
+  it("checks the LAN connection when leaving Wi-Fi, and lands on the Cloud without trying the LAN", async () => {
+    vi.useFakeTimers();
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.manager.path).toBe("lan");
+      const [discoveries, dials] = [t.lan.discoveries, t.lan.dials.length];
+      // The phone left Wi-Fi: the LAN socket is dead but has not closed (the host never answers the ping).
+      network.set("cellular");
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(t.client.state.status).toBe("live");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.client.state.status).toBe("live");
+      expect(t.manager.path).toBe("relay");
+      expect(t.statuses).toEqual(["connecting", "handshaking", "live", "reconnecting", "handshaking", "live"]);
+      expect([t.lan.discoveries, t.lan.dials.length]).toEqual([discoveries, dials]);
+      expect(t.lan.openLinks).toHaveLength(0);
+    } finally {
+      t.client.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks a Cloud connection too when the network changes", async () => {
+    vi.useFakeTimers();
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network, onLan: false });
+    try {
+      t.client.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(t.manager.path).toBe("relay");
+      // Off Wi-Fi: the Cloud socket it carried may be dead (the host never answers the ping).
+      network.set("cellular");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(t.host.backend.channels[0]!.sent).toContainEqual({ op: "ping" });
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(t.statuses).toEqual(["connecting", "handshaking", "live", "reconnecting", "handshaking", "live"]);
+      expect(t.manager.path).toBe("relay");
+    } finally {
+      t.client.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops following the network once stopped", async () => {
+    const network = new FakeNetwork("wifi");
+    const t = setup({ network });
+    await live(t);
+    expect(network.watched).toBe(1);
+    t.client.stop();
+    expect(network.watched).toBe(0);
+  });
+});
+
 describe("local-only mode", () => {
   it("connects directly and never calls the Cloud", async () => {
     const t = setup({ mode: "local" });
@@ -354,6 +1145,63 @@ describe("local-only mode", () => {
     expect(t.cloud.http).toEqual([]);
     t.client.stop();
   });
+});
+
+describe("a ticket asked for ahead of time", () => {
+  it("is handed out once, and only while young", async () => {
+    const t = setup({ mode: "cloud" });
+    let now = 1_000;
+    const fresh = prefetchTicket(t.cloudClient, t.host.hostId, () => now);
+    await waitFor(() => tickets(t) === 1); // asked at once
+    now += PREFETCHED_TICKET_MAX_AGE_MS - 1;
+    expect(await fresh()).toMatchObject({ ticket: "ticket-1" });
+    expect(fresh()).toBeNull();
+    const stale = prefetchTicket(t.cloudClient, t.host.hostId, () => now);
+    now += PREFETCHED_TICKET_MAX_AGE_MS;
+    expect(stale()).toBeNull();
+  });
+
+  it("is used by the first relay connection only", async () => {
+    let provider: TicketSource | null = null;
+    const t = setup({ mode: "cloud", ticket: () => provider?.() ?? null });
+    provider = prefetchTicket(t.cloudClient, t.host.hostId);
+    await waitFor(() => tickets(t) === 1);
+    await live(t);
+    expect(tickets(t)).toBe(1); // the prefetched one
+    t.cloud.cut();
+    await waitFor(() => t.client.state.status === "live" && tickets(t) === 2);
+    t.client.stop();
+  });
+
+  it("a prefetch that failed: the relay asks for its own", async () => {
+    const t = setup({ mode: "cloud", ticket: () => Promise.reject(new Error("offline then")) });
+    await live(t);
+    expect(tickets(t)).toBe(1);
+    t.client.stop();
+  });
+});
+
+describe("stopping a connect through the Cloud", () => {
+  const cases: [string, SetupOptions][] = [
+    ["Cloud only", { mode: "cloud" }],
+    ["Automatic on mobile data", { network: new FakeNetwork("cellular") }],
+    ["Automatic, racing the LAN", { tuning: { lanHeadStartMs: 1 } }],
+  ];
+  for (const [name, opts] of cases) {
+    it(`${name}: closes the relay socket before the Mac joins`, async () => {
+      const t = setup(opts);
+      t.holdLan();
+      t.cloud.holdReady = true;
+      t.client.start();
+      await waitFor(() => t.cloud.sockets.length === 1 && t.cloud.sockets[0]!.readyState === 1);
+      t.client.stop();
+      await waitFor(() => t.cloud.sockets[0]!.readyState === 3);
+      t.cloud.holdReady = false;
+      await sleep(20);
+      expect(t.cloud.relays).toHaveLength(0);
+      expect(t.host.tunnels).toHaveLength(0);
+    });
+  }
 });
 
 describe("cloud-only mode", () => {
@@ -400,19 +1248,13 @@ describe("path changes", () => {
     t.client.stop();
   });
 
-  it("stays on a healthy relay when the LAN comes back, and prefers the LAN after a reconnect", async () => {
+  it("prefers the LAN after a relay reconnect", async () => {
     const t = setup({ lanRetry: { baseMs: 1, maxMs: 1 } });
     t.lan.leave();
     await live(t);
     expect(t.manager.path).toBe("relay");
 
     t.lan.join(); // back on the same Wi-Fi
-    await sleep(50);
-    expect(t.manager.path).toBe("relay");
-    expect(t.lan.discoveries).toBe(1);
-    expect(await t.client.request("workspace.list", {})).toEqual([]);
-    expect(t.lan.discoveries).toBe(1);
-
     t.cloud.cut();
     await waitFor(() => t.client.state.status === "live" && t.manager.path === "lan");
     expect(t.paths).toEqual(["relay", "lan"]);
@@ -420,7 +1262,7 @@ describe("path changes", () => {
     t.client.stop();
   });
 
-  it("does not look on the LAN at every relay reconnect", async () => {
+  it("looks on the LAN at every relay reconnect, alongside the Cloud", async () => {
     const t = setup({ onLan: false, lanRetry: { baseMs: 60_000, maxMs: 60_000 } });
     await live(t);
     for (let i = 0; i < 3; i++) {
@@ -428,7 +1270,8 @@ describe("path changes", () => {
       t.cloud.cut();
       await waitFor(() => t.client.state.status === "live" && tickets(t) === before + 1);
     }
-    expect(t.lan.discoveries).toBe(1);
+    expect(t.lan.discoveries).toBe(4);
+    expect(t.manager.path).toBe("relay");
     t.client.stop();
   });
 

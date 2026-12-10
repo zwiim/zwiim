@@ -1,4 +1,5 @@
-import { relayCloseError, type CloudClient } from "../remote/cloud";
+import { ZwiimClientError } from "../client/errors";
+import { relayCloseError, type CloudClient, type TicketSource } from "../remote/cloud";
 import { decodeKey } from "../remote/keys";
 import { connectTunnel, type Tunnel } from "../remote/tunnel";
 import { TunnelTransport } from "./tunneled";
@@ -20,6 +21,8 @@ export interface RelayTransportOptions {
   timeoutMs?: number;
   /** Ticket + relay + Noise handshake budget. */
   connectTimeoutMs?: number;
+  /** A ticket asked for ahead of time, tried before asking for one; a failed one is replaced. */
+  ticket?: TicketSource | null;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -41,6 +44,9 @@ export class RelayTransport extends TunnelTransport {
   private readonly hostKey: Uint8Array;
   private readonly deviceSecret: Uint8Array;
   private readonly connectTimeoutMs: number;
+  private readonly prefetched: TicketSource | null;
+  /** Stops the tunnel being opened, wherever it is. */
+  private opening: AbortController | null = null;
 
   constructor(options: RelayTransportOptions) {
     super(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -49,23 +55,62 @@ export class RelayTransport extends TunnelTransport {
     this.hostKey = pinnedKey(options.hostStaticPubkey);
     this.deviceSecret = deviceSecret(options.deviceSecret);
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    this.prefetched = options.ticket ?? null;
   }
 
-  /** A fresh ticket, a relay socket, and the handshake. */
+  /** A fresh ticket, a relay socket, and the handshake; `close()` stops it at any step. */
   protected async openTunnel(): Promise<Tunnel> {
     const deadline = Date.now() + this.connectTimeoutMs;
-    const { ticket } = await this.cloud.ticket(this.hostId);
-    const channel = await this.cloud.dial(ticket);
-    return connectTunnel(
-      channel,
-      {
-        hostId: this.hostId,
-        deviceSecret: this.deviceSecret,
-        hostStaticPubkey: this.hostKey,
-        timeoutMs: Math.max(1, deadline - Date.now()),
-      },
-      relayCloseError,
-    );
+    const opening = new AbortController();
+    this.opening = opening;
+    const { signal } = opening;
+    const closed = () => new ZwiimClientError("network", "Transport closed");
+    try {
+      const ask = () => this.cloud.ticket(this.hostId, "control", { signal });
+      const prefetched = this.prefetched?.();
+      // A ticket asked for ahead of time is not waited for once stopped.
+      const stopped = new Promise<never>((_, reject) => {
+        if (signal.aborted) reject(closed());
+        signal.addEventListener("abort", () => reject(closed()), { once: true });
+      });
+      stopped.catch(() => {});
+      const { ticket } = await (prefetched
+        ? Promise.race([prefetched.catch((e: unknown) => (signal.aborted ? Promise.reject(e) : ask())), stopped])
+        : ask());
+      if (signal.aborted) throw closed();
+      const channel = await this.cloud.dial(ticket, { signal });
+      if (signal.aborted) {
+        channel.close();
+        throw closed();
+      }
+      const stop = () => channel.close();
+      signal.addEventListener("abort", stop, { once: true });
+      try {
+        return await connectTunnel(
+          channel,
+          {
+            hostId: this.hostId,
+            deviceSecret: this.deviceSecret,
+            hostStaticPubkey: this.hostKey,
+            timeoutMs: Math.max(1, deadline - Date.now()),
+          },
+          relayCloseError,
+        );
+      } finally {
+        signal.removeEventListener("abort", stop);
+      }
+    } catch (e) {
+      throw signal.aborted ? closed() : e;
+    } finally {
+      if (this.opening === opening) this.opening = null;
+    }
+  }
+
+  /** Close the tunnel, or stop the one being opened. */
+  override close(): void {
+    this.opening?.abort();
+    this.opening = null;
+    super.close();
   }
 }
 
