@@ -302,9 +302,19 @@ impl Connectors {
             Err(e) => {
                 // A registered client the server won't take a code from, like
                 // one kept without the secret it was issued or one the server
-                // dropped, is registered anew by the next sign-in.
-                if client.kind == RegistrationKind::Dcr {
-                    self.forget_client(&found.issuer, &client.client_id).await;
+                // dropped, is registered anew by the next sign-in. A server
+                // that didn't answer says nothing about the client.
+                if matches!(e, OauthError::TokenRefused(_)) && client.kind == RegistrationKind::Dcr
+                {
+                    let forgotten = oauth::forget_client_registration(
+                        &self.db,
+                        &found.issuer,
+                        &client.client_id,
+                    )
+                    .await;
+                    if let Err(e) = forgotten {
+                        tracing::warn!("[connectors] couldn't forget a refused client: {e}");
+                    }
                 }
                 return Err(e);
             }
@@ -361,20 +371,6 @@ impl Connectors {
             .await
             .map_err(internal)?;
         Ok(true)
-    }
-
-    /// Forgets `issuer`'s registered client if it is still `client_id`.
-    async fn forget_client(&self, issuer: &str, client_id: &str) {
-        let forgotten = match oauth::registration(&self.db, issuer).await {
-            Ok(Some(stored)) if stored.client_id == client_id => {
-                oauth::forget_registration(&self.db, issuer).await
-            }
-            Ok(_) => Ok(()),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = forgotten {
-            tracing::warn!("[connectors] couldn't forget {issuer}'s client: {e}");
-        }
     }
 
     /// Says on connector `id` why its sign-in didn't finish, keeping its

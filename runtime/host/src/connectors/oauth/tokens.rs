@@ -116,16 +116,18 @@ pub async fn exchange(
         .await
         .map_err(|(e, reason)| {
             let asked = "the sign-in server couldn't be asked";
-            OauthError::Token(match (e, reason) {
-                (RefreshError::Refused, Some(reason)) => {
-                    format!("the sign-in server didn't accept the sign-in: {reason}")
-                }
+            match (e, reason) {
+                (RefreshError::Refused, Some(reason)) => OauthError::TokenRefused(format!(
+                    "the sign-in server didn't accept the sign-in: {reason}"
+                )),
                 (RefreshError::Refused, None) => {
-                    "the sign-in server didn't accept the sign-in".into()
+                    OauthError::TokenRefused("the sign-in server didn't accept the sign-in".into())
                 }
-                (RefreshError::Failed(why), Some(reason)) => format!("{asked}: {why} ({reason})"),
-                (RefreshError::Failed(why), None) => format!("{asked}: {why}"),
-            })
+                (RefreshError::Failed(why), Some(reason)) => {
+                    OauthError::Token(format!("{asked}: {why} ({reason})"))
+                }
+                (RefreshError::Failed(why), None) => OauthError::Token(format!("{asked}: {why}")),
+            }
         })
 }
 

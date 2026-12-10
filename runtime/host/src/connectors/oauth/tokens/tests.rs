@@ -378,6 +378,14 @@ async fn a_refused_code_says_what_the_server_said() {
         "the sign-in server couldn't be asked: it answered 503 Service Unavailable \
          (temporarily_unavailable)"
     );
+    // Only a refusal says something about the client.
+    let (egress, endpoint) = token_endpoint(400, "{}".into()).await;
+    let refused = exchange(&egress, &client(), &endpoint, "c", "v", "r", "r").await;
+    assert!(matches!(refused, Err(OauthError::TokenRefused(_))));
+    let (egress, endpoint) = token_endpoint(503, "{}".into()).await;
+    let down = exchange(&egress, &client(), &endpoint, "c", "v", "r", "r").await;
+    assert!(matches!(down, Err(OauthError::Token(_))));
+    assert_eq!(down.unwrap_err().code(), refused.unwrap_err().code());
     let long = format!(r#"{{"error":"{}"}}"#, "x".repeat(1000));
     assert!(exchanged(400, &long).await.chars().count() < 300);
 }

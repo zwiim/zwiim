@@ -23,7 +23,8 @@ pub use metadata::{
 };
 pub use pkce::{new_state, Pkce};
 pub use registration::{
-    forget_registration, registration, save_registration, Registration, RegistrationKind,
+    forget_client_registration, forget_registration, registration, save_registration, Registration,
+    RegistrationKind,
 };
 pub use source::{OauthSource, TokenCell};
 pub(crate) use tokens::token_values;
@@ -54,6 +55,10 @@ pub enum OauthError {
     ClientNeeded,
     #[error("{0}")]
     Token(String),
+    /// The token endpoint said no to the client or the code, as opposed to
+    /// not answering: the client may be one the server no longer takes.
+    #[error("{0}")]
+    TokenRefused(String),
     #[error("{0}")]
     Discovery(String),
     #[error("the credential store is unavailable: {0}")]
@@ -71,7 +76,7 @@ impl OauthError {
             Self::Denied => "oauth_denied",
             Self::Timeout => "oauth_timeout",
             Self::ClientNeeded => "oauth_client_needed",
-            Self::Token(_) => "oauth_token",
+            Self::Token(_) | Self::TokenRefused(_) => "oauth_token",
             Self::Discovery(_) => "oauth_discovery",
             Self::StoreUnavailable(_) => "credential_store_unavailable",
             Self::Internal(_) => "internal",

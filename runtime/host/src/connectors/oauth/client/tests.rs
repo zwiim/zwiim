@@ -2,7 +2,7 @@
 //! database and keychain stand-ins.
 
 use super::super::callback::CALLBACK_PATH;
-use super::super::registration::forget_registration;
+use super::super::registration::{forget_client_registration, forget_registration};
 use super::super::support::{rig, Rig};
 use super::*;
 use crate::connectors::credentials::MemorySecrets;
@@ -411,4 +411,25 @@ fn the_client_proves_itself_as_the_mcp_sdk_would() {
             "secret {secret}, listed {methods:?}, registered {registered:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_refused_client_is_forgotten_only_while_it_is_the_issuers() {
+    let c = choosing().await;
+    let first = c.choose(REDIRECT, None).await.unwrap();
+    let issuer = &c.metadata.issuer;
+    // Another sign-in registered meanwhile: its client stays.
+    let other = c
+        .choose("http://127.0.0.1:41002/oauth/callback", None)
+        .await
+        .unwrap();
+    forget_client_registration(&c.db.conn, issuer, &first.client_id)
+        .await
+        .unwrap();
+    let kept = registration(&c.db.conn, issuer).await.unwrap().unwrap();
+    assert_eq!(kept.client_id, other.client_id);
+    forget_client_registration(&c.db.conn, issuer, &other.client_id)
+        .await
+        .unwrap();
+    assert!(registration(&c.db.conn, issuer).await.unwrap().is_none());
 }

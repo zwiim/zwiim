@@ -5,7 +5,8 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +82,22 @@ pub async fn save_registration(
     .insert(&txn)
     .await?;
     txn.commit().await?;
+    Ok(())
+}
+
+/// Forgets the client registered for `issuer` if it is still `client_id`;
+/// none, or another, is fine.
+pub async fn forget_client_registration(
+    conn: &DatabaseConnection,
+    issuer: &str,
+    client_id: &str,
+) -> Result<(), StoreError> {
+    oauth_registration::Entity::delete_many()
+        .filter(oauth_registration::Column::Issuer.eq(issuer))
+        .filter(oauth_registration::Column::RedirectKind.eq(LOOPBACK))
+        .filter(oauth_registration::Column::ClientId.eq(client_id))
+        .exec(conn)
+        .await?;
     Ok(())
 }
 
