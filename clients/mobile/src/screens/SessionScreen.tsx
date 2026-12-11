@@ -50,6 +50,7 @@ import {
   type SessionView,
   waitingText,
   waitingTranscript,
+  type AgentUiCard as AgentUiCardInfo,
 } from "@zwiim/sdk";
 import { pickFiles, pickPhotos } from "../attachments/native";
 import { keepForkedFiles, takeForkedFiles, UPLOAD_FAILED_MESSAGE } from "../attachments/pending";
@@ -129,6 +130,7 @@ import { RequestCard, RequestSheet } from "./requests";
 import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionControls";
 import { PrPill } from "./PrPanel";
 import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
+import { AgentUiCard } from "../agent-ui/card";
 import { SessionStrip } from "./SessionStrip";
 import { WorkspaceTree } from "./workspaces";
 import { COPY, MS_PER_SECOND, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
@@ -746,10 +748,13 @@ const Live = memo(function Live({
   const openLinked = (id: string) => nav.push("Session", { session_id: id });
   // The same, for a session the Host's feed may not list yet.
   const openForked = (id: string) => nav.push("Session", { session_id: id, started: true });
+  // A working tool an agent showed, on the whole phone.
+  const openUi = (card: AgentUiCardInfo) =>
+    nav.push("AgentUi", { session_id, surface_id: card.surface_id, shown_at: card.shown_at, title: card.title });
   // The handlers are only called on a press, after a commit.
-  const latest = useRef({ onTool, openSent, openImage, askReset, pickFork, retryTurn, retryInNewChat, openStarted, openLinked });
+  const latest = useRef({ onTool, openSent, openImage, askReset, pickFork, retryTurn, retryInNewChat, openStarted, openLinked, openUi });
   useLayoutEffect(() => {
-    latest.current = { onTool, openSent, openImage, askReset, pickFork, retryTurn, retryInNewChat, openStarted, openLinked };
+    latest.current = { onTool, openSent, openImage, askReset, pickFork, retryTurn, retryInNewChat, openStarted, openLinked, openUi };
   });
   const [actions] = useState(() => ({
     onTool: (tool: ToolItem) => latest.current.onTool(tool),
@@ -761,6 +766,7 @@ const Live = memo(function Live({
     retryInNewChat: () => latest.current.retryInNewChat(),
     openStarted: (id: string) => latest.current.openStarted(id),
     openLinked: (id: string) => latest.current.openLinked(id),
+    openUi: (card: AgentUiCardInfo) => latest.current.openUi(card),
   }));
   const hasWorkspace = workspace_id !== null;
   const canFork = hasWorkspace && offersFork(connection?.compat ?? null);
@@ -793,6 +799,7 @@ const Live = memo(function Live({
             onFork={canFork ? actions.pickFork : undefined}
             forkDisabled={forkDisabled}
             continued={continues && row.key === firstUserKey ? { continues, onOpenSession: actions.openLinked } : undefined}
+            agentUi={{ sessionId: session_id, onExpand: actions.openUi }}
             unreachable={{
               agentName,
               online: connected,
@@ -805,7 +812,7 @@ const Live = memo(function Live({
         </View>
       );
     },
-    [actions, toolFile, fileOf, onOpenFile, hasWorkspace, resettable, canFork, forkDisabled, running, connected, agentName, hostName, continues, firstUserKey],
+    [actions, toolFile, fileOf, onOpenFile, hasWorkspace, resettable, canFork, forkDisabled, running, connected, agentName, hostName, continues, firstUserKey, session_id],
   );
 
   const nowBar = (tick: number) => {
@@ -1227,6 +1234,7 @@ function Row({
   forkDisabled,
   continued,
   unreachable,
+  agentUi,
 }: {
   row: TranscriptRow;
   onTool(tool: ToolItem): void;
@@ -1241,6 +1249,8 @@ function Row({
   forkDisabled?: string | null;
   /** Set on the first message of a session that continues a plan: it shows as a card. */
   continued?: { continues: PlanContinues; onOpenSession(id: string): void };
+  /** What an Agent UI card needs: its session, and opening it full screen. Only the transcript's top level has one. */
+  agentUi?: { sessionId: string; onExpand(card: AgentUiCardInfo): void };
   /** What the can't-reach card needs; only the transcript's top level has one. */
   unreachable?: {
     agentName: string;
@@ -1319,6 +1329,8 @@ function Row({
           )}
         />
       );
+    case "ui":
+      return agentUi ? <AgentUiCard sessionId={agentUi.sessionId} card={row.card} onExpand={() => agentUi.onExpand(row.card)} /> : null;
     case "image":
       return <AgentImageChip image={row.image} onPress={onOpenImage && (() => onOpenImage(row.image.path))} />;
     case "error":
