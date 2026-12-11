@@ -53,7 +53,7 @@ export const WideList = forwardRef(WideListInner) as <T>(
 
 const LINE_HEIGHT = type.mono.lineHeight;
 
-function syntaxColor(kind: SyntaxKind, theme: Palette): string {
+export function syntaxColor(kind: SyntaxKind, theme: Palette): string {
   switch (kind) {
     case "keyword":
       return theme.syntax.keyword;

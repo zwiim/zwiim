@@ -33,62 +33,18 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-
-export interface ChartSpec {
-  kind: "bar" | "line" | "area" | "pie" | "donut" | "scatter" | "radar";
-  title?: string;
-  x: string;
-  series: { field: string; label?: string }[];
-  format?: "number" | "currency" | "percent";
-  currency?: string;
-  stacked?: boolean;
-}
-
-export const CHART_KINDS: readonly ChartSpec["kind"][] = ["bar", "line", "area", "pie", "donut", "scatter", "radar"];
+import { chartPoints, formatValue, type ChartPoint, type ChartSpec } from "@zwiim/agent-ui";
 
 /** Series colors, in order, from DESIGN.md's palette tokens. */
 const COLORS = ["var(--brand)", "var(--done)", "var(--merged)", "var(--warn)", "var(--muted-foreground)"];
 
-/** A number in the chart's format; `compact` for axis ticks (₹1.2L, 80K). */
-export function formatValue(spec: Pick<ChartSpec, "format" | "currency">, locale: string, compact = false): (v: unknown) => string {
-  const options: Intl.NumberFormatOptions = compact ? { notation: "compact", maximumFractionDigits: 1 } : {};
-  if (spec.format === "percent") Object.assign(options, { style: "percent" });
-  else if (spec.format === "currency" && spec.currency) {
-    Object.assign(options, { style: "currency", currency: spec.currency, maximumFractionDigits: compact ? 1 : 0 });
-  } else if (!compact) Object.assign(options, { maximumFractionDigits: 2 });
-  let format: Intl.NumberFormat;
-  try {
-    format = new Intl.NumberFormat(locale, options);
-  } catch {
-    format = new Intl.NumberFormat(locale);
-  }
-  return (v) => (typeof v === "number" && Number.isFinite(v) ? format.format(v) : "—");
-}
-
-const num = (v: unknown): number | null => {
-  if (v === null || v === undefined || v === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-};
-
-type Point = { x: string; xValue: number | null } & Record<string, number | string | null>;
-
 export function Chart({ spec, data, locale }: { spec: ChartSpec; data: unknown; locale: string }) {
   const titleId = useId();
-  const rows = (Array.isArray(data) ? data : []).filter(
-    (r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r),
-  );
-  const series = (Array.isArray(spec.series) ? spec.series : []).filter((s) => s && typeof s.field === "string");
-  // Keys are ours (s0, s1…), never a field name an agent chose, so they are safe in CSS and in recharts.
-  const keys = series.map((_, i) => `s${i}`);
+  const { series, points } = chartPoints(spec, data);
+  const keys = series.map((s) => s.key);
   const config: ChartConfig = Object.fromEntries(
-    series.map((s, i) => [keys[i]!, { label: s.label ?? s.field, color: COLORS[i % COLORS.length] }]),
+    series.map((s, i) => [s.key, { label: s.label, color: COLORS[i % COLORS.length] }]),
   );
-  const points: Point[] = rows.map((row) => ({
-    x: row[spec.x] === undefined || row[spec.x] === null ? "" : String(row[spec.x]),
-    xValue: num(row[spec.x]),
-    ...Object.fromEntries(series.map((s, i) => [keys[i]!, num(row[s.field])])),
-  }));
   const full = formatValue(spec, locale);
   const short = formatValue(spec, locale, true);
   const empty = points.length === 0 || series.length === 0;
@@ -119,7 +75,7 @@ const TOOLTIP_CURSOR = { strokeWidth: 1 };
 
 function draw(
   spec: ChartSpec,
-  points: Point[],
+  points: ChartPoint[],
   keys: string[],
   config: ChartConfig,
   full: (v: unknown) => string,
@@ -268,7 +224,7 @@ function DataTable({
   full,
 }: {
   spec: ChartSpec;
-  points: Point[];
+  points: ChartPoint[];
   keys: string[];
   config: ChartConfig;
   full: (v: unknown) => string;

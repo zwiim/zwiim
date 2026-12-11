@@ -10,6 +10,8 @@ import {
   moveInLayout,
   stepTarget,
   type AgentType,
+  type AgentUiEvent,
+  type AgentUiOpened,
   type CloneStart,
   type ConnectionMode,
   type GithubRepoPage,
@@ -36,6 +38,7 @@ import {
   type WorkspaceInfo,
   type WorkspaceLayout,
 } from "@zwiim/sdk";
+import type { SurfaceAction } from "@zwiim/agent-ui";
 import type { HostEntry } from "../account/hosts";
 import type { Preferences, SecureStore } from "../platform/capabilities";
 import { settleClones } from "./clone";
@@ -104,6 +107,8 @@ export class CurrentHost {
   /** Clones started here with `choose`: the first one done becomes the selection. */
   readonly #chosen = new Set<string>();
   #unwatch: (() => void) | null = null;
+  /** Who hears this host's Agent UI events, whichever connection is open. */
+  readonly #agentUi = new Set<(event: AgentUiEvent) => void>();
 
   constructor(deps: CurrentHostDeps) {
     this.#deps = deps;
@@ -157,7 +162,14 @@ export class CurrentHost {
     }
     if (run !== this.#run) return connection.close();
     this.#connection = connection;
-    this.#unwatch = connection.store.subscribe(() => this.#settleClones());
+    const stopClones = connection.store.subscribe(() => this.#settleClones());
+    const stopAgentUi = connection.onAgentUi((event) => {
+      for (const l of [...this.#agentUi]) l(event);
+    });
+    this.#unwatch = () => {
+      stopClones();
+      stopAgentUi();
+    };
     connection.subscribe((view) => this.#onView(run, view));
     this.#set({ view: connection.view, store: connection.store });
     connection.connect();
@@ -300,6 +312,22 @@ export class CurrentHost {
    */
   async stopSession(session_id: string): Promise<void> {
     await this.#opened().stopSession(session_id);
+  }
+
+  /** An Agent UI surface as the agent last set it. */
+  openAgentUi(session_id: string, surface_id: string): Promise<AgentUiOpened> {
+    return this.#opened().openAgentUi(session_id, surface_id);
+  }
+
+  /** A button's event in an Agent UI surface, for the chat's agent. Never retried. */
+  sendAgentUiAction(session_id: string, surface_id: string, action: SurfaceAction): Promise<void> {
+    return this.#opened().sendAgentUiAction(session_id, surface_id, action);
+  }
+
+  /** Every Agent UI event from this host, across reconnects and host switches; returns the way to stop. */
+  onAgentUi(listener: (event: AgentUiEvent) => void): () => void {
+    this.#agentUi.add(listener);
+    return () => this.#agentUi.delete(listener);
   }
 
   /**

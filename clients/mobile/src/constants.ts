@@ -8,6 +8,8 @@
 export const COPY = {
   back: "Back",
   cancel: "Cancel",
+  /** An Agent UI picker with nothing chosen yet. */
+  choose: "Choose…",
   checkAgain: "Check again",
   close: "Close",
   continueWithGoogle: "Continue with Google",

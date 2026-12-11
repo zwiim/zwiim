@@ -6,8 +6,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { Node, SurfaceContext, type SurfaceAction } from "./components";
-import { applyMessages, setPointer } from "./store";
-import type { A2uiMessage, SurfaceState } from "./types";
+import { type A2uiMessage, applyMessages, setPointer, type SurfaceState } from "@zwiim/agent-ui";
 
 export type { SurfaceAction };
 

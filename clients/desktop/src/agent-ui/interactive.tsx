@@ -9,10 +9,18 @@ import { Carousel as CarouselRoot, CarouselContent, CarouselItem, CarouselNext, 
 import { Switch as ZwiimSwitch } from "@/components/ui/switch";
 import { Tooltip as ZwiimTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { childNodes, failedChecks, Node, pointerOf, Problems, useSurface } from "./components";
-import { asBoolean, displayValue } from "./functions";
-import { resolve } from "./store";
-import type { A2uiComponent, Scope } from "./types";
+import { Node, Problems, useSurface } from "./components";
+import {
+  type A2uiComponent,
+  asBoolean,
+  childNodes,
+  displayValue,
+  failedChecks,
+  pointerOf,
+  ratingOf,
+  resolve,
+  type Scope,
+} from "@zwiim/agent-ui";
 
 type PartProps = { c: A2uiComponent; scope?: Scope; depth: number };
 
@@ -43,10 +51,7 @@ export function Switch({ c, scope }: PartProps) {
 export function Rating({ c, scope }: PartProps) {
   const { state, setValue } = useSurface();
   const pointer = pointerOf(c.value, scope);
-  const maxRaw = typeof c.max === "number" ? Math.round(c.max) : 5;
-  const max = Math.min(Math.max(maxRaw, 1), 10);
-  const raw = Number(resolve(c.value, state, scope));
-  const value = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), max) : 0;
+  const { max, value } = ratingOf(resolve(c.value, state, scope), c.max);
   const label = displayValue(resolve(c.label, state, scope) ?? "");
   const stars = Array.from({ length: max }, (_, i) => i + 1);
   const star = (n: number) => (

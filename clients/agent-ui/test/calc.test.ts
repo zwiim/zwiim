@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CalcError, evalCalc, parseCalc } from "@/agent-ui/calc";
-import { A2uiEvalError, callFunction } from "@/agent-ui/functions";
+import { CalcError, evalCalc, parseCalc } from "../src/calc";
+import { A2uiEvalError, callFunction } from "../src/functions";
 
 // Reads with node fs, as design-lint.test.ts does; the package has no Node types.
 declare const process: { cwd(): string };

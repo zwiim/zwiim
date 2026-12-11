@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { displayValue, A2uiEvalError } from "@/agent-ui/functions";
-import { applyMessages, createSurfaceState, getPointer, resolve, setPointer } from "@/agent-ui/store";
-import type { A2uiComponent, SurfaceState } from "@/agent-ui/types";
+import { displayValue, A2uiEvalError } from "../src/functions";
+import { applyMessages, createSurfaceState, getPointer, resolve, setPointer } from "../src/store";
+import type { A2uiComponent, SurfaceState } from "../src/types";
 
 // Reads with node fs, as design-lint.test.ts does; the package has no Node types.
 declare const process: { cwd(): string };
@@ -100,6 +100,26 @@ describe("surface store", () => {
   it("fills a formatString from the data", () => {
     const state = fresh();
     expect(resolve({ "@call": "formatString", args: { value: "For ${/years} years" } }, state)).toBe("For 10 years");
+  });
+
+  it("reads an agent's long unclosed template or address quickly", () => {
+    const state = fresh();
+    const started = Date.now();
+    const template = "${{".repeat(1) + "${{|".repeat(20_000);
+    expect(resolve({ "@call": "formatString", args: { value: template } }, state)).toBe(template);
+    const address = "!@!" + ".!".repeat(20_000) + "@";
+    expect(resolve({ "@call": "email", args: { value: address } }, state)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("checks an email address", () => {
+    const state = fresh();
+    const email = (value: string) => resolve({ "@call": "email", args: { value } }, state);
+    expect(email("ana@example.com")).toBe(true);
+    expect(email("ana@mail.example.co.in")).toBe(true);
+    expect(email("ana@example")).toBe(false);
+    expect(email("ana example@x.com")).toBe(false);
+    expect(email("a@b@c.com")).toBe(false);
   });
 
   it("shows a dash for a cleared field, not a wrong total", () => {

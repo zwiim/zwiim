@@ -24,6 +24,7 @@ import {
   turnGroups,
   zwiimTool,
   type AgentImage,
+  type AgentUiCard,
   type AttachmentBlock,
   type ChangedFile,
   type FileDiff,
@@ -102,6 +103,8 @@ export type TranscriptRow =
   /** The agent could not reach its provider: the card offers to try again. */
   | { type: "unreachable"; key: string; message: string }
   | { type: "image"; key: string; image: AgentImage }
+  /** A working tool the agent showed (Agent UI): its surface, drawn on the phone. */
+  | { type: "ui"; key: string; card: AgentUiCard }
   | { type: "footer"; key: string; text: string; stopped: boolean; files: ChangedFile[]; fork: TurnFork | null };
 
 /** A row a run folds: a tool call or a sub-agent. */
@@ -608,6 +611,7 @@ export function transcriptBuilder(): (view: SessionView | undefined, retry?: boo
     const lateTurns = new Set(Object.keys(view.live.subagents ?? {}).flatMap((id) => launches.get(id) ?? []));
     const inputs = [
       ...turnInputs,
+      view.agentUi,
       background,
       shownLive,
       busy,
@@ -628,6 +632,9 @@ export function transcriptBuilder(): (view: SessionView | undefined, retry?: boo
     // A run of tool calls and sub-agents across the history's end and the live turn folds as one.
     const joined = folds(kept.pieces.at(-1)) && folds(live[0]);
     const rows = joined ? fold([...kept.pieces, ...live]) : [...kept.rows, ...fold(live)];
+    // A card whose turn the history lacks yet came in the turn shown live: it goes after it.
+    const placed = new Set(turns.map((t) => t.turn_id));
+    rows.push(...uiRows((view.agentUi ?? []).filter((c) => c.after_turn !== null && !placed.has(c.after_turn))));
     if (view.lastError) {
       const unreachable = retry && view.lastError.code === "agent_unreachable";
       rows.push({ type: unreachable ? "unreachable" : "error", key: unreachable ? `last-error-${view.errorSerial}` : "last-error", message: view.lastError.message });
@@ -664,23 +671,47 @@ function historyPieces(
   // Under each answered prompt: how long it ran, when it ended, what it changed.
   const answered = turnGroups(turns);
   const groups = new Map(answered.map((g) => [g.end, g]));
-  const pieces: Piece[] = [];
+  const cards = cardsByReply(view.agentUi ?? [], turns);
+  const pieces: Piece[] = uiRows(cards.get(-1) ?? []);
   turns.forEach((turn, i) => {
     const last = i === turns.length - 1 && !shownLive;
     const live = lateTurns.has(i) ? view.live : undefined;
     pieces.push(...historyRows(turn, turns[i - 1], background, !(last && busy), live));
     const g = groups.get(i);
     // The agent may still be answering the history's last prompt.
-    if (!g || (last && busy)) return;
-    const time = [g.durationMs !== null ? turnDuration(g.durationMs) : "", g.completedAt ? clockTime(g.completedAt) : ""];
-    const stop = last ? stopped : null;
-    const text = [stop, ...time].filter(Boolean).join(" · ");
-    const from = forkTurnOf(turns, g);
-    const fork = from && { turn_id: from.turn_id, targets: from.fork_targets!, older: g !== answered.at(-1) };
-    pieces.push({ type: "footer", key: `footer:${turn.turn_id}`, text, stopped: !!stop, files: g.files, fork });
+    if (g && !(last && busy)) {
+      const time = [g.durationMs !== null ? turnDuration(g.durationMs) : "", g.completedAt ? clockTime(g.completedAt) : ""];
+      const stop = last ? stopped : null;
+      const text = [stop, ...time].filter(Boolean).join(" · ");
+      const from = forkTurnOf(turns, g);
+      const fork = from && { turn_id: from.turn_id, targets: from.fork_targets!, older: g !== answered.at(-1) };
+      pieces.push({ type: "footer", key: `footer:${turn.turn_id}`, text, stopped: !!stop, files: g.files, fork });
+    }
+    pieces.push(...uiRows(cards.get(i) ?? []));
   });
   return pieces;
 }
+
+/**
+ * The cards each reply ends with, by the index of its last turn: a card goes
+ * after the whole reply its turn is in, so one shown mid-reply sits after it.
+ * `-1` holds the cards shown before every turn. A card whose turn isn't in
+ * `turns` is left out (it belongs to the turn shown live).
+ */
+function cardsByReply(cards: readonly AgentUiCard[], turns: readonly HistoryTurn[]): Map<number, AgentUiCard[]> {
+  const indexOf = new Map(turns.map((t, i) => [t.turn_id, i]));
+  const out = new Map<number, AgentUiCard[]>();
+  for (const card of cards) {
+    let at = card.after_turn === null ? -1 : indexOf.get(card.after_turn);
+    if (at === undefined) continue;
+    if (at >= 0) while (at + 1 < turns.length && turns[at + 1]!.role !== "user") at++;
+    out.set(at, [...(out.get(at) ?? []), card]);
+  }
+  return out;
+}
+
+const uiRows = (cards: readonly AgentUiCard[]): Piece[] =>
+  cards.map((card) => ({ type: "ui", key: `ui:${card.surface_id}:${card.shown_at}`, card }));
 
 // ─── the Now bar ─────────────────────────────────────────────────────────
 
