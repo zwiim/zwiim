@@ -10,13 +10,13 @@ import { hostName } from "../account/hosts";
 import { useAccount } from "../app/account";
 import { useAccountHosts, useCurrentHost, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
-import { connectionText, connectStep, hostProblem, hostRowState } from "../host/status";
+import { connectionText, connectRail, connectStep, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
 import { floatingBarSpace } from "../ui/floating";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
-import { CONNECT_STEP_COPY, COPY, MS_PER_SECOND } from "../constants";
+import { COPY, MS_PER_SECOND } from "../constants";
 
 /**
  * A tab's frame: the Host bar, the connection's banner, then the tab. The
@@ -118,18 +118,8 @@ export function HostFrame({
  */
 export function ConnectingPlaceholder({ loads = "sessions" }: { loads?: Loads }) {
   const theme = useTheme();
-  const { host, view } = useCurrentHost();
-  const step = connectStep(view);
-  const text =
-    step === "reaching"
-      ? CONNECT_STEP_COPY.reaching(host ? hostName(host) : "")
-      : step === "securing"
-        ? CONNECT_STEP_COPY.securing
-        : step === "loading"
-          ? loads === "workspaces"
-            ? CONNECT_STEP_COPY.loadingWorkspaces
-            : CONNECT_STEP_COPY.loadingSessions
-          : null;
+  const { view } = useCurrentHost();
+  const text = connectRail(connectStep(view), loads)?.text ?? null;
   return (
     <View>
       {text ? (

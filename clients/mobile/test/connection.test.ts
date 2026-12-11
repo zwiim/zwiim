@@ -3,7 +3,7 @@ import { hello } from "../../sdk/test/fakes";
 import { describe, expect, it, vi } from "vitest";
 import { errorInfo, sameConnectionView, type HostConnectionView } from "../src/host/connection";
 import type { HostLanEndpoint } from "@zwiim/sdk";
-import { connectStep } from "../src/host/status";
+import { connectRail, connectStep } from "../src/host/status";
 import { ReportedEndpoint } from "../src/platform/lan";
 import { FakeNetwork, TUNING, waitFor, world } from "./support";
 
@@ -399,5 +399,28 @@ describe("sameConnectionView", () => {
   it("tells a change in anything else", () => {
     expect(sameConnectionView(view, { ...view, status: "reconnecting" })).toBe(false);
     expect(sameConnectionView(view, { ...view, retryAt: 5 })).toBe(false);
+  });
+});
+
+describe("connectRail", () => {
+  it("fills one part per step and names the step", () => {
+    expect(connectRail("reaching", "sessions")).toEqual({
+      segments: ["active", "pending", "pending"],
+      text: "Reaching your Mac…",
+      count: "1 of 3",
+    });
+    expect(connectRail("securing", "sessions")).toEqual({
+      segments: ["done", "active", "pending"],
+      text: "Securing…",
+      count: "2 of 3",
+    });
+    expect(connectRail("loading", "sessions")).toMatchObject({ segments: ["done", "done", "active"], text: "Loading sessions…", count: "3 of 3" });
+    expect(connectRail("loading", "workspaces")).toMatchObject({ text: "Loading workspaces…" });
+  });
+
+  it("empties a part again when connecting steps back, and shows nothing while waiting out a retry", () => {
+    expect(connectRail("securing", "sessions")?.segments).toEqual(["done", "active", "pending"]);
+    expect(connectRail("reaching", "sessions")?.segments).toEqual(["active", "pending", "pending"]);
+    expect(connectRail(null, "sessions")).toBeNull();
   });
 });
