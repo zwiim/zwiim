@@ -13,6 +13,7 @@ import { Star } from "lucide-react-native";
 import { Check, ChevronsUpDown, Icon, Search, X } from "../ui/icons";
 import { PRESSED_OPACITY, radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
+import { COPY } from "../constants";
 import { dateText, parseDateText, type DateMode } from "./dates";
 import { Problems, useProps, type PartProps } from "./surface";
 
@@ -153,7 +154,7 @@ export function ChoicePicker({ c, scope }: PartProps) {
           style={({ pressed }) => [field, styles.inputRow, pressed && { opacity: PRESSED_OPACITY }]}
         >
           <T color={current ? theme.fg : theme.faint} style={styles.flex} numberOfLines={1}>
-            {current?.label ?? "Choose…"}
+            {current?.label ?? COPY.choose}
           </T>
           <Icon icon={ChevronsUpDown} color={theme.mut} size={16} />
         </Pressable>
@@ -244,8 +245,10 @@ export function Slider({ c, scope }: PartProps) {
   const step = sliderStep(min, max, Number(get("steps")));
   const value = Number(get("value") ?? min);
   const label = text("label");
-  const usable = !!pointer && Number.isFinite(min) && Number.isFinite(max) && max > min;
-  const share = usable ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
+  const ranged = Number.isFinite(min) && Number.isFinite(max) && max > min;
+  const usable = !!pointer && ranged;
+  // An unbound slider still shows where its value sits; it just can't move.
+  const share = ranged ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
   const shown = new Intl.NumberFormat(state.locale).format(value);
 
   const put = (next: number) => {
@@ -323,7 +326,7 @@ export function DateTimeInput({ c, scope }: PartProps) {
         ...(date && { dateStyle: "medium" as const }),
         ...(time && { timeStyle: "short" as const }),
       }).format(current)
-    : "Choose…";
+    : COPY.choose;
 
   const openAndroid = () => {
     const start = current ?? new Date();
@@ -348,7 +351,7 @@ export function DateTimeInput({ c, scope }: PartProps) {
   return (
     <View style={styles.stack}>
       <Label text={label} />
-      {Platform.OS === "ios" && pointer ? (
+      {Platform.OS === "ios" && pointer && current ? (
         <View style={styles.iosDate}>
           <DateTimePicker
             value={current ?? new Date()}
@@ -364,7 +367,8 @@ export function DateTimeInput({ c, scope }: PartProps) {
           accessibilityRole="button"
           accessibilityLabel={`${label || "Date"}: ${shown}`}
           disabled={!pointer}
-          onPress={openAndroid}
+          // On iOS an empty date starts at now; its own picker then shows in place.
+          onPress={() => (Platform.OS === "ios" ? write(new Date()) : openAndroid())}
           style={({ pressed }) => [field, styles.inputRow, pressed && { opacity: PRESSED_OPACITY }]}
         >
           <T color={current ? theme.fg : theme.faint} style={styles.flex}>

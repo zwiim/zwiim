@@ -14,6 +14,7 @@ import {
   gridColumnWidth,
   isWebUrl,
   resolve,
+  SPARKLINE,
   sparklinePoints,
   type A2uiComponent,
   type Scope,
@@ -206,7 +207,7 @@ export function Sparkline({ values }: { values: unknown }) {
   if (!line) return null;
   const points = line.map(([x, y]) => `${x},${y}`).join(" ");
   return (
-    <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="h-6 w-20" aria-hidden>
+    <svg viewBox={`0 0 ${SPARKLINE.width} ${SPARKLINE.height}`} preserveAspectRatio="none" className="h-6 w-20" aria-hidden>
       <polyline points={points} fill="none" strokeWidth="2" vectorEffect="non-scaling-stroke" className="stroke-brand" />
     </svg>
   );

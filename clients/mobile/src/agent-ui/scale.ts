@@ -24,11 +24,14 @@ export function valueRange(points: readonly ChartPoint[], keys: readonly string[
 
 const NICE = [1, 2, 2.5, 5, 10];
 
-/** About `count` steps of a round size (1, 2, 2.5 or 5 × 10ⁿ) from below `lo` to above `hi`, through zero. */
-export function niceTicks(lo: number, hi: number, count: number): number[] {
-  const from = Math.min(0, lo);
-  const to = Math.max(0, hi);
-  if (to === from) return [0, 1];
+/**
+ * About `count` steps of a round size (1, 2, 2.5 or 5 × 10ⁿ) from below `lo`
+ * to above `hi`, through zero unless `fromZero` is off (a scatter's x).
+ */
+export function niceTicks(lo: number, hi: number, count: number, fromZero = true): number[] {
+  const from = fromZero ? Math.min(0, lo) : lo;
+  const to = fromZero ? Math.max(0, hi) : hi;
+  if (to === from) return fromZero ? [0, 1] : [from - 1, from, from + 1];
   const raw = (to - from) / count;
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = NICE.find((n) => n * mag >= raw)! * mag;

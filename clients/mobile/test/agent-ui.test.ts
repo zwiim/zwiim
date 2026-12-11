@@ -155,6 +155,10 @@ describe("chart scales", () => {
     expect(niceTicks(-12, 40, 4)).toEqual([-20, 0, 20, 40]);
   });
 
+  it("leaves zero out of an axis that doesn't need it, as a scatter's x", () => {
+    expect(niceTicks(2001, 2019, 4, false)).toEqual([2000, 2005, 2010, 2015, 2020]);
+  });
+
   it("has an axis even when every value is the same", () => {
     expect(niceTicks(0, 0, 4)).toEqual([0, 1]);
   });

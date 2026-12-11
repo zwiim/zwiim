@@ -77,6 +77,7 @@ import {
   sliderStep,
   type SurfaceAction,
   type A2uiComponent,
+  type IconName,
   type Scope,
   type SurfaceState,
 } from "@zwiim/agent-ui";
@@ -158,7 +159,7 @@ const ALIGN: Record<string, string> = {
   stretch: "items-stretch",
 };
 
-const ICONS: Record<string, LucideIcon> = {
+const ICONS: Record<IconName, LucideIcon> = {
   accountCircle: User,
   person: User,
   add: Plus,
@@ -247,7 +248,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
         </div>
       );
     case "Icon": {
-      const Icon = ICONS[String(c.name)] ?? Info;
+      const Icon = ICONS[String(c.name) as IconName] ?? Info;
       return <Icon className="text-muted-foreground size-4" aria-hidden />;
     }
     case "Row":

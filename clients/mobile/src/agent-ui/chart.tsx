@@ -25,6 +25,24 @@ const AXIS_FONT = 10;
 const SPOKEN_ROWS = 20;
 /** An area's fill under its line. */
 const AREA_OPACITY = 0.18;
+/** The share of a category's band its bars take, and how far the unpicked ones dim. */
+const BAR_SHARE = 0.7;
+const UNPICKED_OPACITY = 0.5;
+/** A category label longer than this is cut, with an ellipsis. */
+const LABEL_CHARS = 10;
+
+const axisLabel = (text: string) => (text.length > LABEL_CHARS ? `${text.slice(0, LABEL_CHARS - 1)}…` : text);
+
+/** A scatter's x: each row's number on a round axis; rows without one aren't drawn. */
+function scatterAxis(points: readonly ChartPoint[], width: number) {
+  const xs = points.flatMap((p) => (p.xValue === null ? [] : [p.xValue]));
+  if (xs.length === 0) return null;
+  const ticks = niceTicks(Math.min(...xs), Math.max(...xs), TICKS, false);
+  const lo = ticks[0]!;
+  const hi = ticks.at(-1)!;
+  const plot = width - GUTTER.left - GUTTER.right;
+  return { ticks, at: (v: number) => GUTTER.left + ((v - lo) / (hi - lo)) * plot };
+}
 
 type Draw = {
   spec: ChartSpec;
@@ -68,6 +86,14 @@ export function AgentChart({ c, scope }: PartProps) {
       let sum = 0;
       const slice = values.findIndex((v) => (sum += v) / total >= angle / (2 * Math.PI));
       return setPicked(slice < 0 ? values.length - 1 : slice);
+    }
+    const scatter = spec.kind === "scatter" ? scatterAxis(points, width) : null;
+    if (scatter) {
+      let best: number | null = null;
+      points.forEach((p, i) => {
+        if (p.xValue !== null && (best === null || Math.abs(scatter.at(p.xValue) - x) < Math.abs(scatter.at(points[best]!.xValue!) - x))) best = i;
+      });
+      return setPicked(best);
     }
     const plot = width - GUTTER.left - GUTTER.right;
     const share = (x - GUTTER.left) / plot;
@@ -150,8 +176,13 @@ function Cartesian({ spec, points, series, width, colors, short, picked }: Draw)
   const plotH = HEIGHT - GUTTER.top - GUTTER.bottom;
   const y = (v: number) => GUTTER.top + (1 - (v - min) / (max - min)) * plotH;
   const band = plotW / points.length;
+  const scatter = spec.kind === "scatter" ? scatterAxis(points, width) : null;
   const x = (i: number) =>
-    spec.kind === "bar" ? GUTTER.left + band * (i + 0.5) : GUTTER.left + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2);
+    scatter
+      ? scatter.at(points[i]!.xValue ?? NaN)
+      : spec.kind === "bar"
+        ? GUTTER.left + band * (i + 0.5)
+        : GUTTER.left + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2);
   const every = Math.max(1, Math.ceil(points.length / Math.max(1, Math.floor(plotW / LABEL_WIDTH))));
 
   // Where each series sits on each point: its own value, or on top of the ones before it when stacked.
@@ -194,7 +225,7 @@ function Cartesian({ spec, points, series, width, colors, short, picked }: Draw)
       .join(" ");
   };
 
-  const barWidth = (band * 0.7) / (stacked ? 1 : keys.length);
+  const barWidth = (band * BAR_SHARE) / (stacked ? 1 : keys.length);
   return (
     <G>
       {ticks.map((t) => (
@@ -205,7 +236,7 @@ function Cartesian({ spec, points, series, width, colors, short, picked }: Draw)
           </SvgText>
         </G>
       ))}
-      {picked !== null && (
+      {picked !== null && (!scatter || points[picked]!.xValue !== null) && (
         <Line x1={x(picked)} x2={x(picked)} y1={GUTTER.top} y2={GUTTER.top + plotH} stroke={theme.lineStrong} strokeWidth={1} />
       )}
       {spans.map((ys, si) => {
@@ -217,13 +248,13 @@ function Cartesian({ spec, points, series, width, colors, short, picked }: Draw)
                 s ? (
                   <Rect
                     key={i}
-                    x={x(i) - (band * 0.7) / 2 + (stacked ? 0 : si * barWidth)}
+                    x={x(i) - (band * BAR_SHARE) / 2 + (stacked ? 0 : si * barWidth)}
                     y={y(Math.max(s.from, s.to))}
                     width={Math.max(1, barWidth - 1)}
                     height={Math.max(1, Math.abs(y(s.from) - y(s.to)))}
                     rx={2}
                     fill={color}
-                    opacity={picked === null || picked === i ? 1 : 0.5}
+                    opacity={picked === null || picked === i ? 1 : UNPICKED_OPACITY}
                   />
                 ) : null,
               )}
@@ -232,7 +263,9 @@ function Cartesian({ spec, points, series, width, colors, short, picked }: Draw)
         if (spec.kind === "scatter")
           return (
             <G key={si}>
-              {ys.map((s, i) => (s ? <Circle key={i} cx={x(i)} cy={y(s.to)} r={picked === i ? 5 : 3.5} fill={color} /> : null))}
+              {ys.map((s, i) =>
+                s && points[i]!.xValue !== null ? <Circle key={i} cx={x(i)} cy={y(s.to)} r={picked === i ? 5 : 3.5} fill={color} /> : null,
+              )}
             </G>
           );
         return (
@@ -243,13 +276,19 @@ function Cartesian({ spec, points, series, width, colors, short, picked }: Draw)
           </G>
         );
       })}
-      {points.map((p, i) =>
-        i % every === 0 ? (
-          <SvgText key={i} x={x(i)} y={HEIGHT - 6} fontSize={AXIS_FONT} fontFamily={fonts.sans} fill={theme.mut} textAnchor="middle">
-            {p.x.length > 10 ? `${p.x.slice(0, 9)}…` : p.x}
-          </SvgText>
-        ) : null,
-      )}
+      {scatter
+        ? scatter.ticks.map((t) => (
+            <SvgText key={t} x={scatter.at(t)} y={HEIGHT - 6} fontSize={AXIS_FONT} fontFamily={fonts.sans} fill={theme.mut} textAnchor="middle">
+              {short(t)}
+            </SvgText>
+          ))
+        : points.map((p, i) =>
+            i % every === 0 ? (
+              <SvgText key={i} x={x(i)} y={HEIGHT - 6} fontSize={AXIS_FONT} fontFamily={fonts.sans} fill={theme.mut} textAnchor="middle">
+                {axisLabel(p.x)}
+              </SvgText>
+            ) : null,
+          )}
     </G>
   );
 }
@@ -284,7 +323,7 @@ function Pie({ spec, points, series, width, colors, picked }: Draw) {
             fill={colors[i % colors.length]}
             stroke={theme.surface}
             strokeWidth={1.5}
-            opacity={picked === null || picked === i ? 1 : 0.5}
+            opacity={picked === null || picked === i ? 1 : UNPICKED_OPACITY}
           />
         );
       })}
@@ -323,7 +362,7 @@ function Radar({ points, series, width, colors, picked }: Draw) {
             fill={picked === i ? theme.fg : theme.mut}
             textAnchor="middle"
           >
-            {p.x.length > 10 ? `${p.x.slice(0, 9)}…` : p.x}
+            {axisLabel(p.x)}
           </SvgText>
         );
       })}

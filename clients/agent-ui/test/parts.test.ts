@@ -72,6 +72,8 @@ describe("part rules", () => {
     expect(isWebUrl("https://a.b")).toBe(true);
     expect(isWebUrl("javascript:alert(1)")).toBe(false);
     expect(isWebUrl("not a url")).toBe(false);
+    expect(isWebUrl("tel:123")).toBe(false);
+    expect(isWebUrl(" https://x.com/a b ")).toBe(true);
   });
 
   it("draws a sparkline over two or more numbers only", () => {

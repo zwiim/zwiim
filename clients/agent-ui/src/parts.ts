@@ -97,9 +97,13 @@ export function gridColumnWidth(raw: unknown): number {
   return Math.min(Math.max(width, GRID_COLUMN.min), GRID_COLUMN.max);
 }
 
-/** Whether a link is a web one (`http:` or `https:` with a host); any other is only text. Not `URL`: React Native's lacks `protocol`. */
+/**
+ * Whether a link is a web one (`http:` or `https:` with a host), around any
+ * spaces; any other (`tel:`, `intent:`, an app's scheme) is never opened. Not
+ * `URL`: React Native's lacks `protocol`.
+ */
 export function isWebUrl(url: string): boolean {
-  return /^https?:\/\/[^\s/?#]+[^\s]*$/i.test(url);
+  return /^https?:\/\/[^\s/?#]+/i.test(url.trim());
 }
 
 /** A sparkline's points in its box, scaled to fit; null under two numbers. */

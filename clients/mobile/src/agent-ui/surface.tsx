@@ -23,7 +23,7 @@ import { Markdown } from "../ui/markdown";
 import { DISABLED_OPACITY, PRESSED_OPACITY, radius, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { AgentChart } from "./chart";
-import { Accordion, Carousel, Modal, Tabs, Tooltip, useOpensModal } from "./containers";
+import { Accordion, Carousel, Modal, Tabs, Tooltip, useOpensModal, useTip } from "./containers";
 import { Alert, Avatar, Badge, CodeBlock, Gauge, Grid, KeyValue, Link, PartIcon, Picture, Progress, Stat, Timeline } from "./display";
 import { CheckBox, ChoicePicker, DateTimeInput, Rating, Slider, Switch, TextField } from "./inputs";
 import { AgentTable } from "./table";
@@ -148,6 +148,7 @@ function Part({ c, scope, depth }: PartProps) {
   const theme = useTheme();
   const ink = useInk(theme.fg);
   const opensModal = useOpensModal();
+  const tip = useTip();
   const { state, onAction, onOpenUrl, get, text } = useProps(c, scope);
   const flex = (row: boolean): FlexStyle => ({
     flexDirection: row ? "row" : "column",
@@ -213,7 +214,9 @@ function Part({ c, scope, depth }: PartProps) {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ disabled: blocked }}
+          accessibilityHint={tip?.text}
           disabled={blocked}
+          onLongPress={tip?.toggle}
           onPress={() => {
             const click = buttonClick(c, state, scope);
             if (click && "action" in click) onAction(click.action);
@@ -253,7 +256,7 @@ function Part({ c, scope, depth }: PartProps) {
     case "Markdown":
       return <Markdown text={text("text")} />;
     case "CodeBlock":
-      return <CodeBlock code={text("code")} />;
+      return <CodeBlock code={text("code")} language={text("language")} />;
     case "Progress":
       return <Progress value={get("value")} max={get("max")} label={text("label")} />;
     case "Alert":

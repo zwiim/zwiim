@@ -7,7 +7,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { childNodes, displayValue, resolve } from "@zwiim/agent-ui";
 import { Sheet, T } from "../ui/components";
 import { ChevronDown, ChevronLeft, ChevronRight, Icon } from "../ui/icons";
-import { PRESSED_OPACITY, radius, space, TAP } from "../ui/tokens";
+import { DISABLED_OPACITY, PRESSED_OPACITY, radius, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { Node, useProps, type PartProps } from "./surface";
 
@@ -18,6 +18,20 @@ const OpensModal = createContext<(() => void) | null>(null);
 export function useOpensModal(): (() => void) | null {
   return useContext(OpensModal);
 }
+
+/**
+ * Set inside a Tooltip around a button or link: their own long press shows
+ * its text (an outer one never gets the touch), and screen readers hear it as
+ * their hint.
+ */
+const ShowsTip = createContext<{ text: string; toggle(): void } | null>(null);
+
+export function useTip(): { text: string; toggle(): void } | null {
+  return useContext(ShowsTip);
+}
+
+/** Parts that take their own presses, so a Tooltip around one hands it its long press. */
+const PRESSABLE = new Set(["Button", "Link"]);
 
 /** A row of tab titles and the chosen tab's content under it; the first is chosen at first. */
 export function Tabs({ c, scope, depth }: PartProps) {
@@ -124,6 +138,8 @@ export function Carousel({ c, scope, depth }: PartProps) {
   const [list, setList] = useState<ScrollView | null>(null);
   const nodes = childNodes(c.children, state, scope);
   if (nodes.length === 0) return null;
+  // The agent may take slides away under the one shown.
+  const shown = Math.min(at, nodes.length - 1);
   const go = (i: number) => {
     const next = Math.min(Math.max(i, 0), nodes.length - 1);
     setAt(next);
@@ -147,11 +163,11 @@ export function Carousel({ c, scope, depth }: PartProps) {
       {nodes.length > 1 && (
         <View style={styles.pager}>
           <T variant="callout" color={theme.mut} style={styles.flex}>
-            {`${at + 1} / ${nodes.length}`}
+            {`${shown + 1} / ${nodes.length}`}
           </T>
           {[
-            { icon: ChevronLeft, label: "Previous slide", to: at - 1, off: at === 0 },
-            { icon: ChevronRight, label: "Next slide", to: at + 1, off: at === nodes.length - 1 },
+            { icon: ChevronLeft, label: "Previous slide", to: shown - 1, off: shown === 0 },
+            { icon: ChevronRight, label: "Next slide", to: shown + 1, off: shown === nodes.length - 1 },
           ].map((b) => (
             <Pressable
               key={b.label}
@@ -160,7 +176,7 @@ export function Carousel({ c, scope, depth }: PartProps) {
               accessibilityState={{ disabled: b.off }}
               disabled={b.off}
               onPress={() => go(b.to)}
-              style={({ pressed }) => [styles.step, { borderColor: theme.lineStrong }, (b.off || pressed) && { opacity: PRESSED_OPACITY }]}
+              style={({ pressed }) => [styles.step, { borderColor: theme.lineStrong }, b.off ? { opacity: DISABLED_OPACITY } : pressed && { opacity: PRESSED_OPACITY }]}
             >
               <Icon icon={b.icon} color={b.off ? theme.faint : theme.fg} size={18} />
             </Pressable>
@@ -174,14 +190,20 @@ export function Carousel({ c, scope, depth }: PartProps) {
 /** Its child; a long press shows `text` under it (and screen readers hear it as a hint). */
 export function Tooltip({ c, scope, depth }: PartProps) {
   const theme = useTheme();
-  const { text } = useProps(c, scope);
+  const { state, text } = useProps(c, scope);
   const [shown, setShown] = useState(false);
   const tip = text("text");
+  const toggle = () => setShown((s) => !s);
+  const child = <Node id={String(c.child)} scope={scope} depth={depth + 1} />;
   return (
     <View style={styles.tooltip}>
-      <Pressable accessibilityHint={tip} onLongPress={() => setShown((s) => !s)} delayLongPress={300}>
-        <Node id={String(c.child)} scope={scope} depth={depth + 1} />
-      </Pressable>
+      {PRESSABLE.has(state.components.get(String(c.child))?.component ?? "") ? (
+        <ShowsTip.Provider value={{ text: tip, toggle }}>{child}</ShowsTip.Provider>
+      ) : (
+        <Pressable accessibilityHint={tip} onLongPress={toggle}>
+          {child}
+        </Pressable>
+      )}
       {shown && (
         <Pressable onPress={() => setShown(false)} style={[styles.tip, { backgroundColor: theme.raised }]}>
           <T variant="callout">{tip}</T>

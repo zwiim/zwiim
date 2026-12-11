@@ -20,7 +20,12 @@ export interface ChartSpec {
 
 /** A Chart component's spec, its values worked out. An unknown kind draws as bars. */
 export function chartSpec(c: A2uiComponent, state: SurfaceState, scope?: Scope): ChartSpec {
-  const text = (name: string) => (c[name] === undefined ? undefined : displayValue(resolve(c[name], state, scope)));
+  // A prop the agent set reads as text, "" when it has no value; one it left out stays out.
+  const text = (name: string) => {
+    if (c[name] === undefined) return undefined;
+    const v = resolve(c[name], state, scope);
+    return v === undefined || v === null ? "" : displayValue(v);
+  };
   return {
     kind: CHART_KINDS.includes(c.kind as ChartSpec["kind"]) ? (c.kind as ChartSpec["kind"]) : "bar",
     title: text("title"),

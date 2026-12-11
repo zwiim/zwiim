@@ -60,12 +60,16 @@ import {
   isWebUrl,
   sparklinePoints,
   SPARKLINE,
+  type IconName,
 } from "@zwiim/agent-ui";
 import { withAlpha } from "../appearance/color";
+import { highlight } from "../files/model";
+import { syntaxColor } from "../ui/code";
 import { T } from "../ui/components";
 import { Icon } from "../ui/icons";
 import { radius, seriesColors, space, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
+import { useTip } from "./containers";
 import { Node, useInk, useProps, type PartProps } from "./surface";
 
 /** A tinted fill behind a series color: avatars, badges. */
@@ -84,7 +88,7 @@ export function Picture({ description }: { description: string }) {
 }
 
 /** The A2UI icon names Zwiim's catalog takes, as Lucide icons. */
-const ICONS: Record<string, LucideIcon> = {
+const ICONS: Record<IconName, LucideIcon> = {
   accountCircle: User,
   person: User,
   add: Plus,
@@ -134,7 +138,7 @@ const ICONS: Record<string, LucideIcon> = {
 export function PartIcon({ name }: { name: string }) {
   const theme = useTheme();
   const ink = useInk(theme.mut);
-  return <Icon icon={ICONS[name] ?? Info} color={ink} size={18} />;
+  return <Icon icon={ICONS[name as IconName] ?? Info} color={ink} size={18} />;
 }
 
 /** A label, a big number with its trend, a caption and a sparkline. */
@@ -215,7 +219,7 @@ export function Alert({ c, scope }: PartProps) {
   }[tone] ?? { icon: Info, ink: theme.fg, edge: theme.lineStrong };
   return (
     <View
-      accessibilityRole={tone === "error" || tone === "warning" ? "alert" : "summary"}
+      accessibilityRole={tone === "error" || tone === "warning" ? "alert" : undefined}
       style={[styles.alert, { borderColor: look.edge }]}
     >
       <Icon icon={look.icon} color={tone === "info" ? theme.mut : look.edge} size={18} />
@@ -362,7 +366,10 @@ export function Grid({ c, scope, depth }: PartProps) {
   );
 }
 
-const ARC = "M 8 50 A 42 42 0 0 1 92 50";
+/** The gauge's half ring: its radius in a 100×56 box, the path, its length, and the size it draws at. */
+const GAUGE = { radius: 42, size: 144 } as const;
+const ARC = `M 8 50 A ${GAUGE.radius} ${GAUGE.radius} 0 0 1 92 50`;
+const ARC_LENGTH = GAUGE.radius * Math.PI;
 
 /** A half ring filled to the value's share of min..max, the value written under it. */
 export function Gauge({ c, scope }: PartProps) {
@@ -374,11 +381,12 @@ export function Gauge({ c, scope }: PartProps) {
   return (
     <View
       accessible
+      accessibilityRole="progressbar"
       accessibilityLabel={label || undefined}
       accessibilityValue={{ min, max, now: value }}
       style={styles.gauge}
     >
-      <Svg width={144} height={80} viewBox="0 0 100 56">
+      <Svg width={GAUGE.size} height={(GAUGE.size * 56) / 100} viewBox="0 0 100 56">
         <Path d={ARC} fill="none" strokeWidth={8} strokeLinecap="round" stroke={theme.raised} />
         <Path
           d={ARC}
@@ -386,8 +394,8 @@ export function Gauge({ c, scope }: PartProps) {
           strokeWidth={8}
           strokeLinecap="round"
           stroke={theme.accent}
-          // The arc is 42π long; the dash covers the value's share of it.
-          strokeDasharray={`${(share / 100) * 42 * Math.PI} ${42 * Math.PI}`}
+          // The dash covers the value's share of the arc.
+          strokeDasharray={`${(share / 100) * ARC_LENGTH} ${ARC_LENGTH}`}
         />
       </Svg>
       <T variant="title" style={[styles.gaugeValue, styles.tabular]}>
@@ -406,11 +414,18 @@ export function Gauge({ c, scope }: PartProps) {
 export function Link({ c, scope }: PartProps) {
   const theme = useTheme();
   const { onOpenUrl, text } = useProps(c, scope);
+  const tip = useTip();
   const label = text("text");
   const url = text("url");
   if (!isWebUrl(url)) return <T>{label}</T>;
   return (
-    <Pressable accessibilityRole="link" accessibilityHint={url} onPress={() => onOpenUrl(url)} hitSlop={space.sm}>
+    <Pressable
+      accessibilityRole="link"
+      accessibilityHint={tip?.text ?? url}
+      onPress={() => onOpenUrl(url)}
+      onLongPress={tip?.toggle}
+      hitSlop={space.sm}
+    >
       <T color={theme.accent} style={styles.underline}>
         {label}
       </T>
@@ -418,13 +433,23 @@ export function Link({ c, scope }: PartProps) {
   );
 }
 
-/** Code in mono on the code surface; long lines scroll sideways. */
-export function CodeBlock({ code }: { code: string }) {
+/** Code in mono on the code surface, colored by its language as files are; long lines scroll sideways. */
+export function CodeBlock({ code, language }: { code: string; language: string }) {
   const theme = useTheme();
+  const ext = language.toLowerCase();
   return (
     <ScrollView horizontal style={[styles.code, { backgroundColor: theme.code }]} contentContainerStyle={styles.codeBody}>
       <T variant="mono" selectable>
-        {code}
+        {code.split("\n").map((line, i) => (
+          <T key={i} variant="mono">
+            {i > 0 ? "\n" : ""}
+            {highlight(line, ext).map((span, j) => (
+              <T key={j} variant="mono" color={syntaxColor(span.kind, theme)}>
+                {span.text}
+              </T>
+            ))}
+          </T>
+        ))}
       </T>
     </ScrollView>
   );
@@ -453,7 +478,7 @@ const styles = StyleSheet.create({
   stepHead: { flexDirection: "row", alignItems: "baseline", gap: space.md },
   avatar: { borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
   grid: { alignSelf: "stretch", flexDirection: "row", flexWrap: "wrap", gap: space.md },
-  gauge: { width: 144, alignItems: "center" },
+  gauge: { width: GAUGE.size, alignItems: "center" },
   gaugeValue: { marginTop: -space.xl },
   code: { borderRadius: radius.md },
   codeBody: { padding: space.md },

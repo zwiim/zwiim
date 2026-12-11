@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chartPoints, formatValue } from "../src/chart";
+import { chartPoints, chartSpec, formatValue } from "../src/chart";
+import { createSurfaceState } from "../src/store";
 
 describe("chart points", () => {
   const spec = { kind: "bar" as const, x: "year", series: [{ field: "total", label: "Total" }, { field: "gain" }] };
@@ -15,6 +16,11 @@ describe("chart points", () => {
 
   it("makes nothing from data that isn't rows", () => {
     expect(chartPoints(spec, { year: 1 }).points).toEqual([]);
+  });
+
+  it("leaves a title bound to nothing empty, not a dash", () => {
+    const state = createSurfaceState("s", [], {}, 1, "en");
+    expect(chartSpec({ id: "c", component: "Chart", x: "x", series: [], title: { "@path": "/missing" } }, state).title).toBe("");
   });
 
   it("writes a missing value as a dash", () => {

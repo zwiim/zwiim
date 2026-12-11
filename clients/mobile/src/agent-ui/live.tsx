@@ -6,7 +6,7 @@
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Linking } from "react-native";
-import type { SurfaceAction } from "@zwiim/agent-ui";
+import { isWebUrl, type SurfaceAction } from "@zwiim/agent-ui";
 import type { AgentUiCard } from "@zwiim/sdk";
 import { currentHost } from "../services";
 import { Button, Sheet, T } from "../ui/components";
@@ -65,6 +65,8 @@ export function LiveSurface({ sessionId, card }: { sessionId: string; card: Card
   const key = copyKey(sessionId, card);
   const { state, failed } = useLiveSurface(sessionId, card);
   const [link, setLink] = useState<string | null>(null);
+  // Only a web link is asked about; any other scheme (`tel:`, an app's) is never opened.
+  const onOpenUrl = useCallback((url: string) => isWebUrl(url) && setLink(url.trim()), []);
   const setValue = useCallback((pointer: string, value: unknown) => surfaceCopies.setValue(key, pointer, value), [key]);
   const onAction = useCallback(
     (action: SurfaceAction) => {
@@ -82,7 +84,7 @@ export function LiveSurface({ sessionId, card }: { sessionId: string; card: Card
   }
   return (
     <>
-      <SurfaceView state={state} setValue={setValue} onAction={onAction} onOpenUrl={setLink} />
+      <SurfaceView state={state} setValue={setValue} onAction={onAction} onOpenUrl={onOpenUrl} />
       <LinkSheet url={link} onClose={() => setLink(null)} />
     </>
   );

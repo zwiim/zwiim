@@ -11,15 +11,14 @@ import { T } from "../ui/components";
 import { ChevronDown, Icon } from "../ui/icons";
 import { PRESSED_OPACITY, radius, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
-import { copyKey } from "./copies";
 import { LiveSurface } from "./live";
 
-/** Cards the person folded while the app runs, so a recycled row comes back folded. */
+/** Surfaces the person folded while the app runs, by session and surface, so a recycled row comes back folded. */
 const folded = new Set<string>();
 
 export function AgentUiCard({ sessionId, card, onExpand }: { sessionId: string; card: Card; onExpand(): void }) {
   const theme = useTheme();
-  const key = copyKey(sessionId, card);
+  const key = `${sessionId}/${card.surface_id}`;
   const [open, setOpen] = useState(() => !folded.has(key));
   const toggle = () => {
     if (open) folded.add(key);
