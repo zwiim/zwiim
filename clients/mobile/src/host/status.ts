@@ -7,14 +7,15 @@ import {
   type ActiveConnection,
   type AgentAuthStatus,
   type ConnectionMode,
+  type ConnectProgress,
   type KeepAwakeStatus,
   type Reachability,
 } from "@zwiim/sdk";
 import { hostMeta, type HostEntry } from "../account/hosts";
-import type { DotState } from "../ui/components";
+import type { DotState, RailSegment } from "../ui/components";
 import type { ErrorInfo, HostConnectionView } from "./connection";
 import type { CurrentHostState } from "./current";
-import { COPY, MS_PER_SECOND } from "../constants";
+import { CONNECT_STEP_COPY, COPY, MS_PER_SECOND } from "../constants";
 
 /** The connection as the Host bar and status line show it. `now` in ms. */
 export function connectionText(
@@ -35,6 +36,57 @@ export function connectionText(
     default:
       return { status: "Offline", pill: "offline", dot: "idle" };
   }
+}
+
+/** How far connecting to the Mac has got: reaching it, securing the tunnel, then loading the first state. */
+export type ConnectStep = ConnectProgress | "loading";
+
+/**
+ * The step the connecting placeholder names; null while waiting out a
+ * retry (the pill counts it down) and when not connecting at all.
+ */
+export function connectStep(view: HostConnectionView | null): ConnectStep | null {
+  // The host is being opened: the connect is about to start.
+  if (!view) return "reaching";
+  switch (view.status) {
+    case "connecting":
+      return view.progress ?? (view.transportOpen ? "loading" : "reaching");
+    case "reconnecting":
+      if (view.retryAt !== null) return null;
+      return view.progress ?? (view.transportOpen ? "loading" : "reaching");
+    case "handshaking":
+    case "live":
+      return "loading";
+    default:
+      return null;
+  }
+}
+
+const RAIL_STEPS = ["reaching", "securing", "loading"] as const;
+
+/**
+ * The connecting step rail: one part per step, filled once done, and the
+ * line under it; null when no step is under way (the pill says why).
+ */
+export function connectRail(
+  step: ConnectStep | null,
+  loads: "sessions" | "workspaces",
+): { segments: RailSegment[]; text: string; count: string } | null {
+  if (step === null) return null;
+  const at = RAIL_STEPS.indexOf(step);
+  const text =
+    step === "reaching"
+      ? CONNECT_STEP_COPY.reaching
+      : step === "securing"
+        ? CONNECT_STEP_COPY.securing
+        : loads === "workspaces"
+          ? CONNECT_STEP_COPY.loadingWorkspaces
+          : CONNECT_STEP_COPY.loadingSessions;
+  return {
+    segments: RAIL_STEPS.map((_, i) => (i < at ? "done" : i === at ? "active" : "pending")),
+    text,
+    count: CONNECT_STEP_COPY.count(at + 1, RAIL_STEPS.length),
+  };
 }
 
 const REACHABILITY: Record<Exclude<Reachability, "unsupported">, { line: string; dot: DotState }> = {

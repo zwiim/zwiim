@@ -17,14 +17,13 @@ import {
   NeedsYouRow,
   SectionHeader,
   SessionRow,
-  SkeletonRows,
   T,
   type DotState,
 } from "../ui/components";
 import { Icon, Plus } from "../ui/icons";
 import { space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
-import { HostFrame, useHostName } from "./HostFrame";
+import { ConnectingPlaceholder, HostFrame, useHostName } from "./HostFrame";
 import { QueueSheet, ReviewBar } from "./QueueSheet";
 import { RequestSheet } from "./requests";
 import { COPY } from "../constants";
@@ -108,7 +107,7 @@ export function SessionsTab() {
   );
 
   let body;
-  if (!sections.loaded) body = <SkeletonRows />;
+  if (!sections.loaded) body = <ConnectingPlaceholder />;
   else if (!sections.needsYou.length && !sections.working.length && !sections.recent.length) {
     body = (
       <EmptyState

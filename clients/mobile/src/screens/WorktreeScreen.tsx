@@ -13,10 +13,11 @@ import type { RootStack } from "../app/navigation";
 import { contextLabel } from "../host/workspace";
 import { sessionToOpen } from "../sessions/worktree";
 import { currentHost } from "../services";
-import { Button, EmptyState, SkeletonRows, T } from "../ui/components";
+import { Button, EmptyState, T } from "../ui/components";
 import { ChevronLeft, Icon } from "../ui/icons";
 import { space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
+import { ConnectingPlaceholder } from "./HostFrame";
 import { PrPill } from "./PrPanel";
 import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
 import { COPY } from "../constants";
@@ -39,7 +40,7 @@ export function WorktreeScreen({ route, navigation }: NativeStackScreenProps<Roo
   }, [first]);
 
   let body;
-  if (state.workspaces === null) body = <SkeletonRows />;
+  if (state.workspaces === null) body = <ConnectingPlaceholder loads="workspaces" />;
   else if (!workspace || !worktree) {
     body = (
       <EmptyState

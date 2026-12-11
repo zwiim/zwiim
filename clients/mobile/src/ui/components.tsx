@@ -24,6 +24,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons
 import { DISABLED_OPACITY, fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, TAP, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
+import { whileUsed } from "./while-used";
 
 type Variant = keyof typeof type;
 
@@ -63,25 +64,29 @@ export type DotState = "need" | "work" | "idle" | "done" | "err" | "off";
  */
 export function useBreathing(active: boolean): Animated.Value {
   const reduce = useReduceMotion();
-  const opacity = useRef(new Animated.Value(1)).current;
   const breathing = active && !reduce;
-  useEffect(() => {
-    if (!breathing) {
-      opacity.setValue(1);
-      return;
-    }
-    const half = { duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true };
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.55, ...half }),
-        Animated.timing(opacity, { toValue: 1, ...half }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [breathing, opacity]);
-  return opacity;
+  useEffect(() => (breathing ? breathe() : undefined), [breathing]);
+  return breathing ? BREATH : STILL;
 }
+
+/** The one breathing opacity: every working mark shares its phase, so they pulse together. */
+const BREATH = new Animated.Value(1);
+const STILL = new Animated.Value(1);
+/** Runs the breathing loop while any mark breathes. */
+const breathe = whileUsed(() => {
+  const half = { duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true };
+  const loop = Animated.loop(
+    Animated.sequence([
+      Animated.timing(BREATH, { toValue: 0.55, ...half }),
+      Animated.timing(BREATH, { toValue: 1, ...half }),
+    ]),
+  );
+  loop.start();
+  return () => {
+    loop.stop();
+    BREATH.setValue(1);
+  };
+});
 
 /** A status dot; `work` is neutral and breathes (static under Reduce Motion). */
 export function StatusDot({ state }: { state: DotState }) {
@@ -484,17 +489,111 @@ export function Banner({ text, action }: { text: string; action?: ReactNode }) {
   );
 }
 
-/** Placeholder rows while the first data is on its way: blocks, no shimmer. */
+/** Placeholder rows while the first data is on its way: still `surface` blocks, read out as one "Loading". */
 export function SkeletonRows({ count = 3 }: { count?: number }) {
   const theme = useTheme();
   return (
-    <View style={styles.skeleton} accessibilityLabel="Loading">
+    <View style={styles.skeleton} accessible accessibilityLabel="Loading">
       {Array.from({ length: count }, (_, i) => (
         <View key={i} style={styles.skeletonRow}>
           <View style={[styles.skeletonLine, { backgroundColor: theme.surface, width: "55%" }]} />
           <View style={[styles.skeletonLine, { backgroundColor: theme.surface, width: "35%", height: 10 }]} />
         </View>
       ))}
+    </View>
+  );
+}
+
+/** One part of a step rail. */
+export type RailSegment = "done" | "active" | "pending";
+
+/**
+ * A step rail: one part per step (done parts fill, the current one has a
+ * sweep, still under Reduce Motion), then the step's name and "n of m".
+ * The name is announced as it changes; the rail itself is not read out.
+ */
+export function StepRail({
+  segments,
+  text,
+  count,
+  announce,
+}: {
+  segments: RailSegment[];
+  text: string;
+  count: string;
+  /** This rail is on the screen in front: only it speaks. */
+  announce: boolean;
+}) {
+  const theme = useTheme();
+  useEffect(() => {
+    // Android announces the live region; iOS has none. Once per step, though
+    // several rails show it (a tab's own placeholder takes over from its frame's).
+    if (Platform.OS !== "ios" || !announce || text === lastAnnounced) return;
+    lastAnnounced = text;
+    AccessibilityInfo.announceForAccessibility(text);
+  }, [text, announce]);
+  return (
+    <View style={styles.stepRail}>
+      <View style={styles.railParts} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {segments.map((state, i) => (
+          <RailPart key={i} state={state} />
+        ))}
+      </View>
+      <View style={styles.railText}>
+        <T variant="monoSm" numberOfLines={1} style={styles.flex} accessibilityLiveRegion="polite" testID="connect-step">
+          {text}
+        </T>
+        <T variant="monoSm" color={theme.mut} style={styles.tabular}>
+          {count}
+        </T>
+      </View>
+    </View>
+  );
+}
+
+/** The step a rail last read out on iOS. */
+let lastAnnounced: string | null = null;
+
+function RailPart({ state }: { state: RailSegment }) {
+  const theme = useTheme();
+  const reduce = useReduceMotion();
+  const fill = useRef(new Animated.Value(state === "done" ? 1 : 0)).current;
+  const sweep = useRef(new Animated.Value(0)).current;
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const to = state === "done" ? 1 : 0;
+    if (reduce) return void fill.setValue(to);
+    const run = Animated.timing(fill, { toValue: to, duration: motion.medium, easing: Easing.out(Easing.ease), useNativeDriver: true });
+    run.start();
+    return () => run.stop();
+  }, [state, reduce, fill]);
+  const sweeping = state === "active" && !reduce && width > 0;
+  useEffect(() => {
+    if (!sweeping) return;
+    sweep.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(sweep, { toValue: 1, duration: 1100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [sweeping, sweep]);
+  const sweepWidth = width * 0.4;
+  return (
+    <View style={[styles.railPart, { backgroundColor: theme.surface }]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <Animated.View style={[styles.railFill, { backgroundColor: theme.fg, transform: [{ scaleX: fill }] }]} />
+      {state === "active" && reduce ? <View style={[styles.railFill, styles.railStill, { backgroundColor: theme.mut }]} /> : null}
+      {sweeping ? (
+        <Animated.View
+          style={[
+            styles.railSweep,
+            {
+              width: sweepWidth,
+              backgroundColor: theme.mut,
+              transform: [{ translateX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-sweepWidth, width] }) }],
+            },
+          ]}
+        />
+      ) : null}
     </View>
   );
 }
@@ -678,6 +777,13 @@ const styles = StyleSheet.create({
   skeleton: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.lg },
   skeletonRow: { gap: space.sm },
   skeletonLine: { height: 14, borderRadius: radius.sm },
+  stepRail: { paddingHorizontal: space.lg, paddingTop: space.sm, gap: space.sm },
+  railParts: { flexDirection: "row", gap: space.xs },
+  railPart: { flex: 1, height: 3, borderRadius: 2, overflow: "hidden" },
+  railFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, transformOrigin: "left" },
+  railStill: { opacity: 0.5 },
+  railText: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  railSweep: { position: "absolute", top: 0, bottom: 0, left: 0 },
   empty: { paddingHorizontal: space.lg, paddingVertical: space.xxl, gap: space.sm },
   screenHeader: {
     minHeight: ROW_MIN_HEIGHT,

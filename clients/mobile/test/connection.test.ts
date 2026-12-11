@@ -3,10 +3,12 @@ import { hello } from "../../sdk/test/fakes";
 import { describe, expect, it, vi } from "vitest";
 import { errorInfo, sameConnectionView, type HostConnectionView } from "../src/host/connection";
 import type { HostLanEndpoint } from "@zwiim/sdk";
+import { connectRail, connectStep } from "../src/host/status";
 import { ReportedEndpoint } from "../src/platform/lan";
 import { FakeNetwork, TUNING, waitFor, world } from "./support";
 
 const live = (v: HostConnectionView) => v.status === "live";
+const dedupe = <T,>(xs: T[]) => xs.filter((x, i) => i === 0 || x !== xs[i - 1]);
 
 describe("HostConnection", () => {
   it("starts disconnected in the chosen mode, contacting nothing", async () => {
@@ -22,6 +24,8 @@ describe("HostConnection", () => {
       retryAt: null,
       lanKnown: true,
       compat: null,
+      progress: null,
+      transportOpen: false,
     });
     await new Promise((r) => setTimeout(r, 10));
     expect(w.cloud.http).toEqual([]);
@@ -82,6 +86,31 @@ describe("HostConnection", () => {
     await waitFor(() => live(c.view));
     expect(c.view.active).toBe("relay");
     expect(w.lan.discoveries).toBe(0);
+    c.close();
+  });
+
+  it("reports how far a connect has got, and nothing once live", async () => {
+    const w = world({ onLan: false });
+    const c = w.connect({ mode: "cloud" });
+    c.connect();
+    await waitFor(() => live(c.view));
+    const steps = w.views.map((v) => v.progress).filter((p, i, all) => p !== all[i - 1]);
+    expect(steps).toEqual([null, "reaching", "securing", null]);
+    expect(c.view.progress).toBeNull();
+    expect(c.view.transportOpen).toBe(true);
+    expect(dedupe(w.views.map(connectStep))).toEqual(["reaching", "securing", "loading"]);
+    c.close();
+  });
+
+  it("never says loading for a connect that fails", async () => {
+    const w = world({ onLan: false, trusted: false });
+    const c = w.connect({ mode: "cloud" });
+    c.connect();
+    await waitFor(() => c.view.status === "unauthenticated");
+    const steps = dedupe(w.views.map(connectStep));
+    expect(steps.slice(0, 2)).toEqual(["reaching", "securing"]);
+    expect(steps).not.toContain("loading");
+    expect(steps.at(-1)).toBeNull();
     c.close();
   });
 
@@ -355,6 +384,8 @@ describe("sameConnectionView", () => {
     retryAt: null,
     lanKnown: true,
     compat: null,
+    progress: null,
+    transportOpen: true,
   };
 
   it("counts a view that differs only in its event count as the same", () => {
@@ -368,5 +399,28 @@ describe("sameConnectionView", () => {
   it("tells a change in anything else", () => {
     expect(sameConnectionView(view, { ...view, status: "reconnecting" })).toBe(false);
     expect(sameConnectionView(view, { ...view, retryAt: 5 })).toBe(false);
+  });
+});
+
+describe("connectRail", () => {
+  it("fills one part per step and names the step", () => {
+    expect(connectRail("reaching", "sessions")).toEqual({
+      segments: ["active", "pending", "pending"],
+      text: "Reaching your Mac…",
+      count: "1 of 3",
+    });
+    expect(connectRail("securing", "sessions")).toEqual({
+      segments: ["done", "active", "pending"],
+      text: "Securing…",
+      count: "2 of 3",
+    });
+    expect(connectRail("loading", "sessions")).toMatchObject({ segments: ["done", "done", "active"], text: "Loading sessions…", count: "3 of 3" });
+    expect(connectRail("loading", "workspaces")).toMatchObject({ text: "Loading workspaces…" });
+  });
+
+  it("empties a part again when connecting steps back, and shows nothing while waiting out a retry", () => {
+    expect(connectRail("securing", "sessions")?.segments).toEqual(["done", "active", "pending"]);
+    expect(connectRail("reaching", "sessions")?.segments).toEqual(["active", "pending", "pending"]);
+    expect(connectRail(null, "sessions")).toBeNull();
   });
 });

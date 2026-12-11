@@ -4,15 +4,16 @@
 // dimmed, unless the host itself is offline.
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hostName } from "../account/hosts";
 import { useAccount } from "../app/account";
 import { useAccountHosts, useCurrentHost, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
-import { connectionText, hostProblem, hostRowState } from "../host/status";
+import { connectionText, connectRail, connectStep, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
-import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
+import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, StepRail, T } from "../ui/components";
 import { floatingBarSpace } from "../ui/floating";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
@@ -31,6 +32,7 @@ export function HostFrame({
   accessory,
   fill,
   bottomExtra = 0,
+  loads,
   children,
 }: {
   title?: string;
@@ -41,6 +43,8 @@ export function HostFrame({
   fill?: boolean;
   /** Room for something floating above the tab bar (the review bar). */
   bottomExtra?: number;
+  /** What the placeholder says is loading once connected (default sessions). */
+  loads?: Loads;
   children: ReactNode;
 }) {
   const theme = useTheme();
@@ -67,7 +71,7 @@ export function HostFrame({
       </View>
     );
   } else if (banner) content = null;
-  else if (!openError) content = <SkeletonRows />;
+  else if (!openError) content = <ConnectingPlaceholder loads={loads} />;
 
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
@@ -108,6 +112,25 @@ export function HostFrame({
     </View>
   );
 }
+
+/**
+ * What stands in for a Host tab's content until the host's first state is
+ * here: a rail showing how far connecting has got, over placeholder rows.
+ */
+export function ConnectingPlaceholder({ loads = "sessions" }: { loads?: Loads }) {
+  const { view } = useCurrentHost();
+  const rail = connectRail(connectStep(view), loads);
+  const focused = useIsFocused();
+  return (
+    <View>
+      {rail ? <StepRail {...rail} announce={focused} /> : null}
+      <SkeletonRows />
+    </View>
+  );
+}
+
+/** What a Host tab loads once connected. */
+type Loads = "sessions" | "workspaces";
 
 export function useHostName(): string {
   const { host } = useCurrentHost();

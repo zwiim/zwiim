@@ -50,6 +50,15 @@ export const COPY = {
   upOneFolder: "Up one folder",
 } as const;
 
+/** The line under the connecting step rail: how far connecting to the Mac has got (`connectRail`). */
+export const CONNECT_STEP_COPY = {
+  reaching: "Reaching your Mac…",
+  securing: "Securing…",
+  loadingSessions: "Loading sessions…",
+  loadingWorkspaces: "Loading workspaces…",
+  count: (n: number, of: number) => `${n} of ${of}`,
+} as const;
+
 /** The sample request the highlight previews show. */
 export const HIGHLIGHT_PREVIEW = { title: "Write buoy/client.py", action: "Review" } as const;
 

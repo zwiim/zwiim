@@ -25,6 +25,13 @@ export type ConnectionMode = "auto" | "local" | "cloud";
 /** The path an open connection takes. */
 export type ConnectionPath = "lan" | "relay";
 
+/**
+ * How far a connect has got: `reaching` the host (a ticket, the relay and
+ * the host joining it, or the LAN dial), then `securing` the tunnel (the
+ * Noise handshake).
+ */
+export type ConnectProgress = "reaching" | "securing";
+
 /** What a UI shows for a host connection. */
 export type ActiveConnection = ConnectionPath | "connecting" | "reconnecting" | "offline";
 
@@ -103,6 +110,8 @@ interface Selected {
 interface Opening {
   closed: boolean;
   transports: Set<LanTransport | RelayTransport>;
+  /** Those that reached the host and are securing the tunnel. */
+  securing: Set<LanTransport | RelayTransport>;
 }
 
 /** A move to the LAN: `stop` ends it, rolling back whatever it changed. */
@@ -186,6 +195,8 @@ export class ConnectionManager implements Transport {
   private lanMisses = 0;
   private pathValue: ConnectionPath | null = null;
   private readonly listeners = new Set<(path: ConnectionPath | null) => void>();
+  private progressValue: ConnectProgress | null = null;
+  private readonly progressListeners = new Set<(progress: ConnectProgress | null) => void>();
   private readonly networkListeners = new Set<(kind: NetworkKind) => void>();
   private network: { kind: NetworkKind; stop: () => void } | null = null;
   /** The event channel `HostClient` holds on the current connection. */
@@ -225,6 +236,17 @@ export class ConnectionManager implements Transport {
   onPath(listener: (path: ConnectionPath | null) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** How far the connect under way has got; `null` when none is (a move to the LAN is not one). */
+  get progress(): ConnectProgress | null {
+    return this.progressValue;
+  }
+
+  /** Called as a connect moves on, and with `null` when it ends, connected or not. */
+  onProgress(listener: (progress: ConnectProgress | null) => void): () => void {
+    this.progressListeners.add(listener);
+    return () => this.progressListeners.delete(listener);
   }
 
   /** Called when the network signal reports another kind of network, while a connection is wanted. */
@@ -286,6 +308,7 @@ export class ConnectionManager implements Transport {
     if (opening) {
       opening.closed = true;
       for (const transport of opening.transports) transport.close();
+      this.setProgress(null);
     }
     this.move?.stop();
     this.stopProbe();
@@ -404,19 +427,23 @@ export class ConnectionManager implements Transport {
         this.current = null;
       }
       this.watchNetwork();
-      const opening: Opening = { closed: false, transports: new Set() };
+      const opening: Opening = { closed: false, transports: new Set(), securing: new Set() };
       this.opening = opening;
+      this.setProgress("reaching");
       let next: Selected;
       try {
         next = await this.select(opening);
-      } finally {
-        if (this.opening === opening) this.opening = null;
+      } catch (e) {
+        this.opened(opening);
+        throw e;
       }
       if (generation !== this.generation) {
         next.transport.close();
         throw new ZwiimClientError("network", "Transport closed");
       }
       this.current = next;
+      // Ended once the connection is open: `connected` is true from here.
+      this.opened(opening);
       this.setPath(next.path);
       this.scheduleProbe();
       return next;
@@ -712,7 +739,7 @@ export class ConnectionManager implements Transport {
    * is closed.
    */
   private async race(opening: Opening): Promise<Selected> {
-    const lan = this.lanTransport(this.options.lanRaceBudgetMs ?? LAN_RACE_BUDGET_MS);
+    const lan = this.lanTransport(this.options.lanRaceBudgetMs ?? LAN_RACE_BUDGET_MS, opening);
     opening.transports.add(lan);
     let relay: Promise<RelayTransport> | null = null;
     let relayTransport: RelayTransport | null = null;
@@ -720,11 +747,12 @@ export class ConnectionManager implements Transport {
       if (relay) return relay;
       // Stopped meanwhile: the Cloud is not contacted.
       if (opening.closed) return Promise.reject(new ZwiimClientError("network", "Transport closed"));
-      relayTransport = this.relayTransport();
+      relayTransport = this.relayTransport(opening);
       opening.transports.add(relayTransport);
       const transport = relayTransport;
       relay = transport.connect().then(() => transport);
-      relay.catch(() => {}); // awaited below, if the LAN is unreachable
+      // Awaited below, if the LAN is unreachable.
+      relay.catch(() => this.securing(opening, transport, false));
       return relay;
     };
     const headStart = setTimeout(startRelay, this.options.lanHeadStartMs ?? LAN_HEAD_START_MS);
@@ -736,6 +764,7 @@ export class ConnectionManager implements Transport {
         (relayTransport as RelayTransport | null)?.close();
         throw e;
       }
+      this.securing(opening, lan, false);
       this.lanMisses++;
       return { path: "relay", transport: await startRelay() };
     }
@@ -750,16 +779,17 @@ export class ConnectionManager implements Transport {
   }
 
   private async openLan(opening: Opening): Promise<LanTransport> {
-    const transport = this.lanTransport();
+    const transport = this.lanTransport(undefined, opening);
     opening.transports.add(transport);
     await transport.connect();
     return transport;
   }
 
-  private lanTransport(raceBudgetMs?: number): LanTransport {
+  /** A LAN transport; one for `opening` reports its progress. */
+  private lanTransport(raceBudgetMs?: number, opening?: Opening): LanTransport {
     const lan = this.options.lan;
     if (!lan) throw new ZwiimClientError("lan_unavailable", "Local network access is not available here");
-    return new LanTransport({
+    const transport: LanTransport = new LanTransport({
       hostId: this.options.hostId,
       hostStaticPubkey: this.options.hostStaticPubkey,
       deviceSecret: this.options.deviceSecret,
@@ -769,20 +799,22 @@ export class ConnectionManager implements Transport {
       discoverTimeoutMs: this.options.lanDiscoverTimeoutMs,
       connectTimeoutMs: this.options.lanConnectTimeoutMs,
       ...(raceBudgetMs === undefined ? {} : { raceBudgetMs }),
+      onSecuring: opening && ((on) => this.securing(opening, transport, on)),
     });
+    return transport;
   }
 
   private async openRelay(opening: Opening): Promise<RelayTransport> {
-    const transport = this.relayTransport();
+    const transport = this.relayTransport(opening);
     opening.transports.add(transport);
     await transport.connect();
     return transport;
   }
 
-  private relayTransport(): RelayTransport {
+  private relayTransport(opening: Opening): RelayTransport {
     const cloud = this.options.cloud;
     if (!cloud) throw new ZwiimClientError("cloud_unavailable", "Zwiim Cloud is not configured");
-    return new RelayTransport({
+    const transport: RelayTransport = new RelayTransport({
       cloud,
       hostId: this.options.hostId,
       hostStaticPubkey: this.options.hostStaticPubkey,
@@ -790,7 +822,32 @@ export class ConnectionManager implements Transport {
       timeoutMs: this.options.timeoutMs,
       connectTimeoutMs: this.options.relayConnectTimeoutMs,
       ticket: this.options.ticket,
+      onSecuring: () => this.securing(opening, transport, true),
     });
+    return transport;
+  }
+
+  /**
+   * One of `opening`'s transports started, or stopped, securing its tunnel:
+   * the progress is that of the attempt furthest along.
+   */
+  private securing(opening: Opening, transport: LanTransport | RelayTransport, on: boolean): void {
+    if (on) opening.securing.add(transport);
+    else opening.securing.delete(transport);
+    if (this.opening === opening) this.setProgress(opening.securing.size > 0 ? "securing" : "reaching");
+  }
+
+  /** `opening` ended, connected or not: no progress to report. */
+  private opened(opening: Opening): void {
+    if (this.opening !== opening) return;
+    this.opening = null;
+    this.setProgress(null);
+  }
+
+  private setProgress(progress: ConnectProgress | null): void {
+    if (this.progressValue === progress) return;
+    this.progressValue = progress;
+    for (const l of [...this.progressListeners]) l(progress);
   }
 
   private setPath(path: ConnectionPath | null): void {

@@ -12,12 +12,14 @@ import {
   type ConnectionManagerOptions,
   type ConnectionMode,
   type ConnectionPath,
+  type ConnectProgress,
 } from "../src/transport/connection-manager";
 import { LanTransport, parseLanAdvertisement, type LanDial } from "../src/transport/lan";
 import { createTransport } from "../src/transport/select";
 import type { SessionEvent } from "../src/types/protocol";
 import { hello } from "./fakes";
 import { FakeLan, FakeNetwork, garbleChannel } from "./lan-fakes";
+import type { ByteChannel } from "../src/remote/tunnel";
 import { FakeCloud, FakeHost, waitFor } from "./relay-fakes";
 
 const BACKOFF = { baseMs: 5, maxMs: 20 };
@@ -47,6 +49,18 @@ function twinOf(host: FakeHost): FakeHost {
   const twin = new FakeHost(host.hostId);
   Object.assign(twin, { secret: host.secret, publicKey: host.publicKey });
   return twin;
+}
+
+/** A connection whose far end hangs up on the first bytes, before any reply. */
+function dropChannel(): ByteChannel {
+  let handlers: Parameters<ByteChannel["listen"]>[0] | null = null;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    setTimeout(() => handlers?.onClose({ code: 1006, reason: "" }), 0);
+  };
+  return { send: close, close, listen: (h) => void (handlers = h) };
 }
 
 type Tuning = Partial<
@@ -84,10 +98,19 @@ function setup(opts: SetupOptions = {}) {
   };
   /** Addresses whose far end answers the handshake with garbage. */
   const garbled = new Set<string>();
+  /** Addresses whose far end hangs up on the handshake without a reply. */
+  const dropped = new Set<string>();
+  /** Addresses whose dial waits for a gate: a slow answer. */
+  const slow = new Map<string, Promise<void>>();
   const dial: LanDial = async (endpoint, options) => {
+    await slow.get(endpoint.address);
     if (garbled.has(endpoint.address)) {
       lan.dials.push(`${endpoint.address}:${endpoint.port}`);
       return garbleChannel();
+    }
+    if (dropped.has(endpoint.address)) {
+      lan.dials.push(`${endpoint.address}:${endpoint.port}`);
+      return dropChannel();
     }
     return lan.dial(endpoint, options);
   };
@@ -121,6 +144,8 @@ function setup(opts: SetupOptions = {}) {
   });
   const paths: (ConnectionPath | null)[] = [];
   manager.onPath((p) => paths.push(p));
+  const progress: (ConnectProgress | null)[] = [];
+  manager.onProgress((p) => progress.push(p));
   const client = new HostClient({
     transport: manager,
     expectedHostId: host.hostId,
@@ -152,9 +177,12 @@ function setup(opts: SetupOptions = {}) {
     frames,
     feed,
     paths,
+    progress,
     shown,
     holdLan,
     garbled,
+    dropped,
+    slow,
     unfollow,
   };
 }
@@ -551,6 +579,123 @@ describe("the start race", () => {
     t.client.stop();
     await live(t);
     expect(t.manager.path).toBe("lan");
+    t.client.stop();
+  });
+});
+
+describe("connect progress", () => {
+  it("through the Cloud: reaching until the Mac joins, securing during the handshake, then done", async () => {
+    const t = setup({ mode: "cloud" });
+    let gate = () => {};
+    t.cloud.ticketGate = new Promise<void>((r) => (gate = r));
+    t.client.start();
+    await waitFor(() => tickets(t) === 1);
+    expect(t.manager.progress).toBe("reaching");
+    t.cloud.ticketGate = null;
+    gate();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.progress).toEqual(["reaching", "securing", null]);
+    expect(t.manager.progress).toBeNull();
+    t.client.stop();
+  });
+
+  it("is securing only once the relay is ready", async () => {
+    const t = setup({ mode: "cloud" });
+    t.cloud.holdReady = true;
+    t.client.start();
+    await waitFor(() => t.cloud.sockets.length === 1 && t.cloud.sockets[0]!.readyState === 1);
+    await sleep(20);
+    expect(t.progress).toEqual(["reaching"]);
+    t.client.stop();
+    expect(t.progress).toEqual(["reaching", null]);
+  });
+
+  it("on the LAN: reaching, securing, then done once the connection is open", async () => {
+    const t = setup();
+    const openAtEnd: boolean[] = [];
+    t.manager.onProgress((p) => p === null && openAtEnd.push(t.manager.connected));
+    await live(t);
+    expect(t.manager.path).toBe("lan");
+    expect(t.progress).toEqual(["reaching", "securing", null]);
+    expect(openAtEnd).toEqual([true]);
+    t.client.stop();
+  });
+
+  it("on the LAN, back to reaching when one address fails its handshake while another is still being dialed", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.dropped.add(t.listener!.address);
+    t.lan.advertise(t.host, "192.168.1.21");
+    let answer = () => {};
+    t.slow.set("192.168.1.21", new Promise<void>((r) => (answer = r)));
+    t.cloud.ticketGate = new Promise<void>(() => {});
+    t.client.start();
+    await waitFor(() => t.progress.length === 3);
+    expect(t.progress).toEqual(["reaching", "securing", "reaching"]);
+    answer();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    expect(t.progress).toEqual(["reaching", "securing", "reaching", "securing", null]);
+    t.client.stop();
+  });
+
+  it("local only: back to reaching between addresses tried in turn", async () => {
+    const t = setup({ mode: "local" });
+    t.dropped.add(t.listener!.address);
+    t.lan.advertise(t.host, "192.168.1.21");
+    await live(t);
+    expect(t.progress).toEqual(["reaching", "securing", "reaching", "securing", null]);
+    t.client.stop();
+  });
+
+  it("ends from securing when the handshake fails: through the Cloud and on the LAN", async () => {
+    const cloud = setup({ mode: "cloud", trusted: false });
+    cloud.client.start();
+    await waitFor(() => cloud.client.state.status === "unauthenticated");
+    expect(cloud.progress).toEqual(["reaching", "securing", null]);
+
+    const lan = setup({ mode: "local" });
+    lan.garbled.add(lan.listener!.address);
+    lan.client.start();
+    await waitFor(() => lan.client.state.status === "error");
+    expect(lan.client.state.error?.code).toBe("handshake_failed");
+    expect(lan.progress).toEqual(["reaching", "securing", null]);
+    expect(lan.manager.connected).toBe(false);
+  });
+
+  it("in the race, shows the attempt furthest along: back to reaching when the LAN fails, then the Cloud", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.dropped.add(t.listener!.address);
+    let gate = () => {};
+    t.cloud.ticketGate = new Promise<void>((r) => (gate = r));
+    t.client.start();
+    await waitFor(() => t.progress.length === 3);
+    expect(t.progress).toEqual(["reaching", "securing", "reaching"]);
+    t.cloud.ticketGate = null;
+    gate();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("relay");
+    expect(t.progress).toEqual(["reaching", "securing", "reaching", "securing", null]);
+    t.client.stop();
+  });
+
+  it("ends when a connect fails", async () => {
+    const t = setup({ mode: "local", onLan: false });
+    t.client.start();
+    await waitFor(() => t.client.state.status === "reconnecting");
+    expect(t.progress).toEqual(["reaching", null]);
+    expect(t.manager.progress).toBeNull();
+    t.client.stop();
+  });
+
+  it("says nothing while a live connection moves to the LAN", async () => {
+    const t = setup();
+    t.lan.leave();
+    await live(t);
+    t.lan.join();
+    const before = [...t.progress];
+    expect(await t.manager.moveToLocal()).toBe("moved");
+    expect(t.progress).toEqual(before);
+    expect(t.manager.progress).toBeNull();
     t.client.stop();
   });
 });

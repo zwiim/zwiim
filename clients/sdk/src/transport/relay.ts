@@ -23,6 +23,8 @@ export interface RelayTransportOptions {
   connectTimeoutMs?: number;
   /** A ticket asked for ahead of time, tried before asking for one; a failed one is replaced. */
   ticket?: TicketSource | null;
+  /** Called when the host has joined the relay and the handshake starts. */
+  onSecuring?: () => void;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -45,6 +47,7 @@ export class RelayTransport extends TunnelTransport {
   private readonly deviceSecret: Uint8Array;
   private readonly connectTimeoutMs: number;
   private readonly prefetched: TicketSource | null;
+  private readonly onSecuring: (() => void) | undefined;
   /** Stops the tunnel being opened, wherever it is. */
   private opening: AbortController | null = null;
 
@@ -56,6 +59,7 @@ export class RelayTransport extends TunnelTransport {
     this.deviceSecret = deviceSecret(options.deviceSecret);
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     this.prefetched = options.ticket ?? null;
+    this.onSecuring = options.onSecuring;
   }
 
   /** A fresh ticket, a relay socket, and the handshake; `close()` stops it at any step. */
@@ -85,6 +89,7 @@ export class RelayTransport extends TunnelTransport {
       }
       const stop = () => channel.close();
       signal.addEventListener("abort", stop, { once: true });
+      this.onSecuring?.();
       try {
         return await connectTunnel(
           channel,
