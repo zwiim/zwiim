@@ -2,7 +2,7 @@
 // dates, switches and ratings. Each writes the person's value through its
 // `@path` binding; one without a binding is shown but can't change.
 
-import DateTimePicker, { DateTimePickerAndroid, type DateTimePickerEvent } from "@react-native-community/datetimepicker";
+import type { DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { useState } from "react";
 import { Platform, Pressable, Switch as NativeSwitch, StyleSheet, TextInput, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -16,6 +16,25 @@ import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 import { dateText, parseDateText, type DateMode } from "./dates";
 import { Problems, useProps, type PartProps } from "./surface";
+
+type PickerModule = typeof import("@react-native-community/datetimepicker");
+let picker: PickerModule | null | undefined;
+
+/**
+ * The native date picker, or null in an app built before it was added: its
+ * native code isn't there, and loading it would stop the whole app. Such a
+ * build takes a typed date instead.
+ */
+function datePicker(): PickerModule | null {
+  if (picker === undefined) {
+    try {
+      picker = require("@react-native-community/datetimepicker") as PickerModule;
+    } catch {
+      picker = null;
+    }
+  }
+  return picker;
+}
 
 /** An input's label over it, in the body's medium weight. */
 function Label({ text }: { text: string }) {
@@ -327,6 +346,26 @@ export function DateTimeInput({ c, scope }: PartProps) {
         ...(time && { timeStyle: "short" as const }),
       }).format(current)
     : COPY.choose;
+
+  const native = datePicker();
+  if (!native) {
+    return (
+      <View style={styles.stack}>
+        <Label text={label} />
+        <TextInput
+          value={text("value")}
+          onChangeText={(t) => pointer && setValue(pointer, t)}
+          editable={!!pointer}
+          placeholder={mode === "time" ? "HH:MM" : mode === "date" ? "YYYY-MM-DD" : "YYYY-MM-DDTHH:MM"}
+          placeholderTextColor={theme.faint}
+          accessibilityLabel={label}
+          style={[type.body, field, styles.input, { color: theme.fg }]}
+        />
+        <Problems messages={failedChecks(c, state, scope)} />
+      </View>
+    );
+  }
+  const { default: DateTimePicker, DateTimePickerAndroid } = native;
 
   const openAndroid = () => {
     const start = current ?? new Date();
