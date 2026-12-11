@@ -59,13 +59,24 @@ import { Tabs as TabsRoot, TabsContent, TabsList, TabsTrigger } from "@/componen
 import { Textarea } from "@/components/ui/textarea";
 import { HighlightedCode, languageId } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
-import { Chart, CHART_KINDS, type ChartSpec } from "./Chart";
+import { Chart } from "./Chart";
 import { DataTable } from "./DataTable";
 import { Avatar, Badge, Gauge, Grid, KeyValue, Link, Sparkline, Timeline } from "./display";
 import { Accordion, Carousel, Rating, Switch, Tooltip } from "./interactive";
-import { asBoolean, displayValue, type OpenUrlRequest } from "./functions";
-import { absolute, getPointer, resolve } from "./store";
-import type { A2uiComponent, Scope, SurfaceState } from "./types";
+import {
+  MAX_DEPTH,
+  asBoolean,
+  chartSpec,
+  childNodes,
+  displayValue,
+  failedChecks,
+  pointerOf,
+  resolve,
+  type A2uiComponent,
+  type OpenUrlRequest,
+  type Scope,
+  type SurfaceState,
+} from "@zwiim/agent-ui";
 
 /** A button's event, for the agent: its name, its values now, and what the person sees sent. */
 export interface SurfaceAction {
@@ -88,9 +99,6 @@ export function useSurface(): SurfaceContextValue {
   if (!ctx) throw new Error("An Agent UI part is drawn outside its surface.");
   return ctx;
 }
-
-/** Deeper than any real layout; a guard against a reference loop the Host missed. */
-const MAX_DEPTH = 64;
 
 class PartBoundary extends Component<{ resetKey: unknown; children: ReactNode }, { failed: boolean; key: unknown }> {
   state = { failed: false, key: this.props.resetKey };
@@ -123,23 +131,6 @@ export function Node({ id, scope, depth = 0 }: { id: string; scope?: Scope; dept
       <Part c={c} scope={scope} depth={depth} />
     </PartBoundary>
   );
-}
-
-/**
- * The nodes a `children` prop names: its ids, or its template's component once per item of the
- * list at its path (each in its item's scope). A template that isn't one names none.
- */
-export function childNodes(list: unknown, state: SurfaceState, scope?: Scope): { id: string; scope?: Scope }[] {
-  if (Array.isArray(list)) return list.map((id) => ({ id: String(id), scope }));
-  if (list && typeof list === "object") {
-    const { componentId, path } = list as { componentId?: unknown; path?: unknown };
-    if (typeof componentId !== "string" || typeof path !== "string") return [];
-    const at = absolute(path, scope);
-    const items = getPointer(state.data, at);
-    if (!Array.isArray(items)) return [];
-    return items.map((_, index) => ({ id: componentId, scope: { path: `${at}/${index}`, index } }));
-  }
-  return [];
 }
 
 export function Children({ list, scope, depth }: { list: unknown; scope?: Scope; depth: number }) {
@@ -215,22 +206,6 @@ const ICONS: Record<string, LucideIcon> = {
   visibility: Eye,
   visibilityOff: EyeOff,
 };
-
-/** A prop's binding pointer, when its value is `{"@path"}`. */
-export function pointerOf(value: unknown, scope?: Scope): string | null {
-  return value && typeof value === "object" && typeof (value as { "@path"?: unknown })["@path"] === "string"
-    ? absolute((value as { "@path": string })["@path"], scope)
-    : null;
-}
-
-/** The messages of the `@checks` that fail now. */
-export function failedChecks(c: A2uiComponent, state: SurfaceState, scope?: Scope): string[] {
-  const checks = c["@checks"];
-  if (!Array.isArray(checks)) return [];
-  return checks.flatMap((check: { condition?: unknown; message?: unknown }) =>
-    asBoolean(resolve(check.condition, state, scope)) ? [] : [displayValue(resolve(check.message, state, scope))],
-  );
-}
 
 export function Problems({ messages }: { messages: string[] }) {
   if (messages.length === 0) return null;
@@ -518,15 +493,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
     case "Chart":
       return (
         <Chart
-          spec={{
-            kind: (CHART_KINDS.includes(c.kind as ChartSpec["kind"]) ? c.kind : "bar") as ChartSpec["kind"],
-            title: c.title === undefined ? undefined : text("title"),
-            x: String(c.x),
-            series: c.series as ChartSpec["series"],
-            format: c.format as ChartSpec["format"],
-            currency: c.currency === undefined ? undefined : text("currency"),
-            stacked: c.stacked === true,
-          }}
+          spec={chartSpec(c, state, scope)}
           data={get("data")}
           locale={state.locale}
         />

@@ -6,9 +6,7 @@
 import { Badge as ZwiimBadge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Children, useSurface } from "./components";
-import { displayValue } from "./functions";
-import { resolve } from "./store";
-import type { A2uiComponent, Scope } from "./types";
+import { type A2uiComponent, displayValue, formatAs, resolve, type Scope } from "@zwiim/agent-ui";
 
 type PartProps = { c: A2uiComponent; scope?: Scope; depth: number };
 
@@ -21,18 +19,6 @@ function useProps(c: A2uiComponent, scope?: Scope) {
     return v === undefined || v === null ? "" : displayValue(v);
   };
   return { state, get, text };
-}
-
-/** A number written as a plain number, money or a percent (a fraction: 0.75 is 75%), in the person's locale. */
-export function formatAs(value: unknown, format: unknown, currency: string | undefined, locale: string): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) return displayValue(value);
-  try {
-    if (format === "currency" && currency) return new Intl.NumberFormat(locale, { style: "currency", currency }).format(value);
-    if (format === "percent") return new Intl.NumberFormat(locale, { style: "percent" }).format(value);
-  } catch {
-    // An unknown currency code: write the number plainly.
-  }
-  return new Intl.NumberFormat(locale).format(value);
 }
 
 const BADGE: Record<string, { variant?: "secondary" | "outline" | "success" | "destructive"; className?: string }> = {

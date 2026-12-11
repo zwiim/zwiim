@@ -19,29 +19,23 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { useSurface } from "./components";
-import { formatAs } from "./display";
-import { displayValue } from "./functions";
-import { resolve } from "./store";
-import type { A2uiComponent, Scope } from "./types";
+import {
+  type A2uiComponent,
+  compareCells,
+  displayValue,
+  formatAs,
+  resolve,
+  type Scope,
+  sortable,
+} from "@zwiim/agent-ui";
 
 type Column = { field: string; label?: string; format?: string };
 type Cells = Record<string, unknown>;
 
-/** An empty cell sorts as missing, so it stays last both ways. */
-const sortable = (v: unknown) => (v === null || v === undefined || v === "" ? undefined : v);
-
-/** Numbers by value, then text (in the person's locale), whichever way the column sorts. */
+/** The shared sort rule (numbers, then text; empty last), on TanStack's rows. */
 function byValue(locale: string) {
-  const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
-  return (a: Row<Cells>, b: Row<Cells>, id: string) => {
-    const x = a.getValue(id);
-    const y = b.getValue(id);
-    const xn = typeof x === "number";
-    const yn = typeof y === "number";
-    if (xn && yn) return (x as number) - (y as number);
-    if (xn !== yn) return xn ? -1 : 1;
-    return collator.compare(displayValue(x), displayValue(y));
-  };
+  const compare = compareCells(locale);
+  return (a: Row<Cells>, b: Row<Cells>, id: string) => compare(a.getValue(id), b.getValue(id));
 }
 
 export function DataTable({ c, scope }: { c: A2uiComponent; scope?: Scope }) {

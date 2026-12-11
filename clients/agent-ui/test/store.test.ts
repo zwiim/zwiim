@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { displayValue, A2uiEvalError } from "@/agent-ui/functions";
-import { applyMessages, createSurfaceState, getPointer, resolve, setPointer } from "@/agent-ui/store";
-import type { A2uiComponent, SurfaceState } from "@/agent-ui/types";
+import { displayValue, A2uiEvalError } from "../src/functions";
+import { applyMessages, createSurfaceState, getPointer, resolve, setPointer } from "../src/store";
+import type { A2uiComponent, SurfaceState } from "../src/types";
 
 // Reads with node fs, as design-lint.test.ts does; the package has no Node types.
 declare const process: { cwd(): string };
