@@ -13,7 +13,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use url::Url;
 
-use super::OauthError;
+use super::{issuers_match, OauthError};
 
 pub const CALLBACK_PATH: &str = "/oauth/callback";
 /// How long a sign-in may wait for the browser.
@@ -72,7 +72,8 @@ impl CallbackListener {
     }
 
     /// Waits for the browser's one request and returns the authorization
-    /// code. The request must carry `expected_state`, and `iss` equal to
+    /// code, and the browser, which waits for its page until the sign-in is
+    /// over. The request must carry `expected_state`, and `iss` naming
     /// `expected_iss` (required when `iss_required`, RFC 9207). Any other
     /// request, even for another path, is the one request: it is answered and
     /// the listener closes. A connection that sends no request, like a
@@ -84,17 +85,54 @@ impl CallbackListener {
         expected_iss: &str,
         iss_required: bool,
         deadline: Duration,
-    ) -> Result<String, OauthError> {
+    ) -> Result<(String, Browser), OauthError> {
         let listener = self.listener;
         let Ok(first) = tokio::time::timeout(deadline, first_request(&listener)).await else {
             return Err(OauthError::Timeout);
         };
-        let (mut stream, line) = first?;
+        let (stream, line) = first?;
         // Closed before the answer is written: nothing else gets in.
         drop(listener);
-        let result = check(&line, expected_state, expected_iss, iss_required);
-        respond(&mut stream, &result).await;
-        result
+        let browser = Browser {
+            stream: Some(stream),
+        };
+        match check(&line, expected_state, expected_iss, iss_required) {
+            Ok(code) => Ok((code, browser)),
+            Err(e) => {
+                browser.answer(Some(&e)).await;
+                Err(e)
+            }
+        }
+    }
+}
+
+/// The browser that brought the code back, waiting to be told how the
+/// sign-in ended. Dropped unanswered, as when the sign-in is cancelled or
+/// started again, it is told the sign-in stopped.
+pub struct Browser {
+    stream: Option<TcpStream>,
+}
+
+impl Browser {
+    /// Shows the sign-in's end: done, or `failed` and why.
+    pub async fn answer(mut self, failed: Option<&OauthError>) {
+        if let Some(mut stream) = self.stream.take() {
+            respond(&mut stream, failed).await;
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let Some(mut stream) = self.stream.take() else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let stopped = OauthError::Internal("the sign-in was stopped in Zwiim".into());
+                respond(&mut stream, Some(&stopped)).await;
+            });
+        }
     }
 }
 
@@ -168,7 +206,7 @@ fn check(
         return Err(OauthError::State);
     }
     match param("iss") {
-        Some(iss) if iss != expected_iss => {
+        Some(iss) if !issuers_match(&iss, expected_iss) => {
             return Err(OauthError::Issuer(
                 "the sign-in answer came from a different server than the one asked".into(),
             ))
@@ -194,18 +232,26 @@ fn check(
         .ok_or_else(|| OauthError::Token("the sign-in answer had no code".into()))
 }
 
-/// A small page that reflects nothing from the request.
-async fn respond(stream: &mut TcpStream, result: &Result<String, OauthError>) {
-    let (status, text) = match result {
-        Ok(_) => (
+/// A small page. A failure says why, in the words Zwiim shows too; of the
+/// request, only an `error` the sign-in server named can appear in it,
+/// escaped, and only after the state matched.
+async fn respond(stream: &mut TcpStream, failed: Option<&OauthError>) {
+    let (status, text) = match failed {
+        None => (
             "200 OK",
-            "Signed in. You can close this tab and return to Zwiim.",
+            "Signed in. You can close this tab and return to Zwiim.".to_string(),
         ),
-        Err(OauthError::Denied) => ("200 OK", "Sign-in cancelled. You can close this tab."),
-        Err(OauthError::State) => ("404 Not Found", "Nothing here."),
-        Err(_) => (
+        Some(OauthError::Denied) => (
+            "200 OK",
+            "Sign-in cancelled. You can close this tab.".to_string(),
+        ),
+        Some(OauthError::State) => ("404 Not Found", "Nothing here.".to_string()),
+        Some(why) => (
             "400 Bad Request",
-            "Sign-in didn't finish. You can close this tab and try again in Zwiim.",
+            format!(
+                "Sign-in didn't finish: {}. Close this tab, go back to Zwiim and choose Sign in again.",
+                escape(why.to_string().trim_end_matches('.'))
+            ),
         ),
     };
     let body = format!(
@@ -223,4 +269,18 @@ async fn respond(stream: &mut TcpStream, result: &Result<String, OauthError>) {
         let _ = stream.shutdown().await;
     })
     .await;
+}
+
+/// `text` safe to put in HTML.
+fn escape(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '&' => "&amp;".to_string(),
+            '<' => "&lt;".to_string(),
+            '>' => "&gt;".to_string(),
+            '"' => "&quot;".to_string(),
+            '\'' => "&#39;".to_string(),
+            c => c.to_string(),
+        })
+        .collect()
 }

@@ -25,7 +25,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -62,6 +62,17 @@ pub struct Switches {
     pub cimd: bool,
     /// The metadata has a `registration_endpoint`.
     pub dcr: bool,
+    /// Registration issues a client secret even when asked for a public
+    /// client, as Supabase does.
+    pub dcr_secret: bool,
+    /// `token_endpoint_auth_methods_supported`, if not empty. A client with
+    /// a secret must prove it in a way listed (Basic when none is).
+    pub token_auth: Vec<&'static str>,
+    /// The `token_endpoint_auth_method` a registration answers with.
+    pub dcr_auth: Option<&'static str>,
+    /// The metadata and `iss` name the issuer with a trailing `/`, which the
+    /// resource's metadata doesn't.
+    pub issuer_slash: bool,
     /// The metadata lists `S256` (else only `plain`).
     pub s256: bool,
     pub iss: IssParam,
@@ -87,6 +98,10 @@ impl Default for Switches {
         Self {
             cimd: false,
             dcr: true,
+            dcr_secret: false,
+            token_auth: Vec::new(),
+            dcr_auth: None,
+            issuer_slash: false,
             s256: true,
             iss: IssParam::On,
             rotate_refresh: true,
@@ -125,6 +140,8 @@ struct Server {
     token_requests: Mutex<Vec<TokenRequest>>,
     revocations: Mutex<Vec<TokenRequest>>,
     registrations: Mutex<Vec<Value>>,
+    /// The secret each client registered with one was issued.
+    client_secrets: Mutex<HashMap<String, String>>,
     /// Told when a request starts to stall, and when one may go on.
     stalled: tokio::sync::Notify,
     released: tokio::sync::Notify,
@@ -145,6 +162,9 @@ impl Server {
             "client_id_metadata_document_supported": switches.cimd,
             "authorization_response_iss_parameter_supported": switches.iss != IssParam::Off,
         });
+        if !switches.token_auth.is_empty() {
+            metadata["token_endpoint_auth_methods_supported"] = json!(switches.token_auth);
+        }
         if switches.dcr {
             metadata["registration_endpoint"] = json!(format!("{}/register", self.issuer));
         }
@@ -190,6 +210,7 @@ impl FakeAuthServer {
             token_requests: Mutex::default(),
             revocations: Mutex::default(),
             registrations: Mutex::default(),
+            client_secrets: Mutex::default(),
             stalled: tokio::sync::Notify::new(),
             released: tokio::sync::Notify::new(),
         });
@@ -329,7 +350,9 @@ async fn server_metadata(State(state): State<Shared>) -> Response {
         )
             .into_response();
     }
-    Json(state.metadata(&state.issuer)).into_response()
+    let slash = state.switches.lock().unwrap().issuer_slash;
+    let issuer = format!("{}{}", state.issuer, if slash { "/" } else { "" });
+    Json(state.metadata(&issuer)).into_response()
 }
 
 /// The metadata, as served from where it moved to.
@@ -361,9 +384,10 @@ async fn authorize(
     let Ok(mut back) = Url::parse(&get("redirect_uri")) else {
         return (StatusCode::BAD_REQUEST, "bad redirect_uri").into_response();
     };
+    let slash = state.switches.lock().unwrap().issuer_slash;
     let iss = match state.switches.lock().unwrap().iss {
         IssParam::Off => None,
-        IssParam::On => Some(state.issuer.clone()),
+        IssParam::On => Some(format!("{}{}", state.issuer, if slash { "/" } else { "" })),
         IssParam::Wrong => Some("https://evil.example".to_string()),
     };
     if state.switches.lock().unwrap().deny_consent {
@@ -434,6 +458,35 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
             {
                 return refused();
             }
+            // A client issued a secret must prove it, in a way the metadata lists.
+            let secret = state
+                .client_secrets
+                .lock()
+                .unwrap()
+                .get(get("client_id"))
+                .cloned();
+            if let Some(secret) = secret {
+                let listed = |method| {
+                    switches.token_auth.contains(&method)
+                        || (switches.token_auth.is_empty() && method == "client_secret_basic")
+                };
+                let pair = format!("{}:{secret}", get("client_id"));
+                let basic = format!("Basic {}", STANDARD.encode(pair));
+                let by_basic = headers
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    == Some(basic.as_str());
+                let by_post = form.get("client_secret") == Some(&secret);
+                if !(by_basic && listed("client_secret_basic")
+                    || by_post && listed("client_secret_post"))
+                {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({ "error": "invalid_client" })),
+                    )
+                        .into_response();
+                }
+            }
             let token = state.id("refresh");
             state.refresh_tokens.lock().unwrap().insert(token.clone());
             refresh = Some(token);
@@ -476,12 +529,26 @@ async fn token(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> 
 }
 
 async fn register(State(state): State<Shared>, Json(body): Json<Value>) -> Response {
-    if !state.switches.lock().unwrap().dcr {
+    let switches = state.switches.lock().unwrap().clone();
+    if !switches.dcr {
         return StatusCode::NOT_FOUND.into_response();
     }
     state.registrations.lock().unwrap().push(body);
     let client_id = state.id("client");
-    (StatusCode::CREATED, Json(json!({ "client_id": client_id }))).into_response()
+    let mut answer = json!({ "client_id": client_id });
+    if switches.dcr_secret {
+        let secret = state.id("secret");
+        answer["client_secret"] = json!(secret);
+        state
+            .client_secrets
+            .lock()
+            .unwrap()
+            .insert(client_id, secret);
+    }
+    if let Some(method) = switches.dcr_auth {
+        answer["token_endpoint_auth_method"] = json!(method);
+    }
+    (StatusCode::CREATED, Json(answer)).into_response()
 }
 
 /// RFC 7009: forgets the token it is sent and answers 200.

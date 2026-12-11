@@ -11,6 +11,16 @@ use url::{Host, Url};
 
 use super::OauthError;
 
+/// Whether `a` and `b` name the same authorization server: compared as
+/// parsed URLs, so the spelling of scheme, host or default port doesn't
+/// matter, with one trailing `/` either way, as the MCP SDK's `issuersMatch`
+/// does. Servers often advertise one spelling and answer with the other.
+pub fn issuers_match(a: &str, b: &str) -> bool {
+    let parsed = |s: &str| Url::parse(s).map_or_else(|_| s.to_string(), String::from);
+    let (a, b) = (parsed(a), parsed(b));
+    a == b || a.strip_suffix('/') == Some(b.as_str()) || b.strip_suffix('/') == Some(a.as_str())
+}
+
 /// RFC 9728: which authorization servers a resource accepts tokens from.
 #[derive(Clone, Debug, Deserialize)]
 pub struct ResourceMetadata {
@@ -34,6 +44,8 @@ pub struct ServerMetadata {
     #[serde(default)]
     pub code_challenge_methods_supported: Vec<String>,
     #[serde(default)]
+    pub token_endpoint_auth_methods_supported: Vec<String>,
+    #[serde(default)]
     pub client_id_metadata_document_supported: Option<bool>,
     #[serde(default)]
     pub authorization_response_iss_parameter_supported: Option<bool>,
@@ -48,7 +60,7 @@ impl ServerMetadata {
     /// https. A loopback address may use http, for a server on the user's own
     /// machine.
     pub fn check(&self, expected_issuer: &str) -> Result<(), OauthError> {
-        if self.issuer != expected_issuer {
+        if !issuers_match(&self.issuer, expected_issuer) {
             return Err(OauthError::Issuer(format!(
                 "the sign-in server says it is {}, not {expected_issuer}",
                 self.issuer

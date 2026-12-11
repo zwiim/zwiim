@@ -290,6 +290,7 @@ async fn two_signed_in_with_different_clients(rig: &Rig) -> (Setup, String) {
             kind: oauth::RegistrationKind::Dcr,
             redirect_uri: "http://127.0.0.1:1/oauth/callback".into(),
             secret_ref: None,
+            auth_method: None,
         },
     )
     .await
@@ -379,6 +380,7 @@ async fn a_manual_clients_secret_survives_another_clients_sign_in() {
         resource: rig.auth.mcp_url(),
         client_id: Some(one.client_id.clone()),
         client_secret_ref: one.secret_ref.clone(),
+        client_auth: Some(one.auth),
         tokens: oauth::Tokens {
             access_token: "a".into(),
             refresh_token: Some("r".into()),

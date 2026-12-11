@@ -20,7 +20,7 @@ use crate::connectors::definition::{Auth, Runtime};
 use crate::connectors::egress::{EgressGuard, EgressHttpClient, EgressRequest};
 use crate::connectors::oauth::{
     self, challenge_param, new_state, CallbackListener, Client, Discovered, ManualClient,
-    OauthError, Pkce, Stored, CALLBACK_DEADLINE,
+    OauthError, Pkce, RegistrationKind, Stored, CALLBACK_DEADLINE,
 };
 use crate::connectors::store::{self, ConnectorStatus, StoreError};
 use crate::connectors::upstream::ShutdownReason;
@@ -240,7 +240,9 @@ impl Connectors {
         }
     }
 
-    /// The browser's answer, then tokens, then a connector that works.
+    /// The browser's answer, then tokens, then a connector that works. The
+    /// browser's page waits until the tokens are kept, so it says how the
+    /// sign-in really ended.
     async fn finish_sign_in(&self, id: &str, pending: Pending) -> Result<(), OauthError> {
         let Pending {
             listener,
@@ -251,7 +253,7 @@ impl Connectors {
             found,
             egress,
         } = pending;
-        let code = listener
+        let (code, browser) = listener
             .wait(
                 &state,
                 &found.issuer,
@@ -259,16 +261,64 @@ impl Connectors {
                 CALLBACK_DEADLINE,
             )
             .await?;
-        let tokens = oauth::exchange(
-            &egress,
-            &client,
+        let kept = self
+            .keep_sign_in(id, &code, &redirect, &pkce, &client, &found, &egress)
+            .await;
+        browser.answer(kept.as_ref().err()).await;
+        if kept? {
+            // Validating records its own failure on the connector.
+            if let Err(e) = self.validate(id).await {
+                tracing::warn!("[connectors] {id} signed in but didn't validate: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Trades `code` for tokens and keeps them for connector `id`. False when
+    /// the connector was revoked or blocked meanwhile, and took nothing.
+    #[allow(clippy::too_many_arguments)]
+    async fn keep_sign_in(
+        &self,
+        id: &str,
+        code: &str,
+        redirect: &str,
+        pkce: &Pkce,
+        client: &Client,
+        found: &Discovered,
+        egress: &EgressHttpClient,
+    ) -> Result<bool, OauthError> {
+        let exchanged = oauth::exchange(
+            egress,
+            client,
             &found.metadata.token_endpoint,
-            &code,
+            code,
             &pkce.verifier,
-            &redirect,
+            redirect,
             &found.resource,
         )
-        .await?;
+        .await;
+        let tokens = match exchanged {
+            Ok(tokens) => tokens,
+            Err(e) => {
+                // A registered client the server won't take a code from, like
+                // one kept without the secret it was issued or one the server
+                // dropped, is registered anew by the next sign-in. A server
+                // that didn't answer says nothing about the client.
+                if matches!(e, OauthError::TokenRefused(_)) && client.kind == RegistrationKind::Dcr
+                {
+                    let forgotten = oauth::forget_client_registration(
+                        &self.db,
+                        &found.issuer,
+                        &client.client_id,
+                    )
+                    .await;
+                    if let Err(e) = forgotten {
+                        tracing::warn!("[connectors] couldn't forget a refused client: {e}");
+                    }
+                }
+                return Err(e);
+            }
+        };
         let internal = |e: StoreError| OauthError::Internal(e.to_string());
         // A connector revoked while the browser was open takes nothing.
         let wanted = store::connector(&self.db, id).await.map_err(internal)?;
@@ -278,10 +328,10 @@ impl Connectors {
                 ConnectorStatus::Revoking | ConnectorStatus::Revoked
             )
         }) else {
-            return Ok(());
+            return Ok(false);
         };
         if self.runtime(id).is_blocked() {
-            return Ok(());
+            return Ok(false);
         }
         let keyless = matches!(
             store::definition_auth(&self.db, &wanted.definition_id)
@@ -296,6 +346,7 @@ impl Connectors {
             resource: found.resource.clone(),
             client_id: Some(client.client_id.clone()),
             client_secret_ref: client.secret_ref.clone(),
+            client_auth: Some(client.auth),
             tokens,
         };
         oauth::save_tokens(&*self.secrets, id, &stored).map_err(|e| match e {
@@ -319,17 +370,14 @@ impl Connectors {
         store::save_discovered_endpoints(&self.db, id, &found.origins)
             .await
             .map_err(internal)?;
-        // Validating records its own failure on the connector.
-        if let Err(e) = self.validate(id).await {
-            tracing::warn!("[connectors] {id} signed in but didn't validate: {e}");
-        }
-        Ok(())
+        Ok(true)
     }
 
     /// Says on connector `id` why its sign-in didn't finish, keeping its
     /// status: one that works stays usable.
     async fn sign_in_failed(&self, id: &str, why: &OauthError) {
-        tracing::warn!("[connectors] {id}'s sign-in failed: {}", why.code());
+        // The message never holds a token, code or verifier.
+        tracing::warn!("[connectors] {id}'s sign-in failed: {}: {why}", why.code());
         let connector = match store::connector(&self.db, id).await {
             Ok(Some(connector)) => connector,
             _ => return,

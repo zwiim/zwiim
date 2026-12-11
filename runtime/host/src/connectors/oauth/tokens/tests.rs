@@ -67,6 +67,7 @@ async fn a_client_secret_is_sent_as_basic_credentials() {
     let secrets = MemorySecrets::default();
     let mut signed = rig.sign_in(&db.conn, &secrets).await;
     signed.client.secret = Some("s3:cret".into());
+    signed.client.auth = ClientAuth::Basic;
     let egress = rig.egress(&signed.found);
     let _ = refresh(
         &egress,
@@ -80,6 +81,56 @@ async fn a_client_secret_is_sent_as_basic_credentials() {
     let sent = rig.auth.token_requests().pop().unwrap();
     let expected = STANDARD.encode(format!("{}:s3%3Acret", signed.client.client_id));
     assert_eq!(sent.authorization, Some(format!("Basic {expected}")));
+}
+
+#[tokio::test]
+async fn a_server_that_takes_the_secret_only_in_the_body_gets_it_there() {
+    let rig = rig().await;
+    rig.auth.configure(|s| {
+        s.dcr_secret = true;
+        s.token_auth = vec!["client_secret_post"];
+    });
+    let db = fresh_in_memory_db().await;
+    let secrets = MemorySecrets::default();
+    // The fake refuses a secret sent any other way.
+    let signed = rig.sign_in(&db.conn, &secrets).await;
+    assert_eq!(signed.client.auth, ClientAuth::Post);
+    let sent = rig.auth.token_requests().pop().unwrap();
+    assert_eq!(sent.authorization, None);
+    assert_eq!(
+        sent.form.get("client_secret"),
+        signed.client.secret.as_ref()
+    );
+
+    // Refreshing proves it the same way, from what the sign-in kept.
+    assert_eq!(signed.stored.client_auth, Some(ClientAuth::Post));
+    let client = crate::connectors::oauth::signed_in_client(&db.conn, &secrets, &signed.stored)
+        .await
+        .unwrap();
+    assert_eq!(client.auth, ClientAuth::Post);
+    refresh(
+        &rig.egress(&signed.found),
+        &client,
+        &signed.stored.token_endpoint,
+        &signed.stored.tokens,
+        &signed.stored.resource,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_method_a_registration_names_is_used() {
+    let rig = rig().await;
+    rig.auth.configure(|s| {
+        s.dcr_secret = true;
+        s.token_auth = vec!["client_secret_basic", "client_secret_post"];
+        s.dcr_auth = Some("client_secret_post");
+    });
+    let db = fresh_in_memory_db().await;
+    let signed = rig.sign_in(&db.conn, &MemorySecrets::default()).await;
+    assert_eq!(signed.client.auth, ClientAuth::Post);
+    assert_eq!(rig.auth.token_requests().pop().unwrap().authorization, None);
 }
 
 #[tokio::test]
@@ -236,6 +287,7 @@ fn client() -> Client {
         secret_ref: None,
         kind: crate::connectors::oauth::RegistrationKind::Dcr,
         redirect_uri: "http://127.0.0.1:1/oauth/callback".into(),
+        auth: ClientAuth::None,
     }
 }
 
@@ -246,6 +298,122 @@ fn old_tokens() -> Tokens {
         expires_at: None,
         scope: None,
     }
+}
+
+#[tokio::test]
+async fn a_token_endpoint_that_moves_within_its_origin_is_followed() {
+    // As the MCP SDK's fetchWithinOrigin: 307 and 308 keep the POST.
+    let router = Router::new()
+        .route(
+            "/token",
+            post(|| async {
+                (
+                    axum::http::StatusCode::PERMANENT_REDIRECT,
+                    [(axum::http::header::LOCATION, "/token/")],
+                )
+            }),
+        )
+        .route(
+            "/token/",
+            post(|| async { r#"{"access_token":"moved","token_type":"Bearer"}"# }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let rule = EndpointRule::new(&origin, true, NetworkClass::Local).unwrap();
+    let guard = EgressGuard::new(vec![rule], std::sync::Arc::new(SystemResolver));
+    let egress = EgressHttpClient::new(std::sync::Arc::new(guard)).unwrap();
+    let tokens = refresh(
+        &egress,
+        &client(),
+        &format!("{origin}/token"),
+        &old_tokens(),
+        "r",
+    )
+    .await
+    .unwrap();
+    assert_eq!(tokens.access_token, "moved");
+}
+
+#[tokio::test]
+async fn a_refused_code_says_what_the_server_said() {
+    let exchanged = |status: u16, body: &str| {
+        let body = body.to_string();
+        async move {
+            let (egress, endpoint) = token_endpoint(status, body).await;
+            exchange(
+                &egress,
+                &client(),
+                &endpoint,
+                "c0de-that-failed",
+                "v3rifier",
+                "http://127.0.0.1:1/oauth/callback",
+                "r",
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+        }
+    };
+    // Supabase's shape.
+    assert_eq!(
+        exchanged(422, r#"{"message":"Required parameter: client_secret"}"#).await,
+        "the sign-in server didn't accept the sign-in: Required parameter: client_secret"
+    );
+    // RFC 6749 §5.2's, with what was sent kept out and the lines made one.
+    assert_eq!(
+        exchanged(
+            400,
+            r#"{"error":"invalid_grant","error_description":"code c0de-that-failed\nexpired"}"#
+        )
+        .await,
+        "the sign-in server didn't accept the sign-in: code … expired (invalid_grant)"
+    );
+    assert_eq!(
+        exchanged(400, "<html>nope</html>").await,
+        "the sign-in server didn't accept the sign-in"
+    );
+    assert_eq!(
+        exchanged(503, r#"{"error":"temporarily_unavailable"}"#).await,
+        "the sign-in server couldn't be asked: it answered 503 Service Unavailable \
+         (temporarily_unavailable)"
+    );
+    // Only a refusal says something about the client.
+    let (egress, endpoint) = token_endpoint(400, "{}".into()).await;
+    let refused = exchange(&egress, &client(), &endpoint, "c", "v", "r", "r").await;
+    assert!(matches!(refused, Err(OauthError::TokenRefused(_))));
+    let (egress, endpoint) = token_endpoint(503, "{}".into()).await;
+    let down = exchange(&egress, &client(), &endpoint, "c", "v", "r", "r").await;
+    assert!(matches!(down, Err(OauthError::Token(_))));
+    assert_eq!(down.unwrap_err().code(), refused.unwrap_err().code());
+    // Encoded as the request carried it, too.
+    let mut secret_client = client();
+    secret_client.secret = Some("s3 cr+t/".into());
+    secret_client.auth = ClientAuth::Post;
+    let (egress, endpoint) = token_endpoint(
+        401,
+        r#"{"error":"invalid_client","error_description":"bad s3+cr%2Bt%2F and s3%20cr%2Bt%2F"}"#
+            .into(),
+    )
+    .await;
+    let said = exchange(
+        &egress,
+        &secret_client,
+        &endpoint,
+        "c0de-that-failed",
+        "v3rifier-of-43-characters-or-so-0123456789",
+        "r",
+        "r",
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        said,
+        "the sign-in server didn't accept the sign-in: bad … and … (invalid_client)"
+    );
+    let long = format!(r#"{{"error":"{}"}}"#, "x".repeat(1000));
+    assert!(exchanged(400, &long).await.chars().count() < 300);
 }
 
 #[tokio::test]
@@ -299,6 +467,7 @@ fn tokens_are_kept_per_connector_and_only_for_their_issuer() {
         resource: "https://r.example/mcp".into(),
         client_id: None,
         client_secret_ref: None,
+        client_auth: None,
         tokens: Tokens {
             access_token: access.into(),
             ..old_tokens()

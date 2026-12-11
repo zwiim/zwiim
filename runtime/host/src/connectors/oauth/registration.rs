@@ -5,7 +5,8 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,8 +33,11 @@ pub struct Registration {
     pub kind: RegistrationKind,
     /// The exact redirect it was registered with or used.
     pub redirect_uri: String,
-    /// The keychain name of the client's secret, for a manual client.
+    /// The keychain name of the client's secret, if it has one.
     pub secret_ref: Option<String>,
+    /// The `token_endpoint_auth_method` the server registered it with, if
+    /// it named one.
+    pub auth_method: Option<String>,
 }
 
 /// The client registered for `issuer`, if any.
@@ -53,6 +57,7 @@ pub async fn registration(
                 kind,
                 redirect_uri: row.redirect_uri,
                 secret_ref: row.secret_ref,
+                auth_method: row.token_endpoint_auth_method,
             })
         })
         .transpose()
@@ -76,11 +81,28 @@ pub async fn save_registration(
         registration: Set(kind),
         redirect_uri: Set(registration.redirect_uri.clone()),
         secret_ref: Set(registration.secret_ref.clone()),
+        token_endpoint_auth_method: Set(registration.auth_method.clone()),
         created_at: Set(Utc::now()),
     }
     .insert(&txn)
     .await?;
     txn.commit().await?;
+    Ok(())
+}
+
+/// Forgets the client registered for `issuer` if it is still `client_id`;
+/// none, or another, is fine.
+pub async fn forget_client_registration(
+    conn: &DatabaseConnection,
+    issuer: &str,
+    client_id: &str,
+) -> Result<(), StoreError> {
+    oauth_registration::Entity::delete_many()
+        .filter(oauth_registration::Column::Issuer.eq(issuer))
+        .filter(oauth_registration::Column::RedirectKind.eq(LOOPBACK))
+        .filter(oauth_registration::Column::ClientId.eq(client_id))
+        .exec(conn)
+        .await?;
     Ok(())
 }
 

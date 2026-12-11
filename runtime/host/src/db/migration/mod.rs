@@ -87,6 +87,7 @@ mod m20261205_000001_connector_tool_ui;
 mod m20261205_000002_connector_ui;
 mod m20261205_000003_connector_ui_csp;
 mod m20261206_000001_agent_ui;
+mod m20261210_000001_oauth_registration_auth;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -179,6 +180,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261205_000002_connector_ui::Migration),
             Box::new(m20261205_000003_connector_ui_csp::Migration),
             Box::new(m20261206_000001_agent_ui::Migration),
+            Box::new(m20261210_000001_oauth_registration_auth::Migration),
         ]
     }
 }

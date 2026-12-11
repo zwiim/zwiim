@@ -12,18 +12,19 @@ mod registration;
 mod source;
 mod tokens;
 
-pub use callback::{CallbackListener, CALLBACK_DEADLINE, CALLBACK_PATH};
+pub use callback::{Browser, CallbackListener, CALLBACK_DEADLINE, CALLBACK_PATH};
 pub use client::{
-    choose_client, secret_name, signed_in_client, Client, ManualClient, CIMD_CLIENT_ID,
+    choose_client, secret_name, signed_in_client, Client, ClientAuth, ManualClient, CIMD_CLIENT_ID,
 };
 pub use discovery::{discover, Discovered};
 pub use metadata::{
-    challenge_param, resource_metadata_candidates, resource_metadata_url,
+    challenge_param, issuers_match, resource_metadata_candidates, resource_metadata_url,
     server_metadata_candidates, ResourceMetadata, ServerMetadata,
 };
 pub use pkce::{new_state, Pkce};
 pub use registration::{
-    forget_registration, registration, save_registration, Registration, RegistrationKind,
+    forget_client_registration, forget_registration, registration, save_registration, Registration,
+    RegistrationKind,
 };
 pub use source::{OauthSource, TokenCell};
 pub(crate) use tokens::token_values;
@@ -54,6 +55,10 @@ pub enum OauthError {
     ClientNeeded,
     #[error("{0}")]
     Token(String),
+    /// The token endpoint said no to the client or the code, as opposed to
+    /// not answering: the client may be one the server no longer takes.
+    #[error("{0}")]
+    TokenRefused(String),
     #[error("{0}")]
     Discovery(String),
     #[error("the credential store is unavailable: {0}")]
@@ -71,7 +76,7 @@ impl OauthError {
             Self::Denied => "oauth_denied",
             Self::Timeout => "oauth_timeout",
             Self::ClientNeeded => "oauth_client_needed",
-            Self::Token(_) => "oauth_token",
+            Self::Token(_) | Self::TokenRefused(_) => "oauth_token",
             Self::Discovery(_) => "oauth_discovery",
             Self::StoreUnavailable(_) => "credential_store_unavailable",
             Self::Internal(_) => "internal",

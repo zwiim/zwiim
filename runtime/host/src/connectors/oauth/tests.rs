@@ -45,6 +45,39 @@ fn metadata_for_another_issuer_is_refused() {
 }
 
 #[test]
+fn an_issuer_is_the_same_spelled_with_a_trailing_slash() {
+    // As the MCP SDK's `issuersMatch`: parsed, one trailing `/` either way.
+    for (a, b) in [
+        ("https://auth.example.com", "https://auth.example.com/"),
+        (
+            "https://auth.example.com/tenant/",
+            "https://auth.example.com/tenant",
+        ),
+        ("https://Auth.Example.com:443", "https://auth.example.com"),
+    ] {
+        assert!(issuers_match(a, b), "{a} {b}");
+        assert!(issuers_match(b, a), "{b} {a}");
+    }
+    for (a, b) in [
+        (
+            "https://auth.example.com",
+            "https://auth.example.com.evil.com",
+        ),
+        (
+            "https://auth.example.com/tenant",
+            "https://auth.example.com/other",
+        ),
+        ("https://auth.example.com/a", "https://auth.example.com/a//"),
+        ("http://auth.example.com", "https://auth.example.com"),
+    ] {
+        assert!(!issuers_match(a, b), "{a} {b}");
+    }
+    assert!(metadata("https://auth.example.com/", &["S256"])
+        .check(ISSUER)
+        .is_ok());
+}
+
+#[test]
 fn endpoints_must_be_https_except_on_loopback() {
     let mut plain_http = metadata(ISSUER, &["S256"]);
     plain_http.token_endpoint = "http://auth.example.com/token".into();
@@ -153,8 +186,12 @@ async fn listen(
 ) {
     let listener = CallbackListener::bind().await.unwrap();
     let addr = listener.local_addr();
-    let wait =
-        tokio::spawn(async move { listener.wait("st4te", ISSUER, iss_required, WAIT).await });
+    // The sign-in goes well once the code is back.
+    let wait = tokio::spawn(async move {
+        let (code, browser) = listener.wait("st4te", ISSUER, iss_required, WAIT).await?;
+        browser.answer(None).await;
+        Ok(code)
+    });
     (addr, wait)
 }
 
@@ -169,6 +206,45 @@ async fn the_code_comes_back_when_state_and_issuer_match() {
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     assert!(!page.contains("c0de"), "the page reflects nothing");
     assert_eq!(wait.await.unwrap().unwrap(), "c0de");
+}
+
+#[tokio::test]
+async fn the_browser_waits_for_the_sign_in_to_end_and_hears_why_it_failed() {
+    let listener = CallbackListener::bind().await.unwrap();
+    let addr = listener.local_addr();
+    let page = tokio::spawn(browse(addr, "/oauth/callback?code=c0de&state=st4te"));
+    let (code, browser) = listener.wait("st4te", ISSUER, false, WAIT).await.unwrap();
+    assert_eq!(code, "c0de");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !page.is_finished(),
+        "the page came before the sign-in ended"
+    );
+    let failed = OauthError::Token("the server said <no> & \"left\".".into());
+    browser.answer(Some(&failed)).await;
+    let page = page.await.unwrap();
+    assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+    assert!(
+        page.contains(
+            "Sign-in didn't finish: the server said &lt;no&gt; &amp; &quot;left&quot;. \
+             Close this tab, go back to Zwiim and choose Sign in again."
+        ),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn a_browser_left_unanswered_hears_the_sign_in_stopped() {
+    let listener = CallbackListener::bind().await.unwrap();
+    let addr = listener.local_addr();
+    let page = tokio::spawn(browse(addr, "/oauth/callback?code=c0de&state=st4te"));
+    let (_, browser) = listener.wait("st4te", ISSUER, false, WAIT).await.unwrap();
+    drop(browser);
+    let page = page.await.unwrap();
+    assert!(
+        page.contains("Sign-in didn't finish: the sign-in was stopped in Zwiim."),
+        "{page}"
+    );
 }
 
 #[tokio::test]
@@ -206,6 +282,17 @@ async fn a_wrong_iss_is_refused() {
     .await;
     let error = wait.await.unwrap().unwrap_err();
     assert_eq!(error.code(), "oauth_issuer");
+}
+
+#[tokio::test]
+async fn an_iss_with_a_trailing_slash_is_the_issuer() {
+    let (addr, wait) = listen(true).await;
+    browse(
+        addr,
+        "/oauth/callback?code=c0de&state=st4te&iss=https%3A%2F%2Fauth.example.com%2F",
+    )
+    .await;
+    assert_eq!(wait.await.unwrap().unwrap(), "c0de");
 }
 
 #[tokio::test]
@@ -277,7 +364,7 @@ async fn the_listener_closes_after_its_deadline() {
     let outcome = listener
         .wait("st4te", ISSUER, false, CALLBACK_DEADLINE)
         .await;
-    assert_eq!(outcome, Err(OauthError::Timeout));
+    assert!(matches!(outcome, Err(OauthError::Timeout)));
     assert!(TcpStream::connect(addr).await.is_err());
     assert_eq!(CALLBACK_DEADLINE, Duration::from_secs(600));
 }

@@ -14,13 +14,16 @@ use http::{HeaderMap, HeaderValue, Method};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{Client, OauthError};
+use super::{Client, ClientAuth, OauthError};
 use crate::connectors::credentials::{secret_name, CredentialError, SecretStore};
 use crate::connectors::egress::{Credential, EgressHttpClient, EgressRequest};
 use crate::connectors::runtime::SERVICE_TIMEOUT;
 
 /// The most a token response may be.
 const MAX_TOKEN_BYTES: usize = 64 * 1024;
+
+/// The most of a server's reason for a refusal that is kept.
+const MAX_REASON_CHARS: usize = 200;
 
 /// The part of the credential store entry's name after the connector's id.
 const FIELD: &str = "oauth";
@@ -62,9 +65,13 @@ pub struct Stored {
     /// issuer's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
-    /// The keychain name of that client's secret, for a manual client.
+    /// The keychain name of that client's secret, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_secret_ref: Option<String>,
+    /// How that client proves itself. Entries from before it was kept have
+    /// none: a secret goes as Basic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_auth: Option<ClientAuth>,
     #[serde(flatten)]
     pub tokens: Tokens,
 }
@@ -107,12 +114,19 @@ pub async fn exchange(
     ];
     request(egress, client, token_endpoint, &form)
         .await
-        .map_err(|e| match e {
-            RefreshError::Refused => {
-                OauthError::Token("the sign-in server didn't accept the sign-in".into())
-            }
-            RefreshError::Failed(why) => {
-                OauthError::Token(format!("the sign-in server couldn't be asked: {why}"))
+        .map_err(|(e, reason)| {
+            let asked = "the sign-in server couldn't be asked";
+            match (e, reason) {
+                (RefreshError::Refused, Some(reason)) => OauthError::TokenRefused(format!(
+                    "the sign-in server didn't accept the sign-in: {reason}"
+                )),
+                (RefreshError::Refused, None) => {
+                    OauthError::TokenRefused("the sign-in server didn't accept the sign-in".into())
+                }
+                (RefreshError::Failed(why), Some(reason)) => {
+                    OauthError::Token(format!("{asked}: {why} ({reason})"))
+                }
+                (RefreshError::Failed(why), None) => OauthError::Token(format!("{asked}: {why}")),
             }
         })
 }
@@ -135,26 +149,38 @@ pub async fn refresh(
         ("refresh_token", refresh_token),
         ("resource", resource),
     ];
-    let mut fresh = request(egress, client, token_endpoint, &form).await?;
+    let mut fresh = request(egress, client, token_endpoint, &form)
+        .await
+        .map_err(|(e, _)| e)?;
     if fresh.refresh_token.is_none() {
         fresh.refresh_token = tokens.refresh_token.clone();
     }
     Ok(fresh)
 }
 
+/// A token request's tokens, or why there are none and what the server said
+/// about it, if it said anything readable.
+type Answer = Result<Tokens, (RefreshError, Option<String>)>;
+
 /// One request to the token endpoint, with the client's own credentials. It
-/// follows no redirects.
+/// follows a 307 or 308 within the endpoint's origin, as the MCP SDK does,
+/// and no other redirect.
 async fn request(
     egress: &EgressHttpClient,
     client: &Client,
     token_endpoint: &str,
     form: &[(&str, &str)],
-) -> Result<Tokens, RefreshError> {
+) -> Answer {
     // A server that never answers is one that couldn't be asked: nothing is
     // learned about the tokens.
     tokio::time::timeout(SERVICE_TIMEOUT, send(egress, client, token_endpoint, form))
         .await
-        .map_err(|_| RefreshError::Failed("it didn't answer in time".into()))?
+        .map_err(|_| {
+            (
+                RefreshError::Failed("it didn't answer in time".into()),
+                None,
+            )
+        })?
 }
 
 async fn send(
@@ -162,19 +188,19 @@ async fn send(
     client: &Client,
     token_endpoint: &str,
     form: &[(&str, &str)],
-) -> Result<Tokens, RefreshError> {
-    let failed = |why: &str| RefreshError::Failed(why.to_string());
+) -> Answer {
+    let failed = |why: &str| (RefreshError::Failed(why.to_string()), None);
     let url = Url::parse(token_endpoint).map_err(|_| failed("the token address isn't a URL"))?;
-    let body = form_body(&client.client_id, form);
+    let body = form_body(client, form);
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/x-www-form-urlencoded"),
     );
     headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-    let credential = client_credential(client)?;
+    let credential = client_credential(client).map_err(|e| (e, None))?;
     let response = egress
-        .send_no_redirects(EgressRequest {
+        .send(EgressRequest {
             method: Method::POST,
             url,
             headers,
@@ -182,29 +208,74 @@ async fn send(
             credential,
         })
         .await
-        .map_err(|e| RefreshError::Failed(e.to_string()))?;
+        .map_err(|e| failed(&e.to_string()))?;
     let status = response.status();
     // The server understood the request and said no, unless it is only busy.
     let refused = status.is_client_error() && !matches!(status.as_u16(), 408 | 429);
+    let bytes = response.bytes_up_to(MAX_TOKEN_BYTES).await;
     if !status.is_success() {
-        return Err(if refused {
+        // What was sent stays out of it, should the server repeat it.
+        let sent: Vec<&str> = form
+            .iter()
+            .filter(|(name, _)| matches!(*name, "code" | "code_verifier" | "refresh_token"))
+            .map(|(_, value)| *value)
+            .chain(client.secret.as_deref())
+            .collect();
+        let reason = bytes.ok().and_then(|bytes| server_reason(&bytes, &sent));
+        let error = if refused {
             RefreshError::Refused
         } else {
             RefreshError::Failed(format!("it answered {status}"))
-        });
+        };
+        return Err((error, reason));
     }
-    let bytes = response
-        .bytes_up_to(MAX_TOKEN_BYTES)
-        .await
-        .map_err(|e| RefreshError::Failed(e.to_string()))?;
+    let bytes = bytes.map_err(|e| failed(&e.to_string()))?;
     parse(&bytes, Utc::now()).ok_or_else(|| failed("its answer wasn't a token"))
 }
 
-/// A client with a secret proves it as RFC 6749 §2.3.1 says.
+/// What an error answer says, in one line: RFC 6749 §5.2's `error` and
+/// `error_description`, or a `message` as some servers send instead. Every
+/// value in `hide` is left out, encoded or not, and it is cut short.
+fn server_reason(body: &[u8], hide: &[&str]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let said = text("error_description").or_else(|| text("message"));
+    let reason = match (said, text("error")) {
+        (Some(said), Some(error)) => format!("{said} ({error})"),
+        (Some(one), None) | (None, Some(one)) => one.to_string(),
+        (None, None) => return None,
+    };
+    let mut reason = reason
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>();
+    // As sent, and as a form or a URL would carry it.
+    for value in hide.iter().filter(|value| !value.is_empty()) {
+        let form: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+        for spelling in [
+            value.to_string(),
+            form,
+            urlencoding::encode(value).into_owned(),
+        ] {
+            reason = reason.replace(&spelling, "…");
+        }
+    }
+    Some(reason.chars().take(MAX_REASON_CHARS).collect())
+}
+
+/// The Basic credentials of a client that proves itself with them (RFC 6749
+/// §2.3.1).
 fn client_credential(client: &Client) -> Result<Option<Credential>, RefreshError> {
     client
         .secret
         .as_deref()
+        .filter(|_| client.auth == ClientAuth::Basic)
         .map(|secret| {
             let encode = |s: &str| urlencoding::encode(s).into_owned();
             let pair = format!("{}:{}", encode(&client.client_id), encode(secret));
@@ -244,7 +315,7 @@ pub async fn revoke(
             url,
             headers,
             body: Some(form_body(
-                &client.client_id,
+                client,
                 &[("token", token), ("token_type_hint", hint)],
             )),
             credential,
@@ -257,9 +328,16 @@ pub async fn revoke(
     }
 }
 
-fn form_body(client_id: &str, form: &[(&str, &str)]) -> Bytes {
+/// `form` with the client's ID, and its secret if it proves itself in the
+/// body.
+fn form_body(client: &Client, form: &[(&str, &str)]) -> Bytes {
     let mut body = url::form_urlencoded::Serializer::new(String::new());
-    body.append_pair("client_id", client_id);
+    body.append_pair("client_id", &client.client_id);
+    if let Some(secret) = client.secret.as_deref() {
+        if client.auth == ClientAuth::Post {
+            body.append_pair("client_secret", secret);
+        }
+    }
     for (name, value) in form {
         body.append_pair(name, value);
     }
