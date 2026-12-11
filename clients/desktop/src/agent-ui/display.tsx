@@ -6,7 +6,18 @@
 import { Badge as ZwiimBadge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Children, useSurface } from "./components";
-import { type A2uiComponent, displayValue, formatAs, resolve, type Scope } from "@zwiim/agent-ui";
+import {
+  avatarOf,
+  displayValue,
+  formatAs,
+  gaugeOf,
+  gridColumnWidth,
+  isWebUrl,
+  resolve,
+  sparklinePoints,
+  type A2uiComponent,
+  type Scope,
+} from "@zwiim/agent-ui";
 
 type PartProps = { c: A2uiComponent; scope?: Scope; depth: number };
 
@@ -110,14 +121,7 @@ const AVATAR_SIZE: Record<string, string> = { sm: "size-6 text-2xs", md: "size-8
 export function Avatar({ c, scope }: PartProps) {
   const { text } = useProps(c, scope);
   const name = text("name").trim();
-  const initials = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => [...w][0]!.toLocaleUpperCase())
-    .join("");
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  const { initials, tone } = avatarOf(name, AVATAR_TONES.length);
   const size = typeof c.size === "string" && c.size in AVATAR_SIZE ? c.size : "md";
   return (
     <span
@@ -126,7 +130,7 @@ export function Avatar({ c, scope }: PartProps) {
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-full font-medium select-none",
         AVATAR_SIZE[size],
-        AVATAR_TONES[hash % AVATAR_TONES.length],
+        AVATAR_TONES[tone],
       )}
     >
       <span aria-hidden>{initials}</span>
@@ -136,7 +140,7 @@ export function Avatar({ c, scope }: PartProps) {
 
 /** Cards side by side, as many columns as fit at `minColumnWidth` (120–480px, default 200). */
 export function Grid({ c, scope, depth }: PartProps) {
-  const width = Math.min(Math.max(typeof c.minColumnWidth === "number" ? c.minColumnWidth : 200, 120), 480);
+  const width = gridColumnWidth(c.minColumnWidth);
   return (
     <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${width}px, 100%), 1fr))` }}>
       <Children list={c.children} scope={scope} depth={depth} />
@@ -147,12 +151,7 @@ export function Grid({ c, scope, depth }: PartProps) {
 /** A half ring filled to the value's share of min..max, the value written under it. */
 export function Gauge({ c, scope }: PartProps) {
   const { state, get, text } = useProps(c, scope);
-  const min = Number(get("min") ?? 0) || 0;
-  const maxRaw = Number(get("max") ?? 100);
-  const max = Number.isFinite(maxRaw) && maxRaw > min ? maxRaw : min + 100;
-  const raw = Number(get("value"));
-  const value = Number.isFinite(raw) ? Math.min(Math.max(raw, min), max) : min;
-  const share = ((value - min) / (max - min)) * 100;
+  const { min, max, value, share } = gaugeOf(get("value"), get("min"), get("max"));
   const label = text("label");
   const currency = c.currency === undefined ? undefined : text("currency");
   return (
@@ -188,13 +187,7 @@ export function Link({ c, scope }: PartProps) {
   const { text } = useProps(c, scope);
   const label = text("text");
   const url = text("url");
-  let web = false;
-  try {
-    web = ["http:", "https:"].includes(new URL(url).protocol);
-  } catch {
-    // Not a URL at all.
-  }
-  if (!web) return <span className="text-ui">{label}</span>;
+  if (!isWebUrl(url)) return <span className="text-ui">{label}</span>;
   return (
     <button
       type="button"
@@ -209,12 +202,9 @@ export function Link({ c, scope }: PartProps) {
 
 /** A stat's trend: a small line over its numbers, scaled to fit. Decoration; the value says it. */
 export function Sparkline({ values }: { values: unknown }) {
-  if (!Array.isArray(values)) return null;
-  const nums = values.map(Number).filter(Number.isFinite);
-  if (nums.length < 2) return null;
-  const lo = Math.min(...nums);
-  const span = Math.max(...nums) - lo || 1;
-  const points = nums.map((n, i) => `${(i / (nums.length - 1)) * 100},${28 - ((n - lo) / span) * 24}`).join(" ");
+  const line = sparklinePoints(values);
+  if (!line) return null;
+  const points = line.map(([x, y]) => `${x},${y}`).join(" ");
   return (
     <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="h-6 w-20" aria-hidden>
       <polyline points={points} fill="none" strokeWidth="2" vectorEffect="non-scaling-stroke" className="stroke-brand" />

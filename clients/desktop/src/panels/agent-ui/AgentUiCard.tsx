@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, LayoutDashboard, Maximize2 } from "lucide-react";
 import type { AgentUiCard as Card } from "@zwiim/sdk";
 import { SurfaceView, useSurfaceState, type SurfaceAction } from "@/agent-ui/Surface";
-import { createSurfaceState } from "@zwiim/agent-ui";
+import { MAX_KEPT_SURFACES, createSurfaceState } from "@zwiim/agent-ui";
 import type { A2uiComponent, A2uiMessage, SurfaceState } from "@zwiim/agent-ui";
 import { isTauri, openLink } from "@/lib/bridge";
 import { useController, useRemoteHost } from "@/lib/host-context";
@@ -30,12 +30,11 @@ const locale = () => (typeof navigator !== "undefined" && navigator.language) ||
  * the app starts again from the agent's values.
  */
 const kept = new Map<string, SurfaceState>();
-const MAX_KEPT = 100;
 
 function keep(key: string, state: SurfaceState) {
   kept.delete(key);
   kept.set(key, state);
-  if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!);
+  if (kept.size > MAX_KEPT_SURFACES) kept.delete(kept.keys().next().value!);
 }
 
 /**

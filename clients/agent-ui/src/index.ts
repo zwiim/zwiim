@@ -13,3 +13,4 @@ export * from "./format";
 export * from "./tree";
 export * from "./chart";
 export * from "./table";
+export * from "./parts";

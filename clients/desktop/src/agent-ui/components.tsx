@@ -66,24 +66,22 @@ import { Accordion, Carousel, Rating, Switch, Tooltip } from "./interactive";
 import {
   MAX_DEPTH,
   asBoolean,
+  buttonClick,
   chartSpec,
   childNodes,
   displayValue,
   failedChecks,
+  pickChoice,
   pointerOf,
   resolve,
+  sliderStep,
+  type SurfaceAction,
   type A2uiComponent,
-  type OpenUrlRequest,
   type Scope,
   type SurfaceState,
 } from "@zwiim/agent-ui";
 
-/** A button's event, for the agent: its name, its values now, and what the person sees sent. */
-export interface SurfaceAction {
-  name: string;
-  context: Record<string, unknown>;
-  userMessage?: string;
-}
+export type { SurfaceAction };
 
 interface SurfaceContextValue {
   state: SurfaceState;
@@ -284,22 +282,10 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       return <Modal trigger={String(c.trigger)} content={String(c.content)} scope={scope} depth={depth} />;
     case "Button": {
       const problems = failedChecks(c, state, scope);
-      const action = (c.action ?? {}) as { event?: Record<string, unknown>; functionCall?: unknown };
       const onClick = () => {
-        if (action.event) {
-          const event = action.event;
-          const userMessage = event.userMessage === undefined ? undefined : displayValue(resolve(event.userMessage, state, scope));
-          ctx.onAction({
-            name: String(event.name),
-            context: (resolve(event.context ?? {}, state, scope) ?? {}) as Record<string, unknown>,
-            ...(userMessage !== undefined && { userMessage }),
-          });
-        } else if (action.functionCall) {
-          const out = resolve(action.functionCall, state, scope) as OpenUrlRequest | unknown;
-          if (out && typeof out === "object" && typeof (out as OpenUrlRequest).openUrl === "string") {
-            ctx.onOpenUrl((out as OpenUrlRequest).openUrl);
-          }
-        }
+        const click = buttonClick(c, state, scope);
+        if (click && "action" in click) ctx.onAction(click.action);
+        else if (click) ctx.onOpenUrl(click.openUrl);
       };
       const variant = c.variant === "primary" ? "default" : c.variant === "borderless" ? "ghost" : "outline";
       return (
@@ -382,11 +368,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       const chosen = new Set(([] as unknown[]).concat(get("value") ?? []).map(String));
       const single = c.variant === "mutuallyExclusive";
       const options = (Array.isArray(c.options) ? c.options : []) as { label: unknown; value: unknown }[];
-      const pick = (v: string) => {
-        if (!pointer) return;
-        if (single) setValue(pointer, [v]);
-        else setValue(pointer, chosen.has(v) ? [...chosen].filter((x) => x !== v) : [...chosen, v]);
-      };
+      const pick = (v: string) => pointer && setValue(pointer, pickChoice(chosen, v, single));
       const label = text("label");
       if (c.displayStyle === "dropdown") {
         const none = "";
@@ -434,8 +416,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       const min = Number(get("min") ?? 0);
       const max = Number(get("max"));
       const steps = Number(get("steps"));
-      // Radix needs a step. With no divisions: whole numbers over a range of 10 or more, else a hundredth.
-      const step = Number.isFinite(steps) && steps > 0 ? (max - min) / steps : max - min >= 10 ? 1 : (max - min) / 100 || 1;
+      const step = sliderStep(min, max, steps);
       const value = Number(get("value") ?? min);
       const label = text("label");
       return (
