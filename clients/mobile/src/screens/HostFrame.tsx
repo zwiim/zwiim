@@ -12,7 +12,7 @@ import { useAccountHosts, useCurrentHost, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import { connectionText, connectRail, connectStep, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
-import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
+import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, StepRail, T } from "../ui/components";
 import { floatingBarSpace } from "../ui/floating";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
@@ -114,19 +114,14 @@ export function HostFrame({
 
 /**
  * What stands in for a Host tab's content until the host's first state is
- * here: a line naming how far connecting has got, over breathing rows.
+ * here: a rail showing how far connecting has got, over placeholder rows.
  */
 export function ConnectingPlaceholder({ loads = "sessions" }: { loads?: Loads }) {
-  const theme = useTheme();
   const { view } = useCurrentHost();
-  const text = connectRail(connectStep(view), loads)?.text ?? null;
+  const rail = connectRail(connectStep(view), loads);
   return (
     <View>
-      {text ? (
-        <T variant="callout" color={theme.mut} style={styles.step} accessibilityLiveRegion="polite" testID="connect-step">
-          {text}
-        </T>
-      ) : null}
+      {rail ? <StepRail {...rail} /> : null}
       <SkeletonRows />
     </View>
   );
@@ -192,7 +187,6 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.sm },
   title: { flex: 1 },
   subtitle: { paddingHorizontal: space.lg, marginTop: -space.xs, paddingBottom: space.sm },
-  step: { paddingHorizontal: space.lg, paddingTop: space.lg, textAlign: "center" },
   dim: { opacity: 0.6 },
   switcher: { marginHorizontal: -space.lg },
 });

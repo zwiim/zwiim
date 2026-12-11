@@ -188,12 +188,13 @@ on the phone; the app itself still uses neither.
   platform spring.
 - **Durations:** micro 80ms (press), short 180ms (row state change), medium 280ms
   (sheet, push), long 450ms (first connect transition).
-- **Signature:** the working dot breathes (opacity .55↔1, 1.6s loop), and skeleton
-  rows breathe with it while the first data is on its way. The streaming caret
-  blinks (1s). Nothing else animates on its own, except the Sign in orbit
-  (Screen 1): the one screen with nothing live to show, so it shows what Zwiim does.
-- **Reduce Motion:** breathing (dot and skeleton rows), caret and the Sign in orbit
-  go static; sheets cross-fade.
+- **Signature:** the working dot breathes (opacity .55↔1, 1.6s loop). The streaming
+  caret blinks (1s). Nothing else animates on its own, except the Sign in orbit
+  (Screen 1): the one screen with nothing live to show, so it shows what Zwiim does;
+  and, while connecting to the Mac, the step rail's sweep (see States, Connecting).
+- **Reduce Motion:** breathing, caret, the Sign in orbit and the step rail's sweep
+  go static (the rail's current part shows `mut` at 50%, parts fill at once); sheets
+  cross-fade.
 - **Haptics (`expo-haptics`):** light impact on Allow/Send; warning notification
   when a request arrives while the session is open; success on pairing.
 
@@ -859,7 +860,7 @@ glyph, a title, one line, one action.
 |---|---|---|
 | No Hosts | Hosts | "No Hosts yet" · "Install Zwiim on your Mac and sign in with this account. It shows up here." · **Refresh** |
 | Host offline | Host row, Host shell | Row: `offline · last seen 2h ago`. Opening it: banner "MacBook Pro is offline. Showing nothing until it's back." · **Retry** · last-known data is not shown as live |
-| Connecting | Host bar, Hosts row | Breathing accent dot, `connecting…` in the path pill. Content area shows skeleton rows (`surface` blocks that breathe with the dot, no shimmer) under one `callout` line in `mut`, sentence case, naming the step: "Reaching MacBook Pro…" (until the LAN dial or the relay, with the Mac joined, is open), "Securing the connection…" (the handshake), "Loading sessions…" or, on Workspaces and a worktree, "Loading workspaces…" (from the connection being open until the first state arrives). No step line while waiting out a retry (the pill counts it down); an error's own state wins |
+| Connecting | Host bar, Hosts row | Breathing accent dot, `connecting…` in the path pill. Under the title, left-aligned with it, a step rail: three parts (3pt high, 4pt gaps, `surface`); a done part fills with `fg` from the left (280ms ease-out), the current one has a `mut` sweep (1.1s loop). Under it, in `mono-sm`, the step in `fg` and `1 of 3` in `mut`: "Reaching your Mac…" (until the LAN dial or the relay, with the Mac joined, is open), "Securing…" (the handshake), "Loading sessions…" or, on Workspaces and a worktree, "Loading workspaces…" (from the connection being open until the first state arrives). A step that goes back empties its part again. Then skeleton rows (still `surface` blocks, no shimmer). No rail while waiting out a retry (the pill counts it down); an error's own state wins |
 | Reconnecting | Host bar + Now bar | Pill reads `reconnecting · 3s`. Content stays visible but dimmed to 60%, actions disabled. On `live`, replay catches up silently; the since-you-left divider covers the gap |
 | Cloud unavailable | Banner under Host bar | Cloud only mode, with the Host's LAN endpoint known: "Zwiim Cloud is unreachable. Local connections still work." Otherwise (including Automatic after a LAN miss): "Zwiim Cloud is unreachable." (Automatic mode with LAN available: no banner, just the `⌂ local` pill) |
 | LAN unavailable (Local only) | Banner | "MacBook Pro isn't on this network. Switch to Automatic to connect through Zwiim Cloud." · **Switch** |
@@ -1775,4 +1776,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-07 | Mobile: the Files tab becomes Workspaces; a worktree's files, changes and terminals live only in its session drawer | Work hub stage 4. With the tools in the drawer, the tab's job is getting to a worktree: cards per workspace with a status line per worktree (what waits on you, what an agent does, else sessions · changes · PR) and one tap to its session on Changes, or an empty worktree screen when it has none. The Files context chips, Terminals dock and workspace sheet's list levels go; New session keeps its own workspace tree. |
 | 2026-12-08 | Mobile: a workspace's worktrees hang under its card as a tree | User call: the rows sat at the card's edge like a flat list, so the repository → worktree hierarchy didn't read. A hairline trunk from the letter mark with an elbow per worktree, the last ending in └, and rows indented under the workspace's name make it a directory tree; drawn as lines, not text, so it stays quiet in both themes. New worktree stays the card's last row, outside the tree |
 | 2026-12-08 | Mobile: tapping a worktree opens its session without the drawer | User call: opening on Changes covered the chat the person came for; the side button opens the drawer in one tap |
-| 2026-12-11 | Mobile: connecting names its step, and skeleton rows breathe | User call: on mobile data a connect takes 5–15 s, and static grey rows read as stuck. One `callout` line says how far it has got (reaching the Mac, securing, loading), and the rows breathe in phase with the working dot so loading looks alive and the same everywhere. Overrides "no shimmer, static" skeletons and "nothing else animates on its own"; static under Reduce Motion |
+| 2026-12-11 | Mobile: connecting shows a step rail | User call: on mobile data a connect takes 5–15 s, and static grey rows read as stuck; a centred step line over breathing rows still read as vague. Of three mockups (step log, phone ↔ Mac route, step rail) the user picked the rail as the simplest: three parts that fill as connecting reaches the Mac, secures the connection and loads, with the step's name and `n of 3` under it. Its sweep is the one thing moving; skeleton rows stay still |

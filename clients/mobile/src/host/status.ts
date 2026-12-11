@@ -12,7 +12,7 @@ import {
   type Reachability,
 } from "@zwiim/sdk";
 import { hostMeta, type HostEntry } from "../account/hosts";
-import type { DotState } from "../ui/components";
+import type { DotState, RailSegment } from "../ui/components";
 import type { ErrorInfo, HostConnectionView } from "./connection";
 import type { CurrentHostState } from "./current";
 import { CONNECT_STEP_COPY, COPY, MS_PER_SECOND } from "../constants";
@@ -61,9 +61,6 @@ export function connectStep(view: HostConnectionView | null): ConnectStep | null
       return null;
   }
 }
-
-/** One part of the connecting step rail. */
-export type RailSegment = "done" | "active" | "pending";
 
 const RAIL_STEPS = ["reaching", "securing", "loading"] as const;
 
