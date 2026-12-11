@@ -1,6 +1,7 @@
-//! Agent UI over the Zwiim protocol (design §6.5, §6.6): a desktop reads a
+//! Agent UI over the Zwiim protocol (design §6.5, §6.6): a client reads a
 //! surface shown in a session, and sends the person's clicks to its agent.
-//! Both on the Host's computer only, as MCP Apps are.
+//! Paired devices too, unlike MCP Apps: a surface is data the client draws
+//! itself, and a click is a message the device could send anyway.
 
 use std::sync::Arc;
 
@@ -8,11 +9,9 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::connector::on_the_host;
 use super::error::{ZJson, ZwiimError};
 use crate::app_state::AppState;
 use crate::session::RuntimeLauncher;
-use crate::web::auth::Principal;
 
 type ZResult<T> = Result<Json<T>, ZwiimError>;
 
@@ -46,10 +45,8 @@ async fn surface(
 /// components, data_model}`: the surface as the agent last set it.
 pub async fn agent_ui_open(
     Extension(state): Extension<Arc<AppState>>,
-    principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<OpenParams>,
 ) -> ZResult<Value> {
-    on_the_host(&principal)?;
     let opened = surface(&state, &p.session_id, &p.surface_id).await?;
     Ok(Json(json!({
         "surface_id": opened.surface_id,
@@ -78,10 +75,8 @@ pub struct ActionParams {
 /// attached for the agent. Sent now, or queued behind a running turn.
 pub async fn agent_ui_action(
     Extension(state): Extension<Arc<AppState>>,
-    principal: Option<Extension<Principal>>,
     ZJson(p): ZJson<ActionParams>,
 ) -> ZResult<Value> {
-    on_the_host(&principal)?;
     let opened = surface(&state, &p.session_id, &p.surface_id).await?;
     let label = p
         .user_message
