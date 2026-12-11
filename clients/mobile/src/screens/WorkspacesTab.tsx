@@ -17,13 +17,13 @@ import { contextLabel, findWorkspaces, noWorkspaceMatch, workspaceLabel } from "
 import { sessionLook } from "../sessions/model";
 import { sessionCount, sessionToOpen, worktreeDots, worktreeSessions, worktreeStatus } from "../sessions/worktree";
 import { currentHost } from "../services";
-import { EmptyState, Sheet, SkeletonRows, StatusDot, T } from "../ui/components";
+import { EmptyState, Sheet, StatusDot, T } from "../ui/components";
 import { ChevronDown, ChevronRight, Ellipsis, GitBranch, Icon, Plus } from "../ui/icons";
 import { fonts, radius, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useChanges } from "./FilesScreens";
 import { CloneCards, useStartedClones } from "./github";
-import { HostFrame, useHostName } from "./HostFrame";
+import { ConnectingPlaceholder, HostFrame, useHostName } from "./HostFrame";
 import { RemoveWorktree } from "./RemoveWorktree";
 import { LargeFolder, NewWorkspaceButton, useNewWorkspace, useOpenWorktree, WorkspaceSheet, type Level } from "./workspaces";
 import { COPY } from "../constants";
@@ -94,7 +94,7 @@ export function WorkspacesTab() {
   };
 
   let body;
-  if (state.workspaces === null) body = <SkeletonRows />;
+  if (state.workspaces === null) body = <ConnectingPlaceholder />;
   else if (!state.workspaces.some((w) => w.kind === "root" && !w.removed)) {
     body = (
       <EmptyState

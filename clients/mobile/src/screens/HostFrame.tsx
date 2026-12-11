@@ -10,13 +10,13 @@ import { hostName } from "../account/hosts";
 import { useAccount } from "../app/account";
 import { useAccountHosts, useCurrentHost, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
-import { connectionText, hostProblem, hostRowState } from "../host/status";
+import { connectionText, connectStep, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
 import { Banner, Button, HostBar, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
 import { floatingBarSpace } from "../ui/floating";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
-import { COPY, MS_PER_SECOND } from "../constants";
+import { CONNECT_STEP_COPY, COPY, MS_PER_SECOND } from "../constants";
 
 /**
  * A tab's frame: the Host bar, the connection's banner, then the tab. The
@@ -67,7 +67,7 @@ export function HostFrame({
       </View>
     );
   } else if (banner) content = null;
-  else if (!openError) content = <SkeletonRows />;
+  else if (!openError) content = <ConnectingPlaceholder />;
 
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
@@ -105,6 +105,28 @@ export function HostFrame({
         </ScrollView>
       )}
       <HostSwitcher visible={switching} onClose={() => setSwitching(false)} />
+    </View>
+  );
+}
+
+/**
+ * What stands in for a Host tab's content until the host's first state is
+ * here: a line naming how far connecting has got, over breathing rows.
+ */
+export function ConnectingPlaceholder() {
+  const theme = useTheme();
+  const { host, view } = useCurrentHost();
+  const step = connectStep(view);
+  const text =
+    step === "reaching" ? CONNECT_STEP_COPY.reaching(host ? hostName(host) : "") : step ? CONNECT_STEP_COPY[step] : null;
+  return (
+    <View>
+      {text ? (
+        <T variant="caption" color={theme.mut} style={styles.step} accessibilityLiveRegion="polite" testID="connect-step">
+          {text}
+        </T>
+      ) : null}
+      <SkeletonRows />
     </View>
   );
 }
@@ -166,6 +188,7 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.sm },
   title: { flex: 1 },
   subtitle: { paddingHorizontal: space.lg, marginTop: -space.xs, paddingBottom: space.sm },
+  step: { paddingHorizontal: space.lg, paddingTop: space.lg, textAlign: "center" },
   dim: { opacity: 0.6 },
   switcher: { marginHorizontal: -space.lg },
 });

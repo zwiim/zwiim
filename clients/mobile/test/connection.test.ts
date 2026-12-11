@@ -22,6 +22,7 @@ describe("HostConnection", () => {
       retryAt: null,
       lanKnown: true,
       compat: null,
+      progress: null,
     });
     await new Promise((r) => setTimeout(r, 10));
     expect(w.cloud.http).toEqual([]);
@@ -82,6 +83,17 @@ describe("HostConnection", () => {
     await waitFor(() => live(c.view));
     expect(c.view.active).toBe("relay");
     expect(w.lan.discoveries).toBe(0);
+    c.close();
+  });
+
+  it("reports how far a connect has got, and nothing once live", async () => {
+    const w = world({ onLan: false });
+    const c = w.connect({ mode: "cloud" });
+    c.connect();
+    await waitFor(() => live(c.view));
+    const steps = w.views.map((v) => v.progress).filter((p, i, all) => p !== all[i - 1]);
+    expect(steps).toEqual([null, "reaching", "securing", null]);
+    expect(c.view.progress).toBeNull();
     c.close();
   });
 
@@ -355,6 +367,7 @@ describe("sameConnectionView", () => {
     retryAt: null,
     lanKnown: true,
     compat: null,
+    progress: null,
   };
 
   it("counts a view that differs only in its event count as the same", () => {

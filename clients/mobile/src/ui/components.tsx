@@ -484,18 +484,19 @@ export function Banner({ text, action }: { text: string; action?: ReactNode }) {
   );
 }
 
-/** Placeholder rows while the first data is on its way: blocks, no shimmer. */
+/** Placeholder rows while the first data is on its way: blocks that breathe with the working dot (static under Reduce Motion). */
 export function SkeletonRows({ count = 3 }: { count?: number }) {
   const theme = useTheme();
+  const opacity = useBreathing(true);
   return (
-    <View style={styles.skeleton} accessibilityLabel="Loading">
+    <Animated.View style={[styles.skeleton, { opacity }]} accessibilityLabel="Loading">
       {Array.from({ length: count }, (_, i) => (
         <View key={i} style={styles.skeletonRow}>
           <View style={[styles.skeletonLine, { backgroundColor: theme.surface, width: "55%" }]} />
           <View style={[styles.skeletonLine, { backgroundColor: theme.surface, width: "35%", height: 10 }]} />
         </View>
       ))}
-    </View>
+    </Animated.View>
   );
 }
 

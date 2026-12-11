@@ -23,6 +23,7 @@ import {
   type CloudClient,
   type ConnectionMode,
   type ConnectionStatus,
+  type ConnectProgress,
   type GithubRepoPage,
   type HostLanEndpoint,
   type HostStore,
@@ -108,6 +109,8 @@ export interface HostConnectionView {
   lanKnown: boolean;
   /** The SDK's verdict on this app and the host; null before the handshake. */
   compat: Compatibility | null;
+  /** How far the connect under way has got; null when none is, or once the tunnel is up. */
+  progress: ConnectProgress | null;
 }
 
 /**
@@ -498,6 +501,7 @@ export class HostConnection {
         },
       }),
       manager.onPath(() => this.#update()),
+      manager.onProgress(() => this.#update()),
       // A network change: reconnect now, or check a direct connection still answers.
       followNetwork(client, manager),
     ];
@@ -554,6 +558,7 @@ export class HostConnection {
       retryAt: this.#client ? this.#retryAt : null,
       lanKnown: !!this.#config.lan && (this.#config.lanEndpoint ? this.#config.lanEndpoint.known !== null : true),
       compat: state?.compat ?? null,
+      progress: this.#manager?.progress ?? null,
     };
   }
 

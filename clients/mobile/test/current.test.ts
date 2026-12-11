@@ -14,7 +14,7 @@ import {
   workspaceRemovalError,
 } from "../src/host/removal";
 import { changeRequest } from "../src/sessions/controls";
-import { agentSignInRow, connectionText, hostProblem, hostRowState } from "../src/host/status";
+import { agentSignInRow, connectionText, connectStep, hostProblem, hostRowState } from "../src/host/status";
 import { MemorySecureStore } from "../src/platform/memory-store";
 import { VaultPreferences } from "../src/platform/vault-store";
 import { sessionSections } from "../src/sessions/model";
@@ -376,6 +376,7 @@ describe("how the connection reads", () => {
     retryAt: null,
     lanKnown: true,
     compat: null,
+    progress: null,
     ...over,
   });
 
@@ -388,6 +389,25 @@ describe("how the connection reads", () => {
     expect(connectionText(retrying, 10_000).pill).toBe("reconnecting");
     expect(connectionText(view({ status: "error", active: "offline" }))).toEqual({ status: "Offline", pill: "offline", dot: "idle" });
     expect(connectionText(null).pill).toBe("offline");
+  });
+
+  it("says how far connecting has got, and nothing while waiting out a retry or after a failure", () => {
+    const cases: [Partial<HostConnectionView> | null, ReturnType<typeof connectStep>][] = [
+      [null, "reaching"],
+      [{ status: "connecting", progress: "reaching" }, "reaching"],
+      [{ status: "connecting", progress: "securing" }, "securing"],
+      // The tunnel is up: the hello, then the feed.
+      [{ status: "connecting", progress: null }, "loading"],
+      [{ status: "handshaking" }, "loading"],
+      [{ status: "live" }, "loading"],
+      [{ status: "reconnecting", progress: "securing" }, "securing"],
+      [{ status: "reconnecting", retryAt: 10_000 }, null],
+      [{ status: "disconnected" }, null],
+      [{ status: "error" }, null],
+      [{ status: "unauthenticated" }, null],
+      [{ status: "incompatible" }, null],
+    ];
+    for (const [over, step] of cases) expect([over, connectStep(over && view(over))]).toEqual([over, step]);
   });
 
   it("names which side needs an update, and blocks the Host shell", () => {

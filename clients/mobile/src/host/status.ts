@@ -7,6 +7,7 @@ import {
   type ActiveConnection,
   type AgentAuthStatus,
   type ConnectionMode,
+  type ConnectProgress,
   type KeepAwakeStatus,
   type Reachability,
 } from "@zwiim/sdk";
@@ -34,6 +35,29 @@ export function connectionText(
     }
     default:
       return { status: "Offline", pill: "offline", dot: "idle" };
+  }
+}
+
+/** How far connecting to the Mac has got: reaching it, securing the tunnel, then loading the first state. */
+export type ConnectStep = ConnectProgress | "loading";
+
+/**
+ * The step the connecting placeholder names; null while waiting out a
+ * retry (the pill counts it down) and when not connecting at all.
+ */
+export function connectStep(view: HostConnectionView | null): ConnectStep | null {
+  // The host is being opened: the connect is about to start.
+  if (!view) return "reaching";
+  switch (view.status) {
+    case "connecting":
+      return view.progress ?? "loading";
+    case "reconnecting":
+      return view.retryAt === null ? (view.progress ?? "loading") : null;
+    case "handshaking":
+    case "live":
+      return "loading";
+    default:
+      return null;
   }
 }
 

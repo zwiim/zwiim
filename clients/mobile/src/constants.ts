@@ -48,6 +48,13 @@ export const COPY = {
   upOneFolder: "Up one folder",
 } as const;
 
+/** The line over the connecting placeholder: how far connecting to the Mac has got (`connectStep`). */
+export const CONNECT_STEP_COPY = {
+  reaching: (host: string) => `Reaching ${host}…`,
+  securing: "Securing the connection…",
+  loading: "Loading sessions…",
+} as const;
+
 /** The sample request the highlight previews show. */
 export const HIGHLIGHT_PREVIEW = { title: "Write buoy/client.py", action: "Review" } as const;
 
