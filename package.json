@@ -4,6 +4,7 @@
   "private": true,
   "workspaces": [
     "clients/sdk",
+    "clients/agent-ui",
     "clients/desktop",
     "clients/preview"
   ]

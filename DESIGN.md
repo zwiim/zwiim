@@ -540,6 +540,24 @@ Top to bottom:
     a run joins across the history's end into the live turn, and a sub-agent whose launch is
     not in the reply shows last, folding with a run it follows. Tap a row → tool detail sheet
     (command output, diff).
+  - **Agent UI** (a working tool an agent showed, as A2UI): a `surface` card,
+    radius 14, hairline `line`, after the reply its turn is in. Its 44pt head
+    row: chevron, `LayoutDashboard` and the title (`callout`), tap to fold
+    (open by default, folded kept while the app runs), and `Maximize2` to open
+    it full screen (a pushed screen with ✕, same values). The surface sits
+    under it with 12 padding and 12 between parts, in the phone's own parts:
+    inputs on `bg` with a `lineStrong` hairline (radius 10, 44pt); a hand-built
+    **Slider** (4pt `raised` track, `accent` fill, 24pt `surface` thumb ringed
+    in `accent`; a vertical drag still scrolls the chat); check boxes, radios
+    and chips in `accent`; a dropdown opens a sheet; dates in the native picker
+    (iOS compact, Android dialogs); **Stat** a `callout` `mut` label over a
+    `title` tabular value; **Chart** in react-native-svg, series colors
+    `accent`, `done`, `syntax.keyword`, `syntax.number`, `mut` (never the
+    highlight), `line` gridlines, a tap writes that point's values in a
+    `raised` box under it; **Table** scrolls sideways, `raised` header, a tap
+    sorts. The phone has no amber, so a warning badge or alert is outlined in
+    `err`. A Tooltip is a long press. A link asks in a sheet first ("Open this
+    link?", the address in mono, **Open**, **Cancel**).
   - **since you left** divider: accent mono label with the count of events since
     the device last saw this session; auto-scroll lands on it on open.
   - streaming: the last agent message ends with the accent caret.
@@ -1315,7 +1333,8 @@ where one disagrees with the sections above, the sections above win.
   can't draw is a dashed "This part couldn't be shown." and the rest
   stays. A link it asks for is the app's row: "This UI wants to open",
   **Don't open**, **Open link**. Off the desktop app or on a remote Host the
-  card says "This UI shows in the Zwiim desktop app."
+  card says "This UI shows in the Zwiim desktop app." (The phone draws it
+  itself: Screen 5, Transcript.)
 - The composer's connectors control is an icon only: the plug, with the count
   of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
   top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the
@@ -1768,6 +1787,7 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-05 | Desktop: MCP Apps are sandboxed iframes in the chat, folded until opened, with Expand | The native child webview couldn't scroll, clip or sit under menus with the chat. An iframe is part of the page, so scrolling is smooth and Expand moves only its box into the top layer, never the frame, so the app keeps its state. Folded by default and three open at most keep a long chat light. Links and messages the app sends wait for the person. Apps stay inline in the chat for now (user call, 2026-12-06), not in a side panel |
 | 2026-12-06 | Desktop: an MCP App reaches the sites its server declares, with nothing to allow | User call: asking the person to find App sites and allow each refused site (Excalidraw stayed blank until esm.sh was allowed) confused people who had no way to judge it. They trusted the server when they added it, and other hosts build the app's CSP from what it declares. Only secure declared origins; App sites lists them read only. Supersedes the per-site Allow for apps in the 2026-12-05 row |
 | 2026-12-06 | Desktop: Agent UI draws agents' A2UI with Zwiim's own parts, open by default | Agents answer "show me a SIP calculator" with a working tool, not text. Drawn natively (no frame, no agent styling) it looks like Zwiim and is light, so it opens by default, unlike MCP Apps. The math runs in the desktop from the person's inputs, so it works after the agent stops; the person's values survive the agent's updates |
+| 2026-12-11 | Phone: Agent UI drawn natively from the same logic as the desktop | A web view per chat card is heavy, scrolls inside a scroll and looks like the desktop. Native parts feel like the phone; the A2UI logic moved to one shared package (`clients/agent-ui`) so both apps compute the same answers |
 | 2026-12-06 | Mobile: warm graphite, ink actions, a highlight the person picks for needs you | The user found the phone dated and the needs-you blue lost among every link and selected tab. Actions turn ink so the only color left on screen is the one that asks for the person; they choose it (presets or any color) and the app derives readable text, ink, fill and ring per theme. The phone's values differ from the desktop's until the desktop accent picker (queued after the mobile redesign). Supersedes "needs you = accent" and "no amber" for the phone, and Amber as the needs-you color from 2026-09-26 |
 | 2026-12-06 | Mobile: floating pill tab bar; the Host tab is labelled Mac | Work hub stage 2. The pill matches the new look and leaves the content full height; "Mac" names the machine being steered. Files keeps its name until the Workspaces tab replaces it (stage 4), so no tab says Workspaces while showing Files |
 | 2026-12-06 | Mobile: NEEDS YOU cards become rows that open the Request sheet; a Review-all bar opens a queue | The user went back and forth answering agents one by one. One pass through every waiting request, with the agent's own answers, moving on when the Host resolves each (so an answer from the desktop never leaves a stale card); new requests join the end. Inline Allow on the card gives way to the sheet and the queue |

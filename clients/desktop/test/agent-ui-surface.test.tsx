@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Surface } from "@/agent-ui/Surface";
-import { createSurfaceState } from "@/agent-ui/store";
-import type { A2uiComponent } from "@/agent-ui/types";
+import { createSurfaceState } from "@zwiim/agent-ui";
+import type { A2uiComponent } from "@zwiim/agent-ui";
 import { setSlider } from "./agent-ui-helpers";
 
 // Reads with node fs, as design-lint.test.ts does; the package has no Node types.

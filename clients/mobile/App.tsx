@@ -29,6 +29,7 @@ import { HostShell } from "./src/screens/HostShell";
 import { HostsScreen } from "./src/screens/HostsScreen";
 import { PairingScreen } from "./src/screens/PairingScreen";
 import { PreviewScreen } from "./src/screens/PreviewScreen";
+import { AgentUiScreen } from "./src/screens/AgentUiScreen";
 import { NewSessionScreen } from "./src/screens/NewSessionScreen";
 import { SessionScreen } from "./src/screens/SessionScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
@@ -177,6 +178,7 @@ export default function App() {
                     <Stack.Screen name="File" component={FileScreen} />
                     <Stack.Screen name="Preview" component={PreviewScreen} />
                     <Stack.Screen name="Diff" component={DiffScreen} />
+                    <Stack.Screen name="AgentUi" component={AgentUiScreen} />
                     <Stack.Screen name="BrowseMac" component={BrowseMacScreen} />
                     <Stack.Screen name="Pair" component={PairRoute} options={{ presentation: "fullScreenModal", contentStyle: undefined }} />
                   </>

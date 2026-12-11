@@ -21,7 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LucideIcon } from "lucide-react-native";
 import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons";
-import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, TAP, type } from "./tokens";
+import { DISABLED_OPACITY, fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, TAP, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
 import { whileUsed } from "./while-used";
@@ -168,7 +168,7 @@ export function Button({
           backgroundColor: look.bg,
           // A minimum, not a height: a long label wraps instead of being cut off.
           minHeight: tall ? 48 : 40,
-          opacity: disabled ? 0.4 : pressed ? PRESSED_OPACITY : 1,
+          opacity: disabled ? DISABLED_OPACITY : pressed ? PRESSED_OPACITY : 1,
           transform: [{ scale: pressed && !off ? PRESSED_SCALE : 1 }],
         },
         look.border ? { borderWidth: 1, borderColor: look.border } : null,

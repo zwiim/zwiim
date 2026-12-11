@@ -35,6 +35,8 @@ import {
   type OpResult,
   type TicketSource,
   type AgentType,
+  type AgentUiEvent,
+  type AgentUiOpened,
   type OptionsRequest,
   type PrAutoMerged,
   type PrMerged,
@@ -49,6 +51,7 @@ import {
   type WorkspaceLayout,
   type WorkspaceInspection,
 } from "@zwiim/sdk";
+import type { SurfaceAction } from "@zwiim/agent-ui";
 import type { LanAccess } from "../platform/capabilities";
 import { SessionFollower } from "../sessions/follow";
 import { TerminalScreen } from "../terminal/screen";
@@ -156,6 +159,8 @@ export class HostConnection {
   #retryAt: number | null = null;
   #view: HostConnectionView;
   readonly #listeners = new Set<(view: HostConnectionView) => void>();
+  /** Who hears agents show, update and delete Agent UI surfaces, across reconnects. */
+  readonly #agentUi = new Set<(event: AgentUiEvent) => void>();
   #closed = false;
 
   constructor(config: HostConnectionConfig) {
@@ -360,6 +365,22 @@ export class HostConnection {
     await this.#live().stopSession(session_id);
   }
 
+  /** An Agent UI surface as the agent last set it (`agent_ui.open`). */
+  openAgentUi(session_id: string, surface_id: string): Promise<AgentUiOpened> {
+    return this.#live().openAgentUi(session_id, surface_id);
+  }
+
+  /** A button's event in an Agent UI surface, for the chat's agent (`agent_ui.action`). Never retried. */
+  async sendAgentUiAction(session_id: string, surface_id: string, action: SurfaceAction): Promise<void> {
+    await this.#live().sendAgentUiAction(session_id, surface_id, action);
+  }
+
+  /** Every `agent_ui` event; returns the way to stop. */
+  onAgentUi(listener: (event: AgentUiEvent) => void): () => void {
+    this.#agentUi.add(listener);
+    return () => this.#agentUi.delete(listener);
+  }
+
   /**
    * Reset a session to before history turn `turn_id` (`session.revert`):
    * its files and, where the Host and agent can, its chat. Never retried.
@@ -508,7 +529,12 @@ export class HostConnection {
       followNetwork(client, manager),
     ];
     const controller = new HostController(client, this.#store);
-    this.#unsubscribe.push(controller.onTerminalOutput((id, out) => this.#terminals.get(id)?.screen.apply(out)));
+    this.#unsubscribe.push(
+      controller.onTerminalOutput((id, out) => this.#terminals.get(id)?.screen.apply(out)),
+      controller.onAgentUi((event) => {
+        for (const l of [...this.#agentUi]) l(event);
+      }),
+    );
     for (const id of this.#terminals.keys()) controller.attachTerminal(id);
     this.#manager = manager;
     this.#client = client;

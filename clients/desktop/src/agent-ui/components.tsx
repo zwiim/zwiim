@@ -59,20 +59,30 @@ import { Tabs as TabsRoot, TabsContent, TabsList, TabsTrigger } from "@/componen
 import { Textarea } from "@/components/ui/textarea";
 import { HighlightedCode, languageId } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
-import { Chart, CHART_KINDS, type ChartSpec } from "./Chart";
+import { Chart } from "./Chart";
 import { DataTable } from "./DataTable";
 import { Avatar, Badge, Gauge, Grid, KeyValue, Link, Sparkline, Timeline } from "./display";
 import { Accordion, Carousel, Rating, Switch, Tooltip } from "./interactive";
-import { asBoolean, displayValue, type OpenUrlRequest } from "./functions";
-import { absolute, getPointer, resolve } from "./store";
-import type { A2uiComponent, Scope, SurfaceState } from "./types";
+import {
+  MAX_DEPTH,
+  asBoolean,
+  buttonClick,
+  chartSpec,
+  childNodes,
+  displayValue,
+  failedChecks,
+  pickChoice,
+  pointerOf,
+  resolve,
+  sliderStep,
+  type SurfaceAction,
+  type A2uiComponent,
+  type IconName,
+  type Scope,
+  type SurfaceState,
+} from "@zwiim/agent-ui";
 
-/** A button's event, for the agent: its name, its values now, and what the person sees sent. */
-export interface SurfaceAction {
-  name: string;
-  context: Record<string, unknown>;
-  userMessage?: string;
-}
+export type { SurfaceAction };
 
 interface SurfaceContextValue {
   state: SurfaceState;
@@ -88,9 +98,6 @@ export function useSurface(): SurfaceContextValue {
   if (!ctx) throw new Error("An Agent UI part is drawn outside its surface.");
   return ctx;
 }
-
-/** Deeper than any real layout; a guard against a reference loop the Host missed. */
-const MAX_DEPTH = 64;
 
 class PartBoundary extends Component<{ resetKey: unknown; children: ReactNode }, { failed: boolean; key: unknown }> {
   state = { failed: false, key: this.props.resetKey };
@@ -125,23 +132,6 @@ export function Node({ id, scope, depth = 0 }: { id: string; scope?: Scope; dept
   );
 }
 
-/**
- * The nodes a `children` prop names: its ids, or its template's component once per item of the
- * list at its path (each in its item's scope). A template that isn't one names none.
- */
-export function childNodes(list: unknown, state: SurfaceState, scope?: Scope): { id: string; scope?: Scope }[] {
-  if (Array.isArray(list)) return list.map((id) => ({ id: String(id), scope }));
-  if (list && typeof list === "object") {
-    const { componentId, path } = list as { componentId?: unknown; path?: unknown };
-    if (typeof componentId !== "string" || typeof path !== "string") return [];
-    const at = absolute(path, scope);
-    const items = getPointer(state.data, at);
-    if (!Array.isArray(items)) return [];
-    return items.map((_, index) => ({ id: componentId, scope: { path: `${at}/${index}`, index } }));
-  }
-  return [];
-}
-
 export function Children({ list, scope, depth }: { list: unknown; scope?: Scope; depth: number }) {
   const { state } = useSurface();
   return (
@@ -169,7 +159,7 @@ const ALIGN: Record<string, string> = {
   stretch: "items-stretch",
 };
 
-const ICONS: Record<string, LucideIcon> = {
+const ICONS: Record<IconName, LucideIcon> = {
   accountCircle: User,
   person: User,
   add: Plus,
@@ -216,22 +206,6 @@ const ICONS: Record<string, LucideIcon> = {
   visibilityOff: EyeOff,
 };
 
-/** A prop's binding pointer, when its value is `{"@path"}`. */
-export function pointerOf(value: unknown, scope?: Scope): string | null {
-  return value && typeof value === "object" && typeof (value as { "@path"?: unknown })["@path"] === "string"
-    ? absolute((value as { "@path": string })["@path"], scope)
-    : null;
-}
-
-/** The messages of the `@checks` that fail now. */
-export function failedChecks(c: A2uiComponent, state: SurfaceState, scope?: Scope): string[] {
-  const checks = c["@checks"];
-  if (!Array.isArray(checks)) return [];
-  return checks.flatMap((check: { condition?: unknown; message?: unknown }) =>
-    asBoolean(resolve(check.condition, state, scope)) ? [] : [displayValue(resolve(check.message, state, scope))],
-  );
-}
-
 export function Problems({ messages }: { messages: string[] }) {
   if (messages.length === 0) return null;
   return (
@@ -274,7 +248,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
         </div>
       );
     case "Icon": {
-      const Icon = ICONS[String(c.name)] ?? Info;
+      const Icon = ICONS[String(c.name) as IconName] ?? Info;
       return <Icon className="text-muted-foreground size-4" aria-hidden />;
     }
     case "Row":
@@ -309,22 +283,10 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       return <Modal trigger={String(c.trigger)} content={String(c.content)} scope={scope} depth={depth} />;
     case "Button": {
       const problems = failedChecks(c, state, scope);
-      const action = (c.action ?? {}) as { event?: Record<string, unknown>; functionCall?: unknown };
       const onClick = () => {
-        if (action.event) {
-          const event = action.event;
-          const userMessage = event.userMessage === undefined ? undefined : displayValue(resolve(event.userMessage, state, scope));
-          ctx.onAction({
-            name: String(event.name),
-            context: (resolve(event.context ?? {}, state, scope) ?? {}) as Record<string, unknown>,
-            ...(userMessage !== undefined && { userMessage }),
-          });
-        } else if (action.functionCall) {
-          const out = resolve(action.functionCall, state, scope) as OpenUrlRequest | unknown;
-          if (out && typeof out === "object" && typeof (out as OpenUrlRequest).openUrl === "string") {
-            ctx.onOpenUrl((out as OpenUrlRequest).openUrl);
-          }
-        }
+        const click = buttonClick(c, state, scope);
+        if (click && "action" in click) ctx.onAction(click.action);
+        else if (click) ctx.onOpenUrl(click.openUrl);
       };
       const variant = c.variant === "primary" ? "default" : c.variant === "borderless" ? "ghost" : "outline";
       return (
@@ -407,11 +369,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       const chosen = new Set(([] as unknown[]).concat(get("value") ?? []).map(String));
       const single = c.variant === "mutuallyExclusive";
       const options = (Array.isArray(c.options) ? c.options : []) as { label: unknown; value: unknown }[];
-      const pick = (v: string) => {
-        if (!pointer) return;
-        if (single) setValue(pointer, [v]);
-        else setValue(pointer, chosen.has(v) ? [...chosen].filter((x) => x !== v) : [...chosen, v]);
-      };
+      const pick = (v: string) => pointer && setValue(pointer, pickChoice(chosen, v, single));
       const label = text("label");
       if (c.displayStyle === "dropdown") {
         const none = "";
@@ -459,8 +417,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
       const min = Number(get("min") ?? 0);
       const max = Number(get("max"));
       const steps = Number(get("steps"));
-      // Radix needs a step. With no divisions: whole numbers over a range of 10 or more, else a hundredth.
-      const step = Number.isFinite(steps) && steps > 0 ? (max - min) / steps : max - min >= 10 ? 1 : (max - min) / 100 || 1;
+      const step = sliderStep(min, max, steps);
       const value = Number(get("value") ?? min);
       const label = text("label");
       return (
@@ -518,15 +475,7 @@ function Part({ c, scope, depth }: { c: A2uiComponent; scope?: Scope; depth: num
     case "Chart":
       return (
         <Chart
-          spec={{
-            kind: (CHART_KINDS.includes(c.kind as ChartSpec["kind"]) ? c.kind : "bar") as ChartSpec["kind"],
-            title: c.title === undefined ? undefined : text("title"),
-            x: String(c.x),
-            series: c.series as ChartSpec["series"],
-            format: c.format as ChartSpec["format"],
-            currency: c.currency === undefined ? undefined : text("currency"),
-            stacked: c.stacked === true,
-          }}
+          spec={chartSpec(c, state, scope)}
           data={get("data")}
           locale={state.locale}
         />

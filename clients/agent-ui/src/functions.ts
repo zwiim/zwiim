@@ -65,8 +65,8 @@ function calc(expression: unknown, args: Record<string, unknown>): CalcValue | n
   }
 }
 
-const WHOLE = /^\$\{([^}]*)\}$/;
-const PART = /\$\{([^}]*)\}/g;
+const WHOLE = /^\$\{([^{}]*)\}$/;
+const PART = /\$\{([^{}]*)\}/g;
 
 /** A `series` item for one row: each `${expr}` worked out over the row's values. */
 function fillItem(item: unknown, vars: Record<string, unknown>): unknown {
@@ -136,7 +136,7 @@ const isEmpty = (v: unknown) =>
 
 function formatString(template: unknown, ctx: FunctionContext): string {
   if (typeof template !== "string") return "";
-  return template.replace(/(\\?)\$\{([^}]*)\}/g, (match, escaped: string, pointer: string) => {
+  return template.replace(/(\\?)\$\{([^{}]*)\}/g, (match, escaped: string, pointer: string) => {
     if (escaped) return match.slice(1);
     const value = ctx.read(pointer.trim());
     return value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
@@ -204,7 +204,7 @@ export function callFunction(name: string, args: Record<string, unknown>, ctx: F
       return n !== null && (args.min === undefined || n >= Number(args.min)) && (args.max === undefined || n <= Number(args.max));
     }
     case "email":
-      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(args.value ?? ""));
+      return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(String(args.value ?? ""));
     case "formatString":
       return formatString(args.value, ctx);
     case "formatNumber":

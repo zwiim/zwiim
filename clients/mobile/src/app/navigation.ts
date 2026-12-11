@@ -29,6 +29,8 @@ export type RootStack = {
   /** A workspace file shown in-app (html, pdf, sheets, Word, images; Share for the rest). */
   Preview: { workspace_id: string; path: string };
   Diff: { workspace_id: string; path: string };
+  /** A working tool an agent showed in a session, on the whole phone. */
+  AgentUi: { session_id: string; surface_id: string; shown_at: string; title: string };
   /** `then`: where to go once a folder is added (Files unless New session asked). */
   BrowseMac: { then?: "NewSession" } | undefined;
   /** `host`: the one chosen to pair; without it, any of `hosts` the scanned code is for. */
