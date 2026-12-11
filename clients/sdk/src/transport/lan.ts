@@ -60,8 +60,12 @@ export interface LanTransportOptions {
    * with `connectTimeoutMs`.
    */
   raceBudgetMs?: number;
-  /** Called when an address answers the dial and its handshake starts. */
-  onSecuring?: () => void;
+  /**
+   * Called with `true` when an address answers the dial and its handshake
+   * starts, and with `false` when every such handshake has failed while the
+   * attempt goes on to other addresses.
+   */
+  onSecuring?: (securing: boolean) => void;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -148,7 +152,9 @@ export class LanTransport extends TunnelTransport {
   private readonly discoverTimeoutMs: number;
   private readonly connectTimeoutMs: number;
   private readonly raceBudgetMs: number | undefined;
-  private readonly onSecuring: (() => void) | undefined;
+  private readonly onSecuring: ((securing: boolean) => void) | undefined;
+  /** Handshakes running now. */
+  private handshakes = 0;
 
   constructor(options: LanTransportOptions) {
     super(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -287,9 +293,9 @@ export class LanTransport extends TunnelTransport {
       throw unavailable();
     }
     race?.dialed.add(channel);
-    this.onSecuring?.();
+    if (this.handshakes++ === 0) this.onSecuring?.(true);
     try {
-      return await connectTunnel(
+      const tunnel = await connectTunnel(
         channel,
         {
           hostId: this.hostId,
@@ -301,10 +307,15 @@ export class LanTransport extends TunnelTransport {
         // answered there.
         () => unavailable(),
       );
+      this.handshakes--;
+      return tunnel;
     } catch (e) {
+      this.handshakes--;
       if (e instanceof ZwiimClientError && (e.code === "device_refused" || e.code === "handshake_failed")) {
         throw e;
       }
+      // Other addresses may still answer: back to reaching the host.
+      if (this.handshakes === 0 && !race?.over) this.onSecuring?.(false);
       throw unavailable();
     } finally {
       race?.dialed.delete(channel);

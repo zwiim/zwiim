@@ -100,7 +100,10 @@ function setup(opts: SetupOptions = {}) {
   const garbled = new Set<string>();
   /** Addresses whose far end hangs up on the handshake without a reply. */
   const dropped = new Set<string>();
+  /** Addresses whose dial waits for a gate: a slow answer. */
+  const slow = new Map<string, Promise<void>>();
   const dial: LanDial = async (endpoint, options) => {
+    await slow.get(endpoint.address);
     if (garbled.has(endpoint.address)) {
       lan.dials.push(`${endpoint.address}:${endpoint.port}`);
       return garbleChannel();
@@ -179,6 +182,7 @@ function setup(opts: SetupOptions = {}) {
     holdLan,
     garbled,
     dropped,
+    slow,
     unfollow,
   };
 }
@@ -606,12 +610,56 @@ describe("connect progress", () => {
     expect(t.progress).toEqual(["reaching", null]);
   });
 
-  it("on the LAN: reaching, securing, then done", async () => {
+  it("on the LAN: reaching, securing, then done once the connection is open", async () => {
     const t = setup();
+    const openAtEnd: boolean[] = [];
+    t.manager.onProgress((p) => p === null && openAtEnd.push(t.manager.connected));
     await live(t);
     expect(t.manager.path).toBe("lan");
     expect(t.progress).toEqual(["reaching", "securing", null]);
+    expect(openAtEnd).toEqual([true]);
     t.client.stop();
+  });
+
+  it("on the LAN, back to reaching when one address fails its handshake while another is still being dialed", async () => {
+    const t = setup({ tuning: { lanHeadStartMs: 1 } });
+    t.dropped.add(t.listener!.address);
+    t.lan.advertise(t.host, "192.168.1.21");
+    let answer = () => {};
+    t.slow.set("192.168.1.21", new Promise<void>((r) => (answer = r)));
+    t.cloud.ticketGate = new Promise<void>(() => {});
+    t.client.start();
+    await waitFor(() => t.progress.length === 3);
+    expect(t.progress).toEqual(["reaching", "securing", "reaching"]);
+    answer();
+    await waitFor(() => t.client.state.status === "live");
+    expect(t.manager.path).toBe("lan");
+    expect(t.progress).toEqual(["reaching", "securing", "reaching", "securing", null]);
+    t.client.stop();
+  });
+
+  it("local only: back to reaching between addresses tried in turn", async () => {
+    const t = setup({ mode: "local" });
+    t.dropped.add(t.listener!.address);
+    t.lan.advertise(t.host, "192.168.1.21");
+    await live(t);
+    expect(t.progress).toEqual(["reaching", "securing", "reaching", "securing", null]);
+    t.client.stop();
+  });
+
+  it("ends from securing when the handshake fails: through the Cloud and on the LAN", async () => {
+    const cloud = setup({ mode: "cloud", trusted: false });
+    cloud.client.start();
+    await waitFor(() => cloud.client.state.status === "unauthenticated");
+    expect(cloud.progress).toEqual(["reaching", "securing", null]);
+
+    const lan = setup({ mode: "local" });
+    lan.garbled.add(lan.listener!.address);
+    lan.client.start();
+    await waitFor(() => lan.client.state.status === "error");
+    expect(lan.client.state.error?.code).toBe("handshake_failed");
+    expect(lan.progress).toEqual(["reaching", "securing", null]);
+    expect(lan.manager.connected).toBe(false);
   });
 
   it("in the race, shows the attempt furthest along: back to reaching when the LAN fails, then the Cloud", async () => {

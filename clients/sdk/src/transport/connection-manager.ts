@@ -433,17 +433,17 @@ export class ConnectionManager implements Transport {
       let next: Selected;
       try {
         next = await this.select(opening);
-      } finally {
-        if (this.opening === opening) {
-          this.opening = null;
-          this.setProgress(null);
-        }
+      } catch (e) {
+        this.opened(opening);
+        throw e;
       }
       if (generation !== this.generation) {
         next.transport.close();
         throw new ZwiimClientError("network", "Transport closed");
       }
       this.current = next;
+      // Ended once the connection is open: `connected` is true from here.
+      this.opened(opening);
       this.setPath(next.path);
       this.scheduleProbe();
       return next;
@@ -799,7 +799,7 @@ export class ConnectionManager implements Transport {
       discoverTimeoutMs: this.options.lanDiscoverTimeoutMs,
       connectTimeoutMs: this.options.lanConnectTimeoutMs,
       ...(raceBudgetMs === undefined ? {} : { raceBudgetMs }),
-      onSecuring: opening && (() => this.securing(opening, transport, true)),
+      onSecuring: opening && ((on) => this.securing(opening, transport, on)),
     });
     return transport;
   }
@@ -835,6 +835,13 @@ export class ConnectionManager implements Transport {
     if (on) opening.securing.add(transport);
     else opening.securing.delete(transport);
     if (this.opening === opening) this.setProgress(opening.securing.size > 0 ? "securing" : "reaching");
+  }
+
+  /** `opening` ended, connected or not: no progress to report. */
+  private opened(opening: Opening): void {
+    if (this.opening !== opening) return;
+    this.opening = null;
+    this.setProgress(null);
   }
 
   private setProgress(progress: ConnectProgress | null): void {
