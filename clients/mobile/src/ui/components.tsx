@@ -24,6 +24,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons
 import { fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, TAP, type } from "./tokens";
 import { useTheme } from "./theme";
 import { COPY } from "../constants";
+import { whileUsed } from "./while-used";
 
 type Variant = keyof typeof type;
 
@@ -63,25 +64,29 @@ export type DotState = "need" | "work" | "idle" | "done" | "err" | "off";
  */
 export function useBreathing(active: boolean): Animated.Value {
   const reduce = useReduceMotion();
-  const opacity = useRef(new Animated.Value(1)).current;
   const breathing = active && !reduce;
-  useEffect(() => {
-    if (!breathing) {
-      opacity.setValue(1);
-      return;
-    }
-    const half = { duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true };
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.55, ...half }),
-        Animated.timing(opacity, { toValue: 1, ...half }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [breathing, opacity]);
-  return opacity;
+  useEffect(() => (breathing ? breathe() : undefined), [breathing]);
+  return breathing ? BREATH : STILL;
 }
+
+/** The one breathing opacity: every working mark shares its phase, so they pulse together. */
+const BREATH = new Animated.Value(1);
+const STILL = new Animated.Value(1);
+/** Runs the breathing loop while any mark breathes. */
+const breathe = whileUsed(() => {
+  const half = { duration: 800, easing: Easing.inOut(Easing.ease), useNativeDriver: true };
+  const loop = Animated.loop(
+    Animated.sequence([
+      Animated.timing(BREATH, { toValue: 0.55, ...half }),
+      Animated.timing(BREATH, { toValue: 1, ...half }),
+    ]),
+  );
+  loop.start();
+  return () => {
+    loop.stop();
+    BREATH.setValue(1);
+  };
+});
 
 /** A status dot; `work` is neutral and breathes (static under Reduce Motion). */
 export function StatusDot({ state }: { state: DotState }) {

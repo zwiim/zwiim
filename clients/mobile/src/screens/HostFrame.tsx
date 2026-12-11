@@ -31,6 +31,7 @@ export function HostFrame({
   accessory,
   fill,
   bottomExtra = 0,
+  loads,
   children,
 }: {
   title?: string;
@@ -41,6 +42,8 @@ export function HostFrame({
   fill?: boolean;
   /** Room for something floating above the tab bar (the review bar). */
   bottomExtra?: number;
+  /** What the placeholder says is loading once connected (default sessions). */
+  loads?: Loads;
   children: ReactNode;
 }) {
   const theme = useTheme();
@@ -67,7 +70,7 @@ export function HostFrame({
       </View>
     );
   } else if (banner) content = null;
-  else if (!openError) content = <ConnectingPlaceholder />;
+  else if (!openError) content = <ConnectingPlaceholder loads={loads} />;
 
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
@@ -113,16 +116,24 @@ export function HostFrame({
  * What stands in for a Host tab's content until the host's first state is
  * here: a line naming how far connecting has got, over breathing rows.
  */
-export function ConnectingPlaceholder() {
+export function ConnectingPlaceholder({ loads = "sessions" }: { loads?: Loads }) {
   const theme = useTheme();
   const { host, view } = useCurrentHost();
   const step = connectStep(view);
   const text =
-    step === "reaching" ? CONNECT_STEP_COPY.reaching(host ? hostName(host) : "") : step ? CONNECT_STEP_COPY[step] : null;
+    step === "reaching"
+      ? CONNECT_STEP_COPY.reaching(host ? hostName(host) : "")
+      : step === "securing"
+        ? CONNECT_STEP_COPY.securing
+        : step === "loading"
+          ? loads === "workspaces"
+            ? CONNECT_STEP_COPY.loadingWorkspaces
+            : CONNECT_STEP_COPY.loadingSessions
+          : null;
   return (
     <View>
       {text ? (
-        <T variant="caption" color={theme.mut} style={styles.step} accessibilityLiveRegion="polite" testID="connect-step">
+        <T variant="callout" color={theme.mut} style={styles.step} accessibilityLiveRegion="polite" testID="connect-step">
           {text}
         </T>
       ) : null}
@@ -130,6 +141,9 @@ export function ConnectingPlaceholder() {
     </View>
   );
 }
+
+/** What a Host tab loads once connected. */
+type Loads = "sessions" | "workspaces";
 
 export function useHostName(): string {
   const { host } = useCurrentHost();

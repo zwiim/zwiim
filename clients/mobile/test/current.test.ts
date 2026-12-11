@@ -377,6 +377,7 @@ describe("how the connection reads", () => {
     lanKnown: true,
     compat: null,
     progress: null,
+    transportOpen: false,
     ...over,
   });
 
@@ -396,8 +397,11 @@ describe("how the connection reads", () => {
       [null, "reaching"],
       [{ status: "connecting", progress: "reaching" }, "reaching"],
       [{ status: "connecting", progress: "securing" }, "securing"],
+      // Before the connect starts, or as a failed one ends: never "loading".
+      [{ status: "connecting", progress: null }, "reaching"],
       // The tunnel is up: the hello, then the feed.
-      [{ status: "connecting", progress: null }, "loading"],
+      [{ status: "connecting", progress: null, transportOpen: true }, "loading"],
+      [{ status: "reconnecting", progress: null, transportOpen: true }, "loading"],
       [{ status: "handshaking" }, "loading"],
       [{ status: "live" }, "loading"],
       [{ status: "reconnecting", progress: "securing" }, "securing"],

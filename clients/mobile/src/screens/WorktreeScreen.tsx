@@ -40,7 +40,7 @@ export function WorktreeScreen({ route, navigation }: NativeStackScreenProps<Roo
   }, [first]);
 
   let body;
-  if (state.workspaces === null) body = <ConnectingPlaceholder />;
+  if (state.workspaces === null) body = <ConnectingPlaceholder loads="workspaces" />;
   else if (!workspace || !worktree) {
     body = (
       <EmptyState

@@ -94,7 +94,7 @@ export function WorkspacesTab() {
   };
 
   let body;
-  if (state.workspaces === null) body = <ConnectingPlaceholder />;
+  if (state.workspaces === null) body = <ConnectingPlaceholder loads="workspaces" />;
   else if (!state.workspaces.some((w) => w.kind === "root" && !w.removed)) {
     body = (
       <EmptyState
@@ -136,7 +136,7 @@ export function WorkspacesTab() {
     </Pressable>
   );
   return (
-    <HostFrame title={COPY.tabWorkspaces} accessory={accessory}>
+    <HostFrame title={COPY.tabWorkspaces} accessory={accessory} loads="workspaces">
       {body}
       {add.sheet}
       <WorkspaceSheet level={level} onLevel={setLevel} />

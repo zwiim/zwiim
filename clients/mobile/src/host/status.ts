@@ -50,9 +50,10 @@ export function connectStep(view: HostConnectionView | null): ConnectStep | null
   if (!view) return "reaching";
   switch (view.status) {
     case "connecting":
-      return view.progress ?? "loading";
+      return view.progress ?? (view.transportOpen ? "loading" : "reaching");
     case "reconnecting":
-      return view.retryAt === null ? (view.progress ?? "loading") : null;
+      if (view.retryAt !== null) return null;
+      return view.progress ?? (view.transportOpen ? "loading" : "reaching");
     case "handshaking":
     case "live":
       return "loading";

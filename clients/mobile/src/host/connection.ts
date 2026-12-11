@@ -111,6 +111,8 @@ export interface HostConnectionView {
   compat: Compatibility | null;
   /** How far the connect under way has got; null when none is, or once the tunnel is up. */
   progress: ConnectProgress | null;
+  /** Whether the connection to the host is open, from before the client is live. */
+  transportOpen: boolean;
 }
 
 /**
@@ -559,6 +561,7 @@ export class HostConnection {
       lanKnown: !!this.#config.lan && (this.#config.lanEndpoint ? this.#config.lanEndpoint.known !== null : true),
       compat: state?.compat ?? null,
       progress: this.#manager?.progress ?? null,
+      transportOpen: this.#manager?.connected ?? false,
     };
   }
 

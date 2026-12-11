@@ -52,7 +52,8 @@ export const COPY = {
 export const CONNECT_STEP_COPY = {
   reaching: (host: string) => `Reaching ${host}…`,
   securing: "Securing the connection…",
-  loading: "Loading sessions…",
+  loadingSessions: "Loading sessions…",
+  loadingWorkspaces: "Loading workspaces…",
 } as const;
 
 /** The sample request the highlight previews show. */

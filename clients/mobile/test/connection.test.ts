@@ -3,10 +3,12 @@ import { hello } from "../../sdk/test/fakes";
 import { describe, expect, it, vi } from "vitest";
 import { errorInfo, sameConnectionView, type HostConnectionView } from "../src/host/connection";
 import type { HostLanEndpoint } from "@zwiim/sdk";
+import { connectStep } from "../src/host/status";
 import { ReportedEndpoint } from "../src/platform/lan";
 import { FakeNetwork, TUNING, waitFor, world } from "./support";
 
 const live = (v: HostConnectionView) => v.status === "live";
+const dedupe = <T,>(xs: T[]) => xs.filter((x, i) => i === 0 || x !== xs[i - 1]);
 
 describe("HostConnection", () => {
   it("starts disconnected in the chosen mode, contacting nothing", async () => {
@@ -23,6 +25,7 @@ describe("HostConnection", () => {
       lanKnown: true,
       compat: null,
       progress: null,
+      transportOpen: false,
     });
     await new Promise((r) => setTimeout(r, 10));
     expect(w.cloud.http).toEqual([]);
@@ -94,6 +97,20 @@ describe("HostConnection", () => {
     const steps = w.views.map((v) => v.progress).filter((p, i, all) => p !== all[i - 1]);
     expect(steps).toEqual([null, "reaching", "securing", null]);
     expect(c.view.progress).toBeNull();
+    expect(c.view.transportOpen).toBe(true);
+    expect(dedupe(w.views.map(connectStep))).toEqual(["reaching", "securing", "loading"]);
+    c.close();
+  });
+
+  it("never says loading for a connect that fails", async () => {
+    const w = world({ onLan: false, trusted: false });
+    const c = w.connect({ mode: "cloud" });
+    c.connect();
+    await waitFor(() => c.view.status === "unauthenticated");
+    const steps = dedupe(w.views.map(connectStep));
+    expect(steps.slice(0, 2)).toEqual(["reaching", "securing"]);
+    expect(steps).not.toContain("loading");
+    expect(steps.at(-1)).toBeNull();
     c.close();
   });
 
@@ -368,6 +385,7 @@ describe("sameConnectionView", () => {
     lanKnown: true,
     compat: null,
     progress: null,
+    transportOpen: true,
   };
 
   it("counts a view that differs only in its event count as the same", () => {
