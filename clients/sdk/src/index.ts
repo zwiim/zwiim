@@ -34,6 +34,7 @@ export {
   type ConnectionManagerOptions,
   type ConnectionMode,
   type ConnectionPath,
+  type ConnectProgress,
   type NetworkKind,
   type NetworkSignal,
 } from "./transport/connection-manager";

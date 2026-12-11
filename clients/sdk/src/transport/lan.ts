@@ -60,6 +60,8 @@ export interface LanTransportOptions {
    * with `connectTimeoutMs`.
    */
   raceBudgetMs?: number;
+  /** Called when an address answers the dial and its handshake starts. */
+  onSecuring?: () => void;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -146,6 +148,7 @@ export class LanTransport extends TunnelTransport {
   private readonly discoverTimeoutMs: number;
   private readonly connectTimeoutMs: number;
   private readonly raceBudgetMs: number | undefined;
+  private readonly onSecuring: (() => void) | undefined;
 
   constructor(options: LanTransportOptions) {
     super(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -157,6 +160,7 @@ export class LanTransport extends TunnelTransport {
     this.discoverTimeoutMs = options.discoverTimeoutMs ?? DEFAULT_DISCOVER_TIMEOUT_MS;
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     this.raceBudgetMs = options.raceBudgetMs;
+    this.onSecuring = options.onSecuring;
   }
 
   protected openTunnel(): Promise<Tunnel> {
@@ -283,6 +287,7 @@ export class LanTransport extends TunnelTransport {
       throw unavailable();
     }
     race?.dialed.add(channel);
+    this.onSecuring?.();
     try {
       return await connectTunnel(
         channel,
