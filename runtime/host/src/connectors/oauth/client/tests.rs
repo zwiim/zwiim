@@ -421,11 +421,11 @@ fn the_client_proves_itself_as_the_mcp_sdk_would() {
         (false, &[], Some("client_secret_basic"), Public),
         (true, &[], Some("private_key_jwt"), Basic),
     ];
-    for (secret, methods, registered, expected) in cases {
+    for (has_secret, methods, registered, expected) in cases {
         assert_eq!(
-            ClientAuth::pick(*secret, &listed(methods), *registered),
+            ClientAuth::pick(*has_secret, &listed(methods), *registered),
             *expected,
-            "secret {secret}, listed {methods:?}, registered {registered:?}"
+            "has a secret: {has_secret}, listed {methods:?}, registered {registered:?}"
         );
     }
 }
