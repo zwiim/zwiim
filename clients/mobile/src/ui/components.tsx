@@ -512,12 +512,26 @@ export type RailSegment = "done" | "active" | "pending";
  * sweep, still under Reduce Motion), then the step's name and "n of m".
  * The name is announced as it changes; the rail itself is not read out.
  */
-export function StepRail({ segments, text, count }: { segments: RailSegment[]; text: string; count: string }) {
+export function StepRail({
+  segments,
+  text,
+  count,
+  announce,
+}: {
+  segments: RailSegment[];
+  text: string;
+  count: string;
+  /** This rail is on the screen in front: only it speaks. */
+  announce: boolean;
+}) {
   const theme = useTheme();
   useEffect(() => {
-    // Android announces the live region; iOS has none.
-    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(text);
-  }, [text]);
+    // Android announces the live region; iOS has none. Once per step, though
+    // several rails show it (a tab's own placeholder takes over from its frame's).
+    if (Platform.OS !== "ios" || !announce || text === lastAnnounced) return;
+    lastAnnounced = text;
+    AccessibilityInfo.announceForAccessibility(text);
+  }, [text, announce]);
   return (
     <View style={styles.stepRail}>
       <View style={styles.railParts} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -536,6 +550,9 @@ export function StepRail({ segments, text, count }: { segments: RailSegment[]; t
     </View>
   );
 }
+
+/** The step a rail last read out on iOS. */
+let lastAnnounced: string | null = null;
 
 function RailPart({ state }: { state: RailSegment }) {
   const theme = useTheme();

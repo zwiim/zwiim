@@ -4,6 +4,7 @@
 // dimmed, unless the host itself is offline.
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useIsFocused } from "@react-navigation/native";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hostName } from "../account/hosts";
@@ -119,9 +120,10 @@ export function HostFrame({
 export function ConnectingPlaceholder({ loads = "sessions" }: { loads?: Loads }) {
   const { view } = useCurrentHost();
   const rail = connectRail(connectStep(view), loads);
+  const focused = useIsFocused();
   return (
     <View>
-      {rail ? <StepRail {...rail} /> : null}
+      {rail ? <StepRail {...rail} announce={focused} /> : null}
       <SkeletonRows />
     </View>
   );
