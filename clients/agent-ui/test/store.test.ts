@@ -102,6 +102,26 @@ describe("surface store", () => {
     expect(resolve({ "@call": "formatString", args: { value: "For ${/years} years" } }, state)).toBe("For 10 years");
   });
 
+  it("reads an agent's long unclosed template or address quickly", () => {
+    const state = fresh();
+    const started = Date.now();
+    const template = "${{".repeat(1) + "${{|".repeat(20_000);
+    expect(resolve({ "@call": "formatString", args: { value: template } }, state)).toBe(template);
+    const address = "!@!" + ".!".repeat(20_000) + "@";
+    expect(resolve({ "@call": "email", args: { value: address } }, state)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("checks an email address", () => {
+    const state = fresh();
+    const email = (value: string) => resolve({ "@call": "email", args: { value } }, state);
+    expect(email("ana@example.com")).toBe(true);
+    expect(email("ana@mail.example.co.in")).toBe(true);
+    expect(email("ana@example")).toBe(false);
+    expect(email("ana example@x.com")).toBe(false);
+    expect(email("a@b@c.com")).toBe(false);
+  });
+
   it("shows a dash for a cleared field, not a wrong total", () => {
     const state = { ...fresh(), data: { p: "" } };
     const call = { "@call": "calc", args: { expression: "p + 1", p: { "@path": "/p" } } };
