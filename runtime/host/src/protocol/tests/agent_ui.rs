@@ -102,13 +102,17 @@ async fn deleting_a_session_deletes_its_surfaces() {
         .is_none());
 }
 
-/// Agent UI shows on the Host's computer: a paired device neither reads a
-/// surface nor clicks in one.
+/// A paired device (the phone) reads a surface and clicks in one, as the
+/// desktop does: the parts are data it draws itself, and a click is a
+/// message it could send to the session anyway.
 #[tokio::test]
-async fn a_paired_device_opens_no_surface() {
+async fn a_paired_device_opens_a_surface_and_clicks_in_it() {
     let h = host(false).await;
-    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
-    let sid = session_id_of(&h.state, conv).await;
+    let (sid, mut rx) = h.live_session().await;
+    let conv = crate::session::resolve(&h.state.db.conn, &sid)
+        .await
+        .unwrap()
+        .id;
     shown_in(&h, conv).await;
     let device = bearer_device(&h, "dev-1").await;
 
@@ -119,7 +123,8 @@ async fn a_paired_device_opens_no_surface() {
             json!({ "session_id": sid, "surface_id": "sip" }),
         )
         .await;
-    assert_eq!(status.as_u16(), 403, "{body}");
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["title"], "SIP calculator");
     let (status, body) = h
         .call_as(
             &device,
@@ -127,7 +132,11 @@ async fn a_paired_device_opens_no_surface() {
             json!({ "session_id": sid, "surface_id": "sip", "name": "explain", "context": {} }),
         )
         .await;
-    assert_eq!(status.as_u16(), 403, "{body}");
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert!(matches!(
+        rx.recv().await,
+        Some(crate::acp::connection::ConnectionCommand::Prompt { .. })
+    ));
 }
 
 /// A click reaches the agent as the person's message, with the surface's
