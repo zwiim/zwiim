@@ -135,6 +135,15 @@ export function ansiColor(color: number | string, palette: Palette): string {
   return `#${hex2(gray)}${hex2(gray)}${hex2(gray)}`;
 }
 
+/**
+ * Agent UI's series colors, in order: charts, avatars, sparklines. Taken
+ * from the palette (no new hues), never the person's highlight, which means
+ * needs you and nothing else.
+ */
+export function seriesColors(palette: Palette): readonly string[] {
+  return [palette.accent, palette.done, palette.syntax.keyword, palette.syntax.number, palette.mut];
+}
+
 /** Font families, as loaded in `App.tsx`. */
 export const fonts = {
   sans: "Geist_400Regular",
@@ -209,6 +218,8 @@ export const ROW_MIN_HEIGHT = 56;
 
 /** A pressed control dims to this. */
 export const PRESSED_OPACITY = 0.8;
+/** A control that can't be used now (a button, a blocked Agent UI button) dims to this. */
+export const DISABLED_OPACITY = 0.4;
 /** A pressed button shrinks to this, as feedback under the thumb. */
 export const PRESSED_SCALE = 0.98;
 
