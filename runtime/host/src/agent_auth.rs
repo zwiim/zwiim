@@ -23,7 +23,7 @@ use crate::models::agent::AgentType;
 
 mod opencode;
 
-const KEYCHAIN_SERVICE: &str = "zwiim";
+use crate::constants::KEYCHAIN_SERVICE;
 /// The key file of the `file` store (`ZWIIM_HOST_KEY_STORE=file`).
 const KEY_FILE: &str = "agent-keys.json";
 /// A browser sign-in the user walked away from ends here.

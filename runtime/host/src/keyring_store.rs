@@ -1,5 +1,5 @@
 // Modified from upstream Apache-2.0 source; see NOTICE.
-const SERVICE_NAME: &str = "zwiim";
+use crate::constants::KEYCHAIN_SERVICE as SERVICE_NAME;
 
 fn token_key(account_id: &str) -> String {
     format!("github-token:{}", account_id)

@@ -10050,7 +10050,7 @@ dependencies = [
 
 [[package]]
 name = "zwiim-desktop"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "base64 0.22.1",
  "bzip2 0.6.1",
@@ -10081,7 +10081,7 @@ dependencies = [
 
 [[package]]
 name = "zwiim-host"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "aes-gcm",
  "agent-client-protocol-schema",
