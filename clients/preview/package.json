@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@zwiim/sdk": "0.1.0",
-    "dompurify": "^3.4.16",
+    "dompurify": "^3.5.0",
     "mammoth": "^1.13.0",
     "pdfjs-dist": "^5.7.284",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
