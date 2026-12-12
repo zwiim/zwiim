@@ -18,6 +18,7 @@
 pub mod account;
 pub mod app_view;
 pub mod cloud;
+pub mod constants;
 pub mod device;
 pub mod download;
 pub mod fonts;
