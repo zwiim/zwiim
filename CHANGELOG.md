@@ -6,7 +6,7 @@ its text becomes the release notes and the `notes` of `release.json`
 this order; write "None." under one with nothing to say. Mobile store builds
 have their own versions and are listed under Compatibility.
 
-## [0.2.4]
+## [0.2.5]
 
 ### Added
 - Agent UI: ask an agent for something to use rather than read ("show me a SIP calculator", an EMI calculator, a unit converter, a comparison table) and it draws a working tool in the chat with Zwiim's own parts: sliders, fields, totals, charts and tables. The math runs in Zwiim from your inputs, so it updates as you move a slider with no call to the agent, and still works after the agent stops and when the chat is reopened. A button in it sends the agent a message you see, with the values you chose; the agent can update it in place and the values you set stay. Agents send A2UI 1.0 through zwiim-mcp's new `show_ui` tool, which the Host checks against Zwiim's catalog and answers with every mistake to fix; every agent's instructions say when to show UI and when to answer in text. Agent UI shows in the desktop app on the Host's computer and on the phone, drawn with the phone's own parts (open one full screen from its card; a date opens the phone's own picker), through `agent_ui.open`, `agent_ui.action` and the `agent_ui` event; `session.history` lists it and its MCP Apps with when each was shown (protocol revision 64).
