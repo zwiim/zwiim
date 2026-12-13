@@ -283,6 +283,8 @@ export interface AddressMenu {
   /** Record what the person does here as a playbook; null for a chat's tab or while one records. */
   record: (() => void) | null;
   print(): void;
+  /** List the tab's downloads folder. */
+  downloads(): void;
 }
 
 export function BrowserAddressRow({
@@ -415,11 +417,11 @@ const SEP = <div className="bg-border my-1 h-px" role="separator" />;
 const STEP =
   "hover:bg-accent focus-visible:bg-accent rounded-chip flex size-6 items-center justify-center outline-none transition-colors duration-120 aria-disabled:opacity-50";
 
-/** ⋯: find, zoom, reload on save, preview as a device, record, save as PDF, open outside. */
+/** ⋯: find, zoom, reload on save, preview as a device, record, save as PDF, downloads, open outside. */
 function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: boolean; menu: AddressMenu }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const { find, zoom, reloadOnSave, preview, record, print } = menu;
+  const { find, zoom, reloadOnSave, preview, record, print, downloads } = menu;
   const chosen = tab.preview ?? null;
   const devices: { id: BrowserPreviewId | null; name: string }[] = [
     { id: null, name: "Desktop" },
@@ -517,6 +519,7 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
         <MenuItem shortcut="Mod+P" onSelect={print}>
           Save as PDF
         </MenuItem>
+        <MenuItem onSelect={downloads}>Downloads…</MenuItem>
         <MenuItem disabled={!isOpenableLink(tab.url)} onSelect={() => void openLink(tab.url)}>
           Open in my browser
         </MenuItem>

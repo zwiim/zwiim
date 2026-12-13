@@ -53,6 +53,7 @@ import { DatePicker, FindBar, isPick, PageMenu, SelectPicker, type MenuAction, t
 import { RecordingBar, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
 import { BrowserAddressRow, BrowserTabStrip, tabLabel } from "@/panels/BrowserChrome";
+import { BrowserDownloadsDialog } from "@/panels/BrowserDownloads";
 import { BrowserShield } from "@/panels/BrowserShield";
 import { BrowserStepsStrip, StepReplay, useBrowserSteps, useReplay } from "@/panels/BrowserStepsStrip";
 import { cn } from "@/lib/utils";
@@ -96,6 +97,8 @@ export function BrowserPanel({
   // The PDF just saved, said until the next step.
   const [saved, setSaved] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
+  // The tab whose downloads are listed, over the panel.
+  const [downloadsOf, setDownloadsOf] = useState<BrowserTab | null>(null);
   // The tab an element pick is armed in, and its last ended pick's seq then.
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
   // Each tab's zoom, as the page is drawn here; it lasts while the window does.
@@ -349,9 +352,11 @@ export function BrowserPanel({
                 ? () => void recording.start(tab.tab_id)
                 : null,
             print: () => void print(tab),
+            downloads: () => setDownloadsOf(tab),
           }}
         />
       )}
+      {downloadsOf && <BrowserDownloadsDialog tab={downloadsOf} onClose={() => setDownloadsOf(null)} />}
       {tab && <RecordingBar tabId={tab.tab_id} />}
       {picking && picking.tabId === tab?.tab_id && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">

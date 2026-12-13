@@ -440,12 +440,7 @@ export function tauriBridge(): NativeBridge {
         return invoke<FontFamily[]>("installed_fonts");
       },
     },
-    folders: {
-      async reveal(path) {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("reveal_folder", { path });
-      },
-    },
+    folders: { reveal: revealPath },
     // Mac only: macOS hands the app `zwiim://` links and has the share sheet.
     ...(platform() === "macos"
       ? {
@@ -575,6 +570,18 @@ export async function openLink(href: string): Promise<void> {
   } else {
     window.open(href, "_blank", "noopener,noreferrer");
   }
+}
+
+/** Only in the desktop app: show `path`, a folder or file of this computer, in the file manager. */
+export async function revealPath(path: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("reveal_folder", { path });
+}
+
+/** Only in the desktop app: open `path`, a downloaded file of this computer, in its default app. Programs are refused. */
+export async function openDownload(path: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("open_download", { path });
 }
 
 /**

@@ -1480,8 +1480,14 @@ where one disagrees with the sections above, the sections above win.
   picking) and ⋯: Find in page (⌘F), Zoom − 100% + (the page laid out
   narrower and drawn denser, per tab, for the window's life), Reload when
   files change (a switch), Preview as Desktop / iPhone / Android / iPad,
-  Record as playbook (your own tab), Save as PDF (⌘P) and Open in my
-  browser. The page fills the
+  Record as playbook (your own tab), Save as PDF (⌘P), Downloads… and Open
+  in my browser. Downloads… is a dialog titled "This chat's downloads" (or
+  "Downloads" for your own tab): one row per file, newest first, its name
+  in mono `xs` (truncated) over its size and time in `mut` `2xs` tabular
+  figures, then ghost `xs` buttons: Open (never for a program: an app,
+  installer or script), Show in Finder and Copy path with the Host on this
+  computer, only Copy name with one elsewhere; empty, "Nothing downloaded
+  yet." in `mut`. The page fills the
   rest, drawn as large as fits and centred. Notices sit in the middle in
   `mut` `ui`: no tabs (Globe, "No tabs open.", `secondary` **New tab**),
   starting ("Starting the browser… The first start downloads it, which can
