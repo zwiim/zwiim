@@ -16,7 +16,8 @@
 // pairing QR (plus codes that must fail) to scan with the phone. The phone
 // has no account. This script stands in for the Mac's owner: it allows each
 // device that asks to pair and prints the four digits the phone should show
-// (--deny denies them instead).
+// (--deny denies them instead; --ask leaves them to the desktop UI, run in a
+// browser against this host from the link it writes).
 //
 // Options: --lan-address <ipv4>  the host's LAN address to hand out (default:
 //          this machine's first non-internal IPv4); --provision-host <ip>
@@ -240,7 +241,13 @@ await new Promise((r) => server.listen(provisionPort, provisionHost, r));
 // ─── the Mac's owner: answers each device asking to pair ────────────────────
 
 const answered = new Set();
-setInterval(() => {
+if (flag("--ask")) {
+  // The desktop UI's dev bridge (`npm run dev` in clients/desktop) takes the host's address and token.
+  const link = path.join(root, "desktop-link");
+  const query = new URLSearchParams({ url: `http://127.0.0.1:${hostPort}`, token: HOST_TOKEN });
+  fs.writeFileSync(link, `http://localhost:1420/?${query}\n`, { mode: 0o600 });
+  console.log(`answer pairing requests in the desktop UI: open the link in ${link}`);
+} else setInterval(() => {
   hostOp("device.pair_requests").then(
     ({ requests }) => {
       for (const r of requests) {
@@ -296,8 +303,8 @@ function onReport({ results, runtime }) {
   console.log(`\nruntime: ${runtime ?? "ok"}`);
   for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.step}: ${r.detail}`);
   const during = (mode) => {
-    const start = marks.find((m) => m.event === `${mode}:start`);
-    const end = marks.find((m) => m.event === `${mode}:end`);
+    const start = marks.findLast((m) => m.event === `${mode}:start`);
+    const end = marks.findLast((m) => m.event === `${mode}:end`);
     return start && end ? end.contacts - start.contacts : null;
   };
   const contacts = { auto: during("auto"), cloud: during("cloud"), local: during("local") };

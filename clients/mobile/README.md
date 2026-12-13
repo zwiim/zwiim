@@ -77,7 +77,8 @@ owner allows each new phone, comparing the four digits both screens show.
 `npm run dev-stack` serves a page with the host's pairing QR, plus codes
 that must fail (expired, another Mac's, not a code), and allows each phone
 that asks to pair, printing the digits it should show (`--deny` denies
-instead). Start Metro with the `EXPO_PUBLIC_ZWIIM_CLOUD_URL` line it prints,
+instead; `--ask` leaves them to the desktop UI, started with `npm run dev`
+in `clients/desktop` and opened at the link the stack writes). Start Metro with the `EXPO_PUBLIC_ZWIIM_CLOUD_URL` line it prints,
 open the app, scan the QR page's code, and check the digits. On an Android
 phone over USB, `adb reverse tcp:<port> tcp:<port>` Metro (8081) and the two
 ports it prints.
