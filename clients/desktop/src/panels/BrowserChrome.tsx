@@ -148,7 +148,7 @@ export function BrowserTabStrip({
           on ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
         )}
       >
-        <Tooltip content={`${t.owner.kind === "personal" ? "Your tab" : "Agent's tab"} · ${hostOf(t.url) || label}`}>
+        <Tooltip className="min-w-0" content={`${t.owner.kind === "personal" ? "Your tab" : "Agent's tab"} · ${hostOf(t.url) || label}`}>
           <button
             role="tab"
             className="flex min-w-0 items-center gap-2 outline-none focus-visible:underline"

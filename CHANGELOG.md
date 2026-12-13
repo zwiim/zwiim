@@ -15,7 +15,7 @@ have their own versions and are listed under Compatibility.
 - None.
 
 ### Fixed
-- None.
+- A browser tab with a long title no longer pushes its close button out of the tab or over the + button; the title is cut short instead.
 
 ### Security
 - A new phone gets in only when the Mac's owner allows it, comparing four digits from the pairing's own handshake; the pairing code reaches the Cloud only as its SHA-256. Requests without an account are limited per client address (behind a proxy, the address in `ZWIIM_CLOUD_CLIENT_IP_HEADER`).
