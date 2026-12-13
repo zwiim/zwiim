@@ -128,6 +128,11 @@ run(
     ZWIIM_CLOUD_PUBLIC_URL: `http://127.0.0.1:${cloudPort}`,
     ZWIIM_CLOUD_DATA_DIR: path.join(root, "cloud"),
     ZWIIM_CLOUD_JWT_SECRET: JWT_SECRET,
+    // A local usage database (runtime/cloud/supabase/migrations), for plan
+    // limits and account deletion; without it Delete account answers 503.
+    ...(process.env.ZWIIM_CLOUD_USAGE_DATABASE_URL
+      ? { ZWIIM_CLOUD_USAGE_DATABASE_URL: process.env.ZWIIM_CLOUD_USAGE_DATABASE_URL }
+      : {}),
   },
   "cloud.log",
 );
