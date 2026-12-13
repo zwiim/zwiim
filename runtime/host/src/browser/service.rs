@@ -5788,9 +5788,9 @@ mod tests {
     }
 
     /// The service against real Chromium: titles, history and contexts.
-    /// Point `ZWIIM_TEST_ENGINE` at a `chrome-headless-shell` binary.
+    /// Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing binary.
     /// The real engine freezes, wakes and discards a tab, and its tree is
-    /// measured. Point `ZWIIM_TEST_ENGINE` at a `chrome-headless-shell`.
+    /// measured. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing binary.
     /// On the real engine a dropped file reaches the page's drop handler
     /// with its contents, and a print is a PDF.
     #[cfg(unix)]

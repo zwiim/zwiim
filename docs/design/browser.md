@@ -152,27 +152,29 @@ are needed: `agent`, `types`, `policy`, `console`, `capture`, `eval`,
 
 ### 5.1 Which build
 
-`chrome-headless-shell`, the Chrome for Testing build of headless Chromium.
+Full Chrome for Testing, run with no window (`--headless=new`). Until
+2026-12 it was `chrome-headless-shell`; the trial in December 2026
+(157.0.8103.78) moved it:
 
-1. Memory. Measured on this Mac with five simple tabs: about 550 MB summed
-   RSS against about 2.6 GB for `--headless=new`, and it respects
-   `--renderer-process-limit` (new headless does not). P0 with five real
-   pages (157.0.8103.78, Apple M5): 864 MB in 9 processes with no limit,
-   530 MB in 5 processes with `--renderer-process-limit=2`.
-2. Its licence file is the Chromium BSD notice plus third-party notices. The
-   full Chrome for Testing build carries Widevine, whose licence forbids
-   redistribution. P0 confirmed the headless shell has no Widevine: no file
-   in the archive, and `requestMediaKeySystemAccess('com.widevine.alpha')`
-   fails. DRM video therefore does not play (Open in my browser, 5.6).
-3. It has the H.264 decoder, so pages that play video work.
-4. Trade-off: no extensions, and it is easier to detect as automation. Dev
-   servers and most sites do not care. Bot-walled sites (some Google and
-   Cloudflare flows) may need "Open in my browser" (5.6). Out of the box it
-   reports `HeadlessChrome` in its user agent and `navigator.webdriver`
-   true. The Host launches with `--disable-blink-features=AutomationControlled`
-   and sets the user agent per context (`Emulation.setUserAgentOverride`)
-   with `Chrome` in place of `HeadlessChrome`; P0 confirmed both take effect.
-   `navigator.plugins` stays empty, which some checks still notice.
+1. Identity. The shell sends no `Sec-CH-UA` client hints, reports no
+   `navigator.userAgentData` brands, no plugins and no `window.chrome`, and
+   Google refused it as "may not be secure". Full Chrome under
+   `--headless=new` has all of them; its user agent still says
+   `HeadlessChrome`, which the Host rewrites (5.3).
+2. Screencast. Under `--headless=new` frames arrive as with the shell. A
+   headed window sends no screencast frames, so the engine never runs headed.
+3. Nothing hides automation: no `--disable-blink-features=AutomationControlled`
+   and no stealth patches. `navigator.webdriver` is true under a debugger,
+   and stays so. Sites that refuse an automated browser (Google sign-in) get
+   a window nothing controls instead (6.5).
+4. Memory. Full Chrome costs more than the shell (about 2.6 GB against
+   550 MB summed RSS with five simple tabs in the P0 measure), and new
+   headless respected `--renderer-process-limit` less well there. The
+   governor (11) is unchanged; measure on each engine bump.
+5. Licence. The archive is Google's build under Google's terms and is
+   downloaded straight from Google, never redistributed (5.2). Full Chrome
+   for Testing carries Widevine; Zwiim does not ship or use it.
+6. It has the H.264 decoder, so pages that play video work.
 
 ### 5.2 How it gets onto the Mac
 
@@ -182,11 +184,14 @@ Downloaded on first use, never bundled.
    updated with each Zwiim release). Chrome for Testing publishes no
    SHA-256, only the bucket's MD5 and CRC32C (`x-goog-hash`), so the release
    process downloads each archive once, checks it against the MD5, and
-   records its SHA-256. The `mac-arm64` archive is about 100 MB, 205 MB
-   unpacked. The Host downloads from Google's Chrome
+   records its SHA-256. The `mac-arm64` archive (`chrome-mac-arm64.zip`) is
+   about 200 MB. The Host downloads from Google's Chrome
    for Testing bucket over HTTPS, checks the hash, unpacks it into
-   `<app data>/browser/engine/<version>/` and removes old versions after a
-   successful start of the new one.
+   `<app data>/browser/engine/chrome-<version>/` (the app bundle's framework
+   links kept, any link out of it dropped) and removes other directories,
+   such as the old shell's `<version>/`, after a successful start of the new
+   one. The binary is `Google Chrome for Testing.app/Contents/MacOS/Google
+   Chrome for Testing`.
 2. Why not bundle: Google's builds carry Google's terms, and
    redistributing them is not clearly allowed. A download straight from
    Google to the person's machine is what Playwright and Puppeteer do.
@@ -212,16 +217,21 @@ Downloaded on first use, never bundled.
 ### 5.3 Launch
 
 ```
-chrome-headless-shell
+Google Chrome for Testing
   --remote-debugging-pipe            # fd 3/4, no TCP port; nobody else can attach
   --user-data-dir=<app data>/browser/profile
   --renderer-process-limit=<from budget, 11.2>
   --no-first-run --no-default-browser-check
   --disable-background-networking --disable-component-update
-  --disable-blink-features=AutomationControlled
+  --headless=new                      # full Chrome, no window
   --enable-gpu                        # Metal; without it, SwiftShader
   --force-device-scale-factor=2       # sharp frames on a Retina desktop
+  --allow-insecure-localhost
 ```
+
+Never `--use-mock-keychain`: Chrome seals its cookie database with its
+"Chromium Safe Storage" key in the keychain, and the mock key would leave
+the cookies readable by anything that reads the profile.
 
 P0: `--enable-gpu` turns on Metal (ANGLE) on Apple silicon, with GPU
 compositing, WebGL 2, rasterization and video decode all `enabled`. Without
@@ -259,7 +269,7 @@ title changes, so the Host re-reads `Target.getTargetInfo` on
 the main frame stops loading. Titles a page script changes later arrive
 through the isolated-world helper (P1.6).
 
-CDP is the only seam between `BrowserService` and the engine. Headless-shell
+CDP is the only seam between `BrowserService` and the engine. Engine
 details (download, flags) stay in `engine`, so a different engine later (18.1)
 does not touch the rest. No backend trait is added until a second engine
 exists.
@@ -1217,7 +1227,7 @@ comes mostly from Live App and LAN-first routing.
 
 | Need | Choice | Licence |
 |---|---|---|
-| Engine | chrome-headless-shell, downloaded at run time, separate process | Chromium BSD + Google terms; not redistributed by us |
+| Engine | Chrome for Testing, downloaded from Google at run time, separate process | Chromium BSD + Google terms; not redistributed by us |
 | JPEG decode (mixed-size viewers) | `zune-jpeg` (avoids libjpeg-turbo's IJG notice) | MIT OR Apache-2.0 OR Zlib |
 | JPEG encode (mixed-size viewers) | `jpeg-encoder` | checked in its PR; must be permissive |
 | Memory pressure | `dispatch2` | Zlib OR Apache-2.0 OR MIT |
@@ -1235,7 +1245,8 @@ VideoToolbox through `objc2-video-toolbox` (Zlib OR Apache-2.0 OR MIT), and
 Do not use: the `turn-rs` crate (GPL), KasmVNC (GPL), BrowserBox (AGPL), any
 GPL ffmpeg or x264 build, Widevine, the ngrok agent (proprietary).
 `scripts/licenses/notices.mjs --check` catches the packaged ones; the rest are
-kept out by review, and Widevine by downloading the headless shell only.
+kept out by review. The Chrome for Testing archive the Host downloads from
+Google carries Google's Widevine CDM; Zwiim neither ships nor redistributes it.
 
 ## 18. Protocol changes
 

@@ -2296,7 +2296,7 @@ mod tests {
 
     /// A strict site list refuses what the agent opens and what its click
     /// leads to, and never what the person opens. Point `ZWIIM_TEST_ENGINE`
-    /// at a `chrome-headless-shell` binary.
+    /// at the Chrome for Testing binary.
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
     async fn the_real_engine_keeps_an_agent_to_its_site_list() {
@@ -2413,7 +2413,7 @@ mod tests {
 
     /// The page-reading script reads a real page, a click lands as real
     /// input, typing reaches the field, and a new document makes old refs
-    /// stale. Point `ZWIIM_TEST_ENGINE` at a `chrome-headless-shell` binary.
+    /// stale. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing binary.
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
     async fn the_real_engine_reads_and_acts_on_a_page() {

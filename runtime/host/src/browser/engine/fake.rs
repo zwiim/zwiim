@@ -496,7 +496,7 @@ impl FakeEngine {
 }
 
 /// The real engine at `ZWIIM_TEST_ENGINE`, for the ignored tests that drive
-/// a `chrome-headless-shell` binary.
+/// the Chrome for Testing binary.
 #[cfg(unix)]
 pub fn real_engine(profile: std::path::PathBuf) -> StartFn {
     use super::launch;

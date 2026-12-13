@@ -1,5 +1,6 @@
-//! The browser engine: a `chrome-headless-shell` child process the Host
-//! downloads, starts and talks CDP to (design 5). Clients never see it; they
+//! The browser engine: a Chrome for Testing child process, run with no
+//! window (`--headless=new`), that the Host downloads, starts and talks CDP
+//! to (design 5). Clients never see it; they
 //! see the tabs `BrowserService` reports.
 //!
 //! - `install` — the pinned download, its hash check and unpacking
@@ -31,7 +32,7 @@ impl From<install::SetupError> for EngineError {
 }
 
 /// Where the browser keeps its files under the Host's data directory:
-/// `engine/<version>/`, `profile/`, `engine.log` and `personal.snapshot`.
+/// `engine/chrome-<version>/`, `profile/`, `engine.log` and `personal.snapshot`.
 pub fn browser_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("browser")
 }
@@ -85,7 +86,7 @@ pub fn host_start(root: std::path::PathBuf) -> manager::StartFn {
                 )
                 .await
                 .map_err(|e| failed(format!("the browser engine did not answer: {e}")))?;
-            install::prune(&root, &installed.version);
+            install::prune(&root, &pin.dir_name());
             let mut child = engine.child;
             Ok(manager::Running {
                 cdp: engine.cdp,
@@ -105,7 +106,7 @@ mod tests {
     use super::manager::{EngineManager, EngineState};
     use super::*;
 
-    /// Downloads the pinned engine (about 100 MB) into a temporary directory,
+    /// Downloads the pinned engine (about 200 MB) into a temporary directory,
     /// starts it, kills it and checks it comes back.
     #[tokio::test]
     #[ignore = "downloads the engine; set ZWIIM_TEST_ENGINE_DOWNLOAD=1"]

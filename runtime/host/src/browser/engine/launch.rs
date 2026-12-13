@@ -40,8 +40,11 @@ pub fn args(options: &LaunchOptions) -> Vec<String> {
         "--no-default-browser-check".into(),
         "--disable-background-networking".into(),
         "--disable-component-update".into(),
-        "--disable-blink-features=AutomationControlled".into(),
-        // Metal through ANGLE; without it the shell renders in SwiftShader.
+        // Full Chrome with no window: the real browser's identity (client
+        // hints, plugins, `window.chrome`) and screencast frames, which a
+        // headed window does not send. Nothing hides that it is automated.
+        "--headless=new".into(),
+        // Metal through ANGLE; without it the engine renders in SwiftShader.
         "--enable-gpu".into(),
         // Screencast frames are captured at this scale whatever a tab's
         // device metrics say, so a Retina desktop gets sharp frames. A
@@ -149,7 +152,7 @@ mod tests {
     #[test]
     fn flags_match_the_design() {
         let options = LaunchOptions {
-            binary: "/e/chrome-headless-shell".into(),
+            binary: "/e/Google Chrome for Testing".into(),
             profile_dir: "/data/browser/profile".into(),
             renderer_limit: Some(2),
             log_file: None,
@@ -161,14 +164,19 @@ mod tests {
         assert!(args.contains(&"--force-device-scale-factor=2".to_string()));
         assert!(args.contains(&"--allow-insecure-localhost".to_string()));
         assert!(args.contains(&"--renderer-process-limit=2".to_string()));
+        assert!(args.contains(&"--headless=new".to_string()));
+        // Automation is never hidden from sites.
+        assert!(!args.iter().any(|a| a.contains("AutomationControlled")));
+        // Credentials stay in the keychain: no plain-file cookie key.
+        assert!(!args.iter().any(|a| a.contains("mock-keychain")));
         assert!(!args
             .iter()
             .any(|a| a.starts_with("--remote-debugging-port")));
         assert_eq!(args.last().unwrap(), "about:blank");
     }
 
-    /// Starts the real engine. Point `ZWIIM_TEST_ENGINE` at a
-    /// `chrome-headless-shell` binary to run it.
+    /// Starts the real engine. Point `ZWIIM_TEST_ENGINE` at the
+    /// `Google Chrome for Testing` binary inside its app to run it.
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
     async fn the_real_engine_answers_over_the_pipe() {

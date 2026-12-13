@@ -14,7 +14,7 @@ have their own versions and are listed under Compatibility.
 - The Browser's ⋯ menu has Downloads…: the files the shown tab downloaded (this chat's, or your own Downloads), newest first, with their size and time. On this Mac each opens, shows in Finder or copies its path; a program (an installer, a script, an app) is only shown in Finder. With a Mac elsewhere, each copies its name.
 
 ### Changed
-- None.
+- The built-in browser runs full Chrome for Testing with no window (`--headless=new`) instead of the headless shell, so sites see a real Chrome: client hints (`Sec-CH-UA`), plugins and `window.chrome`. It no longer hides that it is automated. The first start downloads it once more (about 200 MB) and removes the old engine.
 
 ### Fixed
 - A browser tab with a long title no longer pushes its close button out of the tab or over the + button; the title is cut short instead.

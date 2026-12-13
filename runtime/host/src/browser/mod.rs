@@ -1,7 +1,7 @@
 // Modified from upstream Apache-2.0 source; see NOTICE.
 //! Built-in browser.
 //!
-//! The Host runs its own Chromium (`chrome-headless-shell`) and owns every
+//! The Host runs its own Chromium (Chrome for Testing, headless) and owns every
 //! tab; clients view a tab through its screencast and steer it through the
 //! Zwiim protocol (browser design 4).
 //!

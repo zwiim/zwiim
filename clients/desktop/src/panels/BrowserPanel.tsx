@@ -487,7 +487,7 @@ function EngineNotice({
     );
   }
   if (engine?.state === "starting") {
-    return <Notice>Starting the browser… The first start downloads it, which can take a minute.</Notice>;
+    return <Notice>Starting the browser… The first start downloads it (about 200 MB), which can take a minute.</Notice>;
   }
   if (tab.crashed) {
     return (
