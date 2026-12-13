@@ -1,10 +1,11 @@
-// The app (DESIGN.md, Information Architecture): sign in → the account's
-// Hosts → the Host shell → a session, with pairing as a full-screen modal. A remembered,
-// paired Host opens straight into its shell on launch. In development builds
+// The app (DESIGN.md, Information Architecture): the paired Hosts → the
+// Host shell → a session, with pairing as a full-screen modal. There is no
+// account: a Mac is reached because this phone scanned its code and the
+// Mac allowed it. A remembered, paired Host opens straight into its shell on launch. In development builds
 // only, a `zwiim://dev?provision=…` link (or EXPO_PUBLIC_ZWIIM_DEV_LINK) opens
 // the dev screen instead; release builds leave the dev screen out.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppState, Linking, Platform } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
@@ -18,9 +19,8 @@ import { Geist_500Medium } from "@expo-google-fonts/geist/500Medium";
 import { Geist_600SemiBold } from "@expo-google-fonts/geist/600SemiBold";
 import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono/400Regular";
 import { GeistMono_500Medium } from "@expo-google-fonts/geist-mono/500Medium";
-import type { Account } from "./src/account/auth";
-import { AccountScope, useAccount, type AccountContext } from "./src/app/account";
 import type { RootStack } from "./src/app/navigation";
+import { migratePairedHosts } from "./src/host/paired";
 import { preferences, secureStore } from "./src/platform/native";
 import { BrowseMacScreen } from "./src/screens/BrowseMacScreen";
 import { DiffScreen, FileScreen } from "./src/screens/FilesScreens";
@@ -32,8 +32,7 @@ import { PreviewScreen } from "./src/screens/PreviewScreen";
 import { AgentUiScreen } from "./src/screens/AgentUiScreen";
 import { NewSessionScreen } from "./src/screens/NewSessionScreen";
 import { SessionScreen } from "./src/screens/SessionScreen";
-import { SignInScreen } from "./src/screens/SignInScreen";
-import { appearance, auth, currentHost, sideButton } from "./src/services";
+import { appearance, currentHost, sideButton } from "./src/services";
 import { CONTENT_MAX_WIDTH } from "./src/ui/tokens";
 import { useScheme, useTheme } from "./src/ui/theme";
 
@@ -54,15 +53,15 @@ const dev: typeof import("./src/dev/DevScreen") | null = __DEV__ ? require("./sr
 
 const isDevLink = (link: string | null | undefined) => !!dev && !!link && dev.devProvisionUrl(link) !== null;
 
-/** The Appearance settings, the signed-in account, and the host it last opened if this phone is still paired with it. */
-async function launch(): Promise<{ account: Account | null; hostOpen: boolean }> {
+/** The Appearance settings, the paired Macs, and the host it last opened if this phone is still paired with it. */
+export async function launch(): Promise<{ hostOpen: boolean }> {
   // The kept theme and highlight, so the first frame is drawn in them; and the side button's spot.
   await Promise.all([appearance.load().catch(() => {}), sideButton.load().catch(() => {})]);
-  const account = await (auth?.current() ?? Promise.resolve(null)).catch(() => null);
-  if (!account) return { account, hostOpen: false };
+  await migratePairedHosts(secureStore, preferences).catch(() => {});
   const last = await preferences.lastHost();
   const pinned = last && (await secureStore.pinnedHost(last.host_id));
-  if (!last || !pinned) return { account, hostOpen: false };
+  const listed = last && ((await preferences.pairedHosts()) ?? []).includes(last.host_id);
+  if (!last || !pinned || !listed) return { hostOpen: false };
   void currentHost.select({
     host_id: last.host_id,
     name: last.name,
@@ -71,7 +70,7 @@ async function launch(): Promise<{ account: Account | null; hostOpen: boolean }>
     last_seen_at: null,
     paired: true,
   });
-  return { account, hostOpen: true };
+  return { hostOpen: true };
 }
 
 export default function App() {
@@ -84,8 +83,8 @@ export default function App() {
   });
   const theme = useTheme();
   const scheme = useScheme();
-  // undefined while reading the store.
-  const [account, setAccount] = useState<Account | null | undefined>(undefined);
+  // False while reading the store.
+  const [launched, setLaunched] = useState(false);
   const [initialState, setInitialState] = useState<InitialState | undefined>(undefined);
   const [devMode, setDevMode] = useState<boolean | undefined>(undefined);
   const [devLink, setDevLink] = useState<string | null>(null);
@@ -100,9 +99,9 @@ export default function App() {
       setDevLink(url);
       setDevMode(true);
     });
-    void launch().then(({ account, hostOpen }) => {
+    void launch().then(({ hostOpen }) => {
       if (hostOpen) setInitialState({ routes: [{ name: "Hosts" }, { name: "Host" }] });
-      setAccount(account);
+      setLaunched(true);
     });
     // Back in the foreground: reconnect now rather than after the backoff, or move to the LAN.
     const app = AppState.addEventListener("change", (s) => s === "active" && currentHost.resume());
@@ -112,37 +111,6 @@ export default function App() {
     };
   }, []);
 
-  const signedOut = useCallback(() => {
-    void currentHost.clear();
-    setAccount(null);
-  }, []);
-
-  // The account's renewal was refused while connecting: it is signed out.
-  useEffect(
-    () =>
-      currentHost.subscribe(() => {
-        if (currentHost.state.view?.error?.code !== "unauthenticated") return;
-        void auth?.current().then((a) => a || signedOut());
-      }),
-    [signedOut],
-  );
-
-  const scope = useMemo<AccountContext | null>(
-    () =>
-      account
-        ? {
-            account,
-            signedOut,
-            signOut: async () => {
-              // Pairings stay: signing in again reconnects without pairing.
-              void auth?.signOut();
-              signedOut();
-            },
-          }
-        : null,
-    [account, signedOut],
-  );
-
   const navTheme = useMemo(() => {
     const base = scheme === "light" ? DefaultTheme : DarkTheme;
     return {
@@ -151,7 +119,7 @@ export default function App() {
     };
   }, [scheme, theme]);
 
-  const ready = fontsLoaded && devMode !== undefined && account !== undefined;
+  const ready = fontsLoaded && devMode !== undefined && launched;
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync();
   }, [ready]);
@@ -163,13 +131,8 @@ export default function App() {
         {devMode && dev ? (
           <dev.default link={devLink} />
         ) : (
-          <AccountScope.Provider value={scope}>
-            <NavigationContainer theme={navTheme} initialState={initialState}>
-              <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: PAD_CONTENT }}>
-                {!account ? (
-                  <Stack.Screen name="SignIn">{() => <SignInScreen onSignedIn={setAccount} />}</Stack.Screen>
-                ) : (
-                  <>
+          <NavigationContainer theme={navTheme} initialState={initialState}>
+            <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: PAD_CONTENT }}>
                     <Stack.Screen name="Hosts" component={HostsScreen} />
                     <Stack.Screen name="Host" component={HostShell} />
                     <Stack.Screen name="Session" component={SessionScreen} />
@@ -181,11 +144,8 @@ export default function App() {
                     <Stack.Screen name="AgentUi" component={AgentUiScreen} />
                     <Stack.Screen name="BrowseMac" component={BrowseMacScreen} />
                     <Stack.Screen name="Pair" component={PairRoute} options={{ presentation: "fullScreenModal", contentStyle: undefined }} />
-                  </>
-                )}
-              </Stack.Navigator>
-            </NavigationContainer>
-          </AccountScope.Provider>
+            </Stack.Navigator>
+          </NavigationContainer>
         )}
         <StatusBar style={scheme === "light" ? "dark" : "light"} />
       </SafeAreaProvider>
@@ -195,7 +155,6 @@ export default function App() {
 
 function PairRoute({ route, navigation }: NativeStackScreenProps<RootStack, "Pair">) {
   const { host, hosts } = route.params;
-  const { signOut } = useAccount();
   return (
     <PairingScreen
       host={host ?? null}
@@ -204,7 +163,6 @@ function PairRoute({ route, navigation }: NativeStackScreenProps<RootStack, "Pai
       // Connect at once, while the done screen shows.
       onPaired={(paired) => void currentHost.open({ ...paired, paired: true })}
       onOpen={() => navigation.popTo("Host")}
-      onSignIn={() => void signOut()}
     />
   );
 }

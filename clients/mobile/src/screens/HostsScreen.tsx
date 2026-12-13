@@ -1,49 +1,39 @@
-// Hosts (DESIGN.md, Screen 2): the account's hosts from Zwiim Cloud, with
-// presence and whether this phone is paired with each. Tapping a paired
-// online host connects from the row, then opens the Host shell. Until this
-// phone is paired with one, it is Connect your Mac: a checklist that ticks
-// itself as the Mac turns up, with Scan pairing code always in reach.
+// Hosts (DESIGN.md, Screen 2): the Macs this phone is paired with, with
+// presence from each Mac's Cloud. Tapping an online Mac connects from the
+// row, then opens the Host shell; a long press removes it from this phone.
+// With none paired it is Connect your Mac: the steps to scan a Mac's code
+// and have it allowed there, with Scan pairing code always in reach.
 
 import { useCallback, useEffect, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { hostName, macToPair, type HostEntry } from "../account/hosts";
-import { useAccount } from "../app/account";
-import { useAccountHosts, useCurrentHost } from "../app/hooks";
+import { usePairedHosts, useCurrentHost } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
+import { forgetPaired, hostName, type HostEntry } from "../host/paired";
 import { hostRowState } from "../host/status";
+import { preferences, secureStore } from "../platform/native";
 import { currentHost } from "../services";
-import { Banner, Button, HostRow, SkeletonRows, T } from "../ui/components";
+import { Button, HostRow, Sheet, SkeletonRows, T } from "../ui/components";
 import { Check, Icon, ScanLine } from "../ui/icons";
 import { fonts, radius, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { COPY, MS_PER_SECOND } from "../constants";
 
-/** While setting up, how often to look for the Mac. */
-const SETUP_POLL_MS = 4000;
-
 export function HostsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const nav = useRootNavigation();
-  const { account, signOut } = useAccount();
-  const { hosts, modes, loading, unreachable, load } = useAccountHosts();
+  const { hosts, modes, loading, load } = usePairedHosts();
   const current = useCurrentHost();
   // A host being connected from its row; the shell opens once that settles.
   const [waiting, setWaiting] = useState<string | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
-
-  const mac = hosts && !unreachable ? macToPair(hosts) : undefined;
-  const settingUp = mac !== undefined;
+  const [removing, setRemoving] = useState<HostEntry | null>(null);
 
   useFocusEffect(
     useCallback(() => {
       void load();
-      if (!settingUp) return;
-      const t = setInterval(() => void load(), SETUP_POLL_MS);
-      return () => clearInterval(t);
-    }, [load, settingUp]),
+    }, [load]),
   );
 
   useEffect(() => {
@@ -57,27 +47,21 @@ export function HostsScreen() {
   }, [waiting, current, nav]);
 
   const open = (host: HostEntry) => {
-    if (!host.paired) return nav.navigate("Pair", { host });
     void currentHost.select(host);
     // An offline host opens straight into its offline state.
     if (host.online) setWaiting(host.host_id);
     else nav.navigate("Host");
   };
 
-  if (settingUp) {
-    return (
-      <ConnectYourMac
-        email={account.email ?? account.user_id}
-        mac={mac}
-        onScan={() => nav.navigate("Pair", { hosts: hosts ?? [] })}
-        signingOut={signingOut}
-        onSignOut={() => {
-          setSigningOut(true);
-          void signOut();
-        }}
-      />
-    );
-  }
+  const remove = async (host: HostEntry) => {
+    setRemoving(null);
+    if (current.host?.host_id === host.host_id) await currentHost.clear();
+    await forgetPaired(secureStore, preferences, host.host_id);
+    await load();
+  };
+
+  const scan = () => nav.navigate("Pair", {});
+  if (hosts?.length === 0) return <ConnectYourMac onScan={scan} />;
 
   const now = Math.floor(Date.now() / MS_PER_SECOND);
   return (
@@ -87,10 +71,7 @@ export function HostsScreen() {
         contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + space.xl }]}
       >
         <T variant="display">Hosts</T>
-        {unreachable ? (
-          <Banner text="Can't reach Zwiim Cloud." action={<Button kind="secondary" label={COPY.retry} onPress={() => void load()} />} />
-        ) : null}
-        {hosts === null && !unreachable ? <SkeletonRows /> : null}
+        {hosts === null ? <SkeletonRows /> : null}
         {hosts?.length ? (
           <View style={[styles.card, { backgroundColor: theme.surface }]}>
             {hosts.map((item, i) => {
@@ -103,66 +84,39 @@ export function HostsScreen() {
                     meta={row.meta}
                     dot={row.dot}
                     onPress={() => open(item)}
-                    trailing={!item.paired ? <Button kind="secondary" label="Pair" onPress={() => open(item)} /> : undefined}
+                    onLongPress={() => setRemoving(item)}
                   />
                 </View>
               );
             })}
           </View>
         ) : null}
-        <View style={[styles.card, styles.account, { backgroundColor: theme.surface }]}>
-          <View style={styles.flex}>
-            <T variant="caption" color={theme.mut}>
-              Account
-            </T>
-            <T variant="mono" numberOfLines={1}>
-              {account.email ?? account.user_id}
-            </T>
-          </View>
-          <Button
-            testID="sign-out"
-            kind="secondary"
-            label={COPY.signOut}
-            loading={signingOut}
-            onPress={() => {
-              setSigningOut(true);
-              void signOut();
-            }}
-          />
+        <View style={styles.add}>
+          <Button testID="add-mac" kind="secondary" icon={ScanLine} label="Add a Mac" onPress={scan} />
         </View>
       </ScrollView>
+      <Sheet visible={removing !== null} onClose={() => setRemoving(null)}>
+        {removing ? (
+          <View style={styles.sheet}>
+            <T variant="title">Remove {hostName(removing)} from this phone?</T>
+            <T color={theme.mut}>
+              This phone forgets it. To stop this phone reaching it, remove the phone on the Mac too: Settings → Devices.
+            </T>
+            <Button tall testID="remove-mac" kind="destructive" label="Remove" onPress={() => void remove(removing)} />
+            <Button tall kind="secondary" label={COPY.cancel} onPress={() => setRemoving(null)} />
+          </View>
+        ) : null}
+      </Sheet>
     </View>
   );
 }
 
 type Mark = "done" | "now" | "todo";
 
-/** Connect your Mac: signed in ✓, the Mac, the scan, each ticking as it happens. */
-function ConnectYourMac({
-  email,
-  mac,
-  onScan,
-  signingOut,
-  onSignOut,
-}: {
-  email: string;
-  /** The Mac to pair, or null while none has turned on remote access. */
-  mac: HostEntry | null;
-  onScan(): void;
-  signingOut: boolean;
-  onSignOut(): void;
-}) {
+/** Connect your Mac: open Zwiim there, scan its code, allow this phone there. */
+function ConnectYourMac({ onScan }: { onScan(): void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const macStep: { mark: Mark; title: string; meta: string } = !mac
-    ? {
-        mark: "now",
-        title: "Zwiim on your Mac",
-        meta: "waiting for your Mac…\nsign in with the same account, then\nSettings → Devices → Remote access: On",
-      }
-    : mac.online
-      ? { mark: "done", title: `${hostName(mac)} is online`, meta: "in your account" }
-      : { mark: "now", title: `${hostName(mac)} is offline`, meta: "open Zwiim on your Mac" };
   return (
     <View
       style={[
@@ -175,19 +129,16 @@ function ConnectYourMac({
           Connect your Mac
         </T>
         <View style={[styles.checklist, { backgroundColor: theme.surface }]}>
-          <SetupItem first mark="done" title="Signed in on this phone" meta={email} />
-          <SetupItem {...macStep} />
-          <SetupItem mark={mac?.online ? "now" : "todo"} title="Scan the pairing code" meta="Devices → Pair a device" />
+          <SetupItem first mark="now" title="Open Zwiim on your Mac" meta="Settings → Devices → Pair a device" />
+          <SetupItem mark="todo" title="Scan the pairing code" meta="it lasts 5 minutes" />
+          <SetupItem mark="todo" title={COPY.clickAllow} meta={COPY.sameDigits} />
         </View>
-        {!mac ? (
-          <T variant="callout" color={theme.mut}>
-            Your Mac shows up here by itself.
-          </T>
-        ) : null}
+        <T variant="callout" color={theme.mut}>
+          No account needed on this phone.
+        </T>
       </ScrollView>
       <View style={styles.setupActions}>
         <Button testID="scan-pairing-code" tall icon={ScanLine} label="Scan pairing code" onPress={onScan} />
-        <Button testID="sign-out" kind="ghost" label={COPY.signOut} loading={signingOut} onPress={onSignOut} />
       </View>
     </View>
   );
@@ -246,13 +197,6 @@ const styles = StyleSheet.create({
   list: { flexGrow: 1, paddingHorizontal: space.lg, paddingTop: space.xl, gap: space.md },
   card: { borderRadius: radius.lg, overflow: "hidden" },
   divided: { borderTopWidth: StyleSheet.hairlineWidth },
-  account: {
-    marginTop: "auto",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.md,
-    paddingVertical: space.md,
-    paddingHorizontal: space.lg,
-  },
-  flex: { flex: 1, gap: space.xxs },
+  add: { marginTop: "auto" },
+  sheet: { gap: space.sm },
 });

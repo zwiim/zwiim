@@ -6,7 +6,7 @@
 import type { NavigatorScreenParams } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
-import type { HostEntry } from "../account/hosts";
+import type { HostEntry } from "../host/paired";
 
 export type HostTabs = {
   Sessions: undefined;

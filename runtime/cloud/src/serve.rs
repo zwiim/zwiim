@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 
 use crate::hub::{client_key, PerMinute};
-use crate::server::{router, Cloud, Config};
+use crate::server::{router, Cloud, Config, Peer};
 use crate::usage::{Usage, SYNC_INTERVAL};
 
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -132,7 +132,8 @@ async fn accept_loop(
                     };
                     let _ = stream.set_nodelay(true);
                     let stream = Counted { io: stream, _slot: slot };
-                    let (tls, app, shutdown) = (tls.clone(), app.clone(), shutdown.clone());
+                    let app = app.clone().layer(axum::Extension(Peer(peer.ip())));
+                    let (tls, shutdown) = (tls.clone(), shutdown.clone());
                     connections.spawn(async move {
                         match tls {
                             Some(acceptor) => {

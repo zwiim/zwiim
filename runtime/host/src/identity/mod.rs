@@ -37,5 +37,6 @@
 pub mod device;
 pub mod host;
 pub mod host_keys;
+pub mod pair_requests;
 pub mod pairing;
 pub mod trusted_devices;

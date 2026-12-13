@@ -308,6 +308,7 @@ export function HostRow({
   meta,
   dot,
   onPress,
+  onLongPress,
   trailing,
   testID,
 }: {
@@ -315,6 +316,8 @@ export function HostRow({
   meta: string;
   dot: DotState;
   onPress(): void;
+  /** More for the host: removing it from this phone. */
+  onLongPress?(): void;
   trailing?: ReactNode;
   testID?: string;
 }) {
@@ -324,6 +327,7 @@ export function HostRow({
       testID={testID}
       accessibilityRole="button"
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({ pressed }) => [styles.hostRow, pressed && { backgroundColor: theme.raised }]}
     >
       <View style={[styles.hostDisc, { backgroundColor: theme.raised }]}>

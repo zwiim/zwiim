@@ -6,6 +6,34 @@ its text becomes the release notes and the `notes` of `release.json`
 this order; write "None." under one with nothing to say. Mobile store builds
 have their own versions and are listed under Compatibility.
 
+## [Unreleased]
+
+### Added
+- The phone needs no account: it pairs with a Mac by scanning its code, and the Mac's owner clicks Allow. Both screens show the same four digits, made from that pairing's own encrypted handshake, so a phone that copied the code from a photo is caught; a code scanned by a second phone warns on the Mac ("Another phone also scanned this code"). Removing a phone on the Mac cuts it off at once, through the Cloud too. The phone keeps its own list of paired Macs (long-press one to remove it), with presence from each Mac's Cloud, and a Mac's code names its Cloud, so the store app works with self-hosted Clouds. Phones already paired keep the Mac they opened last; any other Mac is scanned once more. The Cloud asks the Mac, per ticket, whether a phone may connect, and counts its traffic against the Mac owner's plan; it stores nothing new. The Cloud also gains `DELETE /v1/account` (the account, its hosts and its usage), for the desktop to use later.
+
+### Changed
+- None.
+
+### Fixed
+- None.
+
+### Security
+- A new phone gets in only when the Mac's owner allows it, comparing four digits from the pairing's own handshake; the pairing code reaches the Cloud only as its SHA-256. Requests without an account are limited per client address (behind a proxy, the address in `ZWIIM_CLOUD_CLIENT_IP_HEADER`).
+
+### Compatibility
+- Release order: the Cloud first, then the desktop (Host), then the phone. A phone from this release reaches only Macs whose Host answers the Cloud's question (`host_outdated` otherwise, "Update Zwiim on your Mac"), through a Cloud that takes tickets without an account (`cloud_outdated` otherwise). Phones from earlier releases keep signing in and work as before.
+- Protocol revision 67: pairing a device waits for the owner's Allow. `device.pair_requests` lists waiting devices and `device.pair_answer {request_id, allow}` answers one, on the Host itself only; the host feed publishes `device.pair_requested {request_id}` and `device.pair_resolved {request_id, allowed}` (paired devices see the feed, so nothing else). A request carries the four digits the device shows (`match_code`, from the Noise handshake hash) and `reused`. An enrolled host's pairing QR is version 3, adding `cloud`; phones from before this release refuse it as a newer Zwiim's and need updating to pair. A host without a Cloud still makes version 2. Capability `device.pair_approval`. Cloud: `POST /v1/hosts/{id}/tickets` without an account token takes `device_pubkey` or `pairing_code_hash` and asks the host over its control socket (`authorize` / `authorization`, for hosts that send `features: ["authorize"]`), answering `403 device_refused`, `409 host_outdated` or `503 host_offline`; the ticket carries the owner's `usage`. `POST /v1/presence {host_ids}` reports enrolled hosts. New Cloud settings `ZWIIM_CLOUD_MAX_DEVICE_REQUESTS_PER_IP` and `ZWIIM_CLOUD_CLIENT_IP_HEADER`.
+
+### Provider changes
+- None.
+
+### Migration notes
+- Deploy the Cloud first, then release the desktop, then the phone. On a phone that updates, the Mac it opened last stays paired and the old sign-in is deleted from the phone; any other Mac is scanned once more.
+
+### Known limitations
+- A Mac with no desktop app open can't answer a pairing: the request waits 90 seconds, then is refused.
+- The Mac app has no Delete account yet.
+
 ## [0.2.5]
 
 ### Added

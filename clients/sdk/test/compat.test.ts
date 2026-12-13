@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 67 and answers devices waiting to pair", () => {
+    expect(CLIENT_REVISION).toBe(67);
+  });
+
   it("speaks revision 66 and knows which sessions can delegate", () => {
-    expect(CLIENT_REVISION).toBe(66);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(66);
   });
 
   it("speaks revision 65 and turns delegation on and off", () => {

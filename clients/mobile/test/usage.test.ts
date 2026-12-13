@@ -1,6 +1,6 @@
 import type { CloudUsage } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
-import { limitSheet, resetDay, usageLine } from "../src/account/usage";
+import { limitSheet, resetDay, usageLine } from "../src/host/usage";
 
 const GB = 1024 ** 3;
 const uk = { locale: "en-GB", timeZone: "UTC" };

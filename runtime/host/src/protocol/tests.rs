@@ -6163,7 +6163,30 @@ fn device_key(byte: u8) -> String {
     URL_SAFE_NO_PAD.encode([byte; 32])
 }
 
+/// While held, the owner allows every device that asks: for tests about
+/// something other than the asking.
+pub(crate) struct Allowing(tokio::task::JoinHandle<()>);
+
+impl Drop for Allowing {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub(crate) fn allow_pairings(h: &Host) -> Allowing {
+    let requests = h.state.pair_requests.clone();
+    let mut events = requests.subscribe();
+    Allowing(tokio::spawn(async move {
+        while let Ok(event) = events.recv().await {
+            if let crate::identity::pair_requests::PairEvent::Requested(r) = event {
+                requests.answer(&r.request_id, true);
+            }
+        }
+    }))
+}
+
 async fn pair_by_key(h: &Host, device_id: &str, key: u8) -> (StatusCode, Value) {
+    let _allowing = allow_pairings(h);
     let invite = h.ok("device.pair_invite", json!({})).await;
     let res = h
         .server
@@ -6188,10 +6211,12 @@ async fn bearer_device(h: &Host, device_id: &str) -> String {
 #[tokio::test]
 async fn device_pair_invite_list_and_revoke() {
     let h = host(false).await;
+    let _allowing = allow_pairings(&h);
     let host_id = h.ok("host.hello", json!({})).await["host_id"].clone();
     let static_pubkey = h.state.host_keys.get().unwrap().static_pubkey();
 
-    // The v2 QR payload: no addresses, no private material.
+    // The v2 QR payload: no addresses, no private material, and no Cloud
+    // while the host is not enrolled (an enrolled host's is v3, naming it).
     let invite = h.ok("device.pair_invite", json!({})).await;
     let mut fields: Vec<_> = invite.as_object().unwrap().keys().cloned().collect();
     fields.sort();
@@ -6269,6 +6294,42 @@ async fn device_pair_invite_list_and_revoke() {
 }
 
 #[tokio::test]
+async fn a_pairing_waits_for_the_owners_answer() {
+    let h = host(false).await;
+    for (allow, status) in [(true, StatusCode::OK), (false, StatusCode::FORBIDDEN)] {
+        let invite = h.ok("device.pair_invite", json!({})).await;
+        let pairing = h.server.post("/zwiim/v1/device.pair").json(&json!({
+            "code": invite["code"],
+            "device_id": "dev-1",
+            "device_name": "Pixel 8",
+            "device_pubkey": device_key(1),
+        }));
+        let answering = async {
+            let request = loop {
+                let waiting = h.ok("device.pair_requests", json!({})).await["requests"].clone();
+                if let Some(r) = waiting.as_array().and_then(|w| w.first()).cloned() {
+                    break r;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert_eq!(request["device_name"], "Pixel 8");
+            assert!(request["match_code"].is_null(), "no handshake over HTTP: {request}");
+            assert_eq!(request["reused"], false);
+            let id = request["request_id"].clone();
+            assert_eq!(h.ok("device.pair_answer", json!({"request_id": id, "allow": allow})).await, json!({}));
+            id
+        };
+        let (res, id) = tokio::join!(pairing, answering);
+        assert_eq!(res.status_code(), status, "allow={allow}");
+        assert_eq!(h.ok("device.pair_requests", json!({})).await["requests"], json!([]));
+        assert_eq!(
+            h.err("device.pair_answer", json!({"request_id": id, "allow": true})).await,
+            (StatusCode::NOT_FOUND, "not_found".into())
+        );
+    }
+}
+
+#[tokio::test]
 async fn device_key_conflicts_and_repairing() {
     let h = host(false).await;
     assert_eq!(pair_by_key(&h, "dev-1", 1).await.0, StatusCode::OK);
@@ -6304,6 +6365,8 @@ async fn a_paired_device_cannot_manage_devices_or_claim_the_host() {
         ("device.pair_invite", json!({})),
         ("device.list", json!({})),
         ("device.revoke", json!({"device_id": "dev-1"})),
+        ("device.pair_requests", json!({})),
+        ("device.pair_answer", json!({"request_id": "r", "allow": true})),
         ("host.claim", json!({"user_id": "u-mallory"})),
         ("host.restart", json!({"mode": "now"})),
         ("host.update.set_channel", json!({"channel": "beta"})),

@@ -39,10 +39,12 @@ All settings are in [Cloud settings](local-cloud.md#cloud-settings).
 Without a usage database the Cloud counts relay bytes in memory and limits
 nothing. To store usage and apply the plans' limits (browser design 15):
 
-1. Apply the migration in `runtime/cloud/supabase/migrations/` to the
-   Supabase project, with `supabase db push` or by pasting it into the SQL
-   editor. It adds the plans, usage tables and the `zwiim_cloud` role,
-   which can only call `add_relay_usage()`.
+1. Apply the migrations in `runtime/cloud/supabase/migrations/` to the
+   Supabase project, in order, with `supabase db push` or by pasting each
+   into the SQL editor. They add the plans, usage tables and the
+   `zwiim_cloud` role, which can only call `add_relay_usage()` and
+   `delete_account()`. Without a usage database the Cloud cannot delete
+   accounts: `DELETE /v1/account` answers 503.
 2. Give that role a login in the SQL editor. Generate the password on your
    machine and keep it out of the repository, issues and shell history:
    ```sql
@@ -79,7 +81,10 @@ needs.
 ## Point the apps at it
 
 Build Desktop with `ZWIIM_CLOUD_URL`, `ZWIIM_SUPABASE_URL` and
-`ZWIIM_SUPABASE_ANON_KEY`, and mobile with their `EXPO_PUBLIC_ZWIIM_*` versions.
+`ZWIIM_SUPABASE_ANON_KEY`. The phone needs no build of its own: it has no
+account, and a Mac's pairing code names the Cloud that Mac is enrolled with,
+so the store app pairs with your Cloud too. A phone build of your own needs
+only `EXPO_PUBLIC_ZWIIM_CLOUD_URL`, for Macs whose code names no Cloud.
 See [Forking](../community/forking.md).
 
 ## Operating it
@@ -89,5 +94,14 @@ See [Forking](../community/forking.md).
   not your code.
 - Behind a proxy on another machine, every client appears as one address, so
   raise `ZWIIM_CLOUD_MAX_CONNECTS_PER_IP`.
+- Phones have no account. A phone asks for a relay ticket with its device key
+  (or, while pairing, a hash of the QR's one-time code); the Cloud asks the
+  host over its control connection, and the host says yes or no. Those
+  requests, and `POST /v1/presence`, are limited per client address
+  (`ZWIIM_CLOUD_MAX_DEVICE_REQUESTS_PER_IP`, default 60 a minute). Behind a
+  proxy, set `ZWIIM_CLOUD_CLIENT_IP_HEADER` to the header it puts the client's
+  address in (`CF-Connecting-IP` for Cloudflare), so each phone is limited on
+  its own. Set it only when the proxy always sets that header: a client can
+  send any header.
 - If the relay goes down, remote access stops until it returns. Local work
   continues.

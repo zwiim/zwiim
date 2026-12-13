@@ -151,6 +151,11 @@ export interface HandshakeOptions {
    * connects (`../remote/pairing`). Encrypted to the host's static key.
    */
   hello?: Uint8Array;
+  /**
+   * Called once the first message is sent, with the handshake hash: a
+   * pairing shows its match code from it while the host's owner decides.
+   */
+  onHandshakeHash?: (hash: Uint8Array) => void;
 }
 
 /** Why a byte channel closed, as a client error. */
@@ -240,6 +245,7 @@ export function connectTunnel(
       },
     });
     channel.send(frame(hs.message));
+    options.onHandshakeHash?.(hs.handshakeHash);
   });
 }
 

@@ -122,13 +122,18 @@ export interface InitiatorOptions {
 
 /**
  * Start an IK handshake: the first message (`-> e, es, s, ss`) carrying
- * `payload`, and a function that reads the answer (`<- e, ee, se`).
+ * `payload`, the handshake hash after it (what a pairing's match code is
+ * made from), and a function that reads the answer (`<- e, ee, se`).
  * Throws from `readReply` when the answer does not authenticate.
  */
 export function initiate(
   options: InitiatorOptions,
   payload: Uint8Array = new Uint8Array(0),
-): { message: Uint8Array; readReply(reply: Uint8Array): { payload: Uint8Array; session: NoiseSession } } {
+): {
+  message: Uint8Array;
+  handshakeHash: Uint8Array;
+  readReply(reply: Uint8Array): { payload: Uint8Array; session: NoiseSession };
+} {
   const ss = new SymmetricState(options.prologue);
   const s = options.staticSecret;
   const rs = options.remoteStatic;
@@ -141,10 +146,12 @@ export function initiate(
   const encryptedStatic = ss.encryptAndHash(x25519.getPublicKey(s));
   ss.mixKey(x25519.getSharedSecret(s, rs));
   const message = concatBytes(ePub, encryptedStatic, ss.encryptAndHash(payload));
+  const handshakeHash = ss.h.slice();
 
   let read = false;
   return {
     message,
+    handshakeHash,
     readReply(reply: Uint8Array) {
       if (read) throw new Error("the reply was already read");
       read = true;
@@ -176,6 +183,8 @@ export function respond(
 ): {
   remoteStatic: Uint8Array;
   payload: Uint8Array;
+  /** After the first message, as the initiator has it. */
+  handshakeHash: Uint8Array;
   reply(payload?: Uint8Array): { message: Uint8Array; session: NoiseSession };
 } {
   const ss = new SymmetricState(options.prologue);
@@ -191,6 +200,7 @@ export function respond(
   return {
     remoteStatic: rs,
     payload,
+    handshakeHash: ss.h.slice(),
     reply(replyPayload = new Uint8Array(0)) {
       const e = options.ephemeralSecret ?? x25519.utils.randomSecretKey();
       const ePub = x25519.getPublicKey(e);

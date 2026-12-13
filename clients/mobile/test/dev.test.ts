@@ -9,14 +9,12 @@ import { FakeNetwork, TUNING, world } from "./support";
 const WIFI = new FakeNetwork("wifi");
 
 const PROVISION = "http://127.0.0.1:9/abc/provision";
-const token = async () => "token-u1";
 
 /** The dev stack's provisioning for `w`'s host, and the phone's globals pointed at `w`'s Cloud. */
 function stack(w: ReturnType<typeof world>) {
   const invitation = JSON.stringify(w.host.invite());
   const doc = {
     cloud_url: w.cloud.origin,
-    access_token: "token-u1",
     invitation,
     lan: w.listener ? { address: w.listener.address, port: w.listener.port } : null,
   };
@@ -47,15 +45,14 @@ describe("dev provisioning", () => {
     const identity = await store.deviceIdentity();
     expect(identity?.device_id).toMatch(/^mobile-[0-9a-f]{16}$/);
     expect(w.host.trusted.has(identity!.keys.publicKey)).toBe(true);
-    expect(await store.pinnedHost("host-1")).toEqual({ host_id: "host-1", host_static_pubkey: w.host.publicKey });
-    expect(await store.accountToken()).toBe("token-u1");
+    expect(await store.pinnedHost("host-1")).toMatchObject({ host_id: "host-1", host_static_pubkey: w.host.publicKey });
   });
 
   it("refuses a document that is not one", async () => {
     const store = new MemorySecureStore();
     const bad = (async () => new Response(JSON.stringify({ cloud_url: 1 }), { status: 200 })) as unknown as typeof fetch;
     await expect(provisionFromDevStack(PROVISION, store, bad)).rejects.toThrow("Not a dev provisioning document");
-    expect(await store.accountToken()).toBeNull();
+    expect(await store.deviceIdentity()).toBeNull();
   });
 });
 
@@ -69,7 +66,7 @@ describe("dev checks", () => {
     const marks: string[] = [];
     const reported: CheckResult[] = [];
     const results = await runChecks(
-      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, accessToken: token, tuning: TUNING, network: WIFI }),
+      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, tuning: TUNING, network: WIFI }),
       (r) => reported.push(r),
       async (e) => {
         marks.push(`${e} http=${w.cloud.http.length}`);
@@ -98,7 +95,7 @@ describe("dev checks", () => {
     const store = new MemorySecureStore();
     const target = await provisionFromDevStack(PROVISION, store, fetchProvision);
     const results = await runChecks(
-      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, accessToken: token, tuning: TUNING, network: WIFI }),
+      (mode) => openHostConnection(store, target, { mode, dial: w.lan.dial, tuning: TUNING, network: WIFI }),
       () => {},
       undefined,
       500,
@@ -114,7 +111,7 @@ describe("opening a host connection", () => {
   it("needs a paired host", async () => {
     const store = new MemorySecureStore();
     await expect(
-      openHostConnection(store, { hostId: "host-1", cloudUrl: null, lanEndpoint: null }, { mode: "auto", dial: null, accessToken: token }),
+      openHostConnection(store, { hostId: "host-1", cloudUrl: null, lanEndpoint: null }, { mode: "auto", dial: null }),
     ).rejects.toMatchObject({ code: "device_refused" });
   });
 });

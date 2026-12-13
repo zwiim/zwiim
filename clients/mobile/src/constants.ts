@@ -6,6 +6,10 @@
 
 /** Interface text shown in more than one place. */
 export const COPY = {
+  clickAllow: "Click Allow on your Mac",
+  sameDigits: "when it shows the same 4 digits as this phone",
+  /** U+FE0E: Android draws the cloud as text, not a color emoji. */
+  viaCloudPaired: "☁\uFE0E via Zwiim Cloud · paired",
   back: "Back",
   cancel: "Cancel",
   /** An Agent UI picker with nothing chosen yet. */
@@ -36,8 +40,6 @@ export const COPY = {
   send: "Send",
   share: "Share",
   showLess: "Show less",
-  signIn: "Sign in",
-  signOut: "Sign out",
   stopAgent: "Stop agent",
   tabMac: "Mac",
   tabSessions: "Sessions",

@@ -27,7 +27,7 @@ import { LanTransport, type LanDial, type LanDiscover } from "../src/transport/l
 import { LocalTransport } from "../src/transport/local";
 import { RelayTransport } from "../src/transport/relay";
 import type { KeyPairingInvitation, OpName, OpParams, OpResult } from "../src/types/protocol";
-import { b64url, jwt, MOCK_AGENT, node, TARGET, until } from "./it-support";
+import { answerNextPairing, b64url, jwt, MOCK_AGENT, node, TARGET, until } from "./it-support";
 
 // The SDK is typed for browsers; only this Node-run harness uses Node.
 declare const process: { env: Record<string, string | undefined>; platform: string };
@@ -382,13 +382,16 @@ describe.skipIf(!enabled)("integration: SDK → LAN (mDNS + Noise) and Cloud rel
     await cloudOnline();
     invitation = await local.request("device.pair_invite", {});
     hostId = invitation.host_id;
-    await pairThroughCloud({
-      cloud: cloud(),
-      invitation: parsePairingInvitation(JSON.stringify(invitation)),
-      deviceSecret: device.secret,
-      deviceId: "lan-it-device",
-      deviceName: "LAN IT",
-    });
+    await Promise.all([
+      pairThroughCloud({
+        cloud: cloud(),
+        invitation: parsePairingInvitation(JSON.stringify(invitation)),
+        deviceSecret: device.secret,
+        deviceId: "lan-it-device",
+        deviceName: "LAN IT",
+      }),
+      answerNextPairing(local),
+    ]);
     expect(await local.request("lan.status", {})).toMatchObject({ enabled: false, listening: false });
     const status = await local.request("lan.set", { enabled: true });
     expect(status).toMatchObject({ enabled: true, listening: true, advertised: true, port: lanPort });

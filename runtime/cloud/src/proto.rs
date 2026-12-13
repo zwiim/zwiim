@@ -29,6 +29,14 @@ pub const HOSTS_PATH: &str = "/v1/hosts";
 /// `GET` with an account token: the account's plan and relay usage
 /// ([`UsageResponse`]).
 pub const USAGE_PATH: &str = "/v1/usage";
+/// `DELETE` with an account token: delete the account, its hosts and its
+/// usage. `204` when done, also when there was nothing left to delete.
+pub const ACCOUNT_PATH: &str = "/v1/account";
+/// `POST` [`PresenceRequest`], no account: whether each enrolled host is
+/// online. For devices that know their hosts' ids from pairing.
+pub const PRESENCE_PATH: &str = "/v1/presence";
+/// The most host ids one presence request may name.
+pub const MAX_PRESENCE_HOSTS: usize = 32;
 /// The host's control socket.
 pub const CONTROL_PATH: &str = "/v1/hosts/control";
 /// The device's relay socket.
@@ -112,14 +120,37 @@ pub enum ControlFromCloud {
         channel: Channel,
     },
     HeartbeatAck,
+    /// A device without an account asks for a ticket: may it connect? Sent
+    /// only to hosts that said [`FEATURE_AUTHORIZE`]. Exactly one of the two
+    /// is set: a paired device's X25519 key, or the SHA-256 (base64url) of
+    /// the one-time code from the host's pairing QR. Answered with
+    /// [`ControlFromHost::Authorization`] under the same `id`.
+    Authorize {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device_pubkey: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pairing_code_hash: Option<String>,
+    },
 }
+
+/// What a host says it understands, in [`ControlFromHost::Auth`].
+pub const FEATURE_AUTHORIZE: &str = "authorize";
 
 /// Host → Cloud, JSON text frames.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ControlFromHost {
-    Auth { host_id: String, signature: String },
+    Auth {
+        host_id: String,
+        signature: String,
+        /// Hosts before features send none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
+    },
     Heartbeat,
+    /// The host's answer to [`ControlFromCloud::Authorize`].
+    Authorization { id: String, allowed: bool },
 }
 
 // ─── relay sockets ───────────────────────────────────────────────────────
@@ -184,11 +215,25 @@ pub struct HostInfo {
     pub last_seen_at: Option<u64>,
 }
 
+/// Unknown ids are left out of the answer, so it says nothing about them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceRequest {
+    pub host_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TicketRequest {
     #[serde(default)]
     pub channel: Channel,
+    /// Without an account token, exactly one of these says who asks: a
+    /// paired device by its X25519 key, or a device pairing by the SHA-256
+    /// (base64url) of the QR's one-time code. The host decides.
+    #[serde(default)]
+    pub device_pubkey: Option<String>,
+    #[serde(default)]
+    pub pairing_code_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +241,10 @@ pub struct TicketResponse {
     pub ticket: String,
     /// Unix seconds.
     pub expires_at: u64,
+    /// The host owner's plan and usage, for a device without an account
+    /// (it cannot ask `GET /v1/usage`). Absent for account tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageResponse>,
 }
 
 /// The account's plan and its relay usage this period.

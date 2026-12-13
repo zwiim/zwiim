@@ -85,6 +85,8 @@ pub struct AppState {
     /// Outstanding one-time QR pairing invitations (in memory only; a restart
     /// voids them).
     pub pairing_invitations: Arc<crate::identity::pairing::PairingInvitations>,
+    /// Devices waiting for the owner's Allow.
+    pub pair_requests: Arc<crate::identity::pair_requests::PairRequests>,
     /// Host-wide state feed behind `host.subscribe` (one generation per
     /// process; started by its first subscriber).
     pub host_feed: Arc<crate::host_feed::HostFeed>,
@@ -475,6 +477,7 @@ impl AppState {
             browser_tools_config,
             system_op_lock: default_system_op_lock(),
             pairing_invitations: Default::default(),
+            pair_requests: Default::default(),
             host_feed: Default::default(),
             host_keys: Arc::new(std::sync::OnceLock::from(
                 crate::identity::host_keys::HostKeys::generate(),

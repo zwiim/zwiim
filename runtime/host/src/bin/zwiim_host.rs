@@ -460,6 +460,7 @@ async fn async_main() -> Exit {
         browser_tools_config: browser_tools_config.clone(),
         system_op_lock: zwiim_host::app_state::default_system_op_lock(),
         pairing_invitations: Default::default(),
+        pair_requests: Default::default(),
         host_feed: Default::default(),
         host_keys: Default::default(),
         device_revocations: Default::default(),

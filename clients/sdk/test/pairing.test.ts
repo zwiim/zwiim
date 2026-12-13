@@ -5,7 +5,9 @@ import { encodeKey, generateDeviceKeys } from "../src/remote/keys";
 import {
   isPairingLink,
   PAIRING_LINK_PREFIX,
+  pairingCodeHash,
   pairingLink,
+  pairingMatchCode,
   pairThroughCloud,
   parsePairingInvitation,
 } from "../src/remote/pairing";
@@ -49,6 +51,28 @@ describe("pairing QR payload", () => {
     );
     expect(code(() => parsePairingInvitation(text({ ...valid, code: "" }), NOW))).toBe("pairing_invalid");
     expect(code(() => parsePairingInvitation(text({ ...valid, expires_at: "soon" }), NOW))).toBe("pairing_invalid");
+  });
+
+  it("reads a v3 invitation and the Cloud it names", () => {
+    const v3 = { ...valid, v: 3 as const, cloud: "https://cloud.example.com/" };
+    expect(parsePairingInvitation(text(v3), NOW)).toEqual({ ...v3, cloud: "https://cloud.example.com" });
+    const { cloud: _, ...bare } = v3;
+    expect(parsePairingInvitation(text(bare), NOW)).toEqual(bare);
+    expect(code(() => parsePairingInvitation(text({ ...v3, cloud: "http://cloud.example.com" }), NOW))).toBe(
+      "pairing_invalid",
+    );
+    expect(code(() => parsePairingInvitation(text({ ...v3, cloud: 7 }), NOW))).toBe("pairing_invalid");
+    // v2 names no Cloud.
+    expect(code(() => parsePairingInvitation(text({ ...valid, cloud: "https://cloud.example.com" }), NOW))).toBe(
+      "pairing_invalid",
+    );
+  });
+
+  it("hashes the code and makes the match code like the host", () => {
+    // The Host's vectors (runtime/host/src/identity/pairing.rs).
+    expect(pairingCodeHash("abc")).toBe("ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0");
+    expect(pairingMatchCode(Uint8Array.from({ length: 32 }, (_, i) => i))).toBe("7342");
+    expect(pairingMatchCode(new Uint8Array(32).fill(7))).toBe("6645");
   });
 
   it("rejects an expired code", () => {
@@ -187,5 +211,96 @@ describe("pairing through the Cloud", () => {
     const t = setup();
     await expect(t.pair(t.host.invite(), t.device, "bad id")).rejects.toMatchObject({ code: "invalid_input" });
     expect(t.cloud.http).toEqual([]);
+  });
+});
+
+describe("pairing without an account", () => {
+  function tokenless() {
+    const cloud = new FakeCloud();
+    const host = new FakeHost();
+    cloud.addHost(host);
+    const device = generateDeviceKeys();
+    const cloudClient = new CloudClient({
+      url: cloud.origin,
+      devicePubkey: device.publicKey,
+      fetch: cloud.fetch,
+      WebSocket: cloud.WebSocket,
+    });
+    const shown: string[] = [];
+    const pair = (invitation = host.invite(), keys = device) =>
+      pairThroughCloud({
+        cloud: cloudClient,
+        invitation,
+        deviceSecret: keys.secret,
+        deviceId: "phone-1",
+        deviceName: "Pixel 8",
+        timeoutMs: 2000,
+        onMatchCode: (c) => shown.push(c),
+      });
+    return { cloud, host, cloudClient, device, pair, shown };
+  }
+
+  it("asks with the code's hash, shows the digits the owner sees, and waits for Allow", async () => {
+    const t = tokenless();
+    t.host.approval = "hold";
+    const invitation = t.host.invite();
+    const pairing = t.pair(invitation);
+    await waitFor(() => t.host.asked.length === 1);
+    expect(t.shown).toEqual([t.host.asked[0]!.match_code]);
+    expect(t.shown[0]).toMatch(/^\d{4}$/);
+    expect(t.host.asked[0]!.device_name).toBe("Pixel 8");
+    expect(t.host.trusted.has(t.device.publicKey)).toBe(false);
+    t.host.answer(true);
+    await pairing;
+    expect(t.host.trusted.has(t.device.publicKey)).toBe(true);
+
+    const ticket = t.cloud.http.find((r) => r.path.endsWith("/tickets"))!;
+    expect(ticket.authorization).toBeNull();
+    expect(ticket.body).toEqual({ channel: "control", pairing_code_hash: pairingCodeHash(invitation.code) });
+    expect(JSON.stringify(t.cloud.http)).not.toContain(invitation.code);
+    expect(t.cloud.http.some((r) => r.path === "/v1/hosts")).toBe(false);
+  });
+
+  it("is pairing_denied when the owner denies it", async () => {
+    const t = tokenless();
+    t.host.approval = "deny";
+    await expect(t.pair()).rejects.toMatchObject({ code: "pairing_denied" });
+    expect(t.host.trusted.size).toBe(0);
+  });
+
+  it("is pairing_rejected for a used code, before any relay", async () => {
+    const t = tokenless();
+    const invitation = t.host.invite();
+    await t.pair(invitation);
+    await expect(t.pair(invitation, generateDeviceKeys())).rejects.toMatchObject({ code: "pairing_rejected" });
+  });
+
+  it("names an old host and an old Cloud", async () => {
+    const t = tokenless();
+    t.host.outdated = true;
+    await expect(t.pair()).rejects.toMatchObject({ code: "host_outdated" });
+    t.host.outdated = false;
+    t.cloud.legacy = true;
+    await expect(t.pair()).rejects.toMatchObject({ code: "cloud_outdated" });
+  });
+
+  it("then connects as the device the host trusts, by its key", async () => {
+    const t = tokenless();
+    const invitation = t.host.invite();
+    await t.pair(invitation);
+    const client = new HostClient({
+      transport: new RelayTransport({
+        cloud: t.cloudClient,
+        hostId: invitation.host_id,
+        hostStaticPubkey: invitation.host_static_pubkey,
+        deviceSecret: t.device.secret,
+      }),
+      backoff: { baseMs: 5, maxMs: 20 },
+    });
+    client.start();
+    await waitFor(() => client.state.status === "live");
+    client.stop();
+    const tickets = t.cloud.http.filter((r) => r.path.endsWith("/tickets"));
+    expect(tickets.at(-1)!.body).toEqual({ channel: "control", device_pubkey: t.device.publicKey });
   });
 });

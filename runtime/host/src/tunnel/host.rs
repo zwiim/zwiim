@@ -40,7 +40,7 @@ use crate::protocol::error::ZwiimError;
 use crate::web::auth::{device_revoked, ConnectionPath, Principal, TunnelPeer, WS_CLOSE_DEVICE_REVOKED};
 use crate::web::shutdown::ShutdownSignal;
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const OUTBOUND_CAPACITY: usize = 256;
 const STREAM_INPUT_CAPACITY: usize = 64;
 /// In-memory pipe between an event stream and its `/zwiim/v1/ws` socket.
@@ -93,8 +93,9 @@ pub async fn serve<S>(
     };
     let db = state.db.conn.clone();
     let invitations = state.pairing_invitations.clone();
+    let requests = state.pair_requests.clone();
     let pairing_host_id = host_id.clone();
-    let authorize = |device_key: [u8; 32], hello: Vec<u8>| async move {
+    let authorize = |device_key: [u8; 32], hello: Vec<u8>, handshake_hash: Vec<u8>| async move {
         let key = URL_SAFE_NO_PAD.encode(device_key);
         if hello.is_empty() {
             return match trusted_devices::authenticate_key(&db, &key).await {
@@ -115,7 +116,8 @@ pub async fn serve<S>(
             device_name: pair.device_name,
             device_pubkey: key,
         };
-        match pairing::pair_device(&db, &invitations, pairing_host_id, claim).await {
+        let code = pairing::match_code(&handshake_hash);
+        match pairing::pair_device(&db, &invitations, &requests, pairing_host_id, claim, Some(code)).await {
             Ok(grant) => Some(grant.device_id),
             Err(e) => {
                 tracing::info!("[tunnel] pairing refused: {}", e.message);
@@ -124,16 +126,13 @@ pub async fn serve<S>(
         }
     };
     let secret = keys.static_secret_bytes();
-    let accepted = tokio::time::timeout(
-        HANDSHAKE_TIMEOUT,
-        noise::accept(io, &host_id, &secret, authorize),
-    )
-    .await;
+    // The first message must come promptly; a pairing then waits for the
+    // owner's Allow (bounded by `PAIRING_APPROVAL_TIMEOUT`).
+    let accepted = noise::accept(io, &host_id, &secret, HANDSHAKE_TIMEOUT, authorize).await;
     drop(secret);
     let (tunnel, device_id) = match accepted {
-        Ok(Ok(accepted)) => accepted,
-        Ok(Err(e)) => return tracing::info!("[tunnel] handshake refused: {e}"),
-        Err(_) => return tracing::info!("[tunnel] handshake timed out"),
+        Ok(accepted) => accepted,
+        Err(e) => return tracing::info!("[tunnel] handshake refused: {e}"),
     };
 
     tracing::info!("[tunnel] device {device_id} connected");

@@ -262,6 +262,74 @@ describe("Cloud usage and limits", () => {
     expect(await cloudAnswering(200, { plan: null }).usage()).toEqual({ plan: null });
     await expect(cloudAnswering(200, []).usage()).rejects.toMatchObject({ code: "invalid_response" });
   });
+
+  it("deletes the account with DELETE /v1/account", async () => {
+    const sent: { method?: string; path: string; auth: string | null }[] = [];
+    const cloud = (status: number, body: string) =>
+      new CloudClient({
+        url: "https://cloud.test",
+        accessToken: "t",
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          sent.push({ method: init?.method, path: new URL(String(input)).pathname, auth: new Headers(init?.headers).get("authorization") });
+          return new Response(body || null, { status });
+        }) as typeof fetch,
+      });
+    await expect(cloud(204, "").deleteAccount()).resolves.toBeUndefined();
+    expect(sent).toEqual([{ method: "DELETE", path: "/v1/account", auth: "Bearer t" }]);
+    const unavailable = JSON.stringify({ error: { code: "account_deletion_unavailable", message: "m" } });
+    await expect(cloud(503, unavailable).deleteAccount()).rejects.toMatchObject({ code: "cloud_unavailable" });
+    await expect(cloud(401, "").deleteAccount()).rejects.toMatchObject({ code: "unauthenticated" });
+  });
+});
+
+describe("Cloud client without an account", () => {
+  const sent: { method?: string; path: string; auth: string | null; body: unknown }[] = [];
+  const device = (status: number, body: unknown) =>
+    new CloudClient({
+      url: "https://cloud.test",
+      devicePubkey: "device-key",
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        sent.push({
+          method: init?.method,
+          path: new URL(String(input)).pathname,
+          auth: new Headers(init?.headers).get("authorization"),
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+        });
+        return new Response(JSON.stringify(body), { status });
+      }) as typeof fetch,
+    });
+
+  it("asks for tickets by its key, with no account token, and gets the owner's usage", async () => {
+    sent.length = 0;
+    const usage = { plan: { id: "free", name: "Free" }, resets_at: 1 };
+    const cloud = device(200, { ticket: "k", expires_at: 0, usage });
+    expect(cloud.hasAccount).toBe(false);
+    expect((await cloud.ticket("host-1")).usage).toEqual(usage);
+    await cloud.ticket("host-1", "browser");
+    await cloud.ticket("host-1", "control", { pairingCodeHash: "hash" });
+    expect(sent).toEqual([
+      { method: "POST", path: "/v1/hosts/host-1/tickets", auth: null, body: { channel: "control", device_pubkey: "device-key" } },
+      { method: "POST", path: "/v1/hosts/host-1/tickets", auth: null, body: { channel: "browser", device_pubkey: "device-key" } },
+      { method: "POST", path: "/v1/hosts/host-1/tickets", auth: null, body: { channel: "control", pairing_code_hash: "hash" } },
+    ]);
+  });
+
+  it("names a refusal, an old host and an old Cloud", async () => {
+    const refusal = (code: string) => ({ error: { code, message: "m" } });
+    await expect(device(403, refusal("device_refused")).ticket("host-1")).rejects.toMatchObject({ code: "device_refused" });
+    await expect(device(409, refusal("host_outdated")).ticket("host-1")).rejects.toMatchObject({ code: "host_outdated" });
+    await expect(device(401, refusal("unauthenticated")).ticket("host-1")).rejects.toMatchObject({ code: "cloud_outdated" });
+    await expect(device(503, refusal("host_offline")).ticket("host-1")).rejects.toMatchObject({ code: "host_offline" });
+  });
+
+  it("asks for presence of the hosts it knows", async () => {
+    sent.length = 0;
+    const hosts = [{ host_id: "host-1", name: "Mac", static_pubkey: "k", online: true, last_seen_at: 1 }];
+    expect(await device(200, hosts).presence(["host-1", "bad id!"])).toEqual(hosts);
+    expect(sent).toEqual([{ method: "POST", path: "/v1/presence", auth: null, body: { host_ids: ["host-1"] } }]);
+    expect(await device(200, hosts).presence([])).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
 });
 
 describe("relay connection", () => {

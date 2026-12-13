@@ -189,10 +189,9 @@ on the phone; the app itself still uses neither.
 - **Durations:** micro 80ms (press), short 180ms (row state change), medium 280ms
   (sheet, push), long 450ms (first connect transition).
 - **Signature:** the working dot breathes (opacity .55↔1, 1.6s loop). The streaming
-  caret blinks (1s). Nothing else animates on its own, except the Sign in orbit
-  (Screen 1): the one screen with nothing live to show, so it shows what Zwiim does;
-  and, while connecting to the Mac, the step rail's sweep (see States, Connecting).
-- **Reduce Motion:** breathing, caret, the Sign in orbit and the step rail's sweep
+  caret blinks (1s). Nothing else animates on its own, except, while connecting
+  to the Mac, the step rail's sweep (see States, Connecting).
+- **Reduce Motion:** breathing, caret and the step rail's sweep
   go static (the rail's current part shows `mut` at 50%, parts fill at once); sheets
   cross-fade.
 - **Haptics (`expo-haptics`):** light impact on Allow/Send; warning notification
@@ -203,10 +202,9 @@ on the phone; the app itself still uses neither.
 ## Information Architecture
 
 ```
-Launch
-├─ Signed out ─→ Sign in
-└─ Signed in ──→ Hosts                         (root, remembers last Host)
-                  ├─ Pair (full-screen modal flow)
+Launch ──→ Hosts                               (root, remembers last Host;
+           │                                    Connect your Mac while none is paired)
+           ├─ Pair (full-screen modal flow)
                   └─ Host shell  ─ bottom tabs ─┬─ Sessions   (default; Review-all bar → Queue sheet)
                      └─ Host bar (switch sheet) ├─ Workspaces (cards of workspaces and their worktrees)
                                                 └─ Mac        (the Host tab)
@@ -219,7 +217,9 @@ Launch
 
 **Navigation model (`@react-navigation/native` / Expo Router):**
 
-- Root stack: `SignIn` → `Hosts` → `HostShell`. Pairing is a full-screen modal stack.
+- Root stack: `Hosts` → `HostShell`. Pairing is a full-screen modal stack. The
+  phone has no account and no sign-in: a Mac is listed because this phone
+  scanned its code and the Mac's owner allowed it.
 - `HostShell` is a bottom-tab navigator with three tabs: **Sessions · Workspaces · Mac**
   (Mac is the Host tab).
   Max depth from a tab: 2.
@@ -271,40 +271,35 @@ when large.
 
 ## Screens
 
-### 1. Sign in
+### 1. Connect your Mac (first run)
 
-- Centered. Top: the orbit. A 112pt `surface` disc holds a Laptop icon (`fg`) and
-  `your Mac` (mono, `mut`). A 276pt hairline ring (`line`) carries three `raised`
-  pill chips, mono labels with a 13pt Lucide icon: `agents` (Bot), `sessions`
-  (MessagesSquare), `workspaces` (Folder). The ring turns once every 31s; the
-  chips counter-turn so they stay upright.
-- The chip icons carry status color on a 7s loop: `agents` breathes in `accent`;
-  `sessions` is `need` then `accent`; `workspaces` is `accent` then `done`.
-- Under the orbit: "Zwiim" (`display`) and two lines in `mut` `body`:
-  "Run coding agents on your Mac. / Steer them from anywhere."
-- Bottom: **Continue with Google** (full-width, 48pt, `fg` on `bg` inverse button,
-  four-color Google G).
-- Generic nouns only: never name a vendor agent (Claude, Codex) on this screen.
-- States: in-progress (button shows spinner, disabled); cancelled (silent
-  return); failed ("Couldn't sign in. Try again." inline under the button).
+- Shown while no Mac is paired. Large title "Connect your Mac", then a `surface`
+  checklist: **Open Zwiim on your Mac** (`Settings → Devices → Pair a device`,
+  current), **Scan the pairing code** (`it lasts 5 minutes`), **Click Allow on
+  your Mac** (`when it shows the same 4 digits as this phone`). Under it, in
+  `mut`: "No account needed on this phone."
+- Bottom: **Scan pairing code** (full-width, 48pt).
 
 ### 2. Hosts (home)
 
 - Large title "Hosts". Host bar is absent here (no host selected yet).
 - The hosts sit in one `surface` card (radius `lg`, hairline dividers). One row per
-  `CloudHost`, 64pt: a 40pt `raised` disc with a Laptop icon, **name** (`headline`),
+  Mac this phone paired with (kept on the phone, with presence from each Mac's
+  own Cloud), 64pt: a 40pt `raised` disc with a Laptop icon, **name** (`headline`),
   then the status dot and a mono meta line, and a `faint` chevron:
   - online + seen on this network: `⌂ same network · paired`
   - online, remote: `☁ via Zwiim Cloud · paired`
-  - offline: `offline · last seen 2h ago` (from `last_seen_at`)
-  - not paired: `not paired on this phone` + trailing **Pair** button
+  - offline: `offline · last seen 2h ago` (from `last_seen_at`; a Cloud that
+    can't be reached reads as offline, never as a missing Mac)
 - Primary action is the row itself: tap a paired, online Host → connect → Sessions.
   Paired + offline rows are still tappable (open with the offline state).
 - Sort: last used first, then online, then offline.
 - Mobile is never a Host, so there is no "This computer" row. The equivalent
   signal is `⌂ same network`.
-- Account sits in its own `surface` card pinned to the bottom: `ACCOUNT` caption,
-  the email in mono, and a secondary **Sign out** (pairings stay, so it isn't red).
+- Pinned to the bottom: a secondary **Add a Mac** (scan icon) opening Pairing.
+- Long-press a row: a sheet "Remove {name} from this phone?" · "This phone
+  forgets it. To stop this phone reaching it, remove the phone on the Mac too:
+  Settings → Devices." · destructive **Remove**, **Cancel**.
 - Glyphs like ☁ carry U+FE0E so Android draws them as text, not color emoji.
 - Connecting to a row: the row's dot breathes and the meta line reads
   `connecting…`; on success push the Host shell (long transition).
@@ -321,7 +316,10 @@ when large.
    mono line with the host id prefix, device name field (prefilled with the
    phone's name), **Pair** (accent). This is the moment the user sees which Host
    they are trusting.
-4. **Pairing:** sheet shows a progress row "Pairing through Zwiim Cloud…".
+4. **Pairing:** sheet shows "Pairing through Zwiim Cloud…", then, once the
+   Mac's owner is asked, "Click Allow on your Mac", the four digits large in
+   mono (letter-spaced), and "Allow only if {Host name} shows the same 4 digits."
+   The Mac shows the same digits next to Allow / Deny (Desktop, below).
 5. **Done:** check mark in `done`, "This phone can now control MacBook Pro.",
    **Open MacBook Pro**. Success haptic.
 
@@ -330,10 +328,13 @@ Failure copy (map from SDK error codes; always offer a next step):
 | Code | Title | Body | Action |
 |---|---|---|---|
 | `pairing_invalid` (parse) | That's not a Zwiim pairing code | Scan the code shown in Zwiim → Devices on your Mac. | Scan again |
-| `pairing_invalid` (key mismatch) | This code is for a different Mac | It doesn't match {Host name} in your account. | Scan again |
-| `host_unknown` | This Mac isn't in your account | Sign in to Zwiim on that Mac with the same Google account. | Scan again |
+| `pairing_invalid` (pairing again, another Mac's code) | This code is for a different Mac | It isn't {Host name}'s code. Scan the one {Host name} shows. | Scan again |
+| `host_unknown` | This Mac can't be reached through Zwiim Cloud | On your Mac, turn on Settings → Devices → Remote access, then show a new code. | Scan again |
 | `pairing_expired` | This code expired | Codes last a few minutes. Show a new one on your Mac. | Scan again |
-| `pairing_rejected` | Your Mac didn't accept this code | It may have been used already or expired. Show a new one. | Scan again |
+| `pairing_rejected` | This code was already used or has expired | On your Mac, deny any request you don't recognise, then show a new code. | Scan again |
+| `pairing_denied` | Your Mac didn't allow this phone | Scan a new code, and click Allow on your Mac when it shows the same 4 digits as this phone. | Scan again |
+| `host_outdated` | Update Zwiim on your Mac | This Mac's Zwiim is too old to pair a phone this way. Update it, then show a new code. | Scan again |
+| `cloud_outdated` | This Mac's Zwiim Cloud needs an update | Ask whoever runs it to update it, then try again. | Try again |
 | `host_offline` | {Host name} is offline | Open Zwiim on your Mac and make sure it's online. | Try again |
 | `cloud_unavailable` / `network` | Can't reach Zwiim Cloud | Check your connection and try again. | Try again |
 
@@ -845,7 +846,6 @@ grouped list:
   destructive Disconnect. Last row: "Set them
   up in Zwiim on {Host}." with Refresh. Nothing else changes here; hidden when
   the Host has none or is from before connectors.
-- **Account**: email, Sign out.
 - **Appearance** (kept on this phone): System / Dark / Light, then **Highlight
   color**: "Marks the agents that need you. Everything else stays neutral.", seven
   preset swatches (the person's own color shows first as "Yours", the last preset
@@ -876,7 +876,7 @@ glyph, a title, one line, one action.
 
 | State | Where | Treatment |
 |---|---|---|
-| No Hosts | Hosts | "No Hosts yet" · "Install Zwiim on your Mac and sign in with this account. It shows up here." · **Refresh** |
+| No Hosts | Hosts | Connect your Mac (Screen 1) |
 | Host offline | Host row, Host shell | Row: `offline · last seen 2h ago`. Opening it: banner "MacBook Pro is offline. Showing nothing until it's back." · **Retry** · last-known data is not shown as live |
 | Connecting | Host bar, Hosts row | Breathing accent dot, `connecting…` in the path pill. Under the title, left-aligned with it, a step rail: three parts (3pt high, 4pt gaps, `surface`); a done part fills with `fg` from the left (280ms ease-out), the current one has a `mut` sweep (1.1s loop). Under it, in `mono-sm`, the step in `fg` and `1 of 3` in `mut`: "Reaching your Mac…" (until the LAN dial or the relay, with the Mac joined, is open), "Securing…" (the handshake), "Loading sessions…" or, on Workspaces and a worktree, "Loading workspaces…" (from the connection being open until the first state arrives). A step that goes back empties its part again. Then skeleton rows (still `surface` blocks, no shimmer). No rail while waiting out a retry (the pill counts it down); an error's own state wins |
 | Reconnecting | Host bar + Now bar | Pill reads `reconnecting · 3s`. Content stays visible but dimmed to 60%, actions disabled. On `live`, replay catches up silently; the since-you-left divider covers the gap |
@@ -886,8 +886,8 @@ glyph, a title, one line, one action.
 | Remote limit reached (`relay_quota_exceeded`) | Sheet over the Host shell, then banner | The account's total relay limit. Sheet, once each time it's hit: title "Remote limit reached" · "Phone access over the internet resets on 12 Dec." · "On the same Wi-Fi as MacBook Pro, everything works." · **OK**. Then the banner "Remote limit reached. On the same Wi-Fi as MacBook Pro, everything works." · **Retry**. Never on LAN or the desktop |
 | Browser limit reached | Sheet over the session's Browser screen | Opening Agent View or Live App over the relay at the browser limit, or crossing it while watching (the picture freezes): title "Browser limit reached" · "You've used 5 GB of remote browsing this period." · "It resets on 12 Dec." · "Chat, terminal and approvals still work." · "On the same Wi-Fi as MacBook Pro, the browser works as usual." · **OK**. Never on LAN or the desktop |
 | Browser usage near the limit | Browser toolbar, one `caption` line in `mut` | From 80% of the browser limit, over the relay: "Free · 4 of 5 GB used · resets 12 Dec". Not a popup. Dates in all three read in the person's own format and time zone |
-| Device not paired | Host row, tapping it | Row meta `not paired on this phone`; tap → Pairing flow |
-| Device revoked (`device_refused`) | Full-screen state over Host shell | `err` glyph · "This phone was removed from MacBook Pro" · "Pair again to reconnect." · **Pair again**, secondary **Back to Hosts**. The local pairing record is cleared |
+| Device revoked (`device_refused`) | Full-screen state over Host shell | `err` glyph · "MacBook Pro removed this phone" · "Scan its code to pair again." · **Pair again**, secondary **Back to Hosts**. The Mac is forgotten on the phone (pin and list) |
+| Old Mac or Cloud (`host_outdated`, `cloud_outdated`) | Banner under Host bar | "Update Zwiim on MacBook Pro to reach it from this phone away from home." / "MacBook Pro's Zwiim Cloud needs an update." · **Retry**. The LAN still works |
 | Host identity mismatch (`handshake_failed`, `host_identity_mismatch`) | Full-screen state | "Couldn't verify MacBook Pro" · "The Mac answering isn't the one you paired with. Pair again if you reinstalled Zwiim." · **Pair again** |
 | Session disconnected (`AgentStatus = disconnected`) | Now bar + composer | Now bar: `Agent disconnected`. Composer placeholder "Send to restart the agent". Transcript stays readable |
 | Empty workspace | Session drawer → Files | "This folder is empty." |
@@ -910,9 +910,9 @@ glyph, a title, one line, one action.
 
 ## Key Flows
 
-1. **First launch:** Sign in → Google → Hosts (loading skeleton → list) → tap
-   unpaired Host → Pair (explain → scan → confirm → done) → **Open MacBook Pro** →
-   connecting → Sessions.
+1. **First launch:** Connect your Mac → **Scan pairing code** → confirm → the
+   same 4 digits on both screens → **Allow** on the Mac → done → **Open MacBook
+   Pro** → connecting → Sessions.
 2. **Returning:** launch → last Host's Sessions tab, connecting in the Host bar →
    live. Needs-you cards visible first.
 3. **Unblock an agent in two taps:** open app → Review all → **Allow once · next**
@@ -1204,6 +1204,15 @@ their tooltip.
 
 These describe the screens as they are today. Later revamp plans rewrite them;
 where one disagrees with the sections above, the sections above win.
+- A device asking to pair (revision 67) opens a dialog over whatever is on
+  screen, on this Mac's window only (never a remote one): "**Pixel 8** wants
+  to connect to this Mac", then "Allow only if your phone shows **4821**." with
+  the four digits in mono, letter-spaced (without digits: "Allow only if you
+  just scanned this Mac's code."). If another phone presented the same code,
+  a red line under it: "⚠ Another phone also scanned this code. Deny unless
+  you're sure." **Deny** (secondary) · **Allow** (primary); Escape denies.
+  Several waiting show one at a time, oldest first; one that times out on the
+  Host (90 s) disappears.
 - Desktop's composer carries the same context ring beside send (R8.15). Hover
   shows the window and last turn's tokens; a click pins them until Escape or a
   click elsewhere. Same rule as the phone: only reported figures, a missing one
@@ -1797,3 +1806,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-08 | Mobile: a workspace's worktrees hang under its card as a tree | User call: the rows sat at the card's edge like a flat list, so the repository → worktree hierarchy didn't read. A hairline trunk from the letter mark with an elbow per worktree, the last ending in └, and rows indented under the workspace's name make it a directory tree; drawn as lines, not text, so it stays quiet in both themes. New worktree stays the card's last row, outside the tree |
 | 2026-12-08 | Mobile: tapping a worktree opens its session without the drawer | User call: opening on Changes covered the chat the person came for; the side button opens the drawer in one tap |
 | 2026-12-11 | Mobile: connecting shows a step rail | User call: on mobile data a connect takes 5–15 s, and static grey rows read as stuck; a centred step line over breathing rows still read as vague. Of three mockups (step log, phone ↔ Mac route, step rail) the user picked the rail as the simplest: three parts that fill as connecting reaches the Mac, secures the connection and loads, with the step's name and `n of 3` under it. Its sweep is the one thing moving; skeleton rows stay still |
+| 2026-12-14 | Phone without an account; Allow on the Mac with matching digits | User call: no phone sign-in (App Store 4.8 without Sign in with Apple; no same-account rule). The Mac's owner allows each new phone; four digits from the pairing's own handshake show on both screens, so a phone that copied the QR is caught, and a second scan of one code warns |

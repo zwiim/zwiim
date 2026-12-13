@@ -5,18 +5,20 @@
 //! device socket to a host socket. It then moves binary messages between the
 //! two without interpreting them: they are the Noise tunnel, end-to-end
 //! encrypted between device and host. Whether a device may use a host is
-//! decided by the host alone, inside the tunnel.
+//! decided by the host alone: inside the tunnel, and, for a device without
+//! an account, when it asks for a ticket (the Cloud asks the host).
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{DefaultBodyLimit, Extension, Path, State};
+use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::body::Bytes;
 use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -26,7 +28,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::sync::{mpsc, watch, Semaphore};
 
 use crate::auth::{AuthConfig, AuthError, Verifier};
-use crate::hub::{self, OneTime, PerMinute, Presence, Rendezvous};
+use crate::hub::{self, Authorizations, OneTime, PerMinute, Presence, Rendezvous};
 use crate::proto::*;
 use crate::registry::{HostRecord, Registry};
 use crate::usage::{Store, Usage};
@@ -51,6 +53,8 @@ pub struct Timing {
     pub dial_timeout: Duration,
     /// How long a new socket has to send its first message.
     pub hello_timeout: Duration,
+    /// How long a device's ticket waits for its host to say yes or no.
+    pub authorize_timeout: Duration,
 }
 
 impl Default for Timing {
@@ -61,6 +65,7 @@ impl Default for Timing {
             ticket_ttl: Duration::from_secs(30),
             dial_timeout: Duration::from_secs(10),
             hello_timeout: Duration::from_secs(10),
+            authorize_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -76,6 +81,9 @@ pub struct Limits {
     pub max_connects_per_ip: usize,
     /// Authenticated requests per account per minute; more get a 429.
     pub max_requests_per_account: usize,
+    /// Requests without an account (device tickets, presence) per client
+    /// address per minute; more get a 429.
+    pub max_device_requests_per_ip: usize,
 }
 
 impl Default for Limits {
@@ -85,6 +93,7 @@ impl Default for Limits {
             max_relays: 256,
             max_connects_per_ip: 120,
             max_requests_per_account: 300,
+            max_device_requests_per_ip: 60,
         }
     }
 }
@@ -111,7 +120,13 @@ pub struct Config {
     /// Where relay usage is kept; without one it is counted in memory only
     /// and nothing is limited.
     pub usage_store: Option<Arc<dyn Store>>,
+    /// Behind a proxy: the header it puts the client's address in.
+    pub client_ip_header: Option<HeaderName>,
 }
+
+/// The address a connection came from (set per connection by `serve`).
+#[derive(Debug, Clone, Copy)]
+pub struct Peer(pub IpAddr);
 
 struct Enrollment {
     user_id: String,
@@ -136,6 +151,9 @@ pub struct Cloud {
     rendezvous: Rendezvous<WebSocket>,
     relays: Arc<Semaphore>,
     accounts: PerMinute<String>,
+    devices: PerMinute<IpAddr>,
+    client_ip_header: Option<HeaderName>,
+    authorizations: Authorizations,
     usage: Arc<Usage>,
     next_conn: AtomicU64,
     shutdown: watch::Receiver<bool>,
@@ -156,6 +174,9 @@ impl Cloud {
             rendezvous: Rendezvous::default(),
             relays: Arc::new(Semaphore::new(config.limits.max_relays)),
             accounts: PerMinute::new(config.limits.max_requests_per_account),
+            devices: PerMinute::new(config.limits.max_device_requests_per_ip),
+            client_ip_header: config.client_ip_header,
+            authorizations: Authorizations::default(),
             usage: Arc::new(Usage::new(config.usage_store)),
             next_conn: AtomicU64::new(1),
             shutdown,
@@ -176,6 +197,28 @@ impl Cloud {
             return Err(ApiError::rate_limited());
         }
         Ok(user_id)
+    }
+
+    /// A request without an account, limited per client address.
+    fn device_request(&self, headers: &HeaderMap, peer: IpAddr) -> Result<(), ApiError> {
+        match hub::client_ip(headers, peer, self.client_ip_header.as_ref()) {
+            Some(client) if !self.devices.allow(client) => Err(ApiError::rate_limited()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Ask `host_id` whether a device may connect. `None` when it is not
+    /// connected, cannot be asked, or did not answer in time.
+    async fn authorize(&self, host_id: &str, device_pubkey: Option<String>, pairing_code_hash: Option<String>) -> Option<bool> {
+        let control = self.presence.control(host_id)?;
+        let (id, answered) = self.authorizations.open(host_id)?;
+        let asked = ControlFromCloud::Authorize { id: id.clone(), device_pubkey, pairing_code_hash };
+        let answer = match control.try_send(asked) {
+            Ok(()) => tokio::time::timeout(self.timing.authorize_timeout, answered).await.ok().and_then(Result::ok),
+            Err(_) => None,
+        };
+        self.authorizations.cancel(&id);
+        answer
     }
 
     fn host_signed(&self, record: &HostRecord, message: &[u8], signature: &str) -> bool {
@@ -203,7 +246,9 @@ pub fn router(cloud: Arc<Cloud>) -> Router {
         .route(ENROLLMENTS_PATH, post(create_enrollment))
         .route(ENROLL_PATH, post(enroll))
         .route(HOSTS_PATH, get(list_hosts))
+        .route(PRESENCE_PATH, post(presence))
         .route(USAGE_PATH, get(usage))
+        .route(ACCOUNT_PATH, delete(delete_account))
         .route("/v1/hosts/{host_id}/tickets", post(create_ticket))
         .route(CONTROL_PATH, get(control_socket))
         .route(RELAY_DEVICE_PATH, get(device_socket))
@@ -341,30 +386,55 @@ async fn enroll(
 
 async fn list_hosts(State(cloud): State<Arc<Cloud>>, headers: HeaderMap) -> Result<Json<Vec<HostInfo>>, ApiError> {
     let user_id = cloud.user(&headers).await?;
+    Ok(Json(cloud.registry.for_user(&user_id).into_iter().map(|h| host_info(&cloud, h)).collect()))
+}
+
+/// Presence for hosts a device knows by id, without an account. Host ids
+/// are random; an id that is not enrolled is left out.
+async fn presence(
+    State(cloud): State<Arc<Cloud>>,
+    Extension(Peer(peer)): Extension<Peer>,
+    headers: HeaderMap,
+    body: Result<Json<PresenceRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Vec<HostInfo>>, ApiError> {
+    cloud.device_request(&headers, peer)?;
+    let Json(PresenceRequest { host_ids }) = body.map_err(|_| ApiError::invalid("Malformed presence request"))?;
+    if host_ids.len() > MAX_PRESENCE_HOSTS {
+        return Err(ApiError::invalid("Too many hosts in one presence request"));
+    }
     Ok(Json(
-        cloud
-            .registry
-            .for_user(&user_id)
-            .into_iter()
-            .map(|h| HostInfo {
-                online: cloud.presence.is_online(&h.host_id),
-                last_seen_at: cloud.presence.last_seen(&h.host_id),
-                host_id: h.host_id,
-                name: h.name,
-                static_pubkey: h.static_pubkey,
-            })
+        host_ids
+            .iter()
+            .filter(|id| valid_host_id(id))
+            .filter_map(|id| cloud.registry.get(id))
+            .map(|h| host_info(&cloud, h))
             .collect(),
     ))
+}
+
+fn host_info(cloud: &Cloud, h: HostRecord) -> HostInfo {
+    HostInfo {
+        online: cloud.presence.is_online(&h.host_id),
+        last_seen_at: cloud.presence.last_seen(&h.host_id),
+        host_id: h.host_id,
+        name: h.name,
+        static_pubkey: h.static_pubkey,
+    }
 }
 
 async fn usage(State(cloud): State<Arc<Cloud>>, headers: HeaderMap) -> Result<Json<UsageResponse>, ApiError> {
     let user_id = cloud.user(&headers).await?;
     let _ = tokio::time::timeout(USAGE_LOAD_TIMEOUT, cloud.usage.load(&user_id)).await;
-    let Some(account) = cloud.usage.account(&user_id) else {
-        return Ok(Json(UsageResponse { plan: None, period: None }));
+    Ok(Json(usage_of(&cloud, &user_id)))
+}
+
+/// The account's plan and usage this period, as loaded.
+fn usage_of(cloud: &Cloud, user_id: &str) -> UsageResponse {
+    let Some(account) = cloud.usage.account(user_id) else {
+        return UsageResponse { plan: None, period: None };
     };
     let usage = |used, limit| ChannelUsage { used, limit };
-    Ok(Json(UsageResponse {
+    UsageResponse {
         plan: Some(PlanInfo { id: account.plan_id.clone(), name: account.plan_name.clone() }),
         period: Some(UsagePeriod {
             period_start: account.period_start,
@@ -374,35 +444,121 @@ async fn usage(State(cloud): State<Arc<Cloud>>, headers: HeaderMap) -> Result<Js
                 total: usage(account.total(), account.limits.total),
             },
         }),
-    }))
+    }
 }
 
+/// Delete the account: its hosts first (closing their control connections),
+/// then the account in the store. Both steps are idempotent, so a failed
+/// deletion is retried by asking again.
+async fn delete_account(State(cloud): State<Arc<Cloud>>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    let user_id = cloud.user(&headers).await?;
+    if !cloud.usage.can_delete() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "account_deletion_unavailable",
+            "This Zwiim Cloud cannot delete accounts",
+        ));
+    }
+    let removed = cloud.registry.remove_user(&user_id).map_err(|e| {
+        tracing::error!("[cloud] registry write failed: {e}");
+        ApiError::internal()
+    })?;
+    for host_id in &removed {
+        cloud.presence.remove(host_id);
+    }
+    cloud.usage.delete_account(&user_id).await.map_err(|e| {
+        tracing::warn!("[cloud] account deletion failed: {e}");
+        ApiError::internal()
+    })?;
+    tracing::info!(hosts = removed.len(), "[cloud] account deleted");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A ticket for `host_id`. With an account token: one of the account's
+/// hosts, as always. Without one: a device the host itself says yes to,
+/// asked now over its control connection; the relay then counts against the
+/// host owner's account.
 async fn create_ticket(
     State(cloud): State<Arc<Cloud>>,
     Path(host_id): Path<String>,
+    Extension(Peer(peer)): Extension<Peer>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<TicketResponse>, ApiError> {
-    let user_id = cloud.user(&headers).await?;
+    let account = headers.contains_key("authorization");
+    let user_id = match account {
+        true => Some(cloud.user(&headers).await?),
+        false => {
+            cloud.device_request(&headers, peer)?;
+            None
+        }
+    };
     // Clients before relay channels send no body.
-    let TicketRequest { channel } = match body.is_empty() {
+    let request: TicketRequest = match body.is_empty() {
         true => TicketRequest::default(),
         false => serde_json::from_slice(&body).map_err(|_| ApiError::invalid("Malformed ticket request"))?,
     };
-    // Someone else's host is indistinguishable from no host.
-    if !cloud.registry.get(&host_id).is_some_and(|h| h.user_id == user_id) {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "not_found", "Host not found"));
-    }
-    if !cloud.presence.is_online(&host_id) {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "host_offline", "The host is offline"));
-    }
+    let channel = request.channel;
+    let user_id = match user_id {
+        Some(user_id) => {
+            // Someone else's host is indistinguishable from no host.
+            if !cloud.registry.get(&host_id).is_some_and(|h| h.user_id == user_id) {
+                return Err(host_not_found());
+            }
+            if !cloud.presence.is_online(&host_id) {
+                return Err(host_offline());
+            }
+            user_id
+        }
+        None => device_ticket_owner(&cloud, &host_id, request).await?,
+    };
     let _ = tokio::time::timeout(USAGE_LOAD_TIMEOUT, cloud.usage.load(&user_id)).await;
     if let Some(quota) = cloud.usage.blocked(&user_id, channel) {
         return Err(ApiError::quota_exceeded(quota));
     }
+    let usage = (!account).then(|| usage_of(&cloud, &user_id));
     let ttl = cloud.timing.ticket_ttl;
     let ticket = cloud.tickets.issue(Ticket { host_id, user_id, channel }, ttl).ok_or_else(ApiError::busy)?;
-    Ok(Json(TicketResponse { ticket, expires_at: hub::unix_now() + ttl.as_secs() }))
+    Ok(Json(TicketResponse { ticket, expires_at: hub::unix_now() + ttl.as_secs(), usage }))
+}
+
+/// A device without an account: ask the host, and on yes, the account the
+/// relay counts against (the host's owner). A slow host is `host_offline`,
+/// never a refusal, so a device does not forget a host that still trusts it.
+async fn device_ticket_owner(cloud: &Cloud, host_id: &str, request: TicketRequest) -> Result<String, ApiError> {
+    let (device_pubkey, pairing_code_hash) = match (request.device_pubkey, request.pairing_code_hash) {
+        (Some(key), None) if decode_key(&key).is_some() => (Some(key), None),
+        (None, Some(hash)) if decode_key(&hash).is_some() => (None, Some(hash)),
+        _ => {
+            return Err(ApiError::invalid(
+                "Without an account token, name either a device_pubkey or a pairing_code_hash",
+            ))
+        }
+    };
+    let record = cloud.registry.get(host_id).ok_or_else(host_not_found)?;
+    if !cloud.presence.is_online(host_id) {
+        return Err(host_offline());
+    }
+    if !cloud.presence.can_authorize(host_id) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "host_outdated",
+            "This host's Zwiim is too old to let devices in without an account; update it",
+        ));
+    }
+    match cloud.authorize(host_id, device_pubkey, pairing_code_hash).await {
+        Some(true) => Ok(record.user_id),
+        Some(false) => Err(ApiError::new(StatusCode::FORBIDDEN, "device_refused", "The host refused this device")),
+        None => Err(host_offline()),
+    }
+}
+
+fn host_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "not_found", "Host not found")
+}
+
+fn host_offline() -> ApiError {
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "host_offline", "The host is offline")
 }
 
 // ─── sockets ─────────────────────────────────────────────────────────────
@@ -452,8 +608,8 @@ async fn control(cloud: Arc<Cloud>, mut ws: WebSocket) {
     if !send_json(&mut ws, &ControlFromCloud::Challenge { nonce: nonce.clone() }).await {
         return;
     }
-    let host_id = match hello(&cloud, &mut ws).await {
-        Ok(ControlFromHost::Auth { host_id, signature }) => {
+    let (host_id, authorize) = match hello(&cloud, &mut ws).await {
+        Ok(ControlFromHost::Auth { host_id, signature, features }) => {
             let authentic = valid_host_id(&host_id)
                 && cloud.registry.get(&host_id).is_some_and(|record| {
                     cloud.host_signed(&record, &auth_message(&cloud.origin, &host_id, &nonce), &signature)
@@ -461,7 +617,7 @@ async fn control(cloud: Arc<Cloud>, mut ws: WebSocket) {
             if !authentic {
                 return close(ws, CLOSE_UNAUTHENTICATED, "unauthenticated").await;
             }
-            host_id
+            (host_id, features.iter().any(|f| f == FEATURE_AUTHORIZE))
         }
         Ok(_) => return close(ws, CLOSE_PROTOCOL, "malformed").await,
         Err((code, reason)) => return close(ws, code, reason).await,
@@ -469,7 +625,7 @@ async fn control(cloud: Arc<Cloud>, mut ws: WebSocket) {
 
     let conn = cloud.next_conn.fetch_add(1, Ordering::Relaxed);
     let (tx, mut rx) = mpsc::channel(CONTROL_QUEUE);
-    cloud.presence.connect(&host_id, conn, tx);
+    cloud.presence.connect(&host_id, conn, tx, authorize);
     tracing::info!(host_id = %host_id, "[cloud] host online");
     let mut shutdown = cloud.shutdown.clone();
     let (code, reason) = if !send_json(&mut ws, &ControlFromCloud::Ready).await {
@@ -487,6 +643,9 @@ async fn control(cloud: Arc<Cloud>, mut ws: WebSocket) {
                                 break (1000, "");
                             }
                         }
+                        Ok(ControlFromHost::Authorization { id, allowed }) => {
+                            cloud.authorizations.resolve(&host_id, &id, allowed);
+                        }
                         _ => break (CLOSE_PROTOCOL, "malformed"),
                     },
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
@@ -499,7 +658,8 @@ async fn control(cloud: Arc<Cloud>, mut ws: WebSocket) {
                             break (1000, "");
                         }
                     }
-                    // A newer connection from this host took over.
+                    // Its account was deleted, or a newer connection took over.
+                    None if cloud.registry.get(&host_id).is_none() => break (CLOSE_UNAUTHENTICATED, "unenrolled"),
                     None => break (CLOSE_REPLACED, "replaced"),
                 },
                 _ = tokio::time::sleep_until(deadline) => break (1001, "heartbeat timeout"),

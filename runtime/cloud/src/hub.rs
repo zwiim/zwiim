@@ -1,5 +1,6 @@
 //! In-memory, short-lived Cloud state: one-time tokens (enrollment tokens,
-//! connection tickets, rendezvous tokens) and host presence. Nothing here
+//! connection tickets, rendezvous tokens), host presence and devices waiting
+//! for their host's answer. Nothing here
 //! survives a restart, by design — hosts reconnect and devices ask again.
 
 use std::collections::HashMap;
@@ -8,10 +9,11 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::http::{HeaderMap, HeaderName};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::proto::ControlFromCloud;
 
@@ -69,6 +71,18 @@ pub fn client_key(ip: IpAddr) -> Option<IpAddr> {
         }
         v4 => v4,
     })
+}
+
+/// The address a request is limited under: the one the configured header
+/// names, when the Cloud sits behind a proxy that sets it, else the peer's.
+/// Only an operator who knows the proxy sets the header configures it: a
+/// client can send any header.
+pub fn client_ip(headers: &HeaderMap, peer: IpAddr, header: Option<&HeaderName>) -> Option<IpAddr> {
+    let forwarded = header
+        .and_then(|h| headers.get(h))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<IpAddr>().ok());
+    client_key(forwarded.unwrap_or(peer))
 }
 
 pub fn random_token(bytes: usize) -> String {
@@ -139,6 +153,8 @@ impl<T> OneTime<T> {
 struct Online {
     conn: u64,
     control: mpsc::Sender<ControlFromCloud>,
+    /// It answers [`ControlFromCloud::Authorize`].
+    authorize: bool,
 }
 
 /// Which hosts are connected, and when each was last heard from.
@@ -150,12 +166,13 @@ pub struct Presence {
 
 impl Presence {
     /// Mark `host_id` online on connection `conn`, replacing (and thereby
-    /// closing) any previous connection.
-    pub fn connect(&self, host_id: &str, conn: u64, control: mpsc::Sender<ControlFromCloud>) {
+    /// closing) any previous connection. `authorize`: it said it answers
+    /// [`ControlFromCloud::Authorize`].
+    pub fn connect(&self, host_id: &str, conn: u64, control: mpsc::Sender<ControlFromCloud>, authorize: bool) {
         self.online
             .lock()
             .unwrap()
-            .insert(host_id.to_string(), Online { conn, control });
+            .insert(host_id.to_string(), Online { conn, control, authorize });
         self.touch(host_id);
     }
 
@@ -174,6 +191,12 @@ impl Presence {
         }
     }
 
+    /// Forget `host_id`: dropping its control sender ends its connection.
+    pub fn remove(&self, host_id: &str) {
+        self.online.lock().unwrap().remove(host_id);
+        self.last_seen.lock().unwrap().remove(host_id);
+    }
+
     pub fn control(&self, host_id: &str) -> Option<mpsc::Sender<ControlFromCloud>> {
         self.online
             .lock()
@@ -182,12 +205,55 @@ impl Presence {
             .map(|o| o.control.clone())
     }
 
+    pub fn can_authorize(&self, host_id: &str) -> bool {
+        self.online.lock().unwrap().get(host_id).is_some_and(|o| o.authorize)
+    }
+
     pub fn is_online(&self, host_id: &str) -> bool {
         self.online.lock().unwrap().contains_key(host_id)
     }
 
     pub fn last_seen(&self, host_id: &str) -> Option<u64> {
         self.last_seen.lock().unwrap().get(host_id).copied()
+    }
+}
+
+/// Devices waiting for their host's answer to [`ControlFromCloud::Authorize`]:
+/// id → (host asked, where the answer goes). Ids are random and only sent to
+/// that host; an answer from another host is ignored.
+#[derive(Default)]
+pub struct Authorizations {
+    waiting: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
+}
+
+impl Authorizations {
+    /// Wait for `host_id`'s answer under a new id. `None` when too many wait.
+    pub fn open(&self, host_id: &str) -> Option<(String, oneshot::Receiver<bool>)> {
+        let mut waiting = self.waiting.lock().unwrap();
+        if waiting.len() >= MAX_OUTSTANDING {
+            waiting.retain(|_, (_, answer)| !answer.is_closed());
+            if waiting.len() >= MAX_OUTSTANDING {
+                return None;
+            }
+        }
+        let id = random_token(16);
+        let (answer, answered) = oneshot::channel();
+        waiting.insert(id.clone(), (host_id.to_string(), answer));
+        Some((id, answered))
+    }
+
+    /// `host_id` answers `id`.
+    pub fn resolve(&self, host_id: &str, id: &str, allowed: bool) {
+        let mut waiting = self.waiting.lock().unwrap();
+        if waiting.get(id).is_some_and(|(asked, _)| asked == host_id) {
+            if let Some((_, answer)) = waiting.remove(id) {
+                let _ = answer.send(allowed);
+            }
+        }
+    }
+
+    pub fn cancel(&self, id: &str) {
+        self.waiting.lock().unwrap().remove(id);
     }
 }
 
@@ -316,13 +382,35 @@ mod tests {
         let presence = Presence::default();
         let (a, _ra) = mpsc::channel(1);
         let (b, _rb) = mpsc::channel(1);
-        presence.connect("h", 1, a);
-        presence.connect("h", 2, b);
+        presence.connect("h", 1, a, false);
+        presence.connect("h", 2, b, true);
         presence.disconnect("h", 1);
         assert!(presence.is_online("h"));
         presence.disconnect("h", 2);
         assert!(!presence.is_online("h"));
         assert!(presence.last_seen("h").is_some());
+    }
+
+    #[test]
+    fn an_answer_counts_only_from_the_host_asked() {
+        let waiting = Authorizations::default();
+        let (id, mut answer) = waiting.open("a").unwrap();
+        waiting.resolve("b", &id, true);
+        assert!(answer.try_recv().is_err(), "another host cannot answer");
+        waiting.resolve("a", &id, true);
+        assert_eq!(answer.try_recv(), Ok(true));
+    }
+
+    #[test]
+    fn the_client_ip_header_is_used_only_when_configured() {
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-connecting-ip", "192.0.2.7".parse().unwrap());
+        let header = HeaderName::from_static("cf-connecting-ip");
+        assert_eq!(client_ip(&headers, peer, Some(&header)), Some("192.0.2.7".parse().unwrap()));
+        assert_eq!(client_ip(&headers, peer, None), None, "loopback peer, header not trusted");
+        let direct: IpAddr = "198.51.100.1".parse().unwrap();
+        assert_eq!(client_ip(&HeaderMap::new(), direct, Some(&header)), Some(direct), "no header: the peer");
     }
 
     #[test]

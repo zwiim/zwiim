@@ -7,9 +7,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { hostName } from "../account/hosts";
-import { useAccount } from "../app/account";
-import { useAccountHosts, useCurrentHost, useNow } from "../app/hooks";
+import { hostName } from "../host/paired";
+import { usePairedHosts, useCurrentHost, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import { connectionText, connectRail, connectStep, hostProblem, hostRowState } from "../host/status";
 import { currentHost } from "../services";
@@ -52,7 +51,6 @@ export function HostFrame({
   const { host, view, openError } = useCurrentHost();
   const now = useNow(view?.status === "reconnecting" && view.retryAt !== null);
   const [switching, setSwitching] = useState(false);
-  const { signOut } = useAccount();
   if (!host) return null;
   const name = hostName(host);
   const text = connectionText(view, now);
@@ -82,8 +80,6 @@ export function HostFrame({
           action={
             banner.action === "switch" ? (
               <Button kind="secondary" label="Switch" onPress={() => void currentHost.setMode("auto")} />
-            ) : banner.action === "sign_in" ? (
-              <Button kind="secondary" label={COPY.signIn} onPress={() => void signOut()} />
             ) : (
               <Button kind="secondary" label={COPY.retry} onPress={() => currentHost.retry()} />
             )
@@ -142,7 +138,7 @@ function HostSwitcher({ visible, onClose }: { visible: boolean; onClose(): void 
   const theme = useTheme();
   const nav = useRootNavigation();
   const current = useCurrentHost();
-  const { hosts, modes, unreachable, load } = useAccountHosts();
+  const { hosts, modes, load } = usePairedHosts();
   useEffect(() => {
     if (visible) void load();
   }, [visible, load]);
@@ -151,7 +147,7 @@ function HostSwitcher({ visible, onClose }: { visible: boolean; onClose(): void 
   return (
     <Sheet visible={visible} onClose={onClose}>
       <T variant="title">Hosts</T>
-      {unreachable ? <T color={theme.mut}>Can't reach Zwiim Cloud.</T> : hosts === null ? <SkeletonRows count={2} /> : null}
+      {hosts === null ? <SkeletonRows count={2} /> : null}
       <View style={styles.switcher}>
         {(hosts ?? []).map((h) => {
           const row = hostRowState(h, current, modes[h.host_id], now);
@@ -164,8 +160,7 @@ function HostSwitcher({ visible, onClose }: { visible: boolean; onClose(): void 
               dot={row.dot}
               onPress={() => {
                 onClose();
-                if (!h.paired) nav.navigate("Pair", { host: h });
-                else void currentHost.select(h);
+                void currentHost.select(h);
               }}
             />
           );

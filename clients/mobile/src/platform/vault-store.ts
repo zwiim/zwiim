@@ -8,7 +8,6 @@ import { decodeKey, devicePublicKey, encodeKey, type ConnectionMode, type HostLa
 import { normalizeHex } from "../appearance/color";
 import { DEFAULT_HIGHLIGHT } from "../ui/tokens";
 import type {
-  AccountSession,
   AppearanceChoice,
   AppearancePrefs,
   DeviceIdentity,
@@ -29,6 +28,7 @@ export interface Vault {
 }
 
 const IDENTITY = "device-identity";
+/** Kept by builds with phone sign-in; only deleted now. */
 const TOKEN = "account-token";
 const SESSION = "account-session";
 /** One item per pinned host; host ids are `[A-Za-z0-9_-]`, as item keys allow. */
@@ -86,7 +86,13 @@ export class VaultSecureStore implements SecureStore {
     if (!isHostId(hostId)) return null;
     const o = parse(await this.#vault.getItemAsync(pinKey(hostId)));
     if (!o || o.host_id !== hostId || !str(o.host_static_pubkey)) return null;
-    return { host_id: hostId, host_static_pubkey: o.host_static_pubkey, lan_endpoint: lanEndpoint(o.lan_endpoint) };
+    return {
+      host_id: hostId,
+      host_static_pubkey: o.host_static_pubkey,
+      lan_endpoint: lanEndpoint(o.lan_endpoint),
+      cloud_url: str(o.cloud_url) ? o.cloud_url : null,
+      name: str(o.name) ? o.name : null,
+    };
   }
 
   async pinHost(host: PinnedHost): Promise<void> {
@@ -97,6 +103,8 @@ export class VaultSecureStore implements SecureStore {
         host_id: host.host_id,
         host_static_pubkey: host.host_static_pubkey,
         lan_endpoint: host.lan_endpoint ?? null,
+        cloud_url: host.cloud_url ?? null,
+        name: host.name ?? null,
       }),
     );
   }
@@ -111,28 +119,9 @@ export class VaultSecureStore implements SecureStore {
     if (isHostId(hostId)) await this.#vault.deleteItemAsync(pinKey(hostId));
   }
 
-  async accountToken(): Promise<string | null> {
-    return this.#vault.getItemAsync(TOKEN);
-  }
-
-  async setAccountToken(token: string | null): Promise<void> {
-    if (token == null) await this.#vault.deleteItemAsync(TOKEN);
-    else await this.#vault.setItemAsync(TOKEN, token);
-  }
-
-  async accountSession(): Promise<AccountSession | null> {
-    const o = parse(await this.#vault.getItemAsync(SESSION));
-    if (!o || !str(o.user_id) || !str(o.refresh_token)) return null;
-    return { user_id: o.user_id, email: typeof o.email === "string" ? o.email : null, refresh_token: o.refresh_token };
-  }
-
-  async setAccountSession(session: AccountSession | null): Promise<void> {
-    if (session == null) await this.#vault.deleteItemAsync(SESSION);
-    else
-      await this.#vault.setItemAsync(
-        SESSION,
-        JSON.stringify({ user_id: session.user_id, email: session.email, refresh_token: session.refresh_token }),
-      );
+  async forgetAccount(): Promise<void> {
+    await this.#vault.deleteItemAsync(TOKEN);
+    await this.#vault.deleteItemAsync(SESSION);
   }
 }
 
@@ -140,6 +129,7 @@ const MODES = "connection-modes";
 const LAST_HOST = "last-host";
 const WORKSPACES = "workspaces";
 const FOLDED_GROUPS = "folded-groups";
+const PAIRED_HOSTS = "paired-hosts";
 const isWorkspaceId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 const isTheme = (v: unknown): v is ThemeChoice => v === "system" || v === "dark" || v === "light";
 const isMode = (v: unknown): v is ConnectionMode => v === "auto" || v === "local" || v === "cloud";
@@ -211,6 +201,22 @@ export class VaultPreferences implements Preferences, AppearancePrefs, LayoutPre
     if (group_ids.length) folded[hostId] = group_ids.filter(isWorkspaceId);
     else delete folded[hostId];
     await this.#vault.setItemAsync(FOLDED_GROUPS, JSON.stringify(folded));
+  }
+
+  /** Unreadable ids are left out; an unreadable list reads as never kept. */
+  async pairedHosts(): Promise<string[] | null> {
+    const raw = await this.#vault.getItemAsync(PAIRED_HOSTS);
+    if (raw == null) return null;
+    try {
+      const v: unknown = JSON.parse(raw);
+      return Array.isArray(v) ? v.filter((id): id is string => typeof id === "string" && isHostId(id)) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setPairedHosts(hostIds: readonly string[]): Promise<void> {
+    await this.#vault.setItemAsync(PAIRED_HOSTS, JSON.stringify(hostIds.filter(isHostId)));
   }
 
   /** Unreadable values read as the defaults: the phone's setting and the default highlight. */

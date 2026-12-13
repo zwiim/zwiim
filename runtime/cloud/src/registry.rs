@@ -80,12 +80,33 @@ impl Registry {
         let mut hosts = self.hosts.lock().unwrap();
         let mut next = hosts.clone();
         next.insert(record.host_id.clone(), record);
-        let mut list: Vec<_> = next.values().cloned().collect();
-        list.sort_by(|a, b| a.host_id.cmp(&b.host_id));
-        let raw = serde_json::to_vec_pretty(&Stored { v: VERSION, hosts: list })?;
-        write_atomic(&self.path, &raw)?;
+        self.save(&next)?;
         *hosts = next;
         Ok(())
+    }
+
+    /// Remove every host of `user_id`, persisting before it takes effect.
+    /// Returns the removed host ids, sorted.
+    pub fn remove_user(&self, user_id: &str) -> io::Result<Vec<String>> {
+        let mut hosts = self.hosts.lock().unwrap();
+        let mut removed: Vec<String> =
+            hosts.values().filter(|h| h.user_id == user_id).map(|h| h.host_id.clone()).collect();
+        if removed.is_empty() {
+            return Ok(removed);
+        }
+        removed.sort();
+        let mut next = hosts.clone();
+        next.retain(|_, h| h.user_id != user_id);
+        self.save(&next)?;
+        *hosts = next;
+        Ok(removed)
+    }
+
+    fn save(&self, hosts: &HashMap<String, HostRecord>) -> io::Result<()> {
+        let mut list: Vec<_> = hosts.values().cloned().collect();
+        list.sort_by(|a, b| a.host_id.cmp(&b.host_id));
+        let raw = serde_json::to_vec_pretty(&Stored { v: VERSION, hosts: list })?;
+        write_atomic(&self.path, &raw)
     }
 }
 
@@ -154,6 +175,23 @@ mod tests {
         }
         let raw = fs::read_to_string(data.join(FILE)).unwrap();
         assert!(!raw.contains("secret") && !raw.contains("token"), "{raw}");
+    }
+
+    #[test]
+    fn removing_an_account_removes_only_its_hosts_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(dir.path()).unwrap();
+        registry.put(record("h1", "alice")).unwrap();
+        registry.put(record("h2", "alice")).unwrap();
+        registry.put(record("h3", "bob")).unwrap();
+
+        assert_eq!(registry.remove_user("alice").unwrap(), ["h1", "h2"]);
+        assert!(registry.for_user("alice").is_empty());
+        assert_eq!(registry.remove_user("alice").unwrap(), Vec::<String>::new());
+
+        let reopened = Registry::open(dir.path()).unwrap();
+        assert!(reopened.for_user("alice").is_empty());
+        assert_eq!(reopened.get("h3"), Some(record("h3", "bob")));
     }
 
     #[test]

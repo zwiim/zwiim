@@ -22,7 +22,7 @@ import type { TerminalOutput } from "../src/state/terminal";
 import { LocalTransport } from "../src/transport/local";
 import { RelayTransport } from "../src/transport/relay";
 import type { KeyPairingInvitation, OpName, OpParams, OpResult } from "../src/types/protocol";
-import { b64url, jwt, MOCK_AGENT, node, TARGET, until } from "./it-support";
+import { answerNextPairing, b64url, jwt, MOCK_AGENT, node, TARGET, until } from "./it-support";
 
 // The SDK is typed for browsers; only this Node-run harness uses Node.
 declare const process: { env: Record<string, string | undefined> };
@@ -211,13 +211,16 @@ describe.skipIf(!enabled)("integration: SDK → Cloud relay → Noise → real h
     await cloudOnline();
     // The QR shown on the host, redeemed remotely: pairing crosses the relay.
     invitation = await local.request("device.pair_invite", {});
-    await pairThroughCloud({
-      cloud: cloud(),
-      invitation: parsePairingInvitation(JSON.stringify(invitation)),
-      deviceSecret: device.secret,
-      deviceId: "relay-it-device",
-      deviceName: "Relay IT",
-    });
+    await Promise.all([
+      pairThroughCloud({
+        cloud: cloud(),
+        invitation: parsePairingInvitation(JSON.stringify(invitation)),
+        deviceSecret: device.secret,
+        deviceId: "relay-it-device",
+        deviceName: "Relay IT",
+      }),
+      answerNextPairing(local),
+    ]);
   }, 120_000);
 
   afterAll(async () => {
@@ -246,6 +249,47 @@ describe.skipIf(!enabled)("integration: SDK → Cloud relay → Noise → real h
       pairThroughCloud({ cloud: cloud(), invitation, deviceSecret: other.secret, deviceId: "relay-it-other" }),
     ).rejects.toMatchObject({ code: "pairing_rejected" });
     expect((await local.request("device.list", {})).devices).toHaveLength(1);
+  });
+
+  it("pairs a device without an account: the owner allows it on the same four digits", async () => {
+    const invite = await local.request("device.pair_invite", {});
+    expect(invite).toMatchObject({ v: 3, cloud: `http://127.0.0.1:${cloudPort}` });
+    const phone = generateDeviceKeys();
+    // The phone asks the Cloud the invitation names, as the QR says.
+    const phoneCloud = new CloudClient({ url: `http://127.0.0.1:${proxyPort}`, devicePubkey: phone.publicKey });
+    const shown: string[] = [];
+    const [, request] = await Promise.all([
+      pairThroughCloud({
+        cloud: phoneCloud,
+        invitation: parsePairingInvitation(JSON.stringify(invite)),
+        deviceSecret: phone.secret,
+        deviceId: "relay-it-phone",
+        deviceName: "Phone",
+        onMatchCode: (c) => shown.push(c),
+      }),
+      answerNextPairing(local),
+    ]);
+    expect(request.match_code).toMatch(/^\d{4}$/);
+    expect(shown).toEqual([request.match_code]);
+    // Then it reaches the host by its key alone, and a denied one does not.
+    const { ticket } = await phoneCloud.ticket(invite.host_id);
+    expect(ticket).toBeTruthy();
+    const stranger = generateDeviceKeys();
+    const strangerCloud = new CloudClient({ url: `http://127.0.0.1:${proxyPort}`, devicePubkey: stranger.publicKey });
+    await expect(strangerCloud.ticket(invite.host_id)).rejects.toMatchObject({ code: "device_refused" });
+    const next = await local.request("device.pair_invite", {});
+    await expect(
+      Promise.all([
+        pairThroughCloud({
+          cloud: strangerCloud,
+          invitation: parsePairingInvitation(JSON.stringify(next)),
+          deviceSecret: stranger.secret,
+          deviceId: "relay-it-stranger",
+        }),
+        answerNextPairing(local, false),
+      ]),
+    ).rejects.toMatchObject({ code: "pairing_denied" });
+    await local.request("device.revoke", { device_id: "relay-it-phone" });
   });
 
   it("discovers the host through the Cloud, keyed as pairing pinned it", async () => {
