@@ -74,6 +74,17 @@ pub trait Store: Send + Sync {
     /// Add a batch and return every account in it the store knows, with its
     /// totals after the batch.
     fn add(&self, batch: Vec<Entry>) -> BoxFuture<'_, Result<Vec<Account>, String>>;
+    /// Delete the account and everything the store keeps for it. Deleting
+    /// an account that is already gone succeeds.
+    fn delete_account<'a>(&'a self, user_id: &'a str) -> BoxFuture<'a, Result<(), String>>;
+}
+
+/// Why an account could not be deleted.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeleteError {
+    /// This Cloud has no store, so it cannot delete accounts.
+    Unavailable,
+    Store(String),
 }
 
 /// The store's last answer for an account, with this period's usage
@@ -194,6 +205,18 @@ impl Usage {
         }
     }
 
+    /// Whether this Cloud can delete accounts: only with a store.
+    pub fn can_delete(&self) -> bool {
+        self.store.is_some()
+    }
+
+    /// Forget the account's counters and delete it from the store.
+    pub async fn delete_account(&self, user_id: &str) -> Result<(), DeleteError> {
+        let Some(store) = &self.store else { return Err(DeleteError::Unavailable) };
+        self.accounts.lock().unwrap().remove(user_id);
+        store.delete_account(user_id).await.map_err(DeleteError::Store)
+    }
+
     /// Send pending bytes to the store. On failure they stay pending.
     pub async fn sync(&self) {
         let Some(store) = &self.store else { return };
@@ -261,9 +284,11 @@ const ADD_SQL: &str = "select user_id::text, plan_id, plan_name, \
     control_used, browser_used, browser_limit, total_limit, control_rate \
     from public.add_relay_usage($1::jsonb)";
 
+const DELETE_SQL: &str = "select public.delete_account($1::text)";
+
 /// The usage store in Postgres (the hosted Cloud's Supabase project),
 /// reached as the `zwiim_cloud` role, which may only call
-/// `add_relay_usage` (`runtime/cloud/supabase/migrations/`). One connection,
+/// `add_relay_usage` and `delete_account` (`runtime/cloud/supabase/migrations/`). One connection,
 /// opened on first use and again after any failure.
 pub struct PgStore {
     config: tokio_postgres::Config,
@@ -316,7 +341,11 @@ impl PgStore {
         })
     }
 
-    async fn query(&self, batch: &serde_json::Value) -> Result<Vec<tokio_postgres::Row>, String> {
+    async fn query(
+        &self,
+        sql: &str,
+        params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+    ) -> Result<Vec<tokio_postgres::Row>, String> {
         let mut client = self.client.lock().await;
         let result = tokio::time::timeout(STORE_TIMEOUT, async {
             if client.as_ref().is_none_or(|c| c.is_closed()) {
@@ -328,7 +357,7 @@ impl PgStore {
                 });
                 *client = Some(fresh);
             }
-            client.as_ref().expect("connected").query(ADD_SQL, &[batch]).await
+            client.as_ref().expect("connected").query(sql, params).await
         })
         .await;
         match result {
@@ -375,8 +404,12 @@ impl Store for PgStore {
                     .map(|e| serde_json::json!({ "user_id": e.user_id, "channel": e.channel.as_str(), "bytes": e.bytes }))
                     .collect(),
             );
-            self.query(&batch).await?.iter().map(account_from_row).collect()
+            self.query(ADD_SQL, &[&batch]).await?.iter().map(account_from_row).collect()
         })
+    }
+
+    fn delete_account<'a>(&'a self, user_id: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { self.query(DELETE_SQL, &[&user_id]).await.map(drop) })
     }
 }
 
@@ -391,6 +424,7 @@ pub(crate) mod tests {
         users: Vec<String>,
         bytes: Mutex<HashMap<(String, Channel), u64>>,
         calls: Mutex<Vec<Vec<Entry>>>,
+        deleted: Mutex<Vec<String>>,
         down: AtomicBool,
         resets_at: u64,
         limits: PlanLimits,
@@ -407,6 +441,12 @@ pub(crate) mod tests {
         pub(crate) fn with_limits(users: &[&str], limits: PlanLimits) -> Arc<Self> {
             let resets_at = hub::unix_now() + 3600;
             Arc::new(Self { users: users.iter().map(|u| u.to_string()).collect(), resets_at, limits, ..Default::default() })
+        }
+        pub(crate) fn deleted(&self) -> Vec<String> {
+            self.deleted.lock().unwrap().clone()
+        }
+        pub(crate) fn set_down(&self, down: bool) {
+            self.down.store(down, Ordering::SeqCst);
         }
         pub(crate) fn stored(&self, user: &str, channel: Channel) -> u64 {
             *self.bytes.lock().unwrap().get(&(user.to_string(), channel)).unwrap_or(&0)
@@ -440,6 +480,19 @@ pub(crate) mod tests {
                         limits: self.limits,
                     })
                     .collect())
+            })
+        }
+
+        fn delete_account<'a>(&'a self, user_id: &'a str) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                if self.down.load(Ordering::SeqCst) {
+                    return Err("down".into());
+                }
+                let mut deleted = self.deleted.lock().unwrap();
+                if !deleted.iter().any(|u| u == user_id) {
+                    deleted.push(user_id.to_string());
+                }
+                Ok(())
             })
         }
     }
@@ -603,9 +656,10 @@ pub(crate) mod tests {
         assert_eq!(usage.blocked("a", Channel::Browser), None);
     }
 
-    /// Against a database with the migration applied, as the `zwiim_cloud`
+    /// Against a database with the migrations applied, as the `zwiim_cloud`
     /// role: `ZWIIM_CLOUD_TEST_DATABASE_URL` and an existing account in
     /// `ZWIIM_CLOUD_TEST_USER_ID`. Adds 5 control bytes to that account.
+    /// Deletes nothing: only an id that is no account is "deleted".
     #[tokio::test]
     #[ignore = "needs a Postgres with the usage migration"]
     async fn pg_store_adds_and_reads_back() {
@@ -621,5 +675,6 @@ pub(crate) mod tests {
         assert!(after[0].resets_at > after[0].period_start);
         let stranger = Entry { user_id: "not-a-uuid".into(), channel: Channel::Browser, bytes: 1 };
         assert!(store.add(vec![stranger]).await.unwrap().is_empty());
+        store.delete_account("not-a-uuid").await.unwrap();
     }
 }

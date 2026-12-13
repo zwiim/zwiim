@@ -16,7 +16,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::body::Bytes;
 use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -29,7 +29,7 @@ use crate::auth::{AuthConfig, AuthError, Verifier};
 use crate::hub::{self, OneTime, PerMinute, Presence, Rendezvous};
 use crate::proto::*;
 use crate::registry::{HostRecord, Registry};
-use crate::usage::{Store, Usage};
+use crate::usage::{DeleteError, Store, Usage};
 
 const MAX_BODY: usize = 16 * 1024;
 const CONTROL_QUEUE: usize = 64;
@@ -204,6 +204,7 @@ pub fn router(cloud: Arc<Cloud>) -> Router {
         .route(ENROLL_PATH, post(enroll))
         .route(HOSTS_PATH, get(list_hosts))
         .route(USAGE_PATH, get(usage))
+        .route(ACCOUNT_PATH, delete(delete_account))
         .route("/v1/hosts/{host_id}/tickets", post(create_ticket))
         .route(CONTROL_PATH, get(control_socket))
         .route(RELAY_DEVICE_PATH, get(device_socket))
@@ -377,6 +378,37 @@ async fn usage(State(cloud): State<Arc<Cloud>>, headers: HeaderMap) -> Result<Js
     }))
 }
 
+/// Delete the account: its hosts first (closing their control connections),
+/// then the account in the store. Both steps are idempotent, so a failed
+/// deletion is retried by asking again.
+async fn delete_account(State(cloud): State<Arc<Cloud>>, headers: HeaderMap) -> Result<StatusCode, ApiError> {
+    let user_id = cloud.user(&headers).await?;
+    if !cloud.usage.can_delete() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "account_deletion_unavailable",
+            "This Zwiim Cloud cannot delete accounts",
+        ));
+    }
+    let removed = cloud.registry.remove_user(&user_id).map_err(|e| {
+        tracing::error!("[cloud] registry write failed: {e}");
+        ApiError::internal()
+    })?;
+    for host_id in &removed {
+        cloud.presence.remove(host_id);
+    }
+    match cloud.usage.delete_account(&user_id).await {
+        Ok(()) => {}
+        Err(DeleteError::Unavailable) => return Err(ApiError::internal()),
+        Err(DeleteError::Store(e)) => {
+            tracing::warn!("[cloud] account deletion failed: {e}");
+            return Err(ApiError::internal());
+        }
+    }
+    tracing::info!(hosts = removed.len(), "[cloud] account deleted");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn create_ticket(
     State(cloud): State<Arc<Cloud>>,
     Path(host_id): Path<String>,
@@ -499,7 +531,8 @@ async fn control(cloud: Arc<Cloud>, mut ws: WebSocket) {
                             break (1000, "");
                         }
                     }
-                    // A newer connection from this host took over.
+                    // Its account was deleted, or a newer connection took over.
+                    None if cloud.registry.get(&host_id).is_none() => break (CLOSE_UNAUTHENTICATED, "unenrolled"),
                     None => break (CLOSE_REPLACED, "replaced"),
                 },
                 _ = tokio::time::sleep_until(deadline) => break (1001, "heartbeat timeout"),

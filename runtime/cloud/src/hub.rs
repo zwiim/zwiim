@@ -174,6 +174,12 @@ impl Presence {
         }
     }
 
+    /// Forget `host_id`: dropping its control sender ends its connection.
+    pub fn remove(&self, host_id: &str) {
+        self.online.lock().unwrap().remove(host_id);
+        self.last_seen.lock().unwrap().remove(host_id);
+    }
+
     pub fn control(&self, host_id: &str) -> Option<mpsc::Sender<ControlFromCloud>> {
         self.online
             .lock()

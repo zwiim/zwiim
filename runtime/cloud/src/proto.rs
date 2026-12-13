@@ -29,6 +29,9 @@ pub const HOSTS_PATH: &str = "/v1/hosts";
 /// `GET` with an account token: the account's plan and relay usage
 /// ([`UsageResponse`]).
 pub const USAGE_PATH: &str = "/v1/usage";
+/// `DELETE` with an account token: delete the account, its hosts and its
+/// usage. `204` when done, also when there was nothing left to delete.
+pub const ACCOUNT_PATH: &str = "/v1/account";
 /// The host's control socket.
 pub const CONTROL_PATH: &str = "/v1/hosts/control";
 /// The device's relay socket.

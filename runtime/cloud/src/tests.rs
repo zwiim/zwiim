@@ -108,6 +108,15 @@ impl TestCloud {
         (res.status().as_u16(), res.json().await.unwrap_or(Value::Null))
     }
 
+    async fn delete(&self, path: &str, bearer: Option<&str>) -> (u16, Value) {
+        let mut req = self.http.delete(format!("{}{path}", self.url));
+        if let Some(b) = bearer {
+            req = req.bearer_auth(b);
+        }
+        let res = req.send().await.unwrap();
+        (res.status().as_u16(), res.json().await.unwrap_or(Value::Null))
+    }
+
     async fn get(&self, path: &str, bearer: Option<&str>) -> (u16, Value) {
         let mut req = self.http.get(format!("{}{path}", self.url));
         if let Some(b) = bearer {
@@ -633,6 +642,65 @@ async fn usage_reports_the_plan_and_this_periods_bytes() {
     // An account the store does not know has no plan and no limits.
     let (status, body) = cloud.get(USAGE_PATH, Some(&jwt("bob"))).await;
     assert_eq!((status, body), (200, json!({"plan": null})));
+}
+
+// ─── account deletion ────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn deleting_the_account_removes_its_hosts_and_closes_them() {
+    let store = usage::tests::Fake::knowing(&["alice", "bob"]);
+    let cloud = TestCloud::start_with(fast(), Limits::default(), Some(store.clone())).await;
+    let (mine, theirs) = (FakeHost::new(), FakeHost::new());
+    mine.enroll(&cloud, "alice").await;
+    theirs.enroll(&cloud, "bob").await;
+    let mut control = mine.control(&cloud).await;
+    let usage = cloud.running.as_ref().unwrap().usage.clone();
+    usage.add("alice", Channel::Control, 20);
+
+    let (status, body) = cloud.delete(ACCOUNT_PATH, Some(&jwt("alice"))).await;
+    assert_eq!(status, 204, "{body}");
+    assert_eq!(store.deleted(), ["alice"]);
+    assert!(cloud.hosts("alice").await.is_empty());
+    assert_eq!(cloud.hosts("bob").await.len(), 1, "another account keeps its hosts");
+    assert_eq!(closed(&mut control).await, Some(CLOSE_UNAUTHENTICATED));
+    assert_eq!(usage.account("alice"), None, "its unsynced bytes are forgotten");
+
+    // The host can no longer come online.
+    let mut ws = cloud.ws(CONTROL_PATH).await;
+    let ControlFromCloud::Challenge { nonce } = recv_json(&mut ws).await else { panic!("no challenge") };
+    let sig = mine.key.sign(&auth_message(&cloud.url, &mine.host_id, &nonce));
+    send_json(&mut ws, &ControlFromHost::Auth { host_id: mine.host_id.clone(), signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()) })
+        .await;
+    assert_eq!(closed(&mut ws).await, Some(CLOSE_UNAUTHENTICATED));
+}
+
+#[tokio::test]
+async fn deleting_the_account_needs_a_token_and_a_store() {
+    let cloud = TestCloud::start(fast()).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    assert_eq!(cloud.delete(ACCOUNT_PATH, None).await.0, 401);
+
+    let (status, body) = cloud.delete(ACCOUNT_PATH, Some(&jwt("alice"))).await;
+    assert_eq!((status, &body["error"]["code"]), (503, &json!("account_deletion_unavailable")), "{body}");
+    assert_eq!(cloud.hosts("alice").await.len(), 1, "nothing removed");
+}
+
+#[tokio::test]
+async fn a_failed_deletion_can_be_asked_again() {
+    let store = usage::tests::Fake::knowing(&["alice"]);
+    let cloud = TestCloud::start_with(fast(), Limits::default(), Some(store.clone())).await;
+    FakeHost::new().enroll(&cloud, "alice").await;
+
+    store.set_down(true);
+    assert_eq!(cloud.delete(ACCOUNT_PATH, Some(&jwt("alice"))).await.0, 500);
+    assert!(store.deleted().is_empty());
+
+    store.set_down(false);
+    assert_eq!(cloud.delete(ACCOUNT_PATH, Some(&jwt("alice"))).await.0, 204);
+    assert_eq!(cloud.delete(ACCOUNT_PATH, Some(&jwt("alice"))).await.0, 204, "already gone");
+    assert_eq!(store.deleted(), ["alice"]);
+    assert!(cloud.hosts("alice").await.is_empty());
 }
 
 #[tokio::test]

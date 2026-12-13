@@ -39,10 +39,12 @@ All settings are in [Cloud settings](local-cloud.md#cloud-settings).
 Without a usage database the Cloud counts relay bytes in memory and limits
 nothing. To store usage and apply the plans' limits (browser design 15):
 
-1. Apply the migration in `runtime/cloud/supabase/migrations/` to the
-   Supabase project, with `supabase db push` or by pasting it into the SQL
-   editor. It adds the plans, usage tables and the `zwiim_cloud` role,
-   which can only call `add_relay_usage()`.
+1. Apply the migrations in `runtime/cloud/supabase/migrations/` to the
+   Supabase project, in order, with `supabase db push` or by pasting each
+   into the SQL editor. They add the plans, usage tables and the
+   `zwiim_cloud` role, which can only call `add_relay_usage()` and
+   `delete_account()`. Without a usage database the Cloud cannot delete
+   accounts: `DELETE /v1/account` answers 503.
 2. Give that role a login in the SQL editor. Generate the password on your
    machine and keep it out of the repository, issues and shell history:
    ```sql
