@@ -63,6 +63,7 @@ import {
 } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
+import { PairRequestPrompt } from "@/panels/PairRequestPrompt";
 import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
@@ -292,6 +293,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
       {choice.kind === "remote" && (
         <RemoteOffline bridge={bridge} hostId={choice.hostId} onLocal={() => choose(LOCAL)} onShown={setUnreachable} />
       )}
+      {/* Only this Mac's owner lets a device in. */}
+      {choice.kind === "local" && <PairRequestPrompt />}
       {splash && <SplashOver onDone={() => setSplash(false)} />}
       {pairDialog}
     </HostProvider>
