@@ -40,6 +40,7 @@ import { WorkspacesTab } from "./WorkspacesTab";
 import { HostFrame } from "./HostFrame";
 import { AppearanceSection } from "./appearance";
 import { ConnectorsGroup } from "./connectors";
+import { DeleteAccountButton } from "./DeleteAccount";
 import { InstructionsGroup } from "./instructions";
 import { LimitSheet } from "./LimitSheet";
 import { SessionsTab } from "./SessionsTab";
@@ -443,6 +444,10 @@ function HostTab() {
                 void signOut();
               }}
             />
+          </View>
+          <View style={[styles.divider, { backgroundColor: theme.line }]} />
+          <View style={styles.groupRow}>
+            <DeleteAccountButton />
           </View>
         </View>
 

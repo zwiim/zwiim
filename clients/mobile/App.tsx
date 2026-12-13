@@ -19,6 +19,7 @@ import { Geist_600SemiBold } from "@expo-google-fonts/geist/600SemiBold";
 import { GeistMono_400Regular } from "@expo-google-fonts/geist-mono/400Regular";
 import { GeistMono_500Medium } from "@expo-google-fonts/geist-mono/500Medium";
 import type { Account } from "./src/account/auth";
+import { deleteAccount } from "./src/account/delete";
 import { AccountScope, useAccount, type AccountContext } from "./src/app/account";
 import type { RootStack } from "./src/app/navigation";
 import { preferences, secureStore } from "./src/platform/native";
@@ -33,7 +34,7 @@ import { AgentUiScreen } from "./src/screens/AgentUiScreen";
 import { NewSessionScreen } from "./src/screens/NewSessionScreen";
 import { SessionScreen } from "./src/screens/SessionScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
-import { appearance, auth, currentHost, sideButton } from "./src/services";
+import { appearance, auth, cloud, currentHost, sideButton } from "./src/services";
 import { CONTENT_MAX_WIDTH } from "./src/ui/tokens";
 import { useScheme, useTheme } from "./src/ui/theme";
 
@@ -127,21 +128,23 @@ export default function App() {
     [signedOut],
   );
 
-  const scope = useMemo<AccountContext | null>(
-    () =>
-      account
-        ? {
-            account,
-            signedOut,
-            signOut: async () => {
-              // Pairings stay: signing in again reconnects without pairing.
-              void auth?.signOut();
-              signedOut();
-            },
-          }
-        : null,
-    [account, signedOut],
-  );
+  const scope = useMemo<AccountContext | null>(() => {
+    if (!account) return null;
+    const signOut = async () => {
+      // Pairings stay: signing in again reconnects without pairing.
+      void auth?.signOut();
+      signedOut();
+    };
+    return {
+      account,
+      signedOut,
+      signOut,
+      deleteAccount: async () => {
+        if (!cloud) throw new Error("Zwiim Cloud is not set up in this build");
+        await deleteAccount(cloud, signOut);
+      },
+    };
+  }, [account, signedOut]);
 
   const navTheme = useMemo(() => {
     const base = scheme === "light" ? DefaultTheme : DarkTheme;

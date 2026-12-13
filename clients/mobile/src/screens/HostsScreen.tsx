@@ -19,6 +19,7 @@ import { Check, Icon, ScanLine } from "../ui/icons";
 import { fonts, radius, space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { COPY, MS_PER_SECOND } from "../constants";
+import { DeleteAccountButton } from "./DeleteAccount";
 
 /** While setting up, how often to look for the Mac. */
 const SETUP_POLL_MS = 4000;
@@ -130,6 +131,7 @@ export function HostsScreen() {
             }}
           />
         </View>
+        <DeleteAccountButton />
       </ScrollView>
     </View>
   );
