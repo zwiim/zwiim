@@ -6,7 +6,7 @@
 
 import type { ActiveConnection, CloudHost, ConnectionMode } from "@zwiim/sdk";
 import type { PinnedHost, Preferences, SecureStore } from "../platform/capabilities";
-import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
+import { COPY, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
 export interface HostEntry {
   host_id: string;
@@ -137,12 +137,12 @@ export function hostMeta(
     case "lan":
       return "⌂ same network · paired";
     case "relay":
-      return "☁︎ via Zwiim Cloud · paired";
+      return COPY.viaCloudPaired;
     case "connecting":
       return "connecting…";
     case "reconnecting":
       return "reconnecting…";
   }
-  if (host.online) return mode === "local" ? "online · paired" : "☁︎ via Zwiim Cloud · paired";
+  if (host.online) return mode === "local" ? "online · paired" : COPY.viaCloudPaired;
   return host.last_seen_at ? `offline · last seen ${ago(host.last_seen_at, now)}` : "offline";
 }

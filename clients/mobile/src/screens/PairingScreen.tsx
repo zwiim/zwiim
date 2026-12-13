@@ -129,7 +129,7 @@ export function PairingScreen({
               <View style={styles.progress}>
                 {state.matchCode ? (
                   <>
-                    <T variant="headline">Click Allow on your Mac</T>
+                    <T variant="headline">{COPY.clickAllow}</T>
                     <T testID="pair-match-code" style={styles.matchCode}>
                       {state.matchCode}
                     </T>

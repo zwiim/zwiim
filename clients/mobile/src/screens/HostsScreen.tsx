@@ -131,7 +131,7 @@ function ConnectYourMac({ onScan }: { onScan(): void }) {
         <View style={[styles.checklist, { backgroundColor: theme.surface }]}>
           <SetupItem first mark="now" title="Open Zwiim on your Mac" meta="Settings → Devices → Pair a device" />
           <SetupItem mark="todo" title="Scan the pairing code" meta="it lasts 5 minutes" />
-          <SetupItem mark="todo" title="Click Allow on your Mac" meta="when it shows the same 4 digits as this phone" />
+          <SetupItem mark="todo" title={COPY.clickAllow} meta={COPY.sameDigits} />
         </View>
         <T variant="callout" color={theme.mut}>
           No account needed on this phone.

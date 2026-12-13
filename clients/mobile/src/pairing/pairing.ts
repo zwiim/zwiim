@@ -15,6 +15,7 @@ import {
 } from "@zwiim/sdk";
 import { rememberPaired, type HostEntry } from "../host/paired";
 import type { DeviceIdentity, Preferences, SecureStore } from "../platform/capabilities";
+import { COPY } from "../constants";
 
 /** This device's identity, made and kept on first use. */
 export async function ensureIdentity(store: SecureStore): Promise<DeviceIdentity> {
@@ -190,7 +191,7 @@ export function problemCopy(problem: PairingProblem, hostName: string): ProblemC
     case "denied":
       return {
         title: "Your Mac didn't allow this phone",
-        body: "Scan a new code, and click Allow on your Mac when it shows the same 4 digits as this phone.",
+        body: `Scan a new code, and click Allow on your Mac ${COPY.sameDigits}.`,
         action: "scan",
       };
     case "host_outdated":
