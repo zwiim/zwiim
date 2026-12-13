@@ -5,6 +5,7 @@
 //
 //   GET  /v1/hosts                  the account's hosts, with presence
 //   GET  /v1/usage                  the account's plan and relay usage
+//   DELETE /v1/account              delete the account and its hosts
 //   POST /v1/hosts/{id}/tickets     a single-use ticket to reach one
 //   POST /v1/enrollments            a single-use host enrollment token
 //   WS   /v1/relay/device           {"type":"device","ticket"} → {"type":"ready"} → binary
@@ -235,6 +236,14 @@ export class CloudClient {
   }
 
   /**
+   * Delete the account, its hosts on the Cloud and its usage. Signing out
+   * is the caller's. Asking again after a failure is safe.
+   */
+  async deleteAccount(): Promise<void> {
+    await this.call("DELETE", "/v1/account");
+  }
+
+  /**
    * A single-use ticket for one of the account's hosts, for a relay on
    * `channel`. `host_unknown` if the account has no such host;
    * `host_offline` if it is not connected; a `RelayQuotaError` at a limit
@@ -384,7 +393,7 @@ export class CloudClient {
   }
 
   private async call(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     path: string,
     hostScoped = false,
     json?: unknown,

@@ -262,6 +262,24 @@ describe("Cloud usage and limits", () => {
     expect(await cloudAnswering(200, { plan: null }).usage()).toEqual({ plan: null });
     await expect(cloudAnswering(200, []).usage()).rejects.toMatchObject({ code: "invalid_response" });
   });
+
+  it("deletes the account with DELETE /v1/account", async () => {
+    const sent: { method?: string; path: string; auth: string | null }[] = [];
+    const cloud = (status: number, body: string) =>
+      new CloudClient({
+        url: "https://cloud.test",
+        accessToken: "t",
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          sent.push({ method: init?.method, path: new URL(String(input)).pathname, auth: new Headers(init?.headers).get("authorization") });
+          return new Response(body || null, { status });
+        }) as typeof fetch,
+      });
+    await expect(cloud(204, "").deleteAccount()).resolves.toBeUndefined();
+    expect(sent).toEqual([{ method: "DELETE", path: "/v1/account", auth: "Bearer t" }]);
+    const unavailable = JSON.stringify({ error: { code: "account_deletion_unavailable", message: "m" } });
+    await expect(cloud(503, unavailable).deleteAccount()).rejects.toMatchObject({ code: "cloud_unavailable" });
+    await expect(cloud(401, "").deleteAccount()).rejects.toMatchObject({ code: "unauthenticated" });
+  });
 });
 
 describe("relay connection", () => {
