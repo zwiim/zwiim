@@ -251,11 +251,26 @@ export interface HostOwnedDetails {
  * address; the device pins `host_static_pubkey`.
  */
 export interface KeyPairingInvitation {
-  v: 2;
+  /** 3 (revision 67) adds `cloud`. */
+  v: 2 | 3;
   host_id: string;
   host_static_pubkey: string;
   code: string;
   expires_at: string;
+  /** The origin of the Cloud the host is enrolled with, if it is. */
+  cloud?: string;
+}
+
+/** Revision 67: a device waiting for the owner's Allow. */
+export interface PairRequest {
+  request_id: string;
+  device_id: string;
+  device_name: string;
+  /** Four digits the device shows too; null for a pairing without a handshake. */
+  match_code: string | null;
+  requested_at: string;
+  /** Another device also presented this request's code: warn before allowing. */
+  reused: boolean;
 }
 
 /** A device the host trusts, or has revoked. */
@@ -2300,6 +2315,13 @@ export type HostFeedEvent = { seq: number } & (
    */
   | { type: "connector.updated"; payload: { connector: Connector } }
   /**
+   * Revision 67: a device asks to be trusted (new, or `reused` turned on).
+   * Not in the snapshot; `device.pair_requests` is the truth.
+   */
+  | { type: "device.pair_requested"; payload: { request: PairRequest } }
+  /** Revision 67: a pairing request ended (answered, timed out or gone). */
+  | { type: "device.pair_resolved"; payload: { request_id: string; allowed: boolean } }
+  /**
    * Revision 62: Node or uv downloading for Zwiim (`connector.runtime.install`),
    * as it goes and when it ends (`ready`, `paused`, or `missing` with `error`).
    * When one becomes `ready`, list the connectors again. Not in the snapshot.
@@ -3902,6 +3924,10 @@ export interface Operations {
   ];
   "device.list": [Record<string, never>, { devices: DeviceInfo[] }];
   "device.revoke": [{ device_id: string }, Record<string, never>];
+  /** Revision 67, host only: devices waiting for the owner's Allow, oldest first. */
+  "device.pair_requests": [Record<string, never>, { requests: PairRequest[] }];
+  /** Revision 67, host only: Allow or Deny a waiting device. */
+  "device.pair_answer": [{ request_id: string; allow: boolean }, Record<string, never>];
   /** Local host authority only: what a trusted device may do with the Host browser. */
   "device.update": [{ device_id: string; browser_access: BrowserAccess }, Record<string, never>];
   /** Local host authority only: enroll this host with a Zwiim Cloud. */
@@ -4111,6 +4137,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "session.respond",
   "device.pair",
   "device.revoke",
+  "device.pair_answer",
   "cloud.enroll",
   "workspace.clone",
   "workspace.clone_cancel",

@@ -6,6 +6,7 @@
 import { x25519 } from "@noble/curves/ed25519.js";
 import { ZwiimClientError } from "../src/client/errors";
 import { encodeKey } from "../src/remote/keys";
+import { pairingCodeHash, pairingMatchCode } from "../src/remote/pairing";
 import { concatBytes, respond, type CipherState } from "../src/remote/noise";
 import { decodeEnvelope, tunnelPrologue, type ByteChannel, type Envelope } from "../src/remote/tunnel";
 import type { EventChannel } from "../src/transport/transport";
@@ -93,11 +94,22 @@ class HostTunnel {
       return this.end(true);
     }
     this.devicePubkey = encodeKey(first.remoteStatic);
-    // A device pairing as it connects names a one-time code in its hello.
-    const ok =
-      first.payload.length > 0
-        ? this.host.redeem(this.devicePubkey, decoder.decode(first.payload))
-        : this.host.trusted.has(this.devicePubkey);
+    if (first.payload.length === 0) return this.verdict(first, this.host.trusted.has(this.devicePubkey));
+    // A device pairing as it connects names a one-time code in its hello;
+    // the owner then allows it, or not.
+    const devicePubkey = this.devicePubkey;
+    const hello = decoder.decode(first.payload);
+    const redeemed = this.host.redeem(hello);
+    if (!redeemed) return this.verdict(first, false);
+    const matchCode = pairingMatchCode(first.handshakeHash);
+    void this.host.ask({ ...redeemed, match_code: matchCode }).then((allowed) => {
+      if (allowed) this.host.trust(devicePubkey, redeemed);
+      this.verdict(first, allowed);
+    });
+  }
+
+  private verdict(first: ReturnType<typeof respond>, ok: boolean): void {
+    if (this.ended) return;
     const { message, session } = first.reply(encoder.encode(JSON.stringify({ ok })));
     this.channel.send(frame(message));
     if (!ok) return this.end(true);
@@ -220,46 +232,78 @@ export class FakeHost {
   readonly codes = new Map<string, number>();
   /** Devices paired by code: public key → device id and name. */
   readonly paired = new Map<string, { device_id: string; device_name: string | null }>();
+  /** The owner's answer to a pairing: at once, or held until `answer`. */
+  approval: "allow" | "deny" | "hold" = "allow";
+  /** Every pairing the owner was asked about. */
+  readonly asked: { device_id: string; device_name: string | null; match_code: string }[] = [];
+  private held: ((allowed: boolean) => void)[] = [];
+  /** A host from before the Cloud could ask it about devices. */
+  outdated = false;
   private nextCode = 0;
 
   constructor(readonly hostId = "host-1") {
     this.backend.handlers["host.hello"] = () => hello({ host_id: this.hostId });
   }
 
-  /** `device.pair_invite`: a v2 QR payload. */
-  invite(ttlMs = 300_000, now = Date.now()): KeyPairingInvitation {
+  /** `device.pair_invite`: the QR payload, v3 when it names a Cloud. */
+  invite(ttlMs = 300_000, now = Date.now(), cloud?: string): KeyPairingInvitation {
     const code = `code-${++this.nextCode}`;
     this.codes.set(code, now + ttlMs);
     return {
-      v: 2,
+      v: cloud ? 3 : 2,
       host_id: this.hostId,
       host_static_pubkey: this.publicKey,
       code,
       expires_at: new Date(now + ttlMs).toISOString(),
+      ...(cloud ? { cloud } : {}),
     };
   }
 
   /**
-   * Redeem a pairing hello for `pubkey`: the code is spent on any attempt.
-   * As the host, the answer is the pairing's alone, even for a trusted key.
+   * Redeem a pairing hello: the code is spent on any attempt. As the host,
+   * the answer is the pairing's alone, even for a trusted key.
    */
-  redeem(pubkey: string, hello: string): boolean {
+  redeem(hello: string): { device_id: string; device_name: string | null } | null {
     let pair: { code?: unknown; device_id?: unknown; device_name?: unknown } | undefined;
     try {
       pair = (JSON.parse(hello) as { pair?: typeof pair }).pair;
     } catch {
-      return false;
+      return null;
     }
-    if (!pair || typeof pair.code !== "string" || typeof pair.device_id !== "string") return false;
+    if (!pair || typeof pair.code !== "string" || typeof pair.device_id !== "string") return null;
     const expires = this.codes.get(pair.code);
     this.codes.delete(pair.code);
-    if (expires === undefined || expires <= Date.now()) return false;
+    if (expires === undefined || expires <= Date.now()) return null;
+    return { device_id: pair.device_id, device_name: typeof pair.device_name === "string" ? pair.device_name : null };
+  }
+
+  trust(pubkey: string, device: { device_id: string; device_name: string | null }): void {
     this.trusted.add(pubkey);
-    this.paired.set(pubkey, {
-      device_id: pair.device_id,
-      device_name: typeof pair.device_name === "string" ? pair.device_name : null,
-    });
-    return true;
+    this.paired.set(pubkey, device);
+  }
+
+  /** The owner is asked; the answer comes per `approval`. */
+  ask(request: { device_id: string; device_name: string | null; match_code: string }): Promise<boolean> {
+    this.asked.push(request);
+    if (this.approval !== "hold") return Promise.resolve(this.approval === "allow");
+    return new Promise((resolve) => this.held.push(resolve));
+  }
+
+  /** The owner answers the held pairings. */
+  answer(allowed: boolean): void {
+    for (const resolve of this.held.splice(0)) resolve(allowed);
+  }
+
+  /** The Cloud asks whether a device without an account may connect. */
+  authorizes(ask: { device_pubkey?: unknown; pairing_code_hash?: unknown }): boolean {
+    if (typeof ask.device_pubkey === "string" && ask.pairing_code_hash === undefined) {
+      return this.trusted.has(ask.device_pubkey);
+    }
+    if (typeof ask.pairing_code_hash === "string" && ask.device_pubkey === undefined) {
+      const now = Date.now();
+      return [...this.codes].some(([c, expires]) => expires > now && pairingCodeHash(c) === ask.pairing_code_hash);
+    }
+    return false;
   }
 
   accept(channel: ByteChannel): void {
@@ -302,7 +346,9 @@ export class FakeCloud {
   readonly relays: Relay[] = [];
   /** Every binary message the relay moved. */
   readonly relayed: Uint8Array[] = [];
-  readonly http: { method: string; path: string; authorization: string | null }[] = [];
+  readonly http: { method: string; path: string; authorization: string | null; body: unknown }[] = [];
+  /** A Cloud from before devices without an account. */
+  legacy = false;
   readonly hellos: string[] = [];
   down = false;
   /** While set, ticket requests wait for it. */
@@ -345,11 +391,36 @@ export class FakeCloud {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
     const authorization = new Headers(init?.headers).get("authorization");
-    this.http.push({ method, path: url.pathname, authorization });
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    this.http.push({ method, path: url.pathname, authorization, body });
     if (this.down) throw new TypeError("fetch failed");
     const json = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     const error = (status: number, code: string) => json(status, { error: { code, message: code } });
+    const ticketFor = /^\/v1\/hosts\/([^/]+)\/tickets$/.exec(url.pathname);
+    if (!authorization && !this.legacy && method === "POST" && url.pathname === "/v1/presence") {
+      const ids = (body as { host_ids: string[] }).host_ids;
+      return json(
+        200,
+        ids.flatMap((id) => {
+          const h = this.hosts.get(id);
+          return h
+            ? [{ host_id: id, name: h.name, static_pubkey: h.host.publicKey, online: h.online, last_seen_at: 1 }]
+            : [];
+        }),
+      );
+    }
+    if (!authorization && !this.legacy && method === "POST" && ticketFor) {
+      // A device without an account: the host decides.
+      const h = this.hosts.get(ticketFor[1]!);
+      if (!h) return error(404, "not_found");
+      if (!h.online) return error(503, "host_offline");
+      if (h.host.outdated) return error(409, "host_outdated");
+      if (!h.host.authorizes((body ?? {}) as object)) return error(403, "device_refused");
+      const ticket = `ticket-${++this.nextTicket}`;
+      this.tickets.set(ticket, h.host.hostId);
+      return json(200, { ticket, expires_at: 0, usage: { plan: null } });
+    }
     const user = this.accounts.get(authorization?.replace(/^Bearer /, "") ?? "");
     if (!user) return error(401, "unauthenticated");
     if (method === "GET" && url.pathname === "/v1/hosts") {

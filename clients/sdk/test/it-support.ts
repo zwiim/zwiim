@@ -3,6 +3,7 @@
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { encodeKey } from "../src/remote/keys";
+import type { OpName, OpParams, OpResult, PairRequest } from "../src/types/protocol";
 
 /** A Node module; the SDK itself is typed for browsers. */
 export const node = (m: string): Promise<any> => import(/* @vite-ignore */ m);
@@ -13,6 +14,23 @@ export async function until(cond: () => boolean | Promise<boolean>, ms = 20_000)
     if (Date.now() > end) throw new Error("timed out waiting");
     await new Promise((r) => setTimeout(r, 50));
   }
+}
+
+/**
+ * The owner at the host: answers the next device that asks to pair, and
+ * returns its request. `local` makes host-authority calls.
+ */
+export async function answerNextPairing(
+  local: { request<O extends OpName>(op: O, params: OpParams<O>): Promise<OpResult<O>> },
+  allow = true,
+): Promise<PairRequest> {
+  let request: PairRequest | undefined;
+  await until(async () => {
+    request = (await local.request("device.pair_requests", {})).requests[0];
+    return !!request;
+  });
+  await local.request("device.pair_answer", { request_id: request!.request_id, allow });
+  return request!;
 }
 
 export const text = (s: string) => new TextEncoder().encode(s);

@@ -1,13 +1,18 @@
-// The device side of Zwiim Cloud: account-authenticated host discovery,
-// connection tickets, and the relay socket. This is connectivity only —
-// nothing here carries Zwiim protocol content. The relay socket moves the
-// bytes of the Noise tunnel (`./tunnel`), which the Cloud cannot read.
+// The device side of Zwiim Cloud: host discovery, connection tickets, and
+// the relay socket. This is connectivity only — nothing here carries Zwiim
+// protocol content. The relay socket moves the bytes of the Noise tunnel
+// (`./tunnel`), which the Cloud cannot read.
 //
+// With an account token:
 //   GET  /v1/hosts                  the account's hosts, with presence
 //   GET  /v1/usage                  the account's plan and relay usage
 //   DELETE /v1/account              delete the account and its hosts
 //   POST /v1/hosts/{id}/tickets     a single-use ticket to reach one
 //   POST /v1/enrollments            a single-use host enrollment token
+// Without one (a device the host itself trusts, asked by the Cloud):
+//   POST /v1/hosts/{id}/tickets     {device_pubkey} or {pairing_code_hash}
+//   POST /v1/presence               {host_ids}: presence of hosts it knows
+// Either way:
 //   WS   /v1/relay/device           {"type":"device","ticket"} → {"type":"ready"} → binary
 
 import { ZwiimClientError } from "../client/errors";
@@ -30,6 +35,8 @@ export interface CloudTicket {
   ticket: string;
   /** Unix seconds. */
   expires_at: number;
+  /** Without an account: the host owner's plan and usage. */
+  usage?: CloudUsage;
 }
 
 /**
@@ -94,8 +101,13 @@ export interface EnrollmentToken {
 export interface CloudClientOptions {
   /** The Cloud origin: `https://…`, or `http://` on loopback only. */
   url: string;
-  /** The account's access token, or a function returning a current one. */
-  accessToken: string | (() => string | Promise<string>);
+  /**
+   * The account's access token, or a function returning a current one.
+   * Without one the client asks as a device the host trusts.
+   */
+  accessToken?: string | (() => string | Promise<string>);
+  /** Without an account: this device's X25519 public key, for its tickets. */
+  devicePubkey?: string;
   fetch?: typeof fetch;
   WebSocket?: WebSocketCtor;
   /** HTTP request timeout. */
@@ -205,6 +217,7 @@ export function prefetchTicket(cloud: CloudClient, hostId: string, now: () => nu
 export class CloudClient {
   readonly origin: string;
   private readonly accessToken: CloudClientOptions["accessToken"];
+  private readonly devicePubkey: string | undefined;
   private readonly fetchImpl: typeof fetch;
   private readonly WebSocketImpl: WebSocketCtor;
   private readonly timeoutMs: number;
@@ -213,10 +226,28 @@ export class CloudClient {
   constructor(options: CloudClientOptions) {
     this.origin = normalizeCloudUrl(options.url);
     this.accessToken = options.accessToken;
+    this.devicePubkey = options.devicePubkey;
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.WebSocketImpl = options.WebSocket ?? globalThis.WebSocket;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.dialTimeoutMs = options.dialTimeoutMs ?? DEFAULT_DIAL_TIMEOUT_MS;
+  }
+
+  /** It asks with an account token; else as a device its hosts trust. */
+  get hasAccount(): boolean {
+    return this.accessToken !== undefined;
+  }
+
+  /**
+   * Presence of hosts this device knows by id, without an account. Ids the
+   * Cloud has no host for are left out.
+   */
+  async presence(hostIds: string[]): Promise<CloudHost[]> {
+    const ids = hostIds.filter(isValidHostId);
+    if (ids.length === 0) return [];
+    const body = await this.call("POST", "/v1/presence", false, { host_ids: ids });
+    if (!Array.isArray(body)) throw new ZwiimClientError("invalid_response", "Malformed presence");
+    return body as CloudHost[];
   }
 
   /** The account's hosts and whether each is online. */
@@ -244,25 +275,33 @@ export class CloudClient {
   }
 
   /**
-   * A single-use ticket for one of the account's hosts, for a relay on
-   * `channel`. `host_unknown` if the account has no such host;
-   * `host_offline` if it is not connected; a `RelayQuotaError` at a limit
-   * of the account's plan. `signal` abandons the request.
+   * A single-use ticket for a host, for a relay on `channel`. With an
+   * account: one of the account's hosts. Without one: the Cloud asks the
+   * host whether it trusts this device (`devicePubkey`), or, pairing,
+   * whether the code that hashes to `pairingCodeHash` is live; then
+   * `device_refused` when it does not, `host_outdated` for a host too old
+   * to be asked. `host_unknown` if there is no such host; `host_offline` if
+   * it is not connected or did not answer; a `RelayQuotaError` at a limit of
+   * the (owner's) plan. `signal` abandons the request.
    */
   async ticket(
     hostId: string,
     channel: RelayChannel = "control",
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; pairingCodeHash?: string } = {},
   ): Promise<CloudTicket> {
     if (!isValidHostId(hostId)) throw new ZwiimClientError("host_unknown", "Not a host id");
-    // A control ticket sends no body, as before relay channels.
-    const body = (await this.call(
-      "POST",
-      `/v1/hosts/${hostId}/tickets`,
-      true,
-      channel === "control" ? undefined : { channel },
-      options.signal,
-    )) as CloudTicket;
+    let ask: object | undefined;
+    if (this.hasAccount) {
+      // A control ticket sends no body, as before relay channels.
+      ask = channel === "control" ? undefined : { channel };
+    } else if (options.pairingCodeHash) {
+      ask = { channel, pairing_code_hash: options.pairingCodeHash };
+    } else if (this.devicePubkey) {
+      ask = { channel, device_pubkey: this.devicePubkey };
+    } else {
+      throw new ZwiimClientError("invalid_input", "A ticket without an account names this device's key");
+    }
+    const body = (await this.call("POST", `/v1/hosts/${hostId}/tickets`, true, ask, options.signal)) as CloudTicket;
     if (typeof body?.ticket !== "string") {
       throw new ZwiimClientError("invalid_response", "Malformed ticket");
     }
@@ -389,7 +428,7 @@ export class CloudClient {
   }
 
   private async token(): Promise<string> {
-    return typeof this.accessToken === "function" ? await this.accessToken() : this.accessToken;
+    return typeof this.accessToken === "function" ? await this.accessToken() : (this.accessToken ?? "");
   }
 
   private async call(
@@ -399,7 +438,7 @@ export class CloudClient {
     json?: unknown,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const token = await this.token();
+    const token = this.hasAccount ? await this.token() : null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const abandon = () => controller.abort();
@@ -411,7 +450,7 @@ export class CloudClient {
         res = await this.fetchImpl(`${this.origin}${path}`, {
           method,
           headers: {
-            authorization: `Bearer ${token}`,
+            ...(token === null ? {} : { authorization: `Bearer ${token}` }),
             ...(json === undefined ? {} : { "content-type": "application/json" }),
           },
           ...(json === undefined ? {} : { body: JSON.stringify(json) }),
@@ -429,6 +468,10 @@ export class CloudClient {
       if (res.ok) return body;
       const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
       if (res.status === 401) {
+        // A Cloud from before devices without an account asks for one.
+        if (token === null) {
+          throw new ZwiimClientError("cloud_outdated", "This Zwiim Cloud needs an update to let this device in", 401);
+        }
         throw new ZwiimClientError("unauthenticated", "Zwiim Cloud refused the account token", 401);
       }
       if (hostScoped && res.status === 404) {

@@ -72,6 +72,18 @@ describe("Noise IK", () => {
     });
   });
 
+  it("gives both ends the same handshake hash after the first message", () => {
+    const device = generateDeviceKeys();
+    const hostSecret = x25519.utils.randomSecretKey();
+    const prologue = tunnelPrologue("host-1");
+    const init = initiate({ prologue, staticSecret: device.secret, remoteStatic: x25519.getPublicKey(hostSecret) });
+    const resp = respond({ prologue, staticSecret: hostSecret }, init.message);
+    expect(init.handshakeHash).toHaveLength(32);
+    expect(toHex(resp.handshakeHash)).toBe(toHex(init.handshakeHash));
+    // It is the hash so far, not the final one.
+    expect(toHex(init.readReply(resp.reply().message).session.handshakeHash)).not.toBe(toHex(init.handshakeHash));
+  });
+
   it("fails a reply from a host holding a different key", () => {
     const device = generateDeviceKeys();
     const hostSecret = x25519.utils.randomSecretKey();

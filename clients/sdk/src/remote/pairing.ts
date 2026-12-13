@@ -6,16 +6,41 @@
 // message; the host redeems the code for the key the device proves it holds,
 // and from then on trusts the device. The Cloud only relays the handshake.
 
+import { sha256 } from "@noble/hashes/sha2.js";
 import { ZwiimClientError } from "../client/errors";
 import type { KeyPairingInvitation } from "../types/protocol";
-import { isValidHostId, relayCloseError, type CloudClient } from "./cloud";
+import { isValidHostId, normalizeCloudUrl, relayCloseError, type CloudClient } from "./cloud";
 import { decodeKey, encodeKey } from "./keys";
 import { connectTunnel } from "./tunnel";
 
-const FIELDS = ["v", "host_id", "host_static_pubkey", "code", "expires_at"];
+const FIELDS = ["v", "host_id", "host_static_pubkey", "code", "expires_at", "cloud"];
 const MAX_CODE_LEN = 128;
 const MAX_DEVICE_ID_LEN = 64;
 const DEFAULT_TIMEOUT_MS = 30_000;
+/**
+ * A pairing without an account waits for the host's owner to allow it (the
+ * host waits 90 s), then for the handshake to finish.
+ */
+export const PAIRING_APPROVAL_WAIT_MS = 120_000;
+/** Domain separation for the match code; the host uses the same. */
+const MATCH_CODE_CONTEXT = new TextEncoder().encode("zwiim-pair-code");
+
+/** A one-time code's SHA-256, base64url: what a pairing ticket names it by. */
+export function pairingCodeHash(code: string): string {
+  return encodeKey(sha256(new TextEncoder().encode(code)));
+}
+
+/**
+ * The four digits both ends of a pairing show, from the Noise handshake hash
+ * after the device's first message. The owner allows the pairing only when
+ * the device in their hand shows the same; a device that copied the QR has a
+ * different handshake, so different digits.
+ */
+export function pairingMatchCode(handshakeHash: Uint8Array): string {
+  const digest = sha256(new Uint8Array([...MATCH_CODE_CONTEXT, ...handshakeHash]));
+  const n = ((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0;
+  return String(n % 10_000).padStart(4, "0");
+}
 
 const invalid = (message: string) => new ZwiimClientError("pairing_invalid", message);
 
@@ -65,7 +90,8 @@ function linkPayload(text: string): string {
 /**
  * Read a host's pairing invitation: the QR's JSON text, or a pairing link
  * that wraps it. Throws `pairing_invalid` for anything that is not exactly a
- * v2 invitation, and `pairing_expired` once its code has expired.
+ * v2 or v3 invitation (v3 adds the host's Cloud), and `pairing_expired` once
+ * its code has expired.
  */
 export function parsePairingInvitation(text: string, now: number = Date.now()): KeyPairingInvitation {
   if (isPairingLink(text)) text = linkPayload(text);
@@ -78,8 +104,18 @@ export function parsePairingInvitation(text: string, now: number = Date.now()): 
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid("This is not a Zwiim pairing code");
   const o = raw as Record<string, unknown>;
   if (Object.keys(o).some((k) => !FIELDS.includes(k))) throw invalid("This is not a Zwiim pairing code");
-  if (o.v !== 2) throw invalid("This pairing code is for a different version of Zwiim");
+  if (o.v !== 2 && o.v !== 3) throw invalid("This pairing code is for a different version of Zwiim");
   const { host_id, host_static_pubkey, code, expires_at } = o;
+  let cloud: string | undefined;
+  if (o.v === 3 && o.cloud !== undefined) {
+    try {
+      cloud = normalizeCloudUrl(typeof o.cloud === "string" ? o.cloud : "");
+    } catch {
+      throw invalid("The pairing code names an invalid Zwiim Cloud");
+    }
+  } else if (o.cloud !== undefined) {
+    throw invalid("This is not a Zwiim pairing code");
+  }
   if (typeof host_id !== "string" || !isValidHostId(host_id)) throw invalid("The pairing code names no valid host");
   if (typeof host_static_pubkey !== "string") throw invalid("The pairing code carries no host key");
   try {
@@ -95,7 +131,14 @@ export function parsePairingInvitation(text: string, now: number = Date.now()): 
   if (expires <= now) {
     throw new ZwiimClientError("pairing_expired", "This pairing code has expired. Show a new one on the host.");
   }
-  return { v: 2, host_id, host_static_pubkey, code, expires_at: expires_at as string };
+  return {
+    v: o.v,
+    host_id,
+    host_static_pubkey,
+    code,
+    expires_at: expires_at as string,
+    ...(cloud ? { cloud } : {}),
+  };
 }
 
 export interface PairThroughCloudOptions {
@@ -107,13 +150,17 @@ export interface PairThroughCloudOptions {
   deviceName?: string;
   timeoutMs?: number;
   now?: () => number;
+  /** Without an account: the four digits to show while the owner decides. */
+  onMatchCode?: (code: string) => void;
 }
 
 /**
- * Pair this device with the invitation's host through the Cloud relay. The
- * host must be one of the account's, enrolled with the key the QR pins. On
- * success the host trusts this device; pin `invitation.host_static_pubkey`
- * and connect with `RelayTransport`.
+ * Pair this device with the invitation's host through the Cloud relay. With
+ * an account, the host must be one of the account's, enrolled with the key
+ * the QR pins. Without one, the ticket names the code by its hash and the
+ * host's owner allows the pairing, comparing `onMatchCode`'s digits with
+ * theirs. On success the host trusts this device; pin
+ * `invitation.host_static_pubkey` and connect with `RelayTransport`.
  */
 export async function pairThroughCloud(options: PairThroughCloudOptions): Promise<void> {
   const { cloud, invitation, deviceSecret, deviceId } = options;
@@ -124,13 +171,16 @@ export async function pairThroughCloud(options: PairThroughCloudOptions): Promis
   if (!isValidDeviceId(deviceId)) throw new ZwiimClientError("invalid_input", "Invalid device id");
   const hostKey = decodeKey(invitation.host_static_pubkey);
 
-  const host = (await cloud.hosts()).find((h) => h.host_id === invitation.host_id);
-  if (!host) {
-    throw new ZwiimClientError("host_unknown", "This pairing code is for a host that is not in your account");
-  }
-  // The QR is the trust anchor; the Cloud's record must agree with it.
-  if (host.static_pubkey !== invitation.host_static_pubkey) {
-    throw invalid("This pairing code does not match the host registered to your account");
+  const account = cloud.hasAccount;
+  if (account) {
+    const host = (await cloud.hosts()).find((h) => h.host_id === invitation.host_id);
+    if (!host) {
+      throw new ZwiimClientError("host_unknown", "This pairing code is for a host that is not in your account");
+    }
+    // The QR is the trust anchor; the Cloud's record must agree with it.
+    if (host.static_pubkey !== invitation.host_static_pubkey) {
+      throw invalid("This pairing code does not match the host registered to your account");
+    }
   }
 
   const hello = new TextEncoder().encode(
@@ -138,7 +188,18 @@ export async function pairThroughCloud(options: PairThroughCloudOptions): Promis
       pair: { code: invitation.code, device_id: deviceId, device_name: options.deviceName ?? null },
     }),
   );
-  const { ticket } = await cloud.ticket(invitation.host_id);
+  let ticket: string;
+  try {
+    ({ ticket } = await cloud.ticket(invitation.host_id, "control", account ? {} : { pairingCodeHash: pairingCodeHash(invitation.code) }));
+  } catch (e) {
+    if (e instanceof ZwiimClientError && e.code === "device_refused") {
+      throw new ZwiimClientError(
+        "pairing_rejected",
+        "This pairing code was already used or has expired. Deny any request you don't recognise on the host, then show a new code.",
+      );
+    }
+    throw e;
+  }
   const channel = await cloud.dial(ticket);
   try {
     const tunnel = await connectTunnel(
@@ -147,14 +208,18 @@ export async function pairThroughCloud(options: PairThroughCloudOptions): Promis
         hostId: invitation.host_id,
         deviceSecret,
         hostStaticPubkey: hostKey,
-        timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeoutMs: options.timeoutMs ?? (account ? DEFAULT_TIMEOUT_MS : PAIRING_APPROVAL_WAIT_MS),
         hello,
+        onHandshakeHash: (hash) => options.onMatchCode?.(pairingMatchCode(hash)),
       },
       relayCloseError,
     );
     tunnel.close();
   } catch (e) {
     if (e instanceof ZwiimClientError && e.code === "device_refused") {
+      // Without an account the code was live when the ticket was given, so
+      // a refusal here is the owner's.
+      if (!account) throw new ZwiimClientError("pairing_denied", "The host's owner did not allow this device.");
       throw new ZwiimClientError(
         "pairing_rejected",
         "The host refused this pairing code. It may have expired or been used already; show a new one on the host.",
