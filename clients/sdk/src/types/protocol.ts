@@ -3971,6 +3971,8 @@ export interface Operations {
   ];
   /** Save the page as a PDF in the tab's downloads folder; the file's name. */
   "browser.tab.print": [{ tab_id: string }, { name: string }];
+  /** The finished files in the tab's downloads folder, newest first (revision 68). `tab_not_found`. */
+  "browser.downloads.list": [{ tab_id: string }, BrowserDownloads];
   /** Reload a session's tab whenever files in its worktree change, or stop; the tab. */
   "browser.tab.reload_on_save": [{ tab_id: string; on: boolean }, BrowserTab];
   "browser.tab.preview": [{ tab_id: string; preview: BrowserPreviewId | null }, BrowserTab];
@@ -4060,6 +4062,23 @@ export interface BrowserStep {
   /** The page the step left the tab on. */
   url: string;
   bytes: number;
+}
+
+/** A finished file in a browser tab's downloads folder. */
+export interface BrowserDownload {
+  name: string;
+  /** Bytes. */
+  size: number;
+  /** Last changed, in ms since the epoch. */
+  modified_ms: number;
+}
+
+/** `browser.downloads.list` (revision 68). */
+export interface BrowserDownloads {
+  /** The folder's path on the Host; empty for a paired device, or a tab with nowhere to save. */
+  folder: string;
+  /** Newest first, at most 100. */
+  files: BrowserDownload[];
 }
 
 /** `browser.login.get`: sites by name, such as `app.example.com`. */

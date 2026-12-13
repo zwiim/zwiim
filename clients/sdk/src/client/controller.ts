@@ -13,6 +13,7 @@ import type {
   AgentUiEvent,
   AgentType,
   BrowserEngine,
+  BrowserDownloads,
   BrowserTab,
   BrowserPreviewId,
   BrowserTabOwner,
@@ -1258,6 +1259,11 @@ export class HostController {
   /** Save the tab's page as a PDF in its downloads folder; the file's name. */
   async printBrowserTab(tab_id: string): Promise<string> {
     return (await this.client.request("browser.tab.print", { tab_id })).name;
+  }
+
+  /** The finished files in the tab's downloads folder, newest first. */
+  listBrowserDownloads(tab_id: string): Promise<BrowserDownloads> {
+    return this.client.request("browser.downloads.list", { tab_id });
   }
 
   /** Reload a session's tab whenever files in its worktree change (`on`), or stop. */

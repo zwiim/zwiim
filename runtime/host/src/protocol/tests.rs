@@ -150,6 +150,7 @@ const OPS: &[&str] = &[
     "browser.tab.navigate",
     "browser.tab.find",
     "browser.tab.print",
+    "browser.downloads.list",
     "browser.tab.drop",
     "browser.tab.pick",
     "browser.record.start",
@@ -7917,6 +7918,64 @@ async fn printing_a_missing_tab_is_not_found() {
 }
 
 #[tokio::test]
+async fn browser_downloads_list_the_tabs_folder_newest_first() {
+    let h = host(false).await;
+    let _fake = fake_browser(&h).await;
+    assert_eq!(
+        h.err("browser.downloads.list", json!({"tab_id": "nope"}))
+            .await,
+        (StatusCode::NOT_FOUND, "tab_not_found".into())
+    );
+    let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let tab = h
+        .ok(
+            "browser.tab.open",
+            json!({"owner": {"kind": "session", "session_id": sid}}),
+        )
+        .await;
+    let tab_id = tab["tab_id"].as_str().unwrap().to_string();
+    let own = std::path::Path::new(&h.wt)
+        .join(".zwiim/browser")
+        .join(&sid[..8]);
+    // The Mac learns its own folder, so this skips `ok`'s path check.
+    let list = || async {
+        let (status, body) = h
+            .call_as(HOST_TOKEN, "browser.downloads.list", json!({"tab_id": tab_id}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    // Nothing saved yet: the folder, and no files.
+    assert_eq!(list().await, json!({"folder": own, "files": []}));
+
+    std::fs::create_dir_all(own.join("sub")).unwrap();
+    for (name, secs) in [("old.csv", 1_000), ("new.pdf", 2_000), (".hidden", 3_000)] {
+        let path = own.join(name);
+        std::fs::write(&path, "abc").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+    let files = json!([
+        {"name": "new.pdf", "size": 3, "modified_ms": 2_000_000},
+        {"name": "old.csv", "size": 3, "modified_ms": 1_000_000},
+    ]);
+    assert_eq!(list().await, json!({"folder": own, "files": files}));
+
+    // A paired device sees what is there, never where on the Mac.
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, body) = h
+        .call_as(&device, "browser.downloads.list", json!({"tab_id": tab_id}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"folder": "", "files": files}));
+}
+
+#[tokio::test]
 async fn a_sessions_strict_site_list_is_kept_and_checked() {
     let h = host(false).await;
     let _fake = fake_browser(&h).await;
@@ -8415,6 +8474,7 @@ async fn a_device_reaches_its_sessions_tabs_by_its_browser_access() {
             json!({"tab_id": personal_id, "query": "a"}),
         ),
         ("browser.tab.print", json!({"tab_id": personal_id})),
+        ("browser.downloads.list", json!({"tab_id": personal_id})),
         (
             "browser.tab.drop",
             json!({"tab_id": personal_id, "x": 1, "y": 1, "workspace_id": h.workspace_id, "paths": ["a"]}),

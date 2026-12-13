@@ -1159,3 +1159,14 @@ describe("GitHub sign-in", () => {
     expect(MUTATING_OPS.has("github.auth_status")).toBe(false);
   });
 });
+
+describe("browser downloads", () => {
+  it("lists a tab's downloads, a read the SDK may retry", async () => {
+    const t = setup();
+    const listed = { folder: "/w/.zwiim/browser/ab12cd34", files: [{ name: "a.pdf", size: 3, modified_ms: 1 }] };
+    t.transport.handlers["browser.downloads.list"] = () => listed;
+    await expect(t.controller.listBrowserDownloads("tab-1")).resolves.toEqual(listed);
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.downloads.list", params: { tab_id: "tab-1" } });
+    expect(MUTATING_OPS.has("browser.downloads.list")).toBe(false);
+  });
+});

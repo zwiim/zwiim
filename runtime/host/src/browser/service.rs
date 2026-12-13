@@ -1763,6 +1763,24 @@ impl BrowserService {
         inner.networks.get(tab_id).map_or(0, NetworkRing::busy)
     }
 
+    /// Tab `tab_id`'s downloads folder, none for a lane's, and the files
+    /// finished in it, newest first.
+    pub async fn downloads(
+        &self,
+        tab_id: &str,
+    ) -> Result<(Option<std::path::PathBuf>, Vec<saving::SavedFile>), BrowserError> {
+        let info = self.tab(tab_id).await.ok_or_else(|| not_found(tab_id))?;
+        let Some(dir) = saving::folder_for(&self.db, &info.owner).await else {
+            return Ok((None, Vec::new()));
+        };
+        let in_flight: HashSet<String> = self.inner.lock().await.saving.keys().cloned().collect();
+        let listed = dir.clone();
+        let files = tokio::task::spawn_blocking(move || saving::list(&listed, &in_flight))
+            .await
+            .unwrap_or_default();
+        Ok((Some(dir), files))
+    }
+
     /// Where `owner`'s browser files go: its downloads folder.
     pub async fn files_folder(&self, owner: &TabOwner) -> Option<std::path::PathBuf> {
         saving::folder_for(&self.db, owner).await

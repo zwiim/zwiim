@@ -1030,7 +1030,16 @@ use serde::{Deserialize, Serialize};
 /// too, so they carry nothing else. A request carries the four digits the
 /// device shows (`match_code`). An enrolled host's pairing QR is version 3:
 /// it adds `cloud`, the origin of the Cloud the host is enrolled with.
-pub const PROTOCOL_REVISION: u32 = 67;
+///
+/// 68 (browser downloads list): `browser.downloads.list {tab_id}` returns
+/// `{folder, files: [{name, size, modified_ms}]}`, the finished files
+/// directly in the tab's downloads folder, newest first, at most 100 (no
+/// dot-files, folders or downloads still being written). `folder` is the
+/// folder's path for the Mac and empty for a paired device, which needs
+/// `view` browser access and sees only its sessions' tabs
+/// (`tab_not_found` otherwise); a tab with nowhere to save is `{folder: "",
+/// files: []}`.
+pub const PROTOCOL_REVISION: u32 = 68;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1500,6 +1509,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn the_browser_downloads_list_is_revision_68() {
+        // `browser.downloads.list`.
+        const _: () = assert!(PROTOCOL_REVISION >= 68);
     }
 
     #[test]

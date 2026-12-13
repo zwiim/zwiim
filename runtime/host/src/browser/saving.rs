@@ -10,6 +10,7 @@
 //! The engine saves each download under its guid and the Host gives it the
 //! page's file name once it is complete ([`free_name`]).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
@@ -24,6 +25,10 @@ const ROOT_KEY: &str = "browser_download_root";
 const SHORT_ID: usize = 8;
 /// Longest file name the Host gives a download, in characters.
 const MAX_NAME: usize = 200;
+/// Most files `browser.downloads.list` returns, the newest.
+const MAX_LISTED: usize = 100;
+/// What the engine names a download it is still writing.
+const PARTIAL_SUFFIX: &str = ".crdownload";
 
 /// The root folder the person chose, if any.
 pub async fn root(conn: &DatabaseConnection) -> Result<Option<PathBuf>, DbError> {
@@ -181,6 +186,52 @@ pub fn free_name(dir: &Path, suggested: &str) -> PathBuf {
     candidate
 }
 
+/// A finished file in a downloads folder.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SavedFile {
+    pub name: String,
+    /// Bytes.
+    pub size: u64,
+    /// Last changed, in ms since the epoch.
+    pub modified_ms: i64,
+}
+
+/// The files directly in `dir`, newest first, at most [`MAX_LISTED`]:
+/// never a dot-file, a folder, a link, or a download still being written
+/// (named by its guid in `saving`, or `.crdownload`).
+pub fn list(dir: &Path, saving: &HashSet<String>) -> Vec<SavedFile> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<SavedFile> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let partial = name.starts_with('.')
+                || name.ends_with(PARTIAL_SUFFIX)
+                || saving.contains(&name);
+            if partial {
+                return None;
+            }
+            let meta = e.metadata().ok()?;
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            Some(SavedFile {
+                name,
+                size: meta.len(),
+                modified_ms,
+            })
+        })
+        .collect();
+    files.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| a.name.cmp(&b.name)));
+    files.truncate(MAX_LISTED);
+    files
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +259,66 @@ mod tests {
         assert_eq!(free_name(dir.path(), "notes"), dir.path().join("notes"));
         std::fs::write(dir.path().join("notes"), "").unwrap();
         assert_eq!(free_name(dir.path(), "notes"), dir.path().join("notes (1)"));
+    }
+
+    #[test]
+    fn a_folder_lists_its_finished_files_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |secs: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let write = |name: &str, body: &str, secs: u64| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(at(secs))
+                .unwrap();
+        };
+        write("old.csv", "a,b", 1_000);
+        write("new.pdf", "%PDF-1", 2_000);
+        write(".DS_Store", "", 3_000);
+        write("half.zip.crdownload", "", 3_000);
+        write("6f1c2d3e-guid", "", 3_000);
+        std::fs::create_dir(dir.path().join("folder")).unwrap();
+        let saving = HashSet::from(["6f1c2d3e-guid".to_string()]);
+        assert_eq!(
+            list(dir.path(), &saving),
+            [
+                SavedFile {
+                    name: "new.pdf".into(),
+                    size: 6,
+                    modified_ms: 2_000_000
+                },
+                SavedFile {
+                    name: "old.csv".into(),
+                    size: 3,
+                    modified_ms: 1_000_000
+                },
+            ]
+        );
+        // A folder not made yet holds nothing.
+        assert!(list(&dir.path().join("gone"), &saving).is_empty());
+    }
+
+    #[test]
+    fn a_folder_lists_at_most_its_newest_hundred() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..(MAX_LISTED + 5) {
+            let path = dir.path().join(format!("f{i}"));
+            std::fs::write(&path, "").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + i as u64),
+                )
+                .unwrap();
+        }
+        let listed = list(dir.path(), &HashSet::new());
+        assert_eq!(listed.len(), MAX_LISTED);
+        assert_eq!(listed[0].name, format!("f{}", MAX_LISTED + 4));
     }
 
     #[test]

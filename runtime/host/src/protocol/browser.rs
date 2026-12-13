@@ -794,6 +794,28 @@ async fn download_location(state: &AppState) -> Result<Value, ZwiimError> {
     Ok(json!({ "root": root }))
 }
 
+/// `browser.downloads.list {tab_id}` → `{folder, files: [{name, size,
+/// modified_ms}]}`: the finished files in the tab's downloads folder, newest
+/// first, at most 100. A paired device gets an empty `folder`: the Mac's
+/// paths stay with it. A tab with nowhere to save is `{folder: "", files: []}`.
+pub async fn downloads_list(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<TabParams>,
+) -> ZResult<Value> {
+    let caller = Caller::of(&state, principal)
+        .await?
+        .needs(BrowserAccess::View)?;
+    let browser = service(&state).await?;
+    visible_tab(&browser, caller, &p.tab_id).await?;
+    let (folder, files) = browser.downloads(&p.tab_id).await?;
+    let folder = match (caller, folder) {
+        (Caller::Host, Some(dir)) => dir.to_string_lossy().into_owned(),
+        _ => String::new(),
+    };
+    Ok(Json(json!({ "folder": folder, "files": files })))
+}
+
 /// `browser.downloads.location` → `{root}`: the folder the person chose for
 /// browser downloads, or null for the default (design, decision 13).
 pub async fn downloads_location(Extension(state): Extension<Arc<AppState>>) -> ZResult<Value> {
