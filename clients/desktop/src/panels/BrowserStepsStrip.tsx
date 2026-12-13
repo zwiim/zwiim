@@ -2,14 +2,17 @@
 // tab (spec 7.4.2): one card per agent step, oldest on the left, a small
 // picture and a two-line caption each. ▶ plays the steps back over the page;
 // a card shows its moment, with "Back to live" to return. A replay only
-// draws pictures: it never sends input to the live page.
+// draws pictures: it never sends input to the live page. The cards fold away
+// under the header row, remembered on this computer.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { LoaderCircle, Pause, Play } from "lucide-react";
+import { ChevronDown, ChevronUp, LoaderCircle, Pause, Play } from "lucide-react";
 import type { BrowserStep, HostController } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useController, useHost } from "@/lib/host-context";
+import { browserStepsFolded, rememberBrowserStepsFolded } from "@/lib/prefs";
+import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 
 /** How long a replay shows each step (spec 7.4.2: about 1.1s). */
@@ -263,6 +266,7 @@ export function BrowserStepsStrip({
 }) {
   const row = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<number, HTMLDivElement>());
+  const folded = usePref(browserStepsFolded);
   const newest = steps.at(-1)?.seq ?? null;
   const selected = replay.view ?? newest;
   const at = steps.findIndex((s) => s.seq === selected);
@@ -332,42 +336,56 @@ export function BrowserStepsStrip({
             Back to live
           </button>
         )}
+        <Tooltip content={folded ? "Show the steps" : "Hide the steps"}>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="size-6"
+            aria-label={folded ? "Show the steps" : "Hide the steps"}
+            aria-expanded={!folded}
+            onClick={() => rememberBrowserStepsFolded(!folded)}
+          >
+            {folded ? <ChevronUp /> : <ChevronDown />}
+          </Button>
+        </Tooltip>
       </div>
-      <div
-        ref={row}
-        role="listbox"
-        // Always on screen, not a popup: Esc still closes the drawer around it.
-        data-standing=""
-        aria-label="Steps"
-        aria-orientation="horizontal"
-        className="flex gap-2 overflow-x-auto overscroll-x-contain px-2.5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        onScroll={(e) => {
-          if (more && e.currentTarget.scrollLeft < 8) onOlder();
-        }}
-        onKeyDown={(e) => {
-          const to: Record<string, number> = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: steps.length - 1 };
-          if (!(e.key in to)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          choose(to[e.key]);
-        }}
-      >
-        {steps.map((step) => (
-          <StepCard
-            key={step.seq}
-            ref={(n) => {
-              if (n) cards.current.set(step.seq, n);
-              else cards.current.delete(step.seq);
-            }}
-            sessionId={sessionId}
-            step={step}
-            when={since(steps, step)}
-            selected={step.seq === selected}
-            going={working && step.seq === newest}
-            onPick={() => replay.pick(step.seq)}
-          />
-        ))}
-      </div>
+      {!folded && (
+        <div
+          ref={row}
+          role="listbox"
+          // Always on screen, not a popup: Esc still closes the drawer around it.
+          data-standing=""
+          aria-label="Steps"
+          aria-orientation="horizontal"
+          className="flex gap-2 overflow-x-auto overscroll-x-contain px-2.5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          onScroll={(e) => {
+            if (more && e.currentTarget.scrollLeft < 8) onOlder();
+          }}
+          onKeyDown={(e) => {
+            const to: Record<string, number> = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: steps.length - 1 };
+            if (!(e.key in to)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            choose(to[e.key]);
+          }}
+        >
+          {steps.map((step) => (
+            <StepCard
+              key={step.seq}
+              ref={(n) => {
+                if (n) cards.current.set(step.seq, n);
+                else cards.current.delete(step.seq);
+              }}
+              sessionId={sessionId}
+              step={step}
+              when={since(steps, step)}
+              selected={step.seq === selected}
+              going={working && step.seq === newest}
+              onPick={() => replay.pick(step.seq)}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

@@ -10,6 +10,7 @@ have their own versions and are listed under Compatibility.
 
 ### Added
 - The phone needs no account: it pairs with a Mac by scanning its code, and the Mac's owner clicks Allow. Both screens show the same four digits, made from that pairing's own encrypted handshake, so a phone that copied the code from a photo is caught; a code scanned by a second phone warns on the Mac ("Another phone also scanned this code"). Removing a phone on the Mac cuts it off at once, through the Cloud too. The phone keeps its own list of paired Macs (long-press one to remove it), with presence from each Mac's Cloud, and a Mac's code names its Cloud, so the store app works with self-hosted Clouds. Phones already paired keep the Mac they opened last; any other Mac is scanned once more. The Cloud asks the Mac, per ticket, whether a phone may connect, and counts its traffic against the Mac owner's plan; it stores nothing new. The Cloud also gains `DELETE /v1/account` (the account, its hosts and its usage), for the desktop to use later.
+- The Browser tab's agent steps strip folds to its header row (the chevron at its right), keeping the step count, ▶ and Live; Zwiim remembers which.
 
 ### Changed
 - None.

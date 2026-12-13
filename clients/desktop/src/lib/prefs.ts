@@ -538,3 +538,12 @@ export function browserAutoOpen(): BrowserAutoOpen {
 export function rememberBrowserAutoOpen(value: BrowserAutoOpen): void {
   write("browser_auto_open", value);
 }
+
+/** Whether the Browser tab's agent steps strip is folded to its header row. */
+export function browserStepsFolded(): boolean {
+  return read<unknown>("browser_steps_folded", false) === true;
+}
+
+export function rememberBrowserStepsFolded(on: boolean): void {
+  write("browser_steps_folded", on);
+}
