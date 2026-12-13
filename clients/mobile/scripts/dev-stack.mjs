@@ -6,30 +6,29 @@
 // Starts the real `zwiim-cloud` (on loopback, with a random test JWT secret)
 // and `zwiim-host` (enrolled, one workspace, LAN access on), behind a
 // counting proxy in front of the Cloud. Then serves, once, a provisioning
-// document for the app's dev screen: the Cloud URL, a test account token, a
-// pairing invitation and the host's LAN endpoint. Open the printed link on
-// the simulator (or start Metro with it, as printed); the app pairs its own device key and runs its checks, and
-// reports them back here with how many times the Cloud was contacted
-// during each mode.
+// document for the app's dev screen: the Cloud URL, a pairing invitation and
+// the host's LAN endpoint. Open the printed link on the simulator (or start
+// Metro with it, as printed); the app pairs its own device key and runs its
+// checks, and reports them back here with how many times the Cloud was
+// contacted during each mode.
 //
-// It also stands in for the account (for the app's real sign-in → Hosts →
-// pairing flow): a loopback Supabase Auth that signs in one test user with
-// PKCE and hands out tokens this run's Cloud accepts, and a page with the
-// host's pairing QR (plus codes that must fail) to scan with the phone.
-// Start Metro with the printed `EXPO_PUBLIC_ZWIIM_*` variables for that.
+// For the app's real Hosts → pairing flow it serves a page with the host's
+// pairing QR (plus codes that must fail) to scan with the phone. The phone
+// has no account. This script stands in for the Mac's owner: it allows each
+// device that asks to pair and prints the four digits the phone should show
+// (--deny denies them instead).
 //
 // Options: --lan-address <ipv4>  the host's LAN address to hand out (default:
 //          this machine's first non-internal IPv4); --provision-host <ip>
 //          where the provisioning server listens (default 127.0.0.1);
 //          --once  exit after the first report (non-zero if a check failed);
-//          --keep  keep the temp directory; --token-ttl <s>  access token
-//          lifetime (default 3600; shorter exercises renewal).
+//          --keep  keep the temp directory; --deny  deny pairing requests.
 //
-// No real credentials are used: the account token is minted here, for a
-// Cloud that trusts only this run's random secret.
+// No real credentials are used: the host enrolls with an account token
+// minted here, for a Cloud that trusts only this run's random secret.
 
 import { spawn, execFileSync } from "node:child_process";
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -48,10 +47,6 @@ const TARGET = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..
 const USER = "mobile-dev-user";
 const HOST_TOKEN = randomBytes(16).toString("hex");
 const JWT_SECRET = randomBytes(32).toString("base64url");
-const USER_EMAIL = "mobile-dev@zwiim.test";
-/** Public by design, as a Supabase anon key is. */
-const ANON_KEY = `dev-anon-${randomBytes(8).toString("hex")}`;
-const TOKEN_TTL = Number(option("--token-ttl", "3600"));
 
 const b64 = (buf) => Buffer.from(buf).toString("base64url");
 function jwt(sub, ttl = 3600) {
@@ -204,7 +199,6 @@ const server = http.createServer((req, res) => {
     console.log("app fetched its provisioning");
     return reply(200, {
       cloud_url: `http://127.0.0.1:${proxyPort}`,
-      access_token: jwt(USER),
       invitation: JSON.stringify(invitation),
       lan: { address: lanIp, port: lanPort },
     });
@@ -229,7 +223,6 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (url.startsWith("/auth/v1/")) return auth(req, res, reply);
   if (req.method === "GET" && url.startsWith(`${secretPath}/pair`)) {
     void pairPage(new URL(url, "http://x").searchParams.get("case")).then(
       (html) => {
@@ -244,84 +237,25 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(provisionPort, provisionHost, r));
 
-// ─── the account: a stand-in Supabase Auth ─────────────────────────────────
-//
-// The same endpoints the app calls on a real project: `authorize` (here a
-// page with one "Continue" link, as a Google account chooser would be),
-// `token` with `grant_type=pkce` or `refresh_token`, and `logout`.
+// ─── the Mac's owner: answers each device asking to pair ────────────────────
 
-const AUTH_REDIRECT = "zwiim://auth-callback";
-/** code → its S256 challenge */
-const authCodes = new Map();
-const refreshTokens = new Set();
-
-function readJson(req) {
-  return new Promise((resolve) => {
-    let body = "";
-    req.on("data", (c) => (body += c));
-    req.on("end", () => {
-      try {
-        resolve(JSON.parse(body || "{}"));
-      } catch {
-        resolve(null);
+const answered = new Set();
+setInterval(() => {
+  hostOp("device.pair_requests").then(
+    ({ requests }) => {
+      for (const r of requests) {
+        if (answered.has(r.request_id)) continue;
+        answered.add(r.request_id);
+        const allow = !flag("--deny");
+        console.log(
+          `${r.device_name} asks to pair (code ${r.match_code ?? "none"}${r.reused ? ", code scanned twice" : ""}): ${allow ? "allowing" : "denying"}`,
+        );
+        void hostOp("device.pair_answer", { request_id: r.request_id, allow }).catch(() => {});
       }
-    });
-  });
-}
-
-function issueTokens() {
-  const refresh = randomBytes(16).toString("hex");
-  refreshTokens.add(refresh);
-  return {
-    access_token: jwt(USER, TOKEN_TTL),
-    token_type: "bearer",
-    expires_in: TOKEN_TTL,
-    refresh_token: refresh,
-    user: { id: USER, email: USER_EMAIL },
-  };
-}
-
-async function auth(req, res, reply) {
-  const url = new URL(req.url, "http://x");
-  if (req.method === "GET" && url.pathname === "/auth/v1/authorize") {
-    const q = url.searchParams;
-    if (q.get("provider") !== "google" || q.get("redirect_to") !== AUTH_REDIRECT || q.get("code_challenge_method") !== "s256" || !q.get("code_challenge")) {
-      return reply(400, { error: "bad authorize request" });
-    }
-    const code = randomBytes(12).toString("hex");
-    authCodes.set(code, q.get("code_challenge"));
-    console.log("sign-in page opened");
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    return res.end(
-      `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:18px system-ui;padding:32px">` +
-        `<p>Zwiim dev stack: sign in as <b>${USER_EMAIL}</b></p>` +
-        `<p><a id="continue" style="display:block;padding:16px;background:#111;color:#fff;text-align:center;border-radius:10px;text-decoration:none" href="${AUTH_REDIRECT}?code=${code}">Continue</a></p>`,
-    );
-  }
-  if (req.headers.apikey !== ANON_KEY) return reply(401, { error: "invalid apikey" });
-  if (req.method === "POST" && url.pathname === "/auth/v1/logout") {
-    console.log("signed out");
-    res.writeHead(204);
-    return res.end();
-  }
-  if (req.method !== "POST" || url.pathname !== "/auth/v1/token") return reply(404, {});
-  const body = await readJson(req);
-  const grant = url.searchParams.get("grant_type");
-  if (grant === "pkce") {
-    const challenge = authCodes.get(body?.auth_code);
-    authCodes.delete(body?.auth_code);
-    const expected = createHash("sha256").update(String(body?.code_verifier ?? "")).digest("base64url");
-    if (!challenge || challenge !== expected) return reply(400, { error: "invalid_grant" });
-    console.log("signed in");
-    return reply(200, issueTokens());
-  }
-  if (grant === "refresh_token") {
-    if (!refreshTokens.delete(body?.refresh_token)) return reply(400, { error: "invalid_grant" });
-    console.log("access token renewed");
-    return reply(200, issueTokens());
-  }
-  reply(400, { error: "unsupported_grant_type" });
-}
+    },
+    () => {},
+  );
+}, 500).unref();
 
 // ─── the host's pairing QR, and codes that must fail ───────────────────────
 
@@ -380,14 +314,12 @@ console.log(`host ${invitation.host_id}: LAN ${lanIp}:${lanPort}, Cloud (via cou
 console.log(`logs: ${root}`);
 console.log(`open on the simulator:\n  xcrun simctl openurl booted '${link}'`);
 console.log(`or start Metro with it:\n  EXPO_PUBLIC_ZWIIM_DEV_LINK='${link}' npx expo start --dev-client`);
-const authUrl = `http://127.0.0.1:${provisionPort}`;
 console.log(
-  `for the sign-in → Hosts → pairing flow, start Metro with:\n` +
-    `  EXPO_PUBLIC_ZWIIM_CLOUD_URL=http://127.0.0.1:${proxyPort} EXPO_PUBLIC_ZWIIM_SUPABASE_URL=${authUrl} ` +
-    `EXPO_PUBLIC_ZWIIM_SUPABASE_ANON_KEY=${ANON_KEY} npx expo start --dev-client`,
+  `for the Hosts → pairing flow, start Metro with:\n` +
+    `  EXPO_PUBLIC_ZWIIM_CLOUD_URL=http://127.0.0.1:${proxyPort} npx expo start --dev-client`,
 );
 console.log(`pairing QR page: http://${provisionHost}:${provisionPort}${secretPath}/pair`);
-console.log(`ports: cloud ${proxyPort}, auth+pair ${provisionPort} (on a device: adb reverse both)`);
+console.log(`ports: cloud ${proxyPort}, pairing page ${provisionPort} (on a device: adb reverse both)`);
 
 function shutdown(code = 0) {
   for (const p of procs) p.kill("SIGTERM");

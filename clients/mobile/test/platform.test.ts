@@ -131,11 +131,10 @@ describe("the host's reported LAN endpoint", () => {
 });
 
 describe("in-memory secure store", () => {
-  it("keeps the device identity, pinned hosts and account token", async () => {
+  it("keeps the device identity and pinned hosts", async () => {
     const store = new MemorySecureStore();
     expect(await store.deviceIdentity()).toBeNull();
     expect(await store.pinnedHost("host-1")).toBeNull();
-    expect(await store.accountToken()).toBeNull();
     const keys = generateDeviceKeys();
     await store.setDeviceIdentity({ device_id: "d1", keys });
     keys.secret.fill(0);
@@ -143,11 +142,7 @@ describe("in-memory secure store", () => {
     expect(stored?.device_id).toBe("d1");
     expect(stored?.keys.secret.some((b) => b !== 0)).toBe(true);
     await store.pinHost({ host_id: "host-1", host_static_pubkey: "pk" });
-    expect(await store.pinnedHost("host-1")).toEqual({ host_id: "host-1", host_static_pubkey: "pk" });
-    await store.setAccountToken("t");
-    expect(await store.accountToken()).toBe("t");
-    await store.setAccountToken(null);
-    expect(await store.accountToken()).toBeNull();
+    expect(await store.pinnedHost("host-1")).toEqual({ host_id: "host-1", host_static_pubkey: "pk", cloud_url: null, name: null });
   });
 
   it("does not expose its secrets as fields", () => {

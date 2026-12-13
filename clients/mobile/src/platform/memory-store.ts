@@ -1,5 +1,5 @@
 import type { HostLanEndpoint } from "@zwiim/sdk";
-import type { AccountSession, DeviceIdentity, PinnedHost, SecureStore } from "./capabilities";
+import type { DeviceIdentity, PinnedHost, SecureStore } from "./capabilities";
 
 /**
  * A `SecureStore` held in this process's memory only: nothing is written
@@ -9,8 +9,6 @@ import type { AccountSession, DeviceIdentity, PinnedHost, SecureStore } from "./
 export class MemorySecureStore implements SecureStore {
   #identity: DeviceIdentity | null = null;
   readonly #hosts = new Map<string, PinnedHost>();
-  #token: string | null = null;
-  #session: AccountSession | null = null;
 
   async deviceIdentity(): Promise<DeviceIdentity | null> {
     return this.#identity;
@@ -25,7 +23,12 @@ export class MemorySecureStore implements SecureStore {
   }
 
   async pinHost(host: PinnedHost): Promise<void> {
-    this.#hosts.set(host.host_id, { host_id: host.host_id, host_static_pubkey: host.host_static_pubkey });
+    this.#hosts.set(host.host_id, {
+      host_id: host.host_id,
+      host_static_pubkey: host.host_static_pubkey,
+      cloud_url: host.cloud_url ?? null,
+      name: host.name ?? null,
+    });
   }
 
   async setHostLanEndpoint(hostId: string, endpoint: HostLanEndpoint | null): Promise<void> {
@@ -37,19 +40,5 @@ export class MemorySecureStore implements SecureStore {
     this.#hosts.delete(hostId);
   }
 
-  async accountToken(): Promise<string | null> {
-    return this.#token;
-  }
-
-  async setAccountToken(token: string | null): Promise<void> {
-    this.#token = token;
-  }
-
-  async accountSession(): Promise<AccountSession | null> {
-    return this.#session;
-  }
-
-  async setAccountSession(session: AccountSession | null): Promise<void> {
-    this.#session = session && { ...session };
-  }
+  async forgetAccount(): Promise<void> {}
 }

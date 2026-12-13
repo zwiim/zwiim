@@ -11,7 +11,7 @@ import {
   type KeepAwakeStatus,
   type Reachability,
 } from "@zwiim/sdk";
-import { hostMeta, type HostEntry } from "../account/hosts";
+import { hostMeta, type HostEntry } from "./paired";
 import type { DotState, RailSegment } from "../ui/components";
 import type { ErrorInfo, HostConnectionView } from "./connection";
 import type { CurrentHostState } from "./current";
@@ -129,7 +129,7 @@ export type HostProblem =
    */
   | { kind: "update"; update: "app" | "host"; title: string; body: string }
   /** Under the Host bar, with its next step. */
-  | { kind: "banner"; text: string; action: "retry" | "switch" | "sign_in" };
+  | { kind: "banner"; text: string; action: "retry" | "switch" };
 
 export function hostProblem(
   view: HostConnectionView | null,
@@ -161,7 +161,7 @@ export function hostProblem(
     case undefined:
       return null;
     case "device_refused":
-      return { kind: "screen", title: `This phone was removed from ${name}`, body: "Pair again to reconnect." };
+      return { kind: "screen", title: `${name} removed this phone`, body: "Scan its code to pair again." };
     case "handshake_failed":
     case "host_identity_mismatch":
       return {
@@ -194,8 +194,10 @@ export function hostProblem(
     case "relay_quota_exceeded":
       // The account's total relay limit (browser design 15.6); its sheet says when it resets.
       return { kind: "banner", text: `Remote limit reached. On the same Wi-Fi as ${name}, everything works.`, action: "retry" };
-    case "unauthenticated":
-      return { kind: "banner", text: "Your sign-in has expired.", action: "sign_in" };
+    case "host_outdated":
+      return { kind: "banner", text: `Update Zwiim on ${name} to reach it from this phone away from home.`, action: "retry" };
+    case "cloud_outdated":
+      return { kind: "banner", text: `${name}'s Zwiim Cloud needs an update.`, action: "retry" };
     default:
       // Retryable failures show in the pill; a stopped connection needs a hand.
       return view.status === "reconnecting"

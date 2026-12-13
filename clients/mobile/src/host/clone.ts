@@ -12,7 +12,7 @@ import {
   type GithubRepo,
   type RepoRef,
 } from "@zwiim/sdk";
-import { ago } from "../account/hosts";
+import { ago } from "./paired";
 import { errorInfo } from "./connection";
 import { SIGN_IN_HERE } from "./github";
 import { BYTES_PER_KIB, MS_PER_SECOND } from "../constants";

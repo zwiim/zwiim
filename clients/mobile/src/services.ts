@@ -1,33 +1,22 @@
-// The app's single instances: the secure store, the account, the account's
-// Cloud, the host being controlled, the Appearance settings. Outside React state: screens call these, and secrets stay in the
-// store until a call needs them.
+// The app's single instances: the secure store, the host being controlled,
+// the Appearance settings. Outside React state: screens call these, and
+// secrets stay in the store until a call needs them. The phone has no
+// account: it reaches each Mac it paired with through that Mac's Cloud.
 
-import * as WebBrowser from "expo-web-browser";
+import { CloudClient } from "@zwiim/sdk";
 import { Appearance, Platform } from "react-native";
-import { AccountAuth } from "./account/auth";
 import { nativeScheme } from "./appearance/color";
 import { AppearanceStore } from "./appearance/store";
 import { config } from "./config";
 import { CurrentHost } from "./host/current";
-import { cloudFor, openHostConnection } from "./host/open";
+import { openHostConnection } from "./host/open";
+import type { PresenceSource } from "./host/paired";
 import { appInfo } from "./platform/app-info";
 import { lanDial, network, preferences, secureStore } from "./platform/native";
 import { SideButtonStore } from "./sessions/side-button";
 
-export const auth = config
-  ? new AccountAuth({
-      config: config.auth,
-      store: secureStore,
-      openAuthSession: (url, redirect) => WebBrowser.openAuthSessionAsync(url, redirect),
-    })
-  : null;
-
-export const accessToken = async (): Promise<string> => {
-  if (!auth) throw new Error("Sign-in is not set up in this build");
-  return auth.accessToken();
-};
-
-export const cloud = config ? cloudFor(config.cloudUrl, accessToken) : null;
+/** Presence of paired Macs from their Cloud: no account, by host id. */
+export const presence: PresenceSource = (url, ids) => new CloudClient({ url }).presence(ids);
 
 export const currentHost = new CurrentHost({
   store: secureStore,
@@ -38,7 +27,7 @@ export const currentHost = new CurrentHost({
     openHostConnection(
       secureStore,
       { hostId, cloudUrl: config?.cloudUrl ?? null, lanEndpoint: null },
-      { mode, dial: lanDial, accessToken, client: appInfo(Platform.OS), network },
+      { mode, dial: lanDial, client: appInfo(Platform.OS), network },
     ),
 });
 

@@ -6,6 +6,13 @@
 import type { CloudChannelUsage, CloudUsage } from "@zwiim/sdk";
 import { BYTES_PER_KIB, MS_PER_SECOND } from "../constants";
 
+/** The host owner's usage, as the last ticket to each host brought it (the phone has no account to ask). */
+const latest = new Map<string, CloudUsage>();
+export const relayUsage = {
+  get: (hostId: string): CloudUsage | null => latest.get(hostId) ?? null,
+  set: (hostId: string, usage: CloudUsage): void => void latest.set(hostId, usage),
+};
+
 /** Which limit a sheet is about. */
 export type RelayLimit = "browser" | "total";
 

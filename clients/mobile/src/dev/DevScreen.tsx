@@ -14,7 +14,7 @@ import { runtimeProblem } from "../runtime";
 import { runChecks, type CheckResult } from "./checks";
 import { provisionFromDevStack } from "./provision";
 
-// Outside React state: the store holds the device key and account token,
+// Outside React state: the store holds the device key,
 // and the connection holds the key for its handshakes.
 const store = new MemorySecureStore();
 const dev: { target: HostTarget | null; connection: HostConnection | null; provisionUrl: string | null } = {
@@ -68,7 +68,6 @@ export default function DevScreen({ link: opened }: { link?: string | null } = {
     return openHostConnection(store, dev.target, {
       mode: m,
       dial: lanDial,
-      accessToken: async () => (await store.accountToken()) ?? "",
       network,
     });
   };

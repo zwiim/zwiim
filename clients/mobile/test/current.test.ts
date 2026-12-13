@@ -1,6 +1,6 @@
 import { ZwiimClientError, type CloneJob, type ConnectionMode, type WorkspaceLayout } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
-import type { HostEntry } from "../src/account/hosts";
+import type { HostEntry } from "../src/host/paired";
 import type { HostConnectionView } from "../src/host/connection";
 import { CurrentHost, type CurrentHostState } from "../src/host/current";
 import {
@@ -306,8 +306,8 @@ describe("the current host", () => {
     expect(await s.store.pinnedHost(s.entry.host_id)).toBeNull();
     expect(hostProblem(current.state.view, null, "Studio Mac")).toEqual({
       kind: "screen",
-      title: "This phone was removed from Studio Mac",
-      body: "Pair again to reconnect.",
+      title: "Studio Mac removed this phone",
+      body: "Scan its code to pair again.",
     });
     await current.clear();
   });
@@ -457,7 +457,12 @@ describe("how the connection reads", () => {
     expect(failed("cloud_unavailable")).toMatchObject({ text: "Zwiim Cloud is unreachable." });
     expect(failed("host_identity_mismatch", { status: "error" })).toMatchObject({ kind: "screen", title: "Couldn't verify Mac" });
     expect(failed("handshake_failed", { status: "error" })).toMatchObject({ kind: "screen", title: "Couldn't verify Mac" });
-    expect(failed("unauthenticated", { status: "unauthenticated" })).toMatchObject({ action: "sign_in" });
+    expect(failed("host_outdated")).toEqual({
+      kind: "banner",
+      text: "Update Zwiim on Mac to reach it from this phone away from home.",
+      action: "retry",
+    });
+    expect(failed("cloud_outdated")).toMatchObject({ text: "Mac's Zwiim Cloud needs an update.", action: "retry" });
     expect(failed("relay_quota_exceeded")).toEqual({
       kind: "banner",
       text: "Remote limit reached. On the same Wi-Fi as Mac, everything works.",

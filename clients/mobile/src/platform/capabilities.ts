@@ -10,6 +10,10 @@ export interface PinnedHost {
   host_static_pubkey: string;
   /** Where the host last said it can be dialed on its network; pairing again forgets it. */
   lan_endpoint?: HostLanEndpoint | null;
+  /** The Cloud its QR named; none means the one the app is built with. */
+  cloud_url?: string | null;
+  /** What its Cloud last called it, for when the Cloud can't be reached. */
+  name?: string | null;
 }
 
 /** This device's identity: its id and tunnel keypair. */
@@ -18,16 +22,9 @@ export interface DeviceIdentity {
   keys: DeviceKeys;
 }
 
-/** The signed-in account, and the token that renews its access token. */
-export interface AccountSession {
-  user_id: string;
-  email: string | null;
-  refresh_token: string;
-}
-
 /**
- * Where this device's secrets live: its private key, the host keys it
- * pinned at pairing, and the account's session. On a phone, the iOS
+ * Where this device's secrets live: its private key and the host keys it
+ * pinned at pairing. On a phone, the iOS
  * Keychain / Android Keystore. Never AsyncStorage, plain files, app state or
  * logs: callers read a secret when they need it and do not keep it.
  */
@@ -40,12 +37,8 @@ export interface SecureStore {
   setHostLanEndpoint(hostId: string, endpoint: HostLanEndpoint | null): Promise<void>;
   /** Drop a host's pinned key: the host no longer trusts this device. */
   forgetHost(hostId: string): Promise<void>;
-  /** The account's current access token: the Cloud's bearer token. */
-  accountToken(): Promise<string | null>;
-  setAccountToken(token: string | null): Promise<void>;
-  /** Who is signed in; none for a test token alone. */
-  accountSession(): Promise<AccountSession | null>;
-  setAccountSession(session: AccountSession | null): Promise<void>;
+  /** Delete what a build with phone sign-in kept: its account token and session. */
+  forgetAccount(): Promise<void>;
 }
 
 /** The host this phone opened last, to open again on launch. */
@@ -70,6 +63,9 @@ export interface Preferences {
   /** The workspace groups folded on this phone, for each host. */
   foldedGroups(): Promise<Record<string, string[]>>;
   setFoldedGroups(hostId: string, group_ids: readonly string[]): Promise<void>;
+  /** The hosts this phone paired with, in pairing order; null before the list was first kept. */
+  pairedHosts(): Promise<string[] | null>;
+  setPairedHosts(hostIds: readonly string[]): Promise<void>;
 }
 
 /** How this phone draws the app: Dark, Light or the phone's own setting. */

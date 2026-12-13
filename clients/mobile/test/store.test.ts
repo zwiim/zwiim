@@ -4,14 +4,13 @@ import { VaultPreferences, VaultSecureStore } from "../src/platform/vault-store"
 import { MapVault } from "./support";
 
 describe("VaultSecureStore", () => {
-  it("keeps the identity, pins and account across app restarts", async () => {
+  it("keeps the identity and pins across app restarts", async () => {
     const vault = new MapVault();
     const before = new VaultSecureStore(vault);
     const keys = generateDeviceKeys();
     await before.setDeviceIdentity({ device_id: "mobile-1", keys });
     await before.pinHost({ host_id: "host-1", host_static_pubkey: "pk-1" });
-    await before.setAccountToken("access-1");
-    await before.setAccountSession({ user_id: "u1", email: "u1@example.com", refresh_token: "refresh-1" });
+    await before.pinHost({ host_id: "host-2", host_static_pubkey: "pk-2", cloud_url: "https://own.example", name: "Mac" });
 
     // A new process: a new store over the same platform storage.
     const after = new VaultSecureStore(vault);
@@ -19,10 +18,15 @@ describe("VaultSecureStore", () => {
     expect(identity?.device_id).toBe("mobile-1");
     expect([...identity!.keys.secret]).toEqual([...keys.secret]);
     expect(identity!.keys.publicKey).toBe(keys.publicKey);
-    expect(await after.pinnedHost("host-1")).toEqual({ host_id: "host-1", host_static_pubkey: "pk-1", lan_endpoint: null });
-    expect(await after.pinnedHost("host-2")).toBeNull();
-    expect(await after.accountToken()).toBe("access-1");
-    expect(await after.accountSession()).toEqual({ user_id: "u1", email: "u1@example.com", refresh_token: "refresh-1" });
+    expect(await after.pinnedHost("host-1")).toEqual({
+      host_id: "host-1",
+      host_static_pubkey: "pk-1",
+      lan_endpoint: null,
+      cloud_url: null,
+      name: null,
+    });
+    expect(await after.pinnedHost("host-2")).toMatchObject({ cloud_url: "https://own.example", name: "Mac" });
+    expect(await after.pinnedHost("host-3")).toBeNull();
   });
 
   it("stores the secret key once, never the public key, one item per host", async () => {
@@ -39,17 +43,15 @@ describe("VaultSecureStore", () => {
     });
   });
 
-  it("forgets the account on sign-out, keeping the device and its pairings", async () => {
+  it("deletes a sign-in an older build kept, keeping the device and its pairings", async () => {
     const vault = new MapVault();
     const store = new VaultSecureStore(vault);
     await store.setDeviceIdentity({ device_id: "mobile-1", keys: generateDeviceKeys() });
     await store.pinHost({ host_id: "host-1", host_static_pubkey: "pk-1" });
-    await store.setAccountToken("access-1");
-    await store.setAccountSession({ user_id: "u1", email: null, refresh_token: "r" });
-    await store.setAccountToken(null);
-    await store.setAccountSession(null);
+    vault.items.set("account-token", "access-1");
+    vault.items.set("account-session", JSON.stringify({ user_id: "u1", refresh_token: "r" }));
+    await store.forgetAccount();
     expect([...vault.items.keys()].sort()).toEqual(["device-identity", "pin.host-1"]);
-    expect(await store.accountSession()).toBeNull();
   });
 
   it("keeps a host's LAN endpoint with its pin, until the pin goes or is replaced", async () => {
@@ -62,7 +64,7 @@ describe("VaultSecureStore", () => {
 
     await store.pinHost({ host_id: "host-1", host_static_pubkey: "pk-1" });
     await store.setHostLanEndpoint("host-1", endpoint);
-    expect(await new VaultSecureStore(vault).pinnedHost("host-1")).toEqual({ host_id: "host-1", host_static_pubkey: "pk-1", lan_endpoint: endpoint });
+    expect(await new VaultSecureStore(vault).pinnedHost("host-1")).toMatchObject({ host_id: "host-1", host_static_pubkey: "pk-1", lan_endpoint: endpoint });
     await store.setHostLanEndpoint("host-1", null);
     expect((await store.pinnedHost("host-1"))?.lan_endpoint).toBeNull();
 
@@ -72,7 +74,7 @@ describe("VaultSecureStore", () => {
     expect((await store.pinnedHost("host-1"))?.lan_endpoint).toBeNull();
     // A damaged endpoint reads as none; the pin still reads.
     vault.items.set("pin.host-1", JSON.stringify({ host_id: "host-1", host_static_pubkey: "pk-2", lan_endpoint: { addresses: "x", port: 1 } }));
-    expect(await store.pinnedHost("host-1")).toEqual({ host_id: "host-1", host_static_pubkey: "pk-2", lan_endpoint: null });
+    expect(await store.pinnedHost("host-1")).toMatchObject({ host_id: "host-1", host_static_pubkey: "pk-2", lan_endpoint: null });
   });
 
   it("forgets one host's pin, keeping the rest", async () => {
@@ -90,10 +92,8 @@ describe("VaultSecureStore", () => {
     const store = new VaultSecureStore(vault);
     vault.items.set("device-identity", "{not json");
     vault.items.set("pin.host-1", JSON.stringify({ host_id: "host-2", host_static_pubkey: "pk" }));
-    vault.items.set("account-session", JSON.stringify({ user_id: "u1" }));
     expect(await store.deviceIdentity()).toBeNull();
     expect(await store.pinnedHost("host-1")).toBeNull();
-    expect(await store.accountSession()).toBeNull();
     vault.items.set("device-identity", JSON.stringify({ device_id: "d", secret: "!!" }));
     expect(await store.deviceIdentity()).toBeNull();
   });

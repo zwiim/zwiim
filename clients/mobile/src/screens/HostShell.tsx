@@ -11,8 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Clipboard from "expo-clipboard";
 import type { AgentAuthStatus, ConnectionMode } from "@zwiim/sdk";
 import type { LucideIcon } from "lucide-react-native";
-import { accountHosts, hostName, type HostEntry } from "../account/hosts";
-import { useAccount } from "../app/account";
+import { hostName, type HostEntry } from "../host/paired";
 import { useCurrentHost, useKeepAwake, usePendingCount } from "../app/hooks";
 import { useRootNavigation, type HostTabs } from "../app/navigation";
 import {
@@ -29,9 +28,8 @@ import { GithubSignInFlow, githubPage, githubSignInOffered } from "../host/githu
 import { instructionsOffered } from "../host/instructions";
 import { agentSignInRow, connectionText, hostProblem, reachabilityText } from "../host/status";
 import { appInfo } from "../platform/app-info";
-import { secureStore } from "../platform/native";
 import { releasesUrl } from "../config";
-import { auth, cloud, currentHost } from "../services";
+import { currentHost } from "../services";
 import { Button, PathPill, Sheet, StatusDot, T } from "../ui/components";
 import { Folder, Icon, Laptop, MessagesSquare } from "../ui/icons";
 import { fonts, radius, space } from "../ui/tokens";
@@ -40,7 +38,6 @@ import { WorkspacesTab } from "./WorkspacesTab";
 import { HostFrame } from "./HostFrame";
 import { AppearanceSection } from "./appearance";
 import { ConnectorsGroup } from "./connectors";
-import { DeleteAccountButton } from "./DeleteAccount";
 import { InstructionsGroup } from "./instructions";
 import { LimitSheet } from "./LimitSheet";
 import { SessionsTab } from "./SessionsTab";
@@ -128,22 +125,20 @@ export function HostShell() {
         />
       </Tabs.Navigator>
       {/* Once for every tab: the account's total relay limit. */}
-      <LimitSheet limit="total" hit={view?.error?.code === "relay_quota_exceeded"} hostName={hostName(host)} />
+      <LimitSheet
+        limit="total"
+        hit={view?.error?.code === "relay_quota_exceeded"}
+        hostId={host.host_id}
+        hostName={hostName(host)}
+      />
     </>
   );
 }
 
-/** Pairing again, with the host's key as the account lists it now (it may have been reinstalled). */
+/** Pairing again: scanning the host's code, which carries its key as it is now. */
 function usePairAgain() {
   const nav = useRootNavigation();
-  return async (host: HostEntry) => {
-    let fresh = host;
-    if (cloud && auth) {
-      const listed = await accountHosts(cloud, secureStore, () => auth!.accessToken(true)).catch(() => []);
-      fresh = listed.find((h) => h.host_id === host.host_id) ?? host;
-    }
-    nav.navigate("Pair", { host: fresh });
-  };
+  return async (host: HostEntry) => nav.navigate("Pair", { host });
 }
 
 /** Removed from the host, or it can't be verified: only pairing again helps. */
@@ -310,15 +305,13 @@ function useOptionalAppUpdate() {
   return offer;
 }
 
-/** The Host tab (DESIGN.md, Screen 8): connection, host, account. */
+/** The Host tab (DESIGN.md, Screen 8): connection, host, appearance. */
 function HostTab() {
   const theme = useTheme();
   const { host, view, hello } = useCurrentHost();
-  const { account, signOut, deleteAccount } = useAccount();
   const appUpdate = useOptionalAppUpdate();
   const keepAwake = useKeepAwake();
   const [choosing, setChoosing] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
   if (!host) return null;
   const text = connectionText(view);
   const reach = reachabilityText(keepAwake, view);
@@ -424,38 +417,6 @@ function HostTab() {
         <ConnectorsGroup host={hostName(host)} live={view?.active === "lan" || view?.active === "relay"} />
 
         <AppearanceSection />
-
-        <T variant="caption" color={theme.mut}>
-          Account
-        </T>
-        <View style={[styles.group, { backgroundColor: theme.surface }]}>
-          <View style={styles.groupRow}>
-            <T variant="mono" color={theme.mut} numberOfLines={1} style={styles.flex}>
-              {account.email ?? account.user_id}
-            </T>
-          </View>
-          <View style={[styles.divider, { backgroundColor: theme.line }]} />
-          <View style={styles.groupRow}>
-            <Button
-              testID="sign-out"
-              kind="destructive"
-              label={COPY.signOut}
-              loading={signingOut}
-              onPress={() => {
-                setSigningOut(true);
-                void signOut();
-              }}
-            />
-          </View>
-          {deleteAccount ? (
-            <>
-              <View style={[styles.divider, { backgroundColor: theme.line }]} />
-              <View style={styles.groupRow}>
-                <DeleteAccountButton onDelete={deleteAccount} />
-              </View>
-            </>
-          ) : null}
-        </View>
       </View>
 
       <Sheet visible={choosing} onClose={() => setChoosing(false)}>

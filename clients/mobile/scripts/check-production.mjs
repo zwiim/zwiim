@@ -5,12 +5,9 @@
 // committed file):
 //
 //   EXPO_PUBLIC_ZWIIM_CLOUD_URL          https, not a tunnel or loopback
-//   EXPO_PUBLIC_ZWIIM_SUPABASE_URL       https, not the development project
-//   EXPO_PUBLIC_ZWIIM_SUPABASE_ANON_KEY  set
 //   EXPO_PUBLIC_ZWIIM_DEV_LINK           unset
 //
-// ZWIIM_DEV_SUPABASE_URL (optional) names the development project, which a
-// production build must not use.
+// The phone has no account, so there is no sign-in service to check.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -36,12 +33,6 @@ export function productionProblems(env, appJson) {
     if (more) problems.push(more);
   };
   https("EXPO_PUBLIC_ZWIIM_CLOUD_URL");
-  https("EXPO_PUBLIC_ZWIIM_SUPABASE_URL", (u) =>
-    env.ZWIIM_DEV_SUPABASE_URL && new URL(env.ZWIIM_DEV_SUPABASE_URL).hostname === u.hostname
-      ? "EXPO_PUBLIC_ZWIIM_SUPABASE_URL is the development project"
-      : null,
-  );
-  if (!env.EXPO_PUBLIC_ZWIIM_SUPABASE_ANON_KEY) problems.push("EXPO_PUBLIC_ZWIIM_SUPABASE_ANON_KEY is not set");
   if (env.EXPO_PUBLIC_ZWIIM_DEV_LINK) problems.push("EXPO_PUBLIC_ZWIIM_DEV_LINK is set: development provisioning in a store build");
   if (env.EXPO_PUBLIC_ZWIIM_RELEASE_URL) {
     https("EXPO_PUBLIC_ZWIIM_RELEASE_URL");

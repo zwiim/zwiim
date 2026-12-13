@@ -12,7 +12,7 @@ import {
   type KeepAwakeStatus,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { accountHosts, byLastUsed, type HostEntry } from "../account/hosts";
+import { byLastUsed, pairedHostEntries, type HostEntry } from "../host/paired";
 import { throttledStore, type StoreSource } from "../host/throttle";
 import type { CurrentHostState } from "../host/current";
 import { currentWorkspace } from "../host/workspace";
@@ -20,8 +20,8 @@ import type { TerminalScreen } from "../terminal/screen";
 import { pendingCount } from "../sessions/model";
 import { preferences, secureStore } from "../platform/native";
 import type { AppearanceChoice } from "../platform/capabilities";
-import { appearance, auth, cloud, currentHost } from "../services";
-import { useAccount } from "./account";
+import { config } from "../config";
+import { appearance, currentHost, presence } from "../services";
 import { MS_PER_SECOND } from "../constants";
 
 /** The host being controlled, and its connection. */
@@ -173,35 +173,28 @@ export function useNow(ticking: boolean): number {
   return now;
 }
 
-/** The account's hosts, last used first, with the connection mode kept for each. */
-export function useAccountHosts() {
-  const { signedOut } = useAccount();
+/** The Macs this phone is paired with, last used first, with the connection mode kept for each. */
+export function usePairedHosts() {
   const [hosts, setHosts] = useState<HostEntry[] | null>(null);
   const [modes, setModes] = useState<Record<string, ConnectionMode>>({});
   const [loading, setLoading] = useState(false);
-  const [unreachable, setUnreachable] = useState(false);
 
   const load = useCallback(async () => {
-    if (!cloud || !auth) return;
     setLoading(true);
     try {
       const [list, last, kept] = await Promise.all([
-        accountHosts(cloud, secureStore, () => auth!.accessToken(true)),
+        pairedHostEntries(secureStore, preferences, presence, config?.cloudUrl ?? ""),
         preferences.lastHost(),
         preferences.connectionModes(),
       ]);
       setHosts(byLastUsed(list, last?.host_id ?? null));
       setModes(kept);
-      setUnreachable(false);
-    } catch (e) {
-      if (isClientError(e, "unauthenticated")) signedOut();
-      else setUnreachable(true);
     } finally {
       setLoading(false);
     }
-  }, [signedOut]);
+  }, []);
 
-  return { hosts, modes, loading, unreachable, load };
+  return { hosts, modes, loading, load };
 }
 
 const subscribeAppearance = (listener: () => void) => appearance.subscribe(listener);

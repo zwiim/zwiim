@@ -1,7 +1,7 @@
 // Pairing (DESIGN.md, Screen 3), a full-screen modal route: explain → scan
-// the host's QR → confirm → pair through Zwiim Cloud → connected. Opened from
-// Connect your Mac, no host is chosen: it starts at the camera and the code
-// says which Mac. The steps are `pairingStep`'s.
+// the Mac's QR → confirm → Allow on the Mac (both screens show the same four
+// digits) → connected. Opened to add a Mac, no host is chosen: it starts at
+// the camera and the code says which Mac. The steps are `pairingStep`'s.
 
 import { useEffect, useReducer, useState } from "react";
 import { Linking, StyleSheet, TextInput, View } from "react-native";
@@ -9,7 +9,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Device from "expo-device";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { hostName, type HostEntry } from "../account/hosts";
+import { hostName, type HostEntry } from "../host/paired";
 import { useCurrentHost } from "../app/hooks";
 import { hostRowState } from "../host/status";
 import {
@@ -20,8 +20,9 @@ import {
   type PairingEvent,
   type PairingState,
 } from "../pairing/pairing";
-import { secureStore } from "../platform/native";
-import { cloud } from "../services";
+import { config } from "../config";
+import { cloudFor } from "../host/open";
+import { preferences, secureStore } from "../platform/native";
 import { Button, Sheet, StatusDot, T } from "../ui/components";
 import { CircleCheckBig, Folder, Icon, MessagesSquare, Shield } from "../ui/icons";
 import { fixed, fonts, radius, space, TAP, type } from "../ui/tokens";
@@ -37,19 +38,16 @@ export function PairingScreen({
   onClose,
   onPaired,
   onOpen,
-  onSignIn,
 }: {
   /** The host chosen to pair, or null to take the one the code is for. */
   host: HostEntry | null;
-  /** The account's hosts, to name the one a code is for. */
+  /** The paired hosts, to name the one a code is for. */
   hosts: HostEntry[];
   onClose(): void;
   /** Paired: this phone now holds the host's key. */
   onPaired(host: HostEntry): void;
   /** Done: show the host. */
   onOpen(): void;
-  /** The account needs signing in again. */
-  onSignIn(): void;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -69,9 +67,17 @@ export function PairingScreen({
   const [deviceName, setDeviceName] = useState(Device.deviceName ?? Device.modelName ?? "Phone");
 
   useEffect(() => {
-    if (state.step !== "pairing" || !cloud) return;
+    if (state.step !== "pairing" || state.matchCode) return;
     let live = true;
-    pairDevice({ store: secureStore, cloud, invitation: state.invitation, deviceName }).then(
+    pairDevice({
+      store: secureStore,
+      prefs: preferences,
+      cloud: (url, devicePubkey) => cloudFor(url, devicePubkey),
+      fallbackCloud: config?.cloudUrl ?? "",
+      invitation: state.invitation,
+      deviceName,
+      onMatchCode: (code) => live && dispatch({ type: "match_code", code }),
+    }).then(
       () => {
         if (!live) return;
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -83,9 +89,9 @@ export function PairingScreen({
     return () => {
       live = false;
     };
-    // Runs once per pairing attempt.
+    // Runs once per pairing attempt (the match code arriving is part of it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state]);
+  }, [state.step]);
 
   const page = [styles.page, { backgroundColor: theme.bg, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xl }];
 
@@ -121,7 +127,19 @@ export function PairingScreen({
           <Sheet visible={state.step !== "scan"} onClose={() => state.step === "confirm" && onClose()}>
             {state.step === "pairing" ? (
               <View style={styles.progress}>
-                <T variant="headline">Pairing through Zwiim Cloud…</T>
+                {state.matchCode ? (
+                  <>
+                    <T variant="headline">Click Allow on your Mac</T>
+                    <T testID="pair-match-code" style={styles.matchCode}>
+                      {state.matchCode}
+                    </T>
+                    <T variant="callout" color={theme.mut}>
+                      Allow only if {name} shows the same 4 digits.
+                    </T>
+                  </>
+                ) : (
+                  <T variant="headline">Pairing through Zwiim Cloud…</T>
+                )}
               </View>
             ) : (
               <>
@@ -163,16 +181,12 @@ export function PairingScreen({
             <T color={theme.mut}>{copy.body}</T>
           </View>
           <View style={styles.actions}>
-            {copy.action === "sign_in" ? (
-              <Button tall label={COPY.signIn} onPress={onSignIn} />
-            ) : (
-              <Button
-                testID="pair-again"
-                tall
-                label={copy.action === "retry" ? COPY.tryAgain : "Scan again"}
-                onPress={() => dispatch({ type: copy.action === "retry" ? "retry" : "scan" })}
-              />
-            )}
+            <Button
+              testID="pair-again"
+              tall
+              label={copy.action === "retry" ? COPY.tryAgain : "Scan again"}
+              onPress={() => dispatch({ type: copy.action === "retry" ? "retry" : "scan" })}
+            />
             <Button kind="ghost" label={COPY.cancel} onPress={onClose} />
           </View>
         </View>
@@ -302,7 +316,8 @@ const styles = StyleSheet.create({
   reticle: { width: RETICLE, height: RETICLE },
   tick: { position: "absolute", width: TICK, height: TICK, borderColor: fixed.white },
   cameraBar: { alignSelf: "stretch", flexDirection: "row", justifyContent: "space-between" },
-  progress: { paddingVertical: space.lg },
+  progress: { paddingVertical: space.lg, gap: space.sm, alignItems: "center" },
+  matchCode: { fontFamily: fonts.monoMedium, fontSize: 40, lineHeight: 48, letterSpacing: 8 },
   hostCard: {
     flexDirection: "row",
     alignItems: "center",

@@ -65,22 +65,21 @@ zero. You can also open the link with
 The app reads, when the bundle is built (none is a secret):
 
 ```
-EXPO_PUBLIC_ZWIIM_CLOUD_URL           the Zwiim Cloud
-EXPO_PUBLIC_ZWIIM_SUPABASE_URL        the Supabase project for sign-in
-EXPO_PUBLIC_ZWIIM_SUPABASE_ANON_KEY   its anon key
+EXPO_PUBLIC_ZWIIM_CLOUD_URL           the Zwiim Cloud for Macs whose code names none
 ```
 
-Without them the sign-in screen says sign-in isn't set up. The Supabase
-project must allow `zwiim://auth-callback` as a redirect URL.
+The phone has no account. A Mac's pairing code names the Cloud it uses, so
+one build works with any Zwiim Cloud, self-hosted ones included. The Mac's
+owner allows each new phone, comparing the four digits both screens show.
 
-## The account flow against the dev stack
+## The pairing flow against the dev stack
 
-`npm run dev-stack` also stands in for Supabase Auth on loopback (one test
-user, PKCE, tokens its Cloud accepts) and serves a page with the host's
-pairing QR, plus codes that must fail (expired, another Mac's, not a code).
-Start Metro with the `EXPO_PUBLIC_ZWIIM_*` line it prints, open the app,
-sign in, pick the host, and scan the QR page's code. On an Android phone
-over USB, `adb reverse tcp:<port> tcp:<port>` Metro (8081) and the two
+`npm run dev-stack` serves a page with the host's pairing QR, plus codes
+that must fail (expired, another Mac's, not a code), and allows each phone
+that asks to pair, printing the digits it should show (`--deny` denies
+instead). Start Metro with the `EXPO_PUBLIC_ZWIIM_CLOUD_URL` line it prints,
+open the app, scan the QR page's code, and check the digits. On an Android
+phone over USB, `adb reverse tcp:<port> tcp:<port>` Metro (8081) and the two
 ports it prints.
 
 ## Android

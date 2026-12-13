@@ -39,7 +39,7 @@ import {
   type WorkspaceLayout,
 } from "@zwiim/sdk";
 import type { SurfaceAction } from "@zwiim/agent-ui";
-import type { HostEntry } from "../account/hosts";
+import { forgetPaired, type HostEntry } from "./paired";
 import type { Preferences, SecureStore } from "../platform/capabilities";
 import { settleClones } from "./clone";
 import {
@@ -652,11 +652,7 @@ export class CurrentHost {
     // The host no longer trusts this phone: its pairing is gone for good.
     if (view.error?.code === "device_refused" && host.paired) {
       this.#set({ host: { ...host, paired: false } });
-      void this.#deps.store.forgetHost(host.host_id);
-      void this.#deps.prefs
-        .setWorkspace(host.host_id, null)
-        .then(() => this.#deps.prefs.setFoldedGroups(host.host_id, []))
-        .catch(() => {});
+      void forgetPaired(this.#deps.store, this.#deps.prefs, host.host_id).catch(() => {});
     }
   }
 
