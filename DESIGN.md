@@ -308,7 +308,8 @@ when large.
   Under the card, a destructive **Delete account** opens a sheet first: "Delete
   your Zwiim account?", what goes and what stays, a destructive Delete account
   and Cancel. A refusal shows its reason in the sheet; success signs out. Hidden
-  in a build without a Cloud.
+  in a build without a Cloud. Connect your Mac (no paired Mac yet) shows it too,
+  under Sign out, so an account with no Mac can still be deleted.
 - Glyphs like ☁ carry U+FE0E so Android draws them as text, not color emoji.
 - Connecting to a row: the row's dot breathes and the meta line reads
   `connecting…`; on success push the Host shell (long transition).

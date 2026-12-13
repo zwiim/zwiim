@@ -76,6 +76,7 @@ export function HostsScreen() {
           setSigningOut(true);
           void signOut();
         }}
+        onDelete={deleteAccount}
       />
     );
   }
@@ -146,6 +147,7 @@ function ConnectYourMac({
   onScan,
   signingOut,
   onSignOut,
+  onDelete,
 }: {
   email: string;
   /** The Mac to pair, or null while none has turned on remote access. */
@@ -153,6 +155,8 @@ function ConnectYourMac({
   onScan(): void;
   signingOut: boolean;
   onSignOut(): void;
+  /** Delete the account; `null` in a build without a Cloud. */
+  onDelete: (() => Promise<void>) | null;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -190,6 +194,7 @@ function ConnectYourMac({
       <View style={styles.setupActions}>
         <Button testID="scan-pairing-code" tall icon={ScanLine} label="Scan pairing code" onPress={onScan} />
         <Button testID="sign-out" kind="ghost" label={COPY.signOut} loading={signingOut} onPress={onSignOut} />
+        {onDelete ? <DeleteAccountButton onDelete={onDelete} /> : null}
       </View>
     </View>
   );
