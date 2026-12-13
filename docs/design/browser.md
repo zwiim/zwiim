@@ -233,6 +233,25 @@ Never `--use-mock-keychain`: Chrome seals its cookie database with its
 "Chromium Safe Storage" key in the keychain, and the mock key would leave
 the cookies readable by anything that reads the profile.
 
+Identity (`browser/identity.rs`). At each engine start the Host reads
+`Browser.getVersion`'s user agent and, on a hidden page at
+`chrome://version/` (`navigator.userAgentData` exists only in a secure
+context, and a new tab's `about:blank` is not one), the engine's own client
+hints (`getHighEntropyValues`). Every tab then gets
+`Emulation.setUserAgentOverride` with the user agent's `HeadlessChrome` read
+as `Chrome` (the reduced `Chrome/157.0.0.0`) and always with
+`userAgentMetadata` built from those hints: brands, full version list,
+platform, platform version, architecture, model, `mobile: false`. An
+override without metadata would drop `Sec-CH-UA`, so if the hints cannot be
+read the engine's own user agent is left alone. Previews (7.7) of a Chrome
+device (Android) send the same brands as that device (`mobile: true`, its
+platform and model); Safari devices (iPhone, iPad) send no client hints,
+as Safari does not.
+
+Each tab is created as its own window (`Target.createTarget {newWindow:
+true}`): in full Chrome a second tab in a window is hidden behind the first,
+and only a new window takes the tab's size.
+
 P0: `--enable-gpu` turns on Metal (ANGLE) on Apple silicon, with GPU
 compositing, WebGL 2, rasterization and video decode all `enabled`. Without
 it the shell falls back to SwiftShader, with all four in software. H.264,

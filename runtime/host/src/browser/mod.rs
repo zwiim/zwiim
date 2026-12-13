@@ -10,6 +10,7 @@
 //! - `engine`     — the Host's own Chromium: download, launch and CDP
 //! - `service`    — `BrowserService`: the Host browser's tabs, one context per
 //!   owner, restored after restarts
+//! - `identity`   — the user agent and client hints tabs send
 //! - `snapshot`   — the personal context's cookies, sealed with a keychain key
 //! - `store`      — the Host browser's persisted tabs and their owners
 //! - `stream`     — `StreamHub`: a tab's screencast as binary frames to its
@@ -46,6 +47,7 @@ pub mod eval;
 pub mod governor;
 pub mod handoff;
 pub mod helper;
+pub mod identity;
 pub mod network;
 pub mod service_url;
 pub mod service;

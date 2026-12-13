@@ -15,6 +15,17 @@ use super::manager::{start_fn, EngineError, Running, StartFn};
 pub const USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36";
 
+/// The client hints the fake engine's pages report, as Chrome for Testing
+/// 157 did on an Apple silicon Mac.
+pub fn client_hints() -> Value {
+    json!({
+        "architecture": "arm", "bitness": "64",
+        "brands": [{"brand": "Chromium", "version": "157"}, {"brand": "Not-A.Brand", "version": "99"}],
+        "fullVersionList": [{"brand": "Chromium", "version": "157.0.8103.78"}, {"brand": "Not-A.Brand", "version": "99.0.0.0"}],
+        "mobile": false, "model": "", "platform": "macOS", "platformVersion": "26.5.2", "wow64": false,
+    })
+}
+
 /// What the fake engine's screenshots are: a small real JPEG, so code that
 /// decodes them can.
 pub fn screenshot_jpeg() -> Vec<u8> {
@@ -99,6 +110,15 @@ impl FakeEngine {
             .iter()
             .filter(|(m, _, _)| m == method)
             .map(|(_, p, _)| p.clone())
+            .collect()
+    }
+
+    /// `Target.createTarget` calls for tabs: not the hidden (`background`)
+    /// pages the Host opens for itself.
+    pub fn tab_targets(&self) -> Vec<Value> {
+        self.calls("Target.createTarget")
+            .into_iter()
+            .filter(|c| c["background"] != true)
             .collect()
     }
 
@@ -392,6 +412,14 @@ impl FakeEngine {
                 let info = target_info(&id, t);
                 emit("Target.targetInfoChanged", json!({ "targetInfo": info }));
                 Ok(json!({}))
+            }
+            "Runtime.evaluate"
+                if params["expression"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("userAgentData.getHighEntropyValues")) =>
+            {
+                target_of_session(&s)?;
+                Ok(json!({ "result": { "type": "object", "value": client_hints() } }))
             }
             "Runtime.evaluate" if params["expression"] == "document.readyState" => {
                 target_of_session(&s)?;

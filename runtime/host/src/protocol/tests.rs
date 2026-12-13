@@ -8039,7 +8039,7 @@ async fn a_workspace_login_is_listed_saved_and_forgotten_by_site() {
         json!({"owner": {"kind": "session", "session_id": sid}}),
     )
     .await;
-    let ctx = fake.calls("Target.createTarget")[0]["browserContextId"]
+    let ctx = fake.tab_targets()[0]["browserContextId"]
         .as_str()
         .unwrap()
         .to_string();

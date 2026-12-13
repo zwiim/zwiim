@@ -221,7 +221,8 @@ struct Inner {
     generation: u64,
     cdp: Option<Cdp>,
     contexts: HashMap<TabOwner, String>,
-    user_agent: Option<String>,
+    /// What this generation's tabs tell sites they are (design 5.3).
+    identity: Option<super::identity::Identity>,
     /// The owners (the person, lanes) whose context of this generation holds
     /// their saved sign-ins. Until one does, nothing is saved over them.
     restored: HashSet<TabOwner>,
@@ -623,7 +624,7 @@ impl BrowserService {
                 generation: 0,
                 cdp: None,
                 contexts: HashMap::new(),
-                user_agent: None,
+                identity: None,
                 restored: HashSet::new(),
                 save_pending: false,
                 ui: HashMap::new(),
@@ -1125,9 +1126,10 @@ impl BrowserService {
         )
         .await?;
         let version = cdp.call("Browser.getVersion", json!({}), None).await?;
-        inner.user_agent = version["userAgent"]
-            .as_str()
-            .map(|ua| ua.replace("HeadlessChrome", "Chrome"));
+        inner.identity = match version["userAgent"].as_str() {
+            Some(ua) => super::identity::read(&cdp, ua).await,
+            None => None,
+        };
         tokio::spawn(pump(self.me.clone(), cdp.clone(), events, generation));
 
         let reopen: Vec<(String, String)> = inner
@@ -1210,11 +1212,15 @@ impl BrowserService {
         let created = cdp
             .call(
                 "Target.createTarget",
+                // Each tab is its own (windowless) window: a second tab in a
+                // window would be hidden behind the first, and full Chrome
+                // sizes only a new window.
                 json!({
                     "url": "about:blank",
                     "browserContextId": context,
                     "width": DEFAULT_WIDTH,
                     "height": DEFAULT_HEIGHT,
+                    "newWindow": true,
                 }),
                 None,
             )
@@ -1288,13 +1294,11 @@ impl BrowserService {
             cdp.call("Runtime.enable", json!({}), s).await?;
             cdp.call("Network.enable", json!({}), s).await?;
         }
-        if let Some(ua) = &inner.user_agent {
-            cdp.call(
-                "Emulation.setUserAgentOverride",
-                json!({ "userAgent": ua }),
-                s,
-            )
-            .await?;
+        // The user agent always goes with the engine's client hints; with
+        // none read, the engine's own is left as it is.
+        if let Some(identity) = &inner.identity {
+            cdp.call("Emulation.setUserAgentOverride", identity.desktop(), s)
+                .await?;
         }
         tokio::spawn(helper::follow(
             self.me.clone(),
@@ -2090,7 +2094,7 @@ impl BrowserService {
             None => None,
         };
         let mut inner = self.inner.lock().await;
-        let desktop_ua = inner.user_agent.clone();
+        let identity = inner.identity.clone();
         let cdp = inner.cdp.clone();
         let tab = inner
             .tabs
@@ -2101,7 +2105,7 @@ impl BrowserService {
         let live = tab.live.clone();
         drop(inner);
         if let (Some(cdp), Some(live)) = (cdp, live) {
-            preview::apply(&cdp, &live.session_id, device, desktop_ua.as_deref()).await?;
+            preview::apply(&cdp, &live.session_id, device, identity.as_ref()).await?;
         }
         self.emit(BrowserEvent::Tab(info.clone()));
         Ok(info)
@@ -2115,7 +2119,8 @@ impl BrowserService {
             .and_then(|t| t.info.preview.as_deref())
             .and_then(preview::find);
         if let Some(device) = device {
-            if let Err(e) = preview::apply(cdp, &live.session_id, Some(device), None).await {
+            let identity = inner.identity.as_ref();
+            if let Err(e) = preview::apply(cdp, &live.session_id, Some(device), identity).await {
                 tracing::debug!(code = e.code, "[browser] preview");
             }
         }
@@ -4120,7 +4125,7 @@ mod tests {
         assert_eq!(a.url, "http://localhost:5173/");
 
         let contexts: Vec<String> = fake
-            .calls("Target.createTarget")
+            .tab_targets()
             .iter()
             .map(|c| c["browserContextId"].as_str().unwrap().to_string())
             .collect();
@@ -4129,13 +4134,17 @@ mod tests {
         assert_ne!(contexts[2], contexts[3], "personal tabs have their own");
         assert_eq!(fake.calls("Target.createBrowserContext").len(), 3);
 
-        let ua = fake.calls("Emulation.setUserAgentOverride");
-        assert_eq!(ua.len(), 4);
-        let ua = ua[0]["userAgent"].as_str().unwrap();
-        assert!(
-            ua.contains("Chrome/157") && !ua.contains("Headless"),
-            "{ua}"
-        );
+        // Every tab says Chrome, and always with the engine's own hints.
+        let overrides = fake.calls("Emulation.setUserAgentOverride");
+        assert_eq!(overrides.len(), 4);
+        let hints = crate::browser::engine::fake::client_hints();
+        for o in &overrides {
+            let ua = o["userAgent"].as_str().unwrap();
+            assert!(ua.contains("Chrome/157") && !ua.contains("Headless"), "{ua}");
+            assert_eq!(o["userAgentMetadata"]["brands"], hints["brands"]);
+            assert_eq!(o["userAgentMetadata"]["platform"], "macOS");
+            assert_eq!(o["userAgentMetadata"]["mobile"], false);
+        }
 
         let ids: Vec<String> = svc
             .list(Some("s1"))
@@ -4183,7 +4192,7 @@ mod tests {
         let chat = svc.open(session("s1"), None).await.unwrap();
 
         let contexts: Vec<String> = fake
-            .calls("Target.createTarget")
+            .tab_targets()
             .iter()
             .map(|c| c["browserContextId"].as_str().unwrap().to_string())
             .collect();
@@ -5502,7 +5511,7 @@ mod tests {
     }
 
     fn personal_ctx(fake: &FakeEngine) -> String {
-        let calls = fake.calls("Target.createTarget");
+        let calls = fake.tab_targets();
         calls.last().unwrap()["browserContextId"]
             .as_str()
             .unwrap()
@@ -5937,6 +5946,64 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// The engine says it is Chrome, with its own client hints, to the
+    /// server and the page alike. Point `ZWIIM_TEST_ENGINE` at the Chrome
+    /// for Testing binary.
+    #[tokio::test]
+    #[ignore = "needs ZWIIM_TEST_ENGINE"]
+    async fn the_real_engine_sends_chrome_with_its_client_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = super::super::engine::fake::real_engine(dir.path().join("profile"));
+        // A page titled with the request's Sec-CH-UA and User-Agent.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let header = |name: &str| {
+                        req.lines()
+                            .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)))
+                            .map(|(_, v)| v.trim().replace('"', "'"))
+                            .unwrap_or_default()
+                    };
+                    let body = format!("<title>{}|{}</title>", header("sec-ch-ua"), header("user-agent"));
+                    let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        let db = fresh_in_memory_db().await;
+        let svc = BrowserService::start(EngineManager::new(start), db.conn.clone(), None)
+            .await
+            .unwrap();
+        let tab = svc
+            .open(session("s1"), Some(&format!("http://127.0.0.1:{port}/")))
+            .await
+            .unwrap();
+        let tab = until(&svc, &tab.id, |t| t.title.contains('|')).await;
+        let (hints, ua) = tab.title.split_once('|').unwrap();
+        assert!(hints.contains("'Chromium';v='157'"), "{hints}");
+        assert!(ua.contains(" Chrome/157.0.0.0 ") && !ua.contains("Headless"), "{ua}");
+
+        let (cdp, s) = svc.session(&tab.id).await.unwrap();
+        let page = cdp
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": "[navigator.userAgentData.brands[0].brand, navigator.userAgentData.platform, navigator.webdriver]", "returnByValue": true }),
+                Some(&s),
+            )
+            .await
+            .unwrap();
+        // Automation is not hidden: `webdriver` stays true.
+        assert_eq!(page["result"]["value"], json!(["Chromium", "macOS", true]));
+        svc.stop_engine().await;
+    }
+
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
     async fn the_real_engine_reports_pages_and_keeps_owners_apart() {
