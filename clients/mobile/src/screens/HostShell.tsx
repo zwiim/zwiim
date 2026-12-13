@@ -423,6 +423,8 @@ function HostTab() {
 
         <ConnectorsGroup host={hostName(host)} live={view?.active === "lan" || view?.active === "relay"} />
 
+        <AppearanceSection />
+
         <T variant="caption" color={theme.mut}>
           Account
         </T>
@@ -454,8 +456,6 @@ function HostTab() {
             </>
           ) : null}
         </View>
-
-        <AppearanceSection />
       </View>
 
       <Sheet visible={choosing} onClose={() => setChoosing(false)}>

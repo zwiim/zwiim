@@ -850,14 +850,14 @@ grouped list:
   destructive Disconnect. Last row: "Set them
   up in Zwiim on {Host}." with Refresh. Nothing else changes here; hidden when
   the Host has none or is from before connectors.
-- **Account**: email, Sign out, then Delete account behind the same sheet as on
-  the Hosts screen.
 - **Appearance** (kept on this phone): System / Dark / Light, then **Highlight
   color**: "Marks the agents that need you. Everything else stays neutral.", seven
   preset swatches (the person's own color shows first as "Yours", the last preset
   dropped), a `+` swatch and a preview of a waiting request in the highlight. `+`
   opens the picker sheet: a saturation/brightness square, a hue bar and a hex field.
   The app recolors live while dragging. The preview and Done close it.
+- **Account** (last, at the bottom): email, Sign out, then Delete account behind the same sheet as on
+  the Hosts screen.
 
 ## Components (React Native)
 
