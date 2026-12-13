@@ -3,26 +3,22 @@
 
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { useAccount } from "../app/account";
+import { deleteFailedText } from "../account/delete";
 import { COPY } from "../constants";
-import { cloud } from "../services";
 import { Button, Sheet, T } from "../ui/components";
 import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 
-export function DeleteAccountButton() {
+export function DeleteAccountButton({ onDelete }: { onDelete(): Promise<void> }) {
   const theme = useTheme();
-  const { deleteAccount } = useAccount();
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [failed, setFailed] = useState(false);
-  // Without a Cloud there is no account to delete.
-  if (!cloud) return null;
+  const [failure, setFailure] = useState<string | null>(null);
 
   const close = () => {
     if (deleting) return;
     setAsking(false);
-    setFailed(false);
+    setFailure(null);
   };
 
   return (
@@ -35,9 +31,7 @@ export function DeleteAccountButton() {
             This deletes your account, the list of computers on it and its usage history. Your computers keep their
             projects, chats and settings. This can't be undone.
           </T>
-          {failed ? (
-            <T color={theme.err}>Couldn't delete your account. Check your connection and try again.</T>
-          ) : null}
+          {failure ? <T color={theme.err}>{failure}</T> : null}
           <Button
             tall
             testID="delete-account-confirm"
@@ -46,10 +40,10 @@ export function DeleteAccountButton() {
             loading={deleting}
             onPress={() => {
               setDeleting(true);
-              setFailed(false);
-              deleteAccount().catch(() => {
+              setFailure(null);
+              onDelete().catch((e: unknown) => {
                 setDeleting(false);
-                setFailed(true);
+                setFailure(deleteFailedText(e));
               });
             }}
           />

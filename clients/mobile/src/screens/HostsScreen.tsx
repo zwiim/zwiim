@@ -28,7 +28,7 @@ export function HostsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const nav = useRootNavigation();
-  const { account, signOut } = useAccount();
+  const { account, signOut, deleteAccount } = useAccount();
   const { hosts, modes, loading, unreachable, load } = useAccountHosts();
   const current = useCurrentHost();
   // A host being connected from its row; the shell opens once that settles.
@@ -131,7 +131,7 @@ export function HostsScreen() {
             }}
           />
         </View>
-        <DeleteAccountButton />
+        {deleteAccount ? <DeleteAccountButton onDelete={deleteAccount} /> : null}
       </ScrollView>
     </View>
   );

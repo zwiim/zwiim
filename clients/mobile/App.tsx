@@ -130,6 +130,7 @@ export default function App() {
 
   const scope = useMemo<AccountContext | null>(() => {
     if (!account) return null;
+    const accountCloud = cloud;
     const signOut = async () => {
       // Pairings stay: signing in again reconnects without pairing.
       void auth?.signOut();
@@ -139,10 +140,7 @@ export default function App() {
       account,
       signedOut,
       signOut,
-      deleteAccount: async () => {
-        if (!cloud) throw new Error("Zwiim Cloud is not set up in this build");
-        await deleteAccount(cloud, signOut);
-      },
+      deleteAccount: accountCloud ? () => deleteAccount(accountCloud, signOut) : null,
     };
   }, [account, signedOut]);
 

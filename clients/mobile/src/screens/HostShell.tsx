@@ -314,7 +314,7 @@ function useOptionalAppUpdate() {
 function HostTab() {
   const theme = useTheme();
   const { host, view, hello } = useCurrentHost();
-  const { account, signOut } = useAccount();
+  const { account, signOut, deleteAccount } = useAccount();
   const appUpdate = useOptionalAppUpdate();
   const keepAwake = useKeepAwake();
   const [choosing, setChoosing] = useState(false);
@@ -445,10 +445,14 @@ function HostTab() {
               }}
             />
           </View>
-          <View style={[styles.divider, { backgroundColor: theme.line }]} />
-          <View style={styles.groupRow}>
-            <DeleteAccountButton />
-          </View>
+          {deleteAccount ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: theme.line }]} />
+              <View style={styles.groupRow}>
+                <DeleteAccountButton onDelete={deleteAccount} />
+              </View>
+            </>
+          ) : null}
         </View>
 
         <AppearanceSection />

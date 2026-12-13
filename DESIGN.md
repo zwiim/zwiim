@@ -305,6 +305,10 @@ when large.
   signal is `⌂ same network`.
 - Account sits in its own `surface` card pinned to the bottom: `ACCOUNT` caption,
   the email in mono, and a secondary **Sign out** (pairings stay, so it isn't red).
+  Under the card, a destructive **Delete account** opens a sheet first: "Delete
+  your Zwiim account?", what goes and what stays, a destructive Delete account
+  and Cancel. A refusal shows its reason in the sheet; success signs out. Hidden
+  in a build without a Cloud.
 - Glyphs like ☁ carry U+FE0E so Android draws them as text, not color emoji.
 - Connecting to a row: the row's dot breathes and the meta line reads
   `connecting…`; on success push the Host shell (long transition).
@@ -845,7 +849,8 @@ grouped list:
   destructive Disconnect. Last row: "Set them
   up in Zwiim on {Host}." with Refresh. Nothing else changes here; hidden when
   the Host has none or is from before connectors.
-- **Account**: email, Sign out.
+- **Account**: email, Sign out, then Delete account behind the same sheet as on
+  the Hosts screen.
 - **Appearance** (kept on this phone): System / Dark / Light, then **Highlight
   color**: "Marks the agents that need you. Everything else stays neutral.", seven
   preset swatches (the person's own color shows first as "Yours", the last preset

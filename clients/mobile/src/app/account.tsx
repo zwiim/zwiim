@@ -7,8 +7,12 @@ export interface AccountContext {
   account: Account;
   /** Sign out here: forget the account session, keep every pairing. */
   signOut(): Promise<void>;
-  /** Delete the account on the Cloud, then sign out here; pairings stay. Rejects, still signed in, when the Cloud refuses. */
-  deleteAccount(): Promise<void>;
+  /**
+   * Delete the account on the Cloud, then sign out here; pairings stay.
+   * Rejects, still signed in, when the Cloud refuses. `null` in a build
+   * without a Cloud.
+   */
+  deleteAccount: (() => Promise<void>) | null;
   /** The account was signed out elsewhere (a refused renewal). */
   signedOut(): void;
 }

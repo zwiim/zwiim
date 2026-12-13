@@ -29,7 +29,7 @@ use crate::auth::{AuthConfig, AuthError, Verifier};
 use crate::hub::{self, OneTime, PerMinute, Presence, Rendezvous};
 use crate::proto::*;
 use crate::registry::{HostRecord, Registry};
-use crate::usage::{DeleteError, Store, Usage};
+use crate::usage::{Store, Usage};
 
 const MAX_BODY: usize = 16 * 1024;
 const CONTROL_QUEUE: usize = 64;
@@ -397,14 +397,10 @@ async fn delete_account(State(cloud): State<Arc<Cloud>>, headers: HeaderMap) -> 
     for host_id in &removed {
         cloud.presence.remove(host_id);
     }
-    match cloud.usage.delete_account(&user_id).await {
-        Ok(()) => {}
-        Err(DeleteError::Unavailable) => return Err(ApiError::internal()),
-        Err(DeleteError::Store(e)) => {
-            tracing::warn!("[cloud] account deletion failed: {e}");
-            return Err(ApiError::internal());
-        }
-    }
+    cloud.usage.delete_account(&user_id).await.map_err(|e| {
+        tracing::warn!("[cloud] account deletion failed: {e}");
+        ApiError::internal()
+    })?;
     tracing::info!(hosts = removed.len(), "[cloud] account deleted");
     Ok(StatusCode::NO_CONTENT)
 }

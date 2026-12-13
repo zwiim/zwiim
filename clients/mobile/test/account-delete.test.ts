@@ -1,5 +1,6 @@
+import { ZwiimClientError } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
-import { deleteAccount } from "../src/account/delete";
+import { deleteAccount, deleteFailedText } from "../src/account/delete";
 
 describe("deleting the account", () => {
   it("signs out once the Cloud has deleted the account", async () => {
@@ -23,5 +24,14 @@ describe("deleting the account", () => {
       ),
     ).rejects.toBe(refused);
     expect(signedOut).toBe(false);
+  });
+
+  it("says to sign in again when the sign-in expired, else to check the connection", () => {
+    expect(deleteFailedText(new ZwiimClientError("unauthenticated", "Sign in to reach your hosts"))).toBe(
+      "Your sign-in has expired. Sign in again, then delete your account.",
+    );
+    expect(deleteFailedText(new ZwiimClientError("cloud_unavailable", "Zwiim Cloud unreachable"))).toBe(
+      "Couldn't delete your account. Check your connection and try again.",
+    );
   });
 });

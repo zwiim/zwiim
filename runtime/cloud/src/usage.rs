@@ -79,14 +79,6 @@ pub trait Store: Send + Sync {
     fn delete_account<'a>(&'a self, user_id: &'a str) -> BoxFuture<'a, Result<(), String>>;
 }
 
-/// Why an account could not be deleted.
-#[derive(Debug, PartialEq, Eq)]
-pub enum DeleteError {
-    /// This Cloud has no store, so it cannot delete accounts.
-    Unavailable,
-    Store(String),
-}
-
 /// The store's last answer for an account, with this period's usage
 /// including bytes not yet synced.
 fn current(counter: &Counter) -> Option<(&Account, [u64; 2])> {
@@ -210,11 +202,12 @@ impl Usage {
         self.store.is_some()
     }
 
-    /// Forget the account's counters and delete it from the store.
-    pub async fn delete_account(&self, user_id: &str) -> Result<(), DeleteError> {
-        let Some(store) = &self.store else { return Err(DeleteError::Unavailable) };
+    /// Forget the account's counters and delete it from the store. Only
+    /// with a store ([`Usage::can_delete`]).
+    pub async fn delete_account(&self, user_id: &str) -> Result<(), String> {
+        let Some(store) = &self.store else { return Err("no usage store".into()) };
         self.accounts.lock().unwrap().remove(user_id);
-        store.delete_account(user_id).await.map_err(DeleteError::Store)
+        store.delete_account(user_id).await
     }
 
     /// Send pending bytes to the store. On failure they stay pending.
