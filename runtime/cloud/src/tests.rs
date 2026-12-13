@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::http::HeaderName;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -33,6 +34,7 @@ fn fast() -> Timing {
         ticket_ttl: Duration::from_secs(30),
         dial_timeout: Duration::from_millis(500),
         hello_timeout: Duration::from_secs(2),
+        authorize_timeout: Duration::from_millis(500),
     }
 }
 
@@ -62,6 +64,7 @@ fn config_limited(url: &str, dir: &std::path::Path, timing: Timing, limits: Limi
         limits,
         relay_tap: Some(Arc::new(move |d, bytes: &[u8]| taps.lock().unwrap().push((d, bytes.to_vec())))),
         usage_store: None,
+        client_ip_header: None,
     }
 }
 
@@ -86,6 +89,21 @@ impl TestCloud {
 
     async fn stop(&mut self) {
         self.running.take().unwrap().stop().await;
+    }
+
+    /// Start again on the same address and data directory, trusting
+    /// `header` for the client's address.
+    async fn restart_with_header(&mut self, header: HeaderName, limits: Limits) {
+        if let Some(running) = self.running.take() {
+            running.stop().await;
+        }
+        let addr = self.url.strip_prefix("http://").unwrap();
+        let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+        let config = Config {
+            client_ip_header: Some(header),
+            ..config_limited(&self.url, self.dir.path(), fast(), limits, &self.taps)
+        };
+        self.running = Some(serve::start(config, listener, None).unwrap());
     }
 
     /// Start again on the same address and data directory.
@@ -149,6 +167,20 @@ impl TestCloud {
     async fn browser_ticket(&self, user: &str, host_id: &str) -> (u16, Value) {
         self.post(&tickets_path(host_id), Some(&jwt(user)), json!({"channel": "browser"})).await
     }
+
+    /// A ticket without an account: `body` names the device or the code.
+    async fn device_ticket(&self, host_id: &str, body: Value) -> (u16, Value) {
+        self.post(&tickets_path(host_id), None, body).await
+    }
+}
+
+/// The next `Authorize` on a host's control connection, answered.
+async fn answer_authorize(control: &mut Ws, allowed: bool) -> (Option<String>, Option<String>) {
+    let ControlFromCloud::Authorize { id, device_pubkey, pairing_code_hash } = recv_json(control).await else {
+        panic!("no authorize")
+    };
+    send_json(control, &ControlFromHost::Authorization { id, allowed }).await;
+    (device_pubkey, pairing_code_hash)
 }
 
 /// A host stand-in: an id and an Ed25519 key.
@@ -196,16 +228,28 @@ impl FakeHost {
         assert_eq!(body, json!({"host_id": self.host_id, "user_id": user}));
     }
 
-    /// Open and authenticate a control connection.
+    /// Open and authenticate a control connection, as a host from before
+    /// features.
     async fn control(&self, cloud: &TestCloud) -> Ws {
+        self.control_with(cloud, vec![]).await
+    }
+
+    /// Open and authenticate a control connection, as a host that answers
+    /// `Authorize`.
+    async fn control_authorizing(&self, cloud: &TestCloud) -> Ws {
+        self.control_with(cloud, vec![FEATURE_AUTHORIZE.into()]).await
+    }
+
+    async fn control_with(&self, cloud: &TestCloud, features: Vec<String>) -> Ws {
         let mut ws = cloud.ws(CONTROL_PATH).await;
         let ControlFromCloud::Challenge { nonce } = recv_json(&mut ws).await else { panic!("no challenge") };
         let sig = self.key.sign(&auth_message(&cloud.url, &self.host_id, &nonce));
-        send_json(
-            &mut ws,
-            &ControlFromHost::Auth { host_id: self.host_id.clone(), signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()) },
-        )
-        .await;
+        let auth = ControlFromHost::Auth {
+            host_id: self.host_id.clone(),
+            signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()),
+            features,
+        };
+        send_json(&mut ws, &auth).await;
         assert_eq!(recv_json::<ControlFromCloud>(&mut ws).await, ControlFromCloud::Ready);
         ws
     }
@@ -366,6 +410,7 @@ async fn hosts_authenticate_their_control_connection_with_their_key() {
         let auth = ControlFromHost::Auth {
             host_id: impostor.host_id.clone(),
             signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()),
+            features: vec![],
         };
         send_json(&mut ws, &auth).await;
         assert_eq!(closed(&mut ws).await, Some(CLOSE_UNAUTHENTICATED));
@@ -374,7 +419,11 @@ async fn hosts_authenticate_their_control_connection_with_their_key() {
     let mut ws = cloud.ws(CONTROL_PATH).await;
     let _: ControlFromCloud = recv_json(&mut ws).await;
     let sig = host.key.sign(&auth_message(&cloud.url, &host.host_id, "old-nonce"));
-    let auth = ControlFromHost::Auth { host_id: host.host_id.clone(), signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()) };
+    let auth = ControlFromHost::Auth {
+        host_id: host.host_id.clone(),
+        signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()),
+        features: vec![],
+    };
     send_json(&mut ws, &auth).await;
     assert_eq!(closed(&mut ws).await, Some(CLOSE_UNAUTHENTICATED));
     // Garbage instead of an answer.
@@ -445,10 +494,131 @@ async fn tickets_are_for_the_accounts_online_hosts() {
         let (status, body) = cloud.ticket(user, id).await;
         assert_eq!((status, &body["error"]["code"]), (404, &json!("not_found")), "{user} {id}");
     }
-    assert_eq!(cloud.post(&tickets_path(&host.host_id), None, json!({})).await.0, 401);
+    let forged = cloud.http.post(format!("{}{}", cloud.url, tickets_path(&host.host_id))).bearer_auth("nope");
+    assert_eq!(forged.json(&json!({})).send().await.unwrap().status().as_u16(), 401);
     let (status, body) = cloud.ticket("alice", &host.host_id).await;
     assert_eq!(status, 200, "{body}");
     assert!(body["ticket"].as_str().unwrap().len() >= 43 && body["expires_at"].is_u64());
+}
+
+#[tokio::test]
+async fn a_trusted_device_gets_a_ticket_billed_to_the_owner() {
+    let store = usage::tests::Fake::with_limits(&["alice"], PlanLimits::default());
+    let cloud = TestCloud::start_with(fast(), Limits::default(), Some(store)).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    let mut control = host.control_authorizing(&cloud).await;
+    let key = URL_SAFE_NO_PAD.encode(random32());
+
+    let ((status, body), asked) = tokio::join!(
+        cloud.device_ticket(&host.host_id, json!({"device_pubkey": key})),
+        answer_authorize(&mut control, true),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(asked, (Some(key), None), "the host is asked about that key");
+    assert_eq!(body["usage"]["plan"]["id"], "free", "the owner's plan comes with it");
+
+    let mut dev = device(&cloud, body["ticket"].as_str().unwrap()).await;
+    let mut relayed = host.answer(&cloud, &mut control).await;
+    ready(&mut relayed).await;
+    ready(&mut dev).await;
+    dev.send(Message::Binary(vec![0; 10].into())).await.unwrap();
+    binary(&mut relayed).await;
+    let running = cloud.running.as_ref().unwrap();
+    assert_eq!(running.usage.account("alice").unwrap().used(Channel::Control), 10, "counted for the owner");
+}
+
+#[tokio::test]
+async fn a_pairing_device_asks_with_the_codes_hash() {
+    let cloud = TestCloud::start(fast()).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    let mut control = host.control_authorizing(&cloud).await;
+    let hash = URL_SAFE_NO_PAD.encode(random32());
+
+    let ((status, body), asked) = tokio::join!(
+        cloud.device_ticket(&host.host_id, json!({"pairing_code_hash": hash})),
+        answer_authorize(&mut control, true),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(asked, (None, Some(hash)));
+    assert!(body.get("usage").is_some_and(|u| u["plan"].is_null()), "no plan without a store: {body}");
+}
+
+#[tokio::test]
+async fn a_refused_device_gets_403_device_refused() {
+    let cloud = TestCloud::start(fast()).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    let mut control = host.control_authorizing(&cloud).await;
+    let key = URL_SAFE_NO_PAD.encode(random32());
+
+    let ((status, body), _) = tokio::join!(
+        cloud.device_ticket(&host.host_id, json!({"device_pubkey": key})),
+        answer_authorize(&mut control, false),
+    );
+    assert_eq!((status, &body["error"]["code"]), (403, &json!("device_refused")));
+}
+
+#[tokio::test]
+async fn an_unanswered_authorize_is_host_offline_not_refused() {
+    let cloud = TestCloud::start(fast()).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    let mut control = host.control_authorizing(&cloud).await;
+    let key = URL_SAFE_NO_PAD.encode(random32());
+
+    let (status, body) = cloud.device_ticket(&host.host_id, json!({"device_pubkey": key})).await;
+    assert_eq!((status, &body["error"]["code"]), (503, &json!("host_offline")));
+    // A late answer is ignored, and the connection carries on.
+    let ControlFromCloud::Authorize { id, .. } = recv_json(&mut control).await else { panic!("no authorize") };
+    send_json(&mut control, &ControlFromHost::Authorization { id, allowed: true }).await;
+    send_json(&mut control, &ControlFromHost::Heartbeat).await;
+    assert_eq!(recv_json::<ControlFromCloud>(&mut control).await, ControlFromCloud::HeartbeatAck);
+}
+
+#[tokio::test]
+async fn an_old_host_gets_409_host_outdated() {
+    let cloud = TestCloud::start(fast()).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    let _control = host.control(&cloud).await;
+    let key = URL_SAFE_NO_PAD.encode(random32());
+
+    let (status, body) = cloud.device_ticket(&host.host_id, json!({"device_pubkey": key})).await;
+    assert_eq!((status, &body["error"]["code"]), (409, &json!("host_outdated")));
+}
+
+#[tokio::test]
+async fn a_device_ticket_names_exactly_one_well_formed_ask() {
+    let cloud = TestCloud::start(fast()).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    let _control = host.control_authorizing(&cloud).await;
+    let key = URL_SAFE_NO_PAD.encode(random32());
+
+    for body in [
+        json!({}),
+        json!({"device_pubkey": key, "pairing_code_hash": key}),
+        json!({"device_pubkey": "not-a-key"}),
+        json!({"pairing_code_hash": "short"}),
+    ] {
+        let (status, reply) = cloud.device_ticket(&host.host_id, body.clone()).await;
+        assert_eq!((status, &reply["error"]["code"]), (400, &json!("invalid_request")), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_device_ticket_for_an_unknown_or_offline_host() {
+    let cloud = TestCloud::start(fast()).await;
+    let host = FakeHost::new();
+    host.enroll(&cloud, "alice").await;
+    let ask = json!({"device_pubkey": URL_SAFE_NO_PAD.encode(random32())});
+
+    let (status, body) = cloud.device_ticket(&host.host_id, ask.clone()).await;
+    assert_eq!((status, &body["error"]["code"]), (503, &json!("host_offline")));
+    let (status, body) = cloud.device_ticket(&uuid(), ask).await;
+    assert_eq!((status, &body["error"]["code"]), (404, &json!("not_found")));
 }
 
 #[tokio::test]
@@ -669,8 +839,12 @@ async fn deleting_the_account_removes_its_hosts_and_closes_them() {
     let mut ws = cloud.ws(CONTROL_PATH).await;
     let ControlFromCloud::Challenge { nonce } = recv_json(&mut ws).await else { panic!("no challenge") };
     let sig = mine.key.sign(&auth_message(&cloud.url, &mine.host_id, &nonce));
-    send_json(&mut ws, &ControlFromHost::Auth { host_id: mine.host_id.clone(), signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()) })
-        .await;
+    let auth = ControlFromHost::Auth {
+        host_id: mine.host_id.clone(),
+        signature: URL_SAFE_NO_PAD.encode(sig.to_bytes()),
+        features: vec![],
+    };
+    send_json(&mut ws, &auth).await;
     assert_eq!(closed(&mut ws).await, Some(CLOSE_UNAUTHENTICATED));
 }
 
@@ -955,4 +1129,50 @@ async fn an_account_over_its_request_rate_gets_a_429_and_others_do_not() {
     assert_eq!(status, 429);
     assert_eq!(body["error"]["code"], "rate_limited");
     assert_eq!(cloud.get(HOSTS_PATH, Some(&jwt("bob"))).await.0, 200);
+}
+
+#[tokio::test]
+async fn requests_without_an_account_are_limited_per_address() {
+    let limits = Limits { max_device_requests_per_ip: 2, ..Limits::default() };
+    let mut cloud = TestCloud::start_limited(fast(), limits).await;
+    // The test client connects over loopback, which is not limited as one
+    // client; the configured header names who asks instead.
+    let header = HeaderName::from_static("cf-connecting-ip");
+    cloud.restart_with_header(header.clone(), limits).await;
+    let ask = |ip: &'static str| {
+        cloud
+            .http
+            .post(format!("{}{}", cloud.url, tickets_path(&uuid())))
+            .header(header.clone(), ip)
+            .json(&json!({"device_pubkey": URL_SAFE_NO_PAD.encode(random32())}))
+            .send()
+    };
+    assert_eq!(ask("192.0.2.7").await.unwrap().status().as_u16(), 404);
+    assert_eq!(ask("192.0.2.7").await.unwrap().status().as_u16(), 404);
+    assert_eq!(ask("192.0.2.7").await.unwrap().status().as_u16(), 429);
+    assert_eq!(ask("192.0.2.8").await.unwrap().status().as_u16(), 404, "another address is not limited");
+}
+
+#[tokio::test]
+async fn presence_lists_only_enrolled_hosts_without_an_account() {
+    let cloud = TestCloud::start(fast()).await;
+    let (on, off) = (FakeHost::new(), FakeHost::new());
+    on.enroll(&cloud, "alice").await;
+    off.enroll(&cloud, "bob").await;
+    let _control = on.control(&cloud).await;
+
+    let ids = json!({"host_ids": [off.host_id, "not a host id", uuid(), on.host_id]});
+    let (status, body) = cloud.post(PRESENCE_PATH, None, ids).await;
+    assert_eq!(status, 200, "{body}");
+    let hosts: Vec<HostInfo> = serde_json::from_value(body).unwrap();
+    let seen: Vec<_> = hosts.iter().map(|h| (h.host_id.as_str(), h.online, h.name.as_deref())).collect();
+    assert_eq!(seen, [(off.host_id.as_str(), false, Some("Studio Mac")), (on.host_id.as_str(), true, Some("Studio Mac"))]);
+}
+
+#[tokio::test]
+async fn presence_answers_at_most_32_hosts() {
+    let cloud = TestCloud::start(fast()).await;
+    let ids: Vec<String> = (0..=MAX_PRESENCE_HOSTS).map(|_| uuid()).collect();
+    let (status, body) = cloud.post(PRESENCE_PATH, None, json!({"host_ids": ids})).await;
+    assert_eq!((status, &body["error"]["code"]), (400, &json!("invalid_request")));
 }

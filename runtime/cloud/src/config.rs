@@ -17,6 +17,8 @@
 //! | `ZWIIM_CLOUD_MAX_RELAYS` | concurrent device relays (default 256) |
 //! | `ZWIIM_CLOUD_MAX_CONNECTS_PER_IP` | new connections per client address per minute (default 120) |
 //! | `ZWIIM_CLOUD_MAX_REQUESTS_PER_ACCOUNT` | authenticated requests per account per minute (default 300) |
+//! | `ZWIIM_CLOUD_MAX_DEVICE_REQUESTS_PER_IP` | requests without an account (device tickets, presence) per client address per minute (default 60) |
+//! | `ZWIIM_CLOUD_CLIENT_IP_HEADER` | behind a proxy: the header it puts the client's address in (e.g. `CF-Connecting-IP`); set it only when the proxy always sets it |
 //! | `ZWIIM_CLOUD_LOG` | log filter (else `RUST_LOG`, else `info`) |
 //! | `ZWIIM_CLOUD_LOG_FORMAT` | `text` (default) or `json` |
 //!
@@ -25,6 +27,8 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use axum::http::HeaderName;
 
 use crate::auth::AuthConfig;
 use crate::proto::normalize_cloud_url;
@@ -49,6 +53,7 @@ pub struct Settings {
     pub tls: Option<(PathBuf, PathBuf)>,
     pub auth: AuthConfig,
     pub limits: Limits,
+    pub client_ip_header: Option<HeaderName>,
     /// The usage database; its `Debug` hides the password.
     pub usage_database: Option<tokio_postgres::Config>,
     pub usage_database_ca: Option<PathBuf>,
@@ -120,7 +125,16 @@ impl Settings {
                 "ZWIIM_CLOUD_MAX_REQUESTS_PER_ACCOUNT",
                 defaults.max_requests_per_account,
             )?,
+            max_device_requests_per_ip: limit(
+                &get,
+                "ZWIIM_CLOUD_MAX_DEVICE_REQUESTS_PER_IP",
+                defaults.max_device_requests_per_ip,
+            )?,
         };
+        let client_ip_header = get("ZWIIM_CLOUD_CLIENT_IP_HEADER")
+            .map(|h| HeaderName::try_from(h.trim()))
+            .transpose()
+            .map_err(|_| "ZWIIM_CLOUD_CLIENT_IP_HEADER is not a header name".to_string())?;
 
         // The value is a secret: never echoed back.
         let usage_database = get("ZWIIM_CLOUD_USAGE_DATABASE_URL")
@@ -141,7 +155,7 @@ impl Settings {
             Some(other) => return Err(format!("ZWIIM_CLOUD_LOG_FORMAT must be text or json, not {other}")),
         };
 
-        Ok(Self { addr, public_url, data_dir, tls, auth, limits, usage_database, usage_database_ca, log_filter, log_format })
+        Ok(Self { addr, public_url, data_dir, tls, auth, limits, client_ip_header, usage_database, usage_database_ca, log_filter, log_format })
     }
 
     /// The service configuration.
@@ -161,6 +175,7 @@ impl Settings {
             limits: self.limits,
             relay_tap: None,
             usage_store,
+            client_ip_header: self.client_ip_header.clone(),
         })
     }
 
@@ -239,6 +254,20 @@ mod tests {
         assert!(s.tls.is_some());
         assert_eq!((s.limits.max_connections, s.limits.max_relays), (4096, 1000));
         assert_eq!((s.log_filter.as_str(), s.log_format), ("zwiim_cloud=debug", LogFormat::Json));
+    }
+
+    #[test]
+    fn behind_a_proxy_the_client_address_header_and_device_limit() {
+        let s = settings(&with(&[
+            ("ZWIIM_CLOUD_CLIENT_IP_HEADER", "CF-Connecting-IP"),
+            ("ZWIIM_CLOUD_MAX_DEVICE_REQUESTS_PER_IP", "30"),
+        ]))
+        .unwrap();
+        assert_eq!(s.config().unwrap().client_ip_header.unwrap().as_str(), "cf-connecting-ip");
+        assert_eq!(s.limits.max_device_requests_per_ip, 30);
+        assert!(settings(&BASE).unwrap().client_ip_header.is_none(), "trusted only when set");
+        let bad = settings(&with(&[("ZWIIM_CLOUD_CLIENT_IP_HEADER", "not a header")])).unwrap_err();
+        assert_eq!(bad, "ZWIIM_CLOUD_CLIENT_IP_HEADER is not a header name");
     }
 
     #[test]
