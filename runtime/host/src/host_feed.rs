@@ -34,6 +34,11 @@
 //! `connector.list` is the truth. Node or uv downloading for Zwiim, and its
 //! end, is published as `connector.runtime.updated {runtime, state}`.
 //!
+//! Devices waiting for the owner's Allow come from the pair requests: each
+//! new or changed request is published as `device.pair_requested {request}`
+//! and its end as `device.pair_resolved {request_id, allowed}`, outside the
+//! snapshot; `device.pair_requests` is the truth.
+//!
 //! Adapter setup and health come from the adapter watch: any move publishes
 //! `agent.list_changed`, with no payload, for clients to re-read `agent.list`.
 //!
@@ -56,6 +61,7 @@ use crate::acp::types::{AcpEvent, ConnectionStatus, EventEnvelope};
 use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
 use crate::downloads::{Download, Downloads};
+use crate::identity::pair_requests::PairEvent;
 use crate::connectors::executions::Execution;
 use crate::protocol::connector::{ConnectorView, ExecutionView};
 use crate::conflict_watch::{
@@ -329,6 +335,7 @@ async fn start(
     let runtime_rx = state.connectors().await.subscribe_runtime();
     let apps_rx = state.connectors().await.subscribe_apps();
     let surfaces_rx = state.agent_ui().subscribe();
+    let pairs_rx = state.pair_requests.subscribe();
     let (pr_results, pr_rx) = mpsc::unbounded_channel();
     let pr_cmd = pr_watch::spawn(state.db.conn.clone(), state.data_dir.clone(), prs, pr_results);
     let (conflict_results, conflict_rx) = mpsc::unbounded_channel();
@@ -405,6 +412,7 @@ async fn start(
         runtime_rx,
         apps_rx,
         surfaces_rx,
+        pairs_rx,
     ));
     Ok(shared)
 }
@@ -596,6 +604,16 @@ fn is_merged(entry: &PrEntry) -> bool {
         .is_some_and(|pr| pr.state == PrLifecycle::Merged)
 }
 
+/// A device waiting for the owner's Allow, or its end.
+fn pair_event(event: PairEvent) -> (&'static str, Value) {
+    match event {
+        PairEvent::Requested(request) => ("device.pair_requested", json!({ "request": request })),
+        PairEvent::Resolved { request_id, allowed } => {
+            ("device.pair_resolved", json!({ "request_id": request_id, "allowed": allowed }))
+        }
+    }
+}
+
 /// `connector.updated {connector}`: a connector's status or error changed.
 fn connector_updated(connector: ConnectorView) -> (&'static str, Value) {
     ("connector.updated", json!({ "connector": connector }))
@@ -720,6 +738,7 @@ impl FeedTask {
         mut runtime_rx: broadcast::Receiver<crate::connectors::local::RuntimeEvent>,
         mut apps_rx: broadcast::Receiver<crate::connectors::ui::ShownApp>,
         mut surfaces_rx: broadcast::Receiver<crate::agent_ui::service::SurfaceChange>,
+        mut pairs_rx: broadcast::Receiver<PairEvent>,
     ) {
         let (recheck_tx, mut recheck_rx) = mpsc::unbounded_channel::<Recheck>();
         let mut stale = Stale::default();
@@ -805,6 +824,15 @@ impl FeedTask {
                         continue;
                     }
                     // Clients read the session's history again.
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                },
+                r = pairs_rx.recv() => match r {
+                    Ok(event) => {
+                        self.publish(&shared, vec![pair_event(event)]);
+                        continue;
+                    }
+                    // Clients ask `device.pair_requests` again.
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => return,
                 },

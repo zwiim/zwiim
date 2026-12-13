@@ -51,6 +51,7 @@ fn cloud_timing() -> cloud_server::Timing {
         ticket_ttl: Duration::from_secs(30),
         dial_timeout: Duration::from_secs(2),
         hello_timeout: Duration::from_secs(2),
+        authorize_timeout: Duration::from_secs(2),
     }
 }
 
@@ -136,6 +137,7 @@ impl TestCloud {
                 dir.lock().unwrap().extend_from_slice(bytes);
             })),
             usage_store: None,
+            client_ip_header: None,
         };
         let tls = self
             .tls
@@ -681,4 +683,60 @@ async fn the_cloud_is_reached_over_tls_only_when_trusted() {
     let (device, host_id) = paired_device(&h).await;
     let c = relayed(&alice, &device, &host_id).await;
     assert_eq!(ok(&h, &c, "host.hello", json!({})).await["host_id"], host_id.as_str());
+}
+
+/// A ticket without an account, as a phone asks for it.
+async fn device_ticket(cloud: &TestCloud, host_id: &str, body: serde_json::Value) -> u16 {
+    let url = format!("{}{}", cloud.url, zwiim_cloud::proto::tickets_path(host_id));
+    reqwest::Client::new().post(url).json(&body).send().await.unwrap().status().as_u16()
+}
+
+#[tokio::test]
+async fn the_host_tells_the_cloud_which_devices_may_connect() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use crate::identity::pairing::code_hash;
+    let cloud = TestCloud::start().await;
+    let (h, _shutdown) = enrolled(&cloud, "u-alice").await;
+    let (device, _, host_id) = paired_device_at(&h).await;
+    let key = json!({"device_pubkey": device.static_public().unwrap()});
+
+    assert_eq!(device_ticket(&cloud, &host_id, key.clone()).await, 200, "a paired device");
+    let stranger = json!({"device_pubkey": URL_SAFE_NO_PAD.encode([9u8; 32])});
+    assert_eq!(device_ticket(&cloud, &host_id, stranger).await, 403, "a key the host never paired");
+
+    let invitation: KeyPairingInvitation =
+        serde_json::from_value(h.ok("device.pair_invite", json!({})).await).unwrap();
+    assert_eq!(invitation.cloud.as_deref(), Some(cloud.url.as_str()), "the QR names the Cloud");
+    let code = json!({"pairing_code_hash": code_hash(&invitation.code)});
+    assert_eq!(device_ticket(&cloud, &host_id, code.clone()).await, 200, "a live code");
+    assert_eq!(device_ticket(&cloud, &host_id, code).await, 200, "asking does not spend it");
+    let unknown = json!({"pairing_code_hash": code_hash("never issued")});
+    assert_eq!(device_ticket(&cloud, &host_id, unknown).await, 403);
+
+    h.ok("device.revoke", json!({"device_id": device.device_id})).await;
+    assert_eq!(device_ticket(&cloud, &host_id, key).await, 403, "revoked");
+}
+
+#[tokio::test]
+async fn a_code_another_device_is_waiting_with_warns_its_owner() {
+    use crate::identity::pairing::code_hash;
+    let h = host(false).await;
+    let invite = h.ok("device.pair_invite", json!({})).await;
+    let hash = code_hash(invite["code"].as_str().unwrap());
+    let pairing = h.server.post("/zwiim/v1/device.pair").json(&json!({
+        "code": invite["code"],
+        "device_id": "dev-1",
+        "device_name": "Pixel 8",
+        "device_pubkey": base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, [1u8; 32]),
+    }));
+    let checking = async {
+        wait_for("the request", async || !h.state.pair_requests.pending().is_empty()).await;
+        assert!(!super::connector::authorization(&h.state, None, Some(hash.clone())).await, "already redeemed");
+        assert!(h.state.pair_requests.pending()[0].reused, "the owner is warned");
+        assert!(!super::connector::authorization(&h.state, Some("k".into()), Some(hash)).await, "both: refused");
+        let request = h.state.pair_requests.pending()[0].request_id.clone();
+        h.state.pair_requests.answer(&request, false);
+    };
+    let (res, ()) = tokio::join!(pairing, checking);
+    assert_eq!(res.status_code(), axum::http::StatusCode::FORBIDDEN);
 }

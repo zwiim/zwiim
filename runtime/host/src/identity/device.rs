@@ -349,6 +349,7 @@ mod tests {
             host_static_pubkey: key.into(),
             code: "code".into(),
             expires_at: chrono::Utc::now(),
+            cloud: None,
         };
         let grant = KeyPairingGrant {
             host_id: "host-1".into(),

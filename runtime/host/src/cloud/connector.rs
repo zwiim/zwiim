@@ -1,5 +1,6 @@
 //! The outbound control connection: authenticate with the host's Ed25519
-//! key, heartbeat, and answer dials with relayed tunnels. Reconnects with
+//! key, heartbeat, answer dials with relayed tunnels, and tell the Cloud
+//! whether a device without an account may connect (`Authorize`). Reconnects with
 //! exponential backoff and jitter for as long as the host runs.
 
 use std::sync::Arc;
@@ -11,13 +12,15 @@ use rand::Rng;
 use tokio_tungstenite::tungstenite::Message;
 use zwiim_cloud::proto::{
     self, ControlFromCloud, ControlFromHost, RelayHello, RelayReady, CLOSE_UNAUTHENTICATED, CONTROL_PATH,
-    MAX_CONTROL_MESSAGE, MAX_RELAY_MESSAGE, RELAY_HOST_PATH,
+    FEATURE_AUTHORIZE, MAX_CONTROL_MESSAGE, MAX_RELAY_MESSAGE, RELAY_HOST_PATH,
 };
 
 use super::transport::{self, CloudError, CloudSocket};
 use super::{config, CloudConfig, Connection, HELLO_TIMEOUT};
 use crate::app_state::AppState;
 use crate::web::shutdown::ShutdownSignal;
+
+const ANSWER_QUEUE: usize = 16;
 
 pub(super) async fn run(state: Arc<AppState>, router: Router, shutdown: Arc<ShutdownSignal>) {
     let cloud = &state.cloud;
@@ -89,7 +92,11 @@ async fn session(
             _ => return Err(CloudError::Protocol),
         };
         let signature = keys.sign(&proto::auth_message(&config.url, &host_id, &nonce));
-        let auth = ControlFromHost::Auth { host_id: host_id.clone(), signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()) };
+        let auth = ControlFromHost::Auth {
+            host_id: host_id.clone(),
+            signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+            features: vec![FEATURE_AUTHORIZE.into()],
+        };
         transport::send_json(&mut ws, &auth).await?;
         match serde_json::from_str(&transport::recv_text(&mut ws, HELLO_TIMEOUT).await?) {
             Ok(ControlFromCloud::Ready) => Ok(()),
@@ -106,6 +113,8 @@ async fn session(
     cloud.set_status(Connection::Online, None);
     tracing::info!("[cloud] online at {}", config.url);
 
+    // Answers to `Authorize`, worked out off the loop, sent on it.
+    let (answers, mut answered) = tokio::sync::mpsc::channel::<ControlFromHost>(ANSWER_QUEUE);
     let mut heartbeat = tokio::time::interval(timing.heartbeat);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut deadline = tokio::time::Instant::now() + timing.presence_timeout;
@@ -124,6 +133,13 @@ async fn session(
                     Ok(ControlFromCloud::Dial { rendezvous, token, .. }) => {
                         dial(state, router, shutdown, &config.url, rendezvous, token);
                     }
+                    Ok(ControlFromCloud::Authorize { id, device_pubkey, pairing_code_hash }) => {
+                        let (state, answers) = (state.clone(), answers.clone());
+                        tokio::spawn(async move {
+                            let allowed = authorization(&state, device_pubkey, pairing_code_hash).await;
+                            let _ = answers.send(ControlFromHost::Authorization { id, allowed }).await;
+                        });
+                    }
                     _ => return (true, CloudError::Protocol.to_string()),
                 },
                 Some(Ok(Message::Close(frame))) => {
@@ -133,8 +149,37 @@ async fn session(
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => return (true, "connection lost".into()),
             },
+            Some(answer) = answered.recv() => {
+                if transport::send_json(&mut ws, &answer).await.is_err() {
+                    return (true, "connection lost".into());
+                }
+            }
             _ = tokio::time::sleep_until(deadline) => return (true, "heartbeat timed out".into()),
         }
+    }
+}
+
+/// Whether a device without an account may have a relay ticket: a trusted
+/// device by its key, or a device holding a live pairing code (by its hash;
+/// the code itself is redeemed in the tunnel). A code a waiting request
+/// already redeemed warns that request's owner.
+pub(super) async fn authorization(
+    state: &AppState,
+    device_pubkey: Option<String>,
+    pairing_code_hash: Option<String>,
+) -> bool {
+    match (device_pubkey, pairing_code_hash) {
+        (Some(key), None) => {
+            matches!(crate::identity::trusted_devices::authenticate_key(&state.db.conn, &key).await, Ok(Some(_)))
+        }
+        (None, Some(hash)) => {
+            if state.pairing_invitations.is_live_hash(&hash) {
+                return true;
+            }
+            state.pair_requests.flag_reused(&hash);
+            false
+        }
+        _ => false,
     }
 }
 

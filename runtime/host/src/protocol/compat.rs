@@ -1021,7 +1021,15 @@ use serde::{Deserialize, Serialize};
 /// without them; a client offers agent mentions by it. It is null while the
 /// agent is still launching, and a `session.delegation` event says once the
 /// launch decides. Older clients ignore the field and the event.
-pub const PROTOCOL_REVISION: u32 = 66;
+///
+/// 67 (device pairing approval): pairing a device waits for the owner's
+/// Allow. `device.pair_requests` lists waiting devices and
+/// `device.pair_answer {request_id, allow}` answers one; `device.pair_requested
+/// {request}` (new, or `reused` turned on) and `device.pair_resolved
+/// {request_id, allowed}` arrive on the host feed. A request carries the four
+/// digits the device shows (`match_code`). The pairing QR is version 3: it adds
+/// `cloud`, the origin of the Cloud the host is enrolled with.
+pub const PROTOCOL_REVISION: u32 = 67;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1108,6 +1116,7 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.registry",
     "connector.import",
     "settings.delegation",
+    "device.pair_approval",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local

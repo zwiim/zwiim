@@ -111,6 +111,8 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/device.pair_invite", post(http::device_pair_invite))
         .route("/device.list", post(http::device_list))
         .route("/device.revoke", post(http::device_revoke))
+        .route("/device.pair_requests", post(http::device_pair_requests))
+        .route("/device.pair_answer", post(http::device_pair_answer))
         .route("/device.update", post(http::device_update))
         .route("/cloud.enroll", post(http::cloud_enroll))
         .route("/cloud.status", post(http::cloud_status))

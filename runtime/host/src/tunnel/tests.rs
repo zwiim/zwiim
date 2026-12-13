@@ -19,7 +19,7 @@ use crate::identity::device::DeviceIdentity;
 use crate::identity::host_keys::HostKeys;
 use crate::identity::pairing::{KeyPairingGrant, KeyPairingInvitation};
 use crate::protocol::events::tests::assert_no_internal_keys;
-use crate::protocol::tests::{delta, host, Host, CONN, HOST_TOKEN};
+use crate::protocol::tests::{allow_pairings, delta, host, Host, CONN, HOST_TOKEN};
 use crate::web::auth::ConnectionPath;
 use crate::web::shutdown::ShutdownSignal;
 
@@ -33,6 +33,7 @@ pub(crate) async fn paired_device(h: &Host) -> (DeviceIdentity, String) {
 
 pub(crate) async fn paired_device_at(h: &Host) -> (DeviceIdentity, std::path::PathBuf, String) {
     let (mut device, path) = new_device(h);
+    let _allowing = allow_pairings(h);
     let invite = h.ok("device.pair_invite", json!({})).await;
     let res = h
         .server
@@ -327,6 +328,8 @@ async fn the_device_is_authorized_as_itself() {
         ("device.pair_invite", json!({})),
         ("device.list", json!({})),
         ("device.revoke", json!({"device_id": device.device_id})),
+        ("device.pair_requests", json!({})),
+        ("device.pair_answer", json!({"request_id": "r", "allow": true})),
         ("host.claim", json!({"user_id": "u-mallory"})),
     ] {
         assert_eq!(
@@ -627,6 +630,7 @@ async fn unknown_revoked_and_misdirected_devices_are_refused() {
 #[tokio::test]
 async fn a_device_pairs_as_it_connects() {
     let h = host(false).await;
+    let _allowing = allow_pairings(&h);
     let invitation: KeyPairingInvitation =
         serde_json::from_value(h.ok("device.pair_invite", json!({})).await).unwrap();
     let (mut device, path) = new_device(&h);
@@ -660,8 +664,53 @@ async fn a_device_pairs_as_it_connects() {
 }
 
 #[tokio::test]
+async fn a_pairing_waits_for_allow_with_the_same_digits_on_both_ends() {
+    let h = host(false).await;
+    let mut asked = h.state.pair_requests.subscribe();
+    let invitation: KeyPairingInvitation =
+        serde_json::from_value(h.ok("device.pair_invite", json!({})).await).unwrap();
+    let (device, _) = new_device(&h);
+    let hello = serde_json::to_vec(&super::host::DeviceHello {
+        pair: super::host::PairingHello {
+            code: invitation.code.clone(),
+            device_id: device.device_id.clone(),
+            device_name: Some("Pixel 8".into()),
+        },
+    })
+    .unwrap();
+    let secret = device.static_secret_bytes_for_test();
+    let host_key: [u8; 32] = URL_SAFE_NO_PAD.decode(&invitation.host_static_pubkey).unwrap().try_into().unwrap();
+    let (io, served) = serve(&h);
+    let (shown_tx, shown_rx) = tokio::sync::oneshot::channel();
+    let host_id = invitation.host_id.clone();
+    let pairing = tokio::spawn(async move {
+        super::noise::connect_reporting(io, &host_id, &secret, &host_key, &hello, |hash| {
+            let _ = shown_tx.send(crate::identity::pairing::match_code(hash));
+        })
+        .await
+    });
+
+    let shown = shown_rx.await.unwrap();
+    let crate::identity::pair_requests::PairEvent::Requested(request) = asked.recv().await.unwrap() else {
+        panic!("no request")
+    };
+    assert_eq!(request.match_code.as_deref(), Some(shown.as_str()), "the phone and the Mac show the same digits");
+    assert_eq!(request.device_name, "Pixel 8");
+    // The owner takes longer than the handshake's own timeout.
+    tokio::time::sleep(super::host::HANDSHAKE_TIMEOUT + Duration::from_millis(500)).await;
+    assert!(!pairing.is_finished());
+    assert!(h.state.pair_requests.answer(&request.request_id, true));
+    let tunnel = pairing.await.unwrap().unwrap();
+    let c = TunnelClient::start(tunnel);
+    ok(&h, &c, "host.hello", json!({})).await;
+    drop(c);
+    served.ended().await;
+}
+
+#[tokio::test]
 async fn bad_pairing_hellos_are_refused() {
     let h = host(false).await;
+    let _allowing = allow_pairings(&h);
     let invitation: KeyPairingInvitation =
         serde_json::from_value(h.ok("device.pair_invite", json!({})).await).unwrap();
     // A code the host never issued.

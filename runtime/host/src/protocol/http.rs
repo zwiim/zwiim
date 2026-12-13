@@ -422,7 +422,8 @@ pub async fn host_instructions_set(
 // `web::auth::require_local_authority`); `device.pair` is authorized by the
 // one-time code it carries.
 
-/// Create a one-time key-pairing invitation: the v2 QR payload.
+/// Create a one-time key-pairing invitation: the v3 QR payload, naming the
+/// Cloud the host is enrolled with.
 pub async fn device_pair_invite(
     Extension(state): Extension<Arc<AppState>>,
 ) -> ZResult<crate::identity::pairing::KeyPairingInvitation> {
@@ -433,11 +434,15 @@ pub async fn device_pair_invite(
     let host_id = crate::identity::host::ensure_host_id(&state.db.conn)
         .await
         .map_err(db_error)?;
-    Ok(Json(
-        state
-            .pairing_invitations
-            .create_for_key(host_id, host_keys.static_pubkey()),
-    ))
+    let cloud = crate::cloud::config(&state.db.conn)
+        .await
+        .map_err(db_error)?
+        .map(|c| c.url);
+    Ok(Json(state.pairing_invitations.create_for_key(
+        host_id,
+        host_keys.static_pubkey(),
+        cloud,
+    )))
 }
 
 pub async fn device_pair(
@@ -451,8 +456,10 @@ pub async fn device_pair(
         crate::identity::pairing::pair_device(
             &state.db.conn,
             &state.pairing_invitations,
+            &state.pair_requests,
             host_id,
             claim,
+            None,
         )
         .await?,
     ))
@@ -464,6 +471,31 @@ pub async fn device_list(Extension(state): Extension<Arc<AppState>>) -> ZResult<
             .await
             .map_err(db_error)?;
     Ok(Json(json!({ "devices": devices })))
+}
+
+/// `device.pair_requests {}`: devices waiting for the owner's Allow, oldest
+/// first. New ones and changes arrive as `device.pair_requested`.
+pub async fn device_pair_requests(Extension(state): Extension<Arc<AppState>>) -> ZResult<Value> {
+    Ok(Json(json!({ "requests": state.pair_requests.pending() })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DevicePairAnswerParams {
+    pub request_id: String,
+    pub allow: bool,
+}
+
+/// `device.pair_answer {request_id, allow}`: Allow or Deny a waiting device.
+/// Host only, so a device never lets another in.
+pub async fn device_pair_answer(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<DevicePairAnswerParams>,
+) -> ZResult<Value> {
+    if !state.pair_requests.answer(&p.request_id, p.allow) {
+        return Err(ZwiimError::not_found("No device is waiting with that request"));
+    }
+    ok()
 }
 
 #[derive(Deserialize)]

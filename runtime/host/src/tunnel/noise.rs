@@ -122,11 +122,28 @@ where
 /// [`connect`], with `hello` as the first message's payload (encrypted to the
 /// host's static key, and authenticated with the device's).
 pub async fn connect_with<S>(
+    io: S,
+    host_id: &str,
+    device_secret: &[u8; 32],
+    host_static_pubkey: &[u8; 32],
+    hello: &[u8],
+) -> Result<Tunnel<S>, TunnelError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    connect_reporting(io, host_id, device_secret, host_static_pubkey, hello, |_| {}).await
+}
+
+/// [`connect_with`], handing `report` the handshake hash once the first
+/// message is sent: what a pairing's match code is made from, shown while
+/// the host's owner decides.
+pub async fn connect_reporting<S>(
     mut io: S,
     host_id: &str,
     device_secret: &[u8; 32],
     host_static_pubkey: &[u8; 32],
     hello: &[u8],
+    report: impl FnOnce(&[u8]),
 ) -> Result<Tunnel<S>, TunnelError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -140,6 +157,7 @@ where
     let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
     let n = hs.write_message(hello, &mut buf).map_err(|_| TunnelError::Handshake)?;
     write_frame(&mut io, &buf[..n]).await?;
+    report(hs.get_handshake_hash());
 
     // A host that cannot read the first message (wrong key or host id) ends
     // the stream without answering.
@@ -153,17 +171,20 @@ where
 }
 
 /// Host end: complete the handshake if `authorize` trusts the device's static
-/// public key (given the first message's payload too), returning what it
-/// resolved the key to.
+/// public key (given the first message's payload and the handshake hash so
+/// far too), returning what it resolved the key to. The first message must
+/// arrive within `first_message_timeout`; `authorize` bounds its own wait (a
+/// pairing waits for the owner).
 pub async fn accept<S, F, Fut, T>(
     mut io: S,
     host_id: &str,
     host_secret: &[u8; 32],
+    first_message_timeout: std::time::Duration,
     authorize: F,
 ) -> Result<(Tunnel<S>, T), TunnelError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
-    F: FnOnce([u8; 32], Vec<u8>) -> Fut,
+    F: FnOnce([u8; 32], Vec<u8>, Vec<u8>) -> Fut,
     Fut: Future<Output = Option<T>>,
 {
     let mut prologue = Vec::new();
@@ -171,7 +192,10 @@ where
         .local_private_key(host_secret)
         .and_then(|b| b.build_responder())
         .map_err(|_| TunnelError::Handshake)?;
-    let first = read_frame(&mut io).await?.ok_or(TunnelError::Closed)?;
+    let first = tokio::time::timeout(first_message_timeout, read_frame(&mut io))
+        .await
+        .map_err(|_| TunnelError::Handshake)??
+        .ok_or(TunnelError::Closed)?;
     let mut buf = vec![0u8; MAX_NOISE_MESSAGE];
     let n = hs.read_message(&first, &mut buf).map_err(|_| TunnelError::Handshake)?;
     let hello = buf[..n].to_vec();
@@ -180,7 +204,7 @@ where
         .and_then(|k| k.try_into().ok())
         .ok_or(TunnelError::Handshake)?;
 
-    let peer = authorize(device_key, hello).await;
+    let peer = authorize(device_key, hello, hs.get_handshake_hash().to_vec()).await;
     let verdict = serde_json::to_vec(&Verdict { ok: peer.is_some() }).expect("verdict serializes");
     let n = hs.write_message(&verdict, &mut buf).map_err(|_| TunnelError::Handshake)?;
     write_frame(&mut io, &buf[..n]).await?;
@@ -307,6 +331,8 @@ mod tests {
 
     use super::*;
 
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
     const HOST_ID: &str = "host-1";
 
     fn keypair() -> ([u8; 32], [u8; 32]) {
@@ -322,7 +348,7 @@ mod tests {
         let (device_secret, device_public) = keypair();
         let (d, h) = tokio::io::duplex(1 << 20);
         let host = tokio::spawn(async move {
-            accept(h, HOST_ID, &host_secret, |key, _| async move {
+            accept(h, HOST_ID, &host_secret, WAIT, |key, _, _| async move {
                 (key == device_public).then_some("dev-1")
             })
             .await
@@ -454,7 +480,7 @@ mod tests {
         let attempt = |host_id: &'static str, pinned: [u8; 32], trusted: bool| async move {
             let (d, h) = tokio::io::duplex(1 << 16);
             let host = tokio::spawn(async move {
-                accept(h, HOST_ID, &host_secret, |_, _| async move { trusted.then_some(()) })
+                accept(h, HOST_ID, &host_secret, WAIT, |_, _, _| async move { trusted.then_some(()) })
                     .await
                     .map(|_| ())
             });
@@ -484,7 +510,7 @@ mod tests {
         let (device_secret, device_public) = keypair();
         let (d, h) = tokio::io::duplex(1 << 16);
         let host = tokio::spawn(async move {
-            accept(h, HOST_ID, &host_secret, |key, hello| async move { Some((key, hello)) })
+            accept(h, HOST_ID, &host_secret, WAIT, |key, hello, _| async move { Some((key, hello)) })
                 .await
                 .map(|(_, peer)| peer)
         });
@@ -494,11 +520,38 @@ mod tests {
         // A plain connect says nothing.
         let (d, h) = tokio::io::duplex(1 << 16);
         let host = tokio::spawn(async move {
-            accept(h, HOST_ID, &host_secret, |_, hello| async move { Some(hello) })
+            accept(h, HOST_ID, &host_secret, WAIT, |_, hello, _| async move { Some(hello) })
                 .await
                 .map(|(_, hello)| hello)
         });
         connect(d, HOST_ID, &device_secret, &host_public).await.unwrap();
         assert!(host.await.unwrap().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn both_ends_see_the_same_handshake_hash_before_the_verdict() {
+        let (host_secret, host_public) = keypair();
+        let (device_secret, _) = keypair();
+        let (d, h) = tokio::io::duplex(1 << 16);
+        let host = tokio::spawn(async move {
+            accept(h, HOST_ID, &host_secret, WAIT, |_, _, hash| async move { Some(hash) })
+                .await
+                .map(|(_, hash)| hash)
+        });
+        let mut reported = Vec::new();
+        connect_reporting(d, HOST_ID, &device_secret, &host_public, b"{}", |h| reported = h.to_vec())
+            .await
+            .unwrap();
+        assert_eq!(reported.len(), 32);
+        assert_eq!(host.await.unwrap().unwrap(), reported);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_device_is_dropped_after_the_first_message_timeout() {
+        let (host_secret, _) = keypair();
+        let (_d, h) = tokio::io::duplex(1 << 16);
+        let host = tokio::spawn(async move { accept(h, HOST_ID, &host_secret, WAIT, |_, _, _| async { Some(()) }).await });
+        tokio::time::advance(WAIT).await;
+        assert!(matches!(host.await.unwrap(), Err(TunnelError::Handshake)));
     }
 }
