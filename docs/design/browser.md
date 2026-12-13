@@ -498,7 +498,11 @@ One controller per tab at a time, held by the Host:
    downloads. `browser.tab.print` streams it (`ReturnAsStream`, read through
    the page's own CDP session) into the tab's downloads folder under the
    page's title, at most 200 MB, from the address bar's "Save as PDF" or
-   Cmd+P.
+   Cmd+P. `browser.downloads.list {tab_id}` lists what is in that folder
+   (downloads and PDFs alike), newest first, at most 100, leaving out
+   dot-files, folders and downloads not yet finished and named; the ⋯
+   menu's "Downloads…" shows it. A paired device gets the files but an
+   empty `folder`.
 3. Zoom: `Emulation.setPageScaleFactor` per tab.
 4. History: the address bar suggests from `browser_tabs` URLs and the
    person's own navigation history in the personal profile. No bookmarks in

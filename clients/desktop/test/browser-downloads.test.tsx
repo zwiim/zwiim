@@ -44,6 +44,8 @@ const now = Date.now();
 const files = [
   { name: "report.pdf", size: 23_000_000, modified_ms: now - 3 * 60_000 },
   { name: "setup.pkg", size: 512, modified_ms: now - 3 * 3_600_000 },
+  { name: "site.webloc", size: 200, modified_ms: now - 4 * 3_600_000 },
+  { name: "run.vbs", size: 100, modified_ms: now - 5 * 3_600_000 },
 ];
 
 async function show(listed: { folder: string; files: typeof files }, { remote = false, owner = tab().owner } = {}) {
@@ -110,9 +112,31 @@ describe("browser downloads", () => {
     expect(native.reveal).toHaveBeenCalledWith(`${FOLDER}/report.pdf`);
     fireEvent.click(row("report.pdf").getByRole("button", { name: "Copy path" }));
     expect(writeText).toHaveBeenCalledWith(`${FOLDER}/report.pdf`);
-    // An installer is shown in Finder, not opened.
-    expect(row("setup.pkg").queryByRole("button", { name: "Open" })).toBeNull();
-    expect(row("setup.pkg").getByRole("button", { name: "Show in Finder" })).toBeTruthy();
+    // An installer, a link file or a script is shown in Finder, not opened.
+    for (const name of ["setup.pkg", "site.webloc", "run.vbs"]) {
+      expect(row(name).queryByRole("button", { name: "Open" })).toBeNull();
+      expect(row(name).getByRole("button", { name: "Show in Finder" })).toBeTruthy();
+    }
+  });
+
+  it("drops a list that arrives after a newer one", async () => {
+    const t = new FakeTransport();
+    let late: (l: unknown) => void = () => {};
+    t.handlers["browser.downloads.list"] = (p: { tab_id: string }) =>
+      p.tab_id === "a" ? new Promise((r) => (late = r)) : { folder: FOLDER, files: [files[1]!] };
+    const controller = new HostController(new HostClient({ transport: t }));
+    const at = (tab_id: string) => (
+      <HostProvider value={controller}>
+        <BrowserDownloadsDialog tab={tab({ tab_id })} onClose={() => {}} />
+      </HostProvider>
+    );
+    const view = render(at("a"));
+    await act(() => tick());
+    view.rerender(at("b"));
+    await act(() => tick());
+    await act(async () => late({ folder: FOLDER, files }));
+    expect(screen.getByText("setup.pkg")).toBeTruthy();
+    expect(screen.queryByText("report.pdf")).toBeNull();
   });
 
   it("for a Host elsewhere, copies only the name", async () => {

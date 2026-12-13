@@ -17,15 +17,8 @@ const OPENABLE: &[&str] = &[
     "webp", "heic", "bmp", "tif", "tiff", "svg", "mp3", "wav", "m4a", "mp4", "mov", "webm", "zip",
 ];
 
-/// Kinds a browser download is never opened as, since opening one runs a
-/// program; the Desktop shows them in Finder instead.
-const PROGRAM_KINDS: &[&str] = &[
-    "app", "command", "tool", "sh", "pkg", "mpkg", "terminal", "workflow", "scpt", "jar", "exe", "msi", "bat",
-    "cmd", "ps1",
-];
-
 /// Why the browser download at `path` is not opened: only an existing plain
-/// file, named in full, that is not a program.
+/// file, named in full, of a kind in [`OPENABLE`] and not marked to run.
 fn download_refusal(path: &Path) -> Option<String> {
     if !path.is_absolute() {
         return Some("Only a full file path can be opened".into());
@@ -35,7 +28,6 @@ fn download_refusal(path: &Path) -> Option<String> {
         _ => return Some("That file does not exist on this computer".into()),
     };
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let kind = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     #[cfg(unix)]
     let runs = {
         use std::os::unix::fs::PermissionsExt as _;
@@ -46,7 +38,7 @@ fn download_refusal(path: &Path) -> Option<String> {
         let _ = &meta;
         false
     };
-    (runs || kind.is_some_and(|k| PROGRAM_KINDS.contains(&k.as_str())))
+    (runs || !is_openable(&name))
         .then(|| format!("Zwiim does not open {name}, because it could run a program. Show it in Finder instead."))
 }
 
@@ -175,7 +167,11 @@ mod tests {
         let report = dir.path().join("report.pdf");
         std::fs::write(&report, "%PDF").unwrap();
         assert_eq!(download_refusal(&report), None);
-        for program in ["setup.pkg", "Run.COMMAND", "x.sh", "tool.jar", "a.workflow"] {
+        for program in [
+            "setup.pkg", "Run.COMMAND", "x.sh", "tool.jar", "a.workflow", "site.webloc", "a.fileloc", "b.inetloc",
+            "x.py", "p.mobileconfig", "s.shortcut", "disk.dmg", "a.vbs", "b.js", "c.hta", "d.lnk", "e.scr", "f.reg",
+            "g.url", "notes",
+        ] {
             let path = dir.path().join(program);
             std::fs::write(&path, "").unwrap();
             let refused = download_refusal(&path).unwrap();

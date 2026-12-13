@@ -589,6 +589,9 @@ pub struct BrowserService {
     blank_pages: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Where each session's recording goes, once the Host names it.
     timeline: std::sync::OnceLock<Arc<super::timeline::Timeline>>,
+    /// Finished downloads, by guid, still being given the page's name: not
+    /// listed until then. One whose rename failed lists under its guid.
+    renaming: Arc<std::sync::Mutex<HashSet<String>>>,
 }
 
 impl BrowserService {
@@ -654,6 +657,7 @@ impl BrowserService {
             events: broadcast::channel(EVENT_BUFFER).0,
             blank_pages: std::sync::Mutex::new(std::collections::HashSet::new()),
             timeline: std::sync::OnceLock::new(),
+            renaming: Arc::default(),
         });
         tokio::spawn(follow_engine(Arc::downgrade(&service), state));
         tokio::spawn(govern(Arc::downgrade(&service)));
@@ -1567,14 +1571,17 @@ impl BrowserService {
                             return;
                         };
                         let saved = std::path::PathBuf::from(p["filePath"].as_str().unwrap_or_default());
+                        let guid = guid.to_string();
+                        self.renaming.lock().unwrap().insert(guid.clone());
+                        let renaming = self.renaming.clone();
                         tokio::task::spawn_blocking(move || {
-                            let Some(dir) = saved.parent() else {
-                                return;
-                            };
-                            let named = saving::free_name(dir, &d.name);
-                            if let Err(e) = std::fs::rename(&saved, &named) {
-                                tracing::warn!(error = %e, "could not name a browser download");
+                            if let Some(dir) = saved.parent() {
+                                let named = saving::free_name(dir, &d.name);
+                                if let Err(e) = std::fs::rename(&saved, &named) {
+                                    tracing::warn!(error = %e, "could not name a browser download");
+                                }
                             }
+                            renaming.lock().unwrap().remove(&guid);
                             drop(d.progress);
                         });
                     }
@@ -1773,12 +1780,19 @@ impl BrowserService {
         let Some(dir) = saving::folder_for(&self.db, &info.owner).await else {
             return Ok((None, Vec::new()));
         };
-        let in_flight: HashSet<String> = self.inner.lock().await.saving.keys().cloned().collect();
+        let in_flight = self.in_flight().await;
         let listed = dir.clone();
         let files = tokio::task::spawn_blocking(move || saving::list(&listed, &in_flight))
             .await
             .unwrap_or_default();
         Ok((Some(dir), files))
+    }
+
+    /// Guids of the downloads not finished and named yet.
+    async fn in_flight(&self) -> HashSet<String> {
+        let mut guids: HashSet<String> = self.inner.lock().await.saving.keys().cloned().collect();
+        guids.extend(self.renaming.lock().unwrap().iter().cloned());
+        guids
     }
 
     /// Where `owner`'s browser files go: its downloads folder.
@@ -5285,6 +5299,7 @@ mod tests {
             .expect("the download row changes");
         };
         listed(Some((2, Some(3)))).await;
+        assert!(svc.in_flight().await.contains("0c1d-guid"), "while it downloads");
 
         fake.emit(
             "Browser.downloadProgress",
@@ -5293,6 +5308,8 @@ mod tests {
             None,
         );
         listed(None).await;
+        // Listed only once it has its name.
+        assert!(!svc.in_flight().await.contains("0c1d-guid"));
         assert_eq!(std::fs::read_to_string(dir.path().join(label)).unwrap(), "new");
         assert!(!saved.exists());
         assert_eq!(std::fs::read_to_string(dir.path().join("report.pdf")).unwrap(), "older");
