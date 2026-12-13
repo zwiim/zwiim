@@ -2316,9 +2316,10 @@ export type HostFeedEvent = { seq: number } & (
   | { type: "connector.updated"; payload: { connector: Connector } }
   /**
    * Revision 67: a device asks to be trusted (new, or `reused` turned on).
-   * Not in the snapshot; `device.pair_requests` is the truth.
+   * Paired devices see the feed too, so it names only the request: the
+   * Host's own clients read it with `device.pair_requests`. Not in the snapshot.
    */
-  | { type: "device.pair_requested"; payload: { request: PairRequest } }
+  | { type: "device.pair_requested"; payload: { request_id: string } }
   /** Revision 67: a pairing request ended (answered, timed out or gone). */
   | { type: "device.pair_resolved"; payload: { request_id: string; allowed: boolean } }
   /**

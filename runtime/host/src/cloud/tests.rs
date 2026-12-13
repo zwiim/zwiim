@@ -731,9 +731,9 @@ async fn a_code_another_device_is_waiting_with_warns_its_owner() {
     }));
     let checking = async {
         wait_for("the request", async || !h.state.pair_requests.pending().is_empty()).await;
-        assert!(!super::connector::authorization(&h.state, None, Some(hash.clone())).await, "already redeemed");
+        assert_eq!(super::connector::authorization(&h.state, None, Some(hash.clone())).await, Some(false), "already redeemed");
         assert!(h.state.pair_requests.pending()[0].reused, "the owner is warned");
-        assert!(!super::connector::authorization(&h.state, Some("k".into()), Some(hash)).await, "both: refused");
+        assert_eq!(super::connector::authorization(&h.state, Some("k".into()), Some(hash)).await, Some(false), "both: refused");
         let request = h.state.pair_requests.pending()[0].request_id.clone();
         h.state.pair_requests.answer(&request, false);
     };

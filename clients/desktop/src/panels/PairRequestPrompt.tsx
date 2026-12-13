@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import type { PairRequest } from "@zwiim/sdk";
+import type { HostController, PairRequest } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { PAIR_ASKS } from "@/constants";
+import { errorMessage, HostProvider, useController, useOnline } from "@/lib/host-context";
 
 /**
  * A device asking to be trusted by this Mac, wherever the person is in the
  * app: its name, the four digits its screen shows, Allow or Deny. Escape
  * denies. Several waiting show one at a time, oldest first. The Host's
- * `device.pair_requests` is the truth; its feed says when one comes or goes.
+ * `device.pair_requests` is the truth: its feed only says one came, changed
+ * or went (paired devices see the feed, so it carries no name or digits),
+ * and a fresh feed snapshot reads them again too.
  */
 export function PairRequestPrompt() {
   const controller = useController();
@@ -33,22 +36,15 @@ export function PairRequestPrompt() {
     () =>
       controller.client.subscribe({
         feed: (u) => {
-          if (u.type !== "event") return;
-          if (u.event.type === "device.pair_requested") {
-            const changed = u.event.payload.request;
-            setRequests((all) =>
-              all.some((r) => r.request_id === changed.request_id)
-                ? all.map((r) => (r.request_id === changed.request_id ? changed : r))
-                : [...all, changed],
-            );
-          }
+          if (u.type === "snapshot") return void reload();
+          if (u.event.type === "device.pair_requested") void reload();
           if (u.event.type === "device.pair_resolved") {
             const gone = u.event.payload.request_id;
             setRequests((all) => all.filter((r) => r.request_id !== gone));
           }
         },
       }),
-    [controller],
+    [controller, reload],
   );
 
   const request = requests[0];
@@ -69,12 +65,12 @@ export function PairRequestPrompt() {
     }
   }
 
-  const title = `${request.device_name} wants to connect to this Mac`;
+  const title = `${request.device_name} ${PAIR_ASKS}`;
   return (
     <Dialog className="max-w-md" aria-label={title} dismissible={!busy} onClose={() => void answer(false)}>
       <div className="flex flex-col gap-2 px-5 pt-5">
         <h2 className="text-xl font-semibold tracking-tight">
-          <span className="font-bold">{request.device_name}</span> wants to connect to this Mac
+          <span className="font-bold">{request.device_name}</span> {PAIR_ASKS}
         </h2>
         {request.match_code ? (
           <p className="text-muted-foreground text-sm leading-relaxed">
@@ -109,5 +105,35 @@ export function PairRequestPrompt() {
         )}
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * While the window shows another computer's host, this Mac's own Host can
+ * still be asked to let a device in: a connection to it for the prompt alone.
+ */
+export function LocalPairRequests({ connect }: { connect(): Promise<HostController | null> }) {
+  const [local, setLocal] = useState<HostController | null>(null);
+  useEffect(() => {
+    let gone = false;
+    let made: HostController | null = null;
+    connect().then(
+      (c) => {
+        made = c;
+        if (gone) c?.dispose();
+        else setLocal(c);
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+      made?.dispose();
+    };
+  }, [connect]);
+  if (!local) return null;
+  return (
+    <HostProvider value={local}>
+      <PairRequestPrompt />
+    </HostProvider>
   );
 }

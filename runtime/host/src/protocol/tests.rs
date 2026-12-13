@@ -6215,8 +6215,8 @@ async fn device_pair_invite_list_and_revoke() {
     let host_id = h.ok("host.hello", json!({})).await["host_id"].clone();
     let static_pubkey = h.state.host_keys.get().unwrap().static_pubkey();
 
-    // The v3 QR payload: no addresses, no private material, and no Cloud
-    // while the host is not enrolled.
+    // The v2 QR payload: no addresses, no private material, and no Cloud
+    // while the host is not enrolled (an enrolled host's is v3, naming it).
     let invite = h.ok("device.pair_invite", json!({})).await;
     let mut fields: Vec<_> = invite.as_object().unwrap().keys().cloned().collect();
     fields.sort();
@@ -6224,7 +6224,7 @@ async fn device_pair_invite_list_and_revoke() {
         fields,
         ["code", "expires_at", "host_id", "host_static_pubkey", "v"]
     );
-    assert_eq!(invite["v"], 3);
+    assert_eq!(invite["v"], 2);
     assert_eq!(invite["host_id"], host_id);
     assert_eq!(invite["host_static_pubkey"], static_pubkey);
 

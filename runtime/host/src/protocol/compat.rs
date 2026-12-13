@@ -1025,10 +1025,11 @@ use serde::{Deserialize, Serialize};
 /// 67 (device pairing approval): pairing a device waits for the owner's
 /// Allow. `device.pair_requests` lists waiting devices and
 /// `device.pair_answer {request_id, allow}` answers one; `device.pair_requested
-/// {request}` (new, or `reused` turned on) and `device.pair_resolved
-/// {request_id, allowed}` arrive on the host feed. A request carries the four
-/// digits the device shows (`match_code`). The pairing QR is version 3: it adds
-/// `cloud`, the origin of the Cloud the host is enrolled with.
+/// {request_id}` (new, or `reused` turned on) and `device.pair_resolved
+/// {request_id, allowed}` arrive on the host feed, which paired devices see
+/// too, so they carry nothing else. A request carries the four digits the
+/// device shows (`match_code`). An enrolled host's pairing QR is version 3:
+/// it adds `cloud`, the origin of the Cloud the host is enrolled with.
 pub const PROTOCOL_REVISION: u32 = 67;
 
 /// Oldest client revision this Host serves. Raise only after a release that

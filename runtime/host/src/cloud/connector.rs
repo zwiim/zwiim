@@ -136,8 +136,11 @@ async fn session(
                     Ok(ControlFromCloud::Authorize { id, device_pubkey, pairing_code_hash }) => {
                         let (state, answers) = (state.clone(), answers.clone());
                         tokio::spawn(async move {
-                            let allowed = authorization(&state, device_pubkey, pairing_code_hash).await;
-                            let _ = answers.send(ControlFromHost::Authorization { id, allowed }).await;
+                            // No answer when the host can't tell: the Cloud then
+                            // says offline, and the device keeps its pairing.
+                            if let Some(allowed) = authorization(&state, device_pubkey, pairing_code_hash).await {
+                                let _ = answers.send(ControlFromHost::Authorization { id, allowed }).await;
+                            }
                         });
                     }
                     _ => return (true, CloudError::Protocol.to_string()),
@@ -162,24 +165,29 @@ async fn session(
 /// Whether a device without an account may have a relay ticket: a trusted
 /// device by its key, or a device holding a live pairing code (by its hash;
 /// the code itself is redeemed in the tunnel). A code a waiting request
-/// already redeemed warns that request's owner.
+/// already redeemed warns that request's owner. `None` when the host can't
+/// tell (its database failed): a refusal would make the device forget it.
 pub(super) async fn authorization(
     state: &AppState,
     device_pubkey: Option<String>,
     pairing_code_hash: Option<String>,
-) -> bool {
+) -> Option<bool> {
     match (device_pubkey, pairing_code_hash) {
-        (Some(key), None) => {
-            matches!(crate::identity::trusted_devices::authenticate_key(&state.db.conn, &key).await, Ok(Some(_)))
-        }
+        (Some(key), None) => match crate::identity::trusted_devices::authenticate_key(&state.db.conn, &key).await {
+            Ok(device) => Some(device.is_some()),
+            Err(e) => {
+                tracing::warn!("[cloud] trusted-device lookup failed: {e}");
+                None
+            }
+        },
         (None, Some(hash)) => {
             if state.pairing_invitations.is_live_hash(&hash) {
-                return true;
+                return Some(true);
             }
             state.pair_requests.flag_reused(&hash);
-            false
+            Some(false)
         }
-        _ => false,
+        _ => Some(false),
     }
 }
 

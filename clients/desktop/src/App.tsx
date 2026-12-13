@@ -63,7 +63,7 @@ import {
 } from "@/lib/prefs";
 import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
-import { PairRequestPrompt } from "@/panels/PairRequestPrompt";
+import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
 import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
@@ -184,6 +184,9 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
     setChoice(next);
   }, []);
 
+  /** This Mac's own Host, for its pairing prompt while another Mac is shown. */
+  const connectLocal = useCallback(() => bootHost(bridge, () => {}, bootOptions), [bridge, bootOptions]);
+
   const chooseMode = useCallback((next: ConnectionMode) => {
     rememberConnectionMode(next);
     setMode(next);
@@ -293,8 +296,8 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
       {choice.kind === "remote" && (
         <RemoteOffline bridge={bridge} hostId={choice.hostId} onLocal={() => choose(LOCAL)} onShown={setUnreachable} />
       )}
-      {/* Only this Mac's owner lets a device in. */}
-      {choice.kind === "local" && <PairRequestPrompt />}
+      {/* Only this Mac's owner lets a device in, also while another Mac is shown. */}
+      {choice.kind === "local" ? <PairRequestPrompt /> : <LocalPairRequests connect={connectLocal} />}
       {splash && <SplashOver onDone={() => setSplash(false)} />}
       {pairDialog}
     </HostProvider>

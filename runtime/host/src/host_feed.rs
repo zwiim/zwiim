@@ -35,9 +35,12 @@
 //! end, is published as `connector.runtime.updated {runtime, state}`.
 //!
 //! Devices waiting for the owner's Allow come from the pair requests: each
-//! new or changed request is published as `device.pair_requested {request}`
-//! and its end as `device.pair_resolved {request_id, allowed}`, outside the
-//! snapshot; `device.pair_requests` is the truth.
+//! new or changed request is published as `device.pair_requested
+//! {request_id}` and its end as `device.pair_resolved {request_id, allowed}`,
+//! outside the snapshot. The feed reaches paired devices too, so it carries
+//! no name or digits: the Host's own clients read those with
+//! `device.pair_requests`, which only they may call. Missed events are made
+//! good by announcing every waiting request again.
 //!
 //! Adapter setup and health come from the adapter watch: any move publishes
 //! `agent.list_changed`, with no payload, for clients to re-read `agent.list`.
@@ -347,6 +350,7 @@ async fn start(
     );
     let mut task = FeedTask {
         db: state.db.conn.clone(),
+        pair_requests: state.pair_requests.clone(),
         local: state.connectors().await.local(),
         connections: state.connection_manager.clone_ref(),
         terminals: state.terminal_manager.clone_ref(),
@@ -495,6 +499,8 @@ struct WatchedRoot {
 
 struct FeedTask {
     db: DatabaseConnection,
+    /// Devices waiting for the owner, to announce again after missed events.
+    pair_requests: Arc<crate::identity::pair_requests::PairRequests>,
     /// Where local connectors run, when this Host can run them.
     local: Option<Arc<crate::connectors::local::LocalHost>>,
     connections: ConnectionManager,
@@ -607,7 +613,7 @@ fn is_merged(entry: &PrEntry) -> bool {
 /// A device waiting for the owner's Allow, or its end.
 fn pair_event(event: PairEvent) -> (&'static str, Value) {
     match event {
-        PairEvent::Requested(request) => ("device.pair_requested", json!({ "request": request })),
+        PairEvent::Requested(request) => ("device.pair_requested", json!({ "request_id": request.request_id })),
         PairEvent::Resolved { request_id, allowed } => {
             ("device.pair_resolved", json!({ "request_id": request_id, "allowed": allowed }))
         }
@@ -832,8 +838,12 @@ impl FeedTask {
                         self.publish(&shared, vec![pair_event(event)]);
                         continue;
                     }
-                    // Clients ask `device.pair_requests` again.
-                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Lagged(_)) => {
+                        let waiting = self.pair_requests.pending();
+                        let events = waiting.into_iter().map(|r| pair_event(PairEvent::Requested(r))).collect();
+                        self.publish(&shared, events);
+                        continue;
+                    }
                     Err(RecvError::Closed) => return,
                 },
                 r = surfaces_rx.recv() => match r {
@@ -2619,6 +2629,24 @@ mod tests {
             ev.payload["layout"]["entries"][0]["worktrees"],
             json!([second.workspace_id, first.workspace_id])
         );
+    }
+
+    #[tokio::test]
+    async fn a_device_asking_to_pair_is_announced_by_id_only() {
+        let f = fixture().await;
+        let (_, mut feed) = f.subscribe().await;
+        let requests = f.state.pair_requests.clone();
+        let asking = tokio::spawn(async move {
+            requests.ask("h".into(), "dev".into(), "Pixel 8".into(), Some("4821".into())).await
+        });
+        let ev = feed.until("a pairing request", |e| e.kind == "device.pair_requested").await;
+        let id = f.state.pair_requests.pending()[0].request_id.clone();
+        // Paired devices see the feed: no name, no digits.
+        assert_eq!(ev.payload, json!({ "request_id": id }));
+        f.state.pair_requests.answer(&id, false);
+        assert!(!asking.await.unwrap());
+        let ev = feed.until("its end", |e| e.kind == "device.pair_resolved").await;
+        assert_eq!(ev.payload, json!({ "request_id": id, "allowed": false }));
     }
 
     #[tokio::test]

@@ -37,11 +37,14 @@ use crate::app_error::AppCommandError;
 
 pub const INVITATION_TTL_SECS: i64 = 300;
 pub const PAIRING_PAYLOAD_VERSION: u32 = 1;
-pub const KEY_PAIRING_PAYLOAD_VERSION: u32 = 3;
+pub const KEY_PAIRING_PAYLOAD_VERSION: u32 = 2;
+/// A key invitation that names its Cloud. Only an enrolled host makes one,
+/// so a host without a Cloud still makes QRs older phones can read.
+pub const CLOUD_PAIRING_PAYLOAD_VERSION: u32 = 3;
 /// Domain separation for [`match_code`].
 const MATCH_CODE_CONTEXT: &[u8] = b"zwiim-pair-code";
 
-/// What a v3 QR encodes (as JSON).
+/// What a v2 or v3 QR encodes (as JSON).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeyPairingInvitation {
     pub v: u32,
@@ -179,7 +182,7 @@ impl PairingInvitations {
     ) -> KeyPairingInvitation {
         let (code, expires_at) = self.insert(InvitationKind::Key, now);
         KeyPairingInvitation {
-            v: KEY_PAIRING_PAYLOAD_VERSION,
+            v: if cloud.is_some() { CLOUD_PAIRING_PAYLOAD_VERSION } else { KEY_PAIRING_PAYLOAD_VERSION },
             host_id,
             host_static_pubkey,
             code,
@@ -360,6 +363,10 @@ mod tests {
         assert_eq!(inv.v, 3);
         let payload = serde_json::to_value(&inv).unwrap();
         assert_eq!(payload["cloud"], "https://cloud.example.com");
+        // Without a Cloud it stays a v2 QR, as older phones read.
+        let bare = invitations.create_for_key("host".into(), "k".into(), None);
+        assert_eq!(bare.v, 2);
+        assert!(serde_json::to_value(&bare).unwrap().get("cloud").is_none());
     }
 
     #[test]
