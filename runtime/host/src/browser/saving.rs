@@ -186,6 +186,70 @@ pub fn free_name(dir: &Path, suggested: &str) -> PathBuf {
     candidate
 }
 
+/// Mark a finished download as from the internet (`com.apple.quarantine`,
+/// as browsers do), so Gatekeeper checks what is opened or unpacked from it.
+/// Best effort; nothing to do off macOS. Not for the PDFs the Host prints.
+pub fn quarantine(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let value = format!("0081;{secs:x};Zwiim;");
+        let (Ok(file), Ok(name)) = (
+            std::ffi::CString::new(path.as_os_str().as_bytes()),
+            std::ffi::CString::new(QUARANTINE),
+        ) else {
+            return;
+        };
+        // SAFETY: both strings are NUL-terminated and outlive the call; the
+        // value is a valid buffer of the length given.
+        let set = unsafe {
+            libc::setxattr(
+                file.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        if set != 0 {
+            tracing::warn!(
+                error = %std::io::Error::last_os_error(),
+                "could not mark a browser download as from the internet"
+            );
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+}
+
+#[cfg(target_os = "macos")]
+const QUARANTINE: &str = "com.apple.quarantine";
+
+/// The quarantine value of `path`, if it has one.
+#[cfg(all(test, target_os = "macos"))]
+pub fn quarantine_of(path: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let file = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let name = std::ffi::CString::new(QUARANTINE).ok()?;
+    let mut buf = [0u8; 256];
+    // SAFETY: NUL-terminated strings and a buffer of the length given.
+    let n = unsafe {
+        libc::getxattr(
+            file.as_ptr(),
+            name.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            0,
+            0,
+        )
+    };
+    (n >= 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
+
 /// A finished file in a downloads folder.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SavedFile {
@@ -319,6 +383,20 @@ mod tests {
         let listed = list(dir.path(), &HashSet::new());
         assert_eq!(listed.len(), MAX_LISTED);
         assert_eq!(listed[0].name, format!("f{}", MAX_LISTED + 4));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_download_is_marked_as_from_the_internet() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("download.gz");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(quarantine_of(&file), None);
+        quarantine(&file);
+        let value = quarantine_of(&file).unwrap();
+        let parts: Vec<&str> = value.split(';').collect();
+        assert_eq!((parts[0], parts[2], parts[3]), ("0081", "Zwiim", ""));
+        assert!(u64::from_str_radix(parts[1], 16).unwrap() > 0);
     }
 
     #[test]

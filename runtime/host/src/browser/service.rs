@@ -1577,8 +1577,12 @@ impl BrowserService {
                         tokio::task::spawn_blocking(move || {
                             if let Some(dir) = saved.parent() {
                                 let named = saving::free_name(dir, &d.name);
-                                if let Err(e) = std::fs::rename(&saved, &named) {
-                                    tracing::warn!(error = %e, "could not name a browser download");
+                                match std::fs::rename(&saved, &named) {
+                                    Ok(()) => saving::quarantine(&named),
+                                    Err(e) => {
+                                        tracing::warn!(error = %e, "could not name a browser download");
+                                        saving::quarantine(&saved);
+                                    }
                                 }
                             }
                             renaming.lock().unwrap().remove(&guid);
@@ -5311,6 +5315,11 @@ mod tests {
         // Listed only once it has its name.
         assert!(!svc.in_flight().await.contains("0c1d-guid"));
         assert_eq!(std::fs::read_to_string(dir.path().join(label)).unwrap(), "new");
+        // Gatekeeper checks what is opened from it, as from any browser.
+        #[cfg(target_os = "macos")]
+        assert!(saving::quarantine_of(&dir.path().join(label))
+            .unwrap()
+            .ends_with(";Zwiim;"));
         assert!(!saved.exists());
         assert_eq!(std::fs::read_to_string(dir.path().join("report.pdf")).unwrap(), "older");
     }

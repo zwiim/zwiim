@@ -21,6 +21,7 @@ have their own versions and are listed under Compatibility.
 
 ### Security
 - A new phone gets in only when the Mac's owner allows it, comparing four digits from the pairing's own handshake; the pairing code reaches the Cloud only as its SHA-256. Requests without an account are limited per client address (behind a proxy, the address in `ZWIIM_CLOUD_CLIENT_IP_HEADER`).
+- What a page downloads in the Mac's browser is now marked as from the internet (`com.apple.quarantine`), as Safari and Chrome do, so Gatekeeper checks an app opened or unpacked from it. PDFs Zwiim saves from a page are not marked.
 
 ### Compatibility
 - Release order: the Cloud first, then the desktop (Host), then the phone. A phone from this release reaches only Macs whose Host answers the Cloud's question (`host_outdated` otherwise, "Update Zwiim on your Mac"), through a Cloud that takes tickets without an account (`cloud_outdated` otherwise). Phones from earlier releases keep signing in and work as before.
