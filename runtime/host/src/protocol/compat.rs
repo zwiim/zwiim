@@ -1047,8 +1047,9 @@ use serde::{Deserialize, Serialize};
 /// storage), on the Mac only (`permission_denied` for a paired device).
 /// `browser.signin.open {tab_id}` opens the Google sign-in window for the
 /// shared profile (`signin_unsupported` for a workspace's own) and
-/// `browser.signin.cancel` closes it, both the Mac only; while it is open the
-/// browser is paused (`browser_paused`). The browser feed's snapshot carries
+/// `browser.signin.cancel` closes it, both the Mac only; when the window
+/// exits its cookies move into the shared profile, and the browser carries
+/// on meanwhile. The browser feed's snapshot carries
 /// `signin` (bool), and `browser.signin.state {open}` says when it changes.
 pub const PROTOCOL_REVISION: u32 = 68;
 

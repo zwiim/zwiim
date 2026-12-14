@@ -647,7 +647,7 @@ export type BrowserFrame =
       /** The Google sign-in window is open (revision 68). */
       signin?: boolean;
     }
-  /** The Google sign-in window opened or closed; while open the browser is paused (revision 68). */
+  /** The Google sign-in window opened or closed (revision 68). */
   | { type: "browser.signin.state"; open: boolean }
   | { type: "browser.tab.state"; tab: BrowserTab }
   | { type: "browser.tab.removed"; tab_id: string; owner: BrowserTabOwner }
@@ -3995,7 +3995,7 @@ export interface Operations {
   "browser.profile.clear": [{ tab_id: string; scope: BrowserClearScope }, BrowserCleared];
   /**
    * Open the Google sign-in window for the shared profile the tab uses (revision 68); the Mac only.
-   * The browser is paused (`browser_paused`) until the window closes. `signin_unsupported` for a workspace's own profile.
+   * When it closes, its cookies move into the shared profile; the browser carries on meanwhile. `signin_unsupported` for a workspace's own profile.
    */
   "browser.signin.open": [{ tab_id: string }, Record<string, never>];
   /** Close the sign-in window (revision 68); the Mac only. */

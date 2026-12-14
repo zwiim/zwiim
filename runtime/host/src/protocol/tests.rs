@@ -8178,11 +8178,12 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
         .join(".zwiim/browser")
         .join(&sid[..8]);
     // The chat's own context's, not the shared profile's.
+    let own_ctx = fake.tab_targets()[0]["browserContextId"].clone();
     let path_of = |i: usize| {
         let own: Vec<Value> = fake
             .calls("Browser.setDownloadBehavior")
             .into_iter()
-            .filter(|c| c["browserContextId"] != crate::browser::engine::fake::DEFAULT_CONTEXT)
+            .filter(|c| c["browserContextId"] == own_ctx)
             .collect();
         std::path::PathBuf::from(own[i]["downloadPath"].as_str().unwrap())
     };
@@ -8241,8 +8242,12 @@ async fn the_mac_clears_a_tabs_browser_profile() {
         )
         .await;
     let tab_id = tab["tab_id"].as_str().unwrap().to_string();
+    let shared = fake.tab_targets()[0]["browserContextId"]
+        .as_str()
+        .unwrap()
+        .to_string();
     fake.lock().cookies.insert(
-        crate::browser::engine::fake::DEFAULT_CONTEXT.into(),
+        shared.clone(),
         vec![
             json!({"name": "SID", "value": "g", "domain": ".google.com", "path": "/"}),
             json!({"name": "a", "value": "x", "domain": "x.com", "path": "/"}),
@@ -8269,7 +8274,7 @@ async fn the_mac_clears_a_tabs_browser_profile() {
         .call_as(&device, "browser.profile.clear", json!({"tab_id": tab_id, "scope": "all"}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(fake.lock().cookies[crate::browser::engine::fake::DEFAULT_CONTEXT].len(), 1);
+    assert_eq!(fake.lock().cookies[&shared].len(), 1);
 }
 
 /// The Google sign-in window is the Mac's to open and close; a device is

@@ -1,10 +1,10 @@
-//! Sign-ins kept between engines (design 6.3): each workspace's saved login
-//! that its chats start from when it has its own profile, and, from before
-//! the shared profile, the personal snapshot, which the Host moves into
-//! Chrome's own profile once and then deletes.
+//! Sign-ins kept between engines (design 6.1, 6.3): the shared jar (the
+//! personal snapshot) that the shared profile's context starts from, which
+//! run lanes also start from and write back to, and each workspace's saved
+//! login that its chats start from when it has its own profile.
 //!
-//! A workspace's own profile is an ephemeral context, so the Host keeps its
-//! cookies itself: sealed with AES-256-GCM under a per-Host key held in the
+//! The engine's contexts are ephemeral and Chrome's own profile runs on a
+//! mock keychain, so the Host keeps the cookies itself: sealed with AES-256-GCM under a per-Host key held in the
 //! keychain (or the file key store a headless Host opts into), and only the
 //! ciphertext written to disk.
 //!

@@ -1,7 +1,8 @@
 //! `BrowserService`: the Host browser's tabs (design 6). Every tab belongs to
 //! one owner. The person's tabs and the chats of every workspace set to the
-//! shared profile live in the engine's default context: Chrome's own profile
-//! on disk, so a sign-in is everyone's and survives restarts. A workspace set
+//! shared profile live in one context the Host makes, kept in the Host's
+//! sealed shared jar, so a sign-in is everyone's and survives restarts. No
+//! user tab uses the engine's default context. A workspace set
 //! to its own profile gives each of its chats an ephemeral context started
 //! from, and saved back to, the workspace's sealed login; each run lane has
 //! its own context too.
@@ -57,8 +58,53 @@ const DEFAULT_HEIGHT: u32 = 800;
 /// How long after a page of a workspace with its own profile loads its
 /// cookies are saved to the workspace's login.
 const SAVE_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
-/// Beside the snapshots once their sign-ins are in the shared profile.
+/// The name of a sign-in window's profile starts so.
+const SIGNIN_PREFIX: &str = "signin-";
+/// Beside the snapshots once the workspaces' old logins are in the shared jar.
 const MOVED_MARKER: &str = "moved-to-shared-profile";
+/// How often the shared jar is saved while the engine runs, beside the saves
+/// after page loads.
+const SAVE_PERIOD: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Once: merge every workspace's saved login (from before the shared
+/// profile) into the shared jar `jar`, the person's cookie winning where
+/// both hold one, delete them and leave a marker. Logins a workspace with
+/// its own profile saves later stay its own. Anything unreadable keeps
+/// every file for the next start.
+fn migrate_logins(jar: &Snapshot) -> Result<(), snapshot::SnapshotError> {
+    if jar.beside_exists(MOVED_MARKER) {
+        return Ok(());
+    }
+    let logins = jar.logins();
+    if !logins.is_empty() {
+        let personal = jar.load()?;
+        let mut merged = snapshot::Contents::default();
+        for login in &logins {
+            let contents = login.load()?;
+            merged.cookies.extend(contents.cookies);
+            merged.storage.extend(contents.storage);
+        }
+        merged.cookies.extend(personal.cookies);
+        merged.storage.extend(personal.storage);
+        // The last of each wins: the person's come last.
+        let key = |c: &Value| (c["name"].clone(), c["domain"].clone(), c["path"].clone());
+        let mut cookies: Vec<Value> = Vec::new();
+        for c in merged.cookies {
+            cookies.retain(|k| key(k) != key(&c));
+            cookies.push(c);
+        }
+        let mut storage: Vec<snapshot::OriginStorage> = Vec::new();
+        for o in merged.storage {
+            storage.retain(|k| k.origin != o.origin);
+            storage.push(o);
+        }
+        jar.save(&snapshot::Contents { cookies, storage, sites: Vec::new() })?;
+        for login in &logins {
+            login.remove()?;
+        }
+    }
+    jar.mark_beside(MOVED_MARKER)
+}
 /// How long an element pick waits for the person to click (design 10.6).
 const PICK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
@@ -229,10 +275,14 @@ struct Inner {
     /// The engine generation `contexts` and every `Live` belong to.
     generation: u64,
     cdp: Option<Cdp>,
-    /// Each owner's browser context. Shared owners hold `default_context`.
+    /// Each owner's browser context. Shared owners hold `shared_context`.
     contexts: HashMap<TabOwner, String>,
-    /// The engine's default context: the shared, on-disk profile.
-    default_context: Option<String>,
+    /// The shared profile: one context the Host made, kept in the shared
+    /// jar (the personal snapshot) between engines.
+    shared_context: Option<String>,
+    /// The shared context of this generation holds the shared jar: until it
+    /// does, nothing is saved over the jar.
+    shared_restored: bool,
     /// What this generation's tabs tell sites they are (design 5.3).
     identity: Option<super::identity::Identity>,
     /// The owners (chats of a workspace with its own profile, lanes) whose
@@ -686,7 +736,8 @@ impl BrowserService {
                 generation: 0,
                 cdp: None,
                 contexts: HashMap::new(),
-                default_context: None,
+                shared_context: None,
+                shared_restored: false,
                 identity: None,
                 restored: HashSet::new(),
                 save_pending: false,
@@ -727,6 +778,7 @@ impl BrowserService {
         });
         tokio::spawn(follow_engine(Arc::downgrade(&service), state));
         tokio::spawn(govern(Arc::downgrade(&service)));
+        tokio::spawn(keep_saving(Arc::downgrade(&service)));
         Ok(service)
     }
 
@@ -1017,7 +1069,7 @@ impl BrowserService {
         inner.restored.remove(&owner);
         let removed = inner.contexts.remove(&owner);
         // The shared profile is everyone's: only an own context goes.
-        let own = removed.filter(|ctx| Some(ctx) != inner.default_context.as_ref());
+        let own = removed.filter(|ctx| Some(ctx) != inner.shared_context.as_ref());
         if let (Some(ctx), Some(cdp)) = (own, inner.cdp.clone()) {
             let _ = cdp
                 .call(
@@ -1164,12 +1216,6 @@ impl BrowserService {
     /// The current engine's connection. A new generation means a new
     /// engine: contexts are gone and loaded tabs are opened again.
     async fn cdp_locked(&self, inner: &mut Inner) -> Result<Cdp, BrowserError> {
-        if self.signing_in() {
-            return Err(BrowserError {
-                code: "browser_paused",
-                message: "The browser is paused while the person signs in to Google in another window. Try again once they close it.".into(),
-            });
-        }
         let (cdp, generation) = self.engine.connect().await?;
         self.resync_locked(inner, cdp, generation).await
     }
@@ -1188,7 +1234,9 @@ impl BrowserService {
         self.sites_mut().tabs.clear();
         self.drop_ui_locked(inner, |_| true);
         inner.contexts.clear();
-        inner.default_context = None;
+        inner.shared_context = None;
+        inner.shared_restored = false;
+        inner.shared_restored = false;
         inner.restored.clear();
         inner.cdp = Some(cdp.clone());
         // Subscribe before discovery, so no target event is missed.
@@ -1204,12 +1252,24 @@ impl BrowserService {
             Some(ua) => super::identity::read(&cdp, ua).await,
             None => None,
         };
+        // Chrome's own profile runs on a mock keychain and holds nothing of
+        // ours: what lingers in its default context goes.
         let contexts = cdp.call("Target.getBrowserContexts", json!({}), None).await?;
         if let Some(default) = contexts["defaultBrowserContextId"].as_str() {
-            inner.default_context = Some(default.to_string());
-            self.direct_downloads(&cdp, &TabOwner::Personal, default).await;
-            self.import_snapshots(&cdp, default).await;
+            let cleared = cdp
+                .call("Storage.clearCookies", json!({ "browserContextId": default }), None)
+                .await;
+            if let Err(e) = cleared {
+                tracing::warn!(error = %e, "could not clear the engine's own profile");
+            }
         }
+        let created = cdp
+            .call("Target.createBrowserContext", json!({ "disposeOnDetach": false }), None)
+            .await?;
+        let shared = created["browserContextId"].as_str().unwrap_or_default().to_string();
+        inner.shared_context = Some(shared.clone());
+        self.direct_downloads(&cdp, &TabOwner::Personal, &shared).await;
+        inner.shared_restored = self.restore_shared(&cdp, &shared).await;
         tokio::spawn(pump(self.me.clone(), cdp.clone(), events, generation));
 
         let reopen: Vec<(String, String)> = inner
@@ -1250,7 +1310,7 @@ impl BrowserService {
     ) -> Result<Live, BrowserError> {
         let context = match inner.contexts.get(owner) {
             Some(ctx) => ctx.clone(),
-            None => match inner.default_context.clone() {
+            None => match inner.shared_context.clone() {
                 Some(shared) if self.shares_profile(owner).await => {
                     inner.contexts.insert(owner.clone(), shared.clone());
                     shared
@@ -1275,7 +1335,7 @@ impl BrowserService {
                         }
                         // The person's sign-in is in the shared profile.
                         TabOwner::Lane { site, .. } => {
-                            let shared = inner.default_context.clone();
+                            let shared = inner.shared_context.clone();
                             self.restore_lane(cdp, &ctx, site, shared.as_deref()).await
                         }
                         TabOwner::Personal => false,
@@ -1499,11 +1559,11 @@ impl BrowserService {
                     return;
                 };
                 self.refresh_info(&inner, &id, generation);
-                // A chat of a workspace with its own profile keeps its
-                // sign-ins in the workspace's login.
+                // Sign-ins are saved soon after: the shared tabs' to the
+                // shared jar, an own workspace's chat's to its login.
                 let owner = &inner.tabs[&id].info.owner;
-                let own = matches!(owner, TabOwner::Session { .. }) && inner.restored.contains(owner);
-                if own && event.method == "Page.loadEventFired" {
+                let kept = !matches!(owner, TabOwner::Lane { .. });
+                if kept && event.method == "Page.loadEventFired" {
                     self.schedule_save(&mut inner);
                 }
             }
@@ -2957,7 +3017,7 @@ impl BrowserService {
         let Some(cdp) = inner.cdp.clone() else {
             return;
         };
-        let shared = inner.default_context.as_ref();
+        let shared = inner.shared_context.as_ref();
         for (owner, ctx) in &inner.contexts {
             if Some(ctx) != shared {
                 self.direct_downloads(&cdp, owner, ctx).await;
@@ -3139,7 +3199,7 @@ impl BrowserService {
             let inner = self.inner.lock().await;
             let owner = inner.tabs.get(tab_id).ok_or_else(|| not_found(tab_id))?.info.owner.clone();
             let ctx = inner.contexts.get(&owner).cloned().ok_or_else(|| not_found(tab_id))?;
-            let shared = Some(&ctx) == inner.default_context.as_ref();
+            let shared = Some(&ctx) == inner.shared_context.as_ref();
             // The sites open in this profile, whoever's tab they are in.
             let origins: Vec<String> = inner
                 .tabs
@@ -3208,6 +3268,13 @@ impl BrowserService {
                 let empty = contents.cookies.is_empty() && contents.storage.is_empty();
                 store_login(login, (!empty).then_some(contents)).await?;
             }
+        }
+        if shared {
+            // Or the cleared sign-ins come back from the jar.
+            if scope == ClearScope::All {
+                self.clear_shared_storage().await;
+            }
+            self.save_shared().await;
         }
         Ok(Cleared { cookies, shared })
     }
@@ -3282,7 +3349,7 @@ impl BrowserService {
     async fn save_lane_jar(&self, owner: &TabOwner, site: &str) {
         let (cdp, ctx, shared) = {
             let inner = self.inner.lock().await;
-            match (&inner.cdp, inner.contexts.get(owner), &inner.default_context) {
+            match (&inner.cdp, inner.contexts.get(owner), &inner.shared_context) {
                 (Some(cdp), Some(ctx), Some(shared)) if inner.restored.contains(owner) => {
                     (cdp.clone(), ctx.clone(), shared.clone())
                 }
@@ -3319,19 +3386,122 @@ impl BrowserService {
             .await
         {
             tracing::warn!(error = %e, "could not give the person a lane's sign-in");
+            return;
+        }
+        self.save_shared().await;
+    }
+
+    /// Save `owner`'s cookies: a lane's into the person's sign-ins, the
+    /// shared profile's into the shared jar, a chat of a workspace with its
+    /// own profile into its workspace's login. Does nothing before the
+    /// context exists, or when its restore failed: an empty or partial jar
+    /// must never replace the saved one.
+    async fn save_jar(&self, owner: &TabOwner) {
+        let shared = {
+            let inner = self.inner.lock().await;
+            inner.contexts.get(owner).is_some() && inner.contexts.get(owner) == inner.shared_context.as_ref()
+        };
+        match owner {
+            TabOwner::Lane { site, .. } => self.save_lane_jar(owner, site).await,
+            TabOwner::Personal => self.save_shared().await,
+            TabOwner::Session { .. } if shared => self.save_shared().await,
+            TabOwner::Session { session_id } => self.save_own_login(owner, session_id).await,
         }
     }
 
-    /// Save `owner`'s cookies: a lane's into the person's sign-ins, a chat
-    /// of a workspace with its own profile into its workspace's login. The
-    /// shared profile needs nothing: Chrome keeps it on disk. Does nothing
-    /// before the context exists, or when its restore failed: an empty or
-    /// partial jar must never replace the saved one.
-    async fn save_jar(&self, owner: &TabOwner) {
-        match owner {
-            TabOwner::Lane { site, .. } => self.save_lane_jar(owner, site).await,
-            TabOwner::Session { session_id } => self.save_own_login(owner, session_id).await,
-            TabOwner::Personal => {}
+    /// Start the shared context `ctx` from the shared jar, after moving the
+    /// workspaces' old saved logins into it once. Returns whether it holds
+    /// the jar (or there was none), so saving over it is safe.
+    async fn restore_shared(&self, cdp: &Cdp, ctx: &str) -> bool {
+        let Some(jar) = self.snapshot.clone() else {
+            return false;
+        };
+        let loaded = tokio::task::spawn_blocking(move || {
+            if let Err(e) = migrate_logins(&jar) {
+                tracing::warn!(error = %e, "could not move the workspaces' saved logins into the shared jar");
+            }
+            jar.load()
+        })
+        .await;
+        let contents = match loaded {
+            Ok(Ok(contents)) => contents,
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "could not read the browser's saved sign-ins");
+                return false;
+            }
+            Err(_) => return false,
+        };
+        if !contents.cookies.is_empty() {
+            if let Err(e) = cdp
+                .call(
+                    "Storage.setCookies",
+                    json!({ "cookies": contents.cookies, "browserContextId": ctx }),
+                    None,
+                )
+                .await
+            {
+                tracing::warn!(error = %e, "could not restore the browser's saved sign-ins");
+                return false;
+            }
+        }
+        let jobs: Vec<StorageJob> = contents
+            .storage
+            .into_iter()
+            .map(|o| (o.origin, Some(o.items)))
+            .collect();
+        if let Err(e) = self.storage_pass(cdp, ctx, jobs).await {
+            tracing::warn!(error = %e.message, "could not restore the browser's saved site storage");
+        }
+        true
+    }
+
+    /// Forget the site storage the shared jar keeps.
+    async fn clear_shared_storage(&self) {
+        let Some(jar) = self.snapshot.clone() else {
+            return;
+        };
+        let _ = tokio::task::spawn_blocking(move || -> Result<(), snapshot::SnapshotError> {
+            let mut contents = jar.load()?;
+            contents.storage.clear();
+            jar.save(&contents)
+        })
+        .await;
+    }
+
+    /// Save the shared context's cookies to the shared jar now, keeping the
+    /// site storage the jar holds.
+    pub async fn save_shared(&self) {
+        let Some(jar) = self.snapshot.clone() else {
+            return;
+        };
+        let (cdp, ctx) = {
+            let inner = self.inner.lock().await;
+            match (&inner.cdp, &inner.shared_context) {
+                (Some(cdp), Some(ctx)) if inner.shared_restored => (cdp.clone(), ctx.clone()),
+                _ => return,
+            }
+        };
+        let cookies: Vec<Value> = match cdp
+            .call("Storage.getCookies", json!({ "browserContextId": ctx }), None)
+            .await
+        {
+            Ok(got) => got["cookies"]
+                .as_array()
+                .map(|all| all.iter().filter_map(snapshot::cookie_param).collect())
+                .unwrap_or_default(),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not read the browser's cookies");
+                return;
+            }
+        };
+        let saved = tokio::task::spawn_blocking(move || {
+            let mut contents = jar.load()?;
+            contents.cookies = cookies;
+            jar.save(&contents)
+        })
+        .await;
+        if let Ok(Err(e)) = saved {
+            tracing::warn!(error = %e, "could not save the browser's sign-ins");
         }
     }
 
@@ -3387,7 +3557,8 @@ impl BrowserService {
         }
     }
 
-    /// Save the workspaces' own logins a little after page loads settle.
+    /// Save the shared jar and the workspaces' own logins a little after
+    /// page loads settle.
     fn schedule_save(&self, inner: &mut Inner) {
         if inner.save_pending || self.snapshot.is_none() {
             return;
@@ -3401,22 +3572,26 @@ impl BrowserService {
             };
             service.inner.lock().await.save_pending = false;
             service.save_logins().await;
+            service.save_shared().await;
         });
     }
 
-    /// Stop the engine on purpose, saving the workspaces' own logins and the
-    /// lanes' sign-ins first.
+    /// Stop the engine on purpose, saving the shared jar, the workspaces'
+    /// own logins and the lanes' sign-ins first.
     pub async fn stop_engine(&self) {
         let owners: Vec<TabOwner> = self.inner.lock().await.restored.iter().cloned().collect();
         for owner in owners {
             self.save_jar(&owner).await;
         }
+        self.save_shared().await;
         self.engine.stop().await;
     }
 
-    /// Open Google sign-in windows with `window` (design 6.5).
-    pub fn keep_signin(&self, window: super::engine::SignInFn) {
-        let _ = self.signin_window.set(window);
+    /// Open Google sign-in windows with `tools` (design 6.5), sweeping the
+    /// profiles of sign-ins an earlier Host left behind.
+    pub fn keep_signin(&self, tools: super::engine::SignInFn) {
+        sweep_signins(&tools.root);
+        let _ = self.signin_window.set(tools);
     }
 
     /// Whether the Google sign-in window is open.
@@ -3425,10 +3600,10 @@ impl BrowserService {
     }
 
     /// Open the Google sign-in window for the shared profile tab `tab_id`
-    /// uses (design 6.5): stop the engine (its sign-ins saved, its tabs
-    /// discarded), open the engine's binary as a visible browser on the
-    /// profile with nothing driving it, and when that window exits start
-    /// the engine again and reload the tabs that were loaded.
+    /// uses (design 6.5): the engine's binary, visible, on a new profile of
+    /// its own that nothing drives. The browser carries on meanwhile. When
+    /// the window exits, its cookies are read from that profile, set into
+    /// the shared context and saved, and the profile is deleted.
     pub async fn open_signin(&self, tab_id: &str) -> Result<(), BrowserError> {
         let owner = self.tab(tab_id).await.ok_or_else(|| not_found(tab_id))?.owner;
         if !self.shares_profile(&owner).await {
@@ -3437,7 +3612,7 @@ impl BrowserService {
                 message: "Signing in to Google in a window works for the shared browser profile only.".into(),
             });
         }
-        let window = self.signin_window.get().cloned().ok_or_else(|| BrowserError {
+        let tools = self.signin_window.get().cloned().ok_or_else(|| BrowserError {
             code: "signin_unavailable",
             message: "This Host cannot open a sign-in window.".into(),
         })?;
@@ -3447,62 +3622,96 @@ impl BrowserService {
             if signin.is_some() {
                 return Ok(());
             }
-            // From here nothing starts the engine.
             *signin = Some(Some(cancel));
         }
-        self.emit(BrowserEvent::SignIn { open: true });
-        let loaded: Vec<String> = {
-            let inner = self.inner.lock().await;
-            inner
-                .tabs
-                .iter()
-                .filter(|(_, t)| t.live.is_some())
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        for owner in self.inner.lock().await.restored.iter().cloned().collect::<Vec<_>>() {
-            self.save_jar(&owner).await;
-        }
-        self.engine.stop_and_wait().await;
-        let mut child = match window() {
-            Ok(child) => child,
+        let opened = new_signin_dir(&tools.root).and_then(|dir| {
+            let child = (tools.window)(&dir);
+            match child {
+                Ok(child) => Ok((dir, child)),
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    Err(e)
+                }
+            }
+        });
+        let (dir, mut child) = match opened {
+            Ok(opened) => opened,
             Err(e) => {
-                self.end_signin(loaded).await;
+                *self.signin.lock().unwrap() = None;
                 return Err(engine_error(format!("The sign-in window could not open: {e}")));
             }
         };
+        self.emit(BrowserEvent::SignIn { open: true });
         let me = self.me.clone();
         tokio::spawn(async move {
-            tokio::select! {
-                _ = child.wait() => {}
+            let finished = tokio::select! {
+                _ = child.wait() => true,
                 _ = cancelled => {
                     let _ = child.kill().await;
+                    false
                 }
+            };
+            let cookies = if finished {
+                (tools.read_cookies)(dir.clone()).await
+            } else {
+                Ok(Vec::new())
+            };
+            let gone = dir.clone();
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(gone)).await;
+            let Some(service) = me.upgrade() else {
+                return;
+            };
+            match cookies {
+                Ok(cookies) => service.take_signin(cookies).await,
+                Err(e) => tracing::warn!(error = %e, "could not read the sign-in window's cookies"),
             }
-            if let Some(service) = me.upgrade() {
-                service.end_signin(loaded).await;
-            }
+            *service.signin.lock().unwrap() = None;
+            service.emit(BrowserEvent::SignIn { open: false });
         });
         Ok(())
     }
 
-    /// Close the sign-in window, as if the person had.
+    /// Close the sign-in window, as if the person had; nothing is taken
+    /// from it.
     pub fn cancel_signin(&self) {
         if let Some(Some(cancel)) = self.signin.lock().unwrap().as_mut().map(Option::take) {
             let _ = cancel.send(());
         }
     }
 
-    /// The sign-in window is gone: the engine may start again, and the tabs
-    /// that were loaded come back.
-    async fn end_signin(&self, loaded: Vec<String>) {
-        *self.signin.lock().unwrap() = None;
-        self.emit(BrowserEvent::SignIn { open: false });
-        for id in loaded {
-            if let Err(e) = self.activate(&id).await {
-                tracing::warn!(code = e.code, "could not reload a tab after signing in");
-            }
+    /// Set the cookies the sign-in window ended with into the shared
+    /// context, and save the shared jar.
+    async fn take_signin(&self, cookies: Vec<Value>) {
+        let cookies: Vec<Value> = cookies.iter().filter_map(snapshot::cookie_param).collect();
+        if cookies.is_empty() {
+            return;
         }
+        let (cdp, ctx) = {
+            let mut inner = self.inner.lock().await;
+            let cdp = match self.cdp_locked(&mut inner).await {
+                Ok(cdp) => cdp,
+                Err(e) => {
+                    tracing::warn!(code = e.code, "no browser to take the sign-in into");
+                    return;
+                }
+            };
+            match inner.shared_context.clone() {
+                Some(ctx) => (cdp, ctx),
+                None => return,
+            }
+        };
+        if let Err(e) = cdp
+            .call(
+                "Storage.setCookies",
+                json!({ "cookies": cookies, "browserContextId": ctx }),
+                None,
+            )
+            .await
+        {
+            tracing::warn!(error = %e, "could not take the sign-in into the browser");
+            return;
+        }
+        self.save_shared().await;
     }
 
     /// Record what agents do in sessions' tabs under `root` (design 10.7).
@@ -3795,82 +4004,6 @@ impl BrowserService {
         }
     }
 
-    /// Bring the sign-ins Zwiim kept itself before the shared profile (the
-    /// personal snapshot and the workspaces' saved logins) into the shared
-    /// profile `ctx`, the person's winning where both hold a cookie, then
-    /// delete them and leave a marker, so it happens once: logins a
-    /// workspace with its own profile saves later stay its own. Anything
-    /// that cannot be read or set keeps every file for the next start.
-    async fn import_snapshots(&self, cdp: &Cdp, ctx: &str) {
-        let Some(personal) = self.snapshot.clone() else {
-            return;
-        };
-        type Kept = (Vec<Value>, Vec<snapshot::OriginStorage>, Vec<Snapshot>);
-        let read = tokio::task::spawn_blocking(move || -> Result<Option<Kept>, snapshot::SnapshotError> {
-            if personal.beside_exists(MOVED_MARKER) {
-                return Ok(None);
-            }
-            let logins = personal.logins();
-            let (mut cookies, mut storage) = (Vec::new(), Vec::new());
-            for login in &logins {
-                let contents = login.load()?;
-                cookies.extend(contents.cookies);
-                storage.extend(contents.storage);
-            }
-            cookies.extend(personal.load()?.cookies);
-            Ok(Some((cookies, storage, logins)))
-        })
-        .await;
-        let (cookies, storage, logins) = match read {
-            Ok(Ok(Some(kept))) => kept,
-            Ok(Ok(None)) | Err(_) => return,
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, "could not read the browser's saved sign-ins to move them");
-                return;
-            }
-        };
-        // The last of a cookie wins: the person's come last.
-        let mut merged: Vec<Value> = Vec::new();
-        for cookie in cookies {
-            let key = |c: &Value| (c["name"].clone(), c["domain"].clone(), c["path"].clone());
-            merged.retain(|c| key(c) != key(&cookie));
-            merged.push(cookie);
-        }
-        if !merged.is_empty() {
-            if let Err(e) = cdp
-                .call(
-                    "Storage.setCookies",
-                    json!({ "cookies": merged, "browserContextId": ctx }),
-                    None,
-                )
-                .await
-            {
-                tracing::warn!(error = %e, "could not move the browser's saved sign-ins");
-                return;
-            }
-        }
-        let jobs: Vec<StorageJob> = storage.into_iter().map(|o| (o.origin, Some(o.items))).collect();
-        if let Err(e) = self.storage_pass(cdp, ctx, jobs).await {
-            tracing::warn!(error = %e.message, "could not move the browser's saved site storage");
-            return;
-        }
-        let personal = self.snapshot.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            for kept in personal.iter().map(|p| p.as_ref()).chain(logins.iter()) {
-                if let Err(e) = kept.remove() {
-                    tracing::warn!(error = %e, "could not delete a moved browser snapshot");
-                }
-            }
-            if let Some(personal) = personal {
-                if let Err(e) = personal.mark_beside(MOVED_MARKER) {
-                    tracing::warn!(error = %e, "could not mark the browser's sign-ins as moved");
-                }
-            }
-        })
-        .await;
-        tracing::info!("moved the browser's saved sign-ins into the shared profile");
-    }
-
     /// Read or write the `localStorage` of each origin in `jobs` in context
     /// `ctx`: write the items given, read the others. A hidden page opens
     /// each origin and its request is answered with an empty page, so
@@ -3957,7 +4090,7 @@ impl BrowserService {
         let mut inner = self.inner.lock().await;
         inner.cdp = None;
         inner.contexts.clear();
-        inner.default_context = None;
+        inner.shared_context = None;
         inner.restored.clear();
         let live: Vec<String> = inner
             .tabs
@@ -3983,6 +4116,34 @@ impl BrowserService {
         }
         if let Err(e) = self.resync_locked(&mut inner, cdp, generation).await {
             tracing::warn!(error = %e, "could not restore browser tabs after an engine restart");
+        }
+    }
+}
+
+/// Where each sign-in window's own profile is made: `signin-<id>` under
+/// `root`, readable by this user only.
+fn new_signin_dir(root: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(root)?;
+    let dir = root.join(format!("{SIGNIN_PREFIX}{}", uuid::Uuid::new_v4().simple()));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
+    Ok(dir)
+}
+
+/// Remove the sign-in profiles under `root`: what a Host that stopped
+/// mid-sign-in left.
+fn sweep_signins(root: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(SIGNIN_PREFIX) {
+            let _ = std::fs::remove_dir_all(entry.path());
         }
     }
 }
@@ -4143,6 +4304,21 @@ async fn pump(
             return;
         };
         service.on_event(generation, event).await;
+    }
+}
+
+/// Save the shared jar and the workspaces' own logins every `SAVE_PERIOD`
+/// while the engine runs, so a crash loses little.
+async fn keep_saving(service: Weak<BrowserService>) {
+    loop {
+        tokio::time::sleep(SAVE_PERIOD).await;
+        let Some(service) = service.upgrade() else {
+            return;
+        };
+        if service.inner.lock().await.cdp.is_some() {
+            service.save_shared().await;
+            service.save_logins().await;
+        }
     }
 }
 
@@ -4470,11 +4646,12 @@ mod tests {
         assert_eq!(a.url, "http://localhost:5173/");
 
         // Sessions with no workspace of their own profile, and the person,
-        // all use the engine's default (on-disk) context.
+        // all use the one shared context, never the engine's default one.
+        let shared = svc.inner.lock().await.shared_context.clone().unwrap();
         for c in fake.tab_targets() {
-            assert_eq!(c["browserContextId"], super::super::engine::fake::DEFAULT_CONTEXT);
+            assert_eq!(c["browserContextId"], shared.as_str());
         }
-        assert!(fake.calls("Target.createBrowserContext").is_empty());
+        assert_eq!(fake.calls("Target.createBrowserContext").len(), 1);
 
         // Every tab says Chrome, and always with the engine's own hints.
         let overrides = fake.calls("Emulation.setUserAgentOverride");
@@ -5628,7 +5805,7 @@ mod tests {
         assert_eq!(behaviors.len(), 1);
         assert_eq!(behaviors[0]["behavior"], "allowAndName");
         assert_eq!(behaviors[0]["eventsEnabled"], true);
-        assert_eq!(behaviors[0]["browserContextId"], super::super::engine::fake::DEFAULT_CONTEXT);
+        assert_eq!(behaviors[0]["browserContextId"], svc.inner.lock().await.shared_context.clone().unwrap());
         assert!(behaviors[0]["downloadPath"].as_str().unwrap().ends_with("Downloads"));
 
         let dir = tempfile::tempdir().unwrap();
@@ -5874,6 +6051,11 @@ mod tests {
             .to_string()
     }
 
+    /// The shared profile's context in the running engine.
+    async fn shared_ctx(svc: &BrowserService) -> String {
+        svc.inner.lock().await.shared_context.clone().unwrap()
+    }
+
     fn cookie(name: &str, value: &str, domain: &str) -> Value {
         json!({ "name": name, "value": value, "domain": domain, "path": "/", "session": true })
     }
@@ -5884,12 +6066,16 @@ mod tests {
 
     /// `(domain, value)` of each cookie in the fake's context `ctx`.
     fn jar(fake: &FakeEngine, ctx: &str) -> Vec<(String, String)> {
-        let mut all: Vec<(String, String)> = fake
-            .lock()
-            .cookies
-            .get(ctx)
-            .cloned()
-            .unwrap_or_default()
+        sorted(fake.lock().cookies.get(ctx).cloned().unwrap_or_default())
+    }
+
+    /// `(domain, value)` of each cookie the shared jar on disk holds.
+    fn saved(dir: &tempfile::TempDir) -> Vec<(String, String)> {
+        sorted(personal_snapshot(dir).load().unwrap().cookies)
+    }
+
+    fn sorted(cookies: Vec<Value>) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = cookies
             .iter()
             .map(|c| {
                 (
@@ -5911,6 +6097,14 @@ mod tests {
         dir: &tempfile::TempDir,
     ) -> Arc<BrowserService> {
         let db = fresh_in_memory_db().await;
+        start_on(fake, &db, dir).await
+    }
+
+    async fn start_on(
+        fake: &FakeEngine,
+        db: &crate::db::AppDatabase,
+        dir: &tempfile::TempDir,
+    ) -> Arc<BrowserService> {
         BrowserService::start(
             EngineManager::new(fake.start_fn()),
             db.conn.clone(),
@@ -5920,27 +6114,95 @@ mod tests {
         .unwrap()
     }
 
+    /// The shared profile is a context the Host made, started from the
+    /// shared jar; the engine's own profile is emptied and never used.
+    #[tokio::test]
+    async fn the_shared_profile_is_the_hosts_context_restored_from_its_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        personal_snapshot(&dir)
+            .save(&snapshot::Contents {
+                cookies: vec![cookie("sid", "kept", "x.example")],
+                ..Default::default()
+            })
+            .unwrap();
+        let fake = FakeEngine::default();
+        fake.lock()
+            .cookies
+            .insert(DEFAULT_CONTEXT.into(), vec![cookie("old", "stale", "y.example")]);
+        let svc = start_with_personal(&fake, &dir).await;
+        svc.open(TabOwner::Personal, None).await.unwrap();
+        svc.open(session("s1"), None).await.unwrap();
+        let shared = shared_ctx(&svc).await;
+        assert_ne!(shared, DEFAULT_CONTEXT);
+        for c in fake.tab_targets() {
+            assert_eq!(c["browserContextId"], shared.as_str(), "no tab in the default context");
+        }
+        assert_eq!(jar(&fake, &shared), pairs(&[("x.example", "kept")]));
+        assert!(jar(&fake, DEFAULT_CONTEXT).is_empty(), "the engine's profile is emptied");
+    }
+
+    /// A sign-in in the shared profile reaches the jar after a page loads,
+    /// and the next engine starts with it.
+    #[tokio::test]
+    async fn the_shared_jar_is_saved_after_a_page_load_and_outlives_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeEngine::default();
+        let svc = start_with_personal(&fake, &dir).await;
+        let tab = svc.open(session("s1"), None).await.unwrap();
+        let shared = shared_ctx(&svc).await;
+        fake.lock()
+            .cookies
+            .insert(shared, vec![cookie("sid", "signed-in", "x.example")]);
+        let target = fake.target_of_url("about:blank").unwrap();
+        let s = fake.lock().targets[&target].session.clone().unwrap();
+        tokio::time::pause();
+        fake.emit("Page.loadEventFired", json!({ "timestamp": 1.0 }), Some(&s));
+        tokio::time::sleep(SAVE_DELAY + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while personal_snapshot(&dir).load().unwrap().cookies.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the shared jar is saved");
+        assert_eq!(saved(&dir), pairs(&[("x.example", "signed-in")]));
+
+        // A crash loses the context; the next one starts from the jar.
+        fake.crash();
+        let mut state = svc.engine.state();
+        state
+            .wait_for(|s| matches!(s, EngineState::Running { generation: 2, .. }))
+            .await
+            .unwrap();
+        svc.session(&tab.id).await.unwrap();
+        let again = shared_ctx(&svc).await;
+        assert_eq!(jar(&fake, &again), pairs(&[("x.example", "signed-in")]));
+    }
+
     /// A lane starts from the person's sign-in for its site, in the shared
     /// profile: the site, a parent domain's cookie and a subdomain's, never
     /// another site's.
     #[tokio::test]
     async fn a_lane_starts_from_the_persons_sign_in_for_its_site_only() {
         let dir = tempfile::tempdir().unwrap();
+        personal_snapshot(&dir)
+            .save(&snapshot::Contents {
+                cookies: vec![
+                    cookie("sid", "site", "jobsy.example"),
+                    cookie("pref", "parent", ".example"),
+                    cookie("w", "sub", "www.jobsy.example"),
+                    cookie("bank", "other", "bank.example"),
+                    cookie("x", "lookalike", "notjobsy.example"),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
         let fake = FakeEngine::default();
-        fake.lock().cookies.insert(
-            DEFAULT_CONTEXT.into(),
-            vec![
-                cookie("sid", "site", "jobsy.example"),
-                cookie("pref", "parent", ".example"),
-                cookie("w", "sub", "www.jobsy.example"),
-                cookie("bank", "other", "bank.example"),
-                cookie("x", "lookalike", "notjobsy.example"),
-            ],
-        );
         let svc = start_with_personal(&fake, &dir).await;
         svc.open(lane("jobsy.example", "main"), None).await.unwrap();
         let ctx = last_ctx(&fake);
-        assert_ne!(ctx, DEFAULT_CONTEXT, "a lane has its own context");
+        assert_ne!(ctx, shared_ctx(&svc).await, "a lane has its own context");
         let mut values: Vec<String> = jar(&fake, &ctx).into_iter().map(|(_, v)| v).collect();
         values.sort();
         assert_eq!(values, ["parent", "site", "sub"]);
@@ -5951,14 +6213,16 @@ mod tests {
     #[tokio::test]
     async fn a_lane_writes_its_site_back_into_the_shared_profile() {
         let dir = tempfile::tempdir().unwrap();
+        personal_snapshot(&dir)
+            .save(&snapshot::Contents {
+                cookies: vec![
+                    cookie("sid", "old", "jobsy.example"),
+                    cookie("bank", "keep", "bank.example"),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
         let fake = FakeEngine::default();
-        fake.lock().cookies.insert(
-            DEFAULT_CONTEXT.into(),
-            vec![
-                cookie("sid", "old", "jobsy.example"),
-                cookie("bank", "keep", "bank.example"),
-            ],
-        );
         let svc = start_with_personal(&fake, &dir).await;
         svc.open(lane("jobsy.example", "main"), None).await.unwrap();
         let ctx = last_ctx(&fake);
@@ -5966,12 +6230,10 @@ mod tests {
             .cookies
             .insert(ctx, vec![cookie("sid", "rotated", "jobsy.example")]);
         svc.save_lane("jobsy.example", "main").await;
-        assert_eq!(
-            jar(&fake, DEFAULT_CONTEXT),
-            pairs(&[("bank.example", "keep"), ("jobsy.example", "rotated")])
-        );
+        let want = pairs(&[("bank.example", "keep"), ("jobsy.example", "rotated")]);
+        assert_eq!(jar(&fake, &shared_ctx(&svc).await), want);
+        assert_eq!(saved(&dir), want);
         assert!(!dir.path().join("lanes").exists(), "no lane copy");
-        assert!(!dir.path().join("personal.snapshot").exists(), "no snapshot");
     }
 
     /// Closing a lane's tab writes its sign-in back.
@@ -5986,7 +6248,7 @@ mod tests {
             .cookies
             .insert(ctx, vec![cookie("sid", "v", "jobsy.example")]);
         svc.close(&tab.id).await.unwrap();
-        assert_eq!(jar(&fake, DEFAULT_CONTEXT), pairs(&[("jobsy.example", "v")]));
+        assert_eq!(saved(&dir), pairs(&[("jobsy.example", "v")]));
     }
 
     /// A chat in `own` (or a shared) workspace of its own: a worktree, its
@@ -6024,43 +6286,27 @@ mod tests {
         (workspace, session)
     }
 
-    /// Chats of two workspaces, and the person's tabs, are one browser: the
-    /// engine's on-disk profile, which keeps its cookies through a restart.
+    /// Chats of two workspaces, and the person's tabs, are one browser.
     #[tokio::test]
-    async fn every_workspace_shares_one_profile_that_outlives_a_restart() {
+    async fn every_shared_workspace_uses_the_one_shared_context() {
         let fake = FakeEngine::default();
         let db = fresh_in_memory_db().await;
         let dir = tempfile::tempdir().unwrap();
         let (_, a) = workspace_chat(&db, dir.path(), "a", false).await;
         let (_, b) = workspace_chat(&db, dir.path(), "b", false).await;
-        let svc = service(&fake, &db.conn).await;
-
+        let svc = start_on(&fake, &db, &dir).await;
         svc.open(session(&a), None).await.unwrap();
+        let shared = shared_ctx(&svc).await;
         fake.lock()
             .cookies
-            .insert(DEFAULT_CONTEXT.into(), vec![cookie("sid", "signed-in", "x.example")]);
+            .insert(shared.clone(), vec![cookie("sid", "signed-in", "x.example")]);
         svc.open(session(&b), None).await.unwrap();
         svc.open(TabOwner::Personal, None).await.unwrap();
         for c in fake.tab_targets() {
-            assert_eq!(c["browserContextId"], DEFAULT_CONTEXT);
+            assert_eq!(c["browserContextId"], shared.as_str());
         }
-        assert!(fake.calls("Target.createBrowserContext").is_empty());
-        assert_eq!(
-            svc.session_cookies(&b).await.unwrap()[0]["value"],
-            "signed-in",
-            "b sees what a signed in to"
-        );
-
-        // A new engine: the profile on disk still holds the sign-in.
-        fake.crash();
-        let mut state = svc.engine.state();
-        state
-            .wait_for(|s| matches!(s, EngineState::Running { generation: 2, .. }))
-            .await
-            .unwrap();
-        svc.open(session(&a), None).await.unwrap();
-        assert_eq!(last_ctx(&fake), DEFAULT_CONTEXT);
-        assert_eq!(svc.session_cookies(&a).await.unwrap()[0]["value"], "signed-in");
+        assert_eq!(fake.calls("Target.createBrowserContext").len(), 1);
+        assert_eq!(svc.session_cookies(&b).await.unwrap()[0]["value"], "signed-in");
         // Ending a chat never drops the shared profile.
         svc.close_session(&a).await;
         assert!(fake.calls("Target.disposeBrowserContext").is_empty());
@@ -6075,37 +6321,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (workspace, mine) = workspace_chat(&db, dir.path(), "own", true).await;
         let (_, other) = workspace_chat(&db, dir.path(), "shared", false).await;
-        let svc = BrowserService::start(
-            EngineManager::new(fake.start_fn()),
-            db.conn.clone(),
-            Some(personal_snapshot(&dir)),
-        )
-        .await
-        .unwrap();
+        let svc = start_on(&fake, &db, &dir).await;
 
         svc.open(session(&mine), None).await.unwrap();
         let ctx = last_ctx(&fake);
-        assert_ne!(ctx, DEFAULT_CONTEXT);
+        let shared = shared_ctx(&svc).await;
+        assert_ne!(ctx, shared);
         svc.open(session(&other), None).await.unwrap();
-        assert_eq!(last_ctx(&fake), DEFAULT_CONTEXT);
+        assert_eq!(last_ctx(&fake), shared);
         fake.lock()
             .cookies
             .insert(ctx.clone(), vec![cookie("sid", "own-only", "x.example")]);
         assert!(svc.session_cookies(&other).await.unwrap().is_empty());
 
-        // Saved with no one asking, sealed on disk.
+        // Saved with no one asking, sealed on disk, and not in the shared jar.
         svc.stop_engine().await;
         let login = personal_snapshot(&dir).login(&workspace).unwrap();
         let kept = login.load().unwrap();
         assert_eq!(kept.cookies[0]["value"], "own-only");
         assert_eq!(kept.sites, ["x.example"]);
+        assert!(saved(&dir).is_empty());
 
         // The next engine starts its chats from it.
         let tab = svc.open(session(&mine), None).await.unwrap();
         let again = last_ctx(&fake);
         assert_ne!(again, ctx);
         assert_eq!(jar(&fake, &again), pairs(&[("x.example", "own-only")]));
-        assert!(jar(&fake, DEFAULT_CONTEXT).is_empty());
         // Closing it disposes its own context only.
         svc.close(&tab.id).await.unwrap();
         svc.close_session(&mine).await;
@@ -6113,31 +6354,37 @@ mod tests {
     }
 
     /// Clearing Google's cookies signs out of Google and nowhere else, in the
-    /// shared profile; clearing all empties it, cache and open sites too.
+    /// shared profile and its jar; clearing all empties it, cache and open
+    /// sites too.
     #[tokio::test]
     async fn clearing_the_profile_takes_google_or_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        personal_snapshot(&dir)
+            .save(&snapshot::Contents {
+                cookies: vec![
+                    cookie("SID", "g", ".google.com"),
+                    cookie("VISITOR", "y", ".youtube.com"),
+                    cookie("auth", "x", "x.com"),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
         let fake = FakeEngine::default();
-        let db = fresh_in_memory_db().await;
-        let svc = service(&fake, &db.conn).await;
+        let svc = start_with_personal(&fake, &dir).await;
         let tab = svc
             .open(session("s1"), Some("https://mail.google.com/"))
             .await
             .unwrap();
-        fake.lock().cookies.insert(
-            DEFAULT_CONTEXT.into(),
-            vec![
-                cookie("SID", "g", ".google.com"),
-                cookie("VISITOR", "y", ".youtube.com"),
-                cookie("auth", "x", "x.com"),
-            ],
-        );
+        let shared = shared_ctx(&svc).await;
         let cleared = svc.clear_profile(&tab.id, ClearScope::Google).await.unwrap();
         assert_eq!(cleared, Cleared { cookies: 2, shared: true });
-        assert_eq!(jar(&fake, DEFAULT_CONTEXT), pairs(&[("x.com", "x")]));
+        assert_eq!(jar(&fake, &shared), pairs(&[("x.com", "x")]));
+        assert_eq!(saved(&dir), pairs(&[("x.com", "x")]), "nor do they come back");
 
         let cleared = svc.clear_profile(&tab.id, ClearScope::All).await.unwrap();
         assert_eq!(cleared, Cleared { cookies: 1, shared: true });
-        assert!(jar(&fake, DEFAULT_CONTEXT).is_empty());
+        assert!(jar(&fake, &shared).is_empty());
+        assert!(saved(&dir).is_empty());
         assert_eq!(fake.calls("Network.clearBrowserCache").len(), 1);
         assert_eq!(
             fake.calls("Storage.clearDataForOrigin")[0]["origin"],
@@ -6163,13 +6410,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        let svc = BrowserService::start(
-            EngineManager::new(fake.start_fn()),
-            db.conn.clone(),
-            Some(personal_snapshot(&dir)),
-        )
-        .await
-        .unwrap();
+        let svc = start_on(&fake, &db, &dir).await;
         let tab = svc.open(session(&mine), None).await.unwrap();
         let cleared = svc.clear_profile(&tab.id, ClearScope::Google).await.unwrap();
         assert_eq!(cleared, Cleared { cookies: 1, shared: false });
@@ -6178,45 +6419,44 @@ mod tests {
         assert_eq!(kept.sites, ["x.com"]);
         svc.clear_profile(&tab.id, ClearScope::All).await.unwrap();
         assert_eq!(login.load().unwrap(), snapshot::Contents::default());
-        assert!(jar(&fake, DEFAULT_CONTEXT).is_empty());
     }
 
-    /// The Google sign-in window: the engine stops and stays stopped while
-    /// a visible browser with no debugging flags has the profile, agents
-    /// are told the browser is paused, and when it exits the engine starts
-    /// again with the tabs that were loaded.
-    #[tokio::test]
-    async fn the_sign_in_window_pauses_the_browser_until_it_closes() {
-        let fake = FakeEngine::default();
-        let db = fresh_in_memory_db().await;
-        let svc = service(&fake, &db.conn).await;
-        let tab = svc.open(TabOwner::Personal, Some("https://mail.google.com/")).await.unwrap();
-        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let count = opened.clone();
-        svc.keep_signin(Arc::new(move || {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            crate::process::tokio_command(std::path::Path::new("/bin/sleep"))
-                .arg("30")
-                .kill_on_drop(true)
-                .spawn()
-        }));
-        let mut events = svc.subscribe();
+    /// Sign-in tools whose window is `sleep 30` and whose reader answers
+    /// `cookies`, recording each profile they were given.
+    fn signin_tools(
+        root: &std::path::Path,
+        cookies: Vec<Value>,
+    ) -> (super::super::engine::SignInFn, Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (windows, reads) = (seen.clone(), seen.clone());
+        let tools = super::super::engine::SignInTools {
+            root: root.to_path_buf(),
+            window: Arc::new(move |dir| {
+                windows.lock().unwrap().push(dir.to_path_buf());
+                let child = crate::process::tokio_command(std::path::Path::new("/bin/sleep"))
+                    .arg("30")
+                    .kill_on_drop(true)
+                    .spawn()?;
+                // Where the test finds it: the window's profile holds its pid.
+                std::fs::write(dir.join("pid"), child.id().unwrap().to_string())?;
+                Ok(child)
+            }),
+            read_cookies: Arc::new(move |dir| {
+                use futures::FutureExt;
+                reads.lock().unwrap().push(dir.clone());
+                let cookies = cookies.clone();
+                async move {
+                    // The window's profile is still there to read.
+                    assert!(dir.is_dir());
+                    Ok(cookies)
+                }
+                .boxed()
+            }),
+        };
+        (Arc::new(tools), seen)
+    }
 
-        svc.open_signin(&tab.id).await.unwrap();
-        assert!(svc.signing_in());
-        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(*svc.engine.state().borrow(), EngineState::Stopped);
-        assert!(svc.tab(&tab.id).await.unwrap().discarded);
-        assert_eq!(fake.calls("Browser.close").len(), 1);
-        // Nothing starts the engine meanwhile: agents are told why.
-        assert_eq!(svc.session(&tab.id).await.unwrap_err().code, "browser_paused");
-        assert_eq!(svc.open(session("s1"), None).await.unwrap_err().code, "browser_paused");
-        assert_eq!(fake.lock().starts, 1);
-        // Asking again changes nothing.
-        svc.open_signin(&tab.id).await.unwrap();
-        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 1);
-
-        svc.cancel_signin();
+    async fn signin_ended(events: &mut broadcast::Receiver<BrowserEvent>) {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Ok(BrowserEvent::SignIn { open: false }) = events.recv().await {
@@ -6225,14 +6465,86 @@ mod tests {
             }
         })
         .await
-        .unwrap();
-        assert!(!svc.signing_in());
-        let back = until(&svc, &tab.id, |t| !t.discarded).await;
-        assert_eq!(back.url, "https://mail.google.com/");
-        assert_eq!(fake.lock().starts, 2);
+        .expect("the sign-in window closes");
     }
 
-    /// A workspace's own profile has no sign-in window in this version.
+    /// The Google sign-in window runs on a profile of its own while the
+    /// browser carries on; when it exits, a reader on that profile hands its
+    /// cookies to the shared context and jar, and the profile is deleted.
+    #[tokio::test]
+    async fn the_sign_in_window_hands_its_cookies_to_the_shared_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("signin");
+        let fake = FakeEngine::default();
+        let svc = start_with_personal(&fake, &dir).await;
+        let tab = svc.open(TabOwner::Personal, None).await.unwrap();
+        let google = json!({ "name": "SID", "value": "g", "domain": ".google.com", "path": "/",
+            "expires": 1_900_000_000.0, "size": 4, "session": false,
+            "partitionKey": { "topLevelSite": "https://google.com", "hasCrossSiteAncestor": false } });
+        let (tools, seen) = signin_tools(&root, vec![google]);
+        svc.keep_signin(tools);
+        let mut events = svc.subscribe();
+
+        svc.open_signin(&tab.id).await.unwrap();
+        assert!(svc.signing_in());
+        let profile = seen.lock().unwrap()[0].clone();
+        assert!(profile.starts_with(&root));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        // The browser carries on meanwhile.
+        assert!(!svc.tab(&tab.id).await.unwrap().discarded);
+        svc.open(session("s1"), None).await.unwrap();
+        // Asking again changes nothing.
+        svc.open_signin(&tab.id).await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        // The person quits the window: the `sleep` behind it ends.
+        let pid: i32 = std::fs::read_to_string(profile.join("pid")).unwrap().parse().unwrap();
+        // SAFETY: signalling the process this test started.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        signin_ended(&mut events).await;
+        assert_eq!(seen.lock().unwrap().as_slice(), [profile.clone(), profile.clone()]);
+        assert!(!profile.exists(), "its profile is deleted");
+        let shared = shared_ctx(&svc).await;
+        let set = jar(&fake, &shared);
+        assert_eq!(set, pairs(&[(".google.com", "g")]));
+        let kept = &fake.lock().cookies[&shared][0];
+        assert!(kept.get("size").is_none() && kept.get("session").is_none(), "read-only fields go");
+        assert_eq!(kept["partitionKey"]["topLevelSite"], "https://google.com");
+        assert_eq!(saved(&dir), pairs(&[(".google.com", "g")]));
+    }
+
+    /// Cancel closes the window and takes nothing; the next Host sweeps any
+    /// profile a sign-in left.
+    #[tokio::test]
+    async fn a_cancelled_sign_in_takes_nothing_and_leftovers_are_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("signin");
+        std::fs::create_dir_all(root.join("signin-left-behind/Default")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        let fake = FakeEngine::default();
+        let svc = start_with_personal(&fake, &dir).await;
+        let tab = svc.open(TabOwner::Personal, None).await.unwrap();
+        let (tools, seen) = signin_tools(&root, vec![cookie("SID", "g", ".google.com")]);
+        svc.keep_signin(tools);
+        assert!(!root.join("signin-left-behind").exists());
+        assert!(root.join("other").exists(), "only sign-in profiles go");
+        let mut events = svc.subscribe();
+
+        svc.open_signin(&tab.id).await.unwrap();
+        let profile = seen.lock().unwrap()[0].clone();
+        svc.cancel_signin();
+        signin_ended(&mut events).await;
+        assert_eq!(seen.lock().unwrap().len(), 1, "nothing is read");
+        assert!(!profile.exists());
+        assert!(jar(&fake, &shared_ctx(&svc).await).is_empty());
+    }
+
+    /// A workspace's own profile has no sign-in window in this version, and
+    /// a window that cannot open leaves nothing behind.
     #[tokio::test]
     async fn the_sign_in_window_is_for_the_shared_profile_only() {
         let fake = FakeEngine::default();
@@ -6241,20 +6553,24 @@ mod tests {
         let (_, mine) = workspace_chat(&db, dir.path(), "own", true).await;
         let svc = service(&fake, &db.conn).await;
         let tab = svc.open(session(&mine), None).await.unwrap();
-        svc.keep_signin(Arc::new(|| Err(std::io::Error::other("never"))));
+        let root = dir.path().join("signin");
+        svc.keep_signin(Arc::new(super::super::engine::SignInTools {
+            root: root.clone(),
+            window: Arc::new(|_| Err(std::io::Error::other("never"))),
+            read_cookies: Arc::new(|_| unreachable!()),
+        }));
         assert_eq!(svc.open_signin(&tab.id).await.unwrap_err().code, "signin_unsupported");
         assert!(!svc.signing_in());
-        // A window that cannot open leaves the browser as it was.
         let mine = svc.open(TabOwner::Personal, None).await.unwrap();
         assert_eq!(svc.open_signin(&mine.id).await.unwrap_err().code, "engine_error");
         assert!(!svc.signing_in());
-        svc.open(TabOwner::Personal, None).await.unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
 
-    /// The person's old snapshot and the workspaces' saved logins move into
-    /// the shared profile once, the person's cookie winning, and are gone.
+    /// The workspaces' saved logins from before move into the shared jar
+    /// once, the person's cookie winning, and are gone.
     #[tokio::test]
-    async fn saved_sign_ins_move_into_the_shared_profile_once() {
+    async fn saved_logins_move_into_the_shared_jar_once() {
         let dir = tempfile::tempdir().unwrap();
         personal_snapshot(&dir)
             .save(&snapshot::Contents {
@@ -6283,39 +6599,40 @@ mod tests {
         let svc = start_with_personal(&fake, &dir).await;
         svc.open(TabOwner::Personal, None).await.unwrap();
 
-        assert_eq!(
-            jar(&fake, DEFAULT_CONTEXT),
-            pairs(&[
-                ("a.example", "person"),
-                ("bank.example", "keep"),
-                ("w.example", "from-workspace"),
-            ])
-        );
-        let storage = fake.lock().local_storage.get(&(
-            DEFAULT_CONTEXT.to_string(),
-            "https://w.example".to_string(),
-        ))
-        .cloned();
+        let want = pairs(&[
+            ("a.example", "person"),
+            ("bank.example", "keep"),
+            ("w.example", "from-workspace"),
+        ]);
+        let shared = shared_ctx(&svc).await;
+        assert_eq!(jar(&fake, &shared), want);
+        assert_eq!(saved(&dir), want);
+        let storage = fake
+            .lock()
+            .local_storage
+            .get(&(shared, "https://w.example".to_string()))
+            .cloned();
         assert_eq!(storage, Some(vec![("token".to_string(), "t".to_string())]));
-        assert!(!dir.path().join("personal.snapshot").exists());
         assert!(personal_snapshot(&dir).logins().is_empty());
+        assert!(personal_snapshot(&dir).beside_exists(MOVED_MARKER));
 
-        // Nothing is moved again by the next engine.
-        let moved = fake.calls("Storage.setCookies").len();
-        fake.crash();
-        let mut state = svc.engine.state();
-        state
-            .wait_for(|s| matches!(s, EngineState::Running { generation: 2, .. }))
-            .await
+        // A login an own workspace saves later stays its own.
+        login
+            .save(&snapshot::Contents {
+                cookies: vec![cookie("o", "own", "o.example")],
+                ..Default::default()
+            })
             .unwrap();
+        svc.stop_engine().await;
         svc.open(TabOwner::Personal, None).await.unwrap();
-        assert_eq!(fake.calls("Storage.setCookies").len(), moved);
+        assert_eq!(personal_snapshot(&dir).logins().len(), 1);
+        assert_eq!(saved(&dir), want);
     }
 
-    /// A snapshot that cannot be opened (the keychain key replaced) is left
-    /// as it is, for the next start, and nothing is moved.
+    /// A jar that cannot be opened (the keychain key replaced) is left as
+    /// it is, for the next start, and never saved over.
     #[tokio::test]
-    async fn a_snapshot_that_cannot_be_read_is_kept_and_nothing_moves() {
+    async fn a_jar_that_cannot_be_read_is_never_overwritten() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("personal.snapshot");
         Snapshot::with_key(path.clone(), [1; 32])
@@ -6328,9 +6645,13 @@ mod tests {
         let fake = FakeEngine::default();
         let svc = start_with_personal(&fake, &dir).await;
         svc.open(TabOwner::Personal, None).await.unwrap();
+        let shared = shared_ctx(&svc).await;
+        fake.lock()
+            .cookies
+            .insert(shared, vec![cookie("new", "n", "y.example")]);
+        svc.save_shared().await;
         svc.stop_engine().await;
         assert_eq!(std::fs::read(&path).unwrap(), before);
-        assert!(fake.calls("Storage.setCookies").is_empty());
     }
 
     #[tokio::test]
@@ -6560,7 +6881,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
-    async fn the_real_engine_reports_pages_and_keeps_owners_apart() {
+    async fn the_real_engine_reports_pages_and_shares_one_profile() {
         let dir = tempfile::tempdir().unwrap();
         let start = super::super::engine::fake::real_engine(dir.path().join("profile"));
 
@@ -6599,7 +6920,8 @@ mod tests {
         svc.navigate(&a.id, Navigation::Back).await.unwrap();
         until(&svc, &a.id, |t| t.url == url("/one")).await;
 
-        // The cookie set in s1's context is not in s2's.
+        // s1 and s2 share the one profile: s2 sees s1's cookie, and
+        // deleting it there deletes it for both.
         let b = svc.open(session("s2"), Some(&url("/three"))).await.unwrap();
         until(&svc, &b.id, |t| t.title == "Page /three").await;
         let cookies = |id: String| {
@@ -6615,6 +6937,7 @@ mod tests {
             }
         };
         assert_eq!(cookies(a.id.clone()).await, 1);
+        assert_eq!(cookies(b.id.clone()).await, 1);
         let (cdp, s) = svc.session(&b.id).await.unwrap();
         cdp.call(
             "Network.deleteCookies",
@@ -6624,11 +6947,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(cookies(b.id.clone()).await, 0);
-        assert_eq!(
-            cookies(a.id.clone()).await,
-            1,
-            "s2 cannot touch s1's cookie"
-        );
+        assert_eq!(cookies(a.id.clone()).await, 0, "one profile");
 
         // window.open from s1's page becomes an s1 tab that shares its cookie.
         let (cdp, s) = svc.session(&a.id).await.unwrap();

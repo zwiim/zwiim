@@ -1268,7 +1268,7 @@ export class HostController {
     return this.client.request("browser.profile.clear", { tab_id, scope });
   }
 
-  /** Open the Google sign-in window for the shared profile the tab uses; the browser pauses until it closes. */
+  /** Open the Google sign-in window for the shared profile the tab uses; its cookies move in when it closes. */
   async openBrowserSignIn(tab_id: string): Promise<void> {
     await this.client.request("browser.signin.open", { tab_id });
   }

@@ -37,18 +37,48 @@ pub fn browser_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("browser")
 }
 
-/// Opens the sign-in window: a visible browser on the engine's profile that
-/// nothing drives (design 6.5).
-pub type SignInFn = std::sync::Arc<dyn Fn() -> std::io::Result<tokio::process::Child> + Send + Sync>;
+/// What the Google sign-in window needs (design 6.5): where its own
+/// profiles go, how to open the window on one, and how to read the cookies
+/// it left there.
+pub struct SignInTools {
+    pub root: std::path::PathBuf,
+    pub window: std::sync::Arc<
+        dyn Fn(&std::path::Path) -> std::io::Result<tokio::process::Child> + Send + Sync,
+    >,
+    pub read_cookies: std::sync::Arc<
+        dyn Fn(
+                std::path::PathBuf,
+            ) -> futures::future::BoxFuture<'static, Result<Vec<serde_json::Value>, String>>
+            + Send
+            + Sync,
+    >,
+}
 
-/// The Host's sign-in window: the installed engine's binary on its profile.
+pub type SignInFn = std::sync::Arc<SignInTools>;
+
+/// The Host's sign-in window: the installed engine's binary, on a profile
+/// of its own under `signin_root`.
 #[cfg(unix)]
-pub fn host_signin(root: std::path::PathBuf) -> SignInFn {
-    std::sync::Arc::new(move || {
+pub fn host_signin(root: std::path::PathBuf, signin_root: std::path::PathBuf) -> SignInFn {
+    use futures::FutureExt;
+    let binary = move || -> std::io::Result<std::path::PathBuf> {
         let pin = install::pin().ok_or_else(|| std::io::Error::other("no browser engine for this Mac"))?;
-        let installed = install::installed(&root, &pin)
-            .ok_or_else(|| std::io::Error::other("the browser engine is not installed yet"))?;
-        launch::spawn_window(&installed.binary, &launch::profile_dir(&root))
+        install::installed(&root, &pin)
+            .map(|i| i.binary)
+            .ok_or_else(|| std::io::Error::other("the browser engine is not installed yet"))
+    };
+    let for_window = binary.clone();
+    std::sync::Arc::new(SignInTools {
+        root: signin_root,
+        window: std::sync::Arc::new(move |dir| launch::spawn_window(&for_window()?, dir)),
+        read_cookies: std::sync::Arc::new(move |dir| {
+            let binary = binary();
+            async move {
+                let binary = binary.map_err(|e| e.to_string())?;
+                launch::read_cookies(&binary, &dir).await
+            }
+            .boxed()
+        }),
     })
 }
 

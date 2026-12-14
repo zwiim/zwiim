@@ -391,6 +391,14 @@ export function BrowserPanel({
         />
       )}
       {tab && <RecordingBar tabId={tab.tab_id} />}
+      {browser.signinOpen && (
+        <div className="text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-xs" role="status">
+          <span className="flex-1">Signing in to Google in another window… Close it when you&apos;re done.</span>
+          <Button size="xs" variant="secondary" onClick={() => void run(() => controller.cancelBrowserSignIn())}>
+            Cancel
+          </Button>
+        </div>
+      )}
       {picking && picking.tabId === tab?.tab_id && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
           Click an element on the page to add it to your next message. Esc cancels.
@@ -454,8 +462,6 @@ export function BrowserPanel({
             {finding && <FindBar key={tab.tab_id} find={find} onClose={stopFinding} />}
             <EngineNotice
               engine={browser.engine}
-              signingIn={browser.signinOpen}
-              onCancelSignIn={() => run(() => controller.cancelBrowserSignIn())}
               tab={tab}
               onReset={() => run(() => controller.resetBrowserEngine())}
               onReload={() => run(() => controller.browserTabHistory(tab.tab_id, "reload"))}
@@ -501,30 +507,15 @@ function Notice({ children }: { children: React.ReactNode }) {
 /** What stands in for the page while the engine or the tab cannot show it. */
 function EngineNotice({
   engine,
-  signingIn,
-  onCancelSignIn,
   tab,
   onReset,
   onReload,
 }: {
   engine: BrowserEngine | null;
-  /** The Google sign-in window has the browser's profile. */
-  signingIn: boolean;
-  onCancelSignIn(): void;
   tab: BrowserTab;
   onReset(): void;
   onReload(): void;
 }) {
-  if (signingIn) {
-    return (
-      <Notice>
-        <span>Signing in to Google in another window… Close it when you&apos;re done.</span>
-        <Button size="xs" variant="secondary" onClick={onCancelSignIn}>
-          Cancel
-        </Button>
-      </Notice>
-    );
-  }
   if (engine?.state === "failed") {
     return (
       <Notice>

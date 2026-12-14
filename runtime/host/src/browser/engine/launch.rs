@@ -44,6 +44,11 @@ pub fn args(options: &LaunchOptions) -> Vec<String> {
         // hints, plugins, `window.chrome`) and screencast frames, which a
         // headed window does not send. Nothing hides that it is automated.
         "--headless=new".into(),
+        // Chrome's own profile keeps none of our sign-ins (the shared jar
+        // does, sealed by the Host's keychain key), so it needs no keychain
+        // item: an unsigned engine would ask for the login password for it
+        // after every update.
+        "--use-mock-keychain".into(),
         // Metal through ANGLE; without it the engine renders in SwiftShader.
         "--enable-gpu".into(),
         // Screencast frames are captured at this scale whatever a tab's
@@ -64,17 +69,33 @@ pub fn args(options: &LaunchOptions) -> Vec<String> {
 /// Spawn the engine and connect to its pipe. The process is in its own
 /// group and is killed when the returned [`Engine`] is dropped.
 pub fn spawn(options: &LaunchOptions) -> io::Result<Engine> {
-    std::fs::create_dir_all(&options.profile_dir)?;
+    spawn_args(
+        &options.binary,
+        &options.profile_dir,
+        args(options),
+        options.log_file.as_deref(),
+    )
+}
+
+/// Spawn `binary` with `args` (which must ask for the pipe) on
+/// `profile_dir`, and connect to its pipe.
+fn spawn_args(
+    binary: &Path,
+    profile_dir: &Path,
+    args: Vec<String>,
+    log_file: Option<&Path>,
+) -> io::Result<Engine> {
+    std::fs::create_dir_all(profile_dir)?;
     // Host → engine, and engine → Host.
     let (to_engine_r, to_engine_w) = cloexec_pipe()?;
     let (from_engine_r, from_engine_w) = cloexec_pipe()?;
 
-    let stderr = match &options.log_file {
+    let stderr = match log_file {
         Some(path) => Stdio::from(std::fs::File::create(path)?),
         None => Stdio::null(),
     };
-    let mut cmd = crate::process::tokio_command(&options.binary);
-    cmd.args(args(options))
+    let mut cmd = crate::process::tokio_command(binary);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr)
@@ -143,16 +164,59 @@ fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 /// Where the sign-in window opens.
 pub const SIGN_IN_URL: &str = "https://accounts.google.com/";
 
-/// The sign-in window's flags (browser design 6.5): the engine's profile and
+/// The sign-in window's flags (browser design 6.5): a profile of its own and
 /// nothing that lets anything drive it, so Google sees a browser no one
 /// controls. No debugging pipe or port, no automation switch.
 pub fn window_args(profile_dir: &Path) -> Vec<String> {
     vec![
         format!("--user-data-dir={}", profile_dir.display()),
+        "--use-mock-keychain".into(),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
         SIGN_IN_URL.into(),
     ]
+}
+
+/// The flags of the short-lived engine that reads what the sign-in window
+/// left in `profile_dir`.
+pub fn reader_args(profile_dir: &Path) -> Vec<String> {
+    vec![
+        "--remote-debugging-pipe".into(),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--headless=new".into(),
+        "--use-mock-keychain".into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "about:blank".into(),
+    ]
+}
+
+/// The cookies the sign-in window left in `profile_dir`: a headless engine
+/// on it answers `Storage.getCookies`, then closes.
+pub async fn read_cookies(binary: &Path, profile_dir: &Path) -> Result<Vec<serde_json::Value>, String> {
+    let mut engine = spawn_args(binary, profile_dir, reader_args(profile_dir), None)
+        .map_err(|e| e.to_string())?;
+    let got = engine
+        .cdp
+        .call_with_timeout(
+            "Storage.getCookies",
+            serde_json::json!({}),
+            None,
+            std::time::Duration::from_secs(10),
+        )
+        .await
+        .map_err(|e| e.to_string());
+    let _ = engine
+        .cdp
+        .call_with_timeout("Browser.close", serde_json::json!({}), None, std::time::Duration::from_secs(5))
+        .await;
+    if tokio::time::timeout(std::time::Duration::from_secs(5), engine.child.wait())
+        .await
+        .is_err()
+    {
+        let _ = engine.child.kill().await;
+    }
+    Ok(got?["cookies"].as_array().cloned().unwrap_or_default())
 }
 
 /// Open the engine's binary as a visible browser window on `profile_dir`,
@@ -196,8 +260,8 @@ mod tests {
         assert!(args.contains(&"--headless=new".to_string()));
         // Automation is never hidden from sites.
         assert!(!args.iter().any(|a| a.contains("AutomationControlled")));
-        // Credentials stay in the keychain: no plain-file cookie key.
-        assert!(!args.iter().any(|a| a.contains("mock-keychain")));
+        // Chrome's profile keeps nothing of ours, so it needs no keychain item.
+        assert!(args.contains(&"--use-mock-keychain".to_string()));
         assert!(!args
             .iter()
             .any(|a| a.starts_with("--remote-debugging-port")));
@@ -211,15 +275,52 @@ mod tests {
             args,
             [
                 "--user-data-dir=/data/browser/profile",
+                "--use-mock-keychain",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "https://accounts.google.com/",
             ]
         );
-        assert!(!args.iter().any(|a| a.contains("remote-debugging")
-            || a.contains("headless")
-            || a.contains("automation")
-            || a.contains("mock-keychain")));
+        assert!(!args
+            .iter()
+            .any(|a| a.contains("remote-debugging") || a.contains("headless") || a.contains("automation")));
+        // What reads it after is a headless engine on the same profile.
+        let reader = reader_args(Path::new("/data/browser/signin/signin-1"));
+        for flag in ["--remote-debugging-pipe", "--headless=new", "--use-mock-keychain", "--user-data-dir=/data/browser/signin/signin-1"] {
+            assert!(reader.contains(&flag.to_string()), "{flag}");
+        }
+    }
+
+    /// A sign-in window's profile, left on disk, is read back by a headless
+    /// engine on it. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing
+    /// binary.
+    #[tokio::test]
+    #[ignore = "needs ZWIIM_TEST_ENGINE"]
+    async fn the_real_engine_reads_back_a_sign_in_profile() {
+        let binary = std::path::PathBuf::from(std::env::var_os("ZWIIM_TEST_ENGINE").expect("ZWIIM_TEST_ENGINE"));
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("signin-1");
+        // What the window leaves: a lasting cookie in its own profile.
+        let mut engine = spawn_args(&binary, &profile, reader_args(&profile), None).unwrap();
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400;
+        engine
+            .cdp
+            .call(
+                "Storage.setCookies",
+                serde_json::json!({ "cookies": [{ "name": "SID", "value": "g", "domain": ".google.com", "path": "/", "secure": true, "expires": expires }] }),
+                None,
+            )
+            .await
+            .unwrap();
+        let _ = engine.cdp.call("Browser.close", serde_json::json!({}), None).await;
+        let _ = engine.child.wait().await;
+
+        let cookies = read_cookies(&binary, &profile).await.unwrap();
+        assert!(cookies.iter().any(|c| c["name"] == "SID" && c["value"] == "g"), "{cookies:?}");
     }
 
     /// Starts the real engine. Point `ZWIIM_TEST_ENGINE` at the

@@ -793,7 +793,7 @@ describe("browser panel", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("opens the Google sign-in window, and pauses the tab until it closes or is called off", async () => {
+  it("opens the Google sign-in window, says so while it is open, and calls it off", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});

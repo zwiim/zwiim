@@ -15,9 +15,9 @@ have their own versions and are listed under Compatibility.
 
 ### Changed
 - The built-in browser runs full Chrome for Testing with no window (`--headless=new`) instead of the headless shell, so sites see a real Chrome: client hints (`Sec-CH-UA`), plugins and `window.chrome`. It no longer hides that it is automated. The first start downloads it once more (about 200 MB) and removes the old engine.
-- The built-in browser is one browser: your own tabs and every workspace's chats share one profile, kept by Chrome on disk, so signing in once in any chat signs in all of them and survives a restart. A repository can give its worktrees' chats a profile of their own (Settings › Repository › Browser profile); their sign-ins are kept for the workspace on their own. Downloads from a chat still end in the chat's folder.
+- The built-in browser is one browser: your own tabs and every workspace's chats share one profile, kept by Zwiim encrypted with its own keychain key, so signing in once in any chat signs in all of them and survives a restart. Chrome's own profile keeps none of it, so an engine update no longer asks for your Mac password. A repository can give its worktrees' chats a profile of their own (Settings › Repository › Browser profile); their sign-ins are kept for the workspace on their own. Downloads from a chat still end in the chat's folder.
 - The Browser's ⋯ menu can clear the profile the shown tab uses: Clear Google cookies… signs out of Google, Gmail and YouTube only; Clear cookies… signs out of everything and clears the cache. The confirm names the profile (shared by all workspaces, or this workspace's own).
-- The Browser's ⋯ menu has Sign in to Google…: Google refuses sign-in in a browser an app drives, so Zwiim pauses its browser and opens the same Chrome as a normal window on the shared profile, with nothing controlling it. Sign in there and close it; the browser comes back signed in. Agents are told the browser is paused meanwhile.
+- The Browser's ⋯ menu has Sign in to Google…: Google refuses sign-in in a browser an app drives, so Zwiim opens the same Chrome as a normal window on a fresh profile of its own, with nothing controlling it. Sign in there and close it: its cookies move into the shared profile and the window's profile is deleted. The browser and agents carry on meanwhile.
 
 ### Fixed
 - A browser tab with a long title no longer pushes its close button out of the tab or over the + button; the title is cut short instead.
@@ -36,7 +36,7 @@ have their own versions and are listed under Compatibility.
 - None.
 
 ### Migration notes
-- On its first start the Host moves the browser's saved sign-ins (your own tabs' and each workspace's saved login) into the shared browser profile and deletes the old encrypted files; where both held a cookie for the same site, yours wins.
+- On its first start the Host merges each workspace's saved browser login into the shared profile's saved sign-ins (your own tabs' sign-ins win where both hold a cookie for the same site) and deletes the workspace files.
 - Deploy the Cloud first, then release the desktop, then the phone. On a phone that updates, the Mac it opened last stays paired and the old sign-in is deleted from the phone; any other Mac is scanned once more.
 
 ### Known limitations

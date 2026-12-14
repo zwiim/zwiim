@@ -50,7 +50,6 @@ impl From<BrowserError> for ZwiimError {
                 (StatusCode::CONFLICT, e.message)
             }
             "login_unavailable" => (StatusCode::SERVICE_UNAVAILABLE, scrub_paths(&e.message)),
-            "browser_paused" => (StatusCode::CONFLICT, e.message),
             "signin_unsupported" => (StatusCode::CONFLICT, e.message),
             _ => (StatusCode::SERVICE_UNAVAILABLE, scrub_paths(&e.message)),
         };
@@ -592,8 +591,8 @@ pub async fn profile_clear(
 
 /// `browser.signin.open {tab_id}` → `{}`: open the Google sign-in window
 /// for the shared profile the tab uses (design 6.5). The Mac only. While it
-/// is open the browser is paused (`browser_paused`) and the feed says
-/// `browser.signin.state {open: true}`; closing it starts the browser again.
+/// is open the feed says `browser.signin.state {open: true}`; when it exits,
+/// its cookies move into the shared profile.
 pub async fn signin_open(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,

@@ -32,7 +32,7 @@ export interface BrowserState {
   /** Every tab, in each owner's order. Kept across a reconnect until the next snapshot. */
   tabs: BrowserTab[];
   engine: BrowserEngine | null;
-  /** The Google sign-in window is open: the browser is paused until it closes. */
+  /** The Google sign-in window is open; its cookies move into the shared profile when it closes. */
   signinOpen: boolean;
   /** What tabs wait on a person for (dialogs), oldest first. */
   uiRequests: BrowserUiRequest[];

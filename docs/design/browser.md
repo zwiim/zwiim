@@ -227,11 +227,14 @@ Google Chrome for Testing
   --enable-gpu                        # Metal; without it, SwiftShader
   --force-device-scale-factor=2       # sharp frames on a Retina desktop
   --allow-insecure-localhost
+  --use-mock-keychain                 # Chrome's profile holds none of our sign-ins
 ```
 
-Never `--use-mock-keychain`: Chrome seals its cookie database with its
-"Chromium Safe Storage" key in the keychain, and the mock key would leave
-the cookies readable by anything that reads the profile.
+`--use-mock-keychain` (revised 2026-12-14): Chrome's own profile holds none
+of our sign-ins, so it needs no "Chromium Safe Storage" keychain item. With
+the real keychain, the unsigned Chrome for Testing made macOS ask for the
+login password after every engine update. The sign-ins live in the Host's
+own sealed jar instead (6.1, 6.3).
 
 Identity (`browser/identity.rs`). At each engine start the Host reads
 `Browser.getVersion`'s user agent and, on a hidden page at
@@ -318,20 +321,24 @@ Every tab belongs to exactly one owner:
 2. **Personal tabs** are the person's. An agent reads one only after the
    person shares it (upstream `agent.rs` grant rules, unchanged).
 
-Profiles (December 2026). One shared profile, like a normal browser: the
-person's tabs and the chats of every workspace live in the engine's
-**default context** (`Target.getBrowserContexts.defaultBrowserContextId`),
-which is Chrome's own profile under `<app data>/browser/profile`. Its cookies
-persist on disk, sealed by Chrome with its "Chromium Safe Storage" keychain
-key, so a sign-in in one workspace's chat holds in every other and after a
-restart. A repository can opt its worktrees' chats into a profile of their
-own (`browser.profile: "own"`, a repository setting): each such chat gets an
-ephemeral `Target.createBrowserContext` context started from the
-workspace's sealed login (6.3), and its cookies are merged back into it on
-their own (after page loads, when a tab closes and when the engine stops),
+Profiles (December 2026, revised: option 3). One shared profile, like a
+normal browser: the person's tabs and the chats of every workspace set to
+`shared` live in **one context the Host makes** (`Target.createBrowserContext`)
+at each engine start. Its cookies persist in the Host's **shared jar**, the
+sealed snapshot `browser/personal.snapshot` (6.3, Host keychain key): restored
+into the new context at start, saved a few seconds after a page loads, every
+5 minutes while the engine runs, when a tab closes, when the engine stops and
+when the Host drains. A sign-in in one workspace's chat therefore holds in
+every other and after a restart. No user tab ever opens in the engine's
+default context; the engine runs on a mock keychain and its default
+context's cookies are cleared at each start. A repository can opt its
+worktrees' chats into a profile of their own (`browser.profile: "own"`, a
+repository setting): each such chat gets an ephemeral context started from
+the workspace's sealed login (6.3), and its cookies are merged back into it
+on their own (after page loads, when a tab closes and when the engine stops),
 each site the chat holds cookies for replacing what the login kept for it.
 Run lanes keep a context each, started from, and written back to, the
-shared profile. Ending a chat never disposes the shared profile.
+shared profile. Ending a chat never disposes the shared context.
 
 Downloads in the shared profile all land in the person's Downloads folder
 (`Browser.setDownloadBehavior` is per context, and a per-tab
@@ -349,11 +356,12 @@ the tab uses, then clear it. `google` deletes the cookies of `google.<tld>`,
 storage of the sites open in it (`Storage.clearDataForOrigin`, which needs a
 page session). In a workspace's own profile its saved login loses them too.
 
-Once, on the first start of a shared-profile Host, the old personal snapshot
-and every workspace login move into the shared profile (cookies and
-`localStorage`; the person's cookie wins where both hold one), the files are
-deleted and `browser/moved-to-shared-profile` marks it done. A file that
-cannot be read keeps everything for the next start.
+Once, on the first start of a shared-profile Host, every workspace's saved
+login is merged into the shared jar (cookies and `localStorage`; the
+person's cookie wins where both hold one), the login files are deleted and
+`browser/moved-to-shared-profile` marks it done, so logins an `own`
+workspace saves later stay its own. A file that cannot be read keeps
+everything for the next start, and an unreadable jar is never saved over.
 
 The UI groups tabs by session, so ten worktrees are ten tab groups in one
 browser (R4).
@@ -388,9 +396,10 @@ directory can serve only one Chromium process. So persistence is ours:
 2. The snapshot is a credential. It is encrypted with a per-Host key held in
    the keychain (or the file key store under `ZWIIM_HOST_KEY_STORE=file`), and
    only the ciphertext is written to disk. Never into SQLite in the clear.
-3. Superseded by the shared profile (6.1): the personal context used the
-   same encrypted snapshot scheme, saved on change and on engine stop and
-   restored at start. P0 found that the
+3. The shared profile (6.1) uses the same encrypted snapshot scheme as the
+   personal context did: the personal snapshot is now the shared jar,
+   restored at engine start and saved after changes, periodically and on
+   stop. P0 found that the
    headless shell does not use the keychain: it encrypts its cookie
    database with Chromium's built-in mock password, so anything that can
    read the profile can read the cookies. Personal tabs therefore live in
@@ -402,27 +411,28 @@ directory can serve only one Chromium process. So persistence is ours:
 ### 6.5 Signing in to Google
 
 Google refuses sign-in in any browser a debugger drives, and accepts Chrome
-for Testing with none; a sign-in made there, on the same profile, holds when
-the engine reopens it under CDP (trial, December 2026). So the ⋯ menu's
-Sign in to Google… (`browser.signin.open {tab_id}`, the Mac only, shared
-profile only in this version) does this:
+for Testing with none. Cookies a person signs in with there, copied into a
+fresh engine's own context, keep Google Account, Gmail and YouTube signed in
+(trial `copy-check.mjs`, 50 cookies, December 2026). So the ⋯ menu's Sign in
+to Google… (`browser.signin.open {tab_id}`, the Mac only, shared profile only
+in this version) does this, while the engine and agents carry on:
 
-1. Marks the browser paused: from here nothing starts the engine, and every
-   call that needs it (agents' tools included) fails with `browser_paused`.
-   The feed says `browser.signin.state {open: true}` and the panel shows
-   "Signing in to Google in another window… Close it when you're done." with
-   Cancel (`browser.signin.cancel`, which kills the window).
-2. Saves the workspaces' own logins and lanes, stops the engine and waits
-   for its process to be gone (`EngineManager::stop_and_wait`): one profile
-   serves one Chrome. Its tabs are discarded.
-3. Starts the same binary visibly with only `--user-data-dir=<profile>
-   --no-first-run --no-default-browser-check https://accounts.google.com/`:
-   no pipe, no port, no automation switch.
-4. When that process exits (the person quit it, or Cancel), the pause ends
-   and the tabs that were loaded load again, which starts the engine.
+1. Makes a new profile directory `browser/signin/signin-<id>` (mode 700) and
+   starts the engine's binary visibly with only `--user-data-dir=<it>
+   --use-mock-keychain --no-first-run --no-default-browser-check
+   https://accounts.google.com/`: no pipe, no port, no automation switch.
+   The feed says `browser.signin.state {open: true}`; the panel shows a
+   status line "Signing in to Google in another window… Close it when
+   you're done." with Cancel (`browser.signin.cancel`, which kills it).
+2. When the window exits, a short-lived engine on the same directory
+   (`--headless=new --remote-debugging-pipe --use-mock-keychain`) answers
+   `Storage.getCookies` and closes. The cookies, read-only fields dropped
+   and `partitionKey` kept, go into the shared context
+   (`Storage.setCookies`) and the shared jar is saved.
+3. The directory is deleted: after the copy, on Cancel (nothing is copied),
+   and any left behind at the next Host start.
 
-A workspace's own profile is an ephemeral context with no profile directory
-of its own, so it has no sign-in window yet.
+A workspace's own profile has no sign-in window yet.
 
 ### 6.4 Persisted tab records
 
