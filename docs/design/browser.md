@@ -422,15 +422,30 @@ So the ⋯ menu's Sign in to this site… (`browser.signin.open {tab_id}`, the
 Mac only, a tab on an http(s) site, shared profile only in this version)
 does this, while the engine and agents carry on:
 
+X then refused even the clean Chrome for Testing window, while the
+person's Brave (Chromium 157) logged in: X distrusts Chrome for Testing
+itself. So the window opens in the person's own Chromium browser
+(`browser/signin_browser.rs`): their default browser (asked of
+LaunchServices, `NSWorkspace URLForApplicationToOpenURL` through
+`osascript`) when it is one of Chrome, Brave, Edge, Chromium or Vivaldi
+(`BROWSERS`; Arc is left out, it does not take `--user-data-dir`), else the
+first of those installed in `/Applications` or `~/Applications`, else the
+engine's Chrome for Testing. With its own `--user-data-dir` it is a
+separate process beside the person's own windows (checked with Brave
+running), and on `--use-mock-keychain` it never touches the keychain
+(Brave's "Brave Safe Storage" item unchanged).
+
 1. Makes a new profile directory `browser/signin/signin-<id>` (mode 700) and
-   starts the engine's binary visibly with only `--user-data-dir=<it>
+   starts that browser visibly with only `--user-data-dir=<it>
    --use-mock-keychain --no-first-run --no-default-browser-check
    <the root of the tab's origin>`: no pipe, no port, no automation switch.
-   The feed says `browser.signin.state {open: true, site}`; the panel shows
-   "Log in to <site> in the window that opened. Zwiim finishes by itself
-   once you're logged in." with small Done and Cancel buttons.
+   The feed says `browser.signin.state {open: true, site, browser}`; the
+   panel shows "Log in to <site> in the <browser> window that opened. Zwiim
+   finishes by itself once you're logged in." with small Done and Cancel
+   buttons.
 2. Every 2 s the Host reads a copy of the window's cookie database
-   (`Default/Network/Cookies`, read-only; `browser/signin_watch.rs`). On the
+   (`Default/Network/Cookies`, or `Default/Cookies` where Brave keeps it;
+   read-only; `browser/signin_watch.rs`). On the
    mock keychain the `v10` values are AES-128-CBC under PBKDF2-HMAC-SHA1 of
    `mock_password` (salt `saltysalt`, 1003 rounds, IV of 16 spaces), with
    the host's SHA-256 in front from database version 24; checked against a
@@ -452,14 +467,17 @@ does this, while the engine and agents carry on:
    lose those not yet written, so it is only the fallback, and a kill
    follows after 15 s. Cancel (`browser.signin.cancel`) kills it and takes
    nothing; after 15 minutes it is called off the same way, with an error.
-3. Once the window has exited, a short-lived engine on the same directory
-   (`--headless=new --remote-debugging-pipe --use-mock-keychain`) answers
-   `Storage.getCookies` and closes: every attribute, `partitionKey`
-   included, as CDP reports it (rather than rebuilding them from the
-   database). The cookies, read-only fields dropped, go into the shared
-   context (`Storage.setCookies`), the shared jar is saved and the tab
-   reloads; the closing `browser.signin.state` carries the `site`, and the
-   panel says "Signed in to <site>."
+3. Once the window has exited, its cookies are read from that database
+   and made into `Network.CookieParam`s (value decrypted; domain, path,
+   expiry, Secure, HttpOnly, SameSite, priority, source scheme and port,
+   and `partitionKey` from `top_frame_site_key`): Chrome for Testing does
+   not open a profile Brave wrote, so no browser is driven to read them,
+   and the person's browser is never run under a debugger. They go into
+   the shared context (`Storage.setCookies`), the shared jar is saved and
+   the tab reloads; the closing `browser.signin.state` carries the `site`,
+   and the panel says "Signed in to <site>." The quit Apple event is aimed
+   at the window's own process id, so the person's other windows of the
+   same browser stay open (checked with Brave).
 4. The directory, and the copy of its cache macOS Chrome keeps under
    `~/Library/Caches/<the same path>`, is deleted once the cookies are set
    and the jar saved, on Cancel and on the timeout. If the read, the set or

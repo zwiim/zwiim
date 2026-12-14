@@ -648,10 +648,12 @@ export type BrowserFrame =
       signin?: boolean;
       /** The site the open sign-in window signs in to. */
       signin_site?: string | null;
+      /** The browser the open sign-in window is (`Brave`, `Chrome for Testing`). */
+      signin_browser?: string | null;
     }
   /** The sign-in window opened or closed (revision 68); `error` says why its sign-in could not be brought in. */
   /** `site`: while open, the one signed in to; on closing, the one now signed in, if it was. */
-  | { type: "browser.signin.state"; open: boolean; site?: string | null; error?: string }
+  | { type: "browser.signin.state"; open: boolean; site?: string | null; browser?: string | null; error?: string }
   | { type: "browser.tab.state"; tab: BrowserTab }
   | { type: "browser.tab.removed"; tab_id: string; owner: BrowserTabOwner }
   | { type: "browser.engine.state"; engine: BrowserEngine }
@@ -3997,7 +3999,8 @@ export interface Operations {
   /** Clear the browser profile the tab uses (revision 68); the Mac only. `tab_not_found`, `permission_denied`. */
   "browser.profile.clear": [{ tab_id: string; scope: BrowserClearScope }, BrowserCleared];
   /**
-   * Open a clean window to sign in to the tab's site, for the shared profile (revision 68); the Mac only.
+   * Open a clean window to sign in to the tab's site, for the shared profile (revision 68); the Mac only. It opens in
+   * the person's Chromium browser when they have one (else Chrome for Testing), on a profile of its own.
    * It finishes by itself once the site's login cookie appears (or on Done, or quitting it), moves its cookies into
    * the shared profile and reloads the tab; the browser carries on meanwhile. Called off after 15 minutes.
    * `no_site` for a tab on no site, `signin_unsupported` for a workspace's own profile.

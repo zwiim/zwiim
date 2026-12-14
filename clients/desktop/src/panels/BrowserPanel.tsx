@@ -400,8 +400,8 @@ export function BrowserPanel({
       {browser.signinOpen && (
         <div className="text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-xs" role="status">
           <span className="flex-1">
-            Log in to {browser.signinSite ?? "the site"} in the window that opened. Zwiim finishes by itself once you&apos;re
-            logged in.
+            Log in to {browser.signinSite ?? "the site"} in the {browser.signinBrowser ? `${browser.signinBrowser} ` : ""}window
+            that opened. Zwiim finishes by itself once you&apos;re logged in.
           </span>
           <Button size="xs" variant="ghost" onClick={() => void run(() => controller.cancelBrowserSignIn())}>
             Cancel

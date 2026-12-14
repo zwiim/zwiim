@@ -60,9 +60,73 @@ fn database(profile: &Path) -> Option<PathBuf> {
 }
 
 /// Every cookie of the profile at `profile`, values decrypted. Read from a
-/// copy, so Chrome's own database is never opened or locked. None before
-/// Chrome has written one.
+/// copy, so the browser's own database is never opened or locked. None
+/// before it has written one.
 pub fn read_db(profile: &Path) -> Result<Vec<DbCookie>, String> {
+    Ok(rows(profile)?.into_iter().map(|r| r.cookie).collect())
+}
+
+/// One row of the cookie table, as much as `Storage.setCookies` needs.
+struct Row {
+    cookie: DbCookie,
+    path: String,
+    expires_utc: i64,
+    persistent: bool,
+    secure: bool,
+    same_site: i64,
+    priority: i64,
+    source_scheme: i64,
+    source_port: i64,
+    top_frame_site: String,
+    cross_site_ancestor: bool,
+}
+
+/// Seconds between 1601-01-01 (Chromium's epoch) and 1970-01-01.
+const WINDOWS_TO_UNIX: i64 = 11_644_473_600;
+
+/// The profile's cookies as CDP `Network.CookieParam`s, read-only fields
+/// left out and `partitionKey` kept: what the sign-in window leaves, for
+/// the shared context. Read from the database, so it works for a profile
+/// any Chromium browser wrote (Chrome for Testing does not open Brave's).
+pub fn cookie_params(profile: &Path) -> Result<Vec<serde_json::Value>, String> {
+    use serde_json::json;
+    let params = rows(profile)?
+        .into_iter()
+        .filter(|r| !r.cookie.value.is_empty() || r.cookie.name.is_empty())
+        .map(|r| {
+            let mut c = json!({
+                "name": r.cookie.name,
+                "value": r.cookie.value,
+                "domain": r.cookie.host,
+                "path": r.path,
+                "secure": r.secure,
+                "httpOnly": r.cookie.http_only,
+                "priority": match r.priority { 0 => "Low", 2 => "High", _ => "Medium" },
+                "sourceScheme": match r.source_scheme { 1 => "NonSecure", 2 => "Secure", _ => "Unset" },
+                "sourcePort": r.source_port,
+            });
+            match r.same_site {
+                0 => c["sameSite"] = json!("None"),
+                1 => c["sameSite"] = json!("Lax"),
+                2 => c["sameSite"] = json!("Strict"),
+                _ => {}
+            }
+            if r.persistent {
+                c["expires"] = json!(r.expires_utc / 1_000_000 - WINDOWS_TO_UNIX);
+            }
+            if !r.top_frame_site.is_empty() {
+                c["partitionKey"] = json!({
+                    "topLevelSite": r.top_frame_site,
+                    "hasCrossSiteAncestor": r.cross_site_ancestor,
+                });
+            }
+            c
+        })
+        .collect();
+    Ok(params)
+}
+
+fn rows(profile: &Path) -> Result<Vec<Row>, String> {
     let Some(db) = database(profile) else {
         return Ok(Vec::new());
     };
@@ -85,30 +149,42 @@ pub fn read_db(profile: &Path) -> Result<Vec<DbCookie>, String> {
         .unwrap_or(0);
     let key = mock_key();
     let mut stmt = conn
-        .prepare("SELECT host_key, name, value, encrypted_value, is_httponly FROM cookies")
+        .prepare(
+            "SELECT host_key, name, value, encrypted_value, is_httponly, path, expires_utc, \
+             is_persistent, is_secure, samesite, priority, source_scheme, source_port, \
+             top_frame_site_key, has_cross_site_ancestor FROM cookies",
+        )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Vec<u8>>(3)?,
-                r.get::<_, i64>(4)?,
-            ))
+            let sealed: Vec<u8> = r.get(3)?;
+            let plain: String = r.get(2)?;
+            let value = if sealed.is_empty() {
+                plain
+            } else {
+                decrypt(&key, &sealed, version >= HASHED_FROM).unwrap_or_default()
+            };
+            Ok(Row {
+                cookie: DbCookie {
+                    host: r.get(0)?,
+                    name: r.get(1)?,
+                    value,
+                    http_only: r.get::<_, i64>(4)? != 0,
+                },
+                path: r.get(5)?,
+                expires_utc: r.get(6)?,
+                persistent: r.get::<_, i64>(7)? != 0,
+                secure: r.get::<_, i64>(8)? != 0,
+                same_site: r.get(9)?,
+                priority: r.get(10)?,
+                source_scheme: r.get(11)?,
+                source_port: r.get(12)?,
+                top_frame_site: r.get(13)?,
+                cross_site_ancestor: r.get::<_, i64>(14)? != 0,
+            })
         })
         .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    for row in rows.flatten() {
-        let (host, name, plain, sealed, http_only) = row;
-        let value = if sealed.is_empty() {
-            plain
-        } else {
-            decrypt(&key, &sealed, version >= HASHED_FROM).unwrap_or_default()
-        };
-        out.push(DbCookie { host, name, value, http_only: http_only != 0 });
-    }
-    Ok(out)
+    Ok(rows.flatten().collect())
 }
 
 fn mock_key() -> [u8; 16] {
@@ -268,6 +344,24 @@ mod tests {
         );
         // No database yet: no cookies.
         assert!(read_db(tempfile::tempdir().unwrap().path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_database_gives_cookie_parameters_for_the_shared_context() {
+        let dir = fixture_profile();
+        let params = cookie_params(dir.path()).unwrap();
+        let auth = params.iter().find(|c| c["name"] == "auth_token").unwrap();
+        assert_eq!(auth["value"], "fixture-secret-123");
+        assert_eq!(auth["domain"], ".x.com");
+        assert_eq!(auth["path"], "/");
+        assert_eq!((auth["secure"].clone(), auth["httpOnly"].clone()), (serde_json::json!(true), serde_json::json!(true)));
+        assert_eq!(auth["sourceScheme"], "Secure");
+        assert_eq!(auth["sourcePort"], 443);
+        // Set five years on; Chrome caps it at 400 days from 2026-12-14.
+        let expires = auth["expires"].as_i64().unwrap();
+        assert!((1_820_000_000..1_840_000_000).contains(&expires), "{expires}");
+        assert!(auth.get("sameSite").is_none() && auth.get("partitionKey").is_none());
+        assert!(auth.get("size").is_none() && auth.get("session").is_none());
     }
 
     #[test]

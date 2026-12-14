@@ -175,8 +175,9 @@ pub fn window_args(profile_dir: &Path, url: &str) -> Vec<String> {
     ]
 }
 
-/// The flags of the short-lived engine that reads what the sign-in window
-/// left in `profile_dir`.
+/// A headless engine on the sign-in window's profile `profile_dir`, as the
+/// real-engine tests write one.
+#[cfg(test)]
 pub fn reader_args(profile_dir: &Path) -> Vec<String> {
     vec![
         "--remote-debugging-pipe".into(),
@@ -187,34 +188,6 @@ pub fn reader_args(profile_dir: &Path) -> Vec<String> {
         "--no-default-browser-check".into(),
         "about:blank".into(),
     ]
-}
-
-/// The cookies the sign-in window left in `profile_dir`: a headless engine
-/// on it answers `Storage.getCookies`, then closes.
-pub async fn read_cookies(binary: &Path, profile_dir: &Path) -> Result<Vec<serde_json::Value>, String> {
-    let mut engine = spawn_args(binary, profile_dir, reader_args(profile_dir), None)
-        .map_err(|e| e.to_string())?;
-    let got = engine
-        .cdp
-        .call_with_timeout(
-            "Storage.getCookies",
-            serde_json::json!({}),
-            None,
-            std::time::Duration::from_secs(10),
-        )
-        .await
-        .map_err(|e| e.to_string());
-    let _ = engine
-        .cdp
-        .call_with_timeout("Browser.close", serde_json::json!({}), None, std::time::Duration::from_secs(5))
-        .await;
-    if tokio::time::timeout(std::time::Duration::from_secs(5), engine.child.wait())
-        .await
-        .is_err()
-    {
-        let _ = engine.child.kill().await;
-    }
-    Ok(got?["cookies"].as_array().cloned().unwrap_or_default())
 }
 
 /// Ask the window app with process id `pid` to quit as ⌘Q does (a quit
@@ -302,6 +275,10 @@ mod tests {
         assert!(!args
             .iter()
             .any(|a| a.contains("remote-debugging") || a.contains("headless") || a.contains("automation")));
+        // The same for the person's own browser: only the profile is ours.
+        let brave = window_args(Path::new("/data/browser/signin/signin-1"), "https://x.com/");
+        assert_eq!(brave[0], "--user-data-dir=/data/browser/signin/signin-1");
+        assert_eq!(brave.len(), args.len());
         // What reads it after is a headless engine on the same profile.
         let reader = reader_args(Path::new("/data/browser/signin/signin-1"));
         for flag in ["--remote-debugging-pipe", "--headless=new", "--use-mock-keychain", "--user-data-dir=/data/browser/signin/signin-1"] {
@@ -309,8 +286,8 @@ mod tests {
         }
     }
 
-    /// A sign-in window's profile, left on disk, is read back by a headless
-    /// engine on it. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing
+    /// A sign-in window's profile, left on disk, reads back from its cookie
+    /// database. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing
     /// binary.
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
@@ -339,7 +316,7 @@ mod tests {
         let _ = engine.cdp.call("Browser.close", serde_json::json!({}), None).await;
         let _ = engine.child.wait().await;
 
-        let cookies = read_cookies(&binary, &profile).await.unwrap();
+        let cookies = crate::browser::signin_watch::cookie_params(&profile).unwrap();
         assert!(cookies.iter().any(|c| c["name"] == "SID" && c["value"] == "g"), "{cookies:?}");
     }
 
@@ -378,7 +355,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let cookies = read_cookies(&binary, &profile).await.unwrap();
+        let cookies = crate::browser::signin_watch::cookie_params(&profile).unwrap();
         assert!(cookies.iter().any(|c| c["name"] == "SID"), "{cookies:?}");
     }
 

@@ -806,9 +806,9 @@ describe("browser panel", () => {
     await tick();
     expect(t.calls.find((c) => c.op === "browser.signin.open")!.params).toEqual({ tab_id: "a" });
     t.handlers["browser.signin.done"] = () => ({});
-    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com" } as never));
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com", browser: "Brave" } as never));
     expect(
-      screen.getByText("Log in to x.com in the window that opened. Zwiim finishes by itself once you're logged in."),
+      screen.getByText("Log in to x.com in the Brave window that opened. Zwiim finishes by itself once you're logged in."),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await tick();

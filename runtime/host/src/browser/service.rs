@@ -148,6 +148,8 @@ pub enum BrowserEvent {
         /// The site: while open, the one signed in to; on closing, the one
         /// now signed in, if it was.
         site: Option<String>,
+        /// While open, the browser the window is (`Brave`).
+        browser: Option<String>,
         error: Option<String>,
     },
     /// A tab's page began a download, under the page's file name.
@@ -717,6 +719,8 @@ pub struct BrowserService {
     signin_window: std::sync::OnceLock<super::engine::SignInFn>,
     /// The site the open sign-in window signs in to.
     signin_site: std::sync::Mutex<Option<String>>,
+    /// The browser the open sign-in window is.
+    signin_browser: std::sync::Mutex<Option<String>>,
     /// Serializes every read-and-write of the shared jar.
     jar_lock: tokio::sync::Mutex<()>,
     /// While the sign-in window is open: what ends it, on Done or Cancel.
@@ -793,6 +797,7 @@ impl BrowserService {
             signin_window: std::sync::OnceLock::new(),
             jar_lock: tokio::sync::Mutex::new(()),
             signin_site: std::sync::Mutex::new(None),
+            signin_browser: std::sync::Mutex::new(None),
             signin: std::sync::Mutex::new(None),
         });
         tokio::spawn(follow_engine(Arc::downgrade(&service), state));
@@ -3640,6 +3645,11 @@ impl BrowserService {
         self.signin_site.lock().unwrap().clone()
     }
 
+    /// The browser the open sign-in window is.
+    pub fn signin_browser(&self) -> Option<String> {
+        self.signin_browser.lock().unwrap().clone()
+    }
+
     /// Open the sign-in window for the site of tab `tab_id`, in the shared
     /// profile (design 6.5): the engine's binary, visible, at the root of the
     /// tab's site, on a new profile of its own that nothing drives. The
@@ -3679,14 +3689,14 @@ impl BrowserService {
         }
         let opened = new_signin_dir(&tools.root).and_then(|dir| {
             match (tools.window)(&dir, &start) {
-                Ok(child) => Ok((dir, child)),
+                Ok((child, browser)) => Ok((dir, child, browser)),
                 Err(e) => {
                     remove_signin_dir(&dir);
                     Err(e)
                 }
             }
         });
-        let (dir, mut child) = match opened {
+        let (dir, mut child, browser) = match opened {
             Ok(opened) => opened,
             Err(e) => {
                 *self.signin.lock().unwrap() = None;
@@ -3694,7 +3704,13 @@ impl BrowserService {
             }
         };
         *self.signin_site.lock().unwrap() = Some(site.clone());
-        self.emit(BrowserEvent::SignIn { open: true, site: Some(site.clone()), error: None });
+        *self.signin_browser.lock().unwrap() = Some(browser.clone());
+        self.emit(BrowserEvent::SignIn {
+            open: true,
+            site: Some(site.clone()),
+            browser: Some(browser),
+            error: None,
+        });
         let me = self.me.clone();
         let tab_id = tab_id.to_string();
         tokio::spawn(async move {
@@ -3731,9 +3747,11 @@ impl BrowserService {
             };
             *service.signin.lock().unwrap() = None;
             *service.signin_site.lock().unwrap() = None;
+            *service.signin_browser.lock().unwrap() = None;
             let signed_in = matches!(taken, Ok(true));
             service.emit(BrowserEvent::SignIn {
                 open: false,
+                browser: None,
                 site: signed_in.then(|| site.clone()),
                 error,
             });
@@ -6692,6 +6710,8 @@ mod tests {
         urls: Arc<std::sync::Mutex<Vec<String>>>,
         watched: Arc<std::sync::Mutex<Vec<DbCookie>>>,
         quits: Arc<std::sync::atomic::AtomicUsize>,
+        /// The process ids it was asked to quit.
+        quit_pids: Arc<std::sync::Mutex<Vec<u32>>>,
     }
 
     fn window(root: &std::path::Path, cookies: Result<Vec<Value>, String>, timeout: Duration) -> Window {
@@ -6699,8 +6719,9 @@ mod tests {
         let urls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let watched = Arc::new(std::sync::Mutex::new(Vec::<DbCookie>::new()));
         let quits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (windows, reads, opened, db, quit) =
-            (seen.clone(), seen.clone(), urls.clone(), watched.clone(), quits.clone());
+        let quit_pids = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (windows, reads, opened, db, quit, pids) =
+            (seen.clone(), seen.clone(), urls.clone(), watched.clone(), quits.clone(), quit_pids.clone());
         let tools = super::super::engine::SignInTools {
             root: root.to_path_buf(),
             window: Arc::new(move |dir, url| {
@@ -6712,7 +6733,7 @@ mod tests {
                     .spawn()?;
                 // Where the test finds it: the window's profile holds its pid.
                 std::fs::write(dir.join("pid"), child.id().unwrap().to_string())?;
-                Ok(child)
+                Ok((child, "Brave".to_string()))
             }),
             watch: Arc::new(move |_| Ok(db.lock().unwrap().clone())),
             poll: Duration::from_millis(20),
@@ -6721,6 +6742,7 @@ mod tests {
             quit: Arc::new(move |pid| {
                 use futures::FutureExt;
                 quit.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                pids.lock().unwrap().push(pid);
                 // SAFETY: signalling the process this test started.
                 let asked = unsafe { libc::kill(pid as i32, libc::SIGTERM) } == 0;
                 async move { asked }.boxed()
@@ -6737,7 +6759,7 @@ mod tests {
                 .boxed()
             }),
         };
-        Window { tools: Arc::new(tools), seen, urls, watched, quits }
+        Window { tools: Arc::new(tools), seen, urls, watched, quits, quit_pids }
     }
 
     const LONG: Duration = Duration::from_secs(600);
@@ -6749,7 +6771,7 @@ mod tests {
     ) -> (Option<String>, Option<String>) {
         tokio::time::timeout(Duration::from_secs(20), async {
             loop {
-                if let Ok(BrowserEvent::SignIn { open: false, site, error }) = events.recv().await {
+                if let Ok(BrowserEvent::SignIn { open: false, site, error, .. }) = events.recv().await {
                     return (site, error);
                 }
             }
@@ -6781,6 +6803,7 @@ mod tests {
         svc.open_signin(&tab.id).await.unwrap();
         assert!(svc.signing_in());
         assert_eq!(svc.signin_site().as_deref(), Some("x.com"));
+        assert_eq!(svc.signin_browser().as_deref(), Some("Brave"));
         assert_eq!(w.urls.lock().unwrap().as_slice(), ["https://x.com/"]);
         let profile = w.seen.lock().unwrap()[0].clone();
         assert!(profile.starts_with(&root));
@@ -6794,6 +6817,7 @@ mod tests {
         svc.open_signin(&tab.id).await.unwrap();
         assert_eq!(w.seen.lock().unwrap().len(), 1);
         let reloads = fake.calls("Page.reload").len();
+        let ours: u32 = std::fs::read_to_string(profile.join("pid")).unwrap().parse().unwrap();
 
         // The person logs in: X's login cookie appears in the window.
         w.watched.lock().unwrap().push(DbCookie {
@@ -6804,6 +6828,8 @@ mod tests {
         });
         assert_eq!(signin_ended(&mut events).await, (Some("x.com".into()), None));
         assert_eq!(w.quits.load(std::sync::atomic::Ordering::SeqCst), 1, "quit as ⌘Q does");
+        // Only the window's own process: never the person's other windows.
+        assert_eq!(w.quit_pids.lock().unwrap().as_slice(), [ours]);
         assert_eq!(w.seen.lock().unwrap().as_slice(), [profile.clone(), profile.clone()]);
         assert!(!profile.exists(), "its profile is deleted");
         let shared = shared_ctx(&svc).await;

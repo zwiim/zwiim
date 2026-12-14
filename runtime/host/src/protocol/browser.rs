@@ -1097,6 +1097,7 @@ impl BrowserFeed {
             "ui_requests": self.browser.ui_requests().await,
             "signin": self.browser.signing_in(),
             "signin_site": self.browser.signin_site(),
+            "signin_browser": self.browser.signin_browser(),
         })
     }
 
@@ -1146,8 +1147,8 @@ impl BrowserFeed {
                         "count": count,
                         "last": { "action": last.action, "name": last.name },
                     })),
-                    Ok(BrowserEvent::SignIn { open, site, error }) => {
-                        let mut frame = json!({ "type": "browser.signin.state", "open": open, "site": site });
+                    Ok(BrowserEvent::SignIn { open, site, browser, error }) => {
+                        let mut frame = json!({ "type": "browser.signin.state", "open": open, "site": site, "browser": browser });
                         if let Some(error) = error {
                             frame["error"] = json!(scrub_paths(&error));
                         }
