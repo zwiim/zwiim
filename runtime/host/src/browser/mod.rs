@@ -11,6 +11,7 @@
 //! - `service`    — `BrowserService`: the Host browser's tabs, in one shared
 //!   profile (or a workspace's own), restored after restarts
 //! - `identity`   — the user agent and client hints tabs send
+//! - `signin_watch` — reading the sign-in window's cookies, to finish it
 //! - `snapshot`   — workspaces' own sign-ins, sealed with a keychain key
 //! - `store`      — the Host browser's persisted tabs and their owners
 //! - `stream`     — `StreamHub`: a tab's screencast as binary frames to its
@@ -51,6 +52,7 @@ pub mod identity;
 pub mod network;
 pub mod service_url;
 pub mod service;
+pub mod signin_watch;
 pub mod sites;
 pub mod services;
 pub mod snapshot;

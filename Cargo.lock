@@ -10083,6 +10083,7 @@ dependencies = [
 name = "zwiim-host"
 version = "0.2.5"
 dependencies = [
+ "aes 0.8.4",
  "aes-gcm",
  "agent-client-protocol-schema",
  "argon2",
@@ -10120,6 +10121,7 @@ dependencies = [
  "minisign-verify",
  "native-tls",
  "notify",
+ "pbkdf2 0.12.2",
  "percent-encoding",
  "portable-pty",
  "prost",
