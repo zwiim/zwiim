@@ -337,8 +337,9 @@ worktrees' chats into a profile of their own (`browser.profile: "own"`, a
 repository setting): each such chat gets an ephemeral context started from
 the workspace's sealed login (6.3), and its cookies are merged back into it
 on their own (after page loads, when a tab closes and when the engine stops),
-each site the chat holds cookies for replacing what the login kept for it.
-Run lanes keep a context each, started from, and written back to, the
+each site the chat holds cookies for replacing what the login kept for it,
+and a site it held cookies for and now holds none for (signed out) leaving
+the login. Run lanes keep a context each, started from, and written back to, the
 shared profile. Ending a chat never disposes the shared context.
 
 Downloads in the shared profile all land in the person's Downloads folder

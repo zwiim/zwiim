@@ -285,6 +285,10 @@ struct Inner {
     /// context of this generation holds their saved sign-ins. Until one
     /// does, nothing is saved over them.
     restored: HashSet<TabOwner>,
+    /// For each chat of a workspace with its own profile, the sites its
+    /// context held cookies for when last restored or saved: one with none
+    /// left since was signed out of, and leaves the login.
+    kept_sites: HashMap<TabOwner, HashSet<String>>,
     /// A save of the workspaces' own logins is scheduled.
     save_pending: bool,
     /// Requests waiting on a person, by `request_id`.
@@ -737,6 +741,7 @@ impl BrowserService {
                 shared_restored: false,
                 identity: None,
                 restored: HashSet::new(),
+                kept_sites: HashMap::new(),
                 save_pending: false,
                 ui: HashMap::new(),
                 next_ui: 0,
@@ -1235,6 +1240,7 @@ impl BrowserService {
         inner.shared_context = None;
         inner.shared_restored = false;
         inner.restored.clear();
+        inner.kept_sites.clear();
         inner.cdp = Some(cdp.clone());
         // Subscribe before discovery, so no target event is missed.
         let events = cdp.subscribe();
@@ -1328,7 +1334,13 @@ impl BrowserService {
                     self.direct_downloads(cdp, owner, &ctx).await;
                     let restored = match owner {
                         TabOwner::Session { session_id } => {
-                            self.restore_login(cdp, &ctx, session_id).await
+                            match self.restore_login(cdp, &ctx, session_id).await {
+                                Some(sites) => {
+                                    inner.kept_sites.insert(owner.clone(), sites);
+                                    true
+                                }
+                                None => false,
+                            }
                         }
                         // The person's sign-in is in the shared profile.
                         TabOwner::Lane { site, .. } => {
@@ -3527,11 +3539,18 @@ impl BrowserService {
             }
         };
         let mut sites: Vec<String> = live.iter().filter_map(cookie_site).collect();
-        if sites.is_empty() {
-            return;
-        }
         sites.sort();
         sites.dedup();
+        // Sites it held cookies for before and holds none for now: signed out.
+        let gone: Vec<String> = {
+            let mut inner = self.inner.lock().await;
+            let now: HashSet<String> = sites.iter().cloned().collect();
+            let before = inner.kept_sites.insert(owner.clone(), now.clone()).unwrap_or_default();
+            before.difference(&now).cloned().collect()
+        };
+        if sites.is_empty() && gone.is_empty() {
+            return;
+        }
         let mut contents = match load_login(login.clone()).await {
             Ok(contents) => contents,
             Err(e) => {
@@ -3539,16 +3558,21 @@ impl BrowserService {
                 return;
             }
         };
-        contents
-            .cookies
-            .retain(|c| !cookie_site(c).is_some_and(|site| sites.contains(&site)));
+        contents.cookies.retain(|c| {
+            !cookie_site(c).is_some_and(|site| sites.contains(&site) || gone.contains(&site))
+        });
         contents
             .cookies
             .extend(live.iter().filter_map(snapshot::cookie_param));
+        let stored: HashSet<String> = contents.storage.iter().filter_map(|o| o.site()).collect();
+        contents
+            .sites
+            .retain(|site| !gone.contains(site) || stored.contains(site));
         contents.sites.extend(sites);
         contents.sites.sort();
         contents.sites.dedup();
-        if let Err(e) = store_login(login, Some(contents)).await {
+        let empty = contents.cookies.is_empty() && contents.storage.is_empty();
+        if let Err(e) = store_login(login, (!empty).then_some(contents)).await {
             tracing::warn!(error = %e.message, "could not save a workspace's browser login");
         }
     }
@@ -3976,19 +4000,19 @@ impl BrowserService {
     }
 
     /// Start session `session_id`'s new context `ctx` from its workspace's
-    /// saved login, if it has one. Returns whether the context holds the
-    /// login's cookies (or there were none), so saving back is safe.
-    async fn restore_login(&self, cdp: &Cdp, ctx: &str, session_id: &str) -> bool {
-        let Ok(login) = self.login_of(session_id).await else {
-            return false;
-        };
+    /// saved login, if it has one. Returns the sites whose cookies the
+    /// context now holds from it, once it holds them all (or there were
+    /// none), so saving back is safe; none when it could not.
+    async fn restore_login(&self, cdp: &Cdp, ctx: &str, session_id: &str) -> Option<HashSet<String>> {
+        let login = self.login_of(session_id).await.ok()?;
         let contents = match load_login(login).await {
             Ok(contents) => contents,
             Err(e) => {
                 tracing::warn!(error = %e.message, "could not read a workspace's browser login");
-                return false;
+                return None;
             }
         };
+        let sites: HashSet<String> = contents.cookies.iter().filter_map(cookie_site).collect();
         if !contents.cookies.is_empty() {
             if let Err(e) = cdp
                 .call(
@@ -3999,7 +4023,7 @@ impl BrowserService {
                 .await
             {
                 tracing::warn!(error = %e, "could not restore a workspace's browser login");
-                return false;
+                return None;
             }
         }
         let jobs: Vec<_> = contents
@@ -4010,7 +4034,7 @@ impl BrowserService {
         if let Err(e) = self.storage_pass(cdp, ctx, jobs).await {
             tracing::warn!(error = %e.message, "could not restore a workspace's site storage");
         }
-        true
+        Some(sites)
     }
 
     /// Whether `owner`'s tabs use the shared profile: the person's do, a
@@ -4116,6 +4140,7 @@ impl BrowserService {
         inner.contexts.clear();
         inner.shared_context = None;
         inner.restored.clear();
+        inner.kept_sites.clear();
         let live: Vec<String> = inner
             .tabs
             .iter()
@@ -6403,6 +6428,39 @@ mod tests {
         svc.close(&tab.id).await.unwrap();
         svc.close_session(&mine).await;
         assert_eq!(fake.calls("Target.disposeBrowserContext").len(), 1);
+    }
+
+    /// In a workspace's own profile, signing out of a site (its cookies all
+    /// gone) takes it out of the saved login too; other sites stay.
+    #[tokio::test]
+    async fn signing_out_in_an_own_profile_sticks() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, mine) = workspace_chat(&db, dir.path(), "own", true).await;
+        personal_snapshot(&dir).mark_beside(MOVED_MARKER).unwrap();
+        let login = personal_snapshot(&dir).login(&workspace).unwrap();
+        login
+            .save(&snapshot::Contents {
+                cookies: vec![cookie("sid", "a", "a.example"), cookie("sid", "b", "b.example")],
+                sites: vec!["a.example".into(), "b.example".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let svc = start_on(&fake, &db, &dir).await;
+        svc.open(session(&mine), None).await.unwrap();
+        let ctx = last_ctx(&fake);
+        assert_eq!(jar(&fake, &ctx), pairs(&[("a.example", "a"), ("b.example", "b")]));
+        // Signed out of a.example.
+        fake.lock().cookies.insert(ctx.clone(), vec![cookie("sid", "b", "b.example")]);
+        svc.save_logins().await;
+        let kept = login.load().unwrap();
+        assert_eq!(sorted(kept.cookies), pairs(&[("b.example", "b")]));
+        assert_eq!(kept.sites, ["b.example"]);
+        // Signed out of everything: the login goes.
+        fake.lock().cookies.insert(ctx, Vec::new());
+        svc.save_logins().await;
+        assert_eq!(login.load().unwrap(), snapshot::Contents::default());
     }
 
     /// Clearing Google's cookies signs out of Google and nowhere else, in the
