@@ -386,6 +386,8 @@ directory can serve only one Chromium process. So persistence is ours:
    `localStorage` (`DOMStorage`) for the origins the person chooses. New
    sessions in the same workspace start from it. IndexedDB is not included;
    it needs page script per origin and comes later if asked for.
+   Since the shared profile (6.1) this applies to a workspace with its own
+   profile only; the desktop shows it for those chats alone.
    Built on the desktop: a key button beside a session's tabs lists the
    sites the session holds cookies for or has open (`browser.login.get`);
    the person keeps some (`browser.login.save`) or forgets them

@@ -1073,6 +1073,8 @@ describe("browser panel", () => {
       saved = saved.filter((s) => !p.sites.includes(s));
       return { saved };
     };
+    // Saved sign-ins are a workspace's own profile's.
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": "own" } });
     await mount(t, [tab("a")]);
     fireEvent.click(shield());
     await tick();
@@ -1090,6 +1092,21 @@ describe("browser panel", () => {
     await tick();
     expect(t.calls.find((c) => c.op === "browser.login.forget")!.params).toEqual({ session_id: "s1", sites: ["github.com"] });
     expect(keep("github.com").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("offers no saved sign-ins to a chat in the shared profile, which keeps them by itself", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.sites.get"] = () => ({ sites: [] });
+    t.handlers["browser.login.get"] = () => ({ available: ["github.com"], saved: [] });
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": null } });
+    await mount(t, [tab("a")]);
+    fireEvent.click(shield());
+    await tick();
+    const dialog = screen.getByRole("dialog", { name: "Sign-ins and site access" });
+    expect(within(dialog).queryByRole("switch", { name: "Keep github.com signed in" })).toBeNull();
+    expect(t.calls.some((c) => c.op === "browser.login.get")).toBe(false);
   });
 
   const step = (seq: number, action: string, at = seq * 1000) => ({ seq, at, tab_id: "a", action, url: "https://example.com/", bytes: 9 });

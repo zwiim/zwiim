@@ -105,11 +105,14 @@ export function BrowserPanel({
   const [clearing, setClearing] = useState<{ tab: BrowserTab; scope: BrowserClearScope } | null>(null);
   // Clearing a profile is the Mac's alone, from revision 68.
   const remote = useRemoteHost();
-  const canClear = useHost((s) => !remote && (s.connection.compat?.hostRevision ?? 0) >= BROWSER_PROFILE_REVISION);
-  // A chat in a repository with its own profile has no sign-in window yet.
+  const profiles = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= BROWSER_PROFILE_REVISION);
+  const canClear = !remote && profiles;
+  // A chat in a repository with its own profile has no sign-in window yet,
+  // and only there do saved sign-ins apply. Before revision 68 every chat
+  // had its own.
   const [ownProfile, setOwnProfile] = useState(false);
   useEffect(() => {
-    if (!canClear) return;
+    if (!profiles) return;
     let gone = false;
     controller.client.request("repository.settings.get", { workspace_id: workspaceId }).then(
       (s) => !gone && setOwnProfile(s.values["browser.profile"] === "own"),
@@ -118,7 +121,7 @@ export function BrowserPanel({
     return () => {
       gone = true;
     };
-  }, [controller, canClear, workspaceId]);
+  }, [controller, profiles, workspaceId]);
   // The tab an element pick is armed in, and its last ended pick's seq then.
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
   // Each tab's zoom, as the page is drawn here; it lasts while the window does.
@@ -350,7 +353,7 @@ export function BrowserPanel({
           tab={tab}
           inputRef={address}
           disabled={!online}
-          shield={sessionId && !unavailable ? <BrowserShield key={`shield:${sessionId}`} sessionId={sessionId} disabled={!online} /> : null}
+          shield={sessionId && !unavailable ? <BrowserShield key={`shield:${sessionId}`} sessionId={sessionId} disabled={!online} signIns={!profiles || ownProfile} /> : null}
           onGo={(url) => run(() => controller.navigateBrowserTab(tab.tab_id, url))}
           onStep={(action) => run(() => controller.browserTabHistory(tab.tab_id, action))}
           // Only a chat takes what is picked.
