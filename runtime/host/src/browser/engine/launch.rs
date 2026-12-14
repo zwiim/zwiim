@@ -219,6 +219,26 @@ pub async fn read_cookies(binary: &Path, profile_dir: &Path) -> Result<Vec<serde
     Ok(got?["cookies"].as_array().cloned().unwrap_or_default())
 }
 
+/// Ask the window app with process id `pid` to quit as ⌘Q does (a quit
+/// Apple event, through `NSRunningApplication.terminate`), so Chrome writes
+/// its cookies out first. A SIGTERM does not: Chrome then exits without
+/// flushing the cookies it has not yet written. Returns whether it was
+/// asked.
+pub async fn quit_window(pid: u32) -> bool {
+    let script = format!(
+        "ObjC.import('AppKit'); \
+         const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}); \
+         app.isNil() ? 'gone' : String(app.terminate)"
+    );
+    let asked = crate::process::tokio_command(Path::new("/usr/bin/osascript"))
+        .args(["-l", "JavaScript", "-e", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .await;
+    matches!(asked, Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true")
+}
+
 /// Open the engine's binary as a visible browser window on `profile_dir`,
 /// for a person to sign in to Google in. The Host only waits for it to
 /// exit, or kills it on Cancel.
@@ -316,14 +336,52 @@ mod tests {
             )
             .await
             .unwrap();
-        // Quit as Done quits the window: SIGTERM, which writes cookies out.
-        // SAFETY: signalling the engine this test started.
-        unsafe { libc::kill(engine.child.id().unwrap() as i32, libc::SIGTERM) };
-        let status = engine.child.wait().await.unwrap();
-        assert!(status.success() || status.code().is_none(), "{status}");
+        // Quit gracefully, as the window quits on Done or ⌘Q: Chrome writes
+        // its cookies out. (A SIGTERM would lose them.)
+        let _ = engine.cdp.call("Browser.close", serde_json::json!({}), None).await;
+        let _ = engine.child.wait().await;
 
         let cookies = read_cookies(&binary, &profile).await.unwrap();
         assert!(cookies.iter().any(|c| c["name"] == "SID" && c["value"] == "g"), "{cookies:?}");
+    }
+
+    /// Done quits the visible window with a quit Apple event, which (unlike
+    /// SIGTERM) keeps the cookies it had not written yet. Opens a window
+    /// off screen. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing
+    /// binary.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "needs ZWIIM_TEST_ENGINE; opens a window"]
+    async fn the_real_window_quits_with_its_cookies_written() {
+        let binary = std::path::PathBuf::from(std::env::var_os("ZWIIM_TEST_ENGINE").expect("ZWIIM_TEST_ENGINE"));
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("signin-1");
+        let mut args = reader_args(&profile);
+        args.retain(|a| a != "--headless=new");
+        args.insert(0, "--window-position=-32000,-32000".into());
+        let mut engine = spawn_args(&binary, &profile, args, None).unwrap();
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400;
+        engine
+            .cdp
+            .call(
+                "Storage.setCookies",
+                serde_json::json!({ "cookies": [{ "name": "SID", "value": "g", "domain": ".google.com", "path": "/", "secure": true, "expires": expires }] }),
+                None,
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(quit_window(engine.child.id().unwrap()).await);
+        tokio::time::timeout(std::time::Duration::from_secs(15), engine.child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        let cookies = read_cookies(&binary, &profile).await.unwrap();
+        assert!(cookies.iter().any(|c| c["name"] == "SID"), "{cookies:?}");
     }
 
     /// Starts the real engine. Point `ZWIIM_TEST_ENGINE` at the

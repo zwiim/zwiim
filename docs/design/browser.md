@@ -428,8 +428,11 @@ in this version) does this, while the engine and agents carry on:
    status line "Sign in in the Chrome for Testing window, then click Done
    here (or quit it with ⌘Q)." with Done and Cancel. On macOS closing the
    last window leaves Chrome running, so the window's exit alone is not
-   enough: Done (`browser.signin.done`) sends it SIGTERM, on which Chrome
-   writes its cookies out and quits (killed after 15 s); Cancel
+   enough: Done (`browser.signin.done`) asks it to quit as ⌘Q does (a quit
+   Apple event through `NSRunningApplication.terminate`, run by
+   `osascript`), on which Chrome writes its cookies out; a SIGTERM would
+   lose those not yet written, so it is only the fallback, and a kill
+   follows after 15 s. Cancel
    (`browser.signin.cancel`) kills it with SIGKILL and takes nothing.
 2. When the window exits (Done, or ⌘Q), a short-lived engine on the same directory
    (`--headless=new --remote-debugging-pipe --use-mock-keychain`) answers

@@ -48,6 +48,11 @@ pub struct SignInTools {
     pub window: std::sync::Arc<
         dyn Fn(&std::path::Path) -> std::io::Result<tokio::process::Child> + Send + Sync,
     >,
+    /// Ask the window with this process id to quit as ⌘Q does; whether
+    /// it was asked.
+    pub quit: std::sync::Arc<
+        dyn Fn(u32) -> futures::future::BoxFuture<'static, bool> + Send + Sync,
+    >,
     pub read_cookies: std::sync::Arc<
         dyn Fn(
                 std::path::PathBuf,
@@ -74,6 +79,7 @@ pub fn host_signin(root: std::path::PathBuf, signin_root: std::path::PathBuf) ->
     std::sync::Arc::new(SignInTools {
         root: signin_root,
         window: std::sync::Arc::new(move |dir| launch::spawn_window(&for_window()?, dir)),
+        quit: std::sync::Arc::new(|pid| launch::quit_window(pid).boxed()),
         read_cookies: std::sync::Arc::new(move |dir| {
             let binary = binary();
             async move {

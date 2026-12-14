@@ -2671,7 +2671,8 @@ mod tests {
         .await;
         assert_eq!(away.error, None);
 
-        // Permissions: granted for this site, the rest denied.
+        // Permissions: refused in the shared profile, where a grant would
+        // reach the person's tabs and every workspace; nothing changes.
         let set = tab_op(
             &browser,
             &worlds,
@@ -2682,18 +2683,19 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(set.error, None, "{:?}", set.note);
+        assert_eq!(set.error.as_deref(), Some(ERROR_ACTION_FAILED));
+        assert!(format!("{set:?}").contains("Ask the person"), "{set:?}");
         let (cdp, cdp_session) = browser.session(&tab).await.unwrap();
         let states = cdp
             .call(
                 "Runtime.evaluate",
-                json!({ "expression": "Promise.all(['geolocation','camera'].map(n => navigator.permissions.query({name: n}).then(p => p.state))).then(a => a.join())",
+                json!({ "expression": "navigator.permissions.query({name: 'geolocation'}).then(p => p.state)",
                         "awaitPromise": true, "returnByValue": true }),
                 Some(&cdp_session),
             )
             .await
             .unwrap();
-        assert_eq!(states["result"]["value"], "granted,denied");
+        assert_eq!(states["result"]["value"], "prompt");
 
         // Another session sees none of it.
         let other = snapshot(&browser, &worlds, Caller::Session("s2"), &tab, None, false).await;

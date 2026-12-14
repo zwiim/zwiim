@@ -605,7 +605,7 @@ pub async fn signin_open(
 }
 
 /// `browser.signin.done` → `{}`: the person signed in: quit the sign-in
-/// window (SIGTERM, so Chrome writes its cookies out) and bring its sign-in
+/// window as ⌘Q does, so Chrome writes its cookies out, and bring its sign-in
 /// into the shared profile. The Mac only.
 pub async fn signin_done(
     Extension(state): Extension<Arc<AppState>>,

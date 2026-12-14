@@ -3675,11 +3675,14 @@ impl BrowserService {
             let finished = tokio::select! {
                 _ = child.wait() => true,
                 end = ended => match end {
-                    // Chrome writes its cookies out on SIGTERM.
+                    // Quit as ⌘Q does, so Chrome writes its cookies out;
+                    // SIGTERM, then a kill, only if it will not.
                     Ok(SignInEnd::Done) => {
                         if let Some(pid) = child.id() {
-                            // SAFETY: signalling the window this service started.
-                            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                            if !(tools.quit)(pid).await {
+                                // SAFETY: signalling the window this service started.
+                                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                            }
                         }
                         if tokio::time::timeout(SIGNIN_QUIT, child.wait()).await.is_err() {
                             let _ = child.kill().await;
@@ -3722,7 +3725,7 @@ impl BrowserService {
     }
 
     /// End the sign-in window and bring its sign-in in: Chrome is asked to
-    /// quit (SIGTERM), so it writes its cookies out first.
+    /// quit as ⌘Q does, so it writes its cookies out first.
     pub fn finish_signin(&self) {
         self.end_signin(SignInEnd::Done);
     }
@@ -6601,6 +6604,13 @@ mod tests {
                 std::fs::write(dir.join("pid"), child.id().unwrap().to_string())?;
                 Ok(child)
             }),
+            // Quits as ⌘Q would: here, the `sleep` ends.
+            quit: Arc::new(|pid| {
+                use futures::FutureExt;
+                // SAFETY: signalling the process this test started.
+                let asked = unsafe { libc::kill(pid as i32, libc::SIGTERM) } == 0;
+                async move { asked }.boxed()
+            }),
             read_cookies: Arc::new(move |dir| {
                 use futures::FutureExt;
                 reads.lock().unwrap().push(dir.clone());
@@ -6750,6 +6760,7 @@ mod tests {
         svc.keep_signin(Arc::new(super::super::engine::SignInTools {
             root: root.clone(),
             window: Arc::new(|_| Err(std::io::Error::other("never"))),
+            quit: Arc::new(|_| unreachable!()),
             read_cookies: Arc::new(|_| unreachable!()),
         }));
         assert_eq!(svc.open_signin(&tab.id).await.unwrap_err().code, "signin_unsupported");
