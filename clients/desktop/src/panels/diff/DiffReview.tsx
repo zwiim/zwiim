@@ -198,8 +198,7 @@ export function DiffReview({
       </PanelToolbar>
       {/* Its own stacking context (isolate), so nothing in the list can paint over a menu dropped from the header. */}
       <div ref={list} className="isolate min-h-0 flex-1 overflow-auto px-2 pt-2 pb-20" onKeyDown={onKeyDown}>
-        {/* Capped, so in a wide panel Viewed and Open file stay near the file they act on. */}
-        <div role="list" aria-label="Changes" aria-keyshortcuts="ArrowUp ArrowDown J K V O Enter" className="max-w-4xl">
+        <div role="list" aria-label="Changes" aria-keyshortcuts="ArrowUp ArrowDown J K V O Enter">
           {files.map((f, i) => (
             // The row and its changes are one item of the list.
             <div key={f.path} role="listitem">

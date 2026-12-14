@@ -20,6 +20,7 @@ have their own versions and are listed under Compatibility.
 - The Browser's ⋯ menu has Sign in to this site…: sites such as Google and X refuse a login in a browser an app drives, so Zwiim opens a normal window of your own Chromium browser (your default one if it is Chromium, else Chrome, Brave, Edge, Chromium or Vivaldi, else its own Chrome for Testing), on a fresh profile of its own and nothing controlling it, at the shown tab's site. Your own windows of that browser are left alone. On X/Twitter, Google, YouTube, LinkedIn, Reddit, GitHub, Facebook and Instagram Zwiim sees the login (it can take up to about 30 seconds) and finishes by itself; on other sites click Done when you're logged in (or quit the window with ⌘Q). Only that site's cookies (and its sign-in provider's, such as Google's) are brought into the shared profile, the window's profile is deleted and the tab reloads; Zwiim says what came in ("Signed in to x.com.", "Imported 12 cookies from…"). Cancel takes nothing, and after 15 minutes it is called off. The browser and agents carry on meanwhile.
 
 ### Fixed
+- The Diff tab's review list uses the panel's full width; in a wide panel its rows and opened changes no longer stop short with empty space on the right.
 - A browser tab with a long title no longer pushes its close button out of the tab or over the + button; the title is cut short instead.
 
 ### Security
