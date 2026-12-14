@@ -245,8 +245,9 @@ hints (`getHighEntropyValues`). Every tab then gets
 as `Chrome` (the reduced `Chrome/157.0.0.0`) and always with
 `userAgentMetadata` built from those hints: brands, full version list,
 platform, platform version, architecture, model, `mobile: false`. An
-override without metadata would drop `Sec-CH-UA`, so if the hints cannot be
-read the engine's own user agent is left alone. Previews (7.7) of a Chrome
+override without metadata would drop `Sec-CH-UA`. If the hints cannot be
+read within 5 s, tabs still get the user agent read as `Chrome`, without
+metadata (so with no client hints), and a warning is logged. Previews (7.7) of a Chrome
 device (Android) send the same brands as that device (`mobile: true`, its
 platform and model); Safari devices (iPhone, iPad) send no client hints,
 as Safari does not.

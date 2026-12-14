@@ -71,12 +71,13 @@ impl Preview {
         let pinned = super::engine::install::VERSION.split('.').next().unwrap_or_default();
         let major = identity.map_or(pinned, Identity::major);
         let ua = self.user_agent.replace(MAJOR, major);
-        match (self.hints, identity) {
-            (Some((platform, version, model)), Some(id)) => json!({
-                "userAgent": ua,
-                "userAgentMetadata": id.mobile_metadata(platform, version, model),
-            }),
-            _ => json!({ "userAgent": ua }),
+        let metadata = match (self.hints, identity) {
+            (Some((platform, version, model)), Some(id)) => id.mobile_metadata(platform, version, model),
+            _ => None,
+        };
+        match metadata {
+            Some(metadata) => json!({ "userAgent": ua, "userAgentMetadata": metadata }),
+            None => json!({ "userAgent": ua }),
         }
     }
 }

@@ -2,7 +2,9 @@
 //! `HeadlessChrome` read as `Chrome`, always sent together with the client
 //! hints (`userAgentMetadata`) the engine reports for itself. An override
 //! without them would drop `Sec-CH-UA` and empty `navigator.userAgentData`,
-//! which sites read as a bot. Nothing here hides automation.
+//! which sites read as a bot. Nothing here hides automation. If the hints
+//! cannot be read the user agent is still read as `Chrome`, without hints:
+//! a warning is logged, and sites then get no `Sec-CH-UA`.
 
 use serde_json::{json, Value};
 
@@ -14,13 +16,16 @@ const PROBE_URL: &str = "chrome://version/";
 /// The client hints read from that page, in `getHighEntropyValues`' names.
 const HINTS: &str =
     r#"["architecture","bitness","fullVersionList","model","platformVersion","wow64"]"#;
+/// How long reading the hints may take before tabs go without them.
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The engine's user agent and client hints.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Identity {
     pub user_agent: String,
-    /// CDP `Emulation.UserAgentMetadata` for the desktop.
-    pub metadata: Value,
+    /// CDP `Emulation.UserAgentMetadata` for the desktop; none when the
+    /// engine's hints could not be read.
+    pub metadata: Option<Value>,
 }
 
 impl Identity {
@@ -31,7 +36,7 @@ impl Identity {
         let text = |key: &str| hints[key].as_str().unwrap_or_default();
         Some(Identity {
             user_agent: user_agent.replace("HeadlessChrome", "Chrome"),
-            metadata: json!({
+            metadata: Some(json!({
                 "brands": brands,
                 "fullVersionList": hints["fullVersionList"].as_array().cloned().unwrap_or_default(),
                 "platform": text("platform"),
@@ -41,26 +46,48 @@ impl Identity {
                 "mobile": false,
                 "bitness": text("bitness"),
                 "wow64": hints["wow64"].as_bool().unwrap_or(false),
-            }),
+            })),
         })
+    }
+
+    /// The engine's user agent read as `Chrome`, with no client hints.
+    pub fn without_hints(user_agent: &str) -> Identity {
+        Identity {
+            user_agent: user_agent.replace("HeadlessChrome", "Chrome"),
+            metadata: None,
+        }
     }
 
     /// `Emulation.setUserAgentOverride`'s parameters for a desktop page.
     pub fn desktop(&self) -> Value {
-        json!({ "userAgent": self.user_agent, "userAgentMetadata": self.metadata })
+        match &self.metadata {
+            Some(metadata) => json!({ "userAgent": self.user_agent, "userAgentMetadata": metadata }),
+            None => json!({ "userAgent": self.user_agent }),
+        }
     }
 
-    /// The engine's major version, from its first brand (`157`).
+    /// The engine's major version: its first brand's (`157`), or the one in
+    /// its user agent.
     pub fn major(&self) -> &str {
-        self.metadata["brands"][0]["version"]
-            .as_str()
+        if let Some(v) = self.metadata.as_ref().and_then(|m| m["brands"][0]["version"].as_str()) {
+            return v;
+        }
+        self.user_agent
+            .split("Chrome/")
+            .nth(1)
+            .and_then(|rest| rest.split('.').next())
             .unwrap_or_default()
     }
 
     /// The same engine's hints as a phone or tablet of `platform`
     /// (`Android`), `platform_version` and `model` would send them.
-    pub fn mobile_metadata(&self, platform: &str, platform_version: &str, model: &str) -> Value {
-        let mut m = self.metadata.clone();
+    pub fn mobile_metadata(
+        &self,
+        platform: &str,
+        platform_version: &str,
+        model: &str,
+    ) -> Option<Value> {
+        let mut m = self.metadata.clone()?;
         m["platform"] = json!(platform);
         m["platformVersion"] = json!(platform_version);
         m["model"] = json!(model);
@@ -68,15 +95,27 @@ impl Identity {
         m["architecture"] = json!("");
         m["bitness"] = json!("");
         m["wow64"] = json!(false);
-        m
+        Some(m)
     }
 }
 
 /// Read the engine's identity: its user agent from `Browser.getVersion`, and
 /// its client hints from a hidden page in the default context, closed
-/// after. None when either cannot be read; tabs then keep the engine's own,
-/// unchanged user agent.
-pub async fn read(cdp: &Cdp, user_agent: &str) -> Option<Identity> {
+/// after, within `PROBE_TIMEOUT`. Without the hints, the user agent alone.
+pub async fn read(cdp: &Cdp, user_agent: &str) -> Identity {
+    let read = tokio::time::timeout(PROBE_TIMEOUT, probe(cdp, user_agent)).await;
+    match read.ok().flatten() {
+        Some(identity) => identity,
+        None => {
+            tracing::warn!(
+                "could not read the browser engine's client hints; sites get its user agent without them"
+            );
+            Identity::without_hints(user_agent)
+        }
+    }
+}
+
+async fn probe(cdp: &Cdp, user_agent: &str) -> Option<Identity> {
     let created = cdp
         .call(
             "Target.createTarget",
@@ -90,13 +129,7 @@ pub async fn read(cdp: &Cdp, user_agent: &str) -> Option<Identity> {
     let _ = cdp
         .call("Target.closeTarget", json!({ "targetId": target }), None)
         .await;
-    match hints {
-        Some(hints) => Identity::from_engine(user_agent, &hints),
-        None => {
-            tracing::warn!("could not read the browser engine's client hints");
-            None
-        }
-    }
+    Identity::from_engine(user_agent, &hints?)
 }
 
 async fn hints_of(cdp: &Cdp, target: &str) -> Option<Value> {
@@ -163,9 +196,32 @@ mod tests {
     }
 
     #[test]
+    fn without_hints_it_still_says_chrome_and_sends_no_metadata() {
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36";
+        let id = Identity::without_hints(ua);
+        let o = id.desktop();
+        assert!(o["userAgent"].as_str().unwrap().contains(" Chrome/157.0.0.0 "));
+        assert!(o.get("userAgentMetadata").is_none());
+        assert_eq!(id.major(), "157");
+        assert_eq!(id.mobile_metadata("Android", "15", "Pixel 8"), None);
+    }
+
+    /// An engine whose hint page never answers: tabs still get the rewritten
+    /// user agent, after the probe gives up.
+    #[tokio::test(start_paused = true)]
+    async fn a_probe_that_never_answers_falls_back() {
+        use crate::browser::engine::fake::FakeEngine;
+        let fake = FakeEngine::default();
+        fake.lock().hold_navigations = true;
+        let running = (fake.start_fn())().await.unwrap();
+        let id = read(&running.cdp, "UA HeadlessChrome/157.0.0.0 x").await;
+        assert_eq!(id, Identity::without_hints("UA HeadlessChrome/157.0.0.0 x"));
+    }
+
+    #[test]
     fn a_phone_keeps_the_brands_and_says_mobile() {
         let id = Identity::from_engine("UA", &hints()).unwrap();
-        let m = id.mobile_metadata("Android", "15.0.0", "Pixel 8");
+        let m = id.mobile_metadata("Android", "15.0.0", "Pixel 8").unwrap();
         assert_eq!(m["brands"], hints()["brands"]);
         assert_eq!(m["platform"], "Android");
         assert_eq!(m["model"], "Pixel 8");

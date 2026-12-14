@@ -1252,7 +1252,7 @@ impl BrowserService {
         .await?;
         let version = cdp.call("Browser.getVersion", json!({}), None).await?;
         inner.identity = match version["userAgent"].as_str() {
-            Some(ua) => super::identity::read(&cdp, ua).await,
+            Some(ua) => Some(super::identity::read(&cdp, ua).await),
             None => None,
         };
         // Chrome's own profile runs on a mock keychain and holds nothing of
