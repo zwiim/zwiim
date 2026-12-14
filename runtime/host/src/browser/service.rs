@@ -1882,7 +1882,9 @@ impl BrowserService {
     }
 
     /// Set what `origin` may use in `owner`'s context (design, decision 12):
-    /// each of `PERMISSIONS` granted when listed, denied otherwise.
+    /// each of `PERMISSIONS` granted when listed, denied otherwise. Refused
+    /// (`shared_profile`) in the shared profile: a grant there would reach
+    /// the person's own tabs and every other workspace.
     pub async fn set_permissions(
         &self,
         owner: &TabOwner,
@@ -1896,6 +1898,16 @@ impl BrowserService {
                 code: "tab_not_found",
                 message: "no tab of this owner is loaded".into(),
             })?;
+            if Some(&ctx) == inner.shared_context.as_ref() {
+                return Err(BrowserError {
+                    code: "shared_profile",
+                    message: "This tab is in the browser profile the person's own tabs and every \
+                              workspace share, so an agent can't change its site permissions. Ask \
+                              the person: they can give this repository its own browser profile \
+                              (Settings › Repository › Browser profile), where you can."
+                        .into(),
+                });
+            }
             (cdp, ctx)
         };
         for name in PERMISSIONS {
@@ -6431,6 +6443,36 @@ mod tests {
             "https://mail.google.com"
         );
         assert_eq!(svc.clear_profile("nope", ClearScope::All).await.unwrap_err().code, "tab_not_found");
+    }
+
+    /// An agent's camera, microphone or location grant would reach every
+    /// workspace and the person's tabs in the shared profile, so it is
+    /// refused there; a workspace's own profile takes it.
+    #[tokio::test]
+    async fn site_permissions_are_set_in_an_own_profile_only() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mine) = workspace_chat(&db, dir.path(), "own", true).await;
+        let svc = start_on(&fake, &db, &dir).await;
+        svc.open(session("s1"), None).await.unwrap();
+        let camera = ["camera".to_string()];
+        let refused = svc
+            .set_permissions(&session("s1"), "https://meet.example", &camera)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "shared_profile");
+        assert!(refused.message.contains("Browser profile"), "{}", refused.message);
+        assert!(fake.calls("Browser.setPermission").is_empty());
+
+        svc.open(session(&mine), None).await.unwrap();
+        let own = last_ctx(&fake);
+        svc.set_permissions(&session(&mine), "https://meet.example", &camera)
+            .await
+            .unwrap();
+        let set = fake.calls("Browser.setPermission");
+        assert_eq!(set.len(), PERMISSIONS.len());
+        assert!(set.iter().all(|c| c["browserContextId"] == own.as_str()));
     }
 
     /// In a workspace's own profile the saved login loses them too.

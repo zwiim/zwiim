@@ -785,7 +785,10 @@ Both only while the browser tools are on.
    `browser_request_takeover` (7.5) is deferred with the lease.
    New: `browser_set_permissions { tabId, grant }` sets which site
    permissions the tab's site may use in the session's context
-   (decision 12).
+   (decision 12). Refused (`shared_profile`) in the shared profile (6.1):
+   a grant there would reach the person's tabs and every workspace; a
+   repository with its own profile takes it. There is no person-approval
+   path for site permissions, so the agent is told to ask the person.
 7. New: `browser_network_log { tabId, since?, filter?, failedOnly?, har? }`
    — requests from a per-tab ring (last 500, `Network` domain events; the
    newest 100 matching are answered): method, URL, status, type, timing,
