@@ -647,8 +647,8 @@ export type BrowserFrame =
       /** The Google sign-in window is open (revision 68). */
       signin?: boolean;
     }
-  /** The Google sign-in window opened or closed (revision 68). */
-  | { type: "browser.signin.state"; open: boolean }
+  /** The Google sign-in window opened or closed (revision 68); `error` says why its sign-in could not be brought in. */
+  | { type: "browser.signin.state"; open: boolean; error?: string }
   | { type: "browser.tab.state"; tab: BrowserTab }
   | { type: "browser.tab.removed"; tab_id: string; owner: BrowserTabOwner }
   | { type: "browser.engine.state"; engine: BrowserEngine }
@@ -3998,7 +3998,9 @@ export interface Operations {
    * When it closes, its cookies move into the shared profile; the browser carries on meanwhile. `signin_unsupported` for a workspace's own profile.
    */
   "browser.signin.open": [{ tab_id: string }, Record<string, never>];
-  /** Close the sign-in window (revision 68); the Mac only. */
+  /** The person signed in: quit the sign-in window and bring its sign-in in (revision 68); the Mac only. */
+  "browser.signin.done": [Record<string, never>, Record<string, never>];
+  /** Close the sign-in window, taking nothing from it (revision 68); the Mac only. */
   "browser.signin.cancel": [Record<string, never>, Record<string, never>];
   /** Reload a session's tab whenever files in its worktree change, or stop; the tab. */
   "browser.tab.reload_on_save": [{ tab_id: string; on: boolean }, BrowserTab];
@@ -4170,6 +4172,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "browser.tab.print",
   "browser.profile.clear",
   "browser.signin.open",
+  "browser.signin.done",
   "browser.signin.cancel",
   "browser.tab.drop",
   "browser.record.start",

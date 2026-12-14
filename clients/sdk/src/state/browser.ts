@@ -34,6 +34,8 @@ export interface BrowserState {
   engine: BrowserEngine | null;
   /** The Google sign-in window is open; its cookies move into the shared profile when it closes. */
   signinOpen: boolean;
+  /** Why the last sign-in window's sign-in could not be brought in; null when it could, or while one is open. */
+  signinError: string | null;
   /** What tabs wait on a person for (dialogs), oldest first. */
   uiRequests: BrowserUiRequest[];
   /** Each tab's latest agent action; `seq` grows with every one (menus share it), so a repeat shows again. */
@@ -56,6 +58,7 @@ export function initialBrowserState(): BrowserState {
     tabs: [],
     engine: null,
     signinOpen: false,
+    signinError: null,
     uiRequests: [],
     agentActions: {},
     agentSeq: 0,
@@ -103,7 +106,7 @@ export function reduceBrowser(state: BrowserState, update: BrowserUpdate): Brows
     case "browser.engine.state":
       return { ...state, engine: update.engine };
     case "browser.signin.state":
-      return { ...state, signinOpen: update.open };
+      return { ...state, signinOpen: update.open, signinError: update.open ? null : (update.error ?? null) };
     case "browser.ui.request": {
       const others = state.uiRequests.filter((r) => r.request_id !== update.request.request_id);
       return { ...state, uiRequests: [...others, update.request] };

@@ -153,6 +153,7 @@ const OPS: &[&str] = &[
     "browser.downloads.list",
     "browser.profile.clear",
     "browser.signin.open",
+    "browser.signin.done",
     "browser.signin.cancel",
     "browser.tab.drop",
     "browser.tab.pick",
@@ -8290,6 +8291,7 @@ async fn only_the_mac_opens_the_sign_in_window() {
     let device = bearer_device(&h, "dev-1").await;
     for (op, body) in [
         ("browser.signin.open", json!({"tab_id": tab_id})),
+        ("browser.signin.done", json!({})),
         ("browser.signin.cancel", json!({})),
     ] {
         assert_eq!(h.call_as(&device, op, body).await.0, StatusCode::FORBIDDEN, "{op}");
@@ -8298,8 +8300,9 @@ async fn only_the_mac_opens_the_sign_in_window() {
         h.err("browser.signin.open", json!({"tab_id": "nope"})).await,
         (StatusCode::NOT_FOUND, "tab_not_found".into())
     );
-    // Closing a window that is not open is nothing.
+    // Ending a window that is not open is nothing.
     assert_eq!(h.ok("browser.signin.cancel", json!({})).await, json!({}));
+    assert_eq!(h.ok("browser.signin.done", json!({})).await, json!({}));
 }
 
 /// In the shared profile every download lands in the person's Downloads,

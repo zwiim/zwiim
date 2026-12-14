@@ -74,6 +74,10 @@ describe("reduceBrowser", () => {
     expect(s.signinOpen).toBe(false);
     s = reduceBrowser(s, { type: "browser.signin.state", open: true });
     expect(s.signinOpen).toBe(true);
+    s = reduceBrowser(s, { type: "browser.signin.state", open: false, error: "could not save" });
+    expect(s.signinError).toBe("could not save");
+    s = reduceBrowser(s, { type: "browser.signin.state", open: true });
+    expect(s.signinError).toBeNull();
     // A Host from before says nothing: closed.
     s = reduceBrowser(s, { type: "browser.snapshot", tabs: [], engine: { state: "stopped" } });
     expect(s.signinOpen).toBe(false);

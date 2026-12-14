@@ -31,6 +31,9 @@ impl From<install::SetupError> for EngineError {
     }
 }
 
+/// Under the browser's directory, where sign-in windows' own profiles go.
+pub const SIGNIN_DIR: &str = "signin";
+
 /// Where the browser keeps its files under the Host's data directory:
 /// `engine/chrome-<version>/`, `profile/`, `engine.log` and `personal.snapshot`.
 pub fn browser_dir(data_dir: &std::path::Path) -> std::path::PathBuf {

@@ -316,8 +316,11 @@ mod tests {
             )
             .await
             .unwrap();
-        let _ = engine.cdp.call("Browser.close", serde_json::json!({}), None).await;
-        let _ = engine.child.wait().await;
+        // Quit as Done quits the window: SIGTERM, which writes cookies out.
+        // SAFETY: signalling the engine this test started.
+        unsafe { libc::kill(engine.child.id().unwrap() as i32, libc::SIGTERM) };
+        let status = engine.child.wait().await.unwrap();
+        assert!(status.success() || status.code().is_none(), "{status}");
 
         let cookies = read_cookies(&binary, &profile).await.unwrap();
         assert!(cookies.iter().any(|c| c["name"] == "SID" && c["value"] == "g"), "{cookies:?}");

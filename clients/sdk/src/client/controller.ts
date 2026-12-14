@@ -1273,7 +1273,12 @@ export class HostController {
     await this.client.request("browser.signin.open", { tab_id });
   }
 
-  /** Close the Google sign-in window. */
+  /** The person signed in: quit the Google sign-in window and bring its sign-in in. */
+  async finishBrowserSignIn(): Promise<void> {
+    await this.client.request("browser.signin.done", {});
+  }
+
+  /** Close the Google sign-in window, taking nothing from it. */
   async cancelBrowserSignIn(): Promise<void> {
     await this.client.request("browser.signin.cancel", {});
   }

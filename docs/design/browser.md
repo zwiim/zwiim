@@ -424,15 +424,24 @@ in this version) does this, while the engine and agents carry on:
    --use-mock-keychain --no-first-run --no-default-browser-check
    https://accounts.google.com/`: no pipe, no port, no automation switch.
    The feed says `browser.signin.state {open: true}`; the panel shows a
-   status line "Signing in to Google in another window… Close it when
-   you're done." with Cancel (`browser.signin.cancel`, which kills it).
-2. When the window exits, a short-lived engine on the same directory
+   status line "Sign in in the Chrome for Testing window, then click Done
+   here (or quit it with ⌘Q)." with Done and Cancel. On macOS closing the
+   last window leaves Chrome running, so the window's exit alone is not
+   enough: Done (`browser.signin.done`) sends it SIGTERM, on which Chrome
+   writes its cookies out and quits (killed after 15 s); Cancel
+   (`browser.signin.cancel`) kills it with SIGKILL and takes nothing.
+2. When the window exits (Done, or ⌘Q), a short-lived engine on the same directory
    (`--headless=new --remote-debugging-pipe --use-mock-keychain`) answers
    `Storage.getCookies` and closes. The cookies, read-only fields dropped
    and `partitionKey` kept, go into the shared context
    (`Storage.setCookies`) and the shared jar is saved.
-3. The directory is deleted: after the copy, on Cancel (nothing is copied),
-   and any left behind at the next Host start.
+3. The directory, and the copy of its cache macOS Chrome keeps under
+   `~/Library/Caches/<the same path>`, is deleted once the cookies are set
+   and the jar saved, and on Cancel. If the read, the set or the save
+   fails, the directory is kept (nothing lost) and the closing
+   `browser.signin.state` carries `error`, which the panel shows. Every
+   Host start sweeps leftover `signin-*` directories and their cache
+   copies before anything else runs.
 
 A workspace's own profile has no sign-in window yet.
 

@@ -393,11 +393,19 @@ export function BrowserPanel({
       {tab && <RecordingBar tabId={tab.tab_id} />}
       {browser.signinOpen && (
         <div className="text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-xs" role="status">
-          <span className="flex-1">Signing in to Google in another window… Close it when you&apos;re done.</span>
-          <Button size="xs" variant="secondary" onClick={() => void run(() => controller.cancelBrowserSignIn())}>
+          <span className="flex-1">Sign in in the Chrome for Testing window, then click Done here (or quit it with ⌘Q).</span>
+          <Button size="xs" variant="ghost" onClick={() => void run(() => controller.cancelBrowserSignIn())}>
             Cancel
           </Button>
+          <Button size="xs" variant="secondary" onClick={() => void run(() => controller.finishBrowserSignIn())}>
+            Done
+          </Button>
         </div>
+      )}
+      {!browser.signinOpen && browser.signinError && (
+        <p className="text-destructive border-b px-3 py-1.5 text-xs" role="alert">
+          {browser.signinError}
+        </p>
       )}
       {picking && picking.tabId === tab?.tab_id && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">

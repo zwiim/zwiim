@@ -604,7 +604,20 @@ pub async fn signin_open(
     Ok(Json(json!({})))
 }
 
-/// `browser.signin.cancel` → `{}`: close the sign-in window. The Mac only.
+/// `browser.signin.done` → `{}`: the person signed in: quit the sign-in
+/// window (SIGTERM, so Chrome writes its cookies out) and bring its sign-in
+/// into the shared profile. The Mac only.
+pub async fn signin_done(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    service(&state).await?.finish_signin();
+    Ok(Json(json!({})))
+}
+
+/// `browser.signin.cancel` → `{}`: close the sign-in window (SIGKILL),
+/// taking nothing from it. The Mac only.
 pub async fn signin_cancel(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -1131,8 +1144,12 @@ impl BrowserFeed {
                         "count": count,
                         "last": { "action": last.action, "name": last.name },
                     })),
-                    Ok(BrowserEvent::SignIn { open }) => {
-                        Some(json!({ "type": "browser.signin.state", "open": open }))
+                    Ok(BrowserEvent::SignIn { open, error }) => {
+                        let mut frame = json!({ "type": "browser.signin.state", "open": open });
+                        if let Some(error) = error {
+                            frame["error"] = json!(scrub_paths(&error));
+                        }
+                        Some(frame)
                     }
                     // Told to the agent that acted (design 10.3); clients
                     // follow downloads in the Host's downloads.

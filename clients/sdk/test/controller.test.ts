@@ -1186,6 +1186,10 @@ describe("browser sign-in window", () => {
     const t = setup();
     t.transport.handlers["browser.signin.open"] = () => ({});
     t.transport.handlers["browser.signin.cancel"] = () => ({});
+    t.transport.handlers["browser.signin.done"] = () => ({});
+    await t.controller.finishBrowserSignIn();
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.signin.done", params: {} });
+    expect(MUTATING_OPS.has("browser.signin.done")).toBe(true);
     await t.controller.openBrowserSignIn("tab-1");
     expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.signin.open", params: { tab_id: "tab-1" } });
     await t.controller.cancelBrowserSignIn();

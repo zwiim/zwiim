@@ -316,7 +316,7 @@ impl AppState {
                     BrowserService::start(manager, self.db.conn.clone(), Some(snapshot)).await?;
                 service.keep_timeline(dir.join("timeline"));
                 #[cfg(unix)]
-                service.keep_signin(engine::host_signin(dir.join("engine"), dir.join("signin")));
+                service.keep_signin(engine::host_signin(dir.join("engine"), dir.join(engine::SIGNIN_DIR)));
                 crate::automation::lanes::follow(
                     service.subscribe(),
                     crate::automation::AutomationEngine::new(self.db.conn.clone())

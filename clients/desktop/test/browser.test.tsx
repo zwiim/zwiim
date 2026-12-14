@@ -805,13 +805,18 @@ describe("browser panel", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Sign in to Google…" }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.signin.open")!.params).toEqual({ tab_id: "a" });
+    t.handlers["browser.signin.done"] = () => ({});
     await act(async () => t.frame({ type: "browser.signin.state", open: true } as never));
-    expect(screen.getByText(/Signing in to Google in another window/)).toBeTruthy();
+    expect(screen.getByText(/then click Done here \(or quit it with ⌘Q\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await tick();
+    expect(t.calls.some((c) => c.op === "browser.signin.done")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await tick();
     expect(t.calls.some((c) => c.op === "browser.signin.cancel")).toBe(true);
-    await act(async () => t.frame({ type: "browser.signin.state", open: false } as never));
-    expect(screen.queryByText(/Signing in to Google in another window/)).toBeNull();
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, error: "The Google sign-in could not be brought into the browser: x" } as never));
+    expect(screen.queryByText(/then click Done here/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("could not be brought into the browser");
   });
 
   it("offers no sign-in window to a chat in a repository with its own profile", async () => {
