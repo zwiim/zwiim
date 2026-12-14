@@ -37,6 +37,21 @@ pub fn browser_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("browser")
 }
 
+/// Opens the sign-in window: a visible browser on the engine's profile that
+/// nothing drives (design 6.5).
+pub type SignInFn = std::sync::Arc<dyn Fn() -> std::io::Result<tokio::process::Child> + Send + Sync>;
+
+/// The Host's sign-in window: the installed engine's binary on its profile.
+#[cfg(unix)]
+pub fn host_signin(root: std::path::PathBuf) -> SignInFn {
+    std::sync::Arc::new(move || {
+        let pin = install::pin().ok_or_else(|| std::io::Error::other("no browser engine for this Mac"))?;
+        let installed = install::installed(&root, &pin)
+            .ok_or_else(|| std::io::Error::other("the browser engine is not installed yet"))?;
+        launch::spawn_window(&installed.binary, &launch::profile_dir(&root))
+    })
+}
+
 /// No engine for this platform (design 11.5).
 #[cfg(not(unix))]
 pub fn host_start(_root: std::path::PathBuf) -> manager::StartFn {

@@ -639,7 +639,16 @@ export interface Recording {
 
 /** `browser.subscribe` frames. Events carry a tab's whole state. */
 export type BrowserFrame =
-  | { type: "browser.snapshot"; tabs: BrowserTab[]; engine: BrowserEngine; ui_requests?: BrowserUiRequest[] }
+  | {
+      type: "browser.snapshot";
+      tabs: BrowserTab[];
+      engine: BrowserEngine;
+      ui_requests?: BrowserUiRequest[];
+      /** The Google sign-in window is open (revision 68). */
+      signin?: boolean;
+    }
+  /** The Google sign-in window opened or closed; while open the browser is paused (revision 68). */
+  | { type: "browser.signin.state"; open: boolean }
   | { type: "browser.tab.state"; tab: BrowserTab }
   | { type: "browser.tab.removed"; tab_id: string; owner: BrowserTabOwner }
   | { type: "browser.engine.state"; engine: BrowserEngine }
@@ -3984,6 +3993,13 @@ export interface Operations {
   "browser.downloads.list": [{ tab_id: string }, BrowserDownloads];
   /** Clear the browser profile the tab uses (revision 68); the Mac only. `tab_not_found`, `permission_denied`. */
   "browser.profile.clear": [{ tab_id: string; scope: BrowserClearScope }, BrowserCleared];
+  /**
+   * Open the Google sign-in window for the shared profile the tab uses (revision 68); the Mac only.
+   * The browser is paused (`browser_paused`) until the window closes. `signin_unsupported` for a workspace's own profile.
+   */
+  "browser.signin.open": [{ tab_id: string }, Record<string, never>];
+  /** Close the sign-in window (revision 68); the Mac only. */
+  "browser.signin.cancel": [Record<string, never>, Record<string, never>];
   /** Reload a session's tab whenever files in its worktree change, or stop; the tab. */
   "browser.tab.reload_on_save": [{ tab_id: string; on: boolean }, BrowserTab];
   "browser.tab.preview": [{ tab_id: string; preview: BrowserPreviewId | null }, BrowserTab];
@@ -4153,6 +4169,8 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "browser.tab.find",
   "browser.tab.print",
   "browser.profile.clear",
+  "browser.signin.open",
+  "browser.signin.cancel",
   "browser.tab.drop",
   "browser.record.start",
   "browser.record.stop",

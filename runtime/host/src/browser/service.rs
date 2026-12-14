@@ -100,6 +100,8 @@ pub enum BrowserEvent {
     AgentWorking { tab_id: String },
     /// A page's context menu was asked for (design 9).
     Menu(PageMenu),
+    /// The Google sign-in window opened (`true`) or closed (design 6.5).
+    SignIn { open: bool },
     /// A tab's page began a download, under the page's file name.
     Download {
         tab_id: String,
@@ -648,6 +650,11 @@ pub struct BrowserService {
     /// Finished downloads, by guid, still being given the page's name: not
     /// listed until then. One whose rename failed lists under its guid.
     renaming: Arc<std::sync::Mutex<HashSet<String>>>,
+    /// Opens the Google sign-in window, once the Host names it.
+    signin_window: std::sync::OnceLock<super::engine::SignInFn>,
+    /// While the sign-in window is open: what closes it on Cancel. The
+    /// engine stays stopped, as both cannot use the profile at once.
+    signin: std::sync::Mutex<Option<Option<tokio::sync::oneshot::Sender<()>>>>,
 }
 
 impl BrowserService {
@@ -715,6 +722,8 @@ impl BrowserService {
             blank_pages: std::sync::Mutex::new(std::collections::HashSet::new()),
             timeline: std::sync::OnceLock::new(),
             renaming: Arc::default(),
+            signin_window: std::sync::OnceLock::new(),
+            signin: std::sync::Mutex::new(None),
         });
         tokio::spawn(follow_engine(Arc::downgrade(&service), state));
         tokio::spawn(govern(Arc::downgrade(&service)));
@@ -1155,6 +1164,12 @@ impl BrowserService {
     /// The current engine's connection. A new generation means a new
     /// engine: contexts are gone and loaded tabs are opened again.
     async fn cdp_locked(&self, inner: &mut Inner) -> Result<Cdp, BrowserError> {
+        if self.signing_in() {
+            return Err(BrowserError {
+                code: "browser_paused",
+                message: "The browser is paused while the person signs in to Google in another window. Try again once they close it.".into(),
+            });
+        }
         let (cdp, generation) = self.engine.connect().await?;
         self.resync_locked(inner, cdp, generation).await
     }
@@ -3397,6 +3412,97 @@ impl BrowserService {
             self.save_jar(&owner).await;
         }
         self.engine.stop().await;
+    }
+
+    /// Open Google sign-in windows with `window` (design 6.5).
+    pub fn keep_signin(&self, window: super::engine::SignInFn) {
+        let _ = self.signin_window.set(window);
+    }
+
+    /// Whether the Google sign-in window is open.
+    pub fn signing_in(&self) -> bool {
+        self.signin.lock().unwrap().is_some()
+    }
+
+    /// Open the Google sign-in window for the shared profile tab `tab_id`
+    /// uses (design 6.5): stop the engine (its sign-ins saved, its tabs
+    /// discarded), open the engine's binary as a visible browser on the
+    /// profile with nothing driving it, and when that window exits start
+    /// the engine again and reload the tabs that were loaded.
+    pub async fn open_signin(&self, tab_id: &str) -> Result<(), BrowserError> {
+        let owner = self.tab(tab_id).await.ok_or_else(|| not_found(tab_id))?.owner;
+        if !self.shares_profile(&owner).await {
+            return Err(BrowserError {
+                code: "signin_unsupported",
+                message: "Signing in to Google in a window works for the shared browser profile only.".into(),
+            });
+        }
+        let window = self.signin_window.get().cloned().ok_or_else(|| BrowserError {
+            code: "signin_unavailable",
+            message: "This Host cannot open a sign-in window.".into(),
+        })?;
+        let (cancel, cancelled) = tokio::sync::oneshot::channel();
+        {
+            let mut signin = self.signin.lock().unwrap();
+            if signin.is_some() {
+                return Ok(());
+            }
+            // From here nothing starts the engine.
+            *signin = Some(Some(cancel));
+        }
+        self.emit(BrowserEvent::SignIn { open: true });
+        let loaded: Vec<String> = {
+            let inner = self.inner.lock().await;
+            inner
+                .tabs
+                .iter()
+                .filter(|(_, t)| t.live.is_some())
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for owner in self.inner.lock().await.restored.iter().cloned().collect::<Vec<_>>() {
+            self.save_jar(&owner).await;
+        }
+        self.engine.stop_and_wait().await;
+        let mut child = match window() {
+            Ok(child) => child,
+            Err(e) => {
+                self.end_signin(loaded).await;
+                return Err(engine_error(format!("The sign-in window could not open: {e}")));
+            }
+        };
+        let me = self.me.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = child.wait() => {}
+                _ = cancelled => {
+                    let _ = child.kill().await;
+                }
+            }
+            if let Some(service) = me.upgrade() {
+                service.end_signin(loaded).await;
+            }
+        });
+        Ok(())
+    }
+
+    /// Close the sign-in window, as if the person had.
+    pub fn cancel_signin(&self) {
+        if let Some(Some(cancel)) = self.signin.lock().unwrap().as_mut().map(Option::take) {
+            let _ = cancel.send(());
+        }
+    }
+
+    /// The sign-in window is gone: the engine may start again, and the tabs
+    /// that were loaded come back.
+    async fn end_signin(&self, loaded: Vec<String>) {
+        *self.signin.lock().unwrap() = None;
+        self.emit(BrowserEvent::SignIn { open: false });
+        for id in loaded {
+            if let Err(e) = self.activate(&id).await {
+                tracing::warn!(code = e.code, "could not reload a tab after signing in");
+            }
+        }
     }
 
     /// Record what agents do in sessions' tabs under `root` (design 10.7).
@@ -6073,6 +6179,76 @@ mod tests {
         svc.clear_profile(&tab.id, ClearScope::All).await.unwrap();
         assert_eq!(login.load().unwrap(), snapshot::Contents::default());
         assert!(jar(&fake, DEFAULT_CONTEXT).is_empty());
+    }
+
+    /// The Google sign-in window: the engine stops and stays stopped while
+    /// a visible browser with no debugging flags has the profile, agents
+    /// are told the browser is paused, and when it exits the engine starts
+    /// again with the tabs that were loaded.
+    #[tokio::test]
+    async fn the_sign_in_window_pauses_the_browser_until_it_closes() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let svc = service(&fake, &db.conn).await;
+        let tab = svc.open(TabOwner::Personal, Some("https://mail.google.com/")).await.unwrap();
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = opened.clone();
+        svc.keep_signin(Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::process::tokio_command(std::path::Path::new("/bin/sleep"))
+                .arg("30")
+                .kill_on_drop(true)
+                .spawn()
+        }));
+        let mut events = svc.subscribe();
+
+        svc.open_signin(&tab.id).await.unwrap();
+        assert!(svc.signing_in());
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(*svc.engine.state().borrow(), EngineState::Stopped);
+        assert!(svc.tab(&tab.id).await.unwrap().discarded);
+        assert_eq!(fake.calls("Browser.close").len(), 1);
+        // Nothing starts the engine meanwhile: agents are told why.
+        assert_eq!(svc.session(&tab.id).await.unwrap_err().code, "browser_paused");
+        assert_eq!(svc.open(session("s1"), None).await.unwrap_err().code, "browser_paused");
+        assert_eq!(fake.lock().starts, 1);
+        // Asking again changes nothing.
+        svc.open_signin(&tab.id).await.unwrap();
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        svc.cancel_signin();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(BrowserEvent::SignIn { open: false }) = events.recv().await {
+                    return;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!svc.signing_in());
+        let back = until(&svc, &tab.id, |t| !t.discarded).await;
+        assert_eq!(back.url, "https://mail.google.com/");
+        assert_eq!(fake.lock().starts, 2);
+    }
+
+    /// A workspace's own profile has no sign-in window in this version.
+    #[tokio::test]
+    async fn the_sign_in_window_is_for_the_shared_profile_only() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mine) = workspace_chat(&db, dir.path(), "own", true).await;
+        let svc = service(&fake, &db.conn).await;
+        let tab = svc.open(session(&mine), None).await.unwrap();
+        svc.keep_signin(Arc::new(|| Err(std::io::Error::other("never"))));
+        assert_eq!(svc.open_signin(&tab.id).await.unwrap_err().code, "signin_unsupported");
+        assert!(!svc.signing_in());
+        // A window that cannot open leaves the browser as it was.
+        let mine = svc.open(TabOwner::Personal, None).await.unwrap();
+        assert_eq!(svc.open_signin(&mine.id).await.unwrap_err().code, "engine_error");
+        assert!(!svc.signing_in());
+        svc.open(TabOwner::Personal, None).await.unwrap();
     }
 
     /// The person's old snapshot and the workspaces' saved logins move into

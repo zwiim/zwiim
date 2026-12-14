@@ -140,6 +140,35 @@ fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((r, w))
 }
 
+/// Where the sign-in window opens.
+pub const SIGN_IN_URL: &str = "https://accounts.google.com/";
+
+/// The sign-in window's flags (browser design 6.5): the engine's profile and
+/// nothing that lets anything drive it, so Google sees a browser no one
+/// controls. No debugging pipe or port, no automation switch.
+pub fn window_args(profile_dir: &Path) -> Vec<String> {
+    vec![
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        SIGN_IN_URL.into(),
+    ]
+}
+
+/// Open the engine's binary as a visible browser window on `profile_dir`,
+/// for a person to sign in to Google in. The Host only waits for it to
+/// exit, or kills it on Cancel.
+pub fn spawn_window(binary: &Path, profile_dir: &Path) -> io::Result<Child> {
+    crate::process::tokio_command(binary)
+        .args(window_args(profile_dir))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .process_group(0)
+        .spawn()
+}
+
 /// The engine's profile, beside the installed engines.
 pub fn profile_dir(engine_root: &Path) -> PathBuf {
     engine_root.parent().unwrap_or(engine_root).join("profile")
@@ -173,6 +202,24 @@ mod tests {
             .iter()
             .any(|a| a.starts_with("--remote-debugging-port")));
         assert_eq!(args.last().unwrap(), "about:blank");
+    }
+
+    #[test]
+    fn the_sign_in_window_has_no_way_in_for_automation() {
+        let args = window_args(Path::new("/data/browser/profile"));
+        assert_eq!(
+            args,
+            [
+                "--user-data-dir=/data/browser/profile",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "https://accounts.google.com/",
+            ]
+        );
+        assert!(!args.iter().any(|a| a.contains("remote-debugging")
+            || a.contains("headless")
+            || a.contains("automation")
+            || a.contains("mock-keychain")));
     }
 
     /// Starts the real engine. Point `ZWIIM_TEST_ENGINE` at the

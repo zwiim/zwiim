@@ -50,6 +50,8 @@ impl From<BrowserError> for ZwiimError {
                 (StatusCode::CONFLICT, e.message)
             }
             "login_unavailable" => (StatusCode::SERVICE_UNAVAILABLE, scrub_paths(&e.message)),
+            "browser_paused" => (StatusCode::CONFLICT, e.message),
+            "signin_unsupported" => (StatusCode::CONFLICT, e.message),
             _ => (StatusCode::SERVICE_UNAVAILABLE, scrub_paths(&e.message)),
         };
         ZwiimError::new(status, e.code, message)
@@ -588,6 +590,31 @@ pub async fn profile_clear(
     Ok(Json(json!(cleared)))
 }
 
+/// `browser.signin.open {tab_id}` → `{}`: open the Google sign-in window
+/// for the shared profile the tab uses (design 6.5). The Mac only. While it
+/// is open the browser is paused (`browser_paused`) and the feed says
+/// `browser.signin.state {open: true}`; closing it starts the browser again.
+pub async fn signin_open(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<TabParams>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    let browser = service(&state).await?;
+    browser.open_signin(&p.tab_id).await?;
+    Ok(Json(json!({})))
+}
+
+/// `browser.signin.cancel` → `{}`: close the sign-in window. The Mac only.
+pub async fn signin_cancel(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    service(&state).await?.cancel_signin();
+    Ok(Json(json!({})))
+}
+
 /// Refused for a paired device: what only the person at the Mac may do.
 fn host_only(caller: Caller) -> Result<(), ZwiimError> {
     match caller {
@@ -1055,6 +1082,7 @@ impl BrowserFeed {
             "tabs": self.browser.list(None).await,
             "engine": self.sent_engine,
             "ui_requests": self.browser.ui_requests().await,
+            "signin": self.browser.signing_in(),
         })
     }
 
@@ -1104,6 +1132,9 @@ impl BrowserFeed {
                         "count": count,
                         "last": { "action": last.action, "name": last.name },
                     })),
+                    Ok(BrowserEvent::SignIn { open }) => {
+                        Some(json!({ "type": "browser.signin.state", "open": open }))
+                    }
                     // Told to the agent that acted (design 10.3); clients
                     // follow downloads in the Host's downloads.
                     Ok(BrowserEvent::Download { .. }) => continue,

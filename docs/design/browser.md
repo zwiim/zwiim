@@ -399,6 +399,31 @@ directory can serve only one Chromium process. So persistence is ours:
    credentials. Its cache and history stay on disk; they are not
    credentials.
 
+### 6.5 Signing in to Google
+
+Google refuses sign-in in any browser a debugger drives, and accepts Chrome
+for Testing with none; a sign-in made there, on the same profile, holds when
+the engine reopens it under CDP (trial, December 2026). So the ⋯ menu's
+Sign in to Google… (`browser.signin.open {tab_id}`, the Mac only, shared
+profile only in this version) does this:
+
+1. Marks the browser paused: from here nothing starts the engine, and every
+   call that needs it (agents' tools included) fails with `browser_paused`.
+   The feed says `browser.signin.state {open: true}` and the panel shows
+   "Signing in to Google in another window… Close it when you're done." with
+   Cancel (`browser.signin.cancel`, which kills the window).
+2. Saves the workspaces' own logins and lanes, stops the engine and waits
+   for its process to be gone (`EngineManager::stop_and_wait`): one profile
+   serves one Chrome. Its tabs are discarded.
+3. Starts the same binary visibly with only `--user-data-dir=<profile>
+   --no-first-run --no-default-browser-check https://accounts.google.com/`:
+   no pipe, no port, no automation switch.
+4. When that process exits (the person quit it, or Cancel), the pause ends
+   and the tabs that were loaded load again, which starts the engine.
+
+A workspace's own profile is an ephemeral context with no profile directory
+of its own, so it has no sign-in window yet.
+
 ### 6.4 Persisted tab records
 
 New table `browser_tabs` (sea-orm migration, `db/migration/`):

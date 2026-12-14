@@ -287,6 +287,8 @@ export interface AddressMenu {
   downloads(): void;
   /** Ask to clear the profile the tab uses; null where the Mac alone may, or an older Host. */
   clearProfile: ((scope: BrowserClearScope) => void) | null;
+  /** Open the Google sign-in window; null where it can't (a phone, an older Host, a workspace's own profile, already open). */
+  signIn: (() => void) | null;
 }
 
 export function BrowserAddressRow({
@@ -423,7 +425,7 @@ const STEP =
 function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: boolean; menu: AddressMenu }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const { find, zoom, reloadOnSave, preview, record, print, downloads, clearProfile } = menu;
+  const { find, zoom, reloadOnSave, preview, record, print, downloads, clearProfile, signIn } = menu;
   const chosen = tab.preview ?? null;
   const devices: { id: BrowserPreviewId | null; name: string }[] = [
     { id: null, name: "Desktop" },
@@ -522,6 +524,7 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
           Save as PDF
         </MenuItem>
         <MenuItem onSelect={downloads}>Downloads…</MenuItem>
+        {signIn && <MenuItem onSelect={signIn}>Sign in to Google…</MenuItem>}
         {clearProfile && (
           <>
             <MenuItem onSelect={() => clearProfile("google")}>Clear Google cookies…</MenuItem>

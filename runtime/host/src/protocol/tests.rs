@@ -152,6 +152,8 @@ const OPS: &[&str] = &[
     "browser.tab.print",
     "browser.downloads.list",
     "browser.profile.clear",
+    "browser.signin.open",
+    "browser.signin.cancel",
     "browser.tab.drop",
     "browser.tab.pick",
     "browser.record.start",
@@ -7663,7 +7665,7 @@ async fn browser_subscribe_streams_tabs_and_the_engine() {
     ws.send_json(&json!({"op": "browser.subscribe"})).await;
     assert_eq!(
         recv(&mut ws).await,
-        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": []})
+        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": [], "signin": false})
     );
 
     let tab = h
@@ -8268,6 +8270,31 @@ async fn the_mac_clears_a_tabs_browser_profile() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(fake.lock().cookies[crate::browser::engine::fake::DEFAULT_CONTEXT].len(), 1);
+}
+
+/// The Google sign-in window is the Mac's to open and close; a device is
+/// refused, and an unknown tab is not found.
+#[tokio::test]
+async fn only_the_mac_opens_the_sign_in_window() {
+    let h = host(false).await;
+    let _fake = fake_browser(&h).await;
+    let tab = h
+        .ok("browser.tab.open", json!({"owner": {"kind": "personal"}}))
+        .await;
+    let tab_id = tab["tab_id"].as_str().unwrap().to_string();
+    let device = bearer_device(&h, "dev-1").await;
+    for (op, body) in [
+        ("browser.signin.open", json!({"tab_id": tab_id})),
+        ("browser.signin.cancel", json!({})),
+    ] {
+        assert_eq!(h.call_as(&device, op, body).await.0, StatusCode::FORBIDDEN, "{op}");
+    }
+    assert_eq!(
+        h.err("browser.signin.open", json!({"tab_id": "nope"})).await,
+        (StatusCode::NOT_FOUND, "tab_not_found".into())
+    );
+    // Closing a window that is not open is nothing.
+    assert_eq!(h.ok("browser.signin.cancel", json!({})).await, json!({}));
 }
 
 /// In the shared profile every download lands in the person's Downloads,

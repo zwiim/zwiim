@@ -1180,3 +1180,17 @@ describe("browser profile", () => {
     expect(MUTATING_OPS.has("browser.profile.clear")).toBe(true);
   });
 });
+
+describe("browser sign-in window", () => {
+  it("opens and closes the window, changes the SDK never retries", async () => {
+    const t = setup();
+    t.transport.handlers["browser.signin.open"] = () => ({});
+    t.transport.handlers["browser.signin.cancel"] = () => ({});
+    await t.controller.openBrowserSignIn("tab-1");
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.signin.open", params: { tab_id: "tab-1" } });
+    await t.controller.cancelBrowserSignIn();
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.signin.cancel", params: {} });
+    expect(MUTATING_OPS.has("browser.signin.open")).toBe(true);
+    expect(MUTATING_OPS.has("browser.signin.cancel")).toBe(true);
+  });
+});

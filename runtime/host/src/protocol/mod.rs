@@ -177,6 +177,8 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/browser.tab.print", post(browser::tab_print))
         .route("/browser.downloads.list", post(browser::downloads_list))
         .route("/browser.profile.clear", post(browser::profile_clear))
+        .route("/browser.signin.open", post(browser::signin_open))
+        .route("/browser.signin.cancel", post(browser::signin_cancel))
         .route("/browser.tab.drop", post(browser::tab_drop))
         .route("/browser.tab.pick", post(browser::tab_pick))
         .route(

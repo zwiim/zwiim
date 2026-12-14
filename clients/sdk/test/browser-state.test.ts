@@ -62,6 +62,23 @@ describe("reduceBrowser", () => {
     expect(s.engine).toEqual({ state: "running", version: "157" });
   });
 
+  it("knows while the Google sign-in window is open (revision 68)", () => {
+    let s = reduceBrowser(initialBrowserState(), {
+      type: "browser.snapshot",
+      tabs: [],
+      engine: { state: "stopped" },
+      signin: true,
+    });
+    expect(s.signinOpen).toBe(true);
+    s = reduceBrowser(s, { type: "browser.signin.state", open: false });
+    expect(s.signinOpen).toBe(false);
+    s = reduceBrowser(s, { type: "browser.signin.state", open: true });
+    expect(s.signinOpen).toBe(true);
+    // A Host from before says nothing: closed.
+    s = reduceBrowser(s, { type: "browser.snapshot", tabs: [], engine: { state: "stopped" } });
+    expect(s.signinOpen).toBe(false);
+  });
+
   it("keeps each tab's latest agent action until the tab goes", () => {
     let s = reduceBrowser(initialBrowserState(), {
       type: "browser.snapshot",

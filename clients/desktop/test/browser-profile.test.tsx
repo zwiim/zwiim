@@ -32,6 +32,7 @@ const menu = (more: Partial<AddressMenu> = {}): AddressMenu => ({
   print() {},
   downloads() {},
   clearProfile: null,
+  signIn: null,
   ...more,
 });
 

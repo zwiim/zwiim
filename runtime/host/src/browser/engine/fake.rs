@@ -292,6 +292,16 @@ impl FakeEngine {
             "Target.setDiscoverTargets" | "Browser.setDownloadBehavior" | "Browser.setPermission" => {
                 Ok(json!({}))
             }
+            // Closes as the engine does: the process exits after the reply.
+            "Browser.close" => {
+                if let Some(exit) = s.exit.take() {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        let _ = exit.send(());
+                    });
+                }
+                Ok(json!({}))
+            }
             "Target.getBrowserContexts" => Ok(json!({
                 "browserContextIds": s.contexts,
                 "defaultBrowserContextId": DEFAULT_CONTEXT,

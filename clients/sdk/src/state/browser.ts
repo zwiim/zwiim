@@ -32,6 +32,8 @@ export interface BrowserState {
   /** Every tab, in each owner's order. Kept across a reconnect until the next snapshot. */
   tabs: BrowserTab[];
   engine: BrowserEngine | null;
+  /** The Google sign-in window is open: the browser is paused until it closes. */
+  signinOpen: boolean;
   /** What tabs wait on a person for (dialogs), oldest first. */
   uiRequests: BrowserUiRequest[];
   /** Each tab's latest agent action; `seq` grows with every one (menus share it), so a repeat shows again. */
@@ -53,6 +55,7 @@ export function initialBrowserState(): BrowserState {
     status: "off",
     tabs: [],
     engine: null,
+    signinOpen: false,
     uiRequests: [],
     agentActions: {},
     agentSeq: 0,
@@ -74,6 +77,7 @@ export function reduceBrowser(state: BrowserState, update: BrowserUpdate): Brows
         status: "live",
         tabs: ordered(update.tabs),
         engine: update.engine,
+        signinOpen: update.signin ?? false,
         uiRequests: update.ui_requests ?? [],
         error: null,
       };
@@ -98,6 +102,8 @@ export function reduceBrowser(state: BrowserState, update: BrowserUpdate): Brows
     }
     case "browser.engine.state":
       return { ...state, engine: update.engine };
+    case "browser.signin.state":
+      return { ...state, signinOpen: update.open };
     case "browser.ui.request": {
       const others = state.uiRequests.filter((r) => r.request_id !== update.request.request_id);
       return { ...state, uiRequests: [...others, update.request] };

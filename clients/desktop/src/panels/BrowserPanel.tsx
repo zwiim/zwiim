@@ -106,6 +106,19 @@ export function BrowserPanel({
   // Clearing a profile is the Mac's alone, from revision 68.
   const remote = useRemoteHost();
   const canClear = useHost((s) => !remote && (s.connection.compat?.hostRevision ?? 0) >= BROWSER_PROFILE_REVISION);
+  // A chat in a repository with its own profile has no sign-in window yet.
+  const [ownProfile, setOwnProfile] = useState(false);
+  useEffect(() => {
+    if (!canClear) return;
+    let gone = false;
+    controller.client.request("repository.settings.get", { workspace_id: workspaceId }).then(
+      (s) => !gone && setOwnProfile(s.values["browser.profile"] === "own"),
+      () => !gone && setOwnProfile(false),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [controller, canClear, workspaceId]);
   // The tab an element pick is armed in, and its last ended pick's seq then.
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
   // Each tab's zoom, as the page is drawn here; it lasts while the window does.
@@ -361,6 +374,10 @@ export function BrowserPanel({
             print: () => void print(tab),
             downloads: () => setDownloadsOf(tab),
             clearProfile: canClear ? (scope) => setClearing({ tab, scope }) : null,
+            signIn:
+              canClear && (tab.owner.kind === "personal" || !ownProfile) && !browser.signinOpen
+                ? () => void run(() => controller.openBrowserSignIn(tab.tab_id))
+                : null,
           }}
         />
       )}
@@ -437,6 +454,8 @@ export function BrowserPanel({
             {finding && <FindBar key={tab.tab_id} find={find} onClose={stopFinding} />}
             <EngineNotice
               engine={browser.engine}
+              signingIn={browser.signinOpen}
+              onCancelSignIn={() => run(() => controller.cancelBrowserSignIn())}
               tab={tab}
               onReset={() => run(() => controller.resetBrowserEngine())}
               onReload={() => run(() => controller.browserTabHistory(tab.tab_id, "reload"))}
@@ -482,15 +501,30 @@ function Notice({ children }: { children: React.ReactNode }) {
 /** What stands in for the page while the engine or the tab cannot show it. */
 function EngineNotice({
   engine,
+  signingIn,
+  onCancelSignIn,
   tab,
   onReset,
   onReload,
 }: {
   engine: BrowserEngine | null;
+  /** The Google sign-in window has the browser's profile. */
+  signingIn: boolean;
+  onCancelSignIn(): void;
   tab: BrowserTab;
   onReset(): void;
   onReload(): void;
 }) {
+  if (signingIn) {
+    return (
+      <Notice>
+        <span>Signing in to Google in another window… Close it when you&apos;re done.</span>
+        <Button size="xs" variant="secondary" onClick={onCancelSignIn}>
+          Cancel
+        </Button>
+      </Notice>
+    );
+  }
   if (engine?.state === "failed") {
     return (
       <Notice>

@@ -73,6 +73,8 @@ struct Inner {
     control: Option<mpsc::UnboundedSender<Control>>,
     exits: VecDeque<Instant>,
     generation: u64,
+    /// Turns true once the running engine's process is gone.
+    gone: Option<watch::Receiver<bool>>,
 }
 
 pub struct EngineManager {
@@ -91,6 +93,7 @@ impl EngineManager {
                 control: None,
                 exits: VecDeque::new(),
                 generation: 0,
+                gone: None,
             }),
             state: watch::channel(EngineState::Stopped).0,
         })
@@ -158,6 +161,17 @@ impl EngineManager {
         self.state.send_replace(EngineState::Stopped);
     }
 
+    /// Close the engine like [`Self::stop`], and return once its process
+    /// is gone, so another may open its profile.
+    pub async fn stop_and_wait(&self) {
+        let gone = self.inner.lock().await.gone.take();
+        self.stop().await;
+        if let Some(mut gone) = gone {
+            // At most the close grace, then the kill.
+            let _ = tokio::time::timeout(CLOSE_GRACE * 2, gone.wait_for(|g| *g)).await;
+        }
+    }
+
     /// Restart a running engine that does not answer within 3 s.
     pub async fn check(&self) {
         let (cdp, control) = {
@@ -196,14 +210,16 @@ impl EngineManager {
         inner.generation += 1;
         let cdp = running.cdp.clone();
         let (control, rx) = mpsc::unbounded_channel();
+        let (gone_tx, gone_rx) = watch::channel(false);
         inner.cdp = Some(cdp.clone());
         inner.pid = running.pid;
         inner.control = Some(control.clone());
+        inner.gone = Some(gone_rx);
         self.state.send_replace(EngineState::Running {
             version: running.version.clone(),
             generation: inner.generation,
         });
-        tokio::spawn(self.clone().watch(running, rx, control));
+        tokio::spawn(self.clone().watch(running, rx, control, gone_tx));
         Ok(cdp)
     }
 
@@ -214,6 +230,7 @@ impl EngineManager {
         running: Running,
         mut rx: mpsc::UnboundedReceiver<Control>,
         me: mpsc::UnboundedSender<Control>,
+        gone: watch::Sender<bool>,
     ) -> BoxFuture<'static, ()> {
         async move {
         let Running {
@@ -232,6 +249,7 @@ impl EngineManager {
         };
         // Kills the process if it is still there.
         drop(exited);
+        let _ = gone.send(true);
         if !unexpected {
             return;
         }
@@ -438,6 +456,18 @@ mod tests {
         m.reset().await;
         m.cdp().await.unwrap();
         assert_eq!(fakes.starts.load(Ordering::SeqCst), 6);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_can_wait_for_the_engine_to_be_gone() {
+        let fakes = Arc::new(Fakes::default());
+        let m = manager(fakes.clone());
+        m.cdp().await.unwrap();
+        // The fake never exits on its own: the wait ends with the kill.
+        m.stop_and_wait().await;
+        assert_eq!(*m.state().borrow(), EngineState::Stopped);
+        // Nothing running: nothing to wait for.
+        m.stop_and_wait().await;
     }
 
     #[tokio::test(start_paused = true)]

@@ -793,6 +793,38 @@ describe("browser panel", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("opens the Google sign-in window, and pauses the tab until it closes or is called off", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": null } });
+    t.handlers["browser.signin.open"] = () => ({});
+    t.handlers["browser.signin.cancel"] = () => ({});
+    await mount(t, [tab("a")]);
+    more();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sign in to Google…" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "browser.signin.open")!.params).toEqual({ tab_id: "a" });
+    await act(async () => t.frame({ type: "browser.signin.state", open: true } as never));
+    expect(screen.getByText(/Signing in to Google in another window/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(t.calls.some((c) => c.op === "browser.signin.cancel")).toBe(true);
+    await act(async () => t.frame({ type: "browser.signin.state", open: false } as never));
+    expect(screen.queryByText(/Signing in to Google in another window/)).toBeNull();
+  });
+
+  it("offers no sign-in window to a chat in a repository with its own profile", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": "own" } });
+    await mount(t, [tab("a")]);
+    more();
+    expect(screen.queryByRole("menuitem", { name: "Sign in to Google…" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Clear Google cookies…" })).toBeTruthy();
+  });
+
   it("explains an engine that could not start, and tries again", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.engine.reset"] = () => ({ engine: { state: "stopped" } });

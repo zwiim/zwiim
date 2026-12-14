@@ -78,6 +78,7 @@ describe("browser downloads", () => {
       print() {},
       downloads,
       clearProfile: null,
+      signIn: null,
     };
     const t = new FakeTransport();
     t.handlers["settings.get"] = () => ({ values: {} });

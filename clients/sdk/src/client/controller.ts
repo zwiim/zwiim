@@ -1268,6 +1268,16 @@ export class HostController {
     return this.client.request("browser.profile.clear", { tab_id, scope });
   }
 
+  /** Open the Google sign-in window for the shared profile the tab uses; the browser pauses until it closes. */
+  async openBrowserSignIn(tab_id: string): Promise<void> {
+    await this.client.request("browser.signin.open", { tab_id });
+  }
+
+  /** Close the Google sign-in window. */
+  async cancelBrowserSignIn(): Promise<void> {
+    await this.client.request("browser.signin.cancel", {});
+  }
+
   /** The finished files in the tab's downloads folder, newest first. */
   listBrowserDownloads(tab_id: string): Promise<BrowserDownloads> {
     return this.client.request("browser.downloads.list", { tab_id });
