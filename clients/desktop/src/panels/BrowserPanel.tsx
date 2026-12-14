@@ -378,7 +378,10 @@ export function BrowserPanel({
             downloads: () => setDownloadsOf(tab),
             clearProfile: canClear ? (scope) => setClearing({ tab, scope }) : null,
             signIn:
-              canClear && (tab.owner.kind === "personal" || !ownProfile) && !browser.signinOpen
+              canClear &&
+              /^https?:\/\//.test(tab.url) &&
+              (tab.owner.kind === "personal" || !ownProfile) &&
+              !browser.signinOpen
                 ? () => void run(() => controller.openBrowserSignIn(tab.tab_id))
                 : null,
           }}
@@ -396,7 +399,10 @@ export function BrowserPanel({
       {tab && <RecordingBar tabId={tab.tab_id} />}
       {browser.signinOpen && (
         <div className="text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-xs" role="status">
-          <span className="flex-1">Sign in in the Chrome for Testing window, then click Done here (or quit it with ⌘Q).</span>
+          <span className="flex-1">
+            Log in to {browser.signinSite ?? "the site"} in the window that opened. Zwiim finishes by itself once you&apos;re
+            logged in.
+          </span>
           <Button size="xs" variant="ghost" onClick={() => void run(() => controller.cancelBrowserSignIn())}>
             Cancel
           </Button>
@@ -408,6 +414,11 @@ export function BrowserPanel({
       {!browser.signinOpen && browser.signinError && (
         <p className="text-destructive border-b px-3 py-1.5 text-xs" role="alert">
           {browser.signinError}
+        </p>
+      )}
+      {!browser.signinOpen && browser.signedIn && (
+        <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
+          Signed in to {browser.signedIn}.
         </p>
       )}
       {picking && picking.tabId === tab?.tab_id && (

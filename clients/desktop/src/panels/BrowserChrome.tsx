@@ -287,7 +287,7 @@ export interface AddressMenu {
   downloads(): void;
   /** Ask to clear the profile the tab uses; null where the Mac alone may, or an older Host. */
   clearProfile: ((scope: BrowserClearScope) => void) | null;
-  /** Open the Google sign-in window; null where it can't (a phone, an older Host, a workspace's own profile, already open). */
+  /** Open a clean window to sign in to the tab's site; null where it can't (a phone, an older Host, no site, a workspace's own profile, already open). */
   signIn: (() => void) | null;
 }
 
@@ -524,7 +524,7 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
           Save as PDF
         </MenuItem>
         <MenuItem onSelect={downloads}>Downloads…</MenuItem>
-        {signIn && <MenuItem onSelect={signIn}>Sign in to Google…</MenuItem>}
+        {signIn && <MenuItem onSelect={signIn}>Sign in to this site…</MenuItem>}
         {clearProfile && (
           <>
             <MenuItem onSelect={() => clearProfile("google")}>Clear Google cookies…</MenuItem>

@@ -210,6 +210,52 @@ mod tests {
         DbCookie { host: host.into(), name: name.into(), value: value.into(), http_only }
     }
 
+    /// A running engine on a mock keychain writes a new login cookie to its
+    /// database soon enough for the poll to see it. Point
+    /// `ZWIIM_TEST_ENGINE` at the Chrome for Testing binary.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "needs ZWIIM_TEST_ENGINE"]
+    async fn the_real_engine_writes_a_login_cookie_the_poll_sees() {
+        let binary = PathBuf::from(std::env::var_os("ZWIIM_TEST_ENGINE").expect("ZWIIM_TEST_ENGINE"));
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("signin-1");
+        let engine = crate::browser::engine::launch::spawn(&crate::browser::engine::launch::LaunchOptions {
+            binary,
+            profile_dir: profile.clone(),
+            renderer_limit: None,
+            log_file: None,
+        })
+        .unwrap();
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400;
+        engine
+            .cdp
+            .call(
+                "Storage.setCookies",
+                serde_json::json!({ "cookies": [{ "name": "auth_token", "value": "live", "domain": ".x.com", "path": "/", "secure": true, "httpOnly": true, "expires": expires }] }),
+                None,
+            )
+            .await
+            .unwrap();
+        let started = std::time::Instant::now();
+        let none = HashSet::new();
+        loop {
+            let now = read_db(&profile).unwrap();
+            if signed_in("x.com", &none, &now) {
+                assert!(now.iter().any(|c| c.value == "live"));
+                break;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(90), "never written");
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        eprintln!("seen after {:?}", started.elapsed());
+        let _ = engine.cdp.call("Browser.close", serde_json::json!({}), None).await;
+    }
+
     /// The fixture was written by Chrome for Testing 157 on a mock keychain.
     #[test]
     fn a_mock_keychain_cookie_is_decrypted() {

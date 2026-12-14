@@ -589,10 +589,11 @@ pub async fn profile_clear(
     Ok(Json(json!(cleared)))
 }
 
-/// `browser.signin.open {tab_id}` → `{}`: open the Google sign-in window
-/// for the shared profile the tab uses (design 6.5). The Mac only. While it
-/// is open the feed says `browser.signin.state {open: true}`; when it exits,
-/// its cookies move into the shared profile.
+/// `browser.signin.open {tab_id}` → `{}`: open a clean window to sign in to
+/// the tab's site, for the shared profile (design 6.5). The Mac only. While
+/// it is open the feed says `browser.signin.state {open: true, site}`; it
+/// finishes by itself once the site's login cookie appears, its cookies
+/// move into the shared profile and the tab reloads.
 pub async fn signin_open(
     Extension(state): Extension<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -1095,6 +1096,7 @@ impl BrowserFeed {
             "engine": self.sent_engine,
             "ui_requests": self.browser.ui_requests().await,
             "signin": self.browser.signing_in(),
+            "signin_site": self.browser.signin_site(),
         })
     }
 
@@ -1144,8 +1146,8 @@ impl BrowserFeed {
                         "count": count,
                         "last": { "action": last.action, "name": last.name },
                     })),
-                    Ok(BrowserEvent::SignIn { open, error }) => {
-                        let mut frame = json!({ "type": "browser.signin.state", "open": open });
+                    Ok(BrowserEvent::SignIn { open, site, error }) => {
+                        let mut frame = json!({ "type": "browser.signin.state", "open": open, "site": site });
                         if let Some(error) = error {
                             frame["error"] = json!(scrub_paths(&error));
                         }

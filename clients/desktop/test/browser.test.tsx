@@ -793,7 +793,7 @@ describe("browser panel", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("opens the Google sign-in window, says so while it is open, and calls it off", async () => {
+  it("opens a sign-in window for the tab's site, says so while it is open, and says when it is signed in", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
     t.handlers["browser.view.close"] = () => ({});
@@ -802,21 +802,26 @@ describe("browser panel", () => {
     t.handlers["browser.signin.cancel"] = () => ({});
     await mount(t, [tab("a")]);
     more();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Sign in to Google…" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sign in to this site…" }));
     await tick();
     expect(t.calls.find((c) => c.op === "browser.signin.open")!.params).toEqual({ tab_id: "a" });
     t.handlers["browser.signin.done"] = () => ({});
-    await act(async () => t.frame({ type: "browser.signin.state", open: true } as never));
-    expect(screen.getByText(/then click Done here \(or quit it with ⌘Q\)/)).toBeTruthy();
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com" } as never));
+    expect(
+      screen.getByText("Log in to x.com in the window that opened. Zwiim finishes by itself once you're logged in."),
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await tick();
     expect(t.calls.some((c) => c.op === "browser.signin.done")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await tick();
     expect(t.calls.some((c) => c.op === "browser.signin.cancel")).toBe(true);
-    await act(async () => t.frame({ type: "browser.signin.state", open: false, error: "The Google sign-in could not be brought into the browser: x" } as never));
-    expect(screen.queryByText(/then click Done here/)).toBeNull();
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, error: "Signing in to x.com could not be brought into the browser: x" } as never));
+    expect(screen.queryByText(/in the window that opened/)).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("could not be brought into the browser");
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com" } as never));
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, site: "x.com" } as never));
+    expect(screen.getByText("Signed in to x.com.")).toBeTruthy();
   });
 
   it("offers no sign-in window to a chat in a repository with its own profile", async () => {
@@ -826,7 +831,7 @@ describe("browser panel", () => {
     t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": "own" } });
     await mount(t, [tab("a")]);
     more();
-    expect(screen.queryByRole("menuitem", { name: "Sign in to Google…" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Sign in to this site…" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Clear Google cookies…" })).toBeTruthy();
   });
 

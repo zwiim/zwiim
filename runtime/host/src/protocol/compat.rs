@@ -1045,14 +1045,17 @@ use serde::{Deserialize, Serialize};
 /// "all" | "google"}` → `{cookies, shared}` clears the profile the tab uses
 /// (Google's cookies only, or every cookie, the cache and its open sites'
 /// storage), on the Mac only (`permission_denied` for a paired device).
-/// `browser.signin.open {tab_id}` opens the Google sign-in window for the
-/// shared profile (`signin_unsupported` for a workspace's own) and
+/// `browser.signin.open {tab_id}` opens a clean sign-in window at the
+/// tab's site for the shared profile (`no_site` for a tab on none,
+/// `signin_unsupported` for a workspace's own), which finishes by itself
+/// once the site's login cookie appears and then reloads the tab;
 /// `browser.signin.done` quits it gracefully and brings its sign-in in,
 /// `browser.signin.cancel` kills it and takes nothing, all three the Mac
 /// only; when the window exits its cookies move into the shared profile,
 /// and the browser carries on meanwhile. The browser feed's snapshot carries
-/// `signin` (bool), and `browser.signin.state {open, error?}` says when it
-/// changes, `error` when a sign-in could not be brought in.
+/// `signin` (bool) and `signin_site`, and `browser.signin.state {open,
+/// site?, error?}` says when it changes: `site` the one signed in to (while
+/// open) or now signed in (on closing), `error` when it could not be.
 pub const PROTOCOL_REVISION: u32 = 68;
 
 /// Oldest client revision this Host serves. Raise only after a release that

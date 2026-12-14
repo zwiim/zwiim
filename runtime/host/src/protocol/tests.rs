@@ -7666,7 +7666,7 @@ async fn browser_subscribe_streams_tabs_and_the_engine() {
     ws.send_json(&json!({"op": "browser.subscribe"})).await;
     assert_eq!(
         recv(&mut ws).await,
-        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": [], "signin": false})
+        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": [], "signin": false, "signin_site": null})
     );
 
     let tab = h
@@ -8278,7 +8278,7 @@ async fn the_mac_clears_a_tabs_browser_profile() {
     assert_eq!(fake.lock().cookies[&shared].len(), 1);
 }
 
-/// The Google sign-in window is the Mac's to open and close; a device is
+/// The sign-in window is the Mac's to open and close; a device is
 /// refused, and an unknown tab is not found.
 #[tokio::test]
 async fn only_the_mac_opens_the_sign_in_window() {

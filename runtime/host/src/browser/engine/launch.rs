@@ -161,19 +161,17 @@ fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((r, w))
 }
 
-/// Where the sign-in window opens.
-pub const SIGN_IN_URL: &str = "https://accounts.google.com/";
-
 /// The sign-in window's flags (browser design 6.5): a profile of its own and
-/// nothing that lets anything drive it, so Google sees a browser no one
-/// controls. No debugging pipe or port, no automation switch.
-pub fn window_args(profile_dir: &Path) -> Vec<String> {
+/// nothing that lets anything drive it, so the site sees a browser no one
+/// controls, opened at `url`. No debugging pipe or port, no automation
+/// switch.
+pub fn window_args(profile_dir: &Path, url: &str) -> Vec<String> {
     vec![
         format!("--user-data-dir={}", profile_dir.display()),
         "--use-mock-keychain".into(),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
-        SIGN_IN_URL.into(),
+        url.into(),
     ]
 }
 
@@ -242,9 +240,9 @@ pub async fn quit_window(pid: u32) -> bool {
 /// Open the engine's binary as a visible browser window on `profile_dir`,
 /// for a person to sign in to Google in. The Host only waits for it to
 /// exit, or kills it on Cancel.
-pub fn spawn_window(binary: &Path, profile_dir: &Path) -> io::Result<Child> {
+pub fn spawn_window(binary: &Path, profile_dir: &Path, url: &str) -> io::Result<Child> {
     crate::process::tokio_command(binary)
-        .args(window_args(profile_dir))
+        .args(window_args(profile_dir, url))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -290,7 +288,7 @@ mod tests {
 
     #[test]
     fn the_sign_in_window_has_no_way_in_for_automation() {
-        let args = window_args(Path::new("/data/browser/profile"));
+        let args = window_args(Path::new("/data/browser/profile"), "https://x.com/");
         assert_eq!(
             args,
             [
@@ -298,7 +296,7 @@ mod tests {
                 "--use-mock-keychain",
                 "--no-first-run",
                 "--no-default-browser-check",
-                "https://accounts.google.com/",
+                "https://x.com/",
             ]
         );
         assert!(!args

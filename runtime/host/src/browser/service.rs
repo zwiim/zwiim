@@ -141,9 +141,15 @@ pub enum BrowserEvent {
     AgentWorking { tab_id: String },
     /// A page's context menu was asked for (design 9).
     Menu(PageMenu),
-    /// The Google sign-in window opened (`true`) or closed (design 6.5);
+    /// The sign-in window opened (`true`) or closed (design 6.5);
     /// on closing, why its sign-in could not be brought in, if it could not.
-    SignIn { open: bool, error: Option<String> },
+    SignIn {
+        open: bool,
+        /// The site: while open, the one signed in to; on closing, the one
+        /// now signed in, if it was.
+        site: Option<String>,
+        error: Option<String>,
+    },
     /// A tab's page began a download, under the page's file name.
     Download {
         tab_id: String,
@@ -707,8 +713,10 @@ pub struct BrowserService {
     /// Finished downloads, by guid, still being given the page's name: not
     /// listed until then. One whose rename failed lists under its guid.
     renaming: Arc<std::sync::Mutex<HashSet<String>>>,
-    /// Opens the Google sign-in window, once the Host names it.
+    /// Opens the sign-in window, once the Host names it.
     signin_window: std::sync::OnceLock<super::engine::SignInFn>,
+    /// The site the open sign-in window signs in to.
+    signin_site: std::sync::Mutex<Option<String>>,
     /// Serializes every read-and-write of the shared jar.
     jar_lock: tokio::sync::Mutex<()>,
     /// While the sign-in window is open: what ends it, on Done or Cancel.
@@ -784,6 +792,7 @@ impl BrowserService {
             renaming: Arc::default(),
             signin_window: std::sync::OnceLock::new(),
             jar_lock: tokio::sync::Mutex::new(()),
+            signin_site: std::sync::Mutex::new(None),
             signin: std::sync::Mutex::new(None),
         });
         tokio::spawn(follow_engine(Arc::downgrade(&service), state));
@@ -3621,23 +3630,39 @@ impl BrowserService {
         let _ = self.signin_window.set(tools);
     }
 
-    /// Whether the Google sign-in window is open.
+    /// Whether the sign-in window is open.
     pub fn signing_in(&self) -> bool {
         self.signin.lock().unwrap().is_some()
     }
 
-    /// Open the Google sign-in window for the shared profile tab `tab_id`
-    /// uses (design 6.5): the engine's binary, visible, on a new profile of
-    /// its own that nothing drives. The browser carries on meanwhile. When
-    /// the window ends (Done, or the person quits it), its cookies are read
-    /// from that profile, set into the shared context and saved; only then
-    /// is the profile deleted.
+    /// The site the open sign-in window signs in to.
+    pub fn signin_site(&self) -> Option<String> {
+        self.signin_site.lock().unwrap().clone()
+    }
+
+    /// Open the sign-in window for the site of tab `tab_id`, in the shared
+    /// profile (design 6.5): the engine's binary, visible, at the root of the
+    /// tab's site, on a new profile of its own that nothing drives. The
+    /// browser carries on meanwhile. The window's cookies are read every
+    /// few seconds, and once the site holds a login cookie the window is
+    /// quit as ⌘Q does; quitting it, or Done, ends it too. Its cookies then
+    /// go into the shared context and jar, the profile is deleted and the
+    /// tab reloads. After `timeout` it is called off.
     pub async fn open_signin(&self, tab_id: &str) -> Result<(), BrowserError> {
-        let owner = self.tab(tab_id).await.ok_or_else(|| not_found(tab_id))?.owner;
-        if !self.shares_profile(&owner).await {
+        let tab = self.tab(tab_id).await.ok_or_else(|| not_found(tab_id))?;
+        let page = url::Url::parse(&tab.url)
+            .ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+            .ok_or_else(|| BrowserError {
+                code: "no_site",
+                message: "This tab is on no site to sign in to; open the site first.".into(),
+            })?;
+        let site = super::signin_watch::site_of(page.host_str().unwrap_or_default());
+        let start = format!("{}/", page.origin().ascii_serialization());
+        if !self.shares_profile(&tab.owner).await {
             return Err(BrowserError {
                 code: "signin_unsupported",
-                message: "Signing in to Google in a window works for the shared browser profile only.".into(),
+                message: "Signing in in a window works for the shared browser profile only.".into(),
             });
         }
         let tools = self.signin_window.get().cloned().ok_or_else(|| BrowserError {
@@ -3653,8 +3678,7 @@ impl BrowserService {
             *signin = Some(Some(end));
         }
         let opened = new_signin_dir(&tools.root).and_then(|dir| {
-            let child = (tools.window)(&dir);
-            match child {
+            match (tools.window)(&dir, &start) {
                 Ok(child) => Ok((dir, child)),
                 Err(e) => {
                     remove_signin_dir(&dir);
@@ -3669,57 +3693,56 @@ impl BrowserService {
                 return Err(engine_error(format!("The sign-in window could not open: {e}")));
             }
         };
-        self.emit(BrowserEvent::SignIn { open: true, error: None });
+        *self.signin_site.lock().unwrap() = Some(site.clone());
+        self.emit(BrowserEvent::SignIn { open: true, site: Some(site.clone()), error: None });
         let me = self.me.clone();
+        let tab_id = tab_id.to_string();
         tokio::spawn(async move {
-            let finished = tokio::select! {
-                _ = child.wait() => true,
-                end = ended => match end {
-                    // Quit as ⌘Q does, so Chrome writes its cookies out;
-                    // SIGTERM, then a kill, only if it will not.
-                    Ok(SignInEnd::Done) => {
-                        if let Some(pid) = child.id() {
-                            if !(tools.quit)(pid).await {
-                                // SAFETY: signalling the window this service started.
-                                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-                            }
-                        }
-                        if tokio::time::timeout(SIGNIN_QUIT, child.wait()).await.is_err() {
-                            let _ = child.kill().await;
-                        }
-                        true
-                    }
-                    Ok(SignInEnd::Cancel) | Err(_) => {
-                        let _ = child.kill().await;
-                        false
-                    }
-                },
-            };
+            let outcome = watch_signin(&tools, &dir, &site, &mut child, ended).await;
             let Some(service) = me.upgrade() else {
                 return;
             };
-            let taken = if finished {
-                match (tools.read_cookies)(dir.clone()).await {
-                    Ok(cookies) => service.take_signin(cookies).await,
+            let taken = match outcome {
+                SignInOutcome::Finished => match (tools.read_cookies)(dir.clone()).await {
+                    Ok(cookies) => service.take_signin(cookies).await.map(|()| true),
                     Err(e) => Err(e),
+                },
+                SignInOutcome::Cancelled => Ok(false),
+                SignInOutcome::TimedOut => {
+                    Err("the window was open 15 minutes, so it was closed".to_string())
                 }
-            } else {
-                Ok(())
             };
-            let error = match taken {
-                Ok(()) => {
+            let error = match &taken {
+                Ok(_) => {
                     let gone = dir.clone();
                     let _ = tokio::task::spawn_blocking(move || remove_signin_dir(&gone)).await;
                     None
                 }
+                Err(e) if matches!(outcome, SignInOutcome::TimedOut) => {
+                    let gone = dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || remove_signin_dir(&gone)).await;
+                    Some(format!("Signing in to {site} was called off: {e}."))
+                }
                 // Kept, so nothing is lost; the next Host start sweeps it.
                 Err(e) => {
-                    tracing::warn!(error = %e, "could not bring the Google sign-in into the browser");
-                    Some(format!("The Google sign-in could not be brought into the browser: {e}"))
+                    tracing::warn!(error = %e, "could not bring the sign-in into the browser");
+                    Some(format!("Signing in to {site} could not be brought into the browser: {e}"))
                 }
             };
             *service.signin.lock().unwrap() = None;
-            service.emit(BrowserEvent::SignIn { open: false, error });
+            *service.signin_site.lock().unwrap() = None;
+            let signed_in = matches!(taken, Ok(true));
+            service.emit(BrowserEvent::SignIn {
+                open: false,
+                site: signed_in.then(|| site.clone()),
+                error,
+            });
+            // The person sees the page signed in.
+            if signed_in {
+                if let Err(e) = service.navigate(&tab_id, Navigation::Reload).await {
+                    tracing::debug!(code = e.code, "could not reload the tab after signing in");
+                }
+            }
         });
         Ok(())
     }
@@ -4177,6 +4200,80 @@ impl BrowserService {
             tracing::warn!(error = %e, "could not restore browser tabs after an engine restart");
         }
     }
+}
+
+/// How a sign-in window ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignInOutcome {
+    /// Signed in (seen in its cookies), quit by the person, or Done: take
+    /// its sign-in.
+    Finished,
+    Cancelled,
+    TimedOut,
+}
+
+/// Wait for the sign-in window on `dir` to end: its cookies read every
+/// `tools.poll` until `site` holds a login cookie, then one more read for
+/// them to settle, and it is quit as ⌘Q does. Done quits it the same way,
+/// Cancel and the timeout kill it.
+async fn watch_signin(
+    tools: &super::engine::SignInTools,
+    dir: &std::path::Path,
+    site: &str,
+    child: &mut tokio::process::Child,
+    mut ended: tokio::sync::oneshot::Receiver<SignInEnd>,
+) -> SignInOutcome {
+    let read = |dir: std::path::PathBuf| {
+        let watch = tools.watch.clone();
+        async move {
+            tokio::task::spawn_blocking(move || watch(&dir))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+        }
+    };
+    let before = super::signin_watch::baseline(&read(dir.to_path_buf()).await);
+    let deadline = tokio::time::sleep(tools.timeout);
+    tokio::pin!(deadline);
+    let mut seen = false;
+    let quit = loop {
+        tokio::select! {
+            _ = child.wait() => return SignInOutcome::Finished,
+            end = &mut ended => match end {
+                Ok(SignInEnd::Done) => break true,
+                Ok(SignInEnd::Cancel) | Err(_) => break false,
+            },
+            _ = &mut deadline => {
+                let _ = child.kill().await;
+                return SignInOutcome::TimedOut;
+            }
+            _ = tokio::time::sleep(tools.poll) => {
+                // Seen once: one more read, for the cookies to settle.
+                if seen {
+                    break true;
+                }
+                let now = read(dir.to_path_buf()).await;
+                seen = super::signin_watch::signed_in(site, &before, &now);
+            }
+        }
+    };
+    if !quit {
+        let _ = child.kill().await;
+        return SignInOutcome::Cancelled;
+    }
+    // Quit as ⌘Q does, so Chrome writes its cookies out; SIGTERM, then a
+    // kill, only if it will not.
+    if let Some(pid) = child.id() {
+        if !(tools.quit)(pid).await {
+            // SAFETY: signalling the window this service started.
+            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        }
+    }
+    if tokio::time::timeout(SIGNIN_QUIT, child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+    SignInOutcome::Finished
 }
 
 /// How the sign-in window is ended from Zwiim.
@@ -6584,18 +6681,31 @@ mod tests {
         assert_eq!(login.load().unwrap(), snapshot::Contents::default());
     }
 
-    /// Sign-in tools whose window is `sleep 30` and whose reader answers
-    /// `cookies`, recording each profile they were given.
-    fn signin_tools(
-        root: &std::path::Path,
-        cookies: Result<Vec<Value>, String>,
-    ) -> (super::super::engine::SignInFn, Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>) {
+    use super::super::signin_watch::DbCookie;
+
+    /// A fake sign-in window: `sleep 30`, whose profile's cookies are
+    /// `watched`, and whose reader answers `cookies`.
+    struct Window {
+        tools: super::super::engine::SignInFn,
+        /// Each profile it was given: on opening, then on reading.
+        seen: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
+        urls: Arc<std::sync::Mutex<Vec<String>>>,
+        watched: Arc<std::sync::Mutex<Vec<DbCookie>>>,
+        quits: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    fn window(root: &std::path::Path, cookies: Result<Vec<Value>, String>, timeout: Duration) -> Window {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (windows, reads) = (seen.clone(), seen.clone());
+        let urls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let watched = Arc::new(std::sync::Mutex::new(Vec::<DbCookie>::new()));
+        let quits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (windows, reads, opened, db, quit) =
+            (seen.clone(), seen.clone(), urls.clone(), watched.clone(), quits.clone());
         let tools = super::super::engine::SignInTools {
             root: root.to_path_buf(),
-            window: Arc::new(move |dir| {
+            window: Arc::new(move |dir, url| {
                 windows.lock().unwrap().push(dir.to_path_buf());
+                opened.lock().unwrap().push(url.to_string());
                 let child = crate::process::tokio_command(std::path::Path::new("/bin/sleep"))
                     .arg("30")
                     .kill_on_drop(true)
@@ -6604,9 +6714,13 @@ mod tests {
                 std::fs::write(dir.join("pid"), child.id().unwrap().to_string())?;
                 Ok(child)
             }),
+            watch: Arc::new(move |_| Ok(db.lock().unwrap().clone())),
+            poll: Duration::from_millis(20),
+            timeout,
             // Quits as ⌘Q would: here, the `sleep` ends.
-            quit: Arc::new(|pid| {
+            quit: Arc::new(move |pid| {
                 use futures::FutureExt;
+                quit.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 // SAFETY: signalling the process this test started.
                 let asked = unsafe { libc::kill(pid as i32, libc::SIGTERM) } == 0;
                 async move { asked }.boxed()
@@ -6623,15 +6737,20 @@ mod tests {
                 .boxed()
             }),
         };
-        (Arc::new(tools), seen)
+        Window { tools: Arc::new(tools), seen, urls, watched, quits }
     }
 
-    /// Waits for the sign-in window to end; why it failed, if it did.
-    async fn signin_ended(events: &mut broadcast::Receiver<BrowserEvent>) -> Option<String> {
+    const LONG: Duration = Duration::from_secs(600);
+
+    /// Waits for the sign-in window to end: the site now signed in to, and
+    /// why it failed.
+    async fn signin_ended(
+        events: &mut broadcast::Receiver<BrowserEvent>,
+    ) -> (Option<String>, Option<String>) {
         tokio::time::timeout(Duration::from_secs(20), async {
             loop {
-                if let Ok(BrowserEvent::SignIn { open: false, error }) = events.recv().await {
-                    return error;
+                if let Ok(BrowserEvent::SignIn { open: false, site, error }) = events.recv().await {
+                    return (site, error);
                 }
             }
         })
@@ -6639,80 +6758,135 @@ mod tests {
         .expect("the sign-in window closes")
     }
 
-    /// The Google sign-in window runs on a profile of its own while the
-    /// browser carries on; when it exits, a reader on that profile hands its
-    /// cookies to the shared context and jar, and the profile is deleted.
+    fn x_login() -> Value {
+        json!({ "name": "auth_token", "value": "t", "domain": ".x.com", "path": "/",
+            "expires": 1_900_000_000.0, "size": 4, "session": false, "httpOnly": true,
+            "partitionKey": { "topLevelSite": "https://x.com", "hasCrossSiteAncestor": false } })
+    }
+
+    /// The window opens at the tab's site; once its cookies show a login it
+    /// is quit by itself, its cookies go into the shared context and jar,
+    /// its profile is deleted and the tab reloads.
     #[tokio::test]
-    async fn the_sign_in_window_hands_its_cookies_to_the_shared_profile() {
+    async fn the_sign_in_window_finishes_by_itself_once_logged_in() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("signin");
         let fake = FakeEngine::default();
         let svc = start_with_personal(&fake, &dir).await;
-        let tab = svc.open(TabOwner::Personal, None).await.unwrap();
-        let google = json!({ "name": "SID", "value": "g", "domain": ".google.com", "path": "/",
-            "expires": 1_900_000_000.0, "size": 4, "session": false,
-            "partitionKey": { "topLevelSite": "https://google.com", "hasCrossSiteAncestor": false } });
-        let (tools, seen) = signin_tools(&root, Ok(vec![google]));
-        svc.keep_signin(tools);
+        let tab = svc.open(TabOwner::Personal, Some("https://x.com/i/flow/login")).await.unwrap();
+        let w = window(&root, Ok(vec![x_login()]), LONG);
+        svc.keep_signin(w.tools.clone());
         let mut events = svc.subscribe();
 
         svc.open_signin(&tab.id).await.unwrap();
         assert!(svc.signing_in());
-        let profile = seen.lock().unwrap()[0].clone();
+        assert_eq!(svc.signin_site().as_deref(), Some("x.com"));
+        assert_eq!(w.urls.lock().unwrap().as_slice(), ["https://x.com/"]);
+        let profile = w.seen.lock().unwrap()[0].clone();
         assert!(profile.starts_with(&root));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777, 0o700);
         }
-        // The browser carries on meanwhile.
-        assert!(!svc.tab(&tab.id).await.unwrap().discarded);
+        // The browser carries on meanwhile; asking again changes nothing.
         svc.open(session("s1"), None).await.unwrap();
-        // Asking again changes nothing.
         svc.open_signin(&tab.id).await.unwrap();
-        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(w.seen.lock().unwrap().len(), 1);
+        let reloads = fake.calls("Page.reload").len();
 
-        // Done: the window is asked to quit, and its sign-in comes in.
-        svc.finish_signin();
-        assert_eq!(signin_ended(&mut events).await, None);
-        assert_eq!(seen.lock().unwrap().as_slice(), [profile.clone(), profile.clone()]);
+        // The person logs in: X's login cookie appears in the window.
+        w.watched.lock().unwrap().push(DbCookie {
+            host: ".x.com".into(),
+            name: "auth_token".into(),
+            value: "t".into(),
+            http_only: true,
+        });
+        assert_eq!(signin_ended(&mut events).await, (Some("x.com".into()), None));
+        assert_eq!(w.quits.load(std::sync::atomic::Ordering::SeqCst), 1, "quit as ⌘Q does");
+        assert_eq!(w.seen.lock().unwrap().as_slice(), [profile.clone(), profile.clone()]);
         assert!(!profile.exists(), "its profile is deleted");
         let shared = shared_ctx(&svc).await;
-        let set = jar(&fake, &shared);
-        assert_eq!(set, pairs(&[(".google.com", "g")]));
-        let kept = &fake.lock().cookies[&shared][0];
+        assert_eq!(jar(&fake, &shared), pairs(&[(".x.com", "t")]));
+        let kept = fake.lock().cookies[&shared][0].clone();
         assert!(kept.get("size").is_none() && kept.get("session").is_none(), "read-only fields go");
-        assert_eq!(kept["partitionKey"]["topLevelSite"], "https://google.com");
-        assert_eq!(saved(&dir), pairs(&[(".google.com", "g")]));
+        assert_eq!(kept["partitionKey"]["topLevelSite"], "https://x.com");
+        assert_eq!(saved(&dir), pairs(&[(".x.com", "t")]));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fake.calls("Page.reload").len() == reloads {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the tab reloads");
     }
 
-    /// Cancel closes the window and takes nothing; the next Host sweeps any
-    /// profile a sign-in left.
+    /// Done quits it the same way, and the person quitting it (⌘Q) ends it
+    /// too: either way its sign-in comes in.
     #[tokio::test]
-    async fn a_cancelled_sign_in_takes_nothing_and_leftovers_are_swept() {
+    async fn done_or_quitting_the_window_finishes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("signin");
+        let fake = FakeEngine::default();
+        let svc = start_with_personal(&fake, &dir).await;
+        let tab = svc.open(TabOwner::Personal, Some("https://app.example/")).await.unwrap();
+        let w = window(&root, Ok(vec![cookie("sid", "s", "app.example")]), LONG);
+        svc.keep_signin(w.tools.clone());
+        let mut events = svc.subscribe();
+
+        svc.open_signin(&tab.id).await.unwrap();
+        svc.finish_signin();
+        assert_eq!(signin_ended(&mut events).await, (Some("app.example".into()), None));
+        assert_eq!(w.quits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        svc.open_signin(&tab.id).await.unwrap();
+        let profile = w.seen.lock().unwrap().last().unwrap().clone();
+        let pid: i32 = std::fs::read_to_string(profile.join("pid")).unwrap().parse().unwrap();
+        // SAFETY: signalling the process this test started.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        assert_eq!(signin_ended(&mut events).await, (Some("app.example".into()), None));
+        assert!(!profile.exists());
+    }
+
+    /// Cancel kills it and takes nothing; so does the timeout, which says
+    /// so. Both delete its profile; the next Host sweeps any left.
+    #[tokio::test]
+    async fn cancel_and_the_timeout_take_nothing_and_leftovers_are_swept() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("signin");
         std::fs::create_dir_all(root.join("signin-left-behind/Default")).unwrap();
         std::fs::create_dir_all(root.join("other")).unwrap();
         let fake = FakeEngine::default();
         let svc = start_with_personal(&fake, &dir).await;
-        let tab = svc.open(TabOwner::Personal, None).await.unwrap();
-        let (tools, seen) = signin_tools(&root, Ok(vec![cookie("SID", "g", ".google.com")]));
-        svc.keep_signin(tools);
+        let tab = svc.open(TabOwner::Personal, Some("https://x.com/")).await.unwrap();
+        let w = window(&root, Ok(vec![x_login()]), LONG);
+        svc.keep_signin(w.tools.clone());
         assert!(!root.join("signin-left-behind").exists());
         assert!(root.join("other").exists(), "only sign-in profiles go");
         let mut events = svc.subscribe();
 
         svc.open_signin(&tab.id).await.unwrap();
-        let profile = seen.lock().unwrap()[0].clone();
+        let profile = w.seen.lock().unwrap()[0].clone();
         svc.cancel_signin();
-        assert_eq!(signin_ended(&mut events).await, None);
-        assert_eq!(seen.lock().unwrap().len(), 1, "nothing is read");
+        assert_eq!(signin_ended(&mut events).await, (None, None));
+        assert_eq!(w.seen.lock().unwrap().len(), 1, "nothing is read");
         assert!(!profile.exists());
         assert!(jar(&fake, &shared_ctx(&svc).await).is_empty());
+
+        let svc = start_with_personal(&FakeEngine::default(), &dir).await;
+        let tab = svc.open(TabOwner::Personal, Some("https://x.com/")).await.unwrap();
+        let w = window(&root, Ok(vec![x_login()]), Duration::from_millis(200));
+        svc.keep_signin(w.tools.clone());
+        let mut events = svc.subscribe();
+        svc.open_signin(&tab.id).await.unwrap();
+        let profile = w.seen.lock().unwrap()[0].clone();
+        let (site, error) = signin_ended(&mut events).await;
+        assert_eq!(site, None);
+        assert!(error.unwrap().contains("called off"));
+        assert!(!profile.exists());
+        assert_eq!(w.seen.lock().unwrap().len(), 1, "nothing is read");
     }
 
-    /// The person quits the window themselves (⌘Q): the sign-in comes in.
     /// One that cannot be brought in keeps its profile for the next start
     /// and says why.
     #[tokio::test]
@@ -6721,17 +6895,16 @@ mod tests {
         let root = dir.path().join("signin");
         let fake = FakeEngine::default();
         let svc = start_with_personal(&fake, &dir).await;
-        let tab = svc.open(TabOwner::Personal, None).await.unwrap();
-        let (tools, seen) = signin_tools(&root, Err("no cookies to read".into()));
-        svc.keep_signin(tools);
+        let tab = svc.open(TabOwner::Personal, Some("https://x.com/")).await.unwrap();
+        let w = window(&root, Err("no cookies to read".into()), LONG);
+        svc.keep_signin(w.tools.clone());
         let mut events = svc.subscribe();
         svc.open_signin(&tab.id).await.unwrap();
-        let profile = seen.lock().unwrap()[0].clone();
-        let pid: i32 = std::fs::read_to_string(profile.join("pid")).unwrap().parse().unwrap();
-        // SAFETY: signalling the process this test started.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-        let error = signin_ended(&mut events).await.expect("it says why");
-        assert!(error.contains("no cookies to read"), "{error}");
+        let profile = w.seen.lock().unwrap()[0].clone();
+        svc.finish_signin();
+        let (site, error) = signin_ended(&mut events).await;
+        assert_eq!(site, None);
+        assert!(error.unwrap().contains("no cookies to read"));
         assert!(profile.is_dir(), "kept, so nothing is lost");
         assert!(!svc.signing_in());
     }
@@ -6746,26 +6919,25 @@ mod tests {
         assert_eq!(super::cache_mirror(home, std::path::Path::new("/tmp/zwiim/signin-1")), None);
     }
 
-    /// A workspace's own profile has no sign-in window in this version, and
-    /// a window that cannot open leaves nothing behind.
+    /// A workspace's own profile has no sign-in window in this version, a
+    /// tab on no site has nothing to sign in to, and a window that cannot
+    /// open leaves nothing behind.
     #[tokio::test]
-    async fn the_sign_in_window_is_for_the_shared_profile_only() {
+    async fn the_sign_in_window_is_for_a_site_in_the_shared_profile() {
         let fake = FakeEngine::default();
         let db = fresh_in_memory_db().await;
         let dir = tempfile::tempdir().unwrap();
         let (_, mine) = workspace_chat(&db, dir.path(), "own", true).await;
         let svc = service(&fake, &db.conn).await;
-        let tab = svc.open(session(&mine), None).await.unwrap();
+        let tab = svc.open(session(&mine), Some("https://x.com/")).await.unwrap();
         let root = dir.path().join("signin");
-        svc.keep_signin(Arc::new(super::super::engine::SignInTools {
-            root: root.clone(),
-            window: Arc::new(|_| Err(std::io::Error::other("never"))),
-            quit: Arc::new(|_| unreachable!()),
-            read_cookies: Arc::new(|_| unreachable!()),
-        }));
+        let mut w = window(&root, Ok(Vec::new()), LONG);
+        Arc::get_mut(&mut w.tools).unwrap().window = Arc::new(|_, _| Err(std::io::Error::other("never")));
+        svc.keep_signin(w.tools.clone());
         assert_eq!(svc.open_signin(&tab.id).await.unwrap_err().code, "signin_unsupported");
-        assert!(!svc.signing_in());
-        let mine = svc.open(TabOwner::Personal, None).await.unwrap();
+        let blank = svc.open(TabOwner::Personal, None).await.unwrap();
+        assert_eq!(svc.open_signin(&blank.id).await.unwrap_err().code, "no_site");
+        let mine = svc.open(TabOwner::Personal, Some("https://x.com/")).await.unwrap();
         assert_eq!(svc.open_signin(&mine.id).await.unwrap_err().code, "engine_error");
         assert!(!svc.signing_in());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);

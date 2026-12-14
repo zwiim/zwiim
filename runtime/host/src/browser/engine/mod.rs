@@ -45,9 +45,17 @@ pub fn browser_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// it left there.
 pub struct SignInTools {
     pub root: std::path::PathBuf,
+    /// Open the window on a profile, at a page.
     pub window: std::sync::Arc<
-        dyn Fn(&std::path::Path) -> std::io::Result<tokio::process::Child> + Send + Sync,
+        dyn Fn(&std::path::Path, &str) -> std::io::Result<tokio::process::Child> + Send + Sync,
     >,
+    /// The cookies in the window's profile now, as its database holds them.
+    pub watch: std::sync::Arc<
+        dyn Fn(&std::path::Path) -> Result<Vec<super::signin_watch::DbCookie>, String> + Send + Sync,
+    >,
+    /// How often the profile is read, and how long the window may stay open.
+    pub poll: std::time::Duration,
+    pub timeout: std::time::Duration,
     /// Ask the window with this process id to quit as ⌘Q does; whether
     /// it was asked.
     pub quit: std::sync::Arc<
@@ -64,6 +72,11 @@ pub struct SignInTools {
 
 pub type SignInFn = std::sync::Arc<SignInTools>;
 
+/// How often the sign-in window's cookies are read.
+pub const SIGNIN_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long the sign-in window may stay open before it is called off.
+pub const SIGNIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// The Host's sign-in window: the installed engine's binary, on a profile
 /// of its own under `signin_root`.
 #[cfg(unix)]
@@ -78,7 +91,10 @@ pub fn host_signin(root: std::path::PathBuf, signin_root: std::path::PathBuf) ->
     let for_window = binary.clone();
     std::sync::Arc::new(SignInTools {
         root: signin_root,
-        window: std::sync::Arc::new(move |dir| launch::spawn_window(&for_window()?, dir)),
+        window: std::sync::Arc::new(move |dir, url| launch::spawn_window(&for_window()?, dir, url)),
+        watch: std::sync::Arc::new(|dir| super::signin_watch::read_db(dir)),
+        poll: SIGNIN_POLL,
+        timeout: SIGNIN_TIMEOUT,
         quit: std::sync::Arc::new(|pid| launch::quit_window(pid).boxed()),
         read_cookies: std::sync::Arc::new(move |dir| {
             let binary = binary();

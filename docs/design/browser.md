@@ -411,38 +411,59 @@ directory can serve only one Chromium process. So persistence is ours:
    with every `shared` workspace's chats; Chrome's own on-disk profile (on a
    mock keychain) holds none of their sign-ins.
 
-### 6.5 Signing in to Google
+### 6.5 Signing in to a site
 
-Google refuses sign-in in any browser a debugger drives, and accepts Chrome
-for Testing with none. Cookies a person signs in with there, copied into a
-fresh engine's own context, keep Google Account, Gmail and YouTube signed in
-(trial `copy-check.mjs`, 50 cookies, December 2026). So the ⋯ menu's Sign in
-to Google… (`browser.signin.open {tab_id}`, the Mac only, shared profile only
-in this version) does this, while the engine and agents carry on:
+Google refuses sign-in in any browser a debugger drives, and X answers "We've
+temporarily limited your login" in the engine (live test, December 2026);
+both work in Chrome for Testing with no debugger. Cookies a person signs in
+with there, copied into a fresh engine's own context, keep the site signed
+in (trial `copy-check.mjs`: Google Account, Gmail and YouTube, 50 cookies).
+So the ⋯ menu's Sign in to this site… (`browser.signin.open {tab_id}`, the
+Mac only, a tab on an http(s) site, shared profile only in this version)
+does this, while the engine and agents carry on:
 
 1. Makes a new profile directory `browser/signin/signin-<id>` (mode 700) and
    starts the engine's binary visibly with only `--user-data-dir=<it>
    --use-mock-keychain --no-first-run --no-default-browser-check
-   https://accounts.google.com/`: no pipe, no port, no automation switch.
-   The feed says `browser.signin.state {open: true}`; the panel shows a
-   status line "Sign in in the Chrome for Testing window, then click Done
-   here (or quit it with ⌘Q)." with Done and Cancel. On macOS closing the
+   <the root of the tab's origin>`: no pipe, no port, no automation switch.
+   The feed says `browser.signin.state {open: true, site}`; the panel shows
+   "Log in to <site> in the window that opened. Zwiim finishes by itself
+   once you're logged in." with small Done and Cancel buttons.
+2. Every 2 s the Host reads a copy of the window's cookie database
+   (`Default/Network/Cookies`, read-only; `browser/signin_watch.rs`). On the
+   mock keychain the `v10` values are AES-128-CBC under PBKDF2-HMAC-SHA1 of
+   `mock_password` (salt `saltysalt`, 1003 rounds, IV of 16 spaces), with
+   the host's SHA-256 in front from database version 24; checked against a
+   fixture the real binary wrote. It is signed in once a known login cookie
+   for the site has a value (`LOGIN_COOKIES`: X/Twitter `auth_token`, Google
+   `SID` or `__Secure-1PSID`, LinkedIn `li_at`, Reddit `reddit_session`,
+   GitHub `user_session`, Facebook `c_user`, Instagram `sessionid`), or, for
+   any other site, once a cookie for the site appears with a value that was
+   not there when the window opened and looks like a session cookie
+   (HttpOnly, or a name with sess, auth, token or login in it). After one
+   more read, for the cookies to settle, the window is quit as ⌘Q does.
+   Chrome writes new cookies to its database about every 30 s (measured),
+   so this can lag a login by that much. Done does the same at once, and
+   the person quitting the window (⌘Q) ends it too. On macOS closing the
    last window leaves Chrome running, so the window's exit alone is not
-   enough: Done (`browser.signin.done`) asks it to quit as ⌘Q does (a quit
+   enough. Done and the auto-finish ask it to quit as ⌘Q does (a quit
    Apple event through `NSRunningApplication.terminate`, run by
    `osascript`), on which Chrome writes its cookies out; a SIGTERM would
    lose those not yet written, so it is only the fallback, and a kill
-   follows after 15 s. Cancel
-   (`browser.signin.cancel`) kills it with SIGKILL and takes nothing.
-2. When the window exits (Done, or ⌘Q), a short-lived engine on the same directory
+   follows after 15 s. Cancel (`browser.signin.cancel`) kills it and takes
+   nothing; after 15 minutes it is called off the same way, with an error.
+3. Once the window has exited, a short-lived engine on the same directory
    (`--headless=new --remote-debugging-pipe --use-mock-keychain`) answers
-   `Storage.getCookies` and closes. The cookies, read-only fields dropped
-   and `partitionKey` kept, go into the shared context
-   (`Storage.setCookies`) and the shared jar is saved.
-3. The directory, and the copy of its cache macOS Chrome keeps under
+   `Storage.getCookies` and closes: every attribute, `partitionKey`
+   included, as CDP reports it (rather than rebuilding them from the
+   database). The cookies, read-only fields dropped, go into the shared
+   context (`Storage.setCookies`), the shared jar is saved and the tab
+   reloads; the closing `browser.signin.state` carries the `site`, and the
+   panel says "Signed in to <site>."
+4. The directory, and the copy of its cache macOS Chrome keeps under
    `~/Library/Caches/<the same path>`, is deleted once the cookies are set
-   and the jar saved, and on Cancel. If the read, the set or the save
-   fails, the directory is kept (nothing lost) and the closing
+   and the jar saved, on Cancel and on the timeout. If the read, the set or
+   the save fails, the directory is kept (nothing lost) and the closing
    `browser.signin.state` carries `error`, which the panel shows. Every
    Host start sweeps leftover `signin-*` directories and their cache
    copies before anything else runs.
