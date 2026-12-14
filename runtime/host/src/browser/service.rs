@@ -67,8 +67,9 @@ const MOVED_MARKER: &str = "moved-to-shared-profile";
 const SAVE_PERIOD: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Once: merge every workspace's saved login (from before the shared
-/// profile) into the shared jar `jar`, the person's cookie winning where
-/// both hold one, delete them and leave a marker. Logins a workspace with
+/// profile) into the shared jar `jar`: their cookies, the person's cookie
+/// winning where both hold one; their `localStorage` is not kept, as the
+/// shared jar keeps cookies only. Then delete them and leave a marker. Logins a workspace with
 /// its own profile saves later stay its own. Anything unreadable keeps
 /// every file for the next start.
 fn migrate_logins(jar: &Snapshot) -> Result<(), snapshot::SnapshotError> {
@@ -78,27 +79,19 @@ fn migrate_logins(jar: &Snapshot) -> Result<(), snapshot::SnapshotError> {
     let logins = jar.logins();
     if !logins.is_empty() {
         let personal = jar.load()?;
-        let mut merged = snapshot::Contents::default();
+        let mut all = Vec::new();
         for login in &logins {
-            let contents = login.load()?;
-            merged.cookies.extend(contents.cookies);
-            merged.storage.extend(contents.storage);
+            all.extend(login.load()?.cookies);
         }
-        merged.cookies.extend(personal.cookies);
-        merged.storage.extend(personal.storage);
+        all.extend(personal.cookies);
         // The last of each wins: the person's come last.
         let key = |c: &Value| (c["name"].clone(), c["domain"].clone(), c["path"].clone());
         let mut cookies: Vec<Value> = Vec::new();
-        for c in merged.cookies {
+        for c in all {
             cookies.retain(|k| key(k) != key(&c));
             cookies.push(c);
         }
-        let mut storage: Vec<snapshot::OriginStorage> = Vec::new();
-        for o in merged.storage {
-            storage.retain(|k| k.origin != o.origin);
-            storage.push(o);
-        }
-        jar.save(&snapshot::Contents { cookies, storage, sites: Vec::new() })?;
+        jar.save(&snapshot::Contents { cookies, ..Default::default() })?;
         for login in &logins {
             login.remove()?;
         }
@@ -702,8 +695,9 @@ pub struct BrowserService {
     renaming: Arc<std::sync::Mutex<HashSet<String>>>,
     /// Opens the Google sign-in window, once the Host names it.
     signin_window: std::sync::OnceLock<super::engine::SignInFn>,
-    /// While the sign-in window is open: what closes it on Cancel. The
-    /// engine stays stopped, as both cannot use the profile at once.
+    /// Serializes every read-and-write of the shared jar.
+    jar_lock: tokio::sync::Mutex<()>,
+    /// While the sign-in window is open: what ends it, on Done or Cancel.
     signin: std::sync::Mutex<Option<Option<tokio::sync::oneshot::Sender<()>>>>,
 }
 
@@ -774,6 +768,7 @@ impl BrowserService {
             timeline: std::sync::OnceLock::new(),
             renaming: Arc::default(),
             signin_window: std::sync::OnceLock::new(),
+            jar_lock: tokio::sync::Mutex::new(()),
             signin: std::sync::Mutex::new(None),
         });
         tokio::spawn(follow_engine(Arc::downgrade(&service), state));
@@ -1235,7 +1230,6 @@ impl BrowserService {
         self.drop_ui_locked(inner, |_| true);
         inner.contexts.clear();
         inner.shared_context = None;
-        inner.shared_restored = false;
         inner.shared_restored = false;
         inner.restored.clear();
         inner.cdp = Some(cdp.clone());
@@ -3271,9 +3265,6 @@ impl BrowserService {
         }
         if shared {
             // Or the cleared sign-ins come back from the jar.
-            if scope == ClearScope::All {
-                self.clear_shared_storage().await;
-            }
             self.save_shared().await;
         }
         Ok(Cleared { cookies, shared })
@@ -3403,15 +3394,19 @@ impl BrowserService {
         };
         match owner {
             TabOwner::Lane { site, .. } => self.save_lane_jar(owner, site).await,
-            TabOwner::Personal => self.save_shared().await,
-            TabOwner::Session { .. } if shared => self.save_shared().await,
+            TabOwner::Personal => {
+                self.save_shared().await;
+            }
+            TabOwner::Session { .. } if shared => {
+                self.save_shared().await;
+            }
             TabOwner::Session { session_id } => self.save_own_login(owner, session_id).await,
         }
     }
 
-    /// Start the shared context `ctx` from the shared jar, after moving the
-    /// workspaces' old saved logins into it once. Returns whether it holds
-    /// the jar (or there was none), so saving over it is safe.
+    /// Start the shared context `ctx` from the shared jar's cookies, after
+    /// moving the workspaces' old saved logins into it once. Returns whether
+    /// it holds the jar (or there was none), so saving over it is safe.
     async fn restore_shared(&self, cdp: &Cdp, ctx: &str) -> bool {
         let Some(jar) = self.snapshot.clone() else {
             return false;
@@ -3444,41 +3439,27 @@ impl BrowserService {
                 return false;
             }
         }
-        let jobs: Vec<StorageJob> = contents
-            .storage
-            .into_iter()
-            .map(|o| (o.origin, Some(o.items)))
-            .collect();
-        if let Err(e) = self.storage_pass(cdp, ctx, jobs).await {
-            tracing::warn!(error = %e.message, "could not restore the browser's saved site storage");
-        }
         true
     }
 
-    /// Forget the site storage the shared jar keeps.
-    async fn clear_shared_storage(&self) {
-        let Some(jar) = self.snapshot.clone() else {
-            return;
-        };
-        let _ = tokio::task::spawn_blocking(move || -> Result<(), snapshot::SnapshotError> {
-            let mut contents = jar.load()?;
-            contents.storage.clear();
-            jar.save(&contents)
-        })
-        .await;
+    /// Save the shared context's cookies to the shared jar now: the jar
+    /// keeps cookies only. Returns whether it did.
+    pub async fn save_shared(&self) -> bool {
+        let _jar = self.jar_lock.lock().await;
+        self.save_shared_locked().await
     }
 
-    /// Save the shared context's cookies to the shared jar now, keeping the
-    /// site storage the jar holds.
-    pub async fn save_shared(&self) {
+    /// [`Self::save_shared`], `jar_lock` held: the cookies are read and the
+    /// jar written under it, so saves never cross.
+    async fn save_shared_locked(&self) -> bool {
         let Some(jar) = self.snapshot.clone() else {
-            return;
+            return false;
         };
         let (cdp, ctx) = {
             let inner = self.inner.lock().await;
             match (&inner.cdp, &inner.shared_context) {
                 (Some(cdp), Some(ctx)) if inner.shared_restored => (cdp.clone(), ctx.clone()),
-                _ => return,
+                _ => return false,
             }
         };
         let cookies: Vec<Value> = match cdp
@@ -3491,17 +3472,17 @@ impl BrowserService {
                 .unwrap_or_default(),
             Err(e) => {
                 tracing::warn!(error = %e, "could not read the browser's cookies");
-                return;
+                return false;
             }
         };
-        let saved = tokio::task::spawn_blocking(move || {
-            let mut contents = jar.load()?;
-            contents.cookies = cookies;
-            jar.save(&contents)
-        })
-        .await;
-        if let Ok(Err(e)) = saved {
-            tracing::warn!(error = %e, "could not save the browser's sign-ins");
+        let contents = snapshot::Contents { cookies, ..Default::default() };
+        match tokio::task::spawn_blocking(move || jar.save(&contents)).await {
+            Ok(Ok(())) => true,
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "could not save the browser's sign-ins");
+                false
+            }
+            Err(_) => false,
         }
     }
 
@@ -6607,12 +6588,9 @@ mod tests {
         let shared = shared_ctx(&svc).await;
         assert_eq!(jar(&fake, &shared), want);
         assert_eq!(saved(&dir), want);
-        let storage = fake
-            .lock()
-            .local_storage
-            .get(&(shared, "https://w.example".to_string()))
-            .cloned();
-        assert_eq!(storage, Some(vec![("token".to_string(), "t".to_string())]));
+        // Cookies only: the shared jar keeps no site storage.
+        assert!(fake.lock().local_storage.is_empty());
+        assert!(personal_snapshot(&dir).load().unwrap().storage.is_empty());
         assert!(personal_snapshot(&dir).logins().is_empty());
         assert!(personal_snapshot(&dir).beside_exists(MOVED_MARKER));
 
@@ -6627,6 +6605,48 @@ mod tests {
         svc.open(TabOwner::Personal, None).await.unwrap();
         assert_eq!(personal_snapshot(&dir).logins().len(), 1);
         assert_eq!(saved(&dir), want);
+    }
+
+    /// Site storage an earlier jar held is never applied, and the next save
+    /// drops it.
+    #[tokio::test]
+    async fn the_shared_jar_keeps_cookies_only() {
+        let dir = tempfile::tempdir().unwrap();
+        personal_snapshot(&dir)
+            .save(&snapshot::Contents {
+                cookies: vec![cookie("sid", "v", "x.example")],
+                storage: vec![snapshot::OriginStorage {
+                    origin: "https://w.example".into(),
+                    items: vec![("token".into(), "stale".into())],
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        let fake = FakeEngine::default();
+        let svc = start_with_personal(&fake, &dir).await;
+        svc.open(TabOwner::Personal, None).await.unwrap();
+        assert!(fake.lock().local_storage.is_empty());
+        assert!(svc.save_shared().await);
+        let kept = personal_snapshot(&dir).load().unwrap();
+        assert!(kept.storage.is_empty());
+        assert_eq!(saved(&dir), pairs(&[("x.example", "v")]));
+    }
+
+    /// Saves from every side (page loads, the timer, lanes, sign-ins) take
+    /// one lock: many at once all end with the jar the context holds.
+    #[tokio::test]
+    async fn concurrent_saves_leave_the_last_cookies() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeEngine::default();
+        let svc = start_with_personal(&fake, &dir).await;
+        svc.open(TabOwner::Personal, None).await.unwrap();
+        let shared = shared_ctx(&svc).await;
+        fake.lock()
+            .cookies
+            .insert(shared, vec![cookie("sid", "now", "x.example")]);
+        let saves: Vec<_> = (0..8).map(|_| svc.save_shared()).collect();
+        assert!(futures::future::join_all(saves).await.into_iter().all(|ok| ok));
+        assert_eq!(saved(&dir), pairs(&[("x.example", "now")]));
     }
 
     /// A jar that cannot be opened (the keychain key replaced) is left as

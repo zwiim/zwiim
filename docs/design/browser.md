@@ -325,7 +325,8 @@ Profiles (December 2026, revised: option 3). One shared profile, like a
 normal browser: the person's tabs and the chats of every workspace set to
 `shared` live in **one context the Host makes** (`Target.createBrowserContext`)
 at each engine start. Its cookies persist in the Host's **shared jar**, the
-sealed snapshot `browser/personal.snapshot` (6.3, Host keychain key): restored
+sealed snapshot `browser/personal.snapshot` (6.3, Host keychain key), cookies
+only, every read-and-write of it under one lock: restored
 into the new context at start, saved a few seconds after a page loads, every
 5 minutes while the engine runs, when a tab closes, when the engine stops and
 when the Host drains. A sign-in in one workspace's chat therefore holds in
@@ -357,8 +358,9 @@ storage of the sites open in it (`Storage.clearDataForOrigin`, which needs a
 page session). In a workspace's own profile its saved login loses them too.
 
 Once, on the first start of a shared-profile Host, every workspace's saved
-login is merged into the shared jar (cookies and `localStorage`; the
-person's cookie wins where both hold one), the login files are deleted and
+login's cookies are merged into the shared jar (the person's cookie wins
+where both hold one; the shared jar keeps cookies only, so their
+`localStorage` is dropped), the login files are deleted and
 `browser/moved-to-shared-profile` marks it done, so logins an `own`
 workspace saves later stay its own. A file that cannot be read keeps
 everything for the next start, and an unreadable jar is never saved over.
