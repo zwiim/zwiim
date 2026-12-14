@@ -151,6 +151,7 @@ const OPS: &[&str] = &[
     "browser.tab.find",
     "browser.tab.print",
     "browser.downloads.list",
+    "browser.profile.clear",
     "browser.tab.drop",
     "browser.tab.pick",
     "browser.record.start",
@@ -8221,6 +8222,52 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
     h.ok("session.delete", json!({"session_id": sid})).await;
     assert!(!own.exists());
     assert!(std::path::Path::new(&h.wt).join(".zwiim").exists());
+}
+
+/// The Mac clears Google's cookies from the profile a tab uses; a paired
+/// device may not, even for its own session's tab.
+#[tokio::test]
+async fn the_mac_clears_a_tabs_browser_profile() {
+    let h = host(false).await;
+    let fake = fake_browser(&h).await;
+    let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let tab = h
+        .ok(
+            "browser.tab.open",
+            json!({"owner": {"kind": "session", "session_id": sid}}),
+        )
+        .await;
+    let tab_id = tab["tab_id"].as_str().unwrap().to_string();
+    fake.lock().cookies.insert(
+        crate::browser::engine::fake::DEFAULT_CONTEXT.into(),
+        vec![
+            json!({"name": "SID", "value": "g", "domain": ".google.com", "path": "/"}),
+            json!({"name": "a", "value": "x", "domain": "x.com", "path": "/"}),
+        ],
+    );
+    assert_eq!(
+        h.ok("browser.profile.clear", json!({"tab_id": tab_id, "scope": "google"}))
+            .await,
+        json!({"cookies": 1, "shared": true})
+    );
+    assert_eq!(
+        h.err("browser.profile.clear", json!({"tab_id": tab_id, "scope": "some"}))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.err("browser.profile.clear", json!({"tab_id": "nope", "scope": "all"}))
+            .await,
+        (StatusCode::NOT_FOUND, "tab_not_found".into())
+    );
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, _) = h
+        .call_as(&device, "browser.profile.clear", json!({"tab_id": tab_id, "scope": "all"}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(fake.lock().cookies[crate::browser::engine::fake::DEFAULT_CONTEXT].len(), 1);
 }
 
 /// In the shared profile every download lands in the person's Downloads,

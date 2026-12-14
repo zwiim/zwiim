@@ -400,6 +400,23 @@ impl FakeEngine {
                 }
                 Ok(json!({}))
             }
+            "Storage.clearCookies" => {
+                let ctx = params["browserContextId"].as_str().unwrap_or(DEFAULT_CONTEXT);
+                s.cookies.remove(ctx);
+                Ok(json!({}))
+            }
+            "Network.deleteCookies" => {
+                let id = target_of_session(&s)?;
+                let ctx = s.targets[&id].context.clone().unwrap_or_default();
+                if let Some(jar) = s.cookies.get_mut(&ctx) {
+                    jar.retain(|c| c["name"] != params["name"] || c["domain"] != params["domain"]);
+                }
+                Ok(json!({}))
+            }
+            "Network.clearBrowserCache" | "Storage.clearDataForOrigin" => {
+                target_of_session(&s)?;
+                Ok(json!({}))
+            }
             "Storage.getCookies" => {
                 let ctx = params["browserContextId"].as_str().unwrap_or(DEFAULT_CONTEXT);
                 let jar = s.cookies.get(ctx).cloned().unwrap_or_default();

@@ -340,6 +340,15 @@ one finishes, a chat's moves into that chat's own folder under the page's
 name (copied when it is on another volume). A chat with its own profile
 saves straight into its folder, as before.
 
+Clearing (`browser.profile.clear {tab_id, scope}`, the Mac only): the ⋯
+menu's Clear Google cookies… and Clear cookies… confirm naming the profile
+the tab uses, then clear it. `google` deletes the cookies of `google.<tld>`,
+`youtube.com`, `gstatic.com`, `googleusercontent.com` and `googleapis.com`
+(`Network.deleteCookies`); `all` clears every cookie of the context
+(`Storage.clearCookies`), the cache (`Network.clearBrowserCache`) and the
+storage of the sites open in it (`Storage.clearDataForOrigin`, which needs a
+page session). In a workspace's own profile its saved login loses them too.
+
 Once, on the first start of a shared-profile Host, the old personal snapshot
 and every workspace login move into the shared profile (cookies and
 `localStorage`; the person's cookie wins where both hold one), the files are

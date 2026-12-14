@@ -14,6 +14,8 @@ import type {
   AgentType,
   BrowserEngine,
   BrowserDownloads,
+  BrowserClearScope,
+  BrowserCleared,
   BrowserTab,
   BrowserPreviewId,
   BrowserTabOwner,
@@ -1259,6 +1261,11 @@ export class HostController {
   /** Save the tab's page as a PDF in its downloads folder; the file's name. */
   async printBrowserTab(tab_id: string): Promise<string> {
     return (await this.client.request("browser.tab.print", { tab_id })).name;
+  }
+
+  /** Clear the browser profile the tab uses: Google's cookies, or everything. */
+  clearBrowserProfile(tab_id: string, scope: BrowserClearScope): Promise<BrowserCleared> {
+    return this.client.request("browser.profile.clear", { tab_id, scope });
   }
 
   /** The finished files in the tab's downloads folder, newest first. */

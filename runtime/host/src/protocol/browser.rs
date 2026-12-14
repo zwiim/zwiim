@@ -567,6 +567,39 @@ pub async fn tab_print(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ProfileClearParams {
+    pub tab_id: String,
+    pub scope: crate::browser::service::ClearScope,
+}
+
+/// `browser.profile.clear {tab_id, scope: "all" | "google"}` → `{cookies,
+/// shared}`: clear the browser profile the tab uses, the shared one or its
+/// workspace's own. The Mac only: the shared profile is the person's whole
+/// browser.
+pub async fn profile_clear(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<ProfileClearParams>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    let browser = service(&state).await?;
+    visible_tab(&browser, Caller::Host, &p.tab_id).await?;
+    let cleared = browser.clear_profile(&p.tab_id, p.scope).await?;
+    Ok(Json(json!(cleared)))
+}
+
+/// Refused for a paired device: what only the person at the Mac may do.
+fn host_only(caller: Caller) -> Result<(), ZwiimError> {
+    match caller {
+        Caller::Host => Ok(()),
+        Caller::Device(_) => Err(ZwiimError::permission_denied(
+            "Only the Mac itself can do this to its browser.",
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TabDropParams {
     pub tab_id: String,
     /// Where, in the page's CSS pixels.

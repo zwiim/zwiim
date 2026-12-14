@@ -1041,7 +1041,10 @@ use serde::{Deserialize, Serialize};
 /// files: []}`. The repository setting `browser.profile` (`"shared"`, the
 /// default when unset, or `"own"`) says whether the chats of a repository's
 /// worktrees use the Host browser's one shared profile or their own;
-/// `repository.settings.get` lists it.
+/// `repository.settings.get` lists it. `browser.profile.clear {tab_id, scope:
+/// "all" | "google"}` → `{cookies, shared}` clears the profile the tab uses
+/// (Google's cookies only, or every cookie, the cache and its open sites'
+/// storage), on the Mac only (`permission_denied` for a paired device).
 pub const PROTOCOL_REVISION: u32 = 68;
 
 /// Oldest client revision this Host serves. Raise only after a release that

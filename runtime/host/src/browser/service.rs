@@ -532,6 +532,48 @@ fn cookie_site(cookie: &Value) -> Option<String> {
     (!domain.is_empty()).then_some(domain)
 }
 
+/// Sites whose cookies are a Google sign-in: any `google.<tld>` (two labels
+/// at most after it), and Google's own other domains.
+const GOOGLE_SITES: [&str; 4] = ["youtube.com", "gstatic.com", "googleusercontent.com", "googleapis.com"];
+
+/// Whether `cookie` belongs to Google (`GOOGLE_SITES`, `google.com`,
+/// `google.co.in`, `accounts.google.com`…).
+fn is_google(cookie: &Value) -> bool {
+    let Some(domain) = cookie_site(cookie) else {
+        return false;
+    };
+    if GOOGLE_SITES
+        .iter()
+        .any(|site| domain == *site || domain.ends_with(&format!(".{site}")))
+    {
+        return true;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    labels
+        .iter()
+        .position(|l| *l == "google")
+        .is_some_and(|at| (1..=2).contains(&(labels.len() - at - 1)))
+}
+
+/// What `browser.profile.clear` clears (browser plan task 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClearScope {
+    /// Every cookie, the cache and the open sites' storage.
+    All,
+    /// Google's cookies only: signs out of Google, nowhere else.
+    Google,
+}
+
+/// What a clear did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Cleared {
+    /// Cookies removed.
+    pub cookies: usize,
+    /// Whether it was the shared profile (false: a workspace's own).
+    pub shared: bool,
+}
+
 fn login_error(e: snapshot::SnapshotError) -> BrowserError {
     BrowserError {
         code: "login_unavailable",
@@ -3072,6 +3114,89 @@ impl BrowserService {
         }
     }
 
+    /// Clear the profile tab `tab_id` uses (browser plan task 4): its cookies
+    /// for `scope`, and for `All` its cache and the storage of the sites its
+    /// tabs are on. A workspace's own profile loses them from its saved
+    /// login too, so they do not come back.
+    pub async fn clear_profile(&self, tab_id: &str, scope: ClearScope) -> Result<Cleared, BrowserError> {
+        let (cdp, session) = self.session(tab_id).await?;
+        let (ctx, shared, owner, origins) = {
+            let inner = self.inner.lock().await;
+            let owner = inner.tabs.get(tab_id).ok_or_else(|| not_found(tab_id))?.info.owner.clone();
+            let ctx = inner.contexts.get(&owner).cloned().ok_or_else(|| not_found(tab_id))?;
+            let shared = Some(&ctx) == inner.default_context.as_ref();
+            // The sites open in this profile, whoever's tab they are in.
+            let origins: Vec<String> = inner
+                .tabs
+                .values()
+                .filter(|t| inner.contexts.get(&t.info.owner) == Some(&ctx))
+                .filter_map(|t| url::Url::parse(&t.info.url).ok())
+                .filter(|u| matches!(u.scheme(), "http" | "https"))
+                .map(|u| u.origin().ascii_serialization())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            (ctx, shared, owner, origins)
+        };
+        let all = cdp
+            .call("Storage.getCookies", json!({ "browserContextId": ctx }), None)
+            .await?["cookies"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let cookies = match scope {
+            ClearScope::All => {
+                cdp.call("Storage.clearCookies", json!({ "browserContextId": ctx }), None)
+                    .await?;
+                cdp.call("Network.clearBrowserCache", json!({}), Some(&session))
+                    .await?;
+                for origin in &origins {
+                    let cleared = cdp
+                        .call(
+                            "Storage.clearDataForOrigin",
+                            json!({ "origin": origin, "storageTypes": "all" }),
+                            Some(&session),
+                        )
+                        .await;
+                    if let Err(e) = cleared {
+                        tracing::warn!(error = %e, "could not clear a site's storage");
+                    }
+                }
+                all.len()
+            }
+            ClearScope::Google => {
+                let google: Vec<&Value> = all.iter().filter(|c| is_google(c)).collect();
+                for c in &google {
+                    cdp.call(
+                        "Network.deleteCookies",
+                        json!({ "name": c["name"], "domain": c["domain"], "path": c["path"] }),
+                        Some(&session),
+                    )
+                    .await?;
+                }
+                google.len()
+            }
+        };
+        if let (false, TabOwner::Session { session_id }) = (shared, &owner) {
+            if let Ok(login) = self.login_of(session_id).await {
+                let mut contents = load_login(login.clone()).await?;
+                match scope {
+                    ClearScope::All => contents = snapshot::Contents::default(),
+                    ClearScope::Google => {
+                        contents.cookies.retain(|c| !is_google(c));
+                        let mut kept: HashSet<String> =
+                            contents.cookies.iter().filter_map(cookie_site).collect();
+                        kept.extend(contents.storage.iter().filter_map(|o| o.site()));
+                        contents.sites.retain(|site| kept.contains(site));
+                    }
+                }
+                let empty = contents.cookies.is_empty() && contents.storage.is_empty();
+                store_login(login, (!empty).then_some(contents)).await?;
+            }
+        }
+        Ok(Cleared { cookies, shared })
+    }
+
     /// Save the sign-ins of every chat of a workspace with its own profile
     /// to its workspace's login now.
     pub async fn save_logins(&self) {
@@ -4000,6 +4125,17 @@ pub(crate) fn check_url(url: &str) -> Result<String, BrowserError> {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    #[test]
+    fn google_cookies_are_googles_domains_only() {
+        let c = |d: &str| serde_json::json!({ "domain": d });
+        for d in [".google.com", "accounts.google.com", "google.co.in", ".youtube.com", "ssl.gstatic.com", "lh3.googleusercontent.com"] {
+            assert!(super::is_google(&c(d)), "{d}");
+        }
+        for d in ["x.com", "notgoogle.com", "google.example.evil.com", "googleblog.example", "mygoogle.com"] {
+            assert!(!super::is_google(&c(d)), "{d}");
+        }
+    }
 
     #[test]
     fn a_step_picture_is_made_small_and_a_small_one_is_kept() {
@@ -5868,6 +6004,75 @@ mod tests {
         svc.close(&tab.id).await.unwrap();
         svc.close_session(&mine).await;
         assert_eq!(fake.calls("Target.disposeBrowserContext").len(), 1);
+    }
+
+    /// Clearing Google's cookies signs out of Google and nowhere else, in the
+    /// shared profile; clearing all empties it, cache and open sites too.
+    #[tokio::test]
+    async fn clearing_the_profile_takes_google_or_everything() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let svc = service(&fake, &db.conn).await;
+        let tab = svc
+            .open(session("s1"), Some("https://mail.google.com/"))
+            .await
+            .unwrap();
+        fake.lock().cookies.insert(
+            DEFAULT_CONTEXT.into(),
+            vec![
+                cookie("SID", "g", ".google.com"),
+                cookie("VISITOR", "y", ".youtube.com"),
+                cookie("auth", "x", "x.com"),
+            ],
+        );
+        let cleared = svc.clear_profile(&tab.id, ClearScope::Google).await.unwrap();
+        assert_eq!(cleared, Cleared { cookies: 2, shared: true });
+        assert_eq!(jar(&fake, DEFAULT_CONTEXT), pairs(&[("x.com", "x")]));
+
+        let cleared = svc.clear_profile(&tab.id, ClearScope::All).await.unwrap();
+        assert_eq!(cleared, Cleared { cookies: 1, shared: true });
+        assert!(jar(&fake, DEFAULT_CONTEXT).is_empty());
+        assert_eq!(fake.calls("Network.clearBrowserCache").len(), 1);
+        assert_eq!(
+            fake.calls("Storage.clearDataForOrigin")[0]["origin"],
+            "https://mail.google.com"
+        );
+        assert_eq!(svc.clear_profile("nope", ClearScope::All).await.unwrap_err().code, "tab_not_found");
+    }
+
+    /// In a workspace's own profile the saved login loses them too.
+    #[tokio::test]
+    async fn clearing_an_own_profile_clears_its_saved_login() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, mine) = workspace_chat(&db, dir.path(), "own", true).await;
+        // A login saved since the move into the shared profile.
+        personal_snapshot(&dir).mark_beside(MOVED_MARKER).unwrap();
+        let login = personal_snapshot(&dir).login(&workspace).unwrap();
+        login
+            .save(&snapshot::Contents {
+                cookies: vec![cookie("SID", "g", ".google.com"), cookie("a", "x", "x.com")],
+                sites: vec!["google.com".into(), "x.com".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let svc = BrowserService::start(
+            EngineManager::new(fake.start_fn()),
+            db.conn.clone(),
+            Some(personal_snapshot(&dir)),
+        )
+        .await
+        .unwrap();
+        let tab = svc.open(session(&mine), None).await.unwrap();
+        let cleared = svc.clear_profile(&tab.id, ClearScope::Google).await.unwrap();
+        assert_eq!(cleared, Cleared { cookies: 1, shared: false });
+        let kept = login.load().unwrap();
+        assert_eq!(kept.cookies.len(), 1);
+        assert_eq!(kept.sites, ["x.com"]);
+        svc.clear_profile(&tab.id, ClearScope::All).await.unwrap();
+        assert_eq!(login.load().unwrap(), snapshot::Contents::default());
+        assert!(jar(&fake, DEFAULT_CONTEXT).is_empty());
     }
 
     /// The person's old snapshot and the workspaces' saved logins move into

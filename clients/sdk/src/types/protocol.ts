@@ -3982,6 +3982,8 @@ export interface Operations {
   "browser.tab.print": [{ tab_id: string }, { name: string }];
   /** The finished files in the tab's downloads folder, newest first (revision 68). `tab_not_found`. */
   "browser.downloads.list": [{ tab_id: string }, BrowserDownloads];
+  /** Clear the browser profile the tab uses (revision 68); the Mac only. `tab_not_found`, `permission_denied`. */
+  "browser.profile.clear": [{ tab_id: string; scope: BrowserClearScope }, BrowserCleared];
   /** Reload a session's tab whenever files in its worktree change, or stop; the tab. */
   "browser.tab.reload_on_save": [{ tab_id: string; on: boolean }, BrowserTab];
   "browser.tab.preview": [{ tab_id: string; preview: BrowserPreviewId | null }, BrowserTab];
@@ -4082,6 +4084,17 @@ export interface BrowserDownload {
   modified_ms: number;
 }
 
+/** What `browser.profile.clear` clears: Google's cookies only, or every cookie, the cache and the open sites' storage. */
+export type BrowserClearScope = "all" | "google";
+
+/** `browser.profile.clear` (revision 68). */
+export interface BrowserCleared {
+  /** Cookies removed. */
+  cookies: number;
+  /** The shared profile (every workspace's and the person's), not a workspace's own. */
+  shared: boolean;
+}
+
 /** `browser.downloads.list` (revision 68). */
 export interface BrowserDownloads {
   /** The folder's path on the Host; empty for a paired device, or a tab with nowhere to save. */
@@ -4139,6 +4152,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "browser.tab.navigate",
   "browser.tab.find",
   "browser.tab.print",
+  "browser.profile.clear",
   "browser.tab.drop",
   "browser.record.start",
   "browser.record.stop",

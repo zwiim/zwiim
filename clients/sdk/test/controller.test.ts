@@ -1170,3 +1170,13 @@ describe("browser downloads", () => {
     expect(MUTATING_OPS.has("browser.downloads.list")).toBe(false);
   });
 });
+
+describe("browser profile", () => {
+  it("clears the profile a tab uses, a change the SDK never retries", async () => {
+    const t = setup();
+    t.transport.handlers["browser.profile.clear"] = () => ({ cookies: 2, shared: true });
+    await expect(t.controller.clearBrowserProfile("tab-1", "google")).resolves.toEqual({ cookies: 2, shared: true });
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.profile.clear", params: { tab_id: "tab-1", scope: "google" } });
+    expect(MUTATING_OPS.has("browser.profile.clear")).toBe(true);
+  });
+});

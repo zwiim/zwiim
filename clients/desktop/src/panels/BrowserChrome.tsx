@@ -20,7 +20,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { BROWSER_PREVIEWS, type BrowserPreviewId, type BrowserTab, type SearchEngine } from "@zwiim/sdk";
+import { BROWSER_PREVIEWS, type BrowserClearScope, type BrowserPreviewId, type BrowserTab, type SearchEngine } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, MenuSwitch } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -285,6 +285,8 @@ export interface AddressMenu {
   print(): void;
   /** List the tab's downloads folder. */
   downloads(): void;
+  /** Ask to clear the profile the tab uses; null where the Mac alone may, or an older Host. */
+  clearProfile: ((scope: BrowserClearScope) => void) | null;
 }
 
 export function BrowserAddressRow({
@@ -421,7 +423,7 @@ const STEP =
 function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: boolean; menu: AddressMenu }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const { find, zoom, reloadOnSave, preview, record, print, downloads } = menu;
+  const { find, zoom, reloadOnSave, preview, record, print, downloads, clearProfile } = menu;
   const chosen = tab.preview ?? null;
   const devices: { id: BrowserPreviewId | null; name: string }[] = [
     { id: null, name: "Desktop" },
@@ -520,6 +522,12 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
           Save as PDF
         </MenuItem>
         <MenuItem onSelect={downloads}>Downloads…</MenuItem>
+        {clearProfile && (
+          <>
+            <MenuItem onSelect={() => clearProfile("google")}>Clear Google cookies…</MenuItem>
+            <MenuItem onSelect={() => clearProfile("all")}>Clear cookies…</MenuItem>
+          </>
+        )}
         <MenuItem disabled={!isOpenableLink(tab.url)} onSelect={() => void openLink(tab.url)}>
           Open in my browser
         </MenuItem>

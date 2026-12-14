@@ -20,6 +20,7 @@ import {
   uploadAttachment,
   ZwiimClientError,
   type BrowserAgentAction,
+  type BrowserClearScope,
   type BrowserEngine,
   type BrowserMenu,
   type BrowserScreenFrame,
@@ -45,7 +46,8 @@ import {
   type Fit,
 } from "@/lib/browser-input";
 import { draggedFile, type DraggedFile } from "@/lib/file-drag";
-import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { BROWSER_PROFILE_REVISION } from "@/constants";
+import { errorMessage, useController, useHost, useOnline, useRemoteHost } from "@/lib/host-context";
 import { handToChat } from "@/lib/page-handoff";
 import { isModKey } from "@/lib/platform";
 import { appTakesFromPage } from "@/lib/shortcuts";
@@ -54,6 +56,7 @@ import { RecordingBar, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
 import { BrowserAddressRow, BrowserTabStrip, tabLabel } from "@/panels/BrowserChrome";
 import { BrowserDownloadsDialog } from "@/panels/BrowserDownloads";
+import { ClearProfileDialog } from "@/panels/BrowserProfile";
 import { BrowserShield } from "@/panels/BrowserShield";
 import { BrowserStepsStrip, StepReplay, useBrowserSteps, useReplay } from "@/panels/BrowserStepsStrip";
 import { cn } from "@/lib/utils";
@@ -99,6 +102,10 @@ export function BrowserPanel({
   const [finding, setFinding] = useState(false);
   // The tab whose downloads are listed, over the panel.
   const [downloadsOf, setDownloadsOf] = useState<BrowserTab | null>(null);
+  const [clearing, setClearing] = useState<{ tab: BrowserTab; scope: BrowserClearScope } | null>(null);
+  // Clearing a profile is the Mac's alone, from revision 68.
+  const remote = useRemoteHost();
+  const canClear = useHost((s) => !remote && (s.connection.compat?.hostRevision ?? 0) >= BROWSER_PROFILE_REVISION);
   // The tab an element pick is armed in, and its last ended pick's seq then.
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
   // Each tab's zoom, as the page is drawn here; it lasts while the window does.
@@ -353,10 +360,19 @@ export function BrowserPanel({
                 : null,
             print: () => void print(tab),
             downloads: () => setDownloadsOf(tab),
+            clearProfile: canClear ? (scope) => setClearing({ tab, scope }) : null,
           }}
         />
       )}
       {downloadsOf && <BrowserDownloadsDialog tab={downloadsOf} onClose={() => setDownloadsOf(null)} />}
+      {clearing && (
+        <ClearProfileDialog
+          tab={clearing.tab}
+          scope={clearing.scope}
+          workspaceId={workspaceId}
+          onClose={() => setClearing(null)}
+        />
+      )}
       {tab && <RecordingBar tabId={tab.tab_id} />}
       {picking && picking.tabId === tab?.tab_id && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
