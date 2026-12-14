@@ -588,8 +588,10 @@ fn cookie_site(cookie: &Value) -> Option<String> {
 /// at most after it), and Google's own other domains.
 const GOOGLE_SITES: [&str; 4] = ["youtube.com", "gstatic.com", "googleusercontent.com", "googleapis.com"];
 
-/// Whether `cookie` belongs to Google (`GOOGLE_SITES`, `google.com`,
-/// `google.co.in`, `accounts.google.com`…).
+/// Whether `cookie` belongs to Google: `GOOGLE_SITES`, or a Google search
+/// domain (`google.com`, `google.de`, `google.co.in`, `google.com.au`, and
+/// any of their subdomains). Not `google.<anything>.<tld>`, which anyone
+/// may own (`google.netlify.app`).
 fn is_google(cookie: &Value) -> bool {
     let Some(domain) = cookie_site(cookie) else {
         return false;
@@ -600,11 +602,16 @@ fn is_google(cookie: &Value) -> bool {
     {
         return true;
     }
+    let country = |l: &str| l.len() == 2 && l.bytes().all(|b| b.is_ascii_lowercase());
     let labels: Vec<&str> = domain.split('.').collect();
-    labels
-        .iter()
-        .position(|l| *l == "google")
-        .is_some_and(|at| (1..=2).contains(&(labels.len() - at - 1)))
+    let Some(at) = labels.iter().rposition(|l| *l == "google") else {
+        return false;
+    };
+    match &labels[at + 1..] {
+        [tld] => *tld == "com" || country(tld),
+        [second, cc] => (*second == "co" || *second == "com") && country(cc),
+        _ => false,
+    }
 }
 
 /// What `browser.profile.clear` clears (browser plan task 4).
@@ -4491,7 +4498,20 @@ mod tests {
         for d in [".google.com", "accounts.google.com", "google.co.in", ".youtube.com", "ssl.gstatic.com", "lh3.googleusercontent.com"] {
             assert!(super::is_google(&c(d)), "{d}");
         }
-        for d in ["x.com", "notgoogle.com", "google.example.evil.com", "googleblog.example", "mygoogle.com"] {
+        for d in [".google.de", "www.google.com.au", "google.co.uk"] {
+            assert!(super::is_google(&c(d)), "{d}");
+        }
+        for d in [
+            "x.com",
+            "notgoogle.com",
+            "google.example.evil.com",
+            "googleblog.example",
+            "mygoogle.com",
+            "google.netlify.app",
+            "google.github.io",
+            "google.com.evil.com",
+            "google.example",
+        ] {
             assert!(!super::is_google(&c(d)), "{d}");
         }
     }

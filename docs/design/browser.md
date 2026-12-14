@@ -354,6 +354,8 @@ Clearing (`browser.profile.clear {tab_id, scope}`, the Mac only): the ⋯
 menu's Clear Google cookies… and Clear cookies… confirm naming the profile
 the tab uses, then clear it. `google` deletes the cookies of `google.<tld>`,
 `youtube.com`, `gstatic.com`, `googleusercontent.com` and `googleapis.com`
+(`google.<tld>` meaning `google.com`, a country's `google.xx`, `google.co.xx`
+or `google.com.xx`; never `google.<anything>.<tld>`)
 (`Network.deleteCookies`); `all` clears every cookie of the context
 (`Storage.clearCookies`), the cache (`Network.clearBrowserCache`) and the
 storage of the sites open in it (`Storage.clearDataForOrigin`, which needs a
@@ -404,15 +406,10 @@ directory can serve only one Chromium process. So persistence is ours:
    only the ciphertext is written to disk. Never into SQLite in the clear.
 3. The shared profile (6.1) uses the same encrypted snapshot scheme as the
    personal context did: the personal snapshot is now the shared jar,
-   restored at engine start and saved after changes, periodically and on
-   stop. P0 found that the
-   headless shell does not use the keychain: it encrypts its cookie
-   database with Chromium's built-in mock password, so anything that can
-   read the profile can read the cookies. Personal tabs therefore live in
-   their own `Target.createBrowserContext` context like session tabs, and
-   the default context (Chromium's on-disk profile) is left unused for
-   credentials. Its cache and history stay on disk; they are not
-   credentials.
+   cookies only, restored at engine start and saved after changes,
+   periodically and on stop. The person's tabs live in that shared context
+   with every `shared` workspace's chats; Chrome's own on-disk profile (on a
+   mock keychain) holds none of their sign-ins.
 
 ### 6.5 Signing in to Google
 
