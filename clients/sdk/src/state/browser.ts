@@ -40,6 +40,10 @@ export interface BrowserState {
   signinSite: string | null;
   /** The browser the open sign-in window is. */
   signinBrowser: string | null;
+  /** The open sign-in window finishes by itself; otherwise it waits for Done. */
+  signinAuto: boolean;
+  /** What the last sign-in window came to; null while one is open. */
+  signinNote: string | null;
   /** The site the last sign-in window signed in to; null while one is open, or when it failed. */
   signedIn: string | null;
   /** What tabs wait on a person for (dialogs), oldest first. */
@@ -67,6 +71,8 @@ export function initialBrowserState(): BrowserState {
     signinError: null,
     signinSite: null,
     signinBrowser: null,
+    signinAuto: false,
+    signinNote: null,
     signedIn: null,
     uiRequests: [],
     agentActions: {},
@@ -92,6 +98,7 @@ export function reduceBrowser(state: BrowserState, update: BrowserUpdate): Brows
         signinOpen: update.signin ?? false,
         signinSite: update.signin_site ?? null,
         signinBrowser: update.signin_browser ?? null,
+        signinAuto: update.signin_auto ?? false,
         uiRequests: update.ui_requests ?? [],
         error: null,
       };
@@ -122,6 +129,8 @@ export function reduceBrowser(state: BrowserState, update: BrowserUpdate): Brows
         signinOpen: update.open,
         signinSite: update.open ? (update.site ?? null) : null,
         signinBrowser: update.open ? (update.browser ?? null) : null,
+        signinAuto: update.open ? (update.auto ?? false) : false,
+        signinNote: update.open ? null : (update.note ?? null),
         signinError: update.open ? null : (update.error ?? null),
         signedIn: update.open ? null : (update.site ?? null),
       };

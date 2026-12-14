@@ -62,19 +62,25 @@ pub struct SignInTools {
     pub quit: std::sync::Arc<
         dyn Fn(u32) -> futures::future::BoxFuture<'static, bool> + Send + Sync,
     >,
+    /// What the window left in its profile for a site.
     pub read_cookies: std::sync::Arc<
         dyn Fn(
                 std::path::PathBuf,
-            ) -> futures::future::BoxFuture<'static, Result<Vec<serde_json::Value>, String>>
+                String,
+            ) -> futures::future::BoxFuture<'static, Result<super::signin_watch::Import, String>>
             + Send
             + Sync,
     >,
+    /// How long after a failed import it is tried once more.
+    pub retry: std::time::Duration,
 }
 
 pub type SignInFn = std::sync::Arc<SignInTools>;
 
 /// How often the sign-in window's cookies are read.
 pub const SIGNIN_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long after a failed import of a sign-in it is tried once more.
+pub const SIGNIN_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long the sign-in window may stay open before it is called off.
 pub const SIGNIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
@@ -105,9 +111,10 @@ pub fn host_signin(root: std::path::PathBuf, signin_root: std::path::PathBuf) ->
         quit: std::sync::Arc::new(|pid| launch::quit_window(pid).boxed()),
         // From the window's database: Chrome for Testing does not open a
         // profile Brave wrote.
-        read_cookies: std::sync::Arc::new(|dir| {
+        retry: SIGNIN_RETRY,
+        read_cookies: std::sync::Arc::new(|dir, site| {
             async move {
-                tokio::task::spawn_blocking(move || super::signin_watch::cookie_params(&dir))
+                tokio::task::spawn_blocking(move || super::signin_watch::import(&dir, &site))
                     .await
                     .map_err(|e| e.to_string())?
             }

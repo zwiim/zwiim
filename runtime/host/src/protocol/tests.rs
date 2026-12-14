@@ -7666,7 +7666,7 @@ async fn browser_subscribe_streams_tabs_and_the_engine() {
     ws.send_json(&json!({"op": "browser.subscribe"})).await;
     assert_eq!(
         recv(&mut ws).await,
-        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": [], "signin": false, "signin_site": null, "signin_browser": null})
+        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": [], "signin": false, "signin_site": null, "signin_browser": null, "signin_auto": false})
     );
 
     let tab = h

@@ -806,9 +806,9 @@ describe("browser panel", () => {
     await tick();
     expect(t.calls.find((c) => c.op === "browser.signin.open")!.params).toEqual({ tab_id: "a" });
     t.handlers["browser.signin.done"] = () => ({});
-    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com", browser: "Brave" } as never));
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com", browser: "Brave", auto: true } as never));
     expect(
-      screen.getByText("Log in to x.com in the Brave window that opened. Zwiim finishes by itself once you're logged in."),
+      screen.getByText("Log in to x.com in the Brave window. Zwiim finishes by itself on x.com, or click Done when you're logged in."),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await tick();
@@ -820,8 +820,12 @@ describe("browser panel", () => {
     expect(screen.queryByText(/in the window that opened/)).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("could not be brought into the browser");
     await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com" } as never));
-    await act(async () => t.frame({ type: "browser.signin.state", open: false, site: "x.com" } as never));
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, site: "x.com", note: "Signed in to x.com." } as never));
     expect(screen.getByText("Signed in to x.com.")).toBeTruthy();
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "app.example", browser: "Brave", auto: false } as never));
+    expect(screen.getByText("Log in to app.example in the Brave window, then click Done.")).toBeTruthy();
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, note: "Nothing to import from app.example." } as never));
+    expect(screen.getByText("Nothing to import from app.example.")).toBeTruthy();
   });
 
   it("offers no sign-in window to a chat in a repository with its own profile", async () => {

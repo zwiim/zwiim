@@ -316,7 +316,7 @@ mod tests {
         let _ = engine.cdp.call("Browser.close", serde_json::json!({}), None).await;
         let _ = engine.child.wait().await;
 
-        let cookies = crate::browser::signin_watch::cookie_params(&profile).unwrap();
+        let cookies = crate::browser::signin_watch::import(&profile, "google.com").unwrap().cookies;
         assert!(cookies.iter().any(|c| c["name"] == "SID" && c["value"] == "g"), "{cookies:?}");
     }
 
@@ -355,7 +355,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let cookies = crate::browser::signin_watch::cookie_params(&profile).unwrap();
+        let cookies = crate::browser::signin_watch::import(&profile, "google.com").unwrap().cookies;
         assert!(cookies.iter().any(|c| c["name"] == "SID"), "{cookies:?}");
     }
 

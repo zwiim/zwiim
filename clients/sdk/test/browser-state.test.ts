@@ -76,7 +76,10 @@ describe("reduceBrowser", () => {
     expect(s.signinOpen).toBe(true);
     s = reduceBrowser(s, { type: "browser.signin.state", open: true, site: "x.com", browser: "Brave" });
     expect([s.signinSite, s.signinBrowser]).toEqual(["x.com", "Brave"]);
-    s = reduceBrowser(s, { type: "browser.signin.state", open: false, site: "x.com" });
+    s = reduceBrowser(s, { type: "browser.signin.state", open: true, site: "x.com", auto: true });
+    expect(s.signinAuto).toBe(true);
+    s = reduceBrowser(s, { type: "browser.signin.state", open: false, site: "x.com", note: "Signed in to x.com." });
+    expect([s.signinAuto, s.signinNote]).toEqual([false, "Signed in to x.com."]);
     expect([s.signinSite, s.signedIn, s.signinError]).toEqual([null, "x.com", null]);
     s = reduceBrowser(s, { type: "browser.signin.state", open: false, error: "could not save" });
     expect(s.signedIn).toBeNull();

@@ -1049,14 +1049,17 @@ use serde::{Deserialize, Serialize};
 /// tab's site, in the person's Chromium browser when they have one, for the
 /// shared profile (`no_site` for a tab on none,
 /// `signin_unsupported` for a workspace's own), which finishes by itself
-/// once the site's login cookie appears and then reloads the tab;
+/// once a known site's login cookie appears (other sites on Done) and then
+/// reloads the tab;
 /// `browser.signin.done` quits it gracefully and brings its sign-in in,
 /// `browser.signin.cancel` kills it and takes nothing, all three the Mac
 /// only; when the window exits its cookies move into the shared profile,
 /// and the browser carries on meanwhile. The browser feed's snapshot carries
-/// `signin` (bool), `signin_site` and `signin_browser`, and
-/// `browser.signin.state {open, site?, browser?, error?}` says when it
-/// changes (`browser` the window's browser while open): `site` the one signed in to (while
+/// `signin` (bool), `signin_site`, `signin_browser` and `signin_auto`, and
+/// `browser.signin.state {open, site?, browser?, auto?, note?, error?}`
+/// says when it changes (while open: `browser` the window's browser and
+/// `auto` whether it finishes by itself; on closing: `note` what came of
+/// it): `site` the one signed in to (while
 /// open) or now signed in (on closing), `error` when it could not be.
 pub const PROTOCOL_REVISION: u32 = 68;
 

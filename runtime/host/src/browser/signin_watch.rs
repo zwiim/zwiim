@@ -1,6 +1,9 @@
 //! Watching the sign-in window's profile (design 6.5): while the window is
-//! open the Host reads its cookie database, read-only, every few seconds,
-//! and finishes the sign-in by itself once the site holds a login cookie.
+//! open the Host reads a copy of its cookie database every few seconds and,
+//! on a site it knows ([`LOGINS`]), finishes the sign-in by itself once the
+//! site's login cookie is there. Other sites finish on Done or ⌘Q. Only the
+//! site's own cookies, its aliases' and those of the sign-in providers it
+//! may have gone through ([`IDENTITY_DOMAINS`]) are imported.
 //!
 //! The window runs on Chrome's mock keychain, so its `v10` cookie values are
 //! sealed with a known key: AES-128-CBC under PBKDF2-HMAC-SHA1 of
@@ -11,22 +14,46 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Sites whose login cookie is known by name, by the site's domain: a
-/// cookie for that domain (or a subdomain) with one of these names means
-/// signed in.
-pub const LOGIN_COOKIES: &[(&str, &[&str])] = &[
-    ("x.com", &["auth_token"]),
-    ("twitter.com", &["auth_token"]),
-    ("google.com", &["SID", "__Secure-1PSID"]),
-    ("linkedin.com", &["li_at"]),
-    ("reddit.com", &["reddit_session"]),
-    ("github.com", &["user_session"]),
-    ("facebook.com", &["c_user"]),
-    ("instagram.com", &["sessionid"]),
+/// A site whose login cookie is known.
+#[derive(Debug)]
+pub struct Login {
+    /// The sites (registrable domains) it covers: a page on any is that login.
+    pub sites: &'static [&'static str],
+    /// Where its cookies live: imported with it, and searched for the login.
+    pub domains: &'static [&'static str],
+    /// Signed in when every name of one of these sets has a value there.
+    pub any_of: &'static [&'static [&'static str]],
+}
+
+/// The sites the window finishes by itself on.
+pub const LOGINS: &[Login] = &[
+    Login { sites: &["x.com", "twitter.com"], domains: &["x.com", "twitter.com"], any_of: &[&["auth_token"]] },
+    Login {
+        sites: &["google.com", "youtube.com", "gmail.com"],
+        domains: &["google.com", "youtube.com"],
+        any_of: &[&["SID"], &["__Secure-1PSID"]],
+    },
+    Login { sites: &["linkedin.com"], domains: &["linkedin.com"], any_of: &[&["li_at"]] },
+    Login { sites: &["reddit.com"], domains: &["reddit.com"], any_of: &[&["reddit_session"]] },
+    Login { sites: &["github.com"], domains: &["github.com"], any_of: &[&["user_session"]] },
+    // `c_user` alone may be set during the two-factor checkpoint.
+    Login { sites: &["facebook.com"], domains: &["facebook.com"], any_of: &[&["c_user", "xs"]] },
+    Login { sites: &["instagram.com"], domains: &["instagram.com"], any_of: &[&["sessionid"]] },
 ];
 
-/// In a cookie's name, what marks it as a session cookie on other sites.
-const SESSION_HINTS: &[&str] = &["sess", "auth", "token", "login"];
+/// Sign-in providers a site may send the person through: their cookies are
+/// imported with any site's.
+pub const IDENTITY_DOMAINS: &[&str] = &[
+    "google.com",
+    "apple.com",
+    "microsoftonline.com",
+    "live.com",
+    "github.com",
+];
+
+/// Second-level labels under which a registrable domain takes three labels
+/// (`example.co.uk`).
+const SECOND_LEVELS: &[&str] = &["co", "com", "org", "net", "ac", "gov", "edu"];
 
 const MOCK_PASSWORD: &[u8] = b"mock_password";
 const SALT: &[u8] = b"saltysalt";
@@ -45,11 +72,6 @@ pub struct DbCookie {
     pub http_only: bool,
 }
 
-impl DbCookie {
-    fn key(&self) -> (String, String) {
-        (self.host.clone(), self.name.clone())
-    }
-}
 
 /// The cookie database of a Chrome profile, where this Chrome keeps it.
 fn database(profile: &Path) -> Option<PathBuf> {
@@ -84,46 +106,40 @@ struct Row {
 /// Seconds between 1601-01-01 (Chromium's epoch) and 1970-01-01.
 const WINDOWS_TO_UNIX: i64 = 11_644_473_600;
 
-/// The profile's cookies as CDP `Network.CookieParam`s, read-only fields
-/// left out and `partitionKey` kept: what the sign-in window leaves, for
-/// the shared context. Read from the database, so it works for a profile
-/// any Chromium browser wrote (Chrome for Testing does not open Brave's).
-pub fn cookie_params(profile: &Path) -> Result<Vec<serde_json::Value>, String> {
+/// A row as a CDP `Network.CookieParam`, read-only fields left out and
+/// `partitionKey` kept; none for a cookie with no value.
+fn param(r: Row) -> Option<serde_json::Value> {
     use serde_json::json;
-    let params = rows(profile)?
-        .into_iter()
-        .filter(|r| !r.cookie.value.is_empty() || r.cookie.name.is_empty())
-        .map(|r| {
-            let mut c = json!({
-                "name": r.cookie.name,
-                "value": r.cookie.value,
-                "domain": r.cookie.host,
-                "path": r.path,
-                "secure": r.secure,
-                "httpOnly": r.cookie.http_only,
-                "priority": match r.priority { 0 => "Low", 2 => "High", _ => "Medium" },
-                "sourceScheme": match r.source_scheme { 1 => "NonSecure", 2 => "Secure", _ => "Unset" },
-                "sourcePort": r.source_port,
-            });
-            match r.same_site {
-                0 => c["sameSite"] = json!("None"),
-                1 => c["sameSite"] = json!("Lax"),
-                2 => c["sameSite"] = json!("Strict"),
-                _ => {}
-            }
-            if r.persistent {
-                c["expires"] = json!(r.expires_utc / 1_000_000 - WINDOWS_TO_UNIX);
-            }
-            if !r.top_frame_site.is_empty() {
-                c["partitionKey"] = json!({
-                    "topLevelSite": r.top_frame_site,
-                    "hasCrossSiteAncestor": r.cross_site_ancestor,
-                });
-            }
-            c
-        })
-        .collect();
-    Ok(params)
+    if r.cookie.value.is_empty() {
+        return None;
+    }
+    let mut c = json!({
+        "name": r.cookie.name,
+        "value": r.cookie.value,
+        "domain": r.cookie.host,
+        "path": r.path,
+        "secure": r.secure,
+        "httpOnly": r.cookie.http_only,
+        "priority": match r.priority { 0 => "Low", 2 => "High", _ => "Medium" },
+        "sourceScheme": match r.source_scheme { 1 => "NonSecure", 2 => "Secure", _ => "Unset" },
+        "sourcePort": r.source_port,
+    });
+    match r.same_site {
+        0 => c["sameSite"] = json!("None"),
+        1 => c["sameSite"] = json!("Lax"),
+        2 => c["sameSite"] = json!("Strict"),
+        _ => {}
+    }
+    if r.persistent {
+        c["expires"] = json!(r.expires_utc / 1_000_000 - WINDOWS_TO_UNIX);
+    }
+    if !r.top_frame_site.is_empty() {
+        c["partitionKey"] = json!({
+            "topLevelSite": r.top_frame_site,
+            "hasCrossSiteAncestor": r.cross_site_ancestor,
+        });
+    }
+    Some(c)
 }
 
 fn rows(profile: &Path) -> Result<Vec<Row>, String> {
@@ -139,8 +155,17 @@ fn rows(profile: &Path) -> Result<Vec<Row>, String> {
             let _ = std::fs::copy(&from, copy.path().join(format!("Cookies{side}")));
         }
     }
-    let conn = rusqlite::Connection::open_with_flags(&at, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    // The private copy is opened read-write, so a hot journal copied with
+    // it is rolled back rather than refusing the open.
+    let conn = rusqlite::Connection::open(&at).map_err(|e| e.to_string())?;
+    let present: HashSet<String> = conn
+        .prepare("PRAGMA table_info(cookies)")
+        .and_then(|mut s| s.query_map([], |r| r.get::<_, String>(1))?.collect())
         .map_err(|e| e.to_string())?;
+    // Columns an older browser's database may lack, read as a default.
+    let col = |name: &str, default: &str| {
+        if present.contains(name) { name.to_string() } else { format!("{default} AS {name}") }
+    };
     let version: i64 = conn
         .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
             r.get::<_, String>(0)
@@ -149,11 +174,16 @@ fn rows(profile: &Path) -> Result<Vec<Row>, String> {
         .unwrap_or(0);
     let key = mock_key();
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT host_key, name, value, encrypted_value, is_httponly, path, expires_utc, \
-             is_persistent, is_secure, samesite, priority, source_scheme, source_port, \
-             top_frame_site_key, has_cross_site_ancestor FROM cookies",
-        )
+             is_persistent, is_secure, {}, {}, {}, {}, {}, {} FROM cookies",
+            col("samesite", "-1"),
+            col("priority", "1"),
+            col("source_scheme", "0"),
+            col("source_port", "-1"),
+            col("top_frame_site_key", "''"),
+            col("has_cross_site_ancestor", "0"),
+        ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
@@ -228,42 +258,80 @@ fn host_of(host: &str) -> String {
     host.trim_start_matches('.').to_ascii_lowercase()
 }
 
-/// Whether a cookie for `host` belongs to `site` (`x.com`): the site, a
-/// subdomain of it, or a parent domain of it.
-fn of_site(host: &str, site: &str) -> bool {
+/// Whether a cookie for `host` is under `domain`: it, or a subdomain.
+fn under(host: &str, domain: &str) -> bool {
     let host = host_of(host);
-    host == site || host.ends_with(&format!(".{site}")) || site.ends_with(&format!(".{host}"))
+    host == domain || host.ends_with(&format!(".{domain}"))
 }
 
-/// The site to watch for a page on `host`: `www.` dropped.
+/// The registrable domain of `host`: `mail.google.com` → `google.com`,
+/// `www.bbc.co.uk` → `bbc.co.uk`.
 pub fn site_of(host: &str) -> String {
     let host = host.to_ascii_lowercase();
-    host.strip_prefix("www.").unwrap_or(&host).to_string()
+    let labels: Vec<&str> = host.split('.').collect();
+    let take = match labels.as_slice() {
+        [.., second, tld] if tld.len() == 2 && SECOND_LEVELS.contains(second) => 3,
+        _ => 2,
+    };
+    labels[labels.len().saturating_sub(take)..].join(".")
 }
 
-/// The cookies present when the window opened, as the generic rule's
-/// baseline.
-pub fn baseline(cookies: &[DbCookie]) -> HashSet<(String, String)> {
-    cookies.iter().map(DbCookie::key).collect()
+/// The known login for `site`, if it is one.
+pub fn login_for(site: &str) -> Option<&'static Login> {
+    LOGINS.iter().find(|l| l.sites.contains(&site))
 }
 
-/// Whether `site` now holds a login cookie: a known one for a known site;
-/// otherwise a new cookie for the site, with a value, not there at
-/// `before`, that looks like a session cookie (HttpOnly, or a name with
-/// sess, auth, token or login in it).
-pub fn signed_in(site: &str, before: &HashSet<(String, String)>, now: &[DbCookie]) -> bool {
-    let ours = now.iter().filter(|c| of_site(&c.host, site) && !c.value.is_empty());
-    let known = LOGIN_COOKIES
-        .iter()
-        .find(|(domain, _)| site == *domain || site.ends_with(&format!(".{domain}")));
-    match known {
-        Some((_, names)) => ours.into_iter().any(|c| names.contains(&c.name.as_str())),
-        None => ours.into_iter().any(|c| {
-            let name = c.name.to_ascii_lowercase();
-            !before.contains(&c.key())
-                && (c.http_only || SESSION_HINTS.iter().any(|h| name.contains(h)))
-        }),
-    }
+/// Whether `site`, a known one, holds its login cookie in `now`.
+pub fn signed_in(site: &str, now: &[DbCookie]) -> bool {
+    let Some(login) = login_for(site) else {
+        return false;
+    };
+    let has = |name: &str| {
+        now.iter().any(|c| {
+            c.name == name && !c.value.is_empty() && login.domains.iter().any(|d| under(&c.host, d))
+        })
+    };
+    login.any_of.iter().any(|set| set.iter().all(|name| has(name)))
+}
+
+/// Whether a cookie for `host` is imported for `site`: the site's own, its
+/// aliases' (a known login's domains) or a sign-in provider's.
+fn imported(host: &str, site: &str) -> bool {
+    let aliases = login_for(site).map_or(&[][..], |l| l.domains);
+    std::iter::once(site)
+        .chain(aliases.iter().copied())
+        .chain(IDENTITY_DOMAINS.iter().copied())
+        .any(|d| under(host, d))
+}
+
+/// What the window leaves for `site`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Import {
+    /// `Network.CookieParam`s to set: the site's, its aliases' and sign-in
+    /// providers' only; none for a known site whose login cookie is not
+    /// there.
+    pub cookies: Vec<serde_json::Value>,
+    /// Whether the site is a known one.
+    pub known: bool,
+    /// For a known site, whether its login cookie is there.
+    pub signed_in: bool,
+}
+
+/// What to import from the profile at `profile` for `site`.
+pub fn import(profile: &Path, site: &str) -> Result<Import, String> {
+    let all = rows(profile)?;
+    let cookies: Vec<DbCookie> = all.iter().map(|r| r.cookie.clone()).collect();
+    let known = login_for(site).is_some();
+    let signed_in = signed_in(site, &cookies);
+    let cookies = if known && !signed_in {
+        Vec::new()
+    } else {
+        all.into_iter()
+            .filter(|r| imported(&r.cookie.host, site))
+            .filter_map(param)
+            .collect()
+    };
+    Ok(Import { cookies, known, signed_in })
 }
 
 #[cfg(test)]
@@ -318,10 +386,9 @@ mod tests {
             .await
             .unwrap();
         let started = std::time::Instant::now();
-        let none = HashSet::new();
         loop {
             let now = read_db(&profile).unwrap();
-            if signed_in("x.com", &none, &now) {
+            if signed_in("x.com", &now) {
                 assert!(now.iter().any(|c| c.value == "live"));
                 break;
             }
@@ -349,8 +416,9 @@ mod tests {
     #[test]
     fn the_database_gives_cookie_parameters_for_the_shared_context() {
         let dir = fixture_profile();
-        let params = cookie_params(dir.path()).unwrap();
-        let auth = params.iter().find(|c| c["name"] == "auth_token").unwrap();
+        let got = import(dir.path(), "x.com").unwrap();
+        assert!(got.known && got.signed_in);
+        let auth = got.cookies.iter().find(|c| c["name"] == "auth_token").unwrap();
         assert_eq!(auth["value"], "fixture-secret-123");
         assert_eq!(auth["domain"], ".x.com");
         assert_eq!(auth["path"], "/");
@@ -362,29 +430,103 @@ mod tests {
         assert!((1_820_000_000..1_840_000_000).contains(&expires), "{expires}");
         assert!(auth.get("sameSite").is_none() && auth.get("partitionKey").is_none());
         assert!(auth.get("size").is_none() && auth.get("session").is_none());
+        // twitter.com is the same login.
+        assert_eq!(import(dir.path(), "twitter.com").unwrap().cookies.len(), 2);
+    }
+
+    /// A database with only the oldest columns still reads.
+    #[test]
+    fn an_older_database_without_newer_columns_reads() {
+        let dir = fixture_profile();
+        let db = dir.path().join("Default/Network/Cookies");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        for col in ["has_cross_site_ancestor", "top_frame_site_key", "source_port", "source_scheme"] {
+            conn.execute_batch(&format!("DROP INDEX IF EXISTS cookies_unique_index; ALTER TABLE cookies DROP COLUMN {col};"))
+                .unwrap();
+        }
+        drop(conn);
+        let got = import(dir.path(), "x.com").unwrap();
+        let auth = got.cookies.iter().find(|c| c["name"] == "auth_token").unwrap();
+        assert_eq!(auth["value"], "fixture-secret-123");
+        assert_eq!(auth["sourceScheme"], "Unset");
+    }
+
+    /// A journal left by a write the browser was in the middle of is rolled
+    /// back in the private copy, not a failed read.
+    #[test]
+    fn a_hot_journal_is_rolled_back_not_refused() {
+        let dir = fixture_profile();
+        let db = dir.path().join("Default/Network/Cookies");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; BEGIN;").unwrap();
+        for i in 0..400 {
+            conn.execute(
+                "INSERT INTO cookies (creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, path, \
+                 expires_utc, is_secure, is_httponly, last_access_utc, has_expires, is_persistent, priority, samesite, \
+                 source_scheme, source_port, last_update_utc, source_type, has_cross_site_ancestor) \
+                 VALUES (?1, '.junk.example', '', ?2, ?3, x'', '/', 0, 0, 0, 0, 0, 0, 1, -1, 0, -1, 0, 0, 0)",
+                rusqlite::params![i, format!("n{i}"), "v".repeat(2000)],
+            )
+            .unwrap();
+        }
+        let journal = dir.path().join("Default/Network/Cookies-journal");
+        assert!(std::fs::metadata(&journal).unwrap().len() > 0, "a hot journal");
+        // Read while the write is under way, as the browser would leave it.
+        let got = read_db(dir.path()).unwrap();
+        assert_eq!(got.len(), 2, "the half-written rows are rolled back");
+        conn.execute_batch("ROLLBACK").unwrap();
     }
 
     #[test]
     fn a_known_site_is_signed_in_by_its_login_cookie() {
-        let none = HashSet::new();
-        assert!(!signed_in("x.com", &none, &[c(".x.com", "guest_id", "1", true)]));
-        assert!(signed_in("x.com", &none, &[c(".x.com", "auth_token", "t", true)]));
-        assert!(!signed_in("x.com", &none, &[c(".x.com", "auth_token", "", true)]), "a value");
-        assert!(signed_in("accounts.google.com", &none, &[c(".google.com", "__Secure-1PSID", "s", true)]));
-        assert!(signed_in("linkedin.com", &none, &[c(".www.linkedin.com", "li_at", "s", false)]));
-        assert!(!signed_in("github.com", &none, &[c(".x.com", "user_session", "s", true)]), "another site's");
+        assert!(!signed_in("x.com", &[c(".x.com", "guest_id", "1", true)]));
+        assert!(signed_in("x.com", &[c(".x.com", "auth_token", "t", true)]));
+        assert!(signed_in("twitter.com", &[c(".x.com", "auth_token", "t", true)]), "an alias");
+        assert!(signed_in("x.com", &[c(".twitter.com", "auth_token", "t", true)]));
+        assert!(!signed_in("x.com", &[c(".x.com", "auth_token", "", true)]), "a value");
+        assert!(signed_in("google.com", &[c(".google.com", "__Secure-1PSID", "s", true)]));
+        assert!(signed_in("youtube.com", &[c(".google.com", "SID", "s", true)]));
+        assert!(signed_in("linkedin.com", &[c(".www.linkedin.com", "li_at", "s", false)]));
+        assert!(!signed_in("github.com", &[c(".x.com", "user_session", "s", true)]), "another site's");
+        // Facebook's two-factor checkpoint sets c_user alone.
+        assert!(!signed_in("facebook.com", &[c(".facebook.com", "c_user", "1", false)]));
+        assert!(signed_in(
+            "facebook.com",
+            &[c(".facebook.com", "c_user", "1", false), c(".facebook.com", "xs", "2", true)]
+        ));
+        assert_eq!(site_of("accounts.google.com"), "google.com");
         assert_eq!(site_of("WWW.X.com"), "x.com");
+        assert_eq!(site_of("www.bbc.co.uk"), "bbc.co.uk");
     }
 
+    /// Any other site never finishes by itself: anonymous cookies a first
+    /// page sets (`__cf_bm`, `PHPSESSID`, `XSRF-TOKEN`) are no login.
     #[test]
-    fn the_generic_rule_wants_a_new_session_cookie() {
-        let start = [c("app.example", "sid", "old", true), c("app.example", "theme", "dark", false)];
-        let before = baseline(&start);
-        assert!(!signed_in("app.example", &before, &start), "present at start");
-        let tracking = [c("app.example", "_ga", "1", false)];
-        assert!(!signed_in("app.example", &before, &tracking), "not a session cookie");
-        assert!(signed_in("app.example", &before, &[c("app.example", "auth", "x", false)]));
-        assert!(signed_in("app.example", &before, &[c(".app.example", "h", "x", true)]));
-        assert!(!signed_in("app.example", &before, &[c("other.example", "session", "x", true)]));
+    fn an_unknown_site_never_finishes_by_itself() {
+        for name in ["__cf_bm", "PHPSESSID", "XSRF-TOKEN", "app_session", "_hjSession_1"] {
+            assert!(!signed_in("app.example", &[c("app.example", name, "x", true)]), "{name}");
+        }
+    }
+
+    /// Only the site's cookies, its aliases' and sign-in providers' are
+    /// imported; a known site's only once its login cookie is there.
+    #[test]
+    fn only_the_sites_and_its_sign_in_providers_cookies_are_imported() {
+        let only = |host: &str, site: &str| imported(host, site);
+        assert!(only(".app.example", "app.example"));
+        assert!(only("accounts.google.com", "app.example"), "a sign-in provider");
+        assert!(!only(".doubleclick.net", "app.example"));
+        assert!(!only(".youtube.com", "app.example"));
+        assert!(only(".twitter.com", "x.com"), "an alias");
+        // The fixture has X's login: nothing of it for another site.
+        let dir = fixture_profile();
+        let other = import(dir.path(), "app.example").unwrap();
+        assert!(!other.known && other.cookies.is_empty());
+        // Without the login cookie a known site imports nothing.
+        let conn = rusqlite::Connection::open(dir.path().join("Default/Network/Cookies")).unwrap();
+        conn.execute("DELETE FROM cookies WHERE name = 'auth_token'", []).unwrap();
+        drop(conn);
+        let x = import(dir.path(), "x.com").unwrap();
+        assert!(x.known && !x.signed_in && x.cookies.is_empty());
     }
 }

@@ -650,10 +650,22 @@ export type BrowserFrame =
       signin_site?: string | null;
       /** The browser the open sign-in window is (`Brave`, `Chrome for Testing`). */
       signin_browser?: string | null;
+      /** The open sign-in window finishes by itself (a site whose login cookie Zwiim knows). */
+      signin_auto?: boolean;
     }
   /** The sign-in window opened or closed (revision 68); `error` says why its sign-in could not be brought in. */
   /** `site`: while open, the one signed in to; on closing, the one now signed in, if it was. */
-  | { type: "browser.signin.state"; open: boolean; site?: string | null; browser?: string | null; error?: string }
+  | {
+      type: "browser.signin.state";
+      open: boolean;
+      site?: string | null;
+      browser?: string | null;
+      /** While open: it finishes by itself. */
+      auto?: boolean;
+      /** On closing: what came of it ("Signed in to x.com.", "Imported 12 cookies from app.example."). */
+      note?: string | null;
+      error?: string;
+    }
   | { type: "browser.tab.state"; tab: BrowserTab }
   | { type: "browser.tab.removed"; tab_id: string; owner: BrowserTabOwner }
   | { type: "browser.engine.state"; engine: BrowserEngine }

@@ -449,14 +449,17 @@ running), and on `--use-mock-keychain` it never touches the keychain
    mock keychain the `v10` values are AES-128-CBC under PBKDF2-HMAC-SHA1 of
    `mock_password` (salt `saltysalt`, 1003 rounds, IV of 16 spaces), with
    the host's SHA-256 in front from database version 24; checked against a
-   fixture the real binary wrote. It is signed in once a known login cookie
-   for the site has a value (`LOGIN_COOKIES`: X/Twitter `auth_token`, Google
-   `SID` or `__Secure-1PSID`, LinkedIn `li_at`, Reddit `reddit_session`,
-   GitHub `user_session`, Facebook `c_user`, Instagram `sessionid`), or, for
-   any other site, once a cookie for the site appears with a value that was
-   not there when the window opened and looks like a session cookie
-   (HttpOnly, or a name with sess, auth, token or login in it). After one
-   more read, for the cookies to settle, the window is quit as ⌘Q does.
+   fixture the real binary wrote (a hot journal copied with it is rolled
+   back in the private copy; columns an older browser lacks read as
+   defaults). Only a site Zwiim knows (`LOGINS`: X/Twitter `auth_token`,
+   Google/YouTube/Gmail `SID` or `__Secure-1PSID`, LinkedIn `li_at`, Reddit
+   `reddit_session`, GitHub `user_session`, Facebook `c_user` with `xs`,
+   since `c_user` alone appears at the two-factor checkpoint, Instagram
+   `sessionid`) finishes by itself: anonymous cookies a first page sets
+   (`__cf_bm`, `PHPSESSID`, `XSRF-TOKEN`…) look like sessions, so no other
+   rule is used, and any other site waits for Done or ⌘Q. Once the login
+   cookie is seen, one poll interval later (for those set with it to land)
+
    Chrome writes new cookies to its database about every 30 s (measured),
    so this can lag a login by that much. Done does the same at once, and
    the person quitting the window (⌘Q) ends it too. On macOS closing the
@@ -467,24 +470,38 @@ running), and on `--use-mock-keychain` it never touches the keychain
    lose those not yet written, so it is only the fallback, and a kill
    follows after 15 s. Cancel (`browser.signin.cancel`) kills it and takes
    nothing; after 15 minutes it is called off the same way, with an error.
+   the window is quit as ⌘Q does. The banner says "Log in to x.com in the
+   Brave window. Zwiim finishes by itself on x.com, or click Done when
+   you're logged in." (any other site: "…, then click Done.").
 3. Once the window has exited, its cookies are read from that database
    and made into `Network.CookieParam`s (value decrypted; domain, path,
    expiry, Secure, HttpOnly, SameSite, priority, source scheme and port,
    and `partitionKey` from `top_frame_site_key`): Chrome for Testing does
    not open a profile Brave wrote, so no browser is driven to read them,
-   and the person's browser is never run under a debugger. They go into
+   and the person's browser is never run under a debugger. Only the site's
+   own cookies (its registrable domain), its aliases' (x.com and
+   twitter.com) and those of the sign-in providers it may have used
+   (`IDENTITY_DOMAINS`: google.com, apple.com, microsoftonline.com,
+   live.com, github.com) are imported, so a window's anonymous cookies
+   never replace the person's; for a known site, only once its login cookie
+   is there. They go into
    the shared context (`Storage.setCookies`), the shared jar is saved and
-   the tab reloads; the closing `browser.signin.state` carries the `site`,
-   and the panel says "Signed in to <site>." The quit Apple event is aimed
+   the tab reloads. The closing `browser.signin.state` carries a `note`
+   the panel shows: "Signed in to <site>." (and `site`) when a known site's
+   login came in, "Imported N cookies from <site>." for another site, or
+   "Not logged in to <site>: nothing was imported." / "Nothing to import
+   from <site>." The quit Apple event is aimed
    at the window's own process id, so the person's other windows of the
    same browser stay open (checked with Brave).
 4. The directory, and the copy of its cache macOS Chrome keeps under
    `~/Library/Caches/<the same path>`, is deleted once the cookies are set
    and the jar saved, on Cancel and on the timeout. If the read, the set or
-   the save fails, the directory is kept (nothing lost) and the closing
-   `browser.signin.state` carries `error`, which the panel shows. Every
-   Host start sweeps leftover `signin-*` directories and their cache
-   copies before anything else runs.
+   the save fails it is tried once more 30 s later, then the directory is
+   deleted all the same and the closing `browser.signin.state` carries
+   `error`, which the panel shows. Host shutdown closes an open window and
+   deletes its profile; every Host start sweeps leftover `signin-*`
+   directories and their cache copies before anything else runs, except
+   one whose window (its pid in `zwiim-window.pid`) is still running.
 
 A workspace's own profile has no sign-in window yet.
 

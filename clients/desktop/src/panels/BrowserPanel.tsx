@@ -399,10 +399,7 @@ export function BrowserPanel({
       {tab && <RecordingBar tabId={tab.tab_id} />}
       {browser.signinOpen && (
         <div className="text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-xs" role="status">
-          <span className="flex-1">
-            Log in to {browser.signinSite ?? "the site"} in the {browser.signinBrowser ? `${browser.signinBrowser} ` : ""}window
-            that opened. Zwiim finishes by itself once you&apos;re logged in.
-          </span>
+          <span className="flex-1">{signinBanner(browser.signinSite, browser.signinBrowser, browser.signinAuto)}</span>
           <Button size="xs" variant="ghost" onClick={() => void run(() => controller.cancelBrowserSignIn())}>
             Cancel
           </Button>
@@ -416,9 +413,9 @@ export function BrowserPanel({
           {browser.signinError}
         </p>
       )}
-      {!browser.signinOpen && browser.signedIn && (
+      {!browser.signinOpen && browser.signinNote && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
-          Signed in to {browser.signedIn}.
+          {browser.signinNote}
         </p>
       )}
       {picking && picking.tabId === tab?.tab_id && (
@@ -524,6 +521,14 @@ function Notice({ children }: { children: React.ReactNode }) {
       {children}
     </div>
   );
+}
+
+/** What the sign-in banner asks of the person. */
+export function signinBanner(site: string | null, browser: string | null, auto: boolean): string {
+  const where = `Log in to ${site ?? "the site"} in the ${browser ? `${browser} ` : ""}window`;
+  return auto
+    ? `${where}. Zwiim finishes by itself on ${site ?? "the site"}, or click Done when you're logged in.`
+    : `${where}, then click Done.`;
 }
 
 /** What stands in for the page while the engine or the tab cannot show it. */
