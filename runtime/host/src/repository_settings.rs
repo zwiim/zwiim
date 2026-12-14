@@ -38,9 +38,24 @@ pub const ENV: &str = "env";
 /// `url` http(s) and given the worktree's ports by `crate::workspace::previews`.
 /// Unset, they open the servers its terminals print.
 pub const PREVIEW_URLS: &str = "preview.urls";
+/// Which browser profile the chats of the repository's worktrees use:
+/// [`SHARED_PROFILE`] (unset), the one shared by every workspace and the
+/// person's own tabs, or [`OWN_PROFILE`], one of their own (browser design
+/// 6.1).
+pub const BROWSER_PROFILE: &str = "browser.profile";
+pub const SHARED_PROFILE: &str = "shared";
+pub const OWN_PROFILE: &str = "own";
 
 /// Every repository setting.
-const KEYS: &[&str] = &[SETUP_SCRIPT, RUN_SCRIPT, ARCHIVE_SCRIPT, FILES_TO_COPY, ENV, PREVIEW_URLS];
+const KEYS: &[&str] = &[
+    SETUP_SCRIPT,
+    RUN_SCRIPT,
+    ARCHIVE_SCRIPT,
+    FILES_TO_COPY,
+    ENV,
+    PREVIEW_URLS,
+    BROWSER_PROFILE,
+];
 
 /// In a row, where [`ENV`]'s values are kept: the keychain entry's name.
 const ENV_REF: &str = "env.ref";
@@ -205,6 +220,7 @@ fn check(key: &str, value: &Value) -> Result<(), ZwiimError> {
         (PREVIEW_URLS, Value::Array(urls)) => {
             urls.len() <= MAX_PREVIEW_URLS && urls.iter().all(valid_preview)
         }
+        (BROWSER_PROFILE, Value::String(s)) => s == SHARED_PROFILE || s == OWN_PROFILE,
         // A NUL could never reach the shell running it.
         (SETUP_SCRIPT | RUN_SCRIPT | ARCHIVE_SCRIPT, Value::String(s)) => {
             !s.trim().is_empty() && s.len() <= MAX_SCRIPT && !s.contains('\0')
@@ -346,6 +362,18 @@ mod keychain {
     }
 }
 
+/// Whether the chats of workspace `workspace_id` use a browser profile of
+/// their own rather than the shared one. Unreadable is shared.
+pub async fn browser_own_profile(db: &DatabaseConnection, workspace_id: &str) -> bool {
+    let Ok(folder_id) = repository_of(db, workspace_id).await else {
+        return false;
+    };
+    matches!(
+        stored(db, folder_id).await.ok().and_then(|mut s| s.remove(BROWSER_PROFILE)),
+        Some(Value::String(p)) if p == OWN_PROFILE
+    )
+}
+
 /// Script `key` of repository `folder_id`, when set. Unreadable is unset: a
 /// script is never a reason to refuse creating or removing a worktree.
 pub async fn script(db: &DatabaseConnection, folder_id: i32, key: &str) -> Option<String> {
@@ -467,6 +495,7 @@ mod tests {
                 "files.copy": null,
                 "env": null,
                 "preview.urls": null,
+                "browser.profile": null,
             }))
         );
         update(&db.conn, &a, &values(json!({ "scripts.setup": "bun install" })))
@@ -488,6 +517,7 @@ mod tests {
                 "files.copy": null,
                 "env": null,
                 "preview.urls": null,
+                "browser.profile": null,
             }))
         );
         assert_eq!(get(&db.conn, &b).await.unwrap()["scripts.setup"], Value::Null);
@@ -545,6 +575,22 @@ mod tests {
         assert!(update(&db.conn, "nope", &values(json!({}))).await.is_err());
         let id = repository_of(&db.conn, &repo).await.unwrap();
         assert!(stored(&db.conn, id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_repository_chooses_its_browser_profile() {
+        let db = fresh_in_memory_db().await;
+        let repo = repository(&db, "/tmp/zwiim-repo-settings-browser").await;
+        assert!(!browser_own_profile(&db.conn, &repo).await, "shared when unset");
+        assert!(update(&db.conn, &repo, &values(json!({ "browser.profile": "mine" })))
+            .await
+            .is_err());
+        update(&db.conn, &repo, &values(json!({ "browser.profile": "own" }))).await.unwrap();
+        assert!(browser_own_profile(&db.conn, &repo).await);
+        assert_eq!(get(&db.conn, &repo).await.unwrap()[BROWSER_PROFILE], "own");
+        update(&db.conn, &repo, &values(json!({ "browser.profile": "shared" }))).await.unwrap();
+        assert!(!browser_own_profile(&db.conn, &repo).await);
+        assert!(!browser_own_profile(&db.conn, "no-such-workspace").await);
     }
 
     #[tokio::test]

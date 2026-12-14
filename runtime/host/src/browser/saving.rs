@@ -186,6 +186,21 @@ pub fn free_name(dir: &Path, suggested: &str) -> PathBuf {
     candidate
 }
 
+/// Move the finished download `saved` into `dir` under a free name from
+/// `suggested`, copying when `dir` is on another volume. The new path.
+pub fn save_as(saved: &Path, dir: &Path, suggested: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let named = free_name(dir, suggested);
+    match std::fs::rename(saved, &named) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            std::fs::copy(saved, &named)?;
+            std::fs::remove_file(saved)?;
+        }
+        other => other?,
+    }
+    Ok(named)
+}
+
 /// Mark a finished download as from the internet (`com.apple.quarantine`,
 /// as browsers do), so Gatekeeper checks what is opened or unpacked from it.
 /// Best effort; nothing to do off macOS. Not for the PDFs the Host prints.
@@ -386,6 +401,24 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn a_download_moves_into_its_owners_folder_under_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let landing = dir.path().join("Downloads");
+        std::fs::create_dir_all(&landing).unwrap();
+        let saved = landing.join("6f0c-guid");
+        std::fs::write(&saved, "x").unwrap();
+        let own = dir.path().join("wt/.zwiim/browser/ab12cd34");
+        let named = save_as(&saved, &own, "report.pdf").unwrap();
+        assert_eq!(named, own.join("report.pdf"));
+        assert_eq!(std::fs::read_to_string(&named).unwrap(), "x");
+        assert!(!saved.exists());
+        // In place, it is only named.
+        let again = landing.join("7a1d-guid");
+        std::fs::write(&again, "y").unwrap();
+        assert_eq!(save_as(&again, &landing, "a.txt").unwrap(), landing.join("a.txt"));
+    }
+
     #[test]
     fn a_download_is_marked_as_from_the_internet() {
         let dir = tempfile::tempdir().unwrap();

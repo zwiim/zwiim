@@ -5294,7 +5294,7 @@ async fn repository_scripts_run_around_a_worktrees_life() {
         .await;
     assert_eq!(
         none,
-        json!({"values": {"scripts.setup": null, "scripts.run": null, "scripts.archive": null, "files.copy": null, "env": null, "preview.urls": null}})
+        json!({"values": {"scripts.setup": null, "scripts.run": null, "scripts.archive": null, "files.copy": null, "env": null, "preview.urls": null, "browser.profile": null}})
     );
     for bad in [
         json!({"workspace_id": wid, "values": {"scripts.deploy": "x"}}),
@@ -8157,6 +8157,13 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
         h.ok("browser.downloads.location", json!({})).await,
         json!({"root": null})
     );
+    // A repository with its own browser profile: its chats' contexts save
+    // straight into their folders.
+    h.ok(
+        "repository.settings.update",
+        json!({"workspace_id": h.wt_workspace_id, "values": {"browser.profile": "own"}}),
+    )
+    .await;
     let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
     let sid = session_id_of(&h.state, conv).await;
     h.ok(
@@ -8167,12 +8174,14 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
     let own = std::path::Path::new(&h.wt)
         .join(".zwiim/browser")
         .join(&sid[..8]);
+    // The chat's own context's, not the shared profile's.
     let path_of = |i: usize| {
-        std::path::PathBuf::from(
-            fake.calls("Browser.setDownloadBehavior")[i]["downloadPath"]
-                .as_str()
-                .unwrap(),
-        )
+        let own: Vec<Value> = fake
+            .calls("Browser.setDownloadBehavior")
+            .into_iter()
+            .filter(|c| c["browserContextId"] != crate::browser::engine::fake::DEFAULT_CONTEXT)
+            .collect();
+        std::path::PathBuf::from(own[i]["downloadPath"].as_str().unwrap())
     };
     assert_eq!(path_of(0), own);
 
@@ -8212,6 +8221,50 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
     h.ok("session.delete", json!({"session_id": sid})).await;
     assert!(!own.exists());
     assert!(std::path::Path::new(&h.wt).join(".zwiim").exists());
+}
+
+/// In the shared profile every download lands in the person's Downloads,
+/// and a chat's then moves into the chat's own folder.
+#[tokio::test]
+async fn a_shared_profile_download_moves_into_the_chats_folder() {
+    let h = host(false).await;
+    let fake = fake_browser(&h).await;
+    let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
+    let sid = session_id_of(&h.state, conv).await;
+    h.ok(
+        "browser.tab.open",
+        json!({"owner": {"kind": "session", "session_id": sid}}),
+    )
+    .await;
+    let target = fake.target_of_url("about:blank").unwrap();
+    let landing = tempfile::tempdir().unwrap();
+    let saved = landing.path().join("9e2f-guid");
+    std::fs::write(&saved, "csv").unwrap();
+    fake.emit(
+        "Browser.downloadWillBegin",
+        json!({"guid": "9e2f-guid", "frameId": target, "url": "https://example.com/a.csv",
+               "suggestedFilename": "a.csv"}),
+        None,
+    );
+    fake.emit(
+        "Browser.downloadProgress",
+        json!({"guid": "9e2f-guid", "totalBytes": 3, "receivedBytes": 3, "state": "completed",
+               "filePath": saved}),
+        None,
+    );
+    let own = std::path::Path::new(&h.wt)
+        .join(".zwiim/browser")
+        .join(&sid[..8])
+        .join("a.csv");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !own.is_file() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the download reaches the chat's folder");
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "csv");
+    assert!(!saved.exists());
 }
 
 #[tokio::test]

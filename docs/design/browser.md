@@ -312,11 +312,39 @@ managers, extensions, sites that block automation.
 
 Every tab belongs to exactly one owner:
 
-1. **Session tabs** live in that session's own `BrowserContext`. The session's
-   agent may use them without asking (10.1). Other sessions cannot see them.
-2. **Personal tabs** live in one personal context, persisted through an
-   encrypted snapshot (6.3). They are the person's. An agent reads one only
-   after the person shares it (upstream `agent.rs` grant rules, unchanged).
+1. **Session tabs.** The session's agent may use them without asking (10.1).
+   Other sessions do not see the tabs, but by default share their cookies:
+   see Profiles below.
+2. **Personal tabs** are the person's. An agent reads one only after the
+   person shares it (upstream `agent.rs` grant rules, unchanged).
+
+Profiles (December 2026). One shared profile, like a normal browser: the
+person's tabs and the chats of every workspace live in the engine's
+**default context** (`Target.getBrowserContexts.defaultBrowserContextId`),
+which is Chrome's own profile under `<app data>/browser/profile`. Its cookies
+persist on disk, sealed by Chrome with its "Chromium Safe Storage" keychain
+key, so a sign-in in one workspace's chat holds in every other and after a
+restart. A repository can opt its worktrees' chats into a profile of their
+own (`browser.profile: "own"`, a repository setting): each such chat gets an
+ephemeral `Target.createBrowserContext` context started from the
+workspace's sealed login (6.3), and its cookies are merged back into it on
+their own (after page loads, when a tab closes and when the engine stops),
+each site the chat holds cookies for replacing what the login kept for it.
+Run lanes keep a context each, started from, and written back to, the
+shared profile. Ending a chat never disposes the shared profile.
+
+Downloads in the shared profile all land in the person's Downloads folder
+(`Browser.setDownloadBehavior` is per context, and a per-tab
+`Page.setDownloadBehavior` turned out to apply to the whole context); when
+one finishes, a chat's moves into that chat's own folder under the page's
+name (copied when it is on another volume). A chat with its own profile
+saves straight into its folder, as before.
+
+Once, on the first start of a shared-profile Host, the old personal snapshot
+and every workspace login move into the shared profile (cookies and
+`localStorage`; the person's cookie wins where both hold one), the files are
+deleted and `browser/moved-to-shared-profile` marks it done. A file that
+cannot be read keeps everything for the next start.
 
 The UI groups tabs by session, so ten worktrees are ten tab groups in one
 browser (R4).
@@ -351,8 +379,9 @@ directory can serve only one Chromium process. So persistence is ours:
 2. The snapshot is a credential. It is encrypted with a per-Host key held in
    the keychain (or the file key store under `ZWIIM_HOST_KEY_STORE=file`), and
    only the ciphertext is written to disk. Never into SQLite in the clear.
-3. The personal context uses the same encrypted snapshot scheme, saved on
-   change and on engine stop and restored at start. P0 found that the
+3. Superseded by the shared profile (6.1): the personal context used the
+   same encrypted snapshot scheme, saved on change and on engine stop and
+   restored at start. P0 found that the
    headless shell does not use the keychain: it encrypts its cookie
    database with Chromium's built-in mock password, so anything that can
    read the profile can read the cookies. Personal tabs therefore live in

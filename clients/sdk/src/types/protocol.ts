@@ -1483,6 +1483,10 @@ export interface HostSettings {
  *    URL `$ZWIIM_PORT`, `${ZWIIM_PORT}` and `$((ZWIIM_PORT + n))` (n 0–9) become
  *    the worktree's ports; nothing else is expanded. When unset, the servers
  *    the worktree's terminals printed are opened.
+ * 5. `browser.profile` (revision 68): `"shared"` (unset) puts the chats of the
+ *    repository's worktrees in the Host browser's one shared profile, with the
+ *    person's own tabs and every other shared workspace; `"own"` gives them a
+ *    profile of their own, kept in the workspace's sealed login.
  */
 export type RepositorySettingKey =
   | "scripts.setup"
@@ -1490,7 +1494,8 @@ export type RepositorySettingKey =
   | "scripts.archive"
   | "files.copy"
   | "env"
-  | "preview.urls";
+  | "preview.urls"
+  | "browser.profile";
 
 /** A repository script run in a terminal of its own, titled `Setup` / `Run`. */
 export type RepositoryScript = "setup" | "run";
@@ -1523,6 +1528,9 @@ export interface Preview {
   url: string;
 }
 
+/** Which browser profile a repository's chats use (`browser.profile`). */
+export type BrowserProfileSetting = "shared" | "own";
+
 export type RepositorySettingValue = string | string[] | Record<string, string> | Preview[] | null;
 
 export interface RepositorySettings {
@@ -1533,6 +1541,7 @@ export interface RepositorySettings {
     "files.copy"?: string[] | null;
     env?: Record<string, string> | null;
     "preview.urls"?: Preview[] | null;
+    "browser.profile"?: BrowserProfileSetting | null;
   } & Partial<Record<string, RepositorySettingValue>>;
 }
 

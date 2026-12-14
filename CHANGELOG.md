@@ -15,6 +15,7 @@ have their own versions and are listed under Compatibility.
 
 ### Changed
 - The built-in browser runs full Chrome for Testing with no window (`--headless=new`) instead of the headless shell, so sites see a real Chrome: client hints (`Sec-CH-UA`), plugins and `window.chrome`. It no longer hides that it is automated. The first start downloads it once more (about 200 MB) and removes the old engine.
+- The built-in browser is one browser: your own tabs and every workspace's chats share one profile, kept by Chrome on disk, so signing in once in any chat signs in all of them and survives a restart. A repository can give its worktrees' chats a profile of their own (Settings › Repository › Browser profile); their sign-ins are kept for the workspace on their own. Downloads from a chat still end in the chat's folder.
 
 ### Fixed
 - A browser tab with a long title no longer pushes its close button out of the tab or over the + button; the title is cut short instead.
@@ -26,12 +27,14 @@ have their own versions and are listed under Compatibility.
 ### Compatibility
 - Release order: the Cloud first, then the desktop (Host), then the phone. A phone from this release reaches only Macs whose Host answers the Cloud's question (`host_outdated` otherwise, "Update Zwiim on your Mac"), through a Cloud that takes tickets without an account (`cloud_outdated` otherwise). Phones from earlier releases keep signing in and work as before.
 - Protocol revision 67: pairing a device waits for the owner's Allow. `device.pair_requests` lists waiting devices and `device.pair_answer {request_id, allow}` answers one, on the Host itself only; the host feed publishes `device.pair_requested {request_id}` and `device.pair_resolved {request_id, allowed}` (paired devices see the feed, so nothing else). A request carries the four digits the device shows (`match_code`, from the Noise handshake hash) and `reused`. An enrolled host's pairing QR is version 3, adding `cloud`; phones from before this release refuse it as a newer Zwiim's and need updating to pair. A host without a Cloud still makes version 2. Capability `device.pair_approval`. Cloud: `POST /v1/hosts/{id}/tickets` without an account token takes `device_pubkey` or `pairing_code_hash` and asks the host over its control socket (`authorize` / `authorization`, for hosts that send `features: ["authorize"]`), answering `403 device_refused`, `409 host_outdated` or `503 host_offline`; the ticket carries the owner's `usage`. `POST /v1/presence {host_ids}` reports enrolled hosts. New Cloud settings `ZWIIM_CLOUD_MAX_DEVICE_REQUESTS_PER_IP` and `ZWIIM_CLOUD_CLIENT_IP_HEADER`.
+- Protocol revision 68 also adds the repository setting `browser.profile` (`"shared"` when unset, or `"own"`), listed by `repository.settings.get`.
 - Protocol revision 68: `browser.downloads.list {tab_id}` returns `{folder, files: [{name, size, modified_ms}]}`, the finished files in the tab's downloads folder, newest first, at most 100; a paired device (with `view` browser access, its sessions' tabs only) gets an empty `folder`.
 
 ### Provider changes
 - None.
 
 ### Migration notes
+- On its first start the Host moves the browser's saved sign-ins (your own tabs' and each workspace's saved login) into the shared browser profile and deletes the old encrypted files; where both held a cookie for the same site, yours wins.
 - Deploy the Cloud first, then release the desktop, then the phone. On a phone that updates, the Mac it opened last stays paired and the old sign-in is deleted from the phone; any other Mac is scanned once more.
 
 ### Known limitations

@@ -1038,7 +1038,10 @@ use serde::{Deserialize, Serialize};
 /// folder's path for the Mac and empty for a paired device, which needs
 /// `view` browser access and sees only its sessions' tabs
 /// (`tab_not_found` otherwise); a tab with nowhere to save is `{folder: "",
-/// files: []}`.
+/// files: []}`. The repository setting `browser.profile` (`"shared"`, the
+/// default when unset, or `"own"`) says whether the chats of a repository's
+/// worktrees use the Host browser's one shared profile or their own;
+/// `repository.settings.get` lists it.
 pub const PROTOCOL_REVISION: u32 = 68;
 
 /// Oldest client revision this Host serves. Raise only after a release that

@@ -196,6 +196,35 @@ describe("repository settings", () => {
     c.dispose();
   });
 
+  it("chooses the repository's browser profile, shared unless set, on a host that has it", async () => {
+    const t = host([root("w1", "zwiim")], { w1: { "browser.profile": null } });
+    const c = await mount(t);
+    const dialog = openSettings("Repository");
+    await tick();
+    const profile = dialog.getByLabelText("Browser profile") as HTMLSelectElement;
+    expect(profile.value).toBe("shared");
+    expect(dialog.getByText(/so a sign-in is everyone's/)).toBeTruthy();
+    fireEvent.change(profile, { target: { value: "own" } });
+    await tick();
+    expect(dialog.getByText(/sign in on their own/)).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText("Browser profile"), { target: { value: "shared" } });
+    await tick();
+    expect(updates(t)).toEqual([
+      { workspace_id: "w1", values: { "browser.profile": "own" } },
+      { workspace_id: "w1", values: { "browser.profile": null } },
+    ]);
+    c.dispose();
+  });
+
+  it("does not offer a browser profile to a host from before it", async () => {
+    const t = host([root("w1", "zwiim")]);
+    const c = await mount(t);
+    const dialog = openSettings("Repository");
+    await tick();
+    expect(dialog.queryByLabelText("Browser profile")).toBeNull();
+    c.dispose();
+  });
+
   it("keeps a script too long for the host from being sent", async () => {
     const t = host([root("w1", "zwiim")]);
     const c = await mount(t);

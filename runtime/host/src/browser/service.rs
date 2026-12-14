@@ -1,6 +1,10 @@
 //! `BrowserService`: the Host browser's tabs (design 6). Every tab belongs to
-//! one owner, and every owner gets its own `BrowserContext` in the one engine,
-//! so sessions never see each other's cookies or storage.
+//! one owner. The person's tabs and the chats of every workspace set to the
+//! shared profile live in the engine's default context: Chrome's own profile
+//! on disk, so a sign-in is everyone's and survives restarts. A workspace set
+//! to its own profile gives each of its chats an ephemeral context started
+//! from, and saved back to, the workspace's sealed login; each run lane has
+//! its own context too.
 //!
 //! The service is the only holder of tab state. Clients and agent tools go
 //! through it; nothing else opens CDP sessions on a tab.
@@ -50,8 +54,11 @@ pub const PERMISSIONS: [&str; 7] = [
 ];
 const DEFAULT_WIDTH: u32 = 1280;
 const DEFAULT_HEIGHT: u32 = 800;
-/// How long after a personal page loads its cookies are saved.
+/// How long after a page of a workspace with its own profile loads its
+/// cookies are saved to the workspace's login.
 const SAVE_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+/// Beside the snapshots once their sign-ins are in the shared profile.
+const MOVED_MARKER: &str = "moved-to-shared-profile";
 /// How long an element pick waits for the person to click (design 10.6).
 const PICK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
@@ -220,13 +227,17 @@ struct Inner {
     /// The engine generation `contexts` and every `Live` belong to.
     generation: u64,
     cdp: Option<Cdp>,
+    /// Each owner's browser context. Shared owners hold `default_context`.
     contexts: HashMap<TabOwner, String>,
+    /// The engine's default context: the shared, on-disk profile.
+    default_context: Option<String>,
     /// What this generation's tabs tell sites they are (design 5.3).
     identity: Option<super::identity::Identity>,
-    /// The owners (the person, lanes) whose context of this generation holds
-    /// their saved sign-ins. Until one does, nothing is saved over them.
+    /// The owners (chats of a workspace with its own profile, lanes) whose
+    /// context of this generation holds their saved sign-ins. Until one
+    /// does, nothing is saved over them.
     restored: HashSet<TabOwner>,
-    /// A personal snapshot save is scheduled.
+    /// A save of the workspaces' own logins is scheduled.
     save_pending: bool,
     /// Requests waiting on a person, by `request_id`.
     ui: HashMap<String, UiRequest>,
@@ -262,6 +273,8 @@ struct Console {
 struct Saving {
     /// The tab it came from, which is in use until it ends.
     tab_id: Option<String>,
+    /// Whose it is: it ends in their downloads folder.
+    owner: Option<TabOwner>,
     name: String,
     progress: crate::downloads::Progress,
     received: u64,
@@ -624,6 +637,7 @@ impl BrowserService {
                 generation: 0,
                 cdp: None,
                 contexts: HashMap::new(),
+                default_context: None,
                 identity: None,
                 restored: HashSet::new(),
                 save_pending: false,
@@ -926,9 +940,7 @@ impl BrowserService {
         if let Err(e) = store::remove(&self.db, tab_id).await {
             tracing::warn!(error = %e, "could not remove a browser tab");
         }
-        if !matches!(tab.info.owner, TabOwner::Session { .. }) {
-            self.save_jar(&tab.info.owner).await;
-        }
+        self.save_jar(&tab.info.owner).await;
         self.emit(BrowserEvent::Removed {
             tab_id: tab_id.to_string(),
             owner: tab.info.owner,
@@ -951,7 +963,11 @@ impl BrowserService {
         let owner = TabOwner::Session {
             session_id: session_id.to_string(),
         };
-        if let (Some(ctx), Some(cdp)) = (inner.contexts.remove(&owner), inner.cdp.clone()) {
+        inner.restored.remove(&owner);
+        let removed = inner.contexts.remove(&owner);
+        // The shared profile is everyone's: only an own context goes.
+        let own = removed.filter(|ctx| Some(ctx) != inner.default_context.as_ref());
+        if let (Some(ctx), Some(cdp)) = (own, inner.cdp.clone()) {
             let _ = cdp
                 .call(
                     "Target.disposeBrowserContext",
@@ -1115,6 +1131,7 @@ impl BrowserService {
         self.sites_mut().tabs.clear();
         self.drop_ui_locked(inner, |_| true);
         inner.contexts.clear();
+        inner.default_context = None;
         inner.restored.clear();
         inner.cdp = Some(cdp.clone());
         // Subscribe before discovery, so no target event is missed.
@@ -1130,6 +1147,12 @@ impl BrowserService {
             Some(ua) => super::identity::read(&cdp, ua).await,
             None => None,
         };
+        let contexts = cdp.call("Target.getBrowserContexts", json!({}), None).await?;
+        if let Some(default) = contexts["defaultBrowserContextId"].as_str() {
+            inner.default_context = Some(default.to_string());
+            self.direct_downloads(&cdp, &TabOwner::Personal, default).await;
+            self.import_snapshots(&cdp, default).await;
+        }
         tokio::spawn(pump(self.me.clone(), cdp.clone(), events, generation));
 
         let reopen: Vec<(String, String)> = inner
@@ -1170,44 +1193,42 @@ impl BrowserService {
     ) -> Result<Live, BrowserError> {
         let context = match inner.contexts.get(owner) {
             Some(ctx) => ctx.clone(),
-            None => {
-                let created = cdp
-                    .call(
-                        "Target.createBrowserContext",
-                        json!({ "disposeOnDetach": false }),
-                        None,
-                    )
-                    .await?;
-                let ctx = created["browserContextId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-                inner.contexts.insert(owner.clone(), ctx.clone());
-                self.direct_downloads(cdp, owner, &ctx).await;
-                let restored = match owner {
-                    TabOwner::Session { session_id } => {
-                        self.restore_login(cdp, &ctx, session_id).await;
-                        false
-                    }
-                    TabOwner::Lane { site, .. } => {
-                        // The person's browser, when open, holds the newest sign-in.
-                        let open = inner
-                            .contexts
-                            .get(&TabOwner::Personal)
-                            .filter(|_| inner.restored.contains(&TabOwner::Personal))
-                            .cloned();
-                        self.restore_lane(cdp, &ctx, site, open.as_deref()).await
-                    }
-                    TabOwner::Personal => match self.snapshot.clone() {
-                        Some(jar) => self.restore_jar(jar, cdp, &ctx).await,
-                        None => false,
-                    },
-                };
-                if restored {
-                    inner.restored.insert(owner.clone());
+            None => match inner.default_context.clone() {
+                Some(shared) if self.shares_profile(owner).await => {
+                    inner.contexts.insert(owner.clone(), shared.clone());
+                    shared
                 }
-                ctx
-            }
+                _ => {
+                    let created = cdp
+                        .call(
+                            "Target.createBrowserContext",
+                            json!({ "disposeOnDetach": false }),
+                            None,
+                        )
+                        .await?;
+                    let ctx = created["browserContextId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
+                    inner.contexts.insert(owner.clone(), ctx.clone());
+                    self.direct_downloads(cdp, owner, &ctx).await;
+                    let restored = match owner {
+                        TabOwner::Session { session_id } => {
+                            self.restore_login(cdp, &ctx, session_id).await
+                        }
+                        // The person's sign-in is in the shared profile.
+                        TabOwner::Lane { site, .. } => {
+                            let shared = inner.default_context.clone();
+                            self.restore_lane(cdp, &ctx, site, shared.as_deref()).await
+                        }
+                        TabOwner::Personal => false,
+                    };
+                    if restored {
+                        inner.restored.insert(owner.clone());
+                    }
+                    ctx
+                }
+            },
         };
         let created = cdp
             .call(
@@ -1421,8 +1442,11 @@ impl BrowserService {
                     return;
                 };
                 self.refresh_info(&inner, &id, generation);
-                let personal = inner.tabs[&id].info.owner == TabOwner::Personal;
-                if personal && event.method == "Page.loadEventFired" {
+                // A chat of a workspace with its own profile keeps its
+                // sign-ins in the workspace's login.
+                let owner = &inner.tabs[&id].info.owner;
+                let own = matches!(owner, TabOwner::Session { .. }) && inner.restored.contains(owner);
+                if own && event.method == "Page.loadEventFired" {
                     self.schedule_save(&mut inner);
                 }
             }
@@ -1542,10 +1566,15 @@ impl BrowserService {
                 }
                 let progress = crate::downloads::global().begin(name.clone(), 1);
                 let guid = p["guid"].as_str().unwrap_or_default().to_string();
+                let owner = from
+                    .as_ref()
+                    .and_then(|id| inner.tabs.get(id))
+                    .map(|t| t.info.owner.clone());
                 inner.saving.insert(
                     guid,
                     Saving {
                         tab_id: from,
+                        owner,
                         name,
                         progress,
                         received: 0,
@@ -1569,7 +1598,9 @@ impl BrowserService {
                         d.progress.received(received.saturating_sub(d.received));
                         d.received = d.received.max(received);
                     }
-                    // The engine saved it under its guid: give it the page's name.
+                    // The engine saved it under its guid: give it the page's
+                    // name, in its owner's folder. A context several owners
+                    // share saves into the person's, so a chat's moves on.
                     Some("completed") => {
                         let Some(d) = inner.saving.remove(guid) else {
                             return;
@@ -1578,19 +1609,31 @@ impl BrowserService {
                         let guid = guid.to_string();
                         self.renaming.lock().unwrap().insert(guid.clone());
                         let renaming = self.renaming.clone();
-                        tokio::task::spawn_blocking(move || {
-                            if let Some(dir) = saved.parent() {
-                                let named = saving::free_name(dir, &d.name);
-                                match std::fs::rename(&saved, &named) {
-                                    Ok(()) => saving::quarantine(&named),
+                        let db = self.db.clone();
+                        tokio::spawn(async move {
+                            let folder = match &d.owner {
+                                Some(owner) => saving::folder_for(&db, owner).await,
+                                None => None,
+                            };
+                            let dir = folder.or_else(|| saved.parent().map(std::path::Path::to_path_buf));
+                            if let Some(worktree) = dir.as_deref().and_then(saving::worktree_of_default) {
+                                crate::commands::folder_links::add_to_git_exclude(worktree, ".zwiim/").await;
+                            }
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let Some(dir) = dir else {
+                                    return;
+                                };
+                                match saving::save_as(&saved, &dir, &d.name) {
+                                    Ok(named) => saving::quarantine(&named),
                                     Err(e) => {
                                         tracing::warn!(error = %e, "could not name a browser download");
                                         saving::quarantine(&saved);
                                     }
                                 }
-                            }
+                                drop(d.progress);
+                            })
+                            .await;
                             renaming.lock().unwrap().remove(&guid);
-                            drop(d.progress);
                         });
                     }
                     // The engine removes what it had saved.
@@ -2857,8 +2900,14 @@ impl BrowserService {
         let Some(cdp) = inner.cdp.clone() else {
             return;
         };
+        let shared = inner.default_context.as_ref();
         for (owner, ctx) in &inner.contexts {
-            self.direct_downloads(&cdp, owner, ctx).await;
+            if Some(ctx) != shared {
+                self.direct_downloads(&cdp, owner, ctx).await;
+            }
+        }
+        if let Some(shared) = shared {
+            self.direct_downloads(&cdp, &TabOwner::Personal, shared).await;
         }
     }
 
@@ -3023,37 +3072,21 @@ impl BrowserService {
         }
     }
 
-    /// Load `jar`'s cookies into the new context `ctx`. Returns whether the
-    /// context now holds them (or there were none).
-    async fn restore_jar(&self, jar: Arc<Snapshot>, cdp: &Cdp, ctx: &str) -> bool {
-        let loaded = tokio::task::spawn_blocking(move || jar.load()).await;
-        let contents = match loaded {
-            Ok(Ok(contents)) => contents,
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, "could not read the browser's saved sign-ins");
-                return false;
-            }
-            Err(_) => return false,
-        };
-        if contents.cookies.is_empty() {
-            return true;
+    /// Save the sign-ins of every chat of a workspace with its own profile
+    /// to its workspace's login now.
+    pub async fn save_logins(&self) {
+        let owners: Vec<TabOwner> = self
+            .inner
+            .lock()
+            .await
+            .restored
+            .iter()
+            .filter(|o| matches!(o, TabOwner::Session { .. }))
+            .cloned()
+            .collect();
+        for owner in owners {
+            self.save_jar(&owner).await;
         }
-        let set = cdp
-            .call(
-                "Storage.setCookies",
-                json!({ "cookies": contents.cookies, "browserContextId": ctx }),
-                None,
-            )
-            .await;
-        if let Err(e) = &set {
-            tracing::warn!(error = %e, "could not restore the browser's saved sign-ins");
-        }
-        set.is_ok()
-    }
-
-    /// Save the personal context's cookies to the snapshot now.
-    pub async fn save_personal(&self) {
-        self.save_jar(&TabOwner::Personal).await;
     }
 
     /// Write lane (`site`, `account`)'s cookies for its site back into the
@@ -3067,35 +3100,25 @@ impl BrowserService {
         .await;
     }
 
-    /// Start lane context `ctx` from the person's sign-in for `site`: the
-    /// open personal context `open` if there is one, else the personal
-    /// snapshot. Returns whether it did (or there was none to start from).
-    async fn restore_lane(&self, cdp: &Cdp, ctx: &str, site: &str, open: Option<&str>) -> bool {
-        let Some(snapshot) = self.snapshot.clone() else {
+    /// Start lane context `ctx` from the person's sign-in for `site`, in
+    /// the shared profile `shared`. Returns whether it did (or there was
+    /// none to start from).
+    async fn restore_lane(&self, cdp: &Cdp, ctx: &str, site: &str, shared: Option<&str>) -> bool {
+        let Some(shared) = shared else {
             return false;
         };
-        let cookies: Vec<Value> = match open {
-            Some(mine) => match cdp
-                .call("Storage.getCookies", json!({ "browserContextId": mine }), None)
-                .await
-            {
-                Ok(got) => got["cookies"]
-                    .as_array()
-                    .map(|all| all.iter().filter_map(snapshot::cookie_param).collect())
-                    .unwrap_or_default(),
-                Err(e) => {
-                    tracing::warn!(error = %e, "could not read the person's sign-ins for a lane");
-                    return false;
-                }
-            },
-            None => match tokio::task::spawn_blocking(move || snapshot.load()).await {
-                Ok(Ok(contents)) => contents.cookies,
-                Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "could not read the person's sign-ins for a lane");
-                    return false;
-                }
-                Err(_) => return false,
-            },
+        let cookies: Vec<Value> = match cdp
+            .call("Storage.getCookies", json!({ "browserContextId": shared }), None)
+            .await
+        {
+            Ok(got) => got["cookies"]
+                .as_array()
+                .map(|all| all.iter().filter_map(snapshot::cookie_param).collect())
+                .unwrap_or_default(),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not read the person's sign-ins for a lane");
+                return false;
+            }
         };
         let cookies: Vec<Value> = cookies.into_iter().filter(|c| for_site(c, site)).collect();
         if cookies.is_empty() {
@@ -3115,25 +3138,14 @@ impl BrowserService {
     }
 
     /// Write lane `owner`'s cookies for `site` back into the person's
-    /// sign-ins, replacing what they held for it: into the open personal
-    /// context when there is one (its own save keeps them), else into the
-    /// personal snapshot.
+    /// sign-ins in the shared profile, replacing what they held for it.
     async fn save_lane_jar(&self, owner: &TabOwner, site: &str) {
-        let Some(snapshot) = self.snapshot.clone() else {
-            return;
-        };
-        let (cdp, ctx, open) = {
+        let (cdp, ctx, shared) = {
             let inner = self.inner.lock().await;
-            match (&inner.cdp, inner.contexts.get(owner)) {
-                (Some(cdp), Some(ctx)) if inner.restored.contains(owner) => (
-                    cdp.clone(),
-                    ctx.clone(),
-                    inner
-                        .contexts
-                        .get(&TabOwner::Personal)
-                        .filter(|_| inner.restored.contains(&TabOwner::Personal))
-                        .cloned(),
-                ),
+            match (&inner.cdp, inner.contexts.get(owner), &inner.default_context) {
+                (Some(cdp), Some(ctx), Some(shared)) if inner.restored.contains(owner) => {
+                    (cdp.clone(), ctx.clone(), shared.clone())
+                }
                 _ => return,
             }
         };
@@ -3155,50 +3167,37 @@ impl BrowserService {
                 return;
             }
         };
-        if let Some(mine) = open {
-            if cookies.is_empty() {
-                return;
-            }
-            if let Err(e) = cdp
-                .call(
-                    "Storage.setCookies",
-                    json!({ "cookies": cookies, "browserContextId": mine }),
-                    None,
-                )
-                .await
-            {
-                tracing::warn!(error = %e, "could not give the person a lane's sign-in");
-                return;
-            }
-            self.save_jar(&TabOwner::Personal).await;
+        if cookies.is_empty() {
             return;
         }
-        let site = site.to_string();
-        let saved = tokio::task::spawn_blocking(move || {
-            let mut contents = snapshot.load()?;
-            contents.cookies.retain(|c| !for_site(c, &site));
-            contents.cookies.extend(cookies);
-            snapshot.save(&contents)
-        })
-        .await;
-        if let Ok(Err(e)) = saved {
-            tracing::warn!(error = %e, "could not save a lane's sign-in");
+        if let Err(e) = cdp
+            .call(
+                "Storage.setCookies",
+                json!({ "cookies": cookies, "browserContextId": shared }),
+                None,
+            )
+            .await
+        {
+            tracing::warn!(error = %e, "could not give the person a lane's sign-in");
         }
     }
 
-    /// Save `owner`'s cookies to its jar: a lane's into the person's
-    /// sign-ins, the person's to the snapshot. Does nothing before its
-    /// context exists, or when its restore failed: an empty or partial jar
-    /// must never replace the saved one.
+    /// Save `owner`'s cookies: a lane's into the person's sign-ins, a chat
+    /// of a workspace with its own profile into its workspace's login. The
+    /// shared profile needs nothing: Chrome keeps it on disk. Does nothing
+    /// before the context exists, or when its restore failed: an empty or
+    /// partial jar must never replace the saved one.
     async fn save_jar(&self, owner: &TabOwner) {
-        let snapshot = match owner {
-            TabOwner::Lane { site, .. } => return Box::pin(self.save_lane_jar(owner, site)).await,
-            TabOwner::Session { .. } => return,
-            TabOwner::Personal => match self.snapshot.clone() {
-                Some(snapshot) => snapshot,
-                None => return,
-            },
-        };
+        match owner {
+            TabOwner::Lane { site, .. } => self.save_lane_jar(owner, site).await,
+            TabOwner::Session { session_id } => self.save_own_login(owner, session_id).await,
+            TabOwner::Personal => {}
+        }
+    }
+
+    /// Merge chat `owner`'s cookies into its workspace's login: each site
+    /// it holds cookies for now replaces what the login kept for that site.
+    async fn save_own_login(&self, owner: &TabOwner, session_id: &str) {
         let (cdp, ctx) = {
             let inner = self.inner.lock().await;
             match (&inner.cdp, inner.contexts.get(owner)) {
@@ -3208,38 +3207,47 @@ impl BrowserService {
                 _ => return,
             }
         };
-        let got = match cdp
-            .call(
-                "Storage.getCookies",
-                json!({ "browserContextId": ctx }),
-                None,
-            )
+        let Ok(login) = self.login_of(session_id).await else {
+            return;
+        };
+        let live: Vec<Value> = match cdp
+            .call("Storage.getCookies", json!({ "browserContextId": ctx }), None)
             .await
         {
-            Ok(got) => got,
+            Ok(got) => got["cookies"].as_array().cloned().unwrap_or_default(),
             Err(e) => {
-                tracing::warn!(error = %e, "could not read the browser's cookies");
+                tracing::warn!(error = %e, "could not read a workspace's browser cookies");
                 return;
             }
         };
-        let cookies = got["cookies"]
-            .as_array()
-            .map(|all| all.iter().filter_map(snapshot::cookie_param).collect())
-            .unwrap_or_default();
-        let contents = snapshot::Contents {
-            cookies,
-            ..Default::default()
-        };
-        match tokio::task::spawn_blocking(move || snapshot.save(&contents)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, "could not save the browser's sign-ins")
+        let mut sites: Vec<String> = live.iter().filter_map(cookie_site).collect();
+        if sites.is_empty() {
+            return;
+        }
+        sites.sort();
+        sites.dedup();
+        let mut contents = match load_login(login.clone()).await {
+            Ok(contents) => contents,
+            Err(e) => {
+                tracing::warn!(error = %e.message, "could not read a workspace's browser login");
+                return;
             }
-            Err(_) => {}
+        };
+        contents
+            .cookies
+            .retain(|c| !cookie_site(c).is_some_and(|site| sites.contains(&site)));
+        contents
+            .cookies
+            .extend(live.iter().filter_map(snapshot::cookie_param));
+        contents.sites.extend(sites);
+        contents.sites.sort();
+        contents.sites.dedup();
+        if let Err(e) = store_login(login, Some(contents)).await {
+            tracing::warn!(error = %e.message, "could not save a workspace's browser login");
         }
     }
 
-    /// Save the personal snapshot a little after page loads settle.
+    /// Save the workspaces' own logins a little after page loads settle.
     fn schedule_save(&self, inner: &mut Inner) {
         if inner.save_pending || self.snapshot.is_none() {
             return;
@@ -3252,12 +3260,12 @@ impl BrowserService {
                 return;
             };
             service.inner.lock().await.save_pending = false;
-            service.save_personal().await;
+            service.save_logins().await;
         });
     }
 
-    /// Stop the engine on purpose, saving the person's and the lanes'
-    /// sign-ins first.
+    /// Stop the engine on purpose, saving the workspaces' own logins and the
+    /// lanes' sign-ins first.
     pub async fn stop_engine(&self) {
         let owners: Vec<TabOwner> = self.inner.lock().await.restored.iter().cloned().collect();
         for owner in owners {
@@ -3504,16 +3512,17 @@ impl BrowserService {
     }
 
     /// Start session `session_id`'s new context `ctx` from its workspace's
-    /// saved login, if it has one.
-    async fn restore_login(&self, cdp: &Cdp, ctx: &str, session_id: &str) {
+    /// saved login, if it has one. Returns whether the context holds the
+    /// login's cookies (or there were none), so saving back is safe.
+    async fn restore_login(&self, cdp: &Cdp, ctx: &str, session_id: &str) -> bool {
         let Ok(login) = self.login_of(session_id).await else {
-            return;
+            return false;
         };
         let contents = match load_login(login).await {
             Ok(contents) => contents,
             Err(e) => {
                 tracing::warn!(error = %e.message, "could not read a workspace's browser login");
-                return;
+                return false;
             }
         };
         if !contents.cookies.is_empty() {
@@ -3526,6 +3535,7 @@ impl BrowserService {
                 .await
             {
                 tracing::warn!(error = %e, "could not restore a workspace's browser login");
+                return false;
             }
         }
         let jobs: Vec<_> = contents
@@ -3536,6 +3546,98 @@ impl BrowserService {
         if let Err(e) = self.storage_pass(cdp, ctx, jobs).await {
             tracing::warn!(error = %e.message, "could not restore a workspace's site storage");
         }
+        true
+    }
+
+    /// Whether `owner`'s tabs use the shared profile: the person's do, a
+    /// lane's never, and a chat's unless its workspace has its own.
+    async fn shares_profile(&self, owner: &TabOwner) -> bool {
+        match owner {
+            TabOwner::Personal => true,
+            TabOwner::Lane { .. } => false,
+            TabOwner::Session { session_id } => match self.workspace_of(session_id).await {
+                Some(workspace) => {
+                    !crate::repository_settings::browser_own_profile(&self.db, &workspace).await
+                }
+                None => true,
+            },
+        }
+    }
+
+    /// Bring the sign-ins Zwiim kept itself before the shared profile (the
+    /// personal snapshot and the workspaces' saved logins) into the shared
+    /// profile `ctx`, the person's winning where both hold a cookie, then
+    /// delete them and leave a marker, so it happens once: logins a
+    /// workspace with its own profile saves later stay its own. Anything
+    /// that cannot be read or set keeps every file for the next start.
+    async fn import_snapshots(&self, cdp: &Cdp, ctx: &str) {
+        let Some(personal) = self.snapshot.clone() else {
+            return;
+        };
+        type Kept = (Vec<Value>, Vec<snapshot::OriginStorage>, Vec<Snapshot>);
+        let read = tokio::task::spawn_blocking(move || -> Result<Option<Kept>, snapshot::SnapshotError> {
+            if personal.beside_exists(MOVED_MARKER) {
+                return Ok(None);
+            }
+            let logins = personal.logins();
+            let (mut cookies, mut storage) = (Vec::new(), Vec::new());
+            for login in &logins {
+                let contents = login.load()?;
+                cookies.extend(contents.cookies);
+                storage.extend(contents.storage);
+            }
+            cookies.extend(personal.load()?.cookies);
+            Ok(Some((cookies, storage, logins)))
+        })
+        .await;
+        let (cookies, storage, logins) = match read {
+            Ok(Ok(Some(kept))) => kept,
+            Ok(Ok(None)) | Err(_) => return,
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "could not read the browser's saved sign-ins to move them");
+                return;
+            }
+        };
+        // The last of a cookie wins: the person's come last.
+        let mut merged: Vec<Value> = Vec::new();
+        for cookie in cookies {
+            let key = |c: &Value| (c["name"].clone(), c["domain"].clone(), c["path"].clone());
+            merged.retain(|c| key(c) != key(&cookie));
+            merged.push(cookie);
+        }
+        if !merged.is_empty() {
+            if let Err(e) = cdp
+                .call(
+                    "Storage.setCookies",
+                    json!({ "cookies": merged, "browserContextId": ctx }),
+                    None,
+                )
+                .await
+            {
+                tracing::warn!(error = %e, "could not move the browser's saved sign-ins");
+                return;
+            }
+        }
+        let jobs: Vec<StorageJob> = storage.into_iter().map(|o| (o.origin, Some(o.items))).collect();
+        if let Err(e) = self.storage_pass(cdp, ctx, jobs).await {
+            tracing::warn!(error = %e.message, "could not move the browser's saved site storage");
+            return;
+        }
+        let personal = self.snapshot.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            for kept in personal.iter().map(|p| p.as_ref()).chain(logins.iter()) {
+                if let Err(e) = kept.remove() {
+                    tracing::warn!(error = %e, "could not delete a moved browser snapshot");
+                }
+            }
+            if let Some(personal) = personal {
+                if let Err(e) = personal.mark_beside(MOVED_MARKER) {
+                    tracing::warn!(error = %e, "could not mark the browser's sign-ins as moved");
+                }
+            }
+        })
+        .await;
+        tracing::info!("moved the browser's saved sign-ins into the shared profile");
     }
 
     /// Read or write the `localStorage` of each origin in `jobs` in context
@@ -3624,6 +3726,7 @@ impl BrowserService {
         let mut inner = self.inner.lock().await;
         inner.cdp = None;
         inner.contexts.clear();
+        inner.default_context = None;
         inner.restored.clear();
         let live: Vec<String> = inner
             .tabs
@@ -4105,7 +4208,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_owner_gets_its_own_context_and_tabs_are_saved() {
+    async fn owners_share_the_profile_by_default_and_tabs_are_saved() {
         let fake = FakeEngine::default();
         let db = fresh_in_memory_db().await;
         let svc = service(&fake, &db.conn).await;
@@ -4124,15 +4227,12 @@ mod tests {
         );
         assert_eq!(a.url, "http://localhost:5173/");
 
-        let contexts: Vec<String> = fake
-            .tab_targets()
-            .iter()
-            .map(|c| c["browserContextId"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(contexts[0], contexts[1], "one session shares its context");
-        assert_ne!(contexts[0], contexts[2], "sessions do not share");
-        assert_ne!(contexts[2], contexts[3], "personal tabs have their own");
-        assert_eq!(fake.calls("Target.createBrowserContext").len(), 3);
+        // Sessions with no workspace of their own profile, and the person,
+        // all use the engine's default (on-disk) context.
+        for c in fake.tab_targets() {
+            assert_eq!(c["browserContextId"], super::super::engine::fake::DEFAULT_CONTEXT);
+        }
+        assert!(fake.calls("Target.createBrowserContext").is_empty());
 
         // Every tab says Chrome, and always with the engine's own hints.
         let overrides = fake.calls("Emulation.setUserAgentOverride");
@@ -4999,6 +5099,16 @@ mod tests {
                     .unwrap(),
             );
         }
+        // Its chats keep their own profile, started from the login.
+        let workspace = crate::workspace::workspace_id_of(&db.conn, folder)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut own = serde_json::Map::new();
+        own.insert("browser.profile".into(), json!("own"));
+        crate::repository_settings::update(&db.conn, &workspace, &own)
+            .await
+            .unwrap();
         let svc = BrowserService::start(
             EngineManager::new(fake.start_fn()),
             db.conn.clone(),
@@ -5270,13 +5380,14 @@ mod tests {
         let db = fresh_in_memory_db().await;
         let svc = service(&fake, &db.conn).await;
         svc.open(TabOwner::Personal, None).await.unwrap();
-        // A session the Host does not know has nowhere to save.
         svc.open(session("gone"), None).await.unwrap();
+        // One behaviour, the shared profile's: the person's Downloads.
         let behaviors = fake.calls("Browser.setDownloadBehavior");
+        assert_eq!(behaviors.len(), 1);
         assert_eq!(behaviors[0]["behavior"], "allowAndName");
         assert_eq!(behaviors[0]["eventsEnabled"], true);
+        assert_eq!(behaviors[0]["browserContextId"], super::super::engine::fake::DEFAULT_CONTEXT);
         assert!(behaviors[0]["downloadPath"].as_str().unwrap().ends_with("Downloads"));
-        assert_eq!(behaviors[1]["behavior"], "deny");
 
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("report.pdf"), "older").unwrap();
@@ -5369,8 +5480,8 @@ mod tests {
 
         svc.close_session("s1").await;
         assert_eq!(svc.list(None).await, vec![other]);
-        assert_eq!(fake.calls("Target.disposeBrowserContext").len(), 1);
-        assert_eq!(fake.lock().contexts.len(), 1);
+        // Its context was the shared profile, which stays.
+        assert!(fake.calls("Target.disposeBrowserContext").is_empty());
     }
 
     #[tokio::test]
@@ -5510,7 +5621,10 @@ mod tests {
         assert_eq!(refused[0].code, "too_many_tabs");
     }
 
-    fn personal_ctx(fake: &FakeEngine) -> String {
+    use super::super::engine::fake::DEFAULT_CONTEXT;
+
+    /// The context of the last tab opened.
+    fn last_ctx(fake: &FakeEngine) -> String {
         let calls = fake.tab_targets();
         calls.last().unwrap()["browserContextId"]
             .as_str()
@@ -5526,11 +5640,14 @@ mod tests {
         Snapshot::with_key(dir.path().join("personal.snapshot"), [3; 32])
     }
 
-    fn saved_cookies(dir: &tempfile::TempDir) -> Vec<(String, String)> {
-        let mut all: Vec<(String, String)> = personal_snapshot(dir)
-            .load()
-            .unwrap()
+    /// `(domain, value)` of each cookie in the fake's context `ctx`.
+    fn jar(fake: &FakeEngine, ctx: &str) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = fake
+            .lock()
             .cookies
+            .get(ctx)
+            .cloned()
+            .unwrap_or_default()
             .iter()
             .map(|c| {
                 (
@@ -5541,6 +5658,10 @@ mod tests {
             .collect();
         all.sort();
         all
+    }
+
+    fn pairs(of: &[(&str, &str)]) -> Vec<(String, String)> {
+        of.iter().map(|(d, v)| (d.to_string(), v.to_string())).collect()
     }
 
     async fn start_with_personal(
@@ -5557,226 +5678,278 @@ mod tests {
         .unwrap()
     }
 
-    /// A lane starts from the person's sign-in for its site: the site, a
-    /// parent domain's cookie and a subdomain's, never another site's.
+    /// A lane starts from the person's sign-in for its site, in the shared
+    /// profile: the site, a parent domain's cookie and a subdomain's, never
+    /// another site's.
     #[tokio::test]
     async fn a_lane_starts_from_the_persons_sign_in_for_its_site_only() {
         let dir = tempfile::tempdir().unwrap();
-        personal_snapshot(&dir)
-            .save(&snapshot::Contents {
-                cookies: vec![
-                    cookie("sid", "site", "jobsy.example"),
-                    cookie("pref", "parent", ".example"),
-                    cookie("w", "sub", "www.jobsy.example"),
-                    cookie("bank", "other", "bank.example"),
-                    cookie("x", "lookalike", "notjobsy.example"),
-                ],
-                ..Default::default()
-            })
-            .unwrap();
         let fake = FakeEngine::default();
+        fake.lock().cookies.insert(
+            DEFAULT_CONTEXT.into(),
+            vec![
+                cookie("sid", "site", "jobsy.example"),
+                cookie("pref", "parent", ".example"),
+                cookie("w", "sub", "www.jobsy.example"),
+                cookie("bank", "other", "bank.example"),
+                cookie("x", "lookalike", "notjobsy.example"),
+            ],
+        );
         let svc = start_with_personal(&fake, &dir).await;
         svc.open(lane("jobsy.example", "main"), None).await.unwrap();
-        let set = fake.calls("Storage.setCookies");
-        assert_eq!(set.len(), 1);
-        assert_eq!(set[0]["browserContextId"], personal_ctx(&fake));
-        let mut values: Vec<&str> = set[0]["cookies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["value"].as_str().unwrap())
-            .collect();
+        let ctx = last_ctx(&fake);
+        assert_ne!(ctx, DEFAULT_CONTEXT, "a lane has its own context");
+        let mut values: Vec<String> = jar(&fake, &ctx).into_iter().map(|(_, v)| v).collect();
         values.sort();
         assert_eq!(values, ["parent", "site", "sub"]);
-    }
-
-    /// With the person's browser open, a lane starts from what it holds now,
-    /// not from the last saved snapshot.
-    #[tokio::test]
-    async fn a_lane_starts_from_the_open_personal_browser() {
-        let dir = tempfile::tempdir().unwrap();
-        let fake = FakeEngine::default();
-        let svc = start_with_personal(&fake, &dir).await;
-        svc.open(TabOwner::Personal, None).await.unwrap();
-        let mine = personal_ctx(&fake);
-        fake.lock()
-            .cookies
-            .insert(mine, vec![cookie("sid", "fresh", "jobsy.example")]);
-        svc.open(lane("jobsy.example", "main"), None).await.unwrap();
-        let set = fake.calls("Storage.setCookies");
-        let last = set.last().unwrap();
-        assert_eq!(last["browserContextId"], personal_ctx(&fake));
-        assert_eq!(last["cookies"][0]["value"], "fresh");
     }
 
     /// Spec 14.2, one copy: a lane writes its site's cookies back into the
     /// person's sign-ins, replacing that site's and keeping every other.
     #[tokio::test]
-    async fn a_lane_writes_its_site_back_into_the_persons_sign_ins() {
+    async fn a_lane_writes_its_site_back_into_the_shared_profile() {
         let dir = tempfile::tempdir().unwrap();
-        personal_snapshot(&dir)
-            .save(&snapshot::Contents {
-                cookies: vec![
-                    cookie("sid", "old", "jobsy.example"),
-                    cookie("bank", "keep", "bank.example"),
-                ],
-                ..Default::default()
-            })
-            .unwrap();
         let fake = FakeEngine::default();
+        fake.lock().cookies.insert(
+            DEFAULT_CONTEXT.into(),
+            vec![
+                cookie("sid", "old", "jobsy.example"),
+                cookie("bank", "keep", "bank.example"),
+            ],
+        );
         let svc = start_with_personal(&fake, &dir).await;
         svc.open(lane("jobsy.example", "main"), None).await.unwrap();
-        let ctx = personal_ctx(&fake);
+        let ctx = last_ctx(&fake);
         fake.lock()
             .cookies
             .insert(ctx, vec![cookie("sid", "rotated", "jobsy.example")]);
         svc.save_lane("jobsy.example", "main").await;
         assert_eq!(
-            saved_cookies(&dir),
-            [
-                ("bank.example".to_string(), "keep".to_string()),
-                ("jobsy.example".to_string(), "rotated".to_string()),
-            ]
+            jar(&fake, DEFAULT_CONTEXT),
+            pairs(&[("bank.example", "keep"), ("jobsy.example", "rotated")])
         );
         assert!(!dir.path().join("lanes").exists(), "no lane copy");
+        assert!(!dir.path().join("personal.snapshot").exists(), "no snapshot");
     }
 
-    /// With the person's browser open, a lane's write-back lands in it too,
-    /// so the browser's own next save keeps it.
-    #[tokio::test]
-    async fn a_lane_writes_back_into_the_open_personal_browser() {
-        let dir = tempfile::tempdir().unwrap();
-        let fake = FakeEngine::default();
-        let svc = start_with_personal(&fake, &dir).await;
-        svc.open(TabOwner::Personal, None).await.unwrap();
-        let mine = personal_ctx(&fake);
-        fake.lock()
-            .cookies
-            .insert(mine.clone(), vec![cookie("bank", "keep", "bank.example")]);
-        svc.open(lane("jobsy.example", "main"), None).await.unwrap();
-        let ctx = personal_ctx(&fake);
-        fake.lock()
-            .cookies
-            .insert(ctx, vec![cookie("sid", "rotated", "jobsy.example")]);
-        svc.save_lane("jobsy.example", "main").await;
-        let jar = fake.lock().cookies[&mine].clone();
-        assert!(jar.iter().any(|c| c["value"] == "rotated"));
-        svc.save_personal().await;
-        assert_eq!(
-            saved_cookies(&dir),
-            [
-                ("bank.example".to_string(), "keep".to_string()),
-                ("jobsy.example".to_string(), "rotated".to_string()),
-            ]
-        );
-    }
-
-    /// A lane that could not read the person's sign-ins never writes back:
-    /// the unreadable snapshot is never overwritten (spec 14.2).
-    #[tokio::test]
-    async fn a_lane_that_could_not_restore_never_writes_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("personal.snapshot");
-        std::fs::write(&path, b"not a snapshot").unwrap();
-        let fake = FakeEngine::default();
-        let svc = start_with_personal(&fake, &dir).await;
-        let tab = svc.open(lane("jobsy.example", "main"), None).await.unwrap();
-        let ctx = personal_ctx(&fake);
-        fake.lock()
-            .cookies
-            .insert(ctx, vec![cookie("sid", "v", "jobsy.example")]);
-        svc.save_lane("jobsy.example", "main").await;
-        svc.close(&tab.id).await.unwrap();
-        svc.stop_engine().await;
-        assert_eq!(std::fs::read(&path).unwrap(), b"not a snapshot");
-    }
-
-    /// Closing a lane's tab writes its sign-in back, as closing a personal
-    /// tab does.
+    /// Closing a lane's tab writes its sign-in back.
     #[tokio::test]
     async fn closing_a_lane_tab_writes_its_login_back() {
         let dir = tempfile::tempdir().unwrap();
         let fake = FakeEngine::default();
         let svc = start_with_personal(&fake, &dir).await;
         let tab = svc.open(lane("jobsy.example", "main"), None).await.unwrap();
-        let ctx = personal_ctx(&fake);
+        let ctx = last_ctx(&fake);
         fake.lock()
             .cookies
             .insert(ctx, vec![cookie("sid", "v", "jobsy.example")]);
         svc.close(&tab.id).await.unwrap();
-        assert_eq!(
-            saved_cookies(&dir),
-            [("jobsy.example".to_string(), "v".to_string())]
-        );
+        assert_eq!(jar(&fake, DEFAULT_CONTEXT), pairs(&[("jobsy.example", "v")]));
     }
 
-    #[tokio::test]
-    async fn personal_sign_ins_come_back_in_a_new_engine_and_only_there() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("personal.snapshot");
-        let db = fresh_in_memory_db().await;
-        let cookie = json!({ "name": "sid", "value": "secret", "domain": "example.com", "path": "/", "session": true });
+    /// A chat in `own` (or a shared) workspace of its own: a worktree, its
+    /// workspace id and a session in it.
+    async fn workspace_chat(
+        db: &crate::db::AppDatabase,
+        dir: &std::path::Path,
+        name: &str,
+        own: bool,
+    ) -> (String, String) {
+        use crate::db::test_helpers::{seed_conversation, seed_worktree_folder};
+        use sea_orm::EntityTrait;
+        let wt = dir.join(name);
+        std::fs::create_dir_all(&wt).unwrap();
+        let folder = seed_worktree_folder(db, wt.to_str().unwrap()).await;
+        let workspace = crate::workspace::workspace_id_of(&db.conn, folder)
+            .await
+            .unwrap()
+            .unwrap();
+        if own {
+            let mut values = serde_json::Map::new();
+            values.insert("browser.profile".into(), json!("own"));
+            crate::repository_settings::update(&db.conn, &workspace, &values)
+                .await
+                .unwrap();
+        }
+        let conv = seed_conversation(db, folder, crate::models::agent::AgentType::ClaudeCode).await;
+        let session = crate::db::entities::conversation::Entity::find_by_id(conv)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .session_id
+            .unwrap();
+        (workspace, session)
+    }
 
+    /// Chats of two workspaces, and the person's tabs, are one browser: the
+    /// engine's on-disk profile, which keeps its cookies through a restart.
+    #[tokio::test]
+    async fn every_workspace_shares_one_profile_that_outlives_a_restart() {
         let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, a) = workspace_chat(&db, dir.path(), "a", false).await;
+        let (_, b) = workspace_chat(&db, dir.path(), "b", false).await;
+        let svc = service(&fake, &db.conn).await;
+
+        svc.open(session(&a), None).await.unwrap();
+        fake.lock()
+            .cookies
+            .insert(DEFAULT_CONTEXT.into(), vec![cookie("sid", "signed-in", "x.example")]);
+        svc.open(session(&b), None).await.unwrap();
+        svc.open(TabOwner::Personal, None).await.unwrap();
+        for c in fake.tab_targets() {
+            assert_eq!(c["browserContextId"], DEFAULT_CONTEXT);
+        }
+        assert!(fake.calls("Target.createBrowserContext").is_empty());
+        assert_eq!(
+            svc.session_cookies(&b).await.unwrap()[0]["value"],
+            "signed-in",
+            "b sees what a signed in to"
+        );
+
+        // A new engine: the profile on disk still holds the sign-in.
+        fake.crash();
+        let mut state = svc.engine.state();
+        state
+            .wait_for(|s| matches!(s, EngineState::Running { generation: 2, .. }))
+            .await
+            .unwrap();
+        svc.open(session(&a), None).await.unwrap();
+        assert_eq!(last_ctx(&fake), DEFAULT_CONTEXT);
+        assert_eq!(svc.session_cookies(&a).await.unwrap()[0]["value"], "signed-in");
+        // Ending a chat never drops the shared profile.
+        svc.close_session(&a).await;
+        assert!(fake.calls("Target.disposeBrowserContext").is_empty());
+    }
+
+    /// A workspace set to its own profile keeps its chats out of the shared
+    /// one, and keeps their sign-ins in its sealed login by itself.
+    #[tokio::test]
+    async fn a_workspace_with_its_own_profile_is_kept_apart_and_saved() {
+        let fake = FakeEngine::default();
+        let db = fresh_in_memory_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, mine) = workspace_chat(&db, dir.path(), "own", true).await;
+        let (_, other) = workspace_chat(&db, dir.path(), "shared", false).await;
         let svc = BrowserService::start(
             EngineManager::new(fake.start_fn()),
             db.conn.clone(),
-            Some(Snapshot::with_key(path.clone(), [3; 32])),
+            Some(personal_snapshot(&dir)),
         )
         .await
         .unwrap();
-        svc.open(TabOwner::Personal, None).await.unwrap();
-        let ctx = personal_ctx(&fake);
-        fake.lock().cookies.insert(ctx, vec![cookie.clone()]);
-        svc.stop_engine().await;
-        assert!(path.is_file());
 
-        let fresh = FakeEngine::default();
-        let svc = BrowserService::start(
-            EngineManager::new(fresh.start_fn()),
-            db.conn.clone(),
-            Some(Snapshot::with_key(path.clone(), [3; 32])),
-        )
-        .await
-        .unwrap();
-        svc.open(session("s1"), None).await.unwrap();
-        assert!(
-            fresh.calls("Storage.setCookies").is_empty(),
-            "sessions get none"
-        );
-        svc.open(TabOwner::Personal, None).await.unwrap();
-        let set = fresh.calls("Storage.setCookies");
-        assert_eq!(set.len(), 1);
-        assert_eq!(set[0]["browserContextId"], personal_ctx(&fresh));
-        assert_eq!(set[0]["cookies"][0]["value"], "secret");
-        assert!(set[0]["cookies"][0].get("session").is_none());
+        svc.open(session(&mine), None).await.unwrap();
+        let ctx = last_ctx(&fake);
+        assert_ne!(ctx, DEFAULT_CONTEXT);
+        svc.open(session(&other), None).await.unwrap();
+        assert_eq!(last_ctx(&fake), DEFAULT_CONTEXT);
+        fake.lock()
+            .cookies
+            .insert(ctx.clone(), vec![cookie("sid", "own-only", "x.example")]);
+        assert!(svc.session_cookies(&other).await.unwrap().is_empty());
+
+        // Saved with no one asking, sealed on disk.
+        svc.stop_engine().await;
+        let login = personal_snapshot(&dir).login(&workspace).unwrap();
+        let kept = login.load().unwrap();
+        assert_eq!(kept.cookies[0]["value"], "own-only");
+        assert_eq!(kept.sites, ["x.example"]);
+
+        // The next engine starts its chats from it.
+        let tab = svc.open(session(&mine), None).await.unwrap();
+        let again = last_ctx(&fake);
+        assert_ne!(again, ctx);
+        assert_eq!(jar(&fake, &again), pairs(&[("x.example", "own-only")]));
+        assert!(jar(&fake, DEFAULT_CONTEXT).is_empty());
+        // Closing it disposes its own context only.
+        svc.close(&tab.id).await.unwrap();
+        svc.close_session(&mine).await;
+        assert_eq!(fake.calls("Target.disposeBrowserContext").len(), 1);
     }
 
+    /// The person's old snapshot and the workspaces' saved logins move into
+    /// the shared profile once, the person's cookie winning, and are gone.
     #[tokio::test]
-    async fn a_snapshot_that_cannot_be_read_is_never_overwritten() {
+    async fn saved_sign_ins_move_into_the_shared_profile_once() {
+        let dir = tempfile::tempdir().unwrap();
+        personal_snapshot(&dir)
+            .save(&snapshot::Contents {
+                cookies: vec![
+                    cookie("sid", "person", "a.example"),
+                    cookie("bank", "keep", "bank.example"),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        let login = personal_snapshot(&dir).login("ws-1").unwrap();
+        login
+            .save(&snapshot::Contents {
+                cookies: vec![
+                    cookie("sid", "workspace", "a.example"),
+                    cookie("w", "from-workspace", "w.example"),
+                ],
+                sites: vec!["a.example".into(), "w.example".into()],
+                storage: vec![snapshot::OriginStorage {
+                    origin: "https://w.example".into(),
+                    items: vec![("token".into(), "t".into())],
+                }],
+            })
+            .unwrap();
+        let fake = FakeEngine::default();
+        let svc = start_with_personal(&fake, &dir).await;
+        svc.open(TabOwner::Personal, None).await.unwrap();
+
+        assert_eq!(
+            jar(&fake, DEFAULT_CONTEXT),
+            pairs(&[
+                ("a.example", "person"),
+                ("bank.example", "keep"),
+                ("w.example", "from-workspace"),
+            ])
+        );
+        let storage = fake.lock().local_storage.get(&(
+            DEFAULT_CONTEXT.to_string(),
+            "https://w.example".to_string(),
+        ))
+        .cloned();
+        assert_eq!(storage, Some(vec![("token".to_string(), "t".to_string())]));
+        assert!(!dir.path().join("personal.snapshot").exists());
+        assert!(personal_snapshot(&dir).logins().is_empty());
+
+        // Nothing is moved again by the next engine.
+        let moved = fake.calls("Storage.setCookies").len();
+        fake.crash();
+        let mut state = svc.engine.state();
+        state
+            .wait_for(|s| matches!(s, EngineState::Running { generation: 2, .. }))
+            .await
+            .unwrap();
+        svc.open(TabOwner::Personal, None).await.unwrap();
+        assert_eq!(fake.calls("Storage.setCookies").len(), moved);
+    }
+
+    /// A snapshot that cannot be opened (the keychain key replaced) is left
+    /// as it is, for the next start, and nothing is moved.
+    #[tokio::test]
+    async fn a_snapshot_that_cannot_be_read_is_kept_and_nothing_moves() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("personal.snapshot");
         Snapshot::with_key(path.clone(), [1; 32])
             .save(&snapshot::Contents {
-                cookies: vec![json!({ "name": "sid", "value": "v", "domain": "x", "path": "/" })],
+                cookies: vec![cookie("sid", "v", "x.example")],
                 ..Default::default()
             })
             .unwrap();
         let before = std::fs::read(&path).unwrap();
-
         let fake = FakeEngine::default();
-        let db = fresh_in_memory_db().await;
-        let svc = BrowserService::start(
-            EngineManager::new(fake.start_fn()),
-            db.conn.clone(),
-            // Another key: as if the keychain entry were replaced.
-            Some(Snapshot::with_key(path.clone(), [2; 32])),
-        )
-        .await
-        .unwrap();
+        let svc = start_with_personal(&fake, &dir).await;
         svc.open(TabOwner::Personal, None).await.unwrap();
-        svc.save_personal().await;
+        svc.stop_engine().await;
         assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(fake.calls("Storage.setCookies").is_empty());
     }
 
     #[tokio::test]

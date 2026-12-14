@@ -1,12 +1,12 @@
-//! Sign-ins kept between engines (design 6.3): the personal context's, which
-//! run lanes also start from and write back to, and each workspace's saved
-//! login that its sessions start from.
+//! Sign-ins kept between engines (design 6.3): each workspace's saved login
+//! that its chats start from when it has its own profile, and, from before
+//! the shared profile, the personal snapshot, which the Host moves into
+//! Chrome's own profile once and then deletes.
 //!
-//! The engine's contexts are ephemeral and the headless shell protects its
-//! own cookie file with Chromium's built-in mock password, so the Host keeps
-//! the cookies itself: sealed with AES-256-GCM under a per-Host key held in
-//! the keychain (or the file key store a headless Host opts into), and only
-//! the ciphertext written to disk.
+//! A workspace's own profile is an ephemeral context, so the Host keeps its
+//! cookies itself: sealed with AES-256-GCM under a per-Host key held in the
+//! keychain (or the file key store a headless Host opts into), and only the
+//! ciphertext written to disk.
 //!
 //! File layout: `ZWBS` · version 1 · 12-byte nonce · ciphertext and tag.
 
@@ -127,6 +127,34 @@ impl Snapshot {
             Path::new("logins").join(format!("{workspace_id}.snapshot")),
             format!("{LOGIN_AAD}{workspace_id}"),
         ))
+    }
+
+    /// Every workspace login beside this snapshot.
+    pub fn logins(&self) -> Vec<Snapshot> {
+        let dir = self.path.parent().unwrap_or(Path::new(".")).join("logins");
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                self.login(name.strip_suffix(".snapshot")?)
+            })
+            .collect()
+    }
+
+    /// Whether file `name` is in this snapshot's folder.
+    pub fn beside_exists(&self, name: &str) -> bool {
+        self.path.parent().unwrap_or(Path::new(".")).join(name).exists()
+    }
+
+    /// Leave an empty file `name` in this snapshot's folder.
+    pub fn mark_beside(&self, name: &str) -> Result<(), SnapshotError> {
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(dir.join(name), b"")?;
+        Ok(())
     }
 
     /// A snapshot at `relative` to this one's folder, bound to `aad`.

@@ -8,10 +8,10 @@
 //! Module map:
 //! - `types`      — wire types shared with the tools and clients
 //! - `engine`     — the Host's own Chromium: download, launch and CDP
-//! - `service`    — `BrowserService`: the Host browser's tabs, one context per
-//!   owner, restored after restarts
+//! - `service`    — `BrowserService`: the Host browser's tabs, in one shared
+//!   profile (or a workspace's own), restored after restarts
 //! - `identity`   — the user agent and client hints tabs send
-//! - `snapshot`   — the personal context's cookies, sealed with a keychain key
+//! - `snapshot`   — workspaces' own sign-ins, sealed with a keychain key
 //! - `store`      — the Host browser's persisted tabs and their owners
 //! - `stream`     — `StreamHub`: a tab's screencast as binary frames to its
 //!   viewers
