@@ -893,7 +893,7 @@ mod tests {
     }
 
     /// Real Chromium paints a page into frames, and keeps painting once
-    /// they are acked. Point `ZWIIM_TEST_ENGINE` at `chrome-headless-shell`.
+    /// they are acked. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing binary.
     #[cfg(unix)]
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]

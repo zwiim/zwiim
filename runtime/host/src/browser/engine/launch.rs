@@ -40,8 +40,16 @@ pub fn args(options: &LaunchOptions) -> Vec<String> {
         "--no-default-browser-check".into(),
         "--disable-background-networking".into(),
         "--disable-component-update".into(),
-        "--disable-blink-features=AutomationControlled".into(),
-        // Metal through ANGLE; without it the shell renders in SwiftShader.
+        // Full Chrome with no window: the real browser's identity (client
+        // hints, plugins, `window.chrome`) and screencast frames, which a
+        // headed window does not send. Nothing hides that it is automated.
+        "--headless=new".into(),
+        // Chrome's own profile keeps none of our sign-ins (the shared jar
+        // does, sealed by the Host's keychain key), so it needs no keychain
+        // item: an unsigned engine would ask for the login password for it
+        // after every update.
+        "--use-mock-keychain".into(),
+        // Metal through ANGLE; without it the engine renders in SwiftShader.
         "--enable-gpu".into(),
         // Screencast frames are captured at this scale whatever a tab's
         // device metrics say, so a Retina desktop gets sharp frames. A
@@ -61,17 +69,33 @@ pub fn args(options: &LaunchOptions) -> Vec<String> {
 /// Spawn the engine and connect to its pipe. The process is in its own
 /// group and is killed when the returned [`Engine`] is dropped.
 pub fn spawn(options: &LaunchOptions) -> io::Result<Engine> {
-    std::fs::create_dir_all(&options.profile_dir)?;
+    spawn_args(
+        &options.binary,
+        &options.profile_dir,
+        args(options),
+        options.log_file.as_deref(),
+    )
+}
+
+/// Spawn `binary` with `args` (which must ask for the pipe) on
+/// `profile_dir`, and connect to its pipe.
+fn spawn_args(
+    binary: &Path,
+    profile_dir: &Path,
+    args: Vec<String>,
+    log_file: Option<&Path>,
+) -> io::Result<Engine> {
+    std::fs::create_dir_all(profile_dir)?;
     // Host → engine, and engine → Host.
     let (to_engine_r, to_engine_w) = cloexec_pipe()?;
     let (from_engine_r, from_engine_w) = cloexec_pipe()?;
 
-    let stderr = match &options.log_file {
+    let stderr = match log_file {
         Some(path) => Stdio::from(std::fs::File::create(path)?),
         None => Stdio::null(),
     };
-    let mut cmd = crate::process::tokio_command(&options.binary);
-    cmd.args(args(options))
+    let mut cmd = crate::process::tokio_command(binary);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr)
@@ -137,6 +161,69 @@ fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((r, w))
 }
 
+/// The sign-in window's flags (browser design 6.5): a profile of its own and
+/// nothing that lets anything drive it, so the site sees a browser no one
+/// controls, opened at `url`. No debugging pipe or port, no automation
+/// switch.
+pub fn window_args(profile_dir: &Path, url: &str) -> Vec<String> {
+    vec![
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--use-mock-keychain".into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        url.into(),
+    ]
+}
+
+/// A headless engine on the sign-in window's profile `profile_dir`, as the
+/// real-engine tests write one.
+#[cfg(test)]
+pub fn reader_args(profile_dir: &Path) -> Vec<String> {
+    vec![
+        "--remote-debugging-pipe".into(),
+        format!("--user-data-dir={}", profile_dir.display()),
+        "--headless=new".into(),
+        "--use-mock-keychain".into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "about:blank".into(),
+    ]
+}
+
+/// Ask the window app with process id `pid` to quit as ⌘Q does (a quit
+/// Apple event, through `NSRunningApplication.terminate`), so Chrome writes
+/// its cookies out first. A SIGTERM does not: Chrome then exits without
+/// flushing the cookies it has not yet written. Returns whether it was
+/// asked.
+pub async fn quit_window(pid: u32) -> bool {
+    let script = format!(
+        "ObjC.import('AppKit'); \
+         const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}); \
+         app.isNil() ? 'gone' : String(app.terminate)"
+    );
+    let asked = crate::process::tokio_command(Path::new("/usr/bin/osascript"))
+        .args(["-l", "JavaScript", "-e", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .await;
+    matches!(asked, Ok(out) if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true")
+}
+
+/// Open the engine's binary as a visible browser window on `profile_dir`,
+/// for a person to sign in to Google in. The Host only waits for it to
+/// exit, or kills it on Cancel.
+pub fn spawn_window(binary: &Path, profile_dir: &Path, url: &str) -> io::Result<Child> {
+    crate::process::tokio_command(binary)
+        .args(window_args(profile_dir, url))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .process_group(0)
+        .spawn()
+}
+
 /// The engine's profile, beside the installed engines.
 pub fn profile_dir(engine_root: &Path) -> PathBuf {
     engine_root.parent().unwrap_or(engine_root).join("profile")
@@ -149,7 +236,7 @@ mod tests {
     #[test]
     fn flags_match_the_design() {
         let options = LaunchOptions {
-            binary: "/e/chrome-headless-shell".into(),
+            binary: "/e/Google Chrome for Testing".into(),
             profile_dir: "/data/browser/profile".into(),
             renderer_limit: Some(2),
             log_file: None,
@@ -161,14 +248,119 @@ mod tests {
         assert!(args.contains(&"--force-device-scale-factor=2".to_string()));
         assert!(args.contains(&"--allow-insecure-localhost".to_string()));
         assert!(args.contains(&"--renderer-process-limit=2".to_string()));
+        assert!(args.contains(&"--headless=new".to_string()));
+        // Automation is never hidden from sites.
+        assert!(!args.iter().any(|a| a.contains("AutomationControlled")));
+        // Chrome's profile keeps nothing of ours, so it needs no keychain item.
+        assert!(args.contains(&"--use-mock-keychain".to_string()));
         assert!(!args
             .iter()
             .any(|a| a.starts_with("--remote-debugging-port")));
         assert_eq!(args.last().unwrap(), "about:blank");
     }
 
-    /// Starts the real engine. Point `ZWIIM_TEST_ENGINE` at a
-    /// `chrome-headless-shell` binary to run it.
+    #[test]
+    fn the_sign_in_window_has_no_way_in_for_automation() {
+        let args = window_args(Path::new("/data/browser/profile"), "https://x.com/");
+        assert_eq!(
+            args,
+            [
+                "--user-data-dir=/data/browser/profile",
+                "--use-mock-keychain",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "https://x.com/",
+            ]
+        );
+        assert!(!args
+            .iter()
+            .any(|a| a.contains("remote-debugging") || a.contains("headless") || a.contains("automation")));
+        // The same for the person's own browser: only the profile is ours.
+        let brave = window_args(Path::new("/data/browser/signin/signin-1"), "https://x.com/");
+        assert_eq!(brave[0], "--user-data-dir=/data/browser/signin/signin-1");
+        assert_eq!(brave.len(), args.len());
+        // What reads it after is a headless engine on the same profile.
+        let reader = reader_args(Path::new("/data/browser/signin/signin-1"));
+        for flag in ["--remote-debugging-pipe", "--headless=new", "--use-mock-keychain", "--user-data-dir=/data/browser/signin/signin-1"] {
+            assert!(reader.contains(&flag.to_string()), "{flag}");
+        }
+    }
+
+    /// A sign-in window's profile, left on disk, reads back from its cookie
+    /// database. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing
+    /// binary.
+    #[tokio::test]
+    #[ignore = "needs ZWIIM_TEST_ENGINE"]
+    async fn the_real_engine_reads_back_a_sign_in_profile() {
+        let binary = std::path::PathBuf::from(std::env::var_os("ZWIIM_TEST_ENGINE").expect("ZWIIM_TEST_ENGINE"));
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("signin-1");
+        // What the window leaves: a lasting cookie in its own profile.
+        let mut engine = spawn_args(&binary, &profile, reader_args(&profile), None).unwrap();
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400;
+        engine
+            .cdp
+            .call(
+                "Storage.setCookies",
+                serde_json::json!({ "cookies": [{ "name": "SID", "value": "g", "domain": ".google.com", "path": "/", "secure": true, "expires": expires }] }),
+                None,
+            )
+            .await
+            .unwrap();
+        // Quit gracefully, as the window quits on Done or ⌘Q: Chrome writes
+        // its cookies out. (A SIGTERM would lose them.)
+        let _ = engine.cdp.call("Browser.close", serde_json::json!({}), None).await;
+        let _ = engine.child.wait().await;
+
+        let cookies = crate::browser::signin_watch::import(&profile, "google.com").unwrap().cookies;
+        assert!(cookies.iter().any(|c| c["name"] == "SID" && c["value"] == "g"), "{cookies:?}");
+    }
+
+    /// Done quits the visible window with a quit Apple event, which (unlike
+    /// SIGTERM) keeps the cookies it had not written yet. Opens a window
+    /// off screen. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing
+    /// binary.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "needs ZWIIM_TEST_ENGINE; opens a window"]
+    async fn the_real_window_quits_with_its_cookies_written() {
+        let binary = std::path::PathBuf::from(std::env::var_os("ZWIIM_TEST_ENGINE").expect("ZWIIM_TEST_ENGINE"));
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("signin-1");
+        let mut args = reader_args(&profile);
+        args.retain(|a| a != "--headless=new");
+        args.insert(0, "--window-position=-32000,-32000".into());
+        let mut engine = spawn_args(&binary, &profile, args, None).unwrap();
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400;
+        engine
+            .cdp
+            .call(
+                "Storage.setCookies",
+                serde_json::json!({ "cookies": [{ "name": "SID", "value": "g", "domain": ".google.com", "path": "/", "secure": true, "expires": expires }] }),
+                None,
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(quit_window(engine.child.id().unwrap()).await);
+        tokio::time::timeout(std::time::Duration::from_secs(15), engine.child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        let cookies = crate::browser::signin_watch::import(&profile, "google.com").unwrap().cookies;
+        assert!(cookies.iter().any(|c| c["name"] == "SID"), "{cookies:?}");
+    }
+
+    /// Starts the real engine. Point `ZWIIM_TEST_ENGINE` at the
+    /// `Google Chrome for Testing` binary inside its app to run it.
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
     async fn the_real_engine_answers_over_the_pipe() {

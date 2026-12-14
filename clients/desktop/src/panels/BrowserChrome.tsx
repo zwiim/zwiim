@@ -20,7 +20,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { BROWSER_PREVIEWS, type BrowserPreviewId, type BrowserTab, type SearchEngine } from "@zwiim/sdk";
+import { BROWSER_PREVIEWS, type BrowserClearScope, type BrowserPreviewId, type BrowserTab, type SearchEngine } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem, MenuSwitch } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -148,7 +148,7 @@ export function BrowserTabStrip({
           on ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
         )}
       >
-        <Tooltip content={`${t.owner.kind === "personal" ? "Your tab" : "Agent's tab"} · ${hostOf(t.url) || label}`}>
+        <Tooltip className="min-w-0" content={`${t.owner.kind === "personal" ? "Your tab" : "Agent's tab"} · ${hostOf(t.url) || label}`}>
           <button
             role="tab"
             className="flex min-w-0 items-center gap-2 outline-none focus-visible:underline"
@@ -283,6 +283,12 @@ export interface AddressMenu {
   /** Record what the person does here as a playbook; null for a chat's tab or while one records. */
   record: (() => void) | null;
   print(): void;
+  /** List the tab's downloads folder. */
+  downloads(): void;
+  /** Ask to clear the profile the tab uses; null where the Mac alone may, or an older Host. */
+  clearProfile: ((scope: BrowserClearScope) => void) | null;
+  /** Open a clean window to sign in to the tab's site; null where it can't (a phone, an older Host, no site, a workspace's own profile, already open). */
+  signIn: (() => void) | null;
 }
 
 export function BrowserAddressRow({
@@ -415,11 +421,11 @@ const SEP = <div className="bg-border my-1 h-px" role="separator" />;
 const STEP =
   "hover:bg-accent focus-visible:bg-accent rounded-chip flex size-6 items-center justify-center outline-none transition-colors duration-120 aria-disabled:opacity-50";
 
-/** ⋯: find, zoom, reload on save, preview as a device, record, save as PDF, open outside. */
+/** ⋯: find, zoom, reload on save, preview as a device, record, save as PDF, downloads, open outside. */
 function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: boolean; menu: AddressMenu }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const { find, zoom, reloadOnSave, preview, record, print } = menu;
+  const { find, zoom, reloadOnSave, preview, record, print, downloads, clearProfile, signIn } = menu;
   const chosen = tab.preview ?? null;
   const devices: { id: BrowserPreviewId | null; name: string }[] = [
     { id: null, name: "Desktop" },
@@ -517,6 +523,14 @@ function BrowserMoreMenu({ tab, disabled, menu }: { tab: BrowserTab; disabled: b
         <MenuItem shortcut="Mod+P" onSelect={print}>
           Save as PDF
         </MenuItem>
+        <MenuItem onSelect={downloads}>Downloads…</MenuItem>
+        {signIn && <MenuItem onSelect={signIn}>Sign in to this site…</MenuItem>}
+        {clearProfile && (
+          <>
+            <MenuItem onSelect={() => clearProfile("google")}>Clear Google cookies…</MenuItem>
+            <MenuItem onSelect={() => clearProfile("all")}>Clear cookies…</MenuItem>
+          </>
+        )}
         <MenuItem disabled={!isOpenableLink(tab.url)} onSelect={() => void openLink(tab.url)}>
           Open in my browser
         </MenuItem>

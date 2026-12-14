@@ -472,6 +472,14 @@ pub async fn drain(state: &AppState) -> DrainReport {
         }
     }
 
+    // The browser's sign-ins are saved and its engine closed, if it was
+    // ever used.
+    if let Some(browser) = state.browser.get() {
+        // A sign-in window still open is closed and its profile deleted.
+        browser.close_signin().await;
+        browser.stop_engine().await;
+    }
+
     // Local connectors' servers are killed here, not left to the process's
     // exit. Only if the connectors were ever made.
     if let Some(connectors) = state.connectors.get() {

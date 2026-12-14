@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 68 and lists a browser tab's downloads", () => {
+    expect(CLIENT_REVISION).toBe(68);
+  });
+
   it("speaks revision 67 and answers devices waiting to pair", () => {
-    expect(CLIENT_REVISION).toBe(67);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(67);
   });
 
   it("speaks revision 66 and knows which sessions can delegate", () => {

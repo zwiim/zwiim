@@ -1159,3 +1159,42 @@ describe("GitHub sign-in", () => {
     expect(MUTATING_OPS.has("github.auth_status")).toBe(false);
   });
 });
+
+describe("browser downloads", () => {
+  it("lists a tab's downloads, a read the SDK may retry", async () => {
+    const t = setup();
+    const listed = { folder: "/w/.zwiim/browser/ab12cd34", files: [{ name: "a.pdf", size: 3, modified_ms: 1 }] };
+    t.transport.handlers["browser.downloads.list"] = () => listed;
+    await expect(t.controller.listBrowserDownloads("tab-1")).resolves.toEqual(listed);
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.downloads.list", params: { tab_id: "tab-1" } });
+    expect(MUTATING_OPS.has("browser.downloads.list")).toBe(false);
+  });
+});
+
+describe("browser profile", () => {
+  it("clears the profile a tab uses, a change the SDK never retries", async () => {
+    const t = setup();
+    t.transport.handlers["browser.profile.clear"] = () => ({ cookies: 2, shared: true });
+    await expect(t.controller.clearBrowserProfile("tab-1", "google")).resolves.toEqual({ cookies: 2, shared: true });
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.profile.clear", params: { tab_id: "tab-1", scope: "google" } });
+    expect(MUTATING_OPS.has("browser.profile.clear")).toBe(true);
+  });
+});
+
+describe("browser sign-in window", () => {
+  it("opens and closes the window, changes the SDK never retries", async () => {
+    const t = setup();
+    t.transport.handlers["browser.signin.open"] = () => ({});
+    t.transport.handlers["browser.signin.cancel"] = () => ({});
+    t.transport.handlers["browser.signin.done"] = () => ({});
+    await t.controller.finishBrowserSignIn();
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.signin.done", params: {} });
+    expect(MUTATING_OPS.has("browser.signin.done")).toBe(true);
+    await t.controller.openBrowserSignIn("tab-1");
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.signin.open", params: { tab_id: "tab-1" } });
+    await t.controller.cancelBrowserSignIn();
+    expect(t.transport.requests.at(-1)).toMatchObject({ op: "browser.signin.cancel", params: {} });
+    expect(MUTATING_OPS.has("browser.signin.open")).toBe(true);
+    expect(MUTATING_OPS.has("browser.signin.cancel")).toBe(true);
+  });
+});

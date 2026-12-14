@@ -2296,7 +2296,7 @@ mod tests {
 
     /// A strict site list refuses what the agent opens and what its click
     /// leads to, and never what the person opens. Point `ZWIIM_TEST_ENGINE`
-    /// at a `chrome-headless-shell` binary.
+    /// at the Chrome for Testing binary.
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
     async fn the_real_engine_keeps_an_agent_to_its_site_list() {
@@ -2413,7 +2413,7 @@ mod tests {
 
     /// The page-reading script reads a real page, a click lands as real
     /// input, typing reaches the field, and a new document makes old refs
-    /// stale. Point `ZWIIM_TEST_ENGINE` at a `chrome-headless-shell` binary.
+    /// stale. Point `ZWIIM_TEST_ENGINE` at the Chrome for Testing binary.
     #[tokio::test]
     #[ignore = "needs ZWIIM_TEST_ENGINE"]
     async fn the_real_engine_reads_and_acts_on_a_page() {
@@ -2671,7 +2671,8 @@ mod tests {
         .await;
         assert_eq!(away.error, None);
 
-        // Permissions: granted for this site, the rest denied.
+        // Permissions: refused in the shared profile, where a grant would
+        // reach the person's tabs and every workspace; nothing changes.
         let set = tab_op(
             &browser,
             &worlds,
@@ -2682,18 +2683,19 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(set.error, None, "{:?}", set.note);
+        assert_eq!(set.error.as_deref(), Some(ERROR_ACTION_FAILED));
+        assert!(format!("{set:?}").contains("Ask the person"), "{set:?}");
         let (cdp, cdp_session) = browser.session(&tab).await.unwrap();
         let states = cdp
             .call(
                 "Runtime.evaluate",
-                json!({ "expression": "Promise.all(['geolocation','camera'].map(n => navigator.permissions.query({name: n}).then(p => p.state))).then(a => a.join())",
+                json!({ "expression": "navigator.permissions.query({name: 'geolocation'}).then(p => p.state)",
                         "awaitPromise": true, "returnByValue": true }),
                 Some(&cdp_session),
             )
             .await
             .unwrap();
-        assert_eq!(states["result"]["value"], "granted,denied");
+        assert_eq!(states["result"]["value"], "prompt");
 
         // Another session sees none of it.
         let other = snapshot(&browser, &worlds, Caller::Session("s2"), &tab, None, false).await;

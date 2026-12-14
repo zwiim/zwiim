@@ -1,7 +1,8 @@
 //! Open a workspace file in the default app for its type. The Host may be on
 //! another computer, so the Desktop gets the bytes (`files.download`, in
 //! ranges), writes them piece by piece to a temporary folder, and asks the OS
-//! to open that copy.
+//! to open that copy. A browser download is a file of this computer already,
+//! opened where it is ([`open_download`]).
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,31 @@ const OPENABLE: &[&str] = &[
     "key", "csv", "tsv", "txt", "md", "log", "html", "htm", "json", "xml", "png", "jpg", "jpeg", "gif",
     "webp", "heic", "bmp", "tif", "tiff", "svg", "mp3", "wav", "m4a", "mp4", "mov", "webm", "zip",
 ];
+
+/// Why the browser download at `path` is not opened: only an existing plain
+/// file, named in full, of a kind in [`OPENABLE`] and not marked to run.
+fn download_refusal(path: &Path) -> Option<String> {
+    if !path.is_absolute() {
+        return Some("Only a full file path can be opened".into());
+    }
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => m,
+        _ => return Some("That file does not exist on this computer".into()),
+    };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    #[cfg(unix)]
+    let runs = {
+        use std::os::unix::fs::PermissionsExt as _;
+        meta.permissions().mode() & 0o111 != 0
+    };
+    #[cfg(not(unix))]
+    let runs = {
+        let _ = &meta;
+        false
+    };
+    (runs || !is_openable(&name))
+        .then(|| format!("Zwiim does not open {name}, because it could run a program. Show it in Finder instead."))
+}
 
 /// The last component of `name`, if it is a plain file name.
 fn clean_name(name: &str) -> Option<&str> {
@@ -120,9 +146,54 @@ pub fn download_open(downloads: tauri::State<'_, Downloads>, token: String) -> R
     open_path(&downloads.finish(&token)?)
 }
 
+/// Open the browser download at `path`, a file of this computer, in the
+/// default app for its type; never a program.
+#[tauri::command]
+pub fn open_download(path: String) -> Result<(), String> {
+    let path = Path::new(&path);
+    if let Some(reason) = download_refusal(path) {
+        return Err(reason);
+    }
+    open_path(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_download_opens_unless_it_is_a_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("report.pdf");
+        std::fs::write(&report, "%PDF").unwrap();
+        assert_eq!(download_refusal(&report), None);
+        for program in [
+            "setup.pkg", "Run.COMMAND", "x.sh", "tool.jar", "a.workflow", "site.webloc", "a.fileloc", "b.inetloc",
+            "x.py", "p.mobileconfig", "s.shortcut", "disk.dmg", "a.vbs", "b.js", "c.hta", "d.lnk", "e.scr", "f.reg",
+            "g.url", "notes",
+        ] {
+            let path = dir.path().join(program);
+            std::fs::write(&path, "").unwrap();
+            let refused = download_refusal(&path).unwrap();
+            assert!(refused.contains("could run a program"), "{program}: {refused}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let binary = dir.path().join("tool");
+            std::fs::write(&binary, "").unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(download_refusal(&binary).is_some(), "an executable file");
+            let link = dir.path().join("link.pdf");
+            std::os::unix::fs::symlink(&report, &link).unwrap();
+            assert!(download_refusal(&link).is_some(), "a link");
+        }
+        // An app is a folder; neither it nor a missing or relative path opens.
+        std::fs::create_dir(dir.path().join("Some.app")).unwrap();
+        assert!(download_refusal(&dir.path().join("Some.app")).is_some());
+        assert!(download_refusal(&dir.path().join("gone.pdf")).is_some());
+        assert!(download_refusal(Path::new("report.pdf")).is_some());
+    }
 
     #[test]
     fn keeps_only_the_file_name() {

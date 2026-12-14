@@ -1030,7 +1030,38 @@ use serde::{Deserialize, Serialize};
 /// too, so they carry nothing else. A request carries the four digits the
 /// device shows (`match_code`). An enrolled host's pairing QR is version 3:
 /// it adds `cloud`, the origin of the Cloud the host is enrolled with.
-pub const PROTOCOL_REVISION: u32 = 67;
+///
+/// 68 (browser downloads list): `browser.downloads.list {tab_id}` returns
+/// `{folder, files: [{name, size, modified_ms}]}`, the finished files
+/// directly in the tab's downloads folder, newest first, at most 100 (no
+/// dot-files, folders or downloads still being written). `folder` is the
+/// folder's path for the Mac and empty for a paired device, which needs
+/// `view` browser access and sees only its sessions' tabs
+/// (`tab_not_found` otherwise); a tab with nowhere to save is `{folder: "",
+/// files: []}`. The repository setting `browser.profile` (`"shared"`, the
+/// default when unset, or `"own"`) says whether the chats of a repository's
+/// worktrees use the Host browser's one shared profile or their own;
+/// `repository.settings.get` lists it. `browser.profile.clear {tab_id, scope:
+/// "all" | "google"}` → `{cookies, shared}` clears the profile the tab uses
+/// (Google's cookies only, or every cookie, the cache and its open sites'
+/// storage), on the Mac only (`permission_denied` for a paired device).
+/// `browser.signin.open {tab_id}` opens a clean sign-in window at the
+/// tab's site, in the person's Chromium browser when they have one, for the
+/// shared profile (`no_site` for a tab on none,
+/// `signin_unsupported` for a workspace's own), which finishes by itself
+/// once a known site's login cookie appears (other sites on Done) and then
+/// reloads the tab;
+/// `browser.signin.done` quits it gracefully and brings its sign-in in,
+/// `browser.signin.cancel` kills it and takes nothing, all three the Mac
+/// only; when the window exits its cookies move into the shared profile,
+/// and the browser carries on meanwhile. The browser feed's snapshot carries
+/// `signin` (bool), `signin_site`, `signin_browser` and `signin_auto`, and
+/// `browser.signin.state {open, site?, browser?, auto?, note?, error?}`
+/// says when it changes (while open: `browser` the window's browser and
+/// `auto` whether it finishes by itself; on closing: `note` what came of
+/// it): `site` the one signed in to (while
+/// open) or now signed in (on closing), `error` when it could not be.
+pub const PROTOCOL_REVISION: u32 = 68;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1500,6 +1531,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn the_browser_downloads_list_is_revision_68() {
+        // `browser.downloads.list`.
+        const _: () = assert!(PROTOCOL_REVISION >= 68);
     }
 
     #[test]

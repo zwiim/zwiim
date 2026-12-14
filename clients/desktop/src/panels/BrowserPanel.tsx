@@ -20,6 +20,7 @@ import {
   uploadAttachment,
   ZwiimClientError,
   type BrowserAgentAction,
+  type BrowserClearScope,
   type BrowserEngine,
   type BrowserMenu,
   type BrowserScreenFrame,
@@ -45,7 +46,8 @@ import {
   type Fit,
 } from "@/lib/browser-input";
 import { draggedFile, type DraggedFile } from "@/lib/file-drag";
-import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
+import { BROWSER_PROFILE_REVISION } from "@/constants";
+import { errorMessage, useController, useHost, useOnline, useRemoteHost } from "@/lib/host-context";
 import { handToChat } from "@/lib/page-handoff";
 import { isModKey } from "@/lib/platform";
 import { appTakesFromPage } from "@/lib/shortcuts";
@@ -53,6 +55,8 @@ import { DatePicker, FindBar, isPick, PageMenu, SelectPicker, type MenuAction, t
 import { RecordingBar, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
 import { BrowserAddressRow, BrowserTabStrip, tabLabel } from "@/panels/BrowserChrome";
+import { BrowserDownloadsDialog } from "@/panels/BrowserDownloads";
+import { ClearProfileDialog } from "@/panels/BrowserProfile";
 import { BrowserShield } from "@/panels/BrowserShield";
 import { BrowserStepsStrip, StepReplay, useBrowserSteps, useReplay } from "@/panels/BrowserStepsStrip";
 import { cn } from "@/lib/utils";
@@ -96,6 +100,28 @@ export function BrowserPanel({
   // The PDF just saved, said until the next step.
   const [saved, setSaved] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
+  // The tab whose downloads are listed, over the panel.
+  const [downloadsOf, setDownloadsOf] = useState<BrowserTab | null>(null);
+  const [clearing, setClearing] = useState<{ tab: BrowserTab; scope: BrowserClearScope } | null>(null);
+  // Clearing a profile is the Mac's alone, from revision 68.
+  const remote = useRemoteHost();
+  const profiles = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= BROWSER_PROFILE_REVISION);
+  const canClear = !remote && profiles;
+  // A chat in a repository with its own profile has no sign-in window yet,
+  // and only there do saved sign-ins apply. Before revision 68 every chat
+  // had its own.
+  const [ownProfile, setOwnProfile] = useState(false);
+  useEffect(() => {
+    if (!profiles) return;
+    let gone = false;
+    controller.client.request("repository.settings.get", { workspace_id: workspaceId }).then(
+      (s) => !gone && setOwnProfile(s.values["browser.profile"] === "own"),
+      () => !gone && setOwnProfile(false),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [controller, profiles, workspaceId]);
   // The tab an element pick is armed in, and its last ended pick's seq then.
   const [picking, setPicking] = useState<{ tabId: string; since: number } | null>(null);
   // Each tab's zoom, as the page is drawn here; it lasts while the window does.
@@ -327,7 +353,7 @@ export function BrowserPanel({
           tab={tab}
           inputRef={address}
           disabled={!online}
-          shield={sessionId && !unavailable ? <BrowserShield key={`shield:${sessionId}`} sessionId={sessionId} disabled={!online} /> : null}
+          shield={sessionId && !unavailable ? <BrowserShield key={`shield:${sessionId}`} sessionId={sessionId} disabled={!online} signIns={!profiles || ownProfile} /> : null}
           onGo={(url) => run(() => controller.navigateBrowserTab(tab.tab_id, url))}
           onStep={(action) => run(() => controller.browserTabHistory(tab.tab_id, action))}
           // Only a chat takes what is picked.
@@ -349,10 +375,49 @@ export function BrowserPanel({
                 ? () => void recording.start(tab.tab_id)
                 : null,
             print: () => void print(tab),
+            downloads: () => setDownloadsOf(tab),
+            clearProfile: canClear ? (scope) => setClearing({ tab, scope }) : null,
+            signIn:
+              canClear &&
+              /^https?:\/\//.test(tab.url) &&
+              (tab.owner.kind === "personal" || !ownProfile) &&
+              !browser.signinOpen
+                ? () => void run(() => controller.openBrowserSignIn(tab.tab_id))
+                : null,
           }}
         />
       )}
+      {downloadsOf && <BrowserDownloadsDialog tab={downloadsOf} onClose={() => setDownloadsOf(null)} />}
+      {clearing && (
+        <ClearProfileDialog
+          tab={clearing.tab}
+          scope={clearing.scope}
+          workspaceId={workspaceId}
+          onClose={() => setClearing(null)}
+        />
+      )}
       {tab && <RecordingBar tabId={tab.tab_id} />}
+      {browser.signinOpen && (
+        <div className="text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-xs" role="status">
+          <span className="flex-1">{signinBanner(browser.signinSite, browser.signinBrowser, browser.signinAuto)}</span>
+          <Button size="xs" variant="ghost" onClick={() => void run(() => controller.cancelBrowserSignIn())}>
+            Cancel
+          </Button>
+          <Button size="xs" variant="secondary" onClick={() => void run(() => controller.finishBrowserSignIn())}>
+            Done
+          </Button>
+        </div>
+      )}
+      {!browser.signinOpen && browser.signinError && (
+        <p className="text-destructive border-b px-3 py-1.5 text-xs" role="alert">
+          {browser.signinError}
+        </p>
+      )}
+      {!browser.signinOpen && browser.signinNote && (
+        <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
+          {browser.signinNote}
+        </p>
+      )}
       {picking && picking.tabId === tab?.tab_id && (
         <p className="text-muted-foreground border-b px-3 py-1.5 text-xs" role="status">
           Click an element on the page to add it to your next message. Esc cancels.
@@ -458,6 +523,14 @@ function Notice({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** What the sign-in banner asks of the person. */
+export function signinBanner(site: string | null, browser: string | null, auto: boolean): string {
+  const where = `Log in to ${site ?? "the site"} in the ${browser ? `${browser} ` : ""}window`;
+  return auto
+    ? `${where}. Zwiim finishes by itself on ${site ?? "the site"}, or click Done when you're logged in.`
+    : `${where}, then click Done.`;
+}
+
 /** What stands in for the page while the engine or the tab cannot show it. */
 function EngineNotice({
   engine,
@@ -482,7 +555,7 @@ function EngineNotice({
     );
   }
   if (engine?.state === "starting") {
-    return <Notice>Starting the browser… The first start downloads it, which can take a minute.</Notice>;
+    return <Notice>Starting the browser… The first start downloads it (about 200 MB), which can take a minute.</Notice>;
   }
   if (tab.crashed) {
     return (

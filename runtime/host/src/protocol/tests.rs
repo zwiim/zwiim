@@ -150,6 +150,11 @@ const OPS: &[&str] = &[
     "browser.tab.navigate",
     "browser.tab.find",
     "browser.tab.print",
+    "browser.downloads.list",
+    "browser.profile.clear",
+    "browser.signin.open",
+    "browser.signin.done",
+    "browser.signin.cancel",
     "browser.tab.drop",
     "browser.tab.pick",
     "browser.record.start",
@@ -5293,7 +5298,7 @@ async fn repository_scripts_run_around_a_worktrees_life() {
         .await;
     assert_eq!(
         none,
-        json!({"values": {"scripts.setup": null, "scripts.run": null, "scripts.archive": null, "files.copy": null, "env": null, "preview.urls": null}})
+        json!({"values": {"scripts.setup": null, "scripts.run": null, "scripts.archive": null, "files.copy": null, "env": null, "preview.urls": null, "browser.profile": null}})
     );
     for bad in [
         json!({"workspace_id": wid, "values": {"scripts.deploy": "x"}}),
@@ -7661,7 +7666,7 @@ async fn browser_subscribe_streams_tabs_and_the_engine() {
     ws.send_json(&json!({"op": "browser.subscribe"})).await;
     assert_eq!(
         recv(&mut ws).await,
-        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": []})
+        json!({"type": "browser.snapshot", "tabs": [], "engine": {"state": "stopped"}, "ui_requests": [], "signin": false, "signin_site": null, "signin_browser": null, "signin_auto": false})
     );
 
     let tab = h
@@ -7917,6 +7922,64 @@ async fn printing_a_missing_tab_is_not_found() {
 }
 
 #[tokio::test]
+async fn browser_downloads_list_the_tabs_folder_newest_first() {
+    let h = host(false).await;
+    let _fake = fake_browser(&h).await;
+    assert_eq!(
+        h.err("browser.downloads.list", json!({"tab_id": "nope"}))
+            .await,
+        (StatusCode::NOT_FOUND, "tab_not_found".into())
+    );
+    let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let tab = h
+        .ok(
+            "browser.tab.open",
+            json!({"owner": {"kind": "session", "session_id": sid}}),
+        )
+        .await;
+    let tab_id = tab["tab_id"].as_str().unwrap().to_string();
+    let own = std::path::Path::new(&h.wt)
+        .join(".zwiim/browser")
+        .join(&sid[..8]);
+    // The Mac learns its own folder, so this skips `ok`'s path check.
+    let list = || async {
+        let (status, body) = h
+            .call_as(HOST_TOKEN, "browser.downloads.list", json!({"tab_id": tab_id}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    };
+    // Nothing saved yet: the folder, and no files.
+    assert_eq!(list().await, json!({"folder": own, "files": []}));
+
+    std::fs::create_dir_all(own.join("sub")).unwrap();
+    for (name, secs) in [("old.csv", 1_000), ("new.pdf", 2_000), (".hidden", 3_000)] {
+        let path = own.join(name);
+        std::fs::write(&path, "abc").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    }
+    let files = json!([
+        {"name": "new.pdf", "size": 3, "modified_ms": 2_000_000},
+        {"name": "old.csv", "size": 3, "modified_ms": 1_000_000},
+    ]);
+    assert_eq!(list().await, json!({"folder": own, "files": files}));
+
+    // A paired device sees what is there, never where on the Mac.
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, body) = h
+        .call_as(&device, "browser.downloads.list", json!({"tab_id": tab_id}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"folder": "", "files": files}));
+}
+
+#[tokio::test]
 async fn a_sessions_strict_site_list_is_kept_and_checked() {
     let h = host(false).await;
     let _fake = fake_browser(&h).await;
@@ -7980,7 +8043,7 @@ async fn a_workspace_login_is_listed_saved_and_forgotten_by_site() {
         json!({"owner": {"kind": "session", "session_id": sid}}),
     )
     .await;
-    let ctx = fake.calls("Target.createTarget")[0]["browserContextId"]
+    let ctx = fake.tab_targets()[0]["browserContextId"]
         .as_str()
         .unwrap()
         .to_string();
@@ -8098,6 +8161,13 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
         h.ok("browser.downloads.location", json!({})).await,
         json!({"root": null})
     );
+    // A repository with its own browser profile: its chats' contexts save
+    // straight into their folders.
+    h.ok(
+        "repository.settings.update",
+        json!({"workspace_id": h.wt_workspace_id, "values": {"browser.profile": "own"}}),
+    )
+    .await;
     let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
     let sid = session_id_of(&h.state, conv).await;
     h.ok(
@@ -8108,12 +8178,15 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
     let own = std::path::Path::new(&h.wt)
         .join(".zwiim/browser")
         .join(&sid[..8]);
+    // The chat's own context's, not the shared profile's.
+    let own_ctx = fake.tab_targets()[0]["browserContextId"].clone();
     let path_of = |i: usize| {
-        std::path::PathBuf::from(
-            fake.calls("Browser.setDownloadBehavior")[i]["downloadPath"]
-                .as_str()
-                .unwrap(),
-        )
+        let own: Vec<Value> = fake
+            .calls("Browser.setDownloadBehavior")
+            .into_iter()
+            .filter(|c| c["browserContextId"] == own_ctx)
+            .collect();
+        std::path::PathBuf::from(own[i]["downloadPath"].as_str().unwrap())
     };
     assert_eq!(path_of(0), own);
 
@@ -8153,6 +8226,127 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
     h.ok("session.delete", json!({"session_id": sid})).await;
     assert!(!own.exists());
     assert!(std::path::Path::new(&h.wt).join(".zwiim").exists());
+}
+
+/// The Mac clears Google's cookies from the profile a tab uses; a paired
+/// device may not, even for its own session's tab.
+#[tokio::test]
+async fn the_mac_clears_a_tabs_browser_profile() {
+    let h = host(false).await;
+    let fake = fake_browser(&h).await;
+    let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
+    let sid = session_id_of(&h.state, conv).await;
+    let tab = h
+        .ok(
+            "browser.tab.open",
+            json!({"owner": {"kind": "session", "session_id": sid}}),
+        )
+        .await;
+    let tab_id = tab["tab_id"].as_str().unwrap().to_string();
+    let shared = fake.tab_targets()[0]["browserContextId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    fake.lock().cookies.insert(
+        shared.clone(),
+        vec![
+            json!({"name": "SID", "value": "g", "domain": ".google.com", "path": "/"}),
+            json!({"name": "a", "value": "x", "domain": "x.com", "path": "/"}),
+        ],
+    );
+    assert_eq!(
+        h.ok("browser.profile.clear", json!({"tab_id": tab_id, "scope": "google"}))
+            .await,
+        json!({"cookies": 1, "shared": true})
+    );
+    assert_eq!(
+        h.err("browser.profile.clear", json!({"tab_id": tab_id, "scope": "some"}))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.err("browser.profile.clear", json!({"tab_id": "nope", "scope": "all"}))
+            .await,
+        (StatusCode::NOT_FOUND, "tab_not_found".into())
+    );
+    let device = bearer_device(&h, "dev-1").await;
+    let (status, _) = h
+        .call_as(&device, "browser.profile.clear", json!({"tab_id": tab_id, "scope": "all"}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(fake.lock().cookies[&shared].len(), 1);
+}
+
+/// The sign-in window is the Mac's to open and close; a device is
+/// refused, and an unknown tab is not found.
+#[tokio::test]
+async fn only_the_mac_opens_the_sign_in_window() {
+    let h = host(false).await;
+    let _fake = fake_browser(&h).await;
+    let tab = h
+        .ok("browser.tab.open", json!({"owner": {"kind": "personal"}}))
+        .await;
+    let tab_id = tab["tab_id"].as_str().unwrap().to_string();
+    let device = bearer_device(&h, "dev-1").await;
+    for (op, body) in [
+        ("browser.signin.open", json!({"tab_id": tab_id})),
+        ("browser.signin.done", json!({})),
+        ("browser.signin.cancel", json!({})),
+    ] {
+        assert_eq!(h.call_as(&device, op, body).await.0, StatusCode::FORBIDDEN, "{op}");
+    }
+    assert_eq!(
+        h.err("browser.signin.open", json!({"tab_id": "nope"})).await,
+        (StatusCode::NOT_FOUND, "tab_not_found".into())
+    );
+    // Ending a window that is not open is nothing.
+    assert_eq!(h.ok("browser.signin.cancel", json!({})).await, json!({}));
+    assert_eq!(h.ok("browser.signin.done", json!({})).await, json!({}));
+}
+
+/// In the shared profile every download lands in the person's Downloads,
+/// and a chat's then moves into the chat's own folder.
+#[tokio::test]
+async fn a_shared_profile_download_moves_into_the_chats_folder() {
+    let h = host(false).await;
+    let fake = fake_browser(&h).await;
+    let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
+    let sid = session_id_of(&h.state, conv).await;
+    h.ok(
+        "browser.tab.open",
+        json!({"owner": {"kind": "session", "session_id": sid}}),
+    )
+    .await;
+    let target = fake.target_of_url("about:blank").unwrap();
+    let landing = tempfile::tempdir().unwrap();
+    let saved = landing.path().join("9e2f-guid");
+    std::fs::write(&saved, "csv").unwrap();
+    fake.emit(
+        "Browser.downloadWillBegin",
+        json!({"guid": "9e2f-guid", "frameId": target, "url": "https://example.com/a.csv",
+               "suggestedFilename": "a.csv"}),
+        None,
+    );
+    fake.emit(
+        "Browser.downloadProgress",
+        json!({"guid": "9e2f-guid", "totalBytes": 3, "receivedBytes": 3, "state": "completed",
+               "filePath": saved}),
+        None,
+    );
+    let own = std::path::Path::new(&h.wt)
+        .join(".zwiim/browser")
+        .join(&sid[..8])
+        .join("a.csv");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !own.is_file() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the download reaches the chat's folder");
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "csv");
+    assert!(!saved.exists());
 }
 
 #[tokio::test]
@@ -8415,6 +8609,7 @@ async fn a_device_reaches_its_sessions_tabs_by_its_browser_access() {
             json!({"tab_id": personal_id, "query": "a"}),
         ),
         ("browser.tab.print", json!({"tab_id": personal_id})),
+        ("browser.downloads.list", json!({"tab_id": personal_id})),
         (
             "browser.tab.drop",
             json!({"tab_id": personal_id, "x": 1, "y": 1, "workspace_id": h.workspace_id, "paths": ["a"]}),

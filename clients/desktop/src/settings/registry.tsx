@@ -707,6 +707,7 @@ export const SETTINGS: readonly SettingDef[] = [
     { id: "files-copy", group: "New worktrees get", title: "Files to copy", keywords: [".env", "ignored", "copy"] },
     { id: "env", group: "New worktrees get", title: "Environment variables", keywords: ["env", "variables", "keychain", "secrets"] },
     { id: "preview-urls", group: "New worktrees get", title: "Preview URLs", keywords: ["preview", "url", "open", "browser", "port"] },
+    { id: "browser-profile", group: "Browser", title: "Browser profile", keywords: ["browser", "profile", "cookies", "sign in", "login", "shared"] },
   ]).map((s) => ({ ...s, available: (ctx: SettingsContext) => ctx.repositorySettings })),
 
   // Devices

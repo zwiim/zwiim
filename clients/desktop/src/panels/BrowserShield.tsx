@@ -3,7 +3,9 @@
 //
 // Saved sign-ins (browser design 6.3): sites this chat is signed in to can be
 // kept, and the Host keeps their cookies and storage, sealed, for every new
-// chat in the workspace. Only site names reach this window.
+// chat in the workspace. Only site names reach this window. Shown only where
+// the workspace has its own browser profile: the shared one keeps every
+// sign-in by itself.
 //
 // Site access (design 13.2): with a list of sites, the chat's agent opens only
 // those and its own dev servers. The person's own navigations are never limited.
@@ -21,7 +23,16 @@ import { useOpenSettings } from "@/settings/open";
 
 const CAPTION = "text-faint text-2xs mt-2 font-semibold tracking-wide uppercase";
 
-export function BrowserShield({ sessionId, disabled }: { sessionId: string; disabled: boolean }) {
+export function BrowserShield({
+  sessionId,
+  disabled,
+  signIns = true,
+}: {
+  sessionId: string;
+  disabled: boolean;
+  /** Offer the workspace's saved sign-ins: false in the shared profile. */
+  signIns?: boolean;
+}) {
   const controller = useController();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -68,7 +79,7 @@ export function BrowserShield({ sessionId, disabled }: { sessionId: string; disa
         onClose={() => setOpen(false)}
       >
         {open && sites && (
-          <ShieldBody sessionId={sessionId} sites={sites} onSites={setSites} onDone={() => setOpen(false)} />
+          <ShieldBody sessionId={sessionId} sites={sites} signIns={signIns} onSites={setSites} onDone={() => setOpen(false)} />
         )}
       </Popover>
     </span>
@@ -78,11 +89,13 @@ export function BrowserShield({ sessionId, disabled }: { sessionId: string; disa
 function ShieldBody({
   sessionId,
   sites,
+  signIns,
   onSites,
   onDone,
 }: {
   sessionId: string;
   sites: string[];
+  signIns: boolean;
   onSites(sites: string[]): void;
   onDone(): void;
 }) {
@@ -91,7 +104,7 @@ function ShieldBody({
     <>
       <p className="text-ui font-semibold">Sign-ins and site access</p>
       <p className="text-muted-foreground text-xs">For the agent's tabs in this chat. Your own tabs are never limited.</p>
-      <SignIns sessionId={sessionId} />
+      {signIns && <SignIns sessionId={sessionId} />}
       <SiteAccess sessionId={sessionId} sites={sites} onSites={onSites} />
       {openSettings && (
         <>

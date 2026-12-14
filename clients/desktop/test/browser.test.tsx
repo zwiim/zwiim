@@ -793,6 +793,52 @@ describe("browser panel", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("opens a sign-in window for the tab's site, says so while it is open, and says when it is signed in", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": null } });
+    t.handlers["browser.signin.open"] = () => ({});
+    t.handlers["browser.signin.cancel"] = () => ({});
+    await mount(t, [tab("a")]);
+    more();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sign in to this site…" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "browser.signin.open")!.params).toEqual({ tab_id: "a" });
+    t.handlers["browser.signin.done"] = () => ({});
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com", browser: "Brave", auto: true } as never));
+    expect(
+      screen.getByText("Log in to x.com in the Brave window. Zwiim finishes by itself on x.com, or click Done when you're logged in."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await tick();
+    expect(t.calls.some((c) => c.op === "browser.signin.done")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(t.calls.some((c) => c.op === "browser.signin.cancel")).toBe(true);
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, error: "Signing in to x.com could not be brought into the browser: x" } as never));
+    expect(screen.queryByText(/in the window that opened/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("could not be brought into the browser");
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "x.com" } as never));
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, site: "x.com", note: "Signed in to x.com." } as never));
+    expect(screen.getByText("Signed in to x.com.")).toBeTruthy();
+    await act(async () => t.frame({ type: "browser.signin.state", open: true, site: "app.example", browser: "Brave", auto: false } as never));
+    expect(screen.getByText("Log in to app.example in the Brave window, then click Done.")).toBeTruthy();
+    await act(async () => t.frame({ type: "browser.signin.state", open: false, note: "Nothing to import from app.example." } as never));
+    expect(screen.getByText("Nothing to import from app.example.")).toBeTruthy();
+  });
+
+  it("offers no sign-in window to a chat in a repository with its own profile", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": "own" } });
+    await mount(t, [tab("a")]);
+    more();
+    expect(screen.queryByRole("menuitem", { name: "Sign in to this site…" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Clear Google cookies…" })).toBeTruthy();
+  });
+
   it("explains an engine that could not start, and tries again", async () => {
     const t = new StreamingTransport();
     t.handlers["browser.engine.reset"] = () => ({ engine: { state: "stopped" } });
@@ -1036,6 +1082,8 @@ describe("browser panel", () => {
       saved = saved.filter((s) => !p.sites.includes(s));
       return { saved };
     };
+    // Saved sign-ins are a workspace's own profile's.
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": "own" } });
     await mount(t, [tab("a")]);
     fireEvent.click(shield());
     await tick();
@@ -1053,6 +1101,21 @@ describe("browser panel", () => {
     await tick();
     expect(t.calls.find((c) => c.op === "browser.login.forget")!.params).toEqual({ session_id: "s1", sites: ["github.com"] });
     expect(keep("github.com").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("offers no saved sign-ins to a chat in the shared profile, which keeps them by itself", async () => {
+    const t = new StreamingTransport();
+    t.handlers["browser.view.open"] = () => ({ stream_id: "st1" });
+    t.handlers["browser.view.close"] = () => ({});
+    t.handlers["browser.sites.get"] = () => ({ sites: [] });
+    t.handlers["browser.login.get"] = () => ({ available: ["github.com"], saved: [] });
+    t.handlers["repository.settings.get"] = () => ({ values: { "browser.profile": null } });
+    await mount(t, [tab("a")]);
+    fireEvent.click(shield());
+    await tick();
+    const dialog = screen.getByRole("dialog", { name: "Sign-ins and site access" });
+    expect(within(dialog).queryByRole("switch", { name: "Keep github.com signed in" })).toBeNull();
+    expect(t.calls.some((c) => c.op === "browser.login.get")).toBe(false);
   });
 
   const step = (seq: number, action: string, at = seq * 1000) => ({ seq, at, tab_id: "a", action, url: "https://example.com/", bytes: 9 });

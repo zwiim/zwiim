@@ -703,6 +703,7 @@ export class HostClient {
       case "browser.tab.state":
       case "browser.tab.removed":
       case "browser.engine.state":
+      case "browser.signin.state":
       case "browser.ui.request":
       case "browser.ui.done":
       case "browser.agent.action":

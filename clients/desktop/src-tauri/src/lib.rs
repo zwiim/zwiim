@@ -379,6 +379,7 @@ pub fn run() {
         download::download_begin,
         download::download_append,
         download::download_open,
+        download::open_download,
         preview::preview_open,
         preview::preview_close,
         preview::preview_reply,

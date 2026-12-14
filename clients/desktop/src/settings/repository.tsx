@@ -162,6 +162,27 @@ function Scripts({ repoId }: { repoId: string }) {
         online={online}
         onSave={(previews) => update({ "preview.urls": previews.length === 0 ? null : previews })}
       />
+      {/* A Host from before revision 68 does not list it. */}
+      {"browser.profile" in values && (
+        <>
+          <SettingGroup title="Browser" />
+          <SelectRow
+            setting={{ id: "browser-profile", title: "Browser profile" }}
+            description={
+              values["browser.profile"] === "own"
+                ? "Chats in this repository's worktrees sign in on their own. Their sign-ins are kept, encrypted, for this workspace."
+                : "Chats in this repository's worktrees use the browser you and every other workspace use, so a sign-in is everyone's."
+            }
+            value={values["browser.profile"] === "own" ? "own" : "shared"}
+            options={[
+              { value: "shared", label: "Shared" },
+              { value: "own", label: "Its own" },
+            ]}
+            disabled={!online}
+            onChange={(v) => update({ "browser.profile": v === "own" ? "own" : null })}
+          />
+        </>
+      )}
     </>
   );
 }

@@ -3,3 +3,6 @@
 
 /** What a device asking to pair wants, after its name: the prompt's title and its label. */
 export const PAIR_ASKS = "wants to connect to this Mac";
+
+/** The Host revision that clears a browser profile and opens the sign-in window. */
+export const BROWSER_PROFILE_REVISION = 68;

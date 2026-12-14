@@ -763,7 +763,7 @@
   },
   {
     "name": "browser_set_permissions",
-    "description": "Set which site permissions the site in one of your tabs may use: those listed in `grant` are granted, every other one is denied, for that site in your session's tabs only. Until you set them a page's request is refused, and nobody is asked. Use it when a page you are testing needs one, e.g. a map that asks for the location or an app that sends notifications; pass an empty list to take them back. The browser has no real camera or microphone, so granting those lets a page ask without getting a picture or sound. `browser_no_such_tab` means the id is not one of your tabs.",
+    "description": "Set which site permissions the site in one of your tabs may use: those listed in `grant` are granted, every other one is denied, for that site in your workspace's tabs. It works only where the repository has its own browser profile: in the shared profile (the default) it is refused, as a grant there would reach the person's own tabs and every workspace. Until you set them a page's request is refused, and nobody is asked. Use it when a page you are testing needs one, e.g. a map that asks for the location or an app that sends notifications; pass an empty list to take them back. The browser has no real camera or microphone, so granting those lets a page ask without getting a picture or sound. `browser_no_such_tab` means the id is not one of your tabs.",
     "inputSchema": {
       "type": "object",
       "required": [

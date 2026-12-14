@@ -1,16 +1,19 @@
 //! Getting the engine onto this machine (design 5.2).
 //!
-//! Zwiim pins one `chrome-headless-shell` version and the SHA-256 of each
+//! Zwiim pins one Chrome for Testing version and the SHA-256 of each
 //! platform's archive. The Host downloads it from Google's Chrome for Testing
 //! bucket on first use, checks the hash, unpacks it into its own directory
 //! and only then marks it complete:
 //!
 //! ```text
 //! <data>/browser/engine/
-//!   <version>/              chrome-headless-shell and its files
-//!   <version>/.zwiim-engine.json
+//!   chrome-<version>/       Google Chrome for Testing.app and its files
+//!   chrome-<version>/.zwiim-engine.json
 //!   .staging-*  .trash-*    in-flight work, swept on the next install
 //! ```
+//!
+//! Older installs (the `<version>/` of `chrome-headless-shell`) are other
+//! directories, so `prune` removes them once the new engine has answered.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,7 +27,12 @@ pub const VERSION: &str = "157.0.8103.78";
 const BASE_URL: &str = "https://storage.googleapis.com/chrome-for-testing-public";
 const MARKER: &str = ".zwiim-engine.json";
 const STAGING_PREFIX: &str = ".staging-";
-const BINARY: &str = "chrome-headless-shell";
+/// The archive's name, before `-<platform>.zip`.
+const ARCHIVE: &str = "chrome";
+/// Where an install directory's name starts, before the version.
+const DIR_PREFIX: &str = "chrome-";
+/// The engine binary, inside the install directory.
+const BINARY: &str = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
 
 /// One platform's archive of the pinned version. The release process
 /// downloads it once, checks it against the bucket's MD5 (Google publishes
@@ -41,15 +49,15 @@ pub struct Pin {
 const MAC_ARM64: Pin = Pin {
     version: VERSION,
     platform: "mac-arm64",
-    sha256: "17bf66d53c1b1104dcb641c5b331cd4ac5d200c778f5feed0934a0b92deaf8d6",
-    size: 104_822_985,
+    sha256: "bf3b49d0fe62a62397e98641aa736ef813c46014f03ec13d4913442e6966c7fc",
+    size: 196_634_479,
 };
 
 const MAC_X64: Pin = Pin {
     version: VERSION,
     platform: "mac-x64",
-    sha256: "f1a6a9561eaf1f409849538de663695d36d72fbf1ebca4d42e47c7b5f2a157f3",
-    size: 110_132_547,
+    sha256: "8f9590a4e011ba4ea135f50c711f8bf2c7f32b1fac20de68d1b85f010f095ab3",
+    size: 207_246_731,
 };
 
 /// This machine's pin. Only macOS has one: the memory governor and priority
@@ -67,10 +75,15 @@ pub fn pin() -> Option<Pin> {
 impl Pin {
     pub fn url(&self) -> String {
         format!(
-            "{BASE_URL}/{v}/{p}/{BINARY}-{p}.zip",
+            "{BASE_URL}/{v}/{p}/{ARCHIVE}-{p}.zip",
             v = self.version,
             p = self.platform
         )
+    }
+
+    /// The directory under the engine root this pin installs into.
+    pub fn dir_name(&self) -> String {
+        format!("{DIR_PREFIX}{}", self.version)
     }
 }
 
@@ -205,7 +218,7 @@ impl Installer<'_> {
                 tree.join(MARKER),
                 serde_json::to_vec_pretty(&marker).map_err(io::Error::from)?,
             )?;
-            crate::adapters::install::replace_dir(&tree, &root.join(pin.version))?;
+            crate::adapters::install::replace_dir(&tree, &root.join(pin.dir_name()))?;
             Ok(())
         })
         .await
@@ -215,7 +228,7 @@ impl Installer<'_> {
 
 /// The pinned engine, if it is completely installed under `root`.
 pub fn installed(root: &Path, pin: &Pin) -> Option<Installed> {
-    let dir = root.join(pin.version);
+    let dir = root.join(pin.dir_name());
     let marker: Marker = serde_json::from_slice(&std::fs::read(dir.join(MARKER)).ok()?).ok()?;
     let binary = dir.join(BINARY);
     (marker.version == pin.version && marker.sha256 == pin.sha256 && binary.is_file()).then(|| {
@@ -226,8 +239,9 @@ pub fn installed(root: &Path, pin: &Pin) -> Option<Installed> {
     })
 }
 
-/// Remove every installed version except `keep`. Called after `keep` has
-/// started, so a broken new engine never costs the old one.
+/// Remove every installed version except the directory `keep` (a
+/// [`Pin::dir_name`]). Called after `keep` has started, so a broken new
+/// engine never costs the old one.
 pub fn prune(root: &Path, keep: &str) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -264,9 +278,10 @@ fn new_staging(root: &Path) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Unpack a `.zip` into `dest`, dropping the archive's top directory. Only
-/// regular files and directories are written; links are skipped, and any
-/// path that would leave `dest` is refused.
+/// Unpack a `.zip` into `dest`, dropping the archive's top directory.
+/// Regular files and directories are written, and relative links whose
+/// target stays inside `dest` (an app bundle's framework links); any other
+/// link is skipped, and any path that would leave `dest` is refused.
 fn extract_zip(archive: &Path, dest: &Path) -> Result<(), SetupError> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?)
         .map_err(|e| SetupError::Io(format!("the engine archive is unreadable: {e}")))?;
@@ -282,10 +297,21 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), SetupError> {
             )));
         };
         let rel: PathBuf = path.components().skip(1).collect();
-        if rel.as_os_str().is_empty() || entry.is_symlink() {
+        if rel.as_os_str().is_empty() {
             continue;
         }
         let out = dest.join(&rel);
+        if entry.is_symlink() {
+            let mut target = String::new();
+            io::Read::read_to_string(&mut entry, &mut target)?;
+            if link_stays_inside(&rel, Path::new(&target)) {
+                if let Some(parent) = out.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                make_link(Path::new(&target), &out)?;
+            }
+            continue;
+        }
         if entry.is_dir() {
             std::fs::create_dir_all(&out)?;
             continue;
@@ -298,6 +324,38 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), SetupError> {
         io::copy(&mut entry, &mut file)?;
         set_mode(&out, executable)?;
     }
+    Ok(())
+}
+
+/// Whether a link at `rel` (relative to the install) pointing at `target`
+/// resolves inside the install: `target` is relative and never climbs above
+/// the install's top.
+fn link_stays_inside(rel: &Path, target: &Path) -> bool {
+    use std::path::Component;
+    let mut depth = rel.components().count().saturating_sub(1) as isize;
+    for part in target.components() {
+        match part {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    !target.as_os_str().is_empty()
+}
+
+#[cfg(unix)]
+fn make_link(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn make_link(_target: &Path, _link: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -343,29 +401,35 @@ mod tests {
         }
     }
 
-    /// A zip of `(path, mode, contents)` under one top directory.
+    /// A zip of `(path, mode, contents)` under one top directory. A mode
+    /// with `S_IFLNK` makes a link to `contents`.
     fn zip_of(entries: &[(&str, u32, &str)]) -> Vec<u8> {
+        const S_IFLNK: u32 = 0o120000;
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (path, mode, body) in entries {
             let options = zip::write::SimpleFileOptions::default().unix_permissions(*mode);
+            if mode & S_IFLNK == S_IFLNK {
+                out.add_symlink(*path, *body, options).unwrap();
+                continue;
+            }
             out.start_file(*path, options).unwrap();
             out.write_all(body.as_bytes()).unwrap();
         }
         out.finish().unwrap().into_inner()
     }
 
+    const FRAMEWORK: &str =
+        "chrome-mac-arm64/Google Chrome for Testing.app/Contents/Frameworks/F.framework";
+
     fn engine_zip() -> Vec<u8> {
         zip_of(&[
-            (
-                "chrome-headless-shell-mac-arm64/chrome-headless-shell",
-                0o755,
-                "#!engine",
-            ),
-            (
-                "chrome-headless-shell-mac-arm64/resources/a/b.js",
-                0o644,
-                "js",
-            ),
+            (&format!("chrome-mac-arm64/{BINARY}"), 0o755, "#!engine"),
+            ("chrome-mac-arm64/resources/a/b.js", 0o644, "js"),
+            (&format!("{FRAMEWORK}/Versions/1.2.3/F"), 0o755, "lib"),
+            (&format!("{FRAMEWORK}/Versions/Current"), 0o120777, "1.2.3"),
+            (&format!("{FRAMEWORK}/F"), 0o120777, "Versions/Current/F"),
+            (&format!("{FRAMEWORK}/Escape"), 0o120777, "../../../../../../etc"),
+            (&format!("{FRAMEWORK}/Absolute"), 0o120777, "/etc"),
         ])
     }
 
@@ -396,9 +460,16 @@ mod tests {
 
         let got = installer.ensure().await.unwrap();
         assert_eq!(got.version, "1.2.3");
-        assert_eq!(got.binary, dir.path().join("1.2.3").join(BINARY));
+        let home = dir.path().join("chrome-1.2.3");
+        assert_eq!(got.binary, home.join(BINARY));
         assert_eq!(std::fs::read_to_string(&got.binary).unwrap(), "#!engine");
-        assert!(dir.path().join("1.2.3/resources/a/b.js").is_file());
+        assert!(home.join("resources/a/b.js").is_file());
+        // The bundle's framework links come along; links out of it do not.
+        let framework = home.join("Google Chrome for Testing.app/Contents/Frameworks/F.framework");
+        assert_eq!(std::fs::read_to_string(framework.join("F")).unwrap(), "lib");
+        assert!(framework.join("Versions/Current").is_symlink());
+        assert!(!framework.join("Escape").exists() && !framework.join("Escape").is_symlink());
+        assert!(!framework.join("Absolute").is_symlink());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -475,7 +546,32 @@ mod tests {
     fn the_pinned_url_is_chrome_for_testing() {
         assert_eq!(
             MAC_ARM64.url(),
-            "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.78/mac-arm64/chrome-headless-shell-mac-arm64.zip"
+            "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.78/mac-arm64/chrome-mac-arm64.zip"
         );
+        assert_eq!(
+            MAC_X64.url(),
+            "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.78/mac-x64/chrome-mac-x64.zip"
+        );
+    }
+
+    #[test]
+    fn the_binary_is_inside_the_app_and_the_old_shell_is_another_directory() {
+        assert_eq!(
+            BINARY,
+            "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+        );
+        // The headless shell was installed under the bare version.
+        assert_eq!(MAC_ARM64.dir_name(), "chrome-157.0.8103.78");
+        assert_ne!(MAC_ARM64.dir_name(), VERSION);
+    }
+
+    #[test]
+    fn a_link_must_stay_inside_the_install() {
+        let at = Path::new("A.app/Contents/Frameworks/F.framework/Resources");
+        assert!(link_stays_inside(at, Path::new("Versions/Current/Resources")));
+        assert!(link_stays_inside(at, Path::new("../../MacOS")));
+        assert!(!link_stays_inside(at, Path::new("../../../../../x")));
+        assert!(!link_stays_inside(at, Path::new("/etc")));
+        assert!(!link_stays_inside(at, Path::new("")));
     }
 }

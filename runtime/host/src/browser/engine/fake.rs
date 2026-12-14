@@ -15,6 +15,21 @@ use super::manager::{start_fn, EngineError, Running, StartFn};
 pub const USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36";
 
+/// The fake engine's default context: its on-disk profile, whose cookies
+/// outlive a crash.
+pub const DEFAULT_CONTEXT: &str = "ctx-default";
+
+/// The client hints the fake engine's pages report, as Chrome for Testing
+/// 157 did on an Apple silicon Mac.
+pub fn client_hints() -> Value {
+    json!({
+        "architecture": "arm", "bitness": "64",
+        "brands": [{"brand": "Chromium", "version": "157"}, {"brand": "Not-A.Brand", "version": "99"}],
+        "fullVersionList": [{"brand": "Chromium", "version": "157.0.8103.78"}, {"brand": "Not-A.Brand", "version": "99.0.0.0"}],
+        "mobile": false, "model": "", "platform": "macOS", "platformVersion": "26.5.2", "wow64": false,
+    })
+}
+
 /// What the fake engine's screenshots are: a small real JPEG, so code that
 /// decodes them can.
 pub fn screenshot_jpeg() -> Vec<u8> {
@@ -102,6 +117,15 @@ impl FakeEngine {
             .collect()
     }
 
+    /// `Target.createTarget` calls for tabs: not the hidden (`background`)
+    /// pages the Host opens for itself.
+    pub fn tab_targets(&self) -> Vec<Value> {
+        self.calls("Target.createTarget")
+            .into_iter()
+            .filter(|c| c["background"] != true)
+            .collect()
+    }
+
     /// Send an event as the engine would.
     pub fn emit(&self, method: &str, params: Value, session: Option<&str>) {
         let mut msg = json!({ "method": method, "params": params });
@@ -154,7 +178,7 @@ impl FakeEngine {
             let mut s = self.lock();
             s.targets.clear();
             s.contexts.clear();
-            s.cookies.clear();
+            s.cookies.retain(|ctx, _| ctx == DEFAULT_CONTEXT);
             s.events = None;
             s.exit.take()
         };
@@ -268,6 +292,20 @@ impl FakeEngine {
             "Target.setDiscoverTargets" | "Browser.setDownloadBehavior" | "Browser.setPermission" => {
                 Ok(json!({}))
             }
+            // Closes as the engine does: the process exits after the reply.
+            "Browser.close" => {
+                if let Some(exit) = s.exit.take() {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        let _ = exit.send(());
+                    });
+                }
+                Ok(json!({}))
+            }
+            "Target.getBrowserContexts" => Ok(json!({
+                "browserContextIds": s.contexts,
+                "defaultBrowserContextId": DEFAULT_CONTEXT,
+            })),
             "Target.createBrowserContext" => {
                 s.next += 1;
                 let id = format!("ctx-{}", s.next);
@@ -275,6 +313,9 @@ impl FakeEngine {
                 Ok(json!({ "browserContextId": id }))
             }
             "Target.disposeBrowserContext" => {
+                if params["browserContextId"] == DEFAULT_CONTEXT {
+                    return Err("Cannot dispose default browser context.".into());
+                }
                 let ctx = params["browserContextId"].as_str().map(str::to_string);
                 s.contexts.retain(|c| Some(c) != ctx.as_ref());
                 let gone: Vec<String> = s
@@ -293,7 +334,12 @@ impl FakeEngine {
                 s.next += 1;
                 let id = format!("target-{}", s.next);
                 let target = FakeTarget {
-                    context: params["browserContextId"].as_str().map(str::to_string),
+                    context: Some(
+                        params["browserContextId"]
+                            .as_str()
+                            .unwrap_or(DEFAULT_CONTEXT)
+                            .to_string(),
+                    ),
                     history: vec![params["url"].as_str().unwrap_or("about:blank").to_string()],
                     ..Default::default()
                 };
@@ -355,7 +401,7 @@ impl FakeEngine {
             "Storage.setCookies" => {
                 let ctx = params["browserContextId"]
                     .as_str()
-                    .unwrap_or_default()
+                    .unwrap_or(DEFAULT_CONTEXT)
                     .to_string();
                 let jar = s.cookies.entry(ctx).or_default();
                 for c in params["cookies"].as_array().cloned().unwrap_or_default() {
@@ -364,8 +410,25 @@ impl FakeEngine {
                 }
                 Ok(json!({}))
             }
+            "Storage.clearCookies" => {
+                let ctx = params["browserContextId"].as_str().unwrap_or(DEFAULT_CONTEXT);
+                s.cookies.remove(ctx);
+                Ok(json!({}))
+            }
+            "Network.deleteCookies" => {
+                let id = target_of_session(&s)?;
+                let ctx = s.targets[&id].context.clone().unwrap_or_default();
+                if let Some(jar) = s.cookies.get_mut(&ctx) {
+                    jar.retain(|c| c["name"] != params["name"] || c["domain"] != params["domain"]);
+                }
+                Ok(json!({}))
+            }
+            "Network.clearBrowserCache" | "Storage.clearDataForOrigin" => {
+                target_of_session(&s)?;
+                Ok(json!({}))
+            }
             "Storage.getCookies" => {
-                let ctx = params["browserContextId"].as_str().unwrap_or_default();
+                let ctx = params["browserContextId"].as_str().unwrap_or(DEFAULT_CONTEXT);
                 let jar = s.cookies.get(ctx).cloned().unwrap_or_default();
                 Ok(json!({ "cookies": jar }))
             }
@@ -392,6 +455,14 @@ impl FakeEngine {
                 let info = target_info(&id, t);
                 emit("Target.targetInfoChanged", json!({ "targetInfo": info }));
                 Ok(json!({}))
+            }
+            "Runtime.evaluate"
+                if params["expression"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("userAgentData.getHighEntropyValues")) =>
+            {
+                target_of_session(&s)?;
+                Ok(json!({ "result": { "type": "object", "value": client_hints() } }))
             }
             "Runtime.evaluate" if params["expression"] == "document.readyState" => {
                 target_of_session(&s)?;
@@ -496,7 +567,7 @@ impl FakeEngine {
 }
 
 /// The real engine at `ZWIIM_TEST_ENGINE`, for the ignored tests that drive
-/// a `chrome-headless-shell` binary.
+/// the Chrome for Testing binary.
 #[cfg(unix)]
 pub fn real_engine(profile: std::path::PathBuf) -> StartFn {
     use super::launch;

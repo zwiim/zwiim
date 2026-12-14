@@ -13,6 +13,9 @@ import type {
   AgentUiEvent,
   AgentType,
   BrowserEngine,
+  BrowserDownloads,
+  BrowserClearScope,
+  BrowserCleared,
   BrowserTab,
   BrowserPreviewId,
   BrowserTabOwner,
@@ -1258,6 +1261,31 @@ export class HostController {
   /** Save the tab's page as a PDF in its downloads folder; the file's name. */
   async printBrowserTab(tab_id: string): Promise<string> {
     return (await this.client.request("browser.tab.print", { tab_id })).name;
+  }
+
+  /** Clear the browser profile the tab uses: Google's cookies, or everything. */
+  clearBrowserProfile(tab_id: string, scope: BrowserClearScope): Promise<BrowserCleared> {
+    return this.client.request("browser.profile.clear", { tab_id, scope });
+  }
+
+  /** Open a clean window to sign in to the tab's site; it finishes by itself once logged in. */
+  async openBrowserSignIn(tab_id: string): Promise<void> {
+    await this.client.request("browser.signin.open", { tab_id });
+  }
+
+  /** The person signed in: quit the sign-in window and bring its sign-in in. */
+  async finishBrowserSignIn(): Promise<void> {
+    await this.client.request("browser.signin.done", {});
+  }
+
+  /** Close the sign-in window, taking nothing from it. */
+  async cancelBrowserSignIn(): Promise<void> {
+    await this.client.request("browser.signin.cancel", {});
+  }
+
+  /** The finished files in the tab's downloads folder, newest first. */
+  listBrowserDownloads(tab_id: string): Promise<BrowserDownloads> {
+    return this.client.request("browser.downloads.list", { tab_id });
   }
 
   /** Reload a session's tab whenever files in its worktree change (`on`), or stop. */

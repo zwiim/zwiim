@@ -32,6 +32,20 @@ export interface BrowserState {
   /** Every tab, in each owner's order. Kept across a reconnect until the next snapshot. */
   tabs: BrowserTab[];
   engine: BrowserEngine | null;
+  /** The sign-in window is open; its cookies move into the shared profile when it closes. */
+  signinOpen: boolean;
+  /** Why the last sign-in window's sign-in could not be brought in; null when it could, or while one is open. */
+  signinError: string | null;
+  /** The site the open sign-in window signs in to. */
+  signinSite: string | null;
+  /** The browser the open sign-in window is. */
+  signinBrowser: string | null;
+  /** The open sign-in window finishes by itself; otherwise it waits for Done. */
+  signinAuto: boolean;
+  /** What the last sign-in window came to; null while one is open. */
+  signinNote: string | null;
+  /** The site the last sign-in window signed in to; null while one is open, or when it failed. */
+  signedIn: string | null;
   /** What tabs wait on a person for (dialogs), oldest first. */
   uiRequests: BrowserUiRequest[];
   /** Each tab's latest agent action; `seq` grows with every one (menus share it), so a repeat shows again. */
@@ -53,6 +67,13 @@ export function initialBrowserState(): BrowserState {
     status: "off",
     tabs: [],
     engine: null,
+    signinOpen: false,
+    signinError: null,
+    signinSite: null,
+    signinBrowser: null,
+    signinAuto: false,
+    signinNote: null,
+    signedIn: null,
     uiRequests: [],
     agentActions: {},
     agentSeq: 0,
@@ -74,6 +95,10 @@ export function reduceBrowser(state: BrowserState, update: BrowserUpdate): Brows
         status: "live",
         tabs: ordered(update.tabs),
         engine: update.engine,
+        signinOpen: update.signin ?? false,
+        signinSite: update.signin_site ?? null,
+        signinBrowser: update.signin_browser ?? null,
+        signinAuto: update.signin_auto ?? false,
         uiRequests: update.ui_requests ?? [],
         error: null,
       };
@@ -98,6 +123,17 @@ export function reduceBrowser(state: BrowserState, update: BrowserUpdate): Brows
     }
     case "browser.engine.state":
       return { ...state, engine: update.engine };
+    case "browser.signin.state":
+      return {
+        ...state,
+        signinOpen: update.open,
+        signinSite: update.open ? (update.site ?? null) : null,
+        signinBrowser: update.open ? (update.browser ?? null) : null,
+        signinAuto: update.open ? (update.auto ?? false) : false,
+        signinNote: update.open ? null : (update.note ?? null),
+        signinError: update.open ? null : (update.error ?? null),
+        signedIn: update.open ? null : (update.site ?? null),
+      };
     case "browser.ui.request": {
       const others = state.uiRequests.filter((r) => r.request_id !== update.request.request_id);
       return { ...state, uiRequests: [...others, update.request] };

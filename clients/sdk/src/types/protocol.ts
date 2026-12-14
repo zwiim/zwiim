@@ -639,7 +639,33 @@ export interface Recording {
 
 /** `browser.subscribe` frames. Events carry a tab's whole state. */
 export type BrowserFrame =
-  | { type: "browser.snapshot"; tabs: BrowserTab[]; engine: BrowserEngine; ui_requests?: BrowserUiRequest[] }
+  | {
+      type: "browser.snapshot";
+      tabs: BrowserTab[];
+      engine: BrowserEngine;
+      ui_requests?: BrowserUiRequest[];
+      /** The sign-in window is open (revision 68). */
+      signin?: boolean;
+      /** The site the open sign-in window signs in to. */
+      signin_site?: string | null;
+      /** The browser the open sign-in window is (`Brave`, `Chrome for Testing`). */
+      signin_browser?: string | null;
+      /** The open sign-in window finishes by itself (a site whose login cookie Zwiim knows). */
+      signin_auto?: boolean;
+    }
+  /** The sign-in window opened or closed (revision 68); `error` says why its sign-in could not be brought in. */
+  /** `site`: while open, the one signed in to; on closing, the one now signed in, if it was. */
+  | {
+      type: "browser.signin.state";
+      open: boolean;
+      site?: string | null;
+      browser?: string | null;
+      /** While open: it finishes by itself. */
+      auto?: boolean;
+      /** On closing: what came of it ("Signed in to x.com.", "Imported 12 cookies from app.example."). */
+      note?: string | null;
+      error?: string;
+    }
   | { type: "browser.tab.state"; tab: BrowserTab }
   | { type: "browser.tab.removed"; tab_id: string; owner: BrowserTabOwner }
   | { type: "browser.engine.state"; engine: BrowserEngine }
@@ -1483,6 +1509,10 @@ export interface HostSettings {
  *    URL `$ZWIIM_PORT`, `${ZWIIM_PORT}` and `$((ZWIIM_PORT + n))` (n 0–9) become
  *    the worktree's ports; nothing else is expanded. When unset, the servers
  *    the worktree's terminals printed are opened.
+ * 5. `browser.profile` (revision 68): `"shared"` (unset) puts the chats of the
+ *    repository's worktrees in the Host browser's one shared profile, with the
+ *    person's own tabs and every other shared workspace; `"own"` gives them a
+ *    profile of their own, kept in the workspace's sealed login.
  */
 export type RepositorySettingKey =
   | "scripts.setup"
@@ -1490,7 +1520,8 @@ export type RepositorySettingKey =
   | "scripts.archive"
   | "files.copy"
   | "env"
-  | "preview.urls";
+  | "preview.urls"
+  | "browser.profile";
 
 /** A repository script run in a terminal of its own, titled `Setup` / `Run`. */
 export type RepositoryScript = "setup" | "run";
@@ -1523,6 +1554,9 @@ export interface Preview {
   url: string;
 }
 
+/** Which browser profile a repository's chats use (`browser.profile`). */
+export type BrowserProfileSetting = "shared" | "own";
+
 export type RepositorySettingValue = string | string[] | Record<string, string> | Preview[] | null;
 
 export interface RepositorySettings {
@@ -1533,6 +1567,7 @@ export interface RepositorySettings {
     "files.copy"?: string[] | null;
     env?: Record<string, string> | null;
     "preview.urls"?: Preview[] | null;
+    "browser.profile"?: BrowserProfileSetting | null;
   } & Partial<Record<string, RepositorySettingValue>>;
 }
 
@@ -3971,6 +4006,22 @@ export interface Operations {
   ];
   /** Save the page as a PDF in the tab's downloads folder; the file's name. */
   "browser.tab.print": [{ tab_id: string }, { name: string }];
+  /** The finished files in the tab's downloads folder, newest first (revision 68). `tab_not_found`. */
+  "browser.downloads.list": [{ tab_id: string }, BrowserDownloads];
+  /** Clear the browser profile the tab uses (revision 68); the Mac only. `tab_not_found`, `permission_denied`. */
+  "browser.profile.clear": [{ tab_id: string; scope: BrowserClearScope }, BrowserCleared];
+  /**
+   * Open a clean window to sign in to the tab's site, for the shared profile (revision 68); the Mac only. It opens in
+   * the person's Chromium browser when they have one (else Chrome for Testing), on a profile of its own.
+   * It finishes by itself once the site's login cookie appears (or on Done, or quitting it), moves its cookies into
+   * the shared profile and reloads the tab; the browser carries on meanwhile. Called off after 15 minutes.
+   * `no_site` for a tab on no site, `signin_unsupported` for a workspace's own profile.
+   */
+  "browser.signin.open": [{ tab_id: string }, Record<string, never>];
+  /** The person signed in: quit the sign-in window and bring its sign-in in (revision 68); the Mac only. */
+  "browser.signin.done": [Record<string, never>, Record<string, never>];
+  /** Close the sign-in window, taking nothing from it (revision 68); the Mac only. */
+  "browser.signin.cancel": [Record<string, never>, Record<string, never>];
   /** Reload a session's tab whenever files in its worktree change, or stop; the tab. */
   "browser.tab.reload_on_save": [{ tab_id: string; on: boolean }, BrowserTab];
   "browser.tab.preview": [{ tab_id: string; preview: BrowserPreviewId | null }, BrowserTab];
@@ -4062,6 +4113,34 @@ export interface BrowserStep {
   bytes: number;
 }
 
+/** A finished file in a browser tab's downloads folder. */
+export interface BrowserDownload {
+  name: string;
+  /** Bytes. */
+  size: number;
+  /** Last changed, in ms since the epoch. */
+  modified_ms: number;
+}
+
+/** What `browser.profile.clear` clears: Google's cookies only, or every cookie, the cache and the open sites' storage. */
+export type BrowserClearScope = "all" | "google";
+
+/** `browser.profile.clear` (revision 68). */
+export interface BrowserCleared {
+  /** Cookies removed. */
+  cookies: number;
+  /** The shared profile (every workspace's and the person's), not a workspace's own. */
+  shared: boolean;
+}
+
+/** `browser.downloads.list` (revision 68). */
+export interface BrowserDownloads {
+  /** The folder's path on the Host; empty for a paired device, or a tab with nowhere to save. */
+  folder: string;
+  /** Newest first, at most 100. */
+  files: BrowserDownload[];
+}
+
 /** `browser.login.get`: sites by name, such as `app.example.com`. */
 export interface BrowserLoginSites {
   available: string[];
@@ -4111,6 +4190,10 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "browser.tab.navigate",
   "browser.tab.find",
   "browser.tab.print",
+  "browser.profile.clear",
+  "browser.signin.open",
+  "browser.signin.done",
+  "browser.signin.cancel",
   "browser.tab.drop",
   "browser.record.start",
   "browser.record.stop",

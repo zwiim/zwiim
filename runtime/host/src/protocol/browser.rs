@@ -50,6 +50,7 @@ impl From<BrowserError> for ZwiimError {
                 (StatusCode::CONFLICT, e.message)
             }
             "login_unavailable" => (StatusCode::SERVICE_UNAVAILABLE, scrub_paths(&e.message)),
+            "signin_unsupported" => (StatusCode::CONFLICT, e.message),
             _ => (StatusCode::SERVICE_UNAVAILABLE, scrub_paths(&e.message)),
         };
         ZwiimError::new(status, e.code, message)
@@ -567,6 +568,78 @@ pub async fn tab_print(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ProfileClearParams {
+    pub tab_id: String,
+    pub scope: crate::browser::service::ClearScope,
+}
+
+/// `browser.profile.clear {tab_id, scope: "all" | "google"}` → `{cookies,
+/// shared}`: clear the browser profile the tab uses, the shared one or its
+/// workspace's own. The Mac only: the shared profile is the person's whole
+/// browser.
+pub async fn profile_clear(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<ProfileClearParams>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    let browser = service(&state).await?;
+    visible_tab(&browser, Caller::Host, &p.tab_id).await?;
+    let cleared = browser.clear_profile(&p.tab_id, p.scope).await?;
+    Ok(Json(json!(cleared)))
+}
+
+/// `browser.signin.open {tab_id}` → `{}`: open a clean window to sign in to
+/// the tab's site, for the shared profile (design 6.5). The Mac only. While
+/// it is open the feed says `browser.signin.state {open: true, site}`; it
+/// finishes by itself once the site's login cookie appears, its cookies
+/// move into the shared profile and the tab reloads.
+pub async fn signin_open(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<TabParams>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    let browser = service(&state).await?;
+    browser.open_signin(&p.tab_id).await?;
+    Ok(Json(json!({})))
+}
+
+/// `browser.signin.done` → `{}`: the person signed in: quit the sign-in
+/// window as ⌘Q does, so Chrome writes its cookies out, and bring its sign-in
+/// into the shared profile. The Mac only.
+pub async fn signin_done(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    service(&state).await?.finish_signin();
+    Ok(Json(json!({})))
+}
+
+/// `browser.signin.cancel` → `{}`: close the sign-in window (SIGKILL),
+/// taking nothing from it. The Mac only.
+pub async fn signin_cancel(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+) -> ZResult<Value> {
+    host_only(Caller::of(&state, principal).await?)?;
+    service(&state).await?.cancel_signin();
+    Ok(Json(json!({})))
+}
+
+/// Refused for a paired device: what only the person at the Mac may do.
+fn host_only(caller: Caller) -> Result<(), ZwiimError> {
+    match caller {
+        Caller::Host => Ok(()),
+        Caller::Device(_) => Err(ZwiimError::permission_denied(
+            "Only the Mac itself can do this to its browser.",
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TabDropParams {
     pub tab_id: String,
     /// Where, in the page's CSS pixels.
@@ -794,6 +867,28 @@ async fn download_location(state: &AppState) -> Result<Value, ZwiimError> {
     Ok(json!({ "root": root }))
 }
 
+/// `browser.downloads.list {tab_id}` → `{folder, files: [{name, size,
+/// modified_ms}]}`: the finished files in the tab's downloads folder, newest
+/// first, at most 100. A paired device gets an empty `folder`: the Mac's
+/// paths stay with it. A tab with nowhere to save is `{folder: "", files: []}`.
+pub async fn downloads_list(
+    Extension(state): Extension<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+    ZJson(p): ZJson<TabParams>,
+) -> ZResult<Value> {
+    let caller = Caller::of(&state, principal)
+        .await?
+        .needs(BrowserAccess::View)?;
+    let browser = service(&state).await?;
+    visible_tab(&browser, caller, &p.tab_id).await?;
+    let (folder, files) = browser.downloads(&p.tab_id).await?;
+    let folder = match (caller, folder) {
+        (Caller::Host, Some(dir)) => dir.to_string_lossy().into_owned(),
+        _ => String::new(),
+    };
+    Ok(Json(json!({ "folder": folder, "files": files })))
+}
+
 /// `browser.downloads.location` → `{root}`: the folder the person chose for
 /// browser downloads, or null for the default (design, decision 13).
 pub async fn downloads_location(Extension(state): Extension<Arc<AppState>>) -> ZResult<Value> {
@@ -1000,6 +1095,10 @@ impl BrowserFeed {
             "tabs": self.browser.list(None).await,
             "engine": self.sent_engine,
             "ui_requests": self.browser.ui_requests().await,
+            "signin": self.browser.signing_in(),
+            "signin_site": self.browser.signin_site(),
+            "signin_browser": self.browser.signin_browser(),
+            "signin_auto": self.browser.signin_auto(),
         })
     }
 
@@ -1049,6 +1148,13 @@ impl BrowserFeed {
                         "count": count,
                         "last": { "action": last.action, "name": last.name },
                     })),
+                    Ok(BrowserEvent::SignIn { open, site, browser, auto, note, error }) => {
+                        let mut frame = json!({ "type": "browser.signin.state", "open": open, "site": site, "browser": browser, "auto": auto, "note": note });
+                        if let Some(error) = error {
+                            frame["error"] = json!(scrub_paths(&error));
+                        }
+                        Some(frame)
+                    }
                     // Told to the agent that acted (design 10.3); clients
                     // follow downloads in the Host's downloads.
                     Ok(BrowserEvent::Download { .. }) => continue,

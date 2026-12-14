@@ -303,6 +303,11 @@ async fn async_main() -> Exit {
 
     tracing::info!("[SERVER] zwiim-host v{}", app_version);
     tracing::info!("[SERVER] Data directory: {}", data_dir.display());
+    // Sign-in profiles a Host that stopped mid-sign-in left hold Google
+    // cookies under a known key: they go before anything else starts.
+    zwiim_host::browser::service::sweep_signins(
+        &zwiim_host::browser::engine::browser_dir(&data_dir).join(zwiim_host::browser::engine::SIGNIN_DIR),
+    );
     tracing::info!("[SERVER] Static directory: {}", static_dir.display());
 
     // Initialize database

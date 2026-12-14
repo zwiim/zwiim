@@ -152,27 +152,29 @@ are needed: `agent`, `types`, `policy`, `console`, `capture`, `eval`,
 
 ### 5.1 Which build
 
-`chrome-headless-shell`, the Chrome for Testing build of headless Chromium.
+Full Chrome for Testing, run with no window (`--headless=new`). Until
+2026-12 it was `chrome-headless-shell`; the trial in December 2026
+(157.0.8103.78) moved it:
 
-1. Memory. Measured on this Mac with five simple tabs: about 550 MB summed
-   RSS against about 2.6 GB for `--headless=new`, and it respects
-   `--renderer-process-limit` (new headless does not). P0 with five real
-   pages (157.0.8103.78, Apple M5): 864 MB in 9 processes with no limit,
-   530 MB in 5 processes with `--renderer-process-limit=2`.
-2. Its licence file is the Chromium BSD notice plus third-party notices. The
-   full Chrome for Testing build carries Widevine, whose licence forbids
-   redistribution. P0 confirmed the headless shell has no Widevine: no file
-   in the archive, and `requestMediaKeySystemAccess('com.widevine.alpha')`
-   fails. DRM video therefore does not play (Open in my browser, 5.6).
-3. It has the H.264 decoder, so pages that play video work.
-4. Trade-off: no extensions, and it is easier to detect as automation. Dev
-   servers and most sites do not care. Bot-walled sites (some Google and
-   Cloudflare flows) may need "Open in my browser" (5.6). Out of the box it
-   reports `HeadlessChrome` in its user agent and `navigator.webdriver`
-   true. The Host launches with `--disable-blink-features=AutomationControlled`
-   and sets the user agent per context (`Emulation.setUserAgentOverride`)
-   with `Chrome` in place of `HeadlessChrome`; P0 confirmed both take effect.
-   `navigator.plugins` stays empty, which some checks still notice.
+1. Identity. The shell sends no `Sec-CH-UA` client hints, reports no
+   `navigator.userAgentData` brands, no plugins and no `window.chrome`, and
+   Google refused it as "may not be secure". Full Chrome under
+   `--headless=new` has all of them; its user agent still says
+   `HeadlessChrome`, which the Host rewrites (5.3).
+2. Screencast. Under `--headless=new` frames arrive as with the shell. A
+   headed window sends no screencast frames, so the engine never runs headed.
+3. Nothing hides automation: no `--disable-blink-features=AutomationControlled`
+   and no stealth patches. `navigator.webdriver` is true under a debugger,
+   and stays so. Sites that refuse an automated browser (Google sign-in) get
+   a window nothing controls instead (6.5).
+4. Memory. Full Chrome costs more than the shell (about 2.6 GB against
+   550 MB summed RSS with five simple tabs in the P0 measure), and new
+   headless respected `--renderer-process-limit` less well there. The
+   governor (11) is unchanged; measure on each engine bump.
+5. Licence. The archive is Google's build under Google's terms and is
+   downloaded straight from Google, never redistributed (5.2). Full Chrome
+   for Testing carries Widevine; Zwiim does not ship or use it.
+6. It has the H.264 decoder, so pages that play video work.
 
 ### 5.2 How it gets onto the Mac
 
@@ -182,11 +184,14 @@ Downloaded on first use, never bundled.
    updated with each Zwiim release). Chrome for Testing publishes no
    SHA-256, only the bucket's MD5 and CRC32C (`x-goog-hash`), so the release
    process downloads each archive once, checks it against the MD5, and
-   records its SHA-256. The `mac-arm64` archive is about 100 MB, 205 MB
-   unpacked. The Host downloads from Google's Chrome
+   records its SHA-256. The `mac-arm64` archive (`chrome-mac-arm64.zip`) is
+   about 200 MB. The Host downloads from Google's Chrome
    for Testing bucket over HTTPS, checks the hash, unpacks it into
-   `<app data>/browser/engine/<version>/` and removes old versions after a
-   successful start of the new one.
+   `<app data>/browser/engine/chrome-<version>/` (the app bundle's framework
+   links kept, any link out of it dropped) and removes other directories,
+   such as the old shell's `<version>/`, after a successful start of the new
+   one. The binary is `Google Chrome for Testing.app/Contents/MacOS/Google
+   Chrome for Testing`.
 2. Why not bundle: Google's builds carry Google's terms, and
    redistributing them is not clearly allowed. A download straight from
    Google to the person's machine is what Playwright and Puppeteer do.
@@ -212,16 +217,44 @@ Downloaded on first use, never bundled.
 ### 5.3 Launch
 
 ```
-chrome-headless-shell
+Google Chrome for Testing
   --remote-debugging-pipe            # fd 3/4, no TCP port; nobody else can attach
   --user-data-dir=<app data>/browser/profile
   --renderer-process-limit=<from budget, 11.2>
   --no-first-run --no-default-browser-check
   --disable-background-networking --disable-component-update
-  --disable-blink-features=AutomationControlled
+  --headless=new                      # full Chrome, no window
   --enable-gpu                        # Metal; without it, SwiftShader
   --force-device-scale-factor=2       # sharp frames on a Retina desktop
+  --allow-insecure-localhost
+  --use-mock-keychain                 # Chrome's profile holds none of our sign-ins
 ```
+
+`--use-mock-keychain` (revised 2026-12-14): Chrome's own profile holds none
+of our sign-ins, so it needs no "Chromium Safe Storage" keychain item. With
+the real keychain, the unsigned Chrome for Testing made macOS ask for the
+login password after every engine update. The sign-ins live in the Host's
+own sealed jar instead (6.1, 6.3).
+
+Identity (`browser/identity.rs`). At each engine start the Host reads
+`Browser.getVersion`'s user agent and, on a hidden page at
+`chrome://version/` (`navigator.userAgentData` exists only in a secure
+context, and a new tab's `about:blank` is not one), the engine's own client
+hints (`getHighEntropyValues`). Every tab then gets
+`Emulation.setUserAgentOverride` with the user agent's `HeadlessChrome` read
+as `Chrome` (the reduced `Chrome/157.0.0.0`) and always with
+`userAgentMetadata` built from those hints: brands, full version list,
+platform, platform version, architecture, model, `mobile: false`. An
+override without metadata would drop `Sec-CH-UA`. If the hints cannot be
+read within 5 s, tabs still get the user agent read as `Chrome`, without
+metadata (so with no client hints), and a warning is logged. Previews (7.7) of a Chrome
+device (Android) send the same brands as that device (`mobile: true`, its
+platform and model); Safari devices (iPhone, iPad) send no client hints,
+as Safari does not.
+
+Each tab is created as its own window (`Target.createTarget {newWindow:
+true}`): in full Chrome a second tab in a window is hidden behind the first,
+and only a new window takes the tab's size.
 
 P0: `--enable-gpu` turns on Metal (ANGLE) on Apple silicon, with GPU
 compositing, WebGL 2, rasterization and video decode all `enabled`. Without
@@ -259,7 +292,7 @@ title changes, so the Host re-reads `Target.getTargetInfo` on
 the main frame stops loading. Titles a page script changes later arrive
 through the isolated-world helper (P1.6).
 
-CDP is the only seam between `BrowserService` and the engine. Headless-shell
+CDP is the only seam between `BrowserService` and the engine. Engine
 details (download, flags) stay in `engine`, so a different engine later (18.1)
 does not touch the rest. No backend trait is added until a second engine
 exists.
@@ -283,11 +316,58 @@ managers, extensions, sites that block automation.
 
 Every tab belongs to exactly one owner:
 
-1. **Session tabs** live in that session's own `BrowserContext`. The session's
-   agent may use them without asking (10.1). Other sessions cannot see them.
-2. **Personal tabs** live in one personal context, persisted through an
-   encrypted snapshot (6.3). They are the person's. An agent reads one only
-   after the person shares it (upstream `agent.rs` grant rules, unchanged).
+1. **Session tabs.** The session's agent may use them without asking (10.1).
+   Other sessions do not see the tabs, but by default share their cookies:
+   see Profiles below.
+2. **Personal tabs** are the person's. An agent reads one only after the
+   person shares it (upstream `agent.rs` grant rules, unchanged).
+
+Profiles (December 2026, revised: option 3). One shared profile, like a
+normal browser: the person's tabs and the chats of every workspace set to
+`shared` live in **one context the Host makes** (`Target.createBrowserContext`)
+at each engine start. Its cookies persist in the Host's **shared jar**, the
+sealed snapshot `browser/personal.snapshot` (6.3, Host keychain key), cookies
+only, every read-and-write of it under one lock: restored
+into the new context at start, saved a few seconds after a page loads, every
+5 minutes while the engine runs, when a tab closes, when the engine stops and
+when the Host drains. A sign-in in one workspace's chat therefore holds in
+every other and after a restart. No user tab ever opens in the engine's
+default context; the engine runs on a mock keychain and its default
+context's cookies are cleared at each start. A repository can opt its
+worktrees' chats into a profile of their own (`browser.profile: "own"`, a
+repository setting): each such chat gets an ephemeral context started from
+the workspace's sealed login (6.3), and its cookies are merged back into it
+on their own (after page loads, when a tab closes and when the engine stops),
+each site the chat holds cookies for replacing what the login kept for it,
+and a site it held cookies for and now holds none for (signed out) leaving
+the login. Run lanes keep a context each, started from, and written back to, the
+shared profile. Ending a chat never disposes the shared context.
+
+Downloads in the shared profile all land in the person's Downloads folder
+(`Browser.setDownloadBehavior` is per context, and a per-tab
+`Page.setDownloadBehavior` turned out to apply to the whole context); when
+one finishes, a chat's moves into that chat's own folder under the page's
+name (copied when it is on another volume). A chat with its own profile
+saves straight into its folder, as before.
+
+Clearing (`browser.profile.clear {tab_id, scope}`, the Mac only): the ⋯
+menu's Clear Google cookies… and Clear cookies… confirm naming the profile
+the tab uses, then clear it. `google` deletes the cookies of `google.<tld>`,
+`youtube.com`, `gstatic.com`, `googleusercontent.com` and `googleapis.com`
+(`google.<tld>` meaning `google.com`, a country's `google.xx`, `google.co.xx`
+or `google.com.xx`; never `google.<anything>.<tld>`)
+(`Network.deleteCookies`); `all` clears every cookie of the context
+(`Storage.clearCookies`), the cache (`Network.clearBrowserCache`) and the
+storage of the sites open in it (`Storage.clearDataForOrigin`, which needs a
+page session). In a workspace's own profile its saved login loses them too.
+
+Once, on the first start of a shared-profile Host, every workspace's saved
+login's cookies are merged into the shared jar (the person's cookie wins
+where both hold one; the shared jar keeps cookies only, so their
+`localStorage` is dropped), the login files are deleted and
+`browser/moved-to-shared-profile` marks it done, so logins an `own`
+workspace saves later stay its own. A file that cannot be read keeps
+everything for the next start, and an unreadable jar is never saved over.
 
 The UI groups tabs by session, so ten worktrees are ten tab groups in one
 browser (R4).
@@ -309,6 +389,8 @@ directory can serve only one Chromium process. So persistence is ours:
    `localStorage` (`DOMStorage`) for the origins the person chooses. New
    sessions in the same workspace start from it. IndexedDB is not included;
    it needs page script per origin and comes later if asked for.
+   Since the shared profile (6.1) this applies to a workspace with its own
+   profile only; the desktop shows it for those chats alone.
    Built on the desktop: a key button beside a session's tabs lists the
    sites the session holds cookies for or has open (`browser.login.get`);
    the person keeps some (`browser.login.save`) or forgets them
@@ -322,15 +404,106 @@ directory can serve only one Chromium process. So persistence is ours:
 2. The snapshot is a credential. It is encrypted with a per-Host key held in
    the keychain (or the file key store under `ZWIIM_HOST_KEY_STORE=file`), and
    only the ciphertext is written to disk. Never into SQLite in the clear.
-3. The personal context uses the same encrypted snapshot scheme, saved on
-   change and on engine stop and restored at start. P0 found that the
-   headless shell does not use the keychain: it encrypts its cookie
-   database with Chromium's built-in mock password, so anything that can
-   read the profile can read the cookies. Personal tabs therefore live in
-   their own `Target.createBrowserContext` context like session tabs, and
-   the default context (Chromium's on-disk profile) is left unused for
-   credentials. Its cache and history stay on disk; they are not
-   credentials.
+3. The shared profile (6.1) uses the same encrypted snapshot scheme as the
+   personal context did: the personal snapshot is now the shared jar,
+   cookies only, restored at engine start and saved after changes,
+   periodically and on stop. The person's tabs live in that shared context
+   with every `shared` workspace's chats; Chrome's own on-disk profile (on a
+   mock keychain) holds none of their sign-ins.
+
+### 6.5 Signing in to a site
+
+Google refuses sign-in in any browser a debugger drives, and X answers "We've
+temporarily limited your login" in the engine (live test, December 2026);
+both work in Chrome for Testing with no debugger. Cookies a person signs in
+with there, copied into a fresh engine's own context, keep the site signed
+in (trial `copy-check.mjs`: Google Account, Gmail and YouTube, 50 cookies).
+So the ⋯ menu's Sign in to this site… (`browser.signin.open {tab_id}`, the
+Mac only, a tab on an http(s) site, shared profile only in this version)
+does this, while the engine and agents carry on:
+
+X then refused even the clean Chrome for Testing window, while the
+person's Brave (Chromium 157) logged in: X distrusts Chrome for Testing
+itself. So the window opens in the person's own Chromium browser
+(`browser/signin_browser.rs`): their default browser (asked of
+LaunchServices, `NSWorkspace URLForApplicationToOpenURL` through
+`osascript`) when it is one of Chrome, Brave, Edge, Chromium or Vivaldi
+(`BROWSERS`; Arc is left out, it does not take `--user-data-dir`), else the
+first of those installed in `/Applications` or `~/Applications`, else the
+engine's Chrome for Testing. With its own `--user-data-dir` it is a
+separate process beside the person's own windows (checked with Brave
+running), and on `--use-mock-keychain` it never touches the keychain
+(Brave's "Brave Safe Storage" item unchanged).
+
+1. Makes a new profile directory `browser/signin/signin-<id>` (mode 700) and
+   starts that browser visibly with only `--user-data-dir=<it>
+   --use-mock-keychain --no-first-run --no-default-browser-check
+   <the root of the tab's origin>`: no pipe, no port, no automation switch.
+   The feed says `browser.signin.state {open: true, site, browser}`; the
+   panel shows "Log in to <site> in the <browser> window that opened. Zwiim
+   finishes by itself once you're logged in." with small Done and Cancel
+   buttons.
+2. Every 2 s the Host reads a copy of the window's cookie database
+   (`Default/Network/Cookies`, or `Default/Cookies` where Brave keeps it;
+   read-only; `browser/signin_watch.rs`). On the
+   mock keychain the `v10` values are AES-128-CBC under PBKDF2-HMAC-SHA1 of
+   `mock_password` (salt `saltysalt`, 1003 rounds, IV of 16 spaces), with
+   the host's SHA-256 in front from database version 24; checked against a
+   fixture the real binary wrote (a hot journal copied with it is rolled
+   back in the private copy; columns an older browser lacks read as
+   defaults). Only a site Zwiim knows (`LOGINS`: X/Twitter `auth_token`,
+   Google/YouTube/Gmail `SID` or `__Secure-1PSID`, LinkedIn `li_at`, Reddit
+   `reddit_session`, GitHub `user_session`, Facebook `c_user` with `xs`,
+   since `c_user` alone appears at the two-factor checkpoint, Instagram
+   `sessionid`) finishes by itself: anonymous cookies a first page sets
+   (`__cf_bm`, `PHPSESSID`, `XSRF-TOKEN`…) look like sessions, so no other
+   rule is used, and any other site waits for Done or ⌘Q. Once the login
+   cookie is seen, one poll interval later (for those set with it to land)
+
+   Chrome writes new cookies to its database about every 30 s (measured),
+   so this can lag a login by that much. Done does the same at once, and
+   the person quitting the window (⌘Q) ends it too. On macOS closing the
+   last window leaves Chrome running, so the window's exit alone is not
+   enough. Done and the auto-finish ask it to quit as ⌘Q does (a quit
+   Apple event through `NSRunningApplication.terminate`, run by
+   `osascript`), on which Chrome writes its cookies out; a SIGTERM would
+   lose those not yet written, so it is only the fallback, and a kill
+   follows after 15 s. Cancel (`browser.signin.cancel`) kills it and takes
+   nothing; after 15 minutes it is called off the same way, with an error.
+   the window is quit as ⌘Q does. The banner says "Log in to x.com in the
+   Brave window. Zwiim finishes by itself on x.com, or click Done when
+   you're logged in." (any other site: "…, then click Done.").
+3. Once the window has exited, its cookies are read from that database
+   and made into `Network.CookieParam`s (value decrypted; domain, path,
+   expiry, Secure, HttpOnly, SameSite, priority, source scheme and port,
+   and `partitionKey` from `top_frame_site_key`): Chrome for Testing does
+   not open a profile Brave wrote, so no browser is driven to read them,
+   and the person's browser is never run under a debugger. Only the site's
+   own cookies (its registrable domain), its aliases' (x.com and
+   twitter.com) and those of the sign-in providers it may have used
+   (`IDENTITY_DOMAINS`: google.com, apple.com, microsoftonline.com,
+   live.com, github.com) are imported, so a window's anonymous cookies
+   never replace the person's; for a known site, only once its login cookie
+   is there. They go into
+   the shared context (`Storage.setCookies`), the shared jar is saved and
+   the tab reloads. The closing `browser.signin.state` carries a `note`
+   the panel shows: "Signed in to <site>." (and `site`) when a known site's
+   login came in, "Imported N cookies from <site>." for another site, or
+   "Not logged in to <site>: nothing was imported." / "Nothing to import
+   from <site>." The quit Apple event is aimed
+   at the window's own process id, so the person's other windows of the
+   same browser stay open (checked with Brave).
+4. The directory, and the copy of its cache macOS Chrome keeps under
+   `~/Library/Caches/<the same path>`, is deleted once the cookies are set
+   and the jar saved, on Cancel and on the timeout. If the read, the set or
+   the save fails it is tried once more 30 s later, then the directory is
+   deleted all the same and the closing `browser.signin.state` carries
+   `error`, which the panel shows. Host shutdown closes an open window and
+   deletes its profile; every Host start sweeps leftover `signin-*`
+   directories and their cache copies before anything else runs, except
+   one whose window (its pid in `zwiim-window.pid`) is still running.
+
+A workspace's own profile has no sign-in window yet.
 
 ### 6.4 Persisted tab records
 
@@ -498,7 +671,11 @@ One controller per tab at a time, held by the Host:
    downloads. `browser.tab.print` streams it (`ReturnAsStream`, read through
    the page's own CDP session) into the tab's downloads folder under the
    page's title, at most 200 MB, from the address bar's "Save as PDF" or
-   Cmd+P.
+   Cmd+P. `browser.downloads.list {tab_id}` lists what is in that folder
+   (downloads and PDFs alike), newest first, at most 100, leaving out
+   dot-files, folders and downloads not yet finished and named; the ⋯
+   menu's "Downloads…" shows it. A paired device gets the files but an
+   empty `folder`.
 3. Zoom: `Emulation.setPageScaleFactor` per tab.
 4. History: the address bar suggests from `browser_tabs` URLs and the
    person's own navigation history in the personal profile. No bookmarks in
@@ -668,7 +845,10 @@ Both only while the browser tools are on.
    `browser_request_takeover` (7.5) is deferred with the lease.
    New: `browser_set_permissions { tabId, grant }` sets which site
    permissions the tab's site may use in the session's context
-   (decision 12).
+   (decision 12). Refused (`shared_profile`) in the shared profile (6.1):
+   a grant there would reach the person's tabs and every workspace; a
+   repository with its own profile takes it. There is no person-approval
+   path for site permissions, so the agent is told to ask the person.
 7. New: `browser_network_log { tabId, since?, filter?, failedOnly?, har? }`
    — requests from a per-tab ring (last 500, `Network` domain events; the
    newest 100 matching are answered): method, URL, status, type, timing,
@@ -1213,7 +1393,7 @@ comes mostly from Live App and LAN-first routing.
 
 | Need | Choice | Licence |
 |---|---|---|
-| Engine | chrome-headless-shell, downloaded at run time, separate process | Chromium BSD + Google terms; not redistributed by us |
+| Engine | Chrome for Testing, downloaded from Google at run time, separate process | Chromium BSD + Google terms; not redistributed by us |
 | JPEG decode (mixed-size viewers) | `zune-jpeg` (avoids libjpeg-turbo's IJG notice) | MIT OR Apache-2.0 OR Zlib |
 | JPEG encode (mixed-size viewers) | `jpeg-encoder` | checked in its PR; must be permissive |
 | Memory pressure | `dispatch2` | Zlib OR Apache-2.0 OR MIT |
@@ -1231,7 +1411,8 @@ VideoToolbox through `objc2-video-toolbox` (Zlib OR Apache-2.0 OR MIT), and
 Do not use: the `turn-rs` crate (GPL), KasmVNC (GPL), BrowserBox (AGPL), any
 GPL ffmpeg or x264 build, Widevine, the ngrok agent (proprietary).
 `scripts/licenses/notices.mjs --check` catches the packaged ones; the rest are
-kept out by review, and Widevine by downloading the headless shell only.
+kept out by review. The Chrome for Testing archive the Host downloads from
+Google carries Google's Widevine CDM; Zwiim neither ships nor redistributes it.
 
 ## 18. Protocol changes
 
