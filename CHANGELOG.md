@@ -3,8 +3,8 @@
 Every Zwiim release (Host and Desktop share the version) has a section here;
 its text becomes the release notes and the `notes` of `release.json`
 (`scripts/release/notes.mjs`). Each section carries all eight headings, in
-this order; write "None." under one with nothing to say. Mobile store builds
-have their own versions and are listed under Compatibility.
+this order; write "None." under one with nothing to say. The mobile app shares
+the version; its store build numbers are listed under Compatibility.
 
 ## [0.2.6]
 
@@ -32,6 +32,7 @@ have their own versions and are listed under Compatibility.
 - Protocol revision 67: pairing a device waits for the owner's Allow. `device.pair_requests` lists waiting devices and `device.pair_answer {request_id, allow}` answers one, on the Host itself only; the host feed publishes `device.pair_requested {request_id}` and `device.pair_resolved {request_id, allowed}` (paired devices see the feed, so nothing else). A request carries the four digits the device shows (`match_code`, from the Noise handshake hash) and `reused`. An enrolled host's pairing QR is version 3, adding `cloud`; phones from before this release refuse it as a newer Zwiim's and need updating to pair. A host without a Cloud still makes version 2. Capability `device.pair_approval`. Cloud: `POST /v1/hosts/{id}/tickets` without an account token takes `device_pubkey` or `pairing_code_hash` and asks the host over its control socket (`authorize` / `authorization`, for hosts that send `features: ["authorize"]`), answering `403 device_refused`, `409 host_outdated` or `503 host_offline`; the ticket carries the owner's `usage`. `POST /v1/presence {host_ids}` reports enrolled hosts. New Cloud settings `ZWIIM_CLOUD_MAX_DEVICE_REQUESTS_PER_IP` and `ZWIIM_CLOUD_CLIENT_IP_HEADER`.
 - Protocol revision 68 also adds the repository setting `browser.profile` (`"shared"` when unset, or `"own"`), listed by `repository.settings.get`, and `browser.profile.clear {tab_id, scope: "all" | "google"}` → `{cookies, shared}`, `browser.signin.open {tab_id}`, `browser.signin.done` and `browser.signin.cancel`, on the Mac only; the browser feed's snapshot carries `signin` and a new `browser.signin.state {open, site?, browser?, auto?, note?, error?}` frame says when the sign-in window opens or closes, with `site`, `browser`, `auto` (it finishes by itself) and `note` (what came of it); the snapshot also carries `signin_site`, `signin_browser` and `signin_auto`.
 - Protocol revision 68: `browser.downloads.list {tab_id}` returns `{folder, files: [{name, size, modified_ms}]}`, the finished files in the tab's downloads folder, newest first, at most 100; a paired device (with `view` browser access, its sessions' tabs only) gets an empty `folder`.
+- Mobile: the app takes the release's version. Android app 0.2.6 (version code 2) as `com.zwiim.mobile`, installed from the APK. iOS 0.2.6 (build 6) on the App Store.
 
 ### Provider changes
 - None.

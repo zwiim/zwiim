@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// The product version shared by Host and Desktop lives in VERSION. This keeps
-// every manifest that repeats it in step. Mobile has its own version
-// (clients/mobile/app.json) and is not touched.
+// The product version shared by Host, Desktop and the mobile app lives in
+// VERSION. This keeps every manifest that repeats it in step. The mobile
+// store build numbers (ios.buildNumber, android.versionCode in
+// clients/mobile/app.json) are not versions and are raised by hand.
 //
 //   node scripts/release/version.mjs check        fail if any file differs
 //   node scripts/release/version.mjs set 0.2.0    write VERSION and every file
@@ -13,6 +14,7 @@ import { ROOT, fail, parseVersion, readVersion } from "./lib.mjs";
 const CARGO = ["runtime/host/Cargo.toml", "clients/desktop/src-tauri/Cargo.toml"];
 const JSON_FILES = ["clients/desktop/src-tauri/tauri.conf.json", "clients/desktop/package.json"];
 const LOCKED = ["zwiim-host", "zwiim-desktop"];
+const MOBILE = "clients/mobile/app.json";
 
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
 const write = (f, s) => fs.writeFileSync(path.join(ROOT, f), s);
@@ -25,6 +27,7 @@ export function versions() {
   const found = {};
   for (const f of CARGO) found[f] = cargoVersion(read(f));
   for (const f of JSON_FILES) found[f] = JSON.parse(read(f)).version ?? null;
+  found[MOBILE] = JSON.parse(read(MOBILE)).expo?.version ?? null;
   const lock = read("Cargo.lock");
   for (const name of LOCKED) {
     found[`Cargo.lock (${name})`] = new RegExp(`name = "${name}"\\nversion = "([^"]+)"`).exec(lock)?.[1] ?? null;
@@ -43,6 +46,8 @@ function set(version) {
     json.version = version;
     write(f, JSON.stringify(json, null, 2) + "\n");
   }
+  // app.json is hand-formatted; replace the version in place.
+  write(MOBILE, read(MOBILE).replace(/("expo":\s*\{[^{]*?"version":\s*)"[^"]+"/, `$1"${version}"`));
   let lock = read("Cargo.lock");
   for (const name of LOCKED) {
     lock = lock.replace(new RegExp(`(name = "${name}"\\nversion = )"[^"]+"`), `$1"${version}"`);
