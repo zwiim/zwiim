@@ -2,18 +2,20 @@
 //! workspace-relative path, never the bytes: an image read from a file inside
 //! the workspace is shown from that file; any other (a capture in `/tmp`, a
 //! generated image, a browser screenshot) is copied to `.zwiim/images/`,
-//! named by content hash so replaying history writes nothing new.
+//! named by content hash so replaying history writes nothing new, and never
+//! into a workspace folder that is gone (an archived worktree), which would
+//! bring it back.
 
 use std::path::{Component, Path};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::commands::folder_links;
 use crate::models::message::ImageData;
-use crate::workspace::zwiim_dir::IMAGES;
+use crate::workspace::zwiim_dir::{IMAGES, ROOT as ZWIIM_DIR};
 
 const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "tif", "tiff", "heic", "heif",
@@ -50,7 +52,8 @@ fn off_async<T>(f: impl FnOnce() -> T) -> T {
 
 /// Save one image under `<root>/.zwiim/images/` and return
 /// `{name, mime_type, path}`, `path` relative to `root`. `None` (logged) when
-/// the data isn't base64, is over `AGENT_IMAGE_MAX_BYTES`, or the write fails.
+/// the data isn't base64, is over `AGENT_IMAGE_MAX_BYTES`, the workspace
+/// folder no longer exists, or the write fails.
 pub fn save(root: &Path, data_b64: &str, mime_type: &str) -> Option<Value> {
     let data_b64 = data_b64.trim();
     if data_b64.len() / 4 * 3 > AGENT_IMAGE_MAX_BYTES {
@@ -83,12 +86,20 @@ fn save_bytes(root: &Path, data_b64: &str, mime_type: &str) -> Option<Value> {
 }
 
 fn write(root: &Path, dest: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let zwiim = root.join(ZWIIM_DIR);
     // A worktree made before `.zwiim/` existed: exclude it before creating it.
-    if !root.join(".zwiim").exists() {
+    if !zwiim.exists() {
         exclude_zwiim(root);
     }
     let dir = dest.parent().expect("images dir");
-    std::fs::create_dir_all(dir)?;
+    // One level at a time, never `create_dir_all`: an archived worktree's
+    // folder is gone, and recreating it would bring it back on disk.
+    for level in [zwiim.as_path(), dir] {
+        match std::fs::create_dir(level) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+    }
     // Each subscriber projects on its own, so two may save the same image at
     // once: a temp name per writer; whoever renames last wins with equal bytes.
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -149,6 +160,11 @@ pub fn one(root: Option<&str>, data_b64: &str, mime_type: &str, source: Option<&
         return None;
     };
     let root = Path::new(root);
+    if !root.is_dir() {
+        // An archived worktree: its images went with its folder.
+        debug!("[agent-images] image omitted: the workspace folder is gone");
+        return None;
+    }
     if let Some(path) = source.and_then(|s| source_in(root, s)) {
         let name = path.rsplit('/').next().unwrap_or(&path).to_string();
         return Some(json!({ "name": name, "mime_type": mime_type, "path": path }));
@@ -247,6 +263,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(save(dir.path(), "not base64!!", "image/png").is_none());
         assert!(one(None, PNG, "image/png", None).is_none());
+    }
+
+    #[test]
+    fn a_removed_workspace_is_not_recreated() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("archived-worktree");
+        assert!(save(&gone, PNG, "image/png").is_none());
+        assert!(one(gone.to_str(), PNG, "image/png", None).is_none());
+        assert!(!gone.exists(), "the removed checkout must stay gone");
     }
 
     #[test]

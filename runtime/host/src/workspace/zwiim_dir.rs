@@ -6,6 +6,8 @@ use std::path::Path;
 
 use crate::commands::folder_links;
 
+/// The folder itself, under the worktree.
+pub(crate) const ROOT: &str = ".zwiim";
 /// Files the user attached to prompts.
 pub(crate) const ATTACHMENTS: &str = ".zwiim/attachments";
 /// Images agents captured or generated.
