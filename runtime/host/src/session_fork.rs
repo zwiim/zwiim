@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, FromQueryResult, JoinType,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -156,7 +157,11 @@ pub(crate) async fn fork_targets(
     if crate::session::is_free(&folder) {
         // A free session moves into a worktree from its last exchange, and
         // goes nowhere else.
-        if let Some(last) = exchanges(turns).last().filter(|e| next_prompt(turns, e).is_none()) {
+        // Once, not again: a chat that has moved stays where it went.
+        let tail = exchanges(turns)
+            .pop()
+            .filter(|e| next_prompt(turns, e).is_none());
+        if let (Some(last), None) = (tail, moved_to(&db.conn, session_id).await) {
             targets.insert(turns[last.last].id.clone(), vec![ForkTarget::Worktree]);
         }
         return targets;
@@ -200,28 +205,60 @@ pub(crate) async fn forked_from(conn: &DatabaseConnection, session_id: &str) -> 
     Some(from)
 }
 
-/// Where free session `session_id` went, `None` while it stays free. A
-/// destination that is gone is passed over for an older one.
+/// Where free session `session_id` went, `None` while it stays free.
 pub(crate) async fn moved_to(conn: &DatabaseConnection, session_id: &str) -> Option<MovedTo> {
-    let links = session_fork::Entity::find()
-        .filter(session_fork::Column::SourceSessionId.eq(session_id))
-        .order_by_desc(session_fork::Column::CreatedAt)
-        .all(conn)
+    moved_to_all(conn, &[session_id.to_string()])
         .await
-        .ok()?;
-    for link in links {
-        let Ok(row) = resolve(conn, &link.session_id).await else {
-            continue;
-        };
-        if let Ok(Some(workspace_id)) = workspace::workspace_id_of(conn, row.folder_id).await {
-            return Some(MovedTo {
-                session_id: link.session_id,
-                workspace_id,
-                title: row.title,
-            });
-        }
+        .remove(session_id)
+}
+
+/// Where each of the free sessions `ids` went, by session id. One query: the
+/// newest session forked from each that is still live and runs in a live
+/// workspace. A destination that is gone is passed over for an older one.
+pub(crate) async fn moved_to_all(
+    conn: &DatabaseConnection,
+    ids: &[String],
+) -> HashMap<String, MovedTo> {
+    if ids.is_empty() {
+        return HashMap::new();
     }
-    None
+    let into_conversation = session_fork::Entity::belongs_to(conversation::Entity)
+        .from(session_fork::Column::SessionId)
+        .to(conversation::Column::SessionId);
+    let destinations = session_fork::Entity::find()
+        .select_only()
+        .column(session_fork::Column::SourceSessionId)
+        .column(session_fork::Column::SessionId)
+        .column_as(conversation::Column::Title, "title")
+        .column_as(folder::Column::WorkspaceId, "workspace_id")
+        .join(JoinType::InnerJoin, into_conversation.into())
+        .join(JoinType::InnerJoin, conversation::Relation::Folder.def())
+        .filter(session_fork::Column::SourceSessionId.is_in(ids.iter().cloned()))
+        .filter(conversation::Column::DeletedAt.is_null())
+        .filter(folder::Column::DeletedAt.is_null())
+        .filter(folder::Column::WorkspaceId.is_not_null())
+        .order_by_desc(session_fork::Column::CreatedAt)
+        .into_model::<Destination>()
+        .all(conn)
+        .await;
+    let mut moved = HashMap::new();
+    for found in destinations.unwrap_or_default() {
+        moved.entry(found.source_session_id).or_insert(MovedTo {
+            session_id: found.session_id,
+            workspace_id: found.workspace_id,
+            title: found.title,
+        });
+    }
+    moved
+}
+
+/// A session forked from a free one, with where it runs.
+#[derive(FromQueryResult)]
+struct Destination {
+    source_session_id: String,
+    session_id: String,
+    title: Option<String>,
+    workspace_id: String,
 }
 
 /// The worktree session `session_id` was forked into, holding `files` files.
@@ -511,6 +548,10 @@ async fn move_to_worktree(
     if tail_turn != Some(turn_id) {
         return Err(ZwiimError::fork_unavailable());
     }
+    let session_id = row.session_id.as_deref().ok_or_else(ZwiimError::internal)?;
+    if moved_to(&host.db.conn, session_id).await.is_some() {
+        return Err(ZwiimError::fork_unavailable());
+    }
     let target = workspace::resolve(&host.db.conn, into).await?;
     if target.parent_id.is_none() {
         return Err(ZwiimError::root_workspace());
@@ -645,10 +686,13 @@ async fn carry_over(host: &ForkHost<'_>, transfer: &Transfer<'_>) -> Result<Stri
         .map_err(|_| ZwiimError::internal())?;
     let source_session_id = row.session_id.as_deref().ok_or_else(ZwiimError::internal)?;
     let options = carried_options(host.db, host.connections, row, source_session_id).await;
-    let title = match &row.title {
-        Some(title) if transfer.moved => title.clone(),
-        Some(title) => format!("Fork of {title}"),
-        None => "Forked session".to_string(),
+    // A moved chat keeps its title, and with none it stays open to the
+    // automatic one.
+    let title = match (&row.title, transfer.moved) {
+        (Some(title), true) => Some(title.clone()),
+        (Some(title), false) => Some(format!("Fork of {title}")),
+        (None, true) => None,
+        (None, false) => Some("Forked session".to_string()),
     };
     let chat = session_summary::through_turn(transfer.turns, transfer.turn_id)
         .ok_or_else(ZwiimError::fork_unavailable)?;
@@ -674,7 +718,7 @@ async fn carry_over(host: &ForkHost<'_>, transfer: &Transfer<'_>) -> Result<Stri
     let (_, _launching) = workspace::begin_launch(&host.db.conn, transfer.folder.id).await?;
     let root = Path::new(&transfer.folder.path);
     let path = store(root, &file_name, transcript.as_bytes()).await?;
-    let opened = open_idle(host, transfer, agent, &options, &title, &path, held_options).await;
+    let opened = open_idle(host, transfer, agent, &options, title.as_deref(), &path, held_options).await;
     let (conversation_id, session_id) = match opened {
         Ok(opened) => opened,
         Err(e) => {
@@ -701,18 +745,20 @@ async fn open_idle(
     transfer: &Transfer<'_>,
     agent: AgentType,
     options: &OptionsRequest,
-    title: &str,
+    title: Option<&str>,
     transcript: &Path,
     held_options: Option<String>,
 ) -> Result<(i32, String), ZwiimError> {
     let conn = &host.db.conn;
     let folder_id = transfer.folder.id;
-    let row = conversation_service::create(conn, folder_id, agent, Some(title.to_string()), None)
+    let row = conversation_service::create(conn, folder_id, agent, title.map(str::to_string), None)
         .await
         .map_err(|_| ZwiimError::internal())?;
     let filled = async {
         conversation_service::update_status(conn, row.id, ConversationStatus::PendingReview).await?;
-        conversation_service::lock_title(conn, row.id).await?;
+        if title.is_some() {
+            conversation_service::lock_title(conn, row.id).await?;
+        }
         if let Some(model) = &options.model {
             conversation_service::seed_model_if_empty(conn, row.id, model).await?;
         }
@@ -2042,5 +2088,121 @@ mod tests {
 
         assert_eq!(targets.len(), 1);
         assert_eq!(targets.get("turn-3"), Some(&vec![ForkTarget::Worktree]));
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_moved_does_not_move_again() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+        let row = resolve(&f.db.conn, &sid).await.unwrap();
+        assert_eq!(
+            fork_targets(&f.db, &row, &turns).await.get("turn-1"),
+            Some(&vec![ForkTarget::Worktree])
+        );
+        let first = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap();
+
+        assert!(fork_targets(&f.db, &row, &turns).await.is_empty());
+        let err = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "fork_unavailable");
+
+        // Once the session it went to is gone, the chat is free to move.
+        let moved = resolve(&f.db.conn, &first.session_id).await.unwrap();
+        conversation_service::soft_delete(&f.db.conn, moved.id).await.unwrap();
+        assert!(fork_targets(&f.db, &row, &turns).await.contains_key("turn-1"));
+        move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap();
+    }
+
+    /// A session in `folder_id` forked from `source`, newer than any link so far.
+    async fn forked_into(f: &Fixture, source: &str, folder_id: i32) -> conversation::Model {
+        let row = conversation_service::create(&f.db.conn, folder_id, AgentType::Codex, None, None)
+            .await
+            .unwrap();
+        session_fork::ActiveModel {
+            session_id: Set(row.session_id.clone().unwrap()),
+            source_session_id: Set(source.to_string()),
+            source_turn_id: Set("turn-1".into()),
+            created_at: Set(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            pending_transcript: Set(None),
+            transcript_sent: Set(false),
+            notice_owed: Set(false),
+            pending_options: Set(None),
+            worktree_files: Set(None),
+        }
+        .insert(&f.db.conn)
+        .await
+        .unwrap();
+        row
+    }
+
+    #[tokio::test]
+    async fn moved_to_passes_over_a_destination_that_is_gone() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+        let first = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap();
+        let wt = workspace::resolve(&f.db.conn, &f.wid).await.unwrap();
+
+        // A newer destination that was deleted does not count.
+        let deleted = forked_into(&f, &sid, wt.id).await;
+        conversation_service::soft_delete(&f.db.conn, deleted.id).await.unwrap();
+        let moved = moved_to(&f.db.conn, &sid).await.expect("moved");
+        assert_eq!(moved.session_id, first.session_id);
+
+        // Nor does a newer one whose worktree was removed.
+        let second_path = f._dir.path().join("wt2");
+        std::fs::create_dir_all(&second_path).unwrap();
+        let root = workspace::resolve(&f.db.conn, &f.root_wid).await.unwrap();
+        let second = folder_service::add_folder_with_parent(
+            &f.db.conn,
+            second_path.to_str().unwrap(),
+            Some(root.id),
+        )
+        .await
+        .unwrap();
+        let removed = forked_into(&f, &sid, second.id).await;
+        assert_eq!(
+            moved_to(&f.db.conn, &sid).await.unwrap().session_id,
+            removed.session_id.clone().unwrap()
+        );
+        folder_service::soft_delete_folder(&f.db.conn, second.id).await.unwrap();
+        let moved = moved_to(&f.db.conn, &sid).await.expect("moved");
+        assert_eq!(moved.session_id, first.session_id);
+
+        // With the last good one gone too, the chat has not moved.
+        conversation_service::soft_delete(
+            &f.db.conn,
+            resolve(&f.db.conn, &first.session_id).await.unwrap().id,
+        )
+        .await
+        .unwrap();
+        assert!(moved_to(&f.db.conn, &sid).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_moved_chat_with_no_title_leaves_the_new_one_open_to_a_title() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+        // The first message titled the chat on its own; take that back.
+        conversation::Entity::update_many()
+            .col_expr(conversation::Column::Title, Expr::value(None::<String>))
+            .filter(conversation::Column::SessionId.eq(sid.clone()))
+            .exec(&f.db.conn)
+            .await
+            .unwrap();
+
+        let forked = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap();
+
+        let row = resolve(&f.db.conn, &forked.session_id).await.unwrap();
+        assert_eq!(row.title, None);
+        assert!(!row.title_locked);
     }
 }

@@ -1080,16 +1080,20 @@ use serde::{Deserialize, Serialize};
 /// A free session moves into a worktree by `session.fork` with target
 /// `worktree` and `workspace_id` naming an existing worktree (`invalid_input`
 /// when missing, or given with another target; `root_workspace` for a root,
-/// `not_found` for an unknown one). Only the last exchange of a free session
-/// can go, and only a free session can use `worktree` (`fork_unavailable`
-/// otherwise); the other targets refuse a free session with `free_session`.
-/// The new session is as any fork's (idle, holding the transcript, agent
-/// changeable until its first message) but keeps the source's title and the
-/// worktree's files as they are. The free session stays, idle, its agent
-/// released. A free session's `fork_targets` is `["worktree"]` on its last
-/// exchange. Its summary (`session.changed`, the snapshot) gains `moved_to
-/// {session_id, workspace_id, title}`, naming the newest session forked from
-/// it into a worktree; absent while it has not moved.
+/// `not_found` for an unknown one, `workspace_removed` for a removed one).
+/// Only the last exchange of a free session can go, and only a free session
+/// can use `worktree` (`fork_unavailable` otherwise); the other targets
+/// refuse a free session with `free_session`. A chat moves once: while the
+/// session it went to lives, `worktree` is refused with `fork_unavailable`
+/// and left out of `fork_targets`. The new session is as any fork's (idle,
+/// holding the transcript, agent changeable until its first message) but
+/// keeps the source's title (with none, it is left to be titled as any new
+/// session is) and the worktree's files as they are. The free session stays,
+/// idle, its agent released. A free session's `fork_targets` is `["worktree"]`
+/// on its last exchange. Its summary (`session.changed`, the snapshot) and
+/// its `session.history` gain `moved_to {session_id, workspace_id, title}`,
+/// naming the newest live session forked from it into a live worktree; absent
+/// from the summary, `null` in the history, while it has not moved.
 pub const PROTOCOL_REVISION: u32 = 69;
 
 /// Oldest client revision this Host serves. Raise only after a release that

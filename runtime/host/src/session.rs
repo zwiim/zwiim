@@ -255,8 +255,10 @@ pub async fn list_free(
         .await
         .map_err(db_err)?;
     let mut free = infos(connections, rows, None).await;
+    let ids: Vec<String> = free.iter().map(|s| s.session_id.clone()).collect();
+    let mut moved = crate::session_fork::moved_to_all(conn, &ids).await;
     for session in &mut free {
-        session.moved_to = crate::session_fork::moved_to(conn, &session.session_id).await;
+        session.moved_to = moved.remove(&session.session_id);
     }
     Ok(free)
 }

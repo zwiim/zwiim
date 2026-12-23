@@ -2339,6 +2339,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_moved_free_session_says_where_it_went() {
+        use sea_orm::{ActiveModelTrait, Set};
+        let f = fixture().await;
+        let scratch = f.dir.path().join("data/chat-sessions/day/moved");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let chat = crate::db::service::folder_service::add_chat_folder(
+            &f.state.db.conn,
+            scratch.to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let (_, source) = f.new_session(chat.id).await;
+        let (_, mut feed) = f.subscribe().await;
+        let wt = f.create_worktree().await;
+        let wt_folder = f.folder_of(&wt.workspace_id).await;
+
+        // What a move leaves: a session in the worktree, forked from the chat.
+        let conv = seed_conversation(&f.state.db, wt_folder, AgentType::ClaudeCode).await;
+        let dest = crate::db::entities::conversation::Entity::find_by_id(conv)
+            .one(&f.state.db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .session_id
+            .unwrap();
+        crate::db::entities::session_fork::ActiveModel {
+            session_id: Set(dest.clone()),
+            source_session_id: Set(source.clone()),
+            source_turn_id: Set("turn-1".into()),
+            created_at: Set(chrono::Utc::now()),
+            pending_transcript: Set(None),
+            transcript_sent: Set(false),
+            notice_owed: Set(false),
+            pending_options: Set(None),
+            worktree_files: Set(None),
+        }
+        .insert(&f.state.db.conn)
+        .await
+        .unwrap();
+        emit_conversation_upsert(&f.state.emitter, &f.state.db.conn, conv).await;
+
+        let ev = feed
+            .until(
+                "the chat names its destination",
+                session_is(source.clone(), |s| s["moved_to"]["session_id"] == dest.as_str()),
+            )
+            .await;
+        assert_eq!(ev.payload["session"]["moved_to"]["workspace_id"], wt.workspace_id.as_str());
+        assert!(ev.payload["session"]["workspace_id"].is_null());
+    }
+
+    #[tokio::test]
     async fn live_follows_the_agent_connection() {
         let f = fixture().await;
         let (conv, sid) = f.new_session(f.folder_id).await;
