@@ -90,6 +90,17 @@ export function rememberSidebar(layout: SidebarLayout): void {
   write("sidebar", layout);
 }
 
+/** What the sidebar lists: the workspaces' tree, or the chats that have no workspace. */
+export type SidebarView = "workspaces" | "chats";
+
+export function sidebarView(): SidebarView {
+  return read<string>("sidebar-view", "workspaces") === "chats" ? "chats" : "workspaces";
+}
+
+export function rememberSidebarView(view: SidebarView): void {
+  write("sidebar-view", view);
+}
+
 export const TERMINAL_MIN = 0.2;
 export const TERMINAL_MAX = 0.8;
 const TERMINAL_DEFAULT = 0.4;

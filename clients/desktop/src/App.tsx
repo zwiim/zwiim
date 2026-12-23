@@ -16,6 +16,7 @@ import {
   hasCapability,
   isClientError,
   openTarget,
+  supportsFreeSessions,
   type ConnectionMode,
   type ConnectionPath,
   type DiffRequest,
@@ -45,9 +46,11 @@ import {
   rememberPanel,
   rememberSelection,
   rememberSidebar,
+  rememberSidebarView,
   rememberWelcomed,
   rememberZoom,
   sidebarLayout,
+  sidebarView,
   TERMINAL_MAX,
   TERMINAL_MIN,
   welcomed,
@@ -55,6 +58,7 @@ import {
   type HostChoice,
   type PanelLayout,
   type SidebarLayout,
+  type SidebarView,
 } from "@/lib/prefs";
 import { connectRemote } from "@/lib/remote";
 import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
@@ -99,6 +103,7 @@ import { TerminalActionsContext, webAddress, type TerminalActions } from "@/pane
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import { CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
+import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 
 const LOCAL: HostChoice = { kind: "local" };
 const sameChoice = (a: HostChoice, b: HostChoice) =>
@@ -358,6 +363,13 @@ export function Workbench({
   const [panelSize, setPanelSize] = useState(panelLayout);
   useEffect(() => rememberSidebar(sideLayout), [sideLayout]);
   useEffect(() => rememberPanel(panelSize), [panelSize]);
+  // What the sidebar lists: the workspaces, or the chats that have none. A Host without free sessions has only the first.
+  const freeSessions = useHost((s) => supportsFreeSessions(s.connection.compat));
+  const [chosenView, setView] = useState(sidebarView);
+  useEffect(() => rememberSidebarView(chosenView), [chosenView]);
+  const listing: SidebarView = freeSessions ? chosenView : "workspaces";
+  useShortcut("show-workspaces", () => setView("workspaces"), freeSessions);
+  useShortcut("show-chats", () => setView("chats"), freeSessions);
   const windowWidth = useWindowWidth();
   const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
@@ -483,8 +495,9 @@ export function Workbench({
   const [addRequest, setAddRequest] = useState<AddRequest | undefined>(undefined);
   const requestAdd = (r: AddKind) => {
     setAddRequest((last) => ({ ...r, n: (last?.n ?? 0) + 1 }));
-    // The sidebar shows its errors and confirm, so it must be in view.
+    // The sidebar shows its errors and confirm, so it must be in view, on the workspaces.
     setRevealAdd(true);
+    setView("workspaces");
   };
   const [revealAdd, setRevealAdd] = useState(false);
   useEffect(() => {
@@ -832,20 +845,23 @@ export function Workbench({
           </>
         }
       >
-        <Button
-          variant="outline"
-          className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
-          size="sm"
-          disabled={!workspace || readOnly}
-          title={!workspace ? "Choose a worktree first" : readOnly ? "This worktree's sessions are read-only" : undefined}
-          onClick={newSession}
-        >
-          <Plus className="text-muted-foreground" />
-          New session
-          <span className="ml-auto">
-            <Kbd keys={shortcut("new-session").combo} />
-          </span>
-        </Button>
+        {freeSessions && <ViewSwitch view={listing} onChange={setView} />}
+        {listing === "workspaces" && (
+          <Button
+            variant="outline"
+            className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
+            size="sm"
+            disabled={!workspace || readOnly}
+            title={!workspace ? "Choose a worktree first" : readOnly ? "This worktree's sessions are read-only" : undefined}
+            onClick={newSession}
+          >
+            <Plus className="text-muted-foreground" />
+            New session
+            <span className="ml-auto">
+              <Kbd keys={shortcut("new-session").combo} />
+            </span>
+          </Button>
+        )}
         <div className="flex flex-col gap-2 px-1 empty:hidden">
           {bridge.remote && onChoose && (
             <HostPicker
@@ -869,6 +885,8 @@ export function Workbench({
             link={remote ? link : undefined}
           />
         </div>
+        {/* Kept mounted behind the chats: its dialogs and what it is adding go on. */}
+        <div className={cn("flex min-h-0 flex-1 flex-col", listing === "chats" && "hidden")}>
         <Sidebar
           workspaceId={workspaceId}
           onSelectWorkspace={selectWorkspace}
@@ -885,6 +903,7 @@ export function Workbench({
           addRequest={addRequest}
           onContinued={() => setContinueRequest(null)}
         />
+        </div>
       </SidebarFrame>
       {settings && (
         <SettingsDialog
