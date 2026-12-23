@@ -9,10 +9,11 @@ the version; its store build numbers are listed under Compatibility.
 ## [Unreleased]
 
 ### Added
-- A session can run with no workspace (protocol only for now; no desktop or phone screen starts one yet): `session.start` without `workspace_id` runs the agent in a scratch folder of its own that the Host makes and removes with the session. Such a session can be sent to, resumed after a Host restart, listed and deleted. It has no workspace, so files, Git and terminals cannot reach it; plan hand-off, retry, continue and revert refuse it with `free_session`. Its last exchange can move into an existing worktree (`session.fork`, target `worktree`): the chat carries over as a transcript to a new session there, and the free session stays, saying where it went (once: it does not move again while that session lives).
+- Desktop: Chats. A new switch under the sidebar's header chooses Workspaces or Chats (⌥⌘1, ⌥⌘2). Chats lists the sessions that have no workspace, as Pinned, Today and Earlier, each with a ⋯ menu (Pin, Delete), and shows them as tabs with the Browser beside them. A new chat (⌥⌘N from anywhere) starts on a page with the composer in the middle and starters under it; "where it runs" is its first control and starts at No workspace, or a recent worktree, which makes it a regular session. The first send fades the page into the chat. A Host without free sessions shows only Workspaces.
+- A session can run with no workspace: `session.start` without `workspace_id` runs the agent in a scratch folder of its own that the Host makes and removes with the session. Such a session can be sent to, resumed after a Host restart, listed and deleted. It has no workspace, so files, Git and terminals cannot reach it; plan hand-off, retry, continue and revert refuse it with `free_session`. Its last exchange can move into an existing worktree (`session.fork`, target `worktree`): the chat carries over as a transcript to a new session there, and the free session stays, saying where it went (once: it does not move again while that session lives).
 
 ### Changed
-- None.
+- Desktop: Workspaces no longer has a New session button. A session starts from the + on a worktree's row, the tab bar's + or ⌘N. A new session in a worktree starts on the same page as a new chat, with starters for the worktree. ⌘T is now called New tab.
 
 ### Fixed
 - None.

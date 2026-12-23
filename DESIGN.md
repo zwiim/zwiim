@@ -1059,10 +1059,11 @@ Three levels:
 | Disclosure | 200ms | 200ms |
 | Color / state | 120–150ms | — |
 | Browser picture-in-picture | **none** | 150ms opacity, scale .97 toward the corner |
+| First send from a landing (Swap) | the thread's composer fades up 8px over 220ms, 40ms later, `--ease-drawer` | the landing fades in place over 140ms |
 
 The table is built as `animate-tooltip-in` / `-out`, `animate-menu-out`,
 `animate-popover-in` / `-out`, `animate-dialog-in` / `-out` and
-`animate-drawer-in` / `-out` and `animate-pip-out` (`styles.css`, with `--ease-drawer`). A scale starts
+`animate-drawer-in` / `-out`, `animate-pip-out`, `animate-landing-out` and `animate-dock-in` (`styles.css`, with `--ease-drawer`). A scale starts
 from `--origin`, which a popover sets from its trigger side. A surface not built on the shared
 `Popover` uses `presence-menu` when it is a frequent menu (no enter, the menu exit) and
 `presence-pop` when it is an occasional popover (180ms .97 in, 130ms out, from its own `origin-*`).
@@ -1084,7 +1085,13 @@ from `--origin`, which a popover sets from its trigger side. A surface not built
 7. Transcript arrivals (messages, tool rows, thinking) rise 12px and fade in
    over 320ms. Streaming text has no caret; under it, the working mark with
    "Working" and the elapsed time says it is still arriving.
-8. The working mark is a 3×3 dot grid; a three-dot snake walks its edge
+8. **Swap.** A new chat or a new session in a worktree starts on a landing (the composer in the middle). The first
+   send does not move the composer: the landing (heading, starters, composer) fades where it stands for 140ms while
+   the session starts; the thread then shows with its composer already docked, fading up 8px over 220ms (40ms delay)
+   and taking focus, while the message rises in at the top as any arrival. It waits for both, so a slow start never
+   shows a half-faded page, and a refused start brings the landing back with the error. Reduced motion: no wait, no
+   fade. A 460ms glide of the composer to its dock was tried and rejected (it read as travel, not arrival).
+9. The working mark is a 3×3 dot grid; a three-dot snake walks its edge
    clockwise, 1.2s loop. A running tool row has no spinner: its verb shimmers
    until it finishes. The same mark stands in for a session tab's icon while it
    works, and for a sidebar worktree's (or repository's) icon while any
@@ -1129,9 +1136,13 @@ scoped per surface, so one surface's `.row` never styles another's.
 3. **Sidebar** (mockup v24). Its 44px header has the 18px Z mark, "Zwiim" at
    14/600, a 6px `done` dot while the host is live (any other state gets its
    own line under the header), Search (⌘K) and Hide; no hairline under it.
-   Then New session (⌘N, in the worktree shown; from the overlay drawer it also
-   closes the drawer), the Workspaces caption with
-   +, and the tree: a repository row (medium, its branch in mono 11px) with
+   Then a 28px **Workspaces | Chats** switch (`SegmentedControl`, a radiogroup,
+   ← →; remembered on this computer, and absent on a Host without `session.free`).
+   Chats carries an amber count of the chats that wait on you, read as "n waiting
+   on you". **Workspaces** has no New session button: a session starts in a
+   worktree, from the + on its row (on hover, on focus and while it is selected),
+   from the tab bar's + or with ⌘N in the worktree shown (from the overlay drawer
+   the row's + also closes it). Then the Workspaces caption with +, and the tree: a repository row (medium, its branch in mono 11px) with
    its worktrees under it, indented, no rail, each in the UI face with a status
    dot (a ring when idle) and its session count in `faint` 12px. Sessions stay
    as center tabs.
@@ -1139,6 +1150,8 @@ scoped per surface, so one surface's `.row` never styles another's.
    Settings (⌘,) and the account, which names the host it shows ("Local · this
    Mac"). The collapsed rail keeps Show, New session and Search at its top, and Settings and the account at
    its foot (update dot on its corner), which opens the same menu, rightward.
+   **Chats** shows New chat (⌘N) over the chats that have no workspace, grouped
+   Pinned, Today and Earlier (Screens carried over › Chats).
 5. Center tabs are 28px pills, the one shown filled (`accent`) and medium. The
    right panel's tabs are 13px words 16px apart, the one shown medium over a
    2px underline, the Diff count in a small badge.
@@ -1153,7 +1166,9 @@ own keys (⌘L, ⌘T, ⌘W, ⌘R, ⌘F, ⌘P, ⌘[ and ⌘]) and all typing; eve
 shortcut (⌘B, ⌘⇧E, ⌘⇧R, ⌘1…) reaches the app and never the page.
 
 1. ⌘K palette, ⌘P file, ⌘/ sheet
-2. ⌘N new session, ⌘T new chat, ⌘W close tab, ⌘⇧T reopen
+2. ⌘N new in the view shown (a session in the worktree shown, or a chat), ⌥⌘N a new chat from anywhere,
+   ⌘T new tab, ⌘W close tab, ⌘⇧T reopen. ⌥⌘1 / ⌥⌘2 show Workspaces / Chats (each is on only while the other
+   view shows)
 3. ⌘1–9 go to tab, ⌃Tab / ⌃⇧Tab, ⌘⌥↓ / ↑ worktree
 4. ⌘J jump to what needs you
 5. ⌘B sidebar, ⌘⌥B right panel
@@ -1173,7 +1188,9 @@ Worktrees / Settings sit under the box; Tab and ⇧Tab move between them and ⌫
 back to All. Empty under All it shows "Suggested in <worktree>" (what needs you ⌘J, changes to
 review ⌘⇧R) and Recent chats. ⌘P is the same box on Files (`files.find`, at most 50); ⌘↵ adds the
 file to the chat. Agent and model, and Switch worktree, open in place as a chip in the box; ⌫ and
-Esc go back. When nothing matches it offers "Ask <agent> in <worktree>" (↵) and "Start a new
+Esc go back. A chat with no workspace is a Chats row whose second line reads "No workspace"; opening one
+shows Chats, and ⌘J reaches those that wait after the worktrees' (before them while a chat is shown). In Chats the
+box has no files and no Ask: no match offers only "Start a new session with this task" (a new chat). When nothing matches it offers "Ask <agent> in <worktree>" (↵) and "Start a new
 session with this task" (⌘↵). The results are a listbox driven by `aria-activedescendant`, with
 the count said politely. While it is open it holds the app's other shortcuts.
 
@@ -1732,6 +1749,35 @@ where one disagrees with the sections above, the sections above win.
      (light #767A7E for 4.5:1 on `code`), punctuation `mut`, names `prose-strong`.
      No amber or green in Zwiim's theme, so color still reads as status outside code.
      Code past 5,000 lines or 200k characters draws plain.
+- **Chats** (free sessions, revision 69; desktop). A chat is a session with no workspace, so it has no Files,
+  Diff, Git or terminal.
+  1. **List.** With Chats chosen in the sidebar's switch: New chat (⌘N), then Pinned, Today and Earlier (Pinned in
+     the order pinned, the others newest first). A row is 32px: a main button (the agent's tile, the title, then
+     the time as "now", "5m", "2h", the weekday or "Dec 19", or a mark while the chat needs you) and, beside it, a
+     ⋯ button; one control never sits inside another. The ⋯ shows on hover, on focus and on the chat shown.
+     The menu (also a right-click and ⇧F10) is Pin or Unpin and Delete…; there is no Rename, the Host has no
+     operation for it. A pin is a preference of this computer, per Host, never the Host's. Delete asks under the
+     row, as a session tab's ×.
+  2. **Status** is a shape, a colour and a word, never colour alone (`StatusMark`): working is the snake, a chat
+     that waits on you an amber diamond read as "Waiting on you", a failed turn a red dot. Readable metadata uses
+     `muted-foreground`, never `faint`.
+  3. **Middle.** The open chats are 28px tabs (the agent's tile, or a mark while it works, waits or failed) with a
+     × that closes the tab and deletes nothing, a + for a new chat, and a Browser button at the bar's end that
+     docks the Browser beside the chat (a drawer where the panel cannot dock). ⌘N and ⌘T make a new chat, ⌘W closes
+     a tab, ⌘1–9 and ⌃Tab walk them, ⌘⇧B opens the Browser. The worktree that was shown stays mounted, hidden, so
+     typing not yet saved survives.
+  4. **Landing.** A new chat, and a new session in a worktree, start with the composer in the middle: a 24/600
+     heading ("What do you want to work on?", or "New session in <worktree>" with its name in mono), a line under
+     it, the composer three lines tall, and four starters under it (Chats: Explain an error, Compare two options,
+     Write a shell command, Summarize a page; a worktree: Review my changes, Fix failing tests, Explain this
+     code, Write the commit). A starter replaces what the composer holds and focuses it. The first send is the
+     Swap (Motion).
+  5. **Where it runs** is a chat composer's first control: a 28px chip, dashed while it says "No workspace", that
+     opens a menu of No workspace and the six worktrees worked in last. A new chat never starts where the last
+     one did. Picking a worktree before the first send makes a regular session there, and the window then shows
+     Workspaces. A worktree's landing names its worktree and has no menu. A landing takes no attachment: files
+     go once the session exists.
+  6. **Before a Host has it.** Without `session.free` there is no switch and nothing here.
 - Desktop Settings → General, for the transcript (this computer only):
   1. **Show every tool call** (off): no run of 3+ calls folds into one row, and
      thinking starts open. Each call's own output still opens on click, so a
@@ -1813,3 +1859,8 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-08 | Mobile: tapping a worktree opens its session without the drawer | User call: opening on Changes covered the chat the person came for; the side button opens the drawer in one tap |
 | 2026-12-11 | Mobile: connecting shows a step rail | User call: on mobile data a connect takes 5–15 s, and static grey rows read as stuck; a centred step line over breathing rows still read as vague. Of three mockups (step log, phone ↔ Mac route, step rail) the user picked the rail as the simplest: three parts that fill as connecting reaches the Mac, secures the connection and loads, with the step's name and `n of 3` under it. Its sweep is the one thing moving; skeleton rows stay still |
 | 2026-12-14 | Phone without an account; Allow on the Mac with matching digits | User call: no phone sign-in (App Store 4.8 without Sign in with Apple; no same-account rule). The Mac's owner allows each new phone; four digits from the pairing's own handshake show on both screens, so a phone that copied the QR is caught, and a second scan of one code warns |
+| 2026-12-24 | Desktop: Chats beside Workspaces, a switch under the sidebar's header; Workspaces loses its New session button | A session with no workspace had no place in a tree of worktrees. A 28px switch keeps one list at a time and its amber count keeps a waiting chat in sight from Workspaces; a session now starts where it runs (a worktree row's +, the tab bar's +, ⌘N) so the button, which acted on whatever was shown, goes. |
+| 2026-12-24 | Desktop: a landing for a new chat, with "where it runs" first and never inherited | User call, after Codex #24731 and Claude #101075: a chat that silently starts in the last place is the complaint. The composer sits in the middle with a heading and starters; the chip says No workspace until a worktree is picked, and a picked one makes a regular session. |
+| 2026-12-24 | Desktop: the first send is a Swap, not a glide | User call from the prototype. A 460ms glide of the composer to its dock looked like travel and was rejected; the landing fades where it stands (140ms) and the docked composer fades up (220ms), with no movement across the page. Reduced motion has neither. |
+| 2026-12-24 | Desktop: a chat's pin is a preference of this computer; rows have no Rename | There is no Host operation for either. Pinning is client taste, so it lives in `lib/prefs.ts` per Host and syncs nowhere; Rename waits for a Host operation instead of being faked in the client. |
+| 2026-12-24 | Desktop: a chat tab's × closes the tab, a worktree session tab's × still deletes | A chat lives in a list that is always one click away, so closing a tab is safe and Delete… sits in the row menu, where it is confirmed. A worktree's sessions have no list but their tabs, so their × stays Delete. |
