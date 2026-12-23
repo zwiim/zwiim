@@ -1763,9 +1763,11 @@ where one disagrees with the sections above, the sections above win.
      `muted-foreground`, never `faint`.
   3. **Middle.** The open chats are 28px tabs (the agent's tile, or a mark while it works, waits or failed) with a
      × that closes the tab and deletes nothing, a + for a new chat, and a Browser button at the bar's end that
-     docks the Browser beside the chat (a drawer where the panel cannot dock). ⌘N and ⌘T make a new chat, ⌘W closes
-     a tab, ⌘1–9 and ⌃Tab walk them, ⌘⇧B opens the Browser. The worktree that was shown stays mounted, hidden, so
-     typing not yet saved survives.
+     docks the Browser beside the chat (a drawer where the panel cannot dock). ⌘N makes a new chat (⌘T New tab is off in
+     Chats, so File lists one new-chat item besides ⌥⌘N), ⌘W closes a tab, ⌘1–9 (⌘9 the last) and ⌃Tab walk them,
+     ⌘⇧B opens the Browser. The worktree that was shown stays mounted, hidden, so
+     typing not yet saved survives, and its commands (Stop, task list, ⌥⌘↑↓, tabs) are off. A chat announces
+     politely when it starts working, replies or waits: "<title>: working".
   4. **Landing.** A new chat, and a new session in a worktree, start with the composer in the middle: a 24/600
      heading ("What do you want to work on?", or "New session in <worktree>" with its name in mono), a line under
      it, the composer three lines tall, and four starters under it (Chats: Explain an error, Compare two options,

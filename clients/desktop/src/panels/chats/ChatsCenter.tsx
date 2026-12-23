@@ -94,12 +94,11 @@ export function ChatsCenter({
   };
   // A fixed list, so the hooks run in the same order every render.
   for (const [i, id] of TAB_SHORTCUTS.entries()) {
-    useShortcut(id, () => onSelect(order[i === 8 ? order.length - 1 : i] ?? null), shortcuts && order.length > i);
+    useShortcut(id, () => onSelect(order[i === 8 ? order.length - 1 : i] ?? null), shortcuts && (i === 8 ? order.length > 0 : order.length > i));
   }
   useShortcut("next-tab", () => cycle(1), shortcuts);
   useShortcut("prev-tab", () => cycle(-1), shortcuts);
   useShortcut("new-session", () => onSelect(null), shortcuts);
-  useShortcut("new-chat", () => onSelect(null), shortcuts);
   useShortcut("close-tab", () => chatId && onClose(chatId), shortcuts && chatId !== null);
   useShortcut("show-browser", () => setBrowser(true), shortcuts);
 

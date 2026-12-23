@@ -580,6 +580,7 @@ export function Workbench({
   /** Show chat `id` (opening its tab), or a new chat when null. */
   function selectChat(id: string | null) {
     leaveSideDrawer();
+    setPane("workspace");
     setNewChat(null);
     if (!id) setNewChatAsks((n) => n + 1);
     if (id) setChatTabs((all) => (all.includes(id) ? all : [...all, id]));

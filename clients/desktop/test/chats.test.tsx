@@ -255,6 +255,8 @@ describe("the sidebar's chat list", () => {
     // No Rename: the Host has no operation for it.
     expect(screen.queryByRole("menuitem", { name: /Rename/ })).toBeNull();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    // It stays mounted, closed, while its exit plays.
+    expect(document.querySelector("[role=menu][aria-label='Trip budget']")?.getAttribute("data-state")).toBe("closed");
     fireEvent.contextMenu(row("Regex for logs"));
     expect(screen.getByRole("menu", { name: "Regex for logs" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
@@ -409,6 +411,19 @@ describe("the chats in the middle", () => {
     fireEvent.keyDown(window, { key: "2", code: "Digit2", metaKey: true });
     fireEvent.keyDown(window, { key: "w", code: "KeyW", metaKey: true });
     expect(tabs().queryByRole("button", { name: "Regex for logs" })).toBeNull();
+    controller.dispose();
+  });
+
+  it("goes to the last tab with ⌘9, and leaves ⌘T (New tab) to the worktree: Chats has ⌘N", async () => {
+    const { controller } = await inChats();
+    pick("Trip budget");
+    pick("Regex for logs");
+    fireEvent.keyDown(window, { key: "1", code: "Digit1", metaKey: true });
+    expect(tabs().getByRole("button", { name: "Trip budget" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(window, { key: "9", code: "Digit9", metaKey: true });
+    expect(tabs().getByRole("button", { name: "Regex for logs" }).getAttribute("aria-current")).toBe("page");
+    expect(commandEnabled("new-chat")).toBe(false);
+    expect(commandEnabled("new-session")).toBe(true);
     controller.dispose();
   });
 

@@ -41,6 +41,9 @@ export function ChatList({
   const groups = useMemo(() => groupChats(chats, pins ? pins.split("\n") : []), [chats, pins]);
   const [menu, setMenu] = useState<string | null>(null);
   const anchor = useRef<HTMLElement | null>(null);
+  // The menu stays mounted on its row through its exit, so it fades out as every menu does.
+  const lastMenu = useRef(menu);
+  if (menu) lastMenu.current = menu;
   const deleting = useDeleteSession((id) => {
     if (hostId && pins.split("\n").includes(id)) togglePinnedChat(hostId, id);
     onDeleted(id);
@@ -73,9 +76,9 @@ export function ChatList({
                 onOpen={() => onOpen(c.session_id)}
                 onMenu={(el) => open(c.session_id, el)}
               >
-                {menu === c.session_id && (
+                {(menu ?? lastMenu.current) === c.session_id && (
                   <Menu
-                    open
+                    open={menu === c.session_id}
                     anchor={anchor}
                     side="bottom"
                     align="start"
