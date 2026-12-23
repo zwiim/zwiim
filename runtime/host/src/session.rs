@@ -235,17 +235,15 @@ pub async fn list_free(
     conn: &DatabaseConnection,
     connections: &ConnectionManager,
 ) -> Result<Vec<SessionInfo>, AppCommandError> {
-    let folders: Vec<i32> = crate::db::entities::folder::Entity::find()
-        .filter(crate::db::entities::folder::Column::Kind.eq(crate::db::entities::folder::FolderKind::Chat))
-        .filter(crate::db::entities::folder::Column::DeletedAt.is_null())
-        .all(conn)
-        .await
-        .map_err(db_err)?
-        .into_iter()
-        .map(|f| f.id)
-        .collect();
+    use crate::db::entities::folder;
+    let chat_folders = sea_orm::sea_query::Query::select()
+        .column(folder::Column::Id)
+        .from(folder::Entity)
+        .and_where(folder::Column::Kind.eq(folder::FolderKind::Chat))
+        .and_where(folder::Column::DeletedAt.is_null())
+        .to_owned();
     let rows = conversation::Entity::find()
-        .filter(conversation::Column::FolderId.is_in(folders))
+        .filter(conversation::Column::FolderId.in_subquery(chat_folders))
         .filter(conversation::Column::SessionId.is_not_null())
         .filter(conversation::Column::DeletedAt.is_null())
         .order_by_desc(conversation::Column::CreatedAt)
