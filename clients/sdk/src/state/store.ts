@@ -51,6 +51,8 @@ export interface HostState {
   /** How the workspaces are arranged; null until the feed says, and on older Hosts. */
   layout: WorkspaceLayout | null;
   sessionsByWorkspace: Record<string, SessionSummary[]>;
+  /** Free sessions, which have no workspace: newest first. */
+  freeSessions: SessionSummary[];
   sessions: Record<string, SessionView>;
   terminals: Record<string, TerminalMeta>;
   /**
@@ -116,6 +118,7 @@ export function initialHostState(): HostState {
     workspaces: null,
     layout: null,
     sessionsByWorkspace: {},
+    freeSessions: [],
     sessions: {},
     terminals: {},
     diffRevision: {},
@@ -195,14 +198,17 @@ export function reduceHost(state: HostState, action: HostAction): HostState {
         // Changes made while not following the feed were not announced.
         diffRevision[w.workspace_id] = (state.diffRevision[w.workspace_id] ?? 0) + 1;
       }
+      const freeSessions: SessionSummary[] = [];
       for (const s of sessions) {
-        if (s.workspace_id !== null) (sessionsByWorkspace[s.workspace_id] ??= []).push(s);
+        if (s.workspace_id === null) freeSessions.push(s);
+        else (sessionsByWorkspace[s.workspace_id] ??= []).push(s);
       }
       return {
         ...state,
         workspaces,
         layout: action.snapshot.layout ?? null,
         sessionsByWorkspace,
+        freeSessions,
         terminals: listTerminals(state.terminals, terminals),
         diffRevision,
         prs: action.snapshot.prs ?? {},
@@ -286,12 +292,16 @@ function reduceFeedEvent(state: HostState, event: HostFeedEvent): HostState {
       const sessionsByWorkspace = withoutSession(state.sessionsByWorkspace, session.session_id, session.workspace_id);
       const ws = session.workspace_id;
       if (ws !== null) sessionsByWorkspace[ws] = placeSession(state.sessionsByWorkspace[ws] ?? [], session);
-      return { ...state, sessionsByWorkspace };
+      const freeSessions = ws === null
+        ? placeSession(state.freeSessions, session)
+        : withoutFree(state.freeSessions, session.session_id);
+      return { ...state, sessionsByWorkspace, freeSessions };
     }
     case "session.removed":
       return {
         ...state,
         sessionsByWorkspace: withoutSession(state.sessionsByWorkspace, event.payload.session_id, null),
+        freeSessions: withoutFree(state.freeSessions, event.payload.session_id),
       };
     case "terminal.changed": {
       const { terminal_id, title, workspace_id } = event.payload.terminal;
@@ -373,6 +383,11 @@ function withoutSession(
     }
   }
   return out;
+}
+
+/** `list` without session `session_id`; the same array when it isn't there. */
+function withoutFree(list: SessionSummary[], session_id: string): SessionSummary[] {
+  return list.some((s) => s.session_id === session_id) ? list.filter((s) => s.session_id !== session_id) : list;
 }
 
 /** Replace in place, or insert where the host lists it: newest first. */

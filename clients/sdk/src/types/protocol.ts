@@ -50,6 +50,8 @@ export type HostErrorCode =
   | "no_conflicts"
   /** `session.start` / `session.send` / `terminal.spawn` / `workspace.run_script` in a root: sessions run in a worktree. */
   | "root_workspace"
+  /** Plan approval, retry, continue, revert and fork on a free session, which has no workspace. */
+  | "free_session"
   /** `workspace.run_script`: the repository has no such script. Details `{ script }`. */
   | "script_not_set"
   /** `workspace.add` with `publish`: GitHub did not take the repository. Details `{ created_on_github }`. */
@@ -2325,7 +2327,7 @@ export type HostFeedEvent = { seq: number } & (
   | { type: "workspace.diff_changed"; payload: { workspace_id: string } }
   | { type: "workspace.layout"; payload: { layout: WorkspaceLayout } }
   | { type: "session.changed"; payload: { session: SessionSummary } }
-  | { type: "session.removed"; payload: { session_id: string; workspace_id: string } }
+  | { type: "session.removed"; payload: { session_id: string; workspace_id: string | null } }
   | { type: "terminal.changed"; payload: { terminal: TerminalInfo } }
   | { type: "terminal.removed"; payload: { terminal_id: string } }
   | { type: "workspace.pr_changed"; payload: { workspace_id: string } & PrEntry }
@@ -3422,8 +3424,15 @@ export interface Operations {
    * `file_too_large_for_remote`.
    */
   "files.download": [{ workspace_id: string; path: string; offset?: number; length?: number; guard_hidden?: boolean }, FileDownload];
-  /** Store a file (base64, up to 10 MB) in the workspace for an `attachment` prompt block. */
-  "attachments.upload": [{ workspace_id: string; name: string; data: string }, UploadedAttachment];
+  /**
+   * Store a file (base64, up to 10 MB) in the workspace for an `attachment` prompt block, or,
+   * with `session_id`, in that session's own folder (a free session has no workspace). Exactly
+   * one of `workspace_id` and `session_id`.
+   */
+  "attachments.upload": [
+    { workspace_id?: string; session_id?: string; name: string; data: string },
+    UploadedAttachment,
+  ];
   "git.status": [{ workspace_id: string; show_all_untracked?: boolean }, GitStatusEntry[]];
   "git.log": [
     {
@@ -3541,7 +3550,8 @@ export interface Operations {
   "terminal.snapshot": [{ terminal_id: string }, TerminalSnapshot];
   "session.start": [
     {
-      workspace_id: string;
+      /** Absent: a free session with no workspace (capability `session.free`). */
+      workspace_id?: string;
       agent: AgentType;
       blocks: PromptBlock[];
       client_message_id?: string;
