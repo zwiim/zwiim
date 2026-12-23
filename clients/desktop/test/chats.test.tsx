@@ -973,6 +973,38 @@ describe("moving a chat into a worktree", () => {
     controller.dispose();
   });
 
+  const dataTransfer = () => ({ setData: () => {}, getData: () => "", effectAllowed: "", types: ["text/plain"] });
+
+  it("moves a chat dragged onto Workspaces, which says so while it is dragged", async () => {
+    const { controller } = await chats();
+    const row = screen.getByRole("button", { name: /^Trip budget/ }).closest<HTMLElement>("[draggable]")!;
+    expect(row.getAttribute("draggable")).toBe("true");
+    const workspaces = () => radio(/^Workspaces|^Drop to move/);
+    expect(workspaces().textContent).toBe("Workspaces");
+    fireEvent.dragStart(row, { dataTransfer: dataTransfer() });
+    expect(workspaces().textContent).toBe("Drop to move");
+    fireEvent.dragEnd(row);
+    expect(workspaces().textContent).toBe("Workspaces");
+    fireEvent.dragStart(row, { dataTransfer: dataTransfer() });
+    expect(fireEvent.dragOver(workspaces(), { dataTransfer: dataTransfer() })).toBe(false);
+    fireEvent.drop(workspaces(), { dataTransfer: dataTransfer() });
+    // The browser ends the drag at its source, in the row.
+    fireEvent.dragEnd(row);
+    await tick();
+    expect(dialog()).toBeTruthy();
+    expect(tabs().getByRole("button", { name: "Trip budget" }).getAttribute("aria-current")).toBe("page");
+    controller.dispose();
+  });
+
+  it("takes nothing dropped that is not a chat", async () => {
+    const { controller } = await chats();
+    const workspaces = radio("Workspaces");
+    expect(fireEvent.dragOver(workspaces, { dataTransfer: dataTransfer() })).toBe(true);
+    fireEvent.drop(workspaces, { dataTransfer: dataTransfer() });
+    expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull();
+    controller.dispose();
+  });
+
   it("opens the chat and the dialog from the row menu", async () => {
     const { controller } = await chats();
     fireEvent.click(screen.getByRole("button", { name: "More for Trip budget" }));

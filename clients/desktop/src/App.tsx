@@ -925,7 +925,7 @@ export function Workbench({
           </>
         }
       >
-        {freeSessions && <ViewSwitch view={listing} onChange={setView} />}
+        {freeSessions && <ViewSwitch view={listing} onChange={setView} onMoveChat={moveChat} />}
         {listing === "chats" && (
           <Button
             variant="outline"

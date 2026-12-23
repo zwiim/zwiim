@@ -7,6 +7,7 @@ import { StatusMark } from "@/components/StatusMark";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/lib/host-context";
+import { chatDragProps } from "@/lib/chat-drag";
 import { placeName, useMoveBlocked } from "@/lib/move-chat";
 import { pinnedChats, togglePinnedChat } from "@/lib/prefs";
 import { summaryState } from "@/lib/session-state";
@@ -167,6 +168,7 @@ function ChatRow({
         "group rounded-control relative flex h-8 shrink-0 items-center transition-colors duration-120",
         selected ? "bg-accent" : "hover:bg-muted focus-within:bg-muted",
       )}
+      {...chatDragProps(chat.session_id)}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.currentTarget.querySelector<HTMLElement>("[data-chat-main]") ?? e.currentTarget);
