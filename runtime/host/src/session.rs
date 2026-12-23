@@ -992,6 +992,7 @@ pub async fn delete(
     db: &AppDatabase,
     emitter: &EventEmitter,
     connections: &ConnectionManager,
+    data_dir: &std::path::Path,
     session_id: &str,
 ) -> Result<(), ZwiimError> {
     let row = resolve(&db.conn, session_id).await?;
@@ -1021,10 +1022,14 @@ pub async fn delete(
     {
         if !is_free(&folder) {
             checkpoint_roots.push(folder.path.into());
-        } else if folder.deleted_at.is_some() {
+        } else if folder.deleted_at.is_some()
+            && crate::commands::conversations::is_chat_scratch_dir(data_dir, &folder.path)
+        {
             // A free session's scratch directory goes with its Chat folder,
             // which the delete retired unless another session still lives in
-            // it. It is no repository, so it holds no checkpoints.
+            // it. It is no repository, so it holds no checkpoints. Any other
+            // path (an older chat's, which a client chose) is left to the
+            // startup sweep.
             if let Err(e) = tokio::fs::remove_dir_all(&folder.path).await {
                 tracing::warn!("[session] could not remove a scratch directory: {e}");
             }
@@ -2447,7 +2452,7 @@ pub(crate) mod orchestration_tests {
         settle().await;
         end_turn_observed(&mgr, "fake-conn-1", "end_turn").await;
         assert!(wait_for_ref(&dir, &checkpoint_ref(&sid, 1, "end")).await);
-        delete(&db, &EventEmitter::Noop, &mgr, &sid).await.unwrap();
+        delete(&db, &EventEmitter::Noop, &mgr, Path::new("data"), &sid).await.unwrap();
         assert_eq!(zwiim_refs(&dir), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2557,12 +2562,12 @@ pub(crate) mod orchestration_tests {
         )
         .await
         .unwrap();
-        let busy = delete(&db, &emitter, &mgr, &sid).await.unwrap_err();
+        let busy = delete(&db, &emitter, &mgr, Path::new("data"), &sid).await.unwrap_err();
         assert_eq!(busy.code, "turn_in_progress");
         assert!(resolve(&db.conn, &sid).await.is_ok(), "nothing deleted mid-turn");
 
         finish_turn(&mgr, "fake-conn-1").await;
-        delete(&db, &emitter, &mgr, &sid).await.unwrap();
+        delete(&db, &emitter, &mgr, Path::new("data"), &sid).await.unwrap();
         settle().await;
         assert!(mgr.get_state("fake-conn-1").await.is_none(), "agent stopped");
         assert!(resolve(&db.conn, &sid).await.is_err());
@@ -2590,7 +2595,7 @@ pub(crate) mod orchestration_tests {
         .await
         .unwrap();
         mgr.disconnect("fake-conn-2").await.unwrap();
-        delete(&db, &emitter, &mgr, &other).await.unwrap();
+        delete(&db, &emitter, &mgr, Path::new("data"), &other).await.unwrap();
         assert!(resolve(&db.conn, &other).await.is_err());
     }
 
@@ -2636,6 +2641,33 @@ pub(crate) mod orchestration_tests {
         assert!(Path::new(&folder.path).is_dir());
         assert_eq!(launcher.working_dirs.lock().unwrap()[0], folder.path);
         assert_eq!(launcher.commands_for("fake-conn-1"), ["prompt"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_free_session_removes_only_scratch_it_owns() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = started_free(&db, &mgr, &launcher, data.path()).await;
+        let dir = launcher.working_dirs.lock().unwrap()[0].clone();
+        finish_turn(&mgr, "fake-conn-1").await;
+
+        // The Host's data directory is elsewhere: the folder's path is not
+        // under its `chat-sessions`, so the directory is left alone.
+        let elsewhere = tempfile::tempdir().unwrap();
+        delete(&db, &EventEmitter::Noop, &mgr, elsewhere.path(), &sid)
+            .await
+            .unwrap();
+        assert!(Path::new(&dir).is_dir(), "a directory it did not make stays");
+
+        let owned = started_free(&db, &mgr, &launcher, data.path()).await;
+        let owned_dir = launcher.working_dirs.lock().unwrap()[1].clone();
+        finish_turn(&mgr, "fake-conn-2").await;
+        delete(&db, &EventEmitter::Noop, &mgr, data.path(), &owned)
+            .await
+            .unwrap();
+        assert!(!Path::new(&owned_dir).exists());
     }
 
     #[tokio::test]

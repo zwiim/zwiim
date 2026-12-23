@@ -2090,6 +2090,19 @@ fn chat_dir_key(path: &std::path::Path) -> Option<(String, String)> {
     Some((date, uuid))
 }
 
+/// Whether `path` is a scratch directory made by [`create_chat_dir_core`]:
+/// exactly `<data_dir>/chat-sessions/<date>/<uuid>`. An older chat's folder
+/// path can come from a client, so only such a path is safe to delete.
+pub(crate) fn is_chat_scratch_dir(data_dir: &std::path::Path, path: &str) -> bool {
+    use std::path::Component;
+    std::path::Path::new(path)
+        .strip_prefix(data_dir.join("chat-sessions"))
+        .is_ok_and(|rest| {
+            let parts: Vec<_> = rest.components().collect();
+            parts.len() == 2 && parts.iter().all(|c| matches!(c, Component::Normal(_)))
+        })
+}
+
 /// Reclaim orphaned chat scratch directories under
 /// `<data_dir>/chat-sessions/<date>/<uuid>/`. A chat draft eagerly mints a
 /// scratch dir (see [`create_chat_dir_core`]) the moment "no-folder mode" is

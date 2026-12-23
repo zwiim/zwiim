@@ -3196,6 +3196,7 @@ pub async fn session_delete(
         &state.db,
         &state.emitter,
         &state.connection_manager,
+        &state.data_dir,
         &p.session_id,
     )
     .await?;

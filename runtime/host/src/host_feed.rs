@@ -2315,7 +2315,13 @@ mod tests {
             .iter()
             .any(|s| s.session_id == sid && s.workspace_id.is_none()));
 
-        crate::session::delete(&f.state.db, &f.state.emitter, &f.state.connection_manager, &sid)
+        crate::session::delete(
+            &f.state.db,
+            &f.state.emitter,
+            &f.state.connection_manager,
+            &f.state.data_dir,
+            &sid,
+        )
             .await
             .unwrap();
         let ev = feed
