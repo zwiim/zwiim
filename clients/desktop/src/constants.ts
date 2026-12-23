@@ -6,3 +6,32 @@ export const PAIR_ASKS = "wants to connect to this Mac";
 
 /** The Host revision that clears a browser profile and opens the sign-in window. */
 export const BROWSER_PROFILE_REVISION = 68;
+
+/** The Chats landing's heading and the line under it (a worktree's landing names its worktree). */
+export const CHATS_HEADING = "What do you want to work on?";
+export const CHATS_SUB = "No project needed. Move it into a worktree any time.";
+export const WORKTREE_SUB = "The agent works in this worktree. Files, Diff and Git are on the right.";
+
+/** A landing starter: its label, and the text it puts in the composer. */
+export interface Starter {
+  label: string;
+  text: string;
+}
+export const CHAT_STARTERS: readonly Starter[] = [
+  { label: "Explain an error", text: "Explain this error and how to fix it:\n" },
+  { label: "Compare two options", text: "Compare these two options for me: " },
+  { label: "Write a shell command", text: "Write a shell command that " },
+  { label: "Summarize a page", text: "Summarize this page: https://" },
+];
+export const WORKTREE_STARTERS: readonly Starter[] = [
+  { label: "Review my changes", text: "Review the uncommitted changes in this worktree." },
+  { label: "Fix failing tests", text: "Run the tests and fix what fails." },
+  { label: "Explain this code", text: "Give me a tour of this codebase." },
+  { label: "Write the commit", text: "Write a commit message for the staged changes." },
+];
+
+/** What a chat that waits on the person says, beside its amber diamond. */
+export const WAITING_LABEL = "Waiting on you";
+
+/** How long the landing fades before the first send starts the session; matches `--animate-landing-out`. */
+export const LANDING_OUT_MS = 140;

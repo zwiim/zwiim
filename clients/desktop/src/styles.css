@@ -440,6 +440,10 @@
   --animate-enter: enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
   /* Transcript arrivals: up from below and settle into place. */
   --animate-rise: rise 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  /* The first send from a landing ("swap"): the landing fades in place, then the thread's composer
+     fades up into its dock. Reduced motion has neither (the landing does not wait). */
+  --animate-landing-out: landing-out 140ms var(--ease-out) both;
+  --animate-dock-in: dock-in 220ms var(--ease-drawer) 40ms both;
   /* An occasional popover that is not the shared Popover (`presence-pop`): the table's 180ms .97 in,
      130ms fade out, scaled from its own `origin-*`. */
   --animate-pop-in: pop-in 180ms var(--ease-out) both;
@@ -666,6 +670,17 @@
     from {
       opacity: 0;
       transform: translateY(12px);
+    }
+  }
+  @keyframes landing-out {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes dock-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
     }
   }
   @keyframes pop-in {
