@@ -32,7 +32,7 @@ const NO_SESSIONS: SessionSummary[] = [];
 export const TERMINAL_TAB = "terminal";
 
 /** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
-const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
+export const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
 
 /** A center tab (mockup v24 `.tab`): a 28px pill, filled and medium when it is the one shown. */
 export const tabClass = (selected: boolean) =>

@@ -7,7 +7,7 @@ import { Menu, MenuItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/lib/host-context";
 import { pinnedChats, togglePinnedChat } from "@/lib/prefs";
-import { sessionState, type SessionState } from "@/lib/session-state";
+import { summaryState } from "@/lib/session-state";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/panels/git/status";
@@ -107,13 +107,6 @@ export function ChatList({
   );
 }
 
-/** What the Host's summary says the chat asks of the person: a waiting question first, as the worktree dots rank it. */
-function chatState(chat: SessionSummary): SessionState {
-  if (chat.attention === "needs_you") return "needs you";
-  if (chat.attention === "failed") return "failed";
-  return sessionState(chat);
-}
-
 function ChatRow({
   chat,
   agentName,
@@ -134,7 +127,7 @@ function ChatRow({
   children?: React.ReactNode;
 }) {
   const title = chat.title || "Untitled chat";
-  const state = chatState(chat);
+  const state = summaryState(chat);
   const idle = state === "idle";
   return (
     <div

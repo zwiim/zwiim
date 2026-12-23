@@ -19,3 +19,13 @@ export const STATE_DOT: Record<SessionState, string | null> = {
   failed: "bg-destructive",
   idle: null,
 };
+
+/**
+ * What the Host's summary alone says a session asks of the person (a chat in a list has no open view): a waiting
+ * question first, then a failure, then work under way, as the sidebar's worktree dots rank them.
+ */
+export function summaryState(summary: SessionSummary): SessionState {
+  if (summary.attention === "needs_you") return "needs you";
+  if (summary.attention === "failed") return "failed";
+  return sessionState(summary);
+}

@@ -104,6 +104,7 @@ import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTer
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import { CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
 import { ChatList } from "@/panels/chats/ChatList";
+import { ChatsCenter } from "@/panels/chats/ChatsCenter";
 import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 
 const LOCAL: HostChoice = { kind: "local" };
@@ -352,7 +353,7 @@ export function Workbench({
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   /** A new chat the model picker asked for, with the agent and options it starts with. */
-  const [newChat, setNewChat] = useState<(NewChatSeed & { workspaceId: string }) | null>(null);
+  const [newChat, setNewChat] = useState<(NewChatSeed & { workspaceId: string | null }) | null>(null);
   /** What the middle shows: the workspace's sessions and files, or the Automations canvas. */
   const [pane, setPane] = useState<"workspace" | "automations">("workspace");
   const automations = useHost((s) => AUTOMATIONS_SHOWN && hasCapability(s.connection.compat, "playbooks"));
@@ -366,12 +367,26 @@ export function Workbench({
   useEffect(() => rememberPanel(panelSize), [panelSize]);
   // What the sidebar lists: the workspaces, or the chats that have none. A Host without free sessions has only the first.
   const freeSessions = useHost((s) => supportsFreeSessions(s.connection.compat));
-  const [chosenView, setView] = useState(sidebarView);
+  const [chosenView, setChosenView] = useState(sidebarView);
+  function setView(next: SidebarView) {
+    setChosenView(next);
+    // The Automations canvas is of the workspaces: the chats show in place of it.
+    if (next === "chats") setPane("workspace");
+  }
   useEffect(() => rememberSidebarView(chosenView), [chosenView]);
   const listing: SidebarView = freeSessions ? chosenView : "workspaces";
   useShortcut("show-workspaces", () => setView("workspaces"), freeSessions);
   useShortcut("show-chats", () => setView("chats"), freeSessions);
-  /** The chat shown while the sidebar lists chats; null: a new one. */
+  useShortcut(
+    "new-chat-anywhere",
+    () => {
+      setView("chats");
+      selectChat(null);
+    },
+    freeSessions,
+  );
+  /** The chats open as tabs while the sidebar lists chats, and the one shown (null: a new one). */
+  const [chatTabs, setChatTabs] = useState<string[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const windowWidth = useWindowWidth();
   const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
@@ -556,6 +571,33 @@ export function Workbench({
     setNewChat(null);
   }
 
+  /** Show chat `id` (opening its tab), or a new chat when null. */
+  function selectChat(id: string | null) {
+    leaveSideDrawer();
+    setNewChat(null);
+    if (id) setChatTabs((all) => (all.includes(id) ? all : [...all, id]));
+    setChatId(id);
+  }
+
+  // A chat deleted from another device closes its tab. One the feed has not listed yet (just started) is left alone.
+  const listedChats = useHost((s) => s.freeSessions);
+  const seenChats = useRef(new Set<string>());
+  useEffect(() => {
+    const listed = new Set(listedChats.map((c) => c.session_id));
+    for (const id of listed) seenChats.current.add(id);
+    const gone = (id: string) => seenChats.current.has(id) && !listed.has(id);
+    if (!chatTabs.some(gone)) return;
+    setChatTabs((all) => all.filter((id) => !gone(id)));
+    setChatId((shown) => (shown && gone(shown) ? null : shown));
+  }, [listedChats, chatTabs]);
+
+  /** Close a chat's tab; if it was shown, its neighbour is. */
+  function closeChat(id: string) {
+    const at = chatTabs.indexOf(id);
+    setChatTabs((all) => all.filter((x) => x !== id));
+    if (chatId === id) setChatId(chatTabs[at + 1] ?? chatTabs[at - 1] ?? null);
+  }
+
   /** Show a workspace at the session last shown in it, else its newest one. */
   function selectWorkspace(id: string) {
     leaveSideDrawer();
@@ -642,7 +684,7 @@ export function Workbench({
     setPalette((p) => (p && (scope === "all" || p.scope === scope) ? null : { scope, n: ++paletteOpens.current }));
   };
   useShortcut("palette", () => togglePalette("all"));
-  useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace");
+  useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace" && listing === "workspaces");
   /** The ⌘/ sheet of every shortcut; it takes the palette's place. */
   const [sheet, setSheet] = useState(false);
   useShortcut("shortcut-sheet", () => {
@@ -686,7 +728,7 @@ export function Workbench({
       const doc = stack.pop();
       if (doc) openDoc(doc);
     },
-    !!workspace && !readOnly && pane === "workspace",
+    !!workspace && !readOnly && pane === "workspace" && listing === "workspaces",
   );
 
   useEffect(() => {
@@ -793,7 +835,7 @@ export function Workbench({
             title={`${listing === "chats" ? "New chat" : "New session"} (${hint("new-session")})`}
             aria-label={listing === "chats" ? "New chat" : "New session"}
             disabled={listing === "workspaces" && (!workspace || readOnly)}
-            onClick={listing === "chats" ? () => setChatId(null) : newSession}
+            onClick={listing === "chats" ? () => selectChat(null) : newSession}
           >
             <Plus />
           </Button>
@@ -860,7 +902,7 @@ export function Workbench({
             variant="outline"
             className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
             size="sm"
-            onClick={() => setChatId(null)}
+            onClick={() => selectChat(null)}
           >
             <Plus className="text-muted-foreground" />
             New chat
@@ -895,8 +937,8 @@ export function Workbench({
         {listing === "chats" && (
           <ChatList
             openId={chatId}
-            onOpen={setChatId}
-            onDeleted={(id) => setChatId((open) => (open === id ? null : open))}
+            onOpen={selectChat}
+            onDeleted={closeChat}
           />
         )}
         {/* Kept mounted behind the chats: its dialogs and what it is adding go on. */}
@@ -1020,187 +1062,208 @@ export function Workbench({
         tabIndex={-1}
         data-shell-center={pane === "automations" ? undefined : ""}
       >
-        {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
-        {(!workspaceId || firstRun) && pane === "workspace" && strip}
-        {firstRun ? (
-          <FirstRun
-            account={account}
-            project={workspace && !readOnly ? workspace : null}
-            onOpenFolder={() => requestAdd({ kind: "pick" })}
-            onClone={() => requestAdd({ kind: "clone" })}
-            onOpenRecent={(path) => requestAdd({ kind: "path", path })}
-            onDone={() => {
-              rememberWelcomed();
-              setFirstRun(false);
+        {listing === "chats" && (
+          <ChatsCenter
+            chatId={chatId}
+            tabs={chatTabs}
+            onSelect={selectChat}
+            onClose={closeChat}
+            onStarted={selectChat}
+            seed={newChat?.workspaceId === null ? newChat : null}
+            onNewChat={(agent, request) => {
+              selectChat(null);
+              setNewChat({ workspaceId: null, agent, request });
             }}
+            panel={{ mode: mode.panel, width: mode.panelWidth }}
+            leading={menu}
+            strip={strip}
+            shortcuts={pane === "workspace"}
           />
-        ) : workspaceId ? (
-          <>
-            {removed && (
-              <p
-                className="text-muted-foreground border-b px-5 py-1.5 text-xs"
-                role="status"
-                data-testid="removed-banner"
-              >
-                This worktree was archived — its sessions are read-only.
-              </p>
-            )}
-            {readOnlyRoot && (
-              <p className="text-muted-foreground border-b px-5 py-1.5 text-xs" role="status" data-testid="root-banner">
-                These sessions ran in the repository folder — they're read-only.
-              </p>
-            )}
-            <CenterTabs
-              workspaceId={workspaceId}
-              sessionId={sessionId}
-              removed={readOnly}
-              docs={shownDocs}
-              active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
-              terminal={terminalTab}
-              onSelectSession={selectSession}
-              onSelectDoc={setActiveDoc}
-              onCloseDoc={closeDoc}
-              leading={menu}
-              trailing={
-                workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
-                  <PrPill
-                    workspaceId={workspace.workspace_id}
-                    sessionId={sessionId}
-                    onOpen={() =>
-                      mode.panel === "docked"
-                        ? setPanelSize((l) => ({ ...l, collapsed: false }))
-                        : openPanelDrawer(true)
-                    }
-                  />
-                ) : null
-              }
-              // Behind the Automations canvas the tabs are out of view: their keys are left alone.
-              shortcuts={pane === "workspace"}
+        )}
+        {/* Kept mounted, hidden, behind the chats: an open file's typing not yet saved stays. */}
+        <div className={listing === "chats" ? "hidden" : "contents"}>
+          {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
+          {(!workspaceId || firstRun) && pane === "workspace" && strip}
+          {firstRun ? (
+            <FirstRun
+              account={account}
+              project={workspace && !readOnly ? workspace : null}
+              onOpenFolder={() => requestAdd({ kind: "pick" })}
+              onClone={() => requestAdd({ kind: "clone" })}
+              onOpenRecent={(path) => requestAdd({ kind: "path", path })}
+              onDone={() => {
+                rememberWelcomed();
+                setFirstRun(false);
+              }}
             />
-            {pane === "workspace" && strip}
-            <div
-              className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
-            >
-              <TabPane active={current === null && !showingTerminal}>
-                {/* A removed worktree has no files to open, nor does a read-only root. */}
-                <FileLinksContext.Provider
-                  value={
-                    workspace && !readOnly
-                      ? {
-                          workspace,
-                          open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
-                          // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
-                          openDiff: (path) =>
-                            workspace.is_git_repo
-                              ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
-                              : openDoc({ workspaceId: workspace.workspace_id, path }),
-                        }
-                      : null
-                  }
+          ) : workspaceId ? (
+            <>
+              {removed && (
+                <p
+                  className="text-muted-foreground border-b px-5 py-1.5 text-xs"
+                  role="status"
+                  data-testid="removed-banner"
                 >
-                  <AgentTerminalsContext.Provider value={agentTerminals}>
-                    <SessionPanel
-                      workspaceId={workspaceId}
+                  This worktree was archived — its sessions are read-only.
+                </p>
+              )}
+              {readOnlyRoot && (
+                <p className="text-muted-foreground border-b px-5 py-1.5 text-xs" role="status" data-testid="root-banner">
+                  These sessions ran in the repository folder — they're read-only.
+                </p>
+              )}
+              <CenterTabs
+                workspaceId={workspaceId}
+                sessionId={sessionId}
+                removed={readOnly}
+                docs={shownDocs}
+                active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
+                terminal={terminalTab}
+                onSelectSession={selectSession}
+                onSelectDoc={setActiveDoc}
+                onCloseDoc={closeDoc}
+                leading={menu}
+                trailing={
+                  workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
+                    <PrPill
+                      workspaceId={workspace.workspace_id}
                       sessionId={sessionId}
-                      onSessionStarted={(id) => {
-                        setNewChat(null);
-                        setSessionId(id);
-                      }}
-                onOpenSession={(wid, id) => {
-                  setWorkspaceId(wid);
-                  selectSession(id);
-                }}
-                      onNewChat={(agent, request) => {
-                        selectSession(null);
-                        setNewChat({ workspaceId, agent, request });
-                      }}
-                      newChat={newChat?.workspaceId === workspaceId ? newChat : null}
-                      onContinue={
-                        readOnlyRoot
-                          ? () =>
-                              setContinueRequest({
-                                root: workspaceId,
-                                nonce: ++continues.current,
-                              })
-                          : undefined
+                      onOpen={() =>
+                        mode.panel === "docked"
+                          ? setPanelSize((l) => ({ ...l, collapsed: false }))
+                          : openPanelDrawer(true)
                       }
                     />
-                  </AgentTerminalsContext.Provider>
-                </FileLinksContext.Provider>
-              </TabPane>
-              {/* Every workspace's open files stay mounted, so typing not yet saved survives a switch. */}
-              {docs.map((d) => {
-                const own = workspaces?.find((w) => w.workspace_id === d.workspaceId);
-                if (!own) return null;
-                const key = docKey(d);
-                const onDirty = (dirty: boolean) => markUnsaved(key, dirty);
-                return (
-                  <TabPane key={key} active={current === d}>
-                    <FileView
-                      workspaceId={d.workspaceId}
-                      path={d.path}
-                      changesFrom={d.diff}
-                      active={current === d}
-                      onDirty={onDirty}
-                      onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
-                      onAddToChat={
-                        chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
-                      }
+                  ) : null
+                }
+                // Behind the Automations canvas, or the chats, the tabs are out of view: their keys are left alone.
+                shortcuts={pane === "workspace" && listing === "workspaces"}
+              />
+              {pane === "workspace" && strip}
+              <div
+                className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
+              >
+                <TabPane active={current === null && !showingTerminal}>
+                  {/* A removed worktree has no files to open, nor does a read-only root. */}
+                  <FileLinksContext.Provider
+                    value={
+                      workspace && !readOnly
+                        ? {
+                            workspace,
+                            open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
+                            // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
+                            openDiff: (path) =>
+                              workspace.is_git_repo
+                                ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
+                                : openDoc({ workspaceId: workspace.workspace_id, path }),
+                          }
+                        : null
+                    }
+                  >
+                    <AgentTerminalsContext.Provider value={agentTerminals}>
+                      <SessionPanel
+                        workspaceId={workspaceId}
+                        sessionId={sessionId}
+                        onSessionStarted={(id) => {
+                          setNewChat(null);
+                          setSessionId(id);
+                        }}
+                  onOpenSession={(wid, id) => {
+                    setWorkspaceId(wid);
+                    selectSession(id);
+                  }}
+                        onNewChat={(agent, request) => {
+                          selectSession(null);
+                          setNewChat({ workspaceId, agent, request });
+                        }}
+                        newChat={newChat?.workspaceId === workspaceId ? newChat : null}
+                        onContinue={
+                          readOnlyRoot
+                            ? () =>
+                                setContinueRequest({
+                                  root: workspaceId,
+                                  nonce: ++continues.current,
+                                })
+                            : undefined
+                        }
+                      />
+                    </AgentTerminalsContext.Provider>
+                  </FileLinksContext.Provider>
+                </TabPane>
+                {/* Every workspace's open files stay mounted, so typing not yet saved survives a switch. */}
+                {docs.map((d) => {
+                  const own = workspaces?.find((w) => w.workspace_id === d.workspaceId);
+                  if (!own) return null;
+                  const key = docKey(d);
+                  const onDirty = (dirty: boolean) => markUnsaved(key, dirty);
+                  return (
+                    <TabPane key={key} active={current === d}>
+                      <FileView
+                        workspaceId={d.workspaceId}
+                        path={d.path}
+                        changesFrom={d.diff}
+                        active={current === d}
+                        onDirty={onDirty}
+                        onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
+                        onAddToChat={
+                          chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
+                        }
+                      />
+                    </TabPane>
+                  );
+                })}
+                {terminalTab && workspaceId && (
+                  <TabPane active={showingTerminal}>
+                    <TerminalPanel
+                      key={workspaceId}
+                      workspaceId={workspaceId}
+                      hidden={agentTerminals.ids}
+                      remote={remote}
+                      place="tab"
+                      onPlace={(place) => placeTerminal(workspaceId, place)}
                     />
                   </TabPane>
-                );
-              })}
-              {terminalTab && workspaceId && (
-                <TabPane active={showingTerminal}>
-                  <TerminalPanel
-                    key={workspaceId}
-                    workspaceId={workspaceId}
-                    hidden={agentTerminals.ids}
-                    remote={remote}
-                    place="tab"
-                    onPlace={(place) => placeTerminal(workspaceId, place)}
-                  />
-                </TabPane>
-              )}
-            </div>
-          </>
-        ) : homeRepo ? (
-          <Home
-            rootId={homeRepo.workspace_id}
-            onCreated={selectWorkspace}
-            onStarted={(wid, id) => {
-              setWorkspaceId(wid);
-              selectSession(id);
-            }}
-            onOpenChat={(wid, id) => {
-              setWorkspaceId(wid);
-              selectSession(id);
-            }}
-          />
-        ) : (
-          <div className="m-auto">
-            <EmptyState
-              title={
-                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
-                  ? "No worktree open"
-                  : "No workspace yet"
-              }
-              body={
-                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
-                  ? "Pick a repository to open one."
-                  : "Add a project folder to get started."
-              }
-              actions={
-                <Button size="sm" variant="secondary" disabled={!online} onClick={() => requestAdd({ kind: "pick" })}>
-                  Add repository
-                </Button>
-              }
+                )}
+              </div>
+            </>
+          ) : homeRepo ? (
+            <Home
+              rootId={homeRepo.workspace_id}
+              onCreated={selectWorkspace}
+              onStarted={(wid, id) => {
+                setWorkspaceId(wid);
+                selectSession(id);
+              }}
+              onOpenChat={(wid, id) => {
+                setWorkspaceId(wid);
+                selectSession(id);
+              }}
             />
-          </div>
-        )}
+          ) : (
+            <div className="m-auto">
+              <EmptyState
+                title={
+                  publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                    ? "No worktree open"
+                    : "No workspace yet"
+                }
+                body={
+                  publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                    ? "Pick a repository to open one."
+                    : "Add a project folder to get started."
+                }
+                actions={
+                  <Button size="sm" variant="secondary" disabled={!online} onClick={() => requestAdd({ kind: "pick" })}>
+                    Add repository
+                  </Button>
+                }
+              />
+            </div>
+          )}
+        </div>
       </main>
       {workspace && !readOnly && (
-        <div className={pane === "automations" ? "hidden" : "contents"}>
+        <div className={pane === "automations" || listing === "chats" ? "hidden" : "contents"}>
           <WorkspacePanel
             workspace={workspace}
             sessionId={sessionId}
@@ -1224,8 +1287,8 @@ export function Workbench({
             panelWidth={mode.panelWidth}
             mode={mode.panel}
             // Kept shut behind the canvas: a drawer there would open on nothing; its keys wait too.
-            drawer={panelDrawer && pane === "workspace"}
-            shortcuts={pane === "workspace"}
+            drawer={panelDrawer && pane === "workspace" && listing === "workspaces"}
+            shortcuts={pane === "workspace" && listing === "workspaces"}
             onDrawer={openPanelDrawer}
           />
         </div>

@@ -62,9 +62,12 @@ const chat = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =
 });
 
 /** A Host with one workspace; `free` is whether it starts sessions with no workspace. */
-async function mount(options: { free?: boolean } = {}) {
+async function mount(options: { free?: boolean; legacy?: boolean } = {}) {
   const t = new FakeTransport();
-  const capabilities = CLIENT_CAPABILITIES.filter((c) => options.free !== false || c !== "session.free");
+  // `legacy`: a Host from before publishing, which shows its first workspace as it is.
+  const capabilities = CLIENT_CAPABILITIES.filter(
+    (c) => (options.free !== false || c !== "session.free") && (!options.legacy || c !== "workspace.publish"),
+  );
   t.handlers["host.hello"] = () => hostHello({ capabilities });
   t.handlers["workspace.list"] = () => [repo];
   const client = new HostClient({ transport: t });
@@ -190,8 +193,9 @@ describe("the sidebar's chat list", () => {
     for (const s of extra) await m.t.feedEvent("session.changed", { session: s });
     return m;
   }
-  const row = (title: string) => screen.getByRole("button", { name: new RegExp(`^${title}`) });
-  const more = (title: string) => screen.getByRole("button", { name: `More for ${title}` });
+  const list = () => within(screen.getByRole("navigation", { name: "Chats" }));
+  const row = (title: string) => list().getByRole("button", { name: new RegExp(`^${title}`) });
+  const more = (title: string) => list().getByRole("button", { name: `More for ${title}` });
 
   it("groups the chats and keeps the workspace tree behind them", async () => {
     const { controller } = await chats();
@@ -280,6 +284,132 @@ describe("the sidebar's chat list", () => {
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Delete session" })).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(t.calls.find((c) => c.op === "session.delete")?.params).toEqual({ session_id: "c2" }));
     await waitFor(() => expect(pinnedChats("h1")).toEqual([]));
+    controller.dispose();
+  });
+});
+
+describe("the chats in the middle", () => {
+  const today = () => new Date().toISOString();
+  const tabs = () => within(screen.getByRole("navigation", { name: "Open chats" }));
+  const pick = (title: string) =>
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Chats" })).getByRole("button", { name: new RegExp(`^${title}`) }));
+
+  async function inChats(options: { legacy?: boolean } = {}) {
+    window.localStorage.setItem("zwiim.desktop.sidebar-view", JSON.stringify("chats"));
+    const m = await mount(options);
+    for (const [id, title] of [["c1", "Regex for logs"], ["c2", "Trip budget"]] as const)
+      await m.t.feedEvent("session.changed", { session: chat(id, { title, updated_at: today() }) });
+    m.t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: [] });
+    return m;
+  }
+
+  it("starts on a new chat, with no files, diff, git or terminal around it", async () => {
+    const { controller } = await inChats();
+    expect(tabs().getByRole("button", { name: "New chat", current: "page" })).toBeTruthy();
+    expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Views" })).toBeNull();
+    controller.dispose();
+  });
+
+  it("keeps the worktree behind the chats, out of view and with its keys off, and gives it back", async () => {
+    const { controller } = await inChats({ legacy: true });
+    expect(screen.getByTestId("workspace-panel").closest(".hidden")).not.toBeNull();
+    expect(screen.getByRole("navigation", { name: "Open tabs" }).closest(".hidden")).not.toBeNull();
+    // ⌘N is the chats': it makes a new chat, not a session in the hidden worktree.
+    fireEvent.keyDown(window, { key: "n", code: "KeyN", metaKey: true });
+    expect(tabs().getByRole("button", { name: "New chat", current: "page" })).toBeTruthy();
+    fireEvent.click(radio("Workspaces"));
+    expect(screen.getByTestId("workspace-panel").closest(".hidden")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Open tabs" }).closest(".hidden")).toBeNull();
+    controller.dispose();
+  });
+
+  it("opens a chat from the list as a tab and shows it", async () => {
+    const { t, controller } = await inChats();
+    pick("Trip budget");
+    await tick();
+    expect(tabs().getByRole("button", { name: "Trip budget" }).getAttribute("aria-current")).toBe("page");
+    expect(t.sent).toContainEqual(expect.objectContaining({ op: "session.subscribe", session_id: "c2" }));
+    pick("Regex for logs");
+    expect(tabs().getAllByRole("button", { name: /^(Trip budget|Regex for logs)$/ })).toHaveLength(2);
+    // Picking a chat that is open shows it, adding nothing.
+    pick("Trip budget");
+    expect(tabs().getAllByRole("button", { name: /^(Trip budget|Regex for logs)$/ })).toHaveLength(2);
+    controller.dispose();
+  });
+
+  it("closes a tab with its ×, which closes the tab and deletes nothing", async () => {
+    const { t, controller } = await inChats();
+    pick("Trip budget");
+    pick("Regex for logs");
+    fireEvent.click(tabs().getByRole("button", { name: "Close Regex for logs" }));
+    expect(tabs().queryByRole("button", { name: "Regex for logs" })).toBeNull();
+    // Its neighbour is shown.
+    expect(tabs().getByRole("button", { name: "Trip budget" }).getAttribute("aria-current")).toBe("page");
+    expect(t.calls.some((c) => c.op === "session.delete")).toBe(false);
+    // The chat is still in the list.
+    expect(screen.getByRole("button", { name: /^Regex for logs/ })).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("closes the tab of a chat deleted from the list, and of one deleted from another device", async () => {
+    const { t, controller } = await inChats();
+    pick("Trip budget");
+    pick("Regex for logs");
+    await t.feedEvent("session.removed", { session_id: "c2", workspace_id: null });
+    expect(tabs().queryByRole("button", { name: "Trip budget" })).toBeNull();
+    expect(tabs().getByRole("button", { name: "Regex for logs" }).getAttribute("aria-current")).toBe("page");
+    await t.feedEvent("session.removed", { session_id: "c1", workspace_id: null });
+    expect(tabs().getByRole("button", { name: "New chat", current: "page" })).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("starts a chat with no workspace, and opens it as a tab", async () => {
+    const { t, controller } = await inChats();
+    t.handlers["session.start"] = () => ({ session_id: "c9" });
+    fireEvent.change(screen.getByPlaceholderText(/^Describe the task/), { target: { value: "Explain this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "session.start")!.params).not.toHaveProperty("workspace_id");
+    await t.feedEvent("session.changed", { session: chat("c9", { title: "Explain this", updated_at: today() }) });
+    expect(tabs().getByRole("button", { name: "Explain this" }).getAttribute("aria-current")).toBe("page");
+    controller.dispose();
+  });
+
+  it("has ⌘N for a new chat, ⌘W to close a tab and ⌘1 to go to the first", async () => {
+    const { controller } = await inChats();
+    pick("Trip budget");
+    pick("Regex for logs");
+    fireEvent.keyDown(window, { key: "1", code: "Digit1", metaKey: true });
+    expect(tabs().getByRole("button", { name: "Trip budget" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(window, { key: "n", code: "KeyN", metaKey: true });
+    expect(tabs().getByRole("button", { name: "New chat", current: "page" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "2", code: "Digit2", metaKey: true });
+    fireEvent.keyDown(window, { key: "w", code: "KeyW", metaKey: true });
+    expect(tabs().queryByRole("button", { name: "Regex for logs" })).toBeNull();
+    controller.dispose();
+  });
+
+  it("opens ⌥⌘N's new chat from Workspaces, in Chats", async () => {
+    const { controller } = await mount();
+    expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(window, { key: "˜", code: "KeyN", metaKey: true, altKey: true });
+    expect(radio("Chats").getAttribute("aria-checked")).toBe("true");
+    expect(tabs().getByRole("button", { name: "New chat", current: "page" })).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("shows the Browser from a button in the bar, as a column beside the chat", async () => {
+    const { t, controller } = await inChats();
+    t.handlers["browser.tabs.list"] = () => [];
+    const button = tabs().getByRole("button", { name: /^Browser/ });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("complementary", { name: "Browser" })).toBeNull();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("complementary", { name: "Browser" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
+    expect(screen.queryByRole("complementary", { name: "Browser" })).toBeNull();
     controller.dispose();
   });
 });
