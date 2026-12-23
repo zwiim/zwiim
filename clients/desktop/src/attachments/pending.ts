@@ -1,8 +1,8 @@
-import { checkAttachments } from "@zwiim/sdk";
+import { checkAttachments, type AttachmentTarget } from "@zwiim/sdk";
 
 /**
  * A file chosen for the next message. It uploads when the message is sent;
- * once uploaded to a workspace it is not uploaded there again.
+ * once uploaded to a workspace (or a free session) it is not uploaded there again.
  */
 export interface PendingFile {
   id: string;
@@ -11,7 +11,7 @@ export interface PendingFile {
   mime_type: string;
   file: Blob;
   status: "ready" | "uploading" | "uploaded" | "failed";
-  /** Set once uploaded, with the workspace it went to. */
+  /** Set once uploaded, with where it went (`uploadKey`: a workspace, or a free session). */
   attachment_id?: string;
   workspace_id?: string;
   /** Why the last upload failed. */
@@ -70,7 +70,12 @@ export function pendingReducer(state: PendingState, action: PendingAction): Pend
   }
 }
 
-/** Whether `file` still needs uploading to `workspace_id`. */
-export function needsUpload(file: PendingFile, workspace_id: string): boolean {
-  return file.status !== "uploaded" || file.workspace_id !== workspace_id;
+/** What names where a file went: the workspace's id, or `session:` and a free session's. */
+export function uploadKey(to: AttachmentTarget): string {
+  return typeof to === "string" ? to : `session:${to.session_id}`;
+}
+
+/** Whether `file` still needs uploading to `to`. */
+export function needsUpload(file: PendingFile, to: AttachmentTarget): boolean {
+  return file.status !== "uploaded" || file.workspace_id !== uploadKey(to);
 }

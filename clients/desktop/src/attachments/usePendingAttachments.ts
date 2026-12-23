@@ -1,7 +1,7 @@
 import { useCallback, useReducer, useRef } from "react";
-import { hasCapability, uploadAttachment, type PromptBlock } from "@zwiim/sdk";
+import { hasCapability, uploadAttachment, type AttachmentTarget, type PromptBlock } from "@zwiim/sdk";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
-import { needsUpload, pendingReducer, type PendingFile } from "./pending";
+import { needsUpload, pendingReducer, uploadKey, type PendingFile } from "./pending";
 
 /** What to say when a send stopped because a file did not upload. */
 export const UPLOAD_FAILED_MESSAGE = "A file did not upload. Send again to retry it, or remove it.";
@@ -21,7 +21,7 @@ export function readBase64(file: Blob): Promise<string> {
 
 /**
  * The files chosen for the next message, and their upload into the workspace
- * the message goes to. `initial` are files already chosen, carried from another
+ * (or free session) the message goes to. `initial` are files already chosen, carried from another
  * composer. `enabled` is false against a Host without attachments.
  */
 export function usePendingAttachments(initial: PendingFile[] = []) {
@@ -47,22 +47,22 @@ export function usePendingAttachments(initial: PendingFile[] = []) {
   }, []);
 
   /**
-   * Upload what is not yet in `workspace_id`, one at a time (each may be
+   * Upload what is not yet in `to`, one at a time (each may be
    * 10 MB through a relay). The attachment blocks in order, or null when any
    * failed; those chips say so and the next send tries them again.
    */
   const upload = useCallback(
-    async (workspace_id: string): Promise<PromptBlock[] | null> => {
+    async (to: AttachmentTarget): Promise<PromptBlock[] | null> => {
       const ids: (string | null)[] = [];
       for (const f of current.current.files) {
-        if (!needsUpload(f, workspace_id)) {
+        if (!needsUpload(f, to)) {
           ids.push(f.attachment_id!);
           continue;
         }
         dispatch({ type: "uploading", id: f.id });
         try {
-          const up = await uploadAttachment(controller.client, workspace_id, f.name, await readBase64(f.file));
-          dispatch({ type: "uploaded", id: f.id, attachment_id: up.attachment_id, workspace_id });
+          const up = await uploadAttachment(controller.client, to, f.name, await readBase64(f.file));
+          dispatch({ type: "uploaded", id: f.id, attachment_id: up.attachment_id, workspace_id: uploadKey(to) });
           ids.push(up.attachment_id);
         } catch (e) {
           dispatch({ type: "failed", id: f.id, error: errorMessage(e) });

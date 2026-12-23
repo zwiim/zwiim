@@ -34,6 +34,7 @@ import {
   type AttachmentBlock,
   type AgentSummary,
   type AgentType,
+  type AttachmentTarget,
   type ChoiceOption,
   type ForkTarget,
   type HistoryTurn,
@@ -382,17 +383,17 @@ export function NewSessionControls({
   );
 }
 
-/** `session.start` for a new session's first message. */
+/** `session.start` for a new session's first message; with no `workspace_id` it is a free session. */
 export function startParams(
   picker: ReturnType<typeof useNewSessionAgent>,
-  workspace_id: string,
+  workspace_id: string | null,
   blocks: PromptBlock[],
   client_message_id: string,
 ): OpParams<"session.start"> | null {
   if (picker.agent === null) return null;
   const options = picker.start?.request ?? {};
   return {
-    workspace_id,
+    ...(workspace_id === null ? {} : { workspace_id }),
     agent: picker.agent,
     blocks,
     client_message_id,
@@ -412,12 +413,13 @@ interface AgentTerminal {
  * shown over the composer. Only for an agent the host installed, so its CLI
  * is there. A new command replaces the workspace's last one.
  */
-function useAgentTerminal(workspaceId: string, agent: AgentType | null | undefined): AgentTerminal | null {
+function useAgentTerminal(workspaceId: string | null, agent: AgentType | null | undefined): AgentTerminal | null {
   const controller = useController();
   const terminals = useContext(AgentTerminalsContext);
   const summary = useHost((s) => s.agents?.find((a) => a.agent === agent) ?? null);
   const offered = useHost((s) => hasCapability(s.connection.compat, "terminal.agent"));
-  if (!terminals || !offered || !summary?.adapter?.installed || summary.adapter.source !== "managed") return null;
+  // A free session has no workspace to open a terminal in.
+  if (!workspaceId || !terminals || !offered || !summary?.adapter?.installed || summary.adapter.source !== "managed") return null;
   return {
     agentName: summary.name,
     async run(command) {
@@ -435,7 +437,8 @@ function useAgentTerminal(workspaceId: string, agent: AgentType | null | undefin
 }
 
 export function SessionPanel(props: {
-  workspaceId: string;
+  /** Null: a free session, which has no workspace. */
+  workspaceId: string | null;
   sessionId: string | null;
   onSessionStarted(id: string): void;
   /** A session that may be in another workspace: a fork, or the one it came from. */
@@ -451,6 +454,7 @@ export function SessionPanel(props: {
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
   const root = useHost(
     (s) =>
+      props.workspaceId !== null &&
       hasCapability(s.connection.compat, "workspace.publish") &&
       s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.parent_workspace_id === null,
   );
@@ -471,7 +475,7 @@ export function SessionPanel(props: {
       );
     }
     return (
-      <NewSession key={`${props.workspaceId}/${props.newChat?.n ?? ""}`} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
+      <NewSession key={`${props.workspaceId ?? "free"}/${props.newChat?.n ?? ""}`} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
     );
   }
   return (
@@ -506,7 +510,7 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
   );
 }
 
-function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; seed: NewChatSeed | null; onStarted(id: string): void }) {
+function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string | null; seed: NewChatSeed | null; onStarted(id: string): void }) {
   const controller = useController();
   const online = useOnline();
   const offline = useHost((s) => offlinePlaceholder(s.connection, false));
@@ -527,9 +531,9 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
           <p className="text-muted-foreground text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
         )}
         {agents !== null && agent === null && !settingUp && <NoAgents />}
-        {agentName && workspace && (
+        {agentName && (workspace || workspaceId === null) && (
           <p className="text-muted-foreground text-ui" data-testid="new-session-hint">
-            Ask {agentName} anything in {workspace.alias ?? workspace.name}
+            Ask {agentName} anything{workspace && <> in {workspace.alias ?? workspace.name}</>}
           </p>
         )}
       </div>
@@ -548,7 +552,7 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
         onOptionKey={optionKeys.onKey}
         commands={picker.commands}
         terminal={terminal}
-        notice={<AgentTerminalCard workspaceId={workspaceId} />}
+        notice={workspaceId && <AgentTerminalCard workspaceId={workspaceId} />}
         onSend={async (blocks, client_message_id) => {
           const params = startParams(picker, workspaceId, blocks, client_message_id);
           if (params) onStarted(await controller.startSession(params));
@@ -584,7 +588,8 @@ function OpenSession({
   onOpenSession,
   onNewChat,
 }: {
-  workspaceId: string;
+  /** Null: a free session, which has no workspace. */
+  workspaceId: string | null;
   sessionId: string;
   removed: boolean;
   /** It ran in the repository folder: read-only, with Continue in place of the composer. */
@@ -602,14 +607,18 @@ function OpenSession({
   // Offline the message can still be written; it says why it can't go yet.
   const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const view = useHost((s) => s.sessions[sessionId]);
-  const summary = useHost((s) => s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId));
+  const summary = useHost((s) =>
+    (workspaceId === null ? s.freeSessions : s.sessionsByWorkspace[workspaceId])?.find((x) => x.session_id === sessionId),
+  );
+  // No workspace: no plan hand-off, retry, continue, revert or fork (the Host refuses them).
+  const free = workspaceId === null;
   const agentName = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? null);
-  const handOff = useHost((s) => hasCapability(s.connection.compat, "session.plan_hand_off"));
-  const canRetry = useHost((s) => hasCapability(s.connection.compat, "session.retry"));
+  const handOff = useHost((s) => !free && hasCapability(s.connection.compat, "session.plan_hand_off"));
+  const canRetry = useHost((s) => !free && hasCapability(s.connection.compat, "session.retry"));
   const planned = useHost((s) => hasCapability(s.connection.compat, "agent.progress"));
   const canFollowUp = useHost((s) => hasCapability(s.connection.compat, "session.follow_ups"));
   const canSteer = useHost((s) => hasCapability(s.connection.compat, "session.steer"));
-  const canFork = useHost((s) => offersFork(s.connection.compat));
+  const canFork = useHost((s) => !free && offersFork(s.connection.compat));
   const followUps = summary?.follow_ups ?? NO_FOLLOW_UPS;
   const compat = useHost((s) => s.connection.compat);
   // Before its agent announces them (or while it is away), the commands it
@@ -867,6 +876,7 @@ function OpenSession({
       root={root}
       archived={gone}
       cardShown={unreachable}
+      free={free}
       onOpenSession={onSessionStarted}
       onNotice={setPlanNotice}
     />
@@ -1029,7 +1039,7 @@ function OpenSession({
             )}
             {view?.forkedFrom && <ForkedFromRow from={view.forkedFrom} onOpenSession={onOpenSession} />}
             {empty &&
-              (view.forkedFrom ? (
+              (view.forkedFrom && workspaceId ? (
                 <ForkStart workspaceId={workspaceId} worktree={view.forkedFrom.worktree} />
               ) : (
                 <p className="text-muted-foreground py-10 text-center">No messages yet.</p>
@@ -1059,7 +1069,7 @@ function OpenSession({
                       turn={turns[i]!}
                       group={i !== runningEnd ? footers.get(i) : undefined}
                       fork={forks.get(i)}
-                      onRevert={removed ? undefined : askReset}
+                      onRevert={removed || free ? undefined : askReset}
                       revertDisabled={running || !online}
                       background={view?.background ?? null}
                       ended={i !== runningEnd}
@@ -1208,7 +1218,7 @@ function OpenSession({
           terminal={running ? null : terminal}
           notice={
             <>
-              <AgentTerminalCard workspaceId={workspaceId} />
+              {workspaceId && <AgentTerminalCard workspaceId={workspaceId} />}
               {steerQueued && (
                 <p className="text-muted-foreground text-xs" role="status" data-testid="steer-queued">
                   The agent could not take it mid-turn, so it waits in the queue.
@@ -1729,8 +1739,12 @@ const COMPOSER_TEXT = "text-body px-4 pt-3.5 pb-1";
  * toolbar the agent's options and send (or stop while it works).
  */
 function Composer(props: {
-  /** Where attached files are uploaded. */
-  workspaceId: string;
+  /**
+   * Where attached files are uploaded, and whose connectors show. Null: a free
+   * session, whose files go into the session itself (`handoffChat`) once it
+   * exists, so a landing before its first send takes none.
+   */
+  workspaceId: string | null;
   placeholder: string;
   /** What the message and its files start as. */
   initialDraft?: ComposerDraft;
@@ -1822,7 +1836,8 @@ function Composer(props: {
       putRef.current = null;
     };
   }, [putRef]);
-  const canAttach = attachments.enabled && !props.disabled && !props.offline && !sending;
+  const uploadTo: AttachmentTarget | null = props.workspaceId ?? (props.handoffChat ? { session_id: props.handoffChat } : null);
+  const canAttach = attachments.enabled && uploadTo !== null && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
   const delegation = useDelegationAgents();
   const mentionable = props.canDelegate === false ? null : delegation.agents;
@@ -1868,7 +1883,7 @@ function Composer(props: {
     setError(null);
     try {
       // Files go first; one that does not upload holds the message back.
-      const files = attaching ? await attachments.upload(props.workspaceId) : [];
+      const files = attaching && uploadTo ? await attachments.upload(uploadTo) : [];
       if (files === null) {
         setError(UPLOAD_FAILED_MESSAGE);
         return;
@@ -2062,12 +2077,12 @@ function Composer(props: {
             {props.leading}
             <div className="flex min-w-0 flex-1 items-center gap-0.5">{props.controls}</div>
             {props.tools}
-            <ConnectorsButton workspaceId={props.workspaceId} />
+            {props.workspaceId && <ConnectorsButton workspaceId={props.workspaceId} />}
             {attachments.enabled && (
               <Button
                 size="icon-sm"
                 variant="ghost"
-                title={`Attach files (${hint("attach")})`}
+                title={uploadTo ? `Attach files (${hint("attach")})` : "Files can be attached after the first message"}
                 aria-label="Attach files"
                 disabled={!canAttach || sending}
                 onClick={() => fileInput.current?.click()}

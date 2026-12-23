@@ -35,16 +35,19 @@ export function checkAttachments<T extends { name: string; size: number }>(
   return { accepted, errors };
 }
 
-/** Store one file in `workspace_id`; `data` is standard base64. */
+/** Where an upload is stored: a workspace's id, or a free session (it has no workspace). */
+export type AttachmentTarget = string | { session_id: string };
+
+/** Store one file in `to`; `data` is standard base64. */
 export function uploadAttachment(
   client: Pick<HostClient, "request">,
-  workspace_id: string,
+  to: AttachmentTarget,
   name: string,
   data: string,
 ): Promise<UploadedAttachment> {
   return client.request(
     "attachments.upload",
-    { workspace_id, name, data },
+    { ...(typeof to === "string" ? { workspace_id: to } : to), name, data },
     { timeoutMs: UPLOAD_TIMEOUT_MS },
   );
 }

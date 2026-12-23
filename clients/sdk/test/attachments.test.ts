@@ -72,4 +72,14 @@ describe("uploadAttachment", () => {
     expect(MUTATING_OPS.has("attachments.upload")).toBe(true);
     expect(CLIENT_CAPABILITIES).toContain("attachments");
   });
+
+  it("stores into a free session's folder when given its session", async () => {
+    const request = vi.fn().mockResolvedValue({ attachment_id: "k3F9a2Qx" });
+    await uploadAttachment({ request } as never, { session_id: "s1" }, "a.pdf", "QUJD");
+    expect(request).toHaveBeenCalledWith(
+      "attachments.upload",
+      { session_id: "s1", name: "a.pdf", data: "QUJD" },
+      { timeoutMs: UPLOAD_TIMEOUT_MS },
+    );
+  });
 });
