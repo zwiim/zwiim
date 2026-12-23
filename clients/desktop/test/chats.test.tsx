@@ -675,6 +675,18 @@ describe("the worktree behind the chats", () => {
     return m;
   }
 
+  it("switches back and forth without React saying its hooks changed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { controller } = await working();
+    for (let i = 0; i < 3; i++) {
+      fireEvent.click(radio("Chats"));
+      fireEvent.click(radio("Workspaces"));
+    }
+    expect(error.mock.calls.map((c) => String(c[0]))).toEqual([]);
+    error.mockRestore();
+    controller.dispose();
+  });
+
   it("keeps its commands (⌥⌘↓, stop the agent) off while Chats shows, and gives them back", async () => {
     const { controller } = await working();
     expect(commandEnabled("stop-agent")).toBe(true);
@@ -693,6 +705,13 @@ describe("the worktree behind the chats", () => {
 
 describe("saying what the chats do", () => {
   const said = () => screen.getByTestId("chat-announcement").textContent;
+
+  it("is outside the sidebar, so a collapsed one does not silence it", async () => {
+    const { controller } = await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    expect(screen.getByTestId("chat-announcement").closest("[inert], [aria-hidden='true']")).toBeNull();
+    controller.dispose();
+  });
 
   it("says a chat started working and replied, politely, in either view, and nothing for one just seen", async () => {
     const { t, controller } = await mount();

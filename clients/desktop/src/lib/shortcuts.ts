@@ -580,7 +580,8 @@ export function useShortcut(
   enabled = true,
 ): void {
   // A surface kept mounted but out of view (the worktree, behind the chats) turns its commands off.
-  enabled = enabled && useContext(ShortcutsOn);
+  const on = useContext(ShortcutsOn);
+  enabled = enabled && on;
   const ref = useRef<Subscription>({ run, enabled });
   ref.current = { run, enabled };
   useEffect(changed, [id, enabled]);

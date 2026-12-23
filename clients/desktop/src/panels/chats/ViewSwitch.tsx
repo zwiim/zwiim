@@ -4,7 +4,6 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { draggedChat, useDraggedChat } from "@/lib/chat-drag";
 import { useHost } from "@/lib/host-context";
 import type { SidebarView } from "@/lib/prefs";
-import { ChatAnnouncements } from "./ChatAnnouncements";
 
 const NAMES: Record<SidebarView, string> = { workspaces: "Workspaces", chats: "Chats" };
 
@@ -65,7 +64,6 @@ export function ViewSwitch({
       <p className="sr-only" aria-live="polite" aria-atomic data-testid="view-announcement">
         {said}
       </p>
-      <ChatAnnouncements />
     </>
   );
 }

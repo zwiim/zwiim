@@ -104,6 +104,7 @@ import { TerminalActionsContext, webAddress, type TerminalActions } from "@/pane
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import { CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
+import { ChatAnnouncements } from "@/panels/chats/ChatAnnouncements";
 import { ChatList } from "@/panels/chats/ChatList";
 import { ChatsCenter } from "@/panels/chats/ChatsCenter";
 import { MoveDialog } from "@/panels/chats/MoveDialog";
@@ -994,6 +995,8 @@ export function Workbench({
         </ShortcutsOn.Provider>
         </div>
       </SidebarFrame>
+      {/* Outside the sidebar, which a collapsed window hides from a screen reader. */}
+      {freeSessions && <ChatAnnouncements />}
       {settings && (
         <SettingsDialog
           bridge={bridge}
