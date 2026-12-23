@@ -9,7 +9,7 @@ the version; its store build numbers are listed under Compatibility.
 ## [Unreleased]
 
 ### Added
-- A session can run with no workspace (protocol only for now; no desktop or phone screen starts one yet): `session.start` without `workspace_id` runs the agent in a scratch folder of its own that the Host makes and removes with the session. Such a session can be sent to, resumed after a Host restart, listed and deleted; Git, files, terminal, plan hand-off, retry, continue, revert and fork refuse it with `free_session`.
+- A session can run with no workspace (protocol only for now; no desktop or phone screen starts one yet): `session.start` without `workspace_id` runs the agent in a scratch folder of its own that the Host makes and removes with the session. Such a session can be sent to, resumed after a Host restart, listed and deleted. It has no workspace, so files, Git and terminals cannot reach it; plan hand-off, retry, continue, revert and fork refuse it with `free_session`.
 
 ### Changed
 - None.
@@ -21,7 +21,7 @@ the version; its store build numbers are listed under Compatibility.
 - None.
 
 ### Compatibility
-- Protocol revision 69, capability `session.free`: `session.start`'s `workspace_id` is optional. `attachments.upload` takes `session_id` instead of `workspace_id` (exactly one) and stores into that session's folder. The host feed lists a free session in `session.changed` and the snapshot with `workspace_id: null`, and `session.removed` carries `workspace_id: null` for it; clients from before drop sessions with no workspace.
+- Protocol revision 69, capability `session.free`: `session.start`'s `workspace_id` is optional (absent or null starts a free session). `attachments.upload` takes `session_id` instead of `workspace_id` (exactly one) and stores into that session's folder. The host feed lists a free session in `session.changed` and the snapshot with `workspace_id: null`, and `session.removed` carries `workspace_id: null` for it; clients from before drop sessions with no workspace.
 
 ### Provider changes
 - None.

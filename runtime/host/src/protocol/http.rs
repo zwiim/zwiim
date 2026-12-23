@@ -2881,8 +2881,8 @@ fn prompt_blocks(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionStartParams {
-    /// Where the session runs. Absent: a free session, in a scratch folder of
-    /// its own, with no workspace.
+    /// Where the session runs. Absent or null: a free session, in a scratch
+    /// folder of its own, with no workspace.
     #[serde(default)]
     pub workspace_id: Option<String>,
     pub agent: AgentType,

@@ -1064,9 +1064,10 @@ use serde::{Deserialize, Serialize};
 ///
 /// 69 (free sessions): a session can run with no workspace. `session.start`
 /// without `workspace_id` makes a free session: the Host runs the agent in a
-/// scratch folder of its own, and the session has no files, Git, terminal,
-/// plan hand-off, retry, continue, revert or fork, which refuse with
-/// `free_session`. Its messages, history, options, stop and delete work as
+/// scratch folder of its own (`workspace_id` absent or null alike). The
+/// session has no workspace, so files, Git and terminals, which are addressed
+/// by `workspace_id`, cannot reach it; plan hand-off, retry, continue, revert
+/// and fork refuse it with `free_session`. Its messages, history, options, stop and delete work as
 /// for any session, and `session.send` resumes it. A first message cannot
 /// carry an attachment (the folder does not exist yet); later ones can.
 /// `attachments.upload` takes `session_id` instead of `workspace_id` (exactly
