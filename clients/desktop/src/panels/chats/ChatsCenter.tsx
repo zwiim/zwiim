@@ -42,6 +42,7 @@ export function ChatsCenter({
   onArrive,
   newChatAsks,
   onMove,
+  onOpenSession,
   panel,
   leading,
   strip,
@@ -65,6 +66,8 @@ export function ChatsCenter({
   newChatAsks: number;
   /** "Move to worktree…" for chat `id`. */
   onMove(id: string): void;
+  /** Open a session that may be in a worktree: where a moved chat went. */
+  onOpenSession(workspaceId: string | null, id: string): void;
   panel: ChatsPanel;
   /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
   leading?: React.ReactNode;
@@ -164,6 +167,7 @@ export function ChatsCenter({
             sessionId={chatId}
             onSessionStarted={onStarted}
             onNewChat={onNewChat}
+            onOpenSession={onOpenSession}
             newChat={seed}
             arrived={arrived}
             onArrive={onArrive}

@@ -1130,6 +1130,7 @@ export function Workbench({
             onArrive={setArrived}
             newChatAsks={newChatAsks}
             onMove={moveChat}
+            onOpenSession={openChatIn}
             onNewChat={(agent, request) => {
               selectChat(null);
               setNewChat({ workspaceId: null, agent, request });
@@ -1231,10 +1232,7 @@ export function Workbench({
                           setNewChat(null);
                           setSessionId(id);
                         }}
-                  onOpenSession={(wid, id) => {
-                    setWorkspaceId(wid);
-                    selectSession(id);
-                  }}
+                  onOpenSession={openChatIn}
                         onNewChat={(agent, request) => {
                           selectSession(null);
                           setNewChat({ workspaceId, agent, request });

@@ -77,6 +77,7 @@ import { ModelPicker } from "./ModelPicker";
 import { UnattendedBanner } from "./OptionsBar";
 import { RequestCard } from "./RequestCard";
 import { UnreachableCard } from "./UnreachableCard";
+import { MovedBanner } from "./chats/MovedBanner";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
 import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type ComposerDraft } from "./forkedDraft";
 import { PlanStrip } from "./PlanStrip";
@@ -453,7 +454,7 @@ export function SessionPanel(props: {
   arrived?: string | null;
   onArrive?(id: string | null): void;
   /** A session that may be in another workspace: a fork, or the one it came from. */
-  onOpenSession?(workspaceId: string, id: string): void;
+  onOpenSession?(workspaceId: string | null, id: string): void;
   /** A repository-folder session's Continue: a new worktree for its root. */
   onContinue?(): void;
   /** The model picker's "new chat with another agent": show a new session that starts with `agent` and `request`. */
@@ -662,7 +663,7 @@ function OpenSession({
   /** Its first message went from a landing: see `SessionPanel`'s `arrived`. */
   arrived: boolean;
   onArrived?(): void;
-  onOpenSession?(workspaceId: string, id: string): void;
+  onOpenSession?(workspaceId: string | null, id: string): void;
   onNewChat?(agent: string, request: OptionsRequest): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
@@ -682,6 +683,8 @@ function OpenSession({
   );
   // No workspace: no plan hand-off, retry, continue, revert or fork (the Host refuses them).
   const free = workspaceId === null;
+  // Where this chat went, from its open view, or from its summary until that has loaded.
+  const movedTo = free ? (view?.movedTo ?? summary?.moved_to ?? null) : null;
   const agentName = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? null);
   const handOff = useHost((s) => !free && hasCapability(s.connection.compat, "session.plan_hand_off"));
   const canRetry = useHost((s) => !free && hasCapability(s.connection.compat, "session.retry"));
@@ -1107,6 +1110,7 @@ function OpenSession({
                 <Loader2 className="size-3 animate-spin" /> Loading the conversation…
               </p>
             )}
+            {movedTo && <MovedBanner moved={movedTo} onOpen={onOpenSession} />}
             {view?.forkedFrom && <ForkedFromRow from={view.forkedFrom} onOpenSession={onOpenSession} />}
             {empty &&
               (view.forkedFrom && workspaceId ? (

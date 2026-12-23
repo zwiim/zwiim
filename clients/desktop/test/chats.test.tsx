@@ -924,6 +924,55 @@ describe("moving a chat into a worktree", () => {
     controller.dispose();
   });
 
+  const movedTo = { session_id: "n1", workspace_id: "a", title: "Trip budget" };
+
+  it("dims a chat that moved, with an arrow, and says where it went", async () => {
+    const { t, controller } = await chats();
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", moved_to: movedTo }) });
+    const row = within(screen.getByRole("navigation", { name: "Chats" })).getByRole("button", { name: /^Trip budget/ });
+    expect(row.className).toContain("text-muted-foreground");
+    expect(row.textContent).toContain("moved to repo · zwiim/a");
+    expect(row.querySelector("svg.lucide-move-up-right")).not.toBeNull();
+    controller.dispose();
+  });
+
+  it("says a chat moved, politely, once", async () => {
+    const { t, controller } = await chats();
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", moved_to: movedTo }) });
+    expect(screen.getByTestId("chat-announcement").textContent).toBe("Trip budget: moved to repo · zwiim/a");
+    controller.dispose();
+  });
+
+  it("shows where a moved chat went above it, with Open to go there", async () => {
+    const { t, controller } = await chats();
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", moved_to: movedTo }) });
+    await open();
+    const banner = screen.getByTestId("moved-banner");
+    expect(banner.textContent).toContain("Moved to repo · zwiim/a");
+    fireEvent.click(within(banner).getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true"));
+    expect(t.sent).toContainEqual(expect.objectContaining({ op: "session.subscribe", session_id: "n1" }));
+    controller.dispose();
+  });
+
+  it("links the new session back to the chat it came from", async () => {
+    const { t, controller } = await chats();
+    t.handlers["session.history"] = (p) => ({
+      session_id: p.session_id,
+      turns: [],
+      ...(p.session_id === "n1" ? { forked_from: { session_id: "c1", title: "Trip budget" } } : {}),
+    });
+    await t.feedEvent("session.changed", { session: chat("n1", { workspace_id: "a", title: "Trip budget" }) });
+    fireEvent.click(radio("Workspaces"));
+    await tick();
+    fireEvent.click(screen.getAllByRole("button", { name: /^a$|repo-a|zwiim\/a/ })[0]!);
+    await tick();
+    fireEvent.click(await screen.findByRole("button", { name: "Forked from Trip budget" }));
+    await waitFor(() => expect(radio("Chats").getAttribute("aria-checked")).toBe("true"));
+    expect(tabs().getByRole("button", { name: "Trip budget" }).getAttribute("aria-current")).toBe("page");
+    controller.dispose();
+  });
+
   it("opens the chat and the dialog from the row menu", async () => {
     const { controller } = await chats();
     fireEvent.click(screen.getByRole("button", { name: "More for Trip budget" }));

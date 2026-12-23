@@ -7,7 +7,7 @@ import { StatusMark } from "@/components/StatusMark";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/lib/host-context";
-import { useMoveBlocked } from "@/lib/move-chat";
+import { placeName, useMoveBlocked } from "@/lib/move-chat";
 import { pinnedChats, togglePinnedChat } from "@/lib/prefs";
 import { summaryState } from "@/lib/session-state";
 import { usePref } from "@/lib/use-pref";
@@ -158,6 +158,9 @@ function ChatRow({
   const title = chat.title || UNTITLED_CHAT;
   const state = summaryState(chat);
   const idle = state === "idle";
+  // A chat that moved stays, dimmed, with an arrow; the words say where.
+  const moved = chat.moved_to ?? null;
+  const place = useHost((s) => (moved ? placeName(moved.workspace_id, s.workspaces) : null));
   return (
     <div
       className={cn(
@@ -175,6 +178,7 @@ function ChatRow({
         className={cn(
           "rounded-control text-ui flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left",
           selected && "font-medium",
+          moved && "text-muted-foreground",
         )}
         aria-current={selected ? "true" : undefined}
         onClick={onOpen}
@@ -185,11 +189,17 @@ function ChatRow({
           }
         }}
       >
-        {chat.agent && <AgentIcon agent={chat.agent} name={agentName} size={16} />}
+        {chat.agent && (
+          <span className={cn("shrink-0", moved && "opacity-50")}>
+            <AgentIcon agent={chat.agent} name={agentName} size={16} />
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate" title={title}>
           {title}
         </span>
-        {idle ? (
+        {moved ? (
+          <MoveUpRight className="size-3.5 shrink-0" aria-hidden />
+        ) : idle ? (
           <span className="text-muted-foreground shrink-0 text-xs" aria-hidden>
             {chatTime(chat.updated_at)}
           </span>
@@ -197,7 +207,7 @@ function ChatRow({
           <StatusMark state={state} />
         )}
         {/* The words behind the short time, and the agent that works the chat. */}
-        <span className="sr-only">{`${agentName}${idle ? `, ${relativeTime(chat.updated_at)}` : ""}`}</span>
+        <span className="sr-only">{`${agentName}${moved ? `, moved to ${place}` : idle ? `, ${relativeTime(chat.updated_at)}` : ""}`}</span>
       </button>
       <Tooltip content="More">
         <button
