@@ -97,6 +97,12 @@ fn db_err(e: sea_orm::DbErr) -> AppCommandError {
     AppCommandError::from(DbError::from(e))
 }
 
+/// Whether `folder` is the hidden Chat folder of a free session, which has
+/// no workspace.
+pub(crate) fn is_free(folder: &crate::db::entities::folder::Model) -> bool {
+    folder.kind == crate::db::entities::folder::FolderKind::Chat
+}
+
 /// `session_id → Conversation row`. Only live (not soft-deleted) rows resolve;
 /// a restored row resolves again under the same `session_id`.
 pub async fn resolve(
@@ -739,7 +745,7 @@ pub(crate) async fn send_locked<L: AgentLauncher>(
     // between its busy check and this turn starting. Never resume in a removed
     // worktree, nor anywhere else instead of it.
     let (folder, _entered) = crate::workspace::begin_launch(&db.conn, row.folder_id).await?;
-    if folder.parent_id.is_none() {
+    if folder.parent_id.is_none() && !is_free(&folder) {
         return Err(ZwiimError::root_workspace());
     }
     let owed = crate::session_fork::prepare_message(db, connections, row, &mut blocks).await?;
@@ -2567,6 +2573,75 @@ pub(crate) mod orchestration_tests {
         assert!(Path::new(&folder.path).is_dir());
         assert_eq!(launcher.working_dirs.lock().unwrap()[0], folder.path);
         assert_eq!(launcher.commands_for("fake-conn-1"), ["prompt"]);
+    }
+
+    #[tokio::test]
+    async fn a_free_session_is_sent_to_and_resumed_in_its_chat_folder() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = started_free(&db, &mgr, &launcher, data.path()).await;
+        let dir = launcher.working_dirs.lock().unwrap()[0].clone();
+
+        finish_turn(&mgr, "fake-conn-1").await;
+        send(&db, &mgr, &launcher, &sid, text("again"), None)
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+        assert_eq!(launcher.commands_for("fake-conn-1"), ["prompt", "prompt"]);
+
+        // The agent is gone (idle sweep, crash, host restart): the next send
+        // resumes it by its external id, in the same scratch directory.
+        mgr.disconnect("fake-conn-1").await.unwrap();
+        let external_id = resolve(&db.conn, &sid).await.unwrap().external_id;
+        assert_eq!(external_id.as_deref(), Some("native-1"));
+        send(&db, &mgr, &launcher, &sid, text("back"), None)
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+        assert_eq!(launcher.resumed.lock().unwrap()[1], external_id);
+        assert_eq!(launcher.working_dirs.lock().unwrap()[1], dir);
+        assert_eq!(launcher.commands_for("fake-conn-2"), ["prompt"]);
+    }
+
+    #[tokio::test]
+    async fn a_session_in_a_root_workspace_is_still_refused() {
+        let db = fresh_in_memory_db().await;
+        let wid = workspace(&db).await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = start(
+            &db,
+            &mgr,
+            &launcher,
+            &wid,
+            AgentType::ClaudeCode,
+            text("hi"),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel};
+        let folder_id = resolve(&db.conn, &sid).await.unwrap().folder_id;
+        let mut folder = crate::db::entities::folder::Entity::find_by_id(folder_id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        folder.parent_id = Set(None);
+        folder.update(&db.conn).await.unwrap();
+        finish_turn(&mgr, "fake-conn-1").await;
+
+        let err = send(&db, &mgr, &launcher, &sid, text("again"), None)
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code, "root_workspace");
     }
 
     #[tokio::test]
