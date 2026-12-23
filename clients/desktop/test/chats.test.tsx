@@ -887,6 +887,43 @@ describe("moving a chat into a worktree", () => {
     controller.dispose();
   });
 
+  async function palette(text: string) {
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
+    await tick();
+    const box = within(screen.getByRole("dialog", { name: "Search or run a command" })).getByRole("combobox");
+    fireEvent.change(box, { target: { value: text } });
+    await tick();
+    return within(screen.getByRole("dialog", { name: "Search or run a command" }));
+  }
+
+  it("is a ⌘K row for the chat shown, and not for a new chat", async () => {
+    const { controller } = await chats();
+    let p = await palette("move chat");
+    expect(p.queryByRole("option", { name: /Move chat to worktree/ })).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await open();
+    p = await palette("move chat");
+    fireEvent.click(p.getByRole("option", { name: /Move chat to worktree…/ }));
+    await tick();
+    expect(dialog()).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("keeps the ⌘K row, aria-disabled and saying why, while the chat cannot move", async () => {
+    const { t, controller } = await chats();
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", live: true, status: "in_progress" }) });
+    await open();
+    const p = await palette("move chat");
+    const row = p.getByRole("option", { name: /Move chat to worktree…/ });
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.textContent).toContain("Unavailable: Wait for the agent to finish, then move it.");
+    fireEvent.click(row);
+    await tick();
+    expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Search or run a command" })).toBeTruthy();
+    controller.dispose();
+  });
+
   it("opens the chat and the dialog from the row menu", async () => {
     const { controller } = await chats();
     fireEvent.click(screen.getByRole("button", { name: "More for Trip budget" }));

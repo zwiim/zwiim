@@ -32,6 +32,7 @@ import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { filesHidden, filesIgnored, rememberAgentChoices } from "@/lib/prefs";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { sessionState, STATE_DOT, summaryState } from "@/lib/session-state";
+import { useMoveBlocked } from "@/lib/move-chat";
 import { commandEnabled, matchesCommand, runCommand, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
@@ -94,6 +95,7 @@ export function CommandPalette({
   onClose,
   onOpenChat,
   onOpenWorktree,
+  onMoveChat,
   onOpenFile,
   onAddFile,
   onOpenSetting,
@@ -112,6 +114,8 @@ export function CommandPalette({
   askChat: string | null;
   settings: Pick<SettingsContext, "bridge" | "remote" | "account" | "link" | "updateHint" | "workspaceId">;
   onClose(): void;
+  /** Move chat `sessionId` (one with no workspace) to a worktree. */
+  onMoveChat(sessionId: string): void;
   /** `workspaceId` is null for a chat with no workspace. */
   onOpenChat(workspaceId: string | null, sessionId: string): void;
   onOpenWorktree(workspaceId: string): void;
@@ -253,6 +257,10 @@ export function CommandPalette({
     : null;
 
   // While a chat with no workspace is shown, the chats that wait come before the worktrees'.
+  // The chat shown with no workspace can move; the row stays, saying why, when it cannot.
+  const shownFree = freeChats.find((c) => c.session_id === sessionId);
+  const moveBlockedNow = useMoveBlocked(shownFree ? sessionId : null);
+  const moveRow = shownFree && sessionId ? { sessionId, blocked: moveBlockedNow } : null;
   const waiting = needingYou(
     byWorkspace,
     workspaces,
@@ -294,7 +302,7 @@ export function CommandPalette({
       scope,
       query,
       {
-        actions: actionRows(query, commandEnabled, { model: modelLine, worktrees: worktrees.length > 1 }),
+        actions: actionRows(query, commandEnabled, { model: modelLine, worktrees: worktrees.length > 1 }, moveRow),
         chats: chatRows(query, chats),
         worktrees: worktreeRows(query, worktrees),
         files: fileRows(files, changed),
@@ -401,6 +409,9 @@ export function CommandPalette({
         return finish(() => onOpenSetting(r.target));
       case "review":
         return finish(() => onOpenReview?.());
+      case "move":
+        // Said, not done: it stays open on the row that says why.
+        return row.blocked ? undefined : finish(() => onMoveChat(r.sessionId));
       case "options":
         return row.current ? finish() : changeOptions(r.request);
       case "drill":
@@ -503,10 +514,12 @@ export function CommandPalette({
         id={optionId(row)}
         role="option"
         aria-selected={i === at}
+        aria-disabled={row.blocked ? true : undefined}
         className={cn(
           "text-ui flex min-h-10 cursor-default items-center gap-2.5 rounded-md px-2.5 py-1",
           "[&_mark]:bg-transparent [&_mark]:font-semibold [&_mark]:text-inherit",
           i === at && "bg-muted",
+          row.blocked && "opacity-60",
         )}
         onMouseMove={() => i !== at && setActive(i)}
         onMouseDown={(e) => e.preventDefault()}

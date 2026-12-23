@@ -1020,6 +1020,7 @@ export function Workbench({
           settings={{ bridge, remote, account, link: remote ? link : undefined, updateHint: updates.hint, workspaceId }}
           onClose={() => setPalette(null)}
           onOpenChat={openChatIn}
+          onMoveChat={moveChat}
           onOpenWorktree={(id) => {
             setView("workspaces");
             selectWorkspace(id);

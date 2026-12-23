@@ -7,6 +7,7 @@
 import type { ReactNode } from "react";
 import fuzzysort from "fuzzysort";
 import type { FoundFiles, OptionsRequest } from "@zwiim/sdk";
+import { MOVE_CHAT_LABEL } from "@/constants";
 import { SHORTCUTS, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { SessionState } from "@/lib/session-state";
 import type { SettingsTarget } from "@/settings/open";
@@ -34,6 +35,7 @@ export type RowRun =
   | { kind: "file"; path: string }
   | { kind: "setting"; target: SettingsTarget }
   | { kind: "review" }
+  | { kind: "move"; sessionId: string }
   | { kind: "options"; request: OptionsRequest }
   | { kind: "drill"; drill: Drill }
   | { kind: "ask" }
@@ -74,6 +76,8 @@ export interface Row {
   state?: SessionState;
   /** It waits on the person (the suggestion row). */
   need?: boolean;
+  /** Why the row does nothing now; it stays listed, `aria-disabled`, and says so. */
+  blocked?: string;
   run: RowRun;
 }
 
@@ -139,8 +143,20 @@ export function actionRows(
   query: string,
   enabled: (id: ShortcutId) => boolean,
   steps: { model: string | null; worktrees: boolean },
+  /** The chat shown with no workspace, and why it cannot move (null: it can): "Move chat to worktree…". */
+  move: { sessionId: string; blocked: string | null } | null = null,
 ): Row[] {
   const rows: Row[] = [];
+  if (move) {
+    rows.push({
+      key: "action:move",
+      title: MOVE_CHAT_LABEL,
+      subtitle: move.blocked ? `Unavailable: ${move.blocked}` : undefined,
+      icon: "worktree",
+      blocked: move.blocked ?? undefined,
+      run: { kind: "move", sessionId: move.sessionId },
+    });
+  }
   for (const s of SHORTCUTS) {
     if ((s.scope !== "app" && s.scope !== "composer") || UNLISTED(s.id) || !enabled(s.id)) continue;
     const drill = s.id === "model-picker" && steps.model !== null;

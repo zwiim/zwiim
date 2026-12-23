@@ -46,3 +46,6 @@ export const NO_WORKSPACE = "No workspace";
 
 /** What a chat's move says it is, in a button, a menu item, a palette row and a dialog. */
 export const MOVE_LABEL = "Move to worktree…";
+
+/** The palette's row for it. */
+export const MOVE_CHAT_LABEL = "Move chat to worktree…";
