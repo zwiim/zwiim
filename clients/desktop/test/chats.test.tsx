@@ -656,3 +656,22 @@ describe("the worktree behind the chats", () => {
     controller.dispose();
   });
 });
+
+describe("saying what the chats do", () => {
+  const said = () => screen.getByTestId("chat-announcement").textContent;
+
+  it("says a chat started working and replied, politely, in either view, and nothing for one just seen", async () => {
+    const { t, controller } = await mount();
+    const live = screen.getByTestId("chat-announcement");
+    expect(live.getAttribute("aria-live")).toBe("polite");
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget" }) });
+    expect(said()).toBe("");
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", live: true, status: "in_progress" }) });
+    expect(said()).toBe("Trip budget: working");
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", live: true, status: "pending_review" }) });
+    expect(said()).toBe("Trip budget: replied");
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", attention: "needs_you" }) });
+    expect(said()).toBe("Trip budget: waiting on you");
+    controller.dispose();
+  });
+});
