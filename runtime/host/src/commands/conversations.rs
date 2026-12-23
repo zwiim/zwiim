@@ -2067,7 +2067,7 @@ pub struct CreateChatDirResult {
 pub fn create_chat_dir_core(data_dir: &std::path::Path) -> Result<String, AppCommandError> {
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let unique = uuid::Uuid::new_v4().simple().to_string();
-    let dir = data_dir.join("chat-sessions").join(date).join(unique);
+    let dir = data_dir.join(crate::constants::CHAT_SESSIONS_DIR).join(date).join(unique);
     std::fs::create_dir_all(&dir).map_err(AppCommandError::io)?;
     Ok(dir.to_string_lossy().to_string())
 }
@@ -2096,7 +2096,7 @@ fn chat_dir_key(path: &std::path::Path) -> Option<(String, String)> {
 pub(crate) fn is_chat_scratch_dir(data_dir: &std::path::Path, path: &str) -> bool {
     use std::path::Component;
     std::path::Path::new(path)
-        .strip_prefix(data_dir.join("chat-sessions"))
+        .strip_prefix(data_dir.join(crate::constants::CHAT_SESSIONS_DIR))
         .is_ok_and(|rest| {
             let parts: Vec<_> = rest.components().collect();
             parts.len() == 2 && parts.iter().all(|c| matches!(c, Component::Normal(_)))
@@ -2163,7 +2163,7 @@ pub(crate) async fn gc_orphan_chat_dirs_core_with_threshold(
     stale: std::time::Duration,
 ) -> Result<usize, AppCommandError> {
     retire_chat_folders_without_a_conversation(conn, stale).await?;
-    let root = data_dir.join("chat-sessions");
+    let root = data_dir.join(crate::constants::CHAT_SESSIONS_DIR);
     if !root.is_dir() {
         return Ok(0);
     }
@@ -3451,7 +3451,7 @@ mod tests {
             "under data dir: {path}"
         );
         assert!(
-            path.contains("chat-sessions"),
+            path.contains(crate::constants::CHAT_SESSIONS_DIR),
             "date-grouped under chat-sessions: {path}"
         );
         // Two calls mint distinct directories (uuid segment).

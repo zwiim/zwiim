@@ -2648,7 +2648,7 @@ pub(crate) mod orchestration_tests {
             .unwrap();
         assert_eq!(folder.kind, crate::db::entities::folder::FolderKind::Chat);
         assert_eq!(folder.workspace_id, None);
-        assert!(Path::new(&folder.path).starts_with(data.path().join("chat-sessions")));
+        assert!(Path::new(&folder.path).starts_with(data.path().join(crate::constants::CHAT_SESSIONS_DIR)));
         assert!(Path::new(&folder.path).is_dir());
         assert_eq!(launcher.working_dirs.lock().unwrap()[0], folder.path);
         assert_eq!(launcher.commands_for("fake-conn-1"), ["prompt"]);
@@ -2800,7 +2800,7 @@ pub(crate) mod orchestration_tests {
             .await
             .unwrap();
         assert!(live.is_empty());
-        let scratch: Vec<_> = walk_dirs(&data.path().join("chat-sessions"));
+        let scratch: Vec<_> = walk_dirs(&data.path().join(crate::constants::CHAT_SESSIONS_DIR));
         assert!(scratch.is_empty(), "left {scratch:?}");
     }
 
