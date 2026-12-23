@@ -559,11 +559,15 @@ pub async fn start_free<L: AgentLauncher>(
     let preferred =
         crate::session_options::preferred_for_start(&db.conn, agent_type, options).await?;
     let dir = crate::commands::conversations::create_chat_dir_core(data_dir)?;
+    // Counted as starting by the directory's path, which no workspace shares,
+    // from before the folder row is made.
+    let starting = StartingGuard::new(&dir);
     match start_in_new_chat_folder(
         db,
         connections,
         launcher,
         &dir,
+        starting,
         agent_type,
         blocks,
         client_message_id,
@@ -587,6 +591,7 @@ async fn start_in_new_chat_folder<L: AgentLauncher>(
     connections: &ConnectionManager,
     launcher: &L,
     dir: &str,
+    starting: StartingGuard,
     agent_type: AgentType,
     blocks: Vec<PromptInputBlock>,
     client_message_id: Option<String>,
@@ -597,8 +602,6 @@ async fn start_in_new_chat_folder<L: AgentLauncher>(
         .await
         .map_err(|e| (None, AppCommandError::from(e).into()))?;
     let fail = |e: ZwiimError| (Some(chat.id), e);
-    // Counted as starting by the folder's path, which no workspace shares.
-    let starting = StartingGuard::new(dir);
     let (folder, launching) = crate::workspace::begin_launch(&db.conn, chat.id)
         .await
         .map_err(|e| fail(e.into()))?;

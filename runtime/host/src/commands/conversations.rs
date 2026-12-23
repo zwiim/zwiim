@@ -2122,6 +2122,37 @@ pub async fn gc_orphan_chat_dirs_core(
     gc_orphan_chat_dirs_core_with_threshold(conn, data_dir, CHAT_SCRATCH_STALE).await
 }
 
+/// Retire live Chat folders that no conversation lives in and that are older
+/// than `stale`: what a free start leaves when the Host stops between making
+/// the folder and its first session. The sweep then reclaims their directories.
+async fn retire_chat_folders_without_a_conversation(
+    conn: &sea_orm::DatabaseConnection,
+    stale: std::time::Duration,
+) -> Result<(), AppCommandError> {
+    use crate::db::entities::folder;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let used = sea_orm::sea_query::Query::select()
+        .column(conversation::Column::FolderId)
+        .from(conversation::Entity)
+        .and_where(conversation::Column::DeletedAt.is_null())
+        .to_owned();
+    let cutoff = chrono::Utc::now() - stale;
+    let empty = folder::Entity::find()
+        .filter(folder::Column::Kind.eq(FolderKind::Chat))
+        .filter(folder::Column::DeletedAt.is_null())
+        .filter(folder::Column::CreatedAt.lte(cutoff))
+        .filter(folder::Column::Id.not_in_subquery(used))
+        .all(conn)
+        .await
+        .map_err(|e| AppCommandError::from(crate::db::error::DbError::from(e)))?;
+    for chat in empty {
+        folder_service::soft_delete_folder(conn, chat.id)
+            .await
+            .map_err(AppCommandError::from)?;
+    }
+    Ok(())
+}
+
 /// [`gc_orphan_chat_dirs_core`] with the staleness threshold injected, for tests.
 /// A zero `stale` forces every dir to count as stale (deterministic, independent
 /// of clock/mtime resolution); the production entry point always passes
@@ -2131,6 +2162,7 @@ pub(crate) async fn gc_orphan_chat_dirs_core_with_threshold(
     data_dir: &std::path::Path,
     stale: std::time::Duration,
 ) -> Result<usize, AppCommandError> {
+    retire_chat_folders_without_a_conversation(conn, stale).await?;
     let root = data_dir.join("chat-sessions");
     if !root.is_dir() {
         return Ok(0);
@@ -3580,6 +3612,42 @@ mod tests {
             !std::path::Path::new(&res.folder.path).exists(),
             "post-delete scratch dir removed"
         );
+    }
+
+    #[tokio::test]
+    async fn gc_retires_a_chat_folder_no_conversation_lives_in() {
+        let db = fresh_in_memory_db().await;
+        let data_dir = tempfile::tempdir().expect("tempdir");
+        // A free start that was interrupted after making the folder.
+        let dir = create_chat_dir_core(data_dir.path()).expect("prepare dir");
+        folder_service::add_chat_folder(&db.conn, &dir)
+            .await
+            .expect("folder");
+
+        // Fresh: a start may be under way, so it is spared.
+        let removed = gc_orphan_chat_dirs_core_with_threshold(
+            &db.conn,
+            data_dir.path(),
+            std::time::Duration::from_secs(600),
+        )
+        .await
+        .expect("gc");
+        assert_eq!(removed, 0);
+        assert!(std::path::Path::new(&dir).is_dir());
+
+        let removed = gc_orphan_chat_dirs_core_with_threshold(
+            &db.conn,
+            data_dir.path(),
+            std::time::Duration::ZERO,
+        )
+        .await
+        .expect("gc");
+        assert_eq!(removed, 1, "the empty folder's directory is reclaimed");
+        assert!(!std::path::Path::new(&dir).exists());
+        assert!(folder_service::list_live_chat_folder_paths(&db.conn)
+            .await
+            .expect("live")
+            .is_empty());
     }
 
     #[tokio::test]
