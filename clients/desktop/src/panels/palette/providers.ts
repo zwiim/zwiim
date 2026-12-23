@@ -115,6 +115,7 @@ const UNLISTED = (id: ShortcutId) => id === "palette" || id.startsWith("tab-");
 const ACTION_ICON: Partial<Record<ShortcutId, RowIcon>> = {
   "new-session": "new",
   "new-chat": "chat",
+  "new-chat-anywhere": "chat",
   jump: "need",
   "show-review": "diff",
   "show-files": "file",

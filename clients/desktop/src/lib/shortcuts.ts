@@ -26,6 +26,9 @@ export type ShortcutId =
   | "zoom-reset"
   | "new-session"
   | "new-chat"
+  | "new-chat-anywhere"
+  | "show-workspaces"
+  | "show-chats"
   | "close-tab"
   | "reopen-tab"
   | `tab-${TabNumber}`
@@ -149,10 +152,31 @@ export const SHORTCUTS: readonly Shortcut[] = [
   {
     id: "new-chat",
     combo: "Mod+T",
-    label: "New chat in this worktree",
+    label: "New tab",
     group: "Sessions and worktrees",
     scope: "app",
     note: "In the page: opens a tab",
+  },
+  {
+    id: "new-chat-anywhere",
+    combo: "Mod+Alt+N",
+    label: "New chat",
+    group: "Sessions and worktrees",
+    scope: "app",
+  },
+  {
+    id: "show-workspaces",
+    combo: "Mod+Alt+1",
+    label: "Show Workspaces",
+    group: "Sessions and worktrees",
+    scope: "app",
+  },
+  {
+    id: "show-chats",
+    combo: "Mod+Alt+2",
+    label: "Show Chats",
+    group: "Sessions and worktrees",
+    scope: "app",
   },
   {
     id: "close-tab",
@@ -613,12 +637,14 @@ export const APP_MENU: readonly ShortcutId[] = ["settings"];
 
 /** The menus of the macOS menu bar, in order, after the app menu and Edit. "-" is a separator. */
 export const MENU_BAR: readonly { title: string; items: readonly (ShortcutId | "-")[] }[] = [
-  { title: "File", items: ["new-session", "new-chat", "-", "close-tab", "reopen-tab"] },
+  { title: "File", items: ["new-session", "new-chat-anywhere", "new-chat", "-", "close-tab", "reopen-tab"] },
   {
     title: "View",
     items: [
       "palette",
       "-",
+      "show-workspaces",
+      "show-chats",
       "toggle-sidebar",
       "toggle-panel",
       "show-files",
