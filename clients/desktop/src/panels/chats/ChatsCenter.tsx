@@ -15,6 +15,9 @@ import { BrowserPanel } from "@/panels/BrowserPanel";
 import { TAB_SHORTCUTS, tabClass, tabClose } from "@/panels/center/tabs";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 
+/** The name of the chats' tab strip. */
+export const OPEN_CHATS = "Open chats";
+
 /** What `ChatsCenter` shows the Browser in: docked beside the chat, or a drawer over it (`shellMode`). */
 export interface ChatsPanel {
   mode: PanelMode;
@@ -36,6 +39,7 @@ export function ChatsCenter({
   onNewChat,
   arrived,
   onArrive,
+  newChatAsks,
   panel,
   leading,
   strip,
@@ -55,6 +59,8 @@ export function ChatsCenter({
   /** See `SessionPanel`'s `arrived`. */
   arrived: string | null;
   onArrive(id: string | null): void;
+  /** Counts each ask for a new chat; the landing shown already takes focus again. */
+  newChatAsks: number;
   panel: ChatsPanel;
   /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
   leading?: React.ReactNode;
@@ -64,6 +70,15 @@ export function ChatsCenter({
   shortcuts: boolean;
 }) {
   const [browser, setBrowser] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const asked = useRef(newChatAsks);
+  useEffect(() => {
+    if (asked.current === newChatAsks) return;
+    asked.current = newChatAsks;
+    // After the landing, if the ask made one, has drawn.
+    const frame = requestAnimationFrame(() => body.current?.querySelector("textarea")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [newChatAsks]);
   const drafting = chatId === null;
   // The shown tab scrolls into view: a shortcut or a new chat can pick one past the strip's edge.
   const bar = useRef<HTMLElement>(null);
@@ -113,7 +128,7 @@ export function ChatsCenter({
 
   return (
     <>
-      <nav ref={bar} className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2" aria-label="Open chats">
+      <nav ref={bar} className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2" aria-label={OPEN_CHATS}>
         {leading}
         {tabs.map((id) => (
           <ChatTab key={id} id={id} selected={chatId === id} onSelect={() => onSelect(id)} onClose={() => onClose(id)} />
@@ -139,7 +154,7 @@ export function ChatsCenter({
       </nav>
       {strip}
       <div className="flex min-h-0 flex-1">
-        <div className="relative min-h-0 min-w-0 flex-1">
+        <div ref={body} className="relative min-h-0 min-w-0 flex-1">
           <SessionPanel
             workspaceId={null}
             sessionId={chatId}

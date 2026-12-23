@@ -28,6 +28,9 @@ export const docKey = (d: OpenDoc) => d.id;
 
 const NO_SESSIONS: SessionSummary[] = [];
 
+/** The name of a worktree's tab strip, where focus goes after a delete. */
+const OPEN_TABS = "Open tabs";
+
 /** The center tab of a worktree's terminals, beside its files' (whose keys are uuids). */
 export const TERMINAL_TAB = "terminal";
 
@@ -282,7 +285,7 @@ export function SessionTab({
  * The delete confirm: `ask` opens it for a session under `anchor`, `confirm` is what to render. It stays mounted
  * through its exit, showing the session it asked about; `onDeleted` runs once the Host has deleted it.
  */
-export function useDeleteSession(onDeleted: (id: string) => void) {
+export function useDeleteSession(onDeleted: (id: string) => void, tabs = OPEN_TABS) {
   const [deleting, setDeleting] = useState<{ session: SessionSummary; anchor: DOMRect } | null>(null);
   const presence = usePresence(deleting !== null);
   const last = useRef(deleting);
@@ -296,6 +299,7 @@ export function useDeleteSession(onDeleted: (id: string) => void) {
         session={confirming.session}
         anchor={confirming.anchor}
         state={presence.state}
+        tabs={tabs}
         onClose={() => setDeleting(null)}
         onDeleted={() => {
           setDeleting(null);
@@ -314,12 +318,15 @@ export function DeleteSession({
   session,
   anchor,
   state,
+  tabs = OPEN_TABS,
   onClose,
   onDeleted,
 }: {
   session: SessionSummary;
   anchor: DOMRect;
   state: "open" | "closed";
+  /** The tab strip focus goes to once what opened this is gone. */
+  tabs?: string;
   onClose(): void;
   onDeleted(): void;
 }) {
@@ -337,9 +344,9 @@ export function DeleteSession({
     if (open) return;
     const back = opener?.isConnected
       ? opener
-      : document.querySelector<HTMLElement>('nav[aria-label="Open tabs"] [aria-current="page"]');
+      : document.querySelector<HTMLElement>(`nav[aria-label="${tabs}"] [aria-current="page"]`);
     back?.focus({ preventScroll: true });
-  }, [open, opener]);
+  }, [open, opener, tabs]);
 
   useEffect(() => {
     if (!open) return;

@@ -13,6 +13,7 @@ import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/panels/git/status";
 import { useDeleteSession } from "@/panels/center/tabs";
+import { OPEN_CHATS } from "./ChatsCenter";
 import { HOVER_ACTION } from "@/panels/Sidebar";
 import { chatTime, groupChats } from "./groups";
 
@@ -43,7 +44,7 @@ export function ChatList({
   const deleting = useDeleteSession((id) => {
     if (hostId && pins.split("\n").includes(id)) togglePinnedChat(hostId, id);
     onDeleted(id);
-  });
+  }, OPEN_CHATS);
 
   if (chats.length === 0) {
     return <p className="text-muted-foreground px-2 text-xs">No chats yet. Start one with New chat.</p>;

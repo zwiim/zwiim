@@ -392,6 +392,8 @@ export function Workbench({
   const [chatId, setChatId] = useState<string | null>(null);
   /** The session a landing's first message just started, for its thread to dock its composer once (SessionPanel). */
   const [arrived, setArrived] = useState<string | null>(null);
+  /** Each ask for a new chat, so the landing already shown takes focus again. */
+  const [newChatAsks, setNewChatAsks] = useState(0);
   const windowWidth = useWindowWidth();
   const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
@@ -579,6 +581,7 @@ export function Workbench({
   function selectChat(id: string | null) {
     leaveSideDrawer();
     setNewChat(null);
+    if (!id) setNewChatAsks((n) => n + 1);
     if (id) setChatTabs((all) => (all.includes(id) ? all : [...all, id]));
     setChatId(id);
   }
@@ -1101,6 +1104,7 @@ export function Workbench({
             seed={newChat?.workspaceId === null ? newChat : null}
             arrived={arrived}
             onArrive={setArrived}
+            newChatAsks={newChatAsks}
             onNewChat={(agent, request) => {
               selectChat(null);
               setNewChat({ workspaceId: null, agent, request });

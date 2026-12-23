@@ -287,6 +287,13 @@ describe("the sidebar's chat list", () => {
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Delete session" })).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(t.calls.find((c) => c.op === "session.delete")?.params).toEqual({ session_id: "c2" }));
     await waitFor(() => expect(pinnedChats("h1")).toEqual([]));
+    // The row goes with the Host's word; focus lands on the chat tab strip, not on nothing or the hidden worktree's.
+    await t.feedEvent("session.removed", { session_id: "c2", workspace_id: null });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(screen.getByRole("navigation", { name: "Open chats" })).getByRole("button", { name: "New chat", current: "page" }),
+      ),
+    );
     controller.dispose();
   });
 });
@@ -324,6 +331,17 @@ describe("the chats in the middle", () => {
     fireEvent.click(radio("Workspaces"));
     expect(screen.getByTestId("workspace-panel").closest(".hidden")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Open tabs" }).closest(".hidden")).toBeNull();
+    controller.dispose();
+  });
+
+  it("puts the cursor in the composer when New chat is asked for on the landing already shown", async () => {
+    const { controller } = await inChats();
+    const box = () =>
+      screen.getAllByPlaceholderText(/^Describe the task/).find((el) => !el.closest(".hidden")) as HTMLTextAreaElement;
+    box().blur();
+    expect(document.activeElement).not.toBe(box());
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Open chats" })).getByRole("button", { name: "New chat", current: false }));
+    await waitFor(() => expect(document.activeElement).toBe(box()));
     controller.dispose();
   });
 
