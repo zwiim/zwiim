@@ -44,8 +44,8 @@ export function ChatsCenter({
   tabs: readonly string[];
   onSelect(id: string | null): void;
   onClose(id: string): void;
-  /** A new chat's first message went: it is open now. */
-  onStarted(id: string): void;
+  /** A new chat's first message went: it is open now, or, with the worktree it was started in, a session there. */
+  onStarted(id: string, workspaceId?: string): void;
   /** What a new chat starts with, from the model picker's "new chat with another agent". */
   seed: NewChatSeed | null;
   onNewChat(agent: string, request: OptionsRequest): void;

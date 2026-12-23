@@ -57,7 +57,7 @@ describe("a session with no workspace", () => {
     const t = new FakeTransport();
     t.handlers["session.start"] = () => ({ session_id: "f1" });
     const { controller, started } = await mount(t, null);
-    expect(screen.getByTestId("new-session-hint").textContent).toBe("Ask Claude Code anything");
+    expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeTruthy();
     expect(attachButton().disabled).toBe(true);
     expect(attachButton().title).toBe("Files can be attached after the first message");
     expect(screen.queryByLabelText(/^Connectors/)).toBeNull();

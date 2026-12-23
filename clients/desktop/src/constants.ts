@@ -35,3 +35,6 @@ export const WAITING_LABEL = "Waiting on you";
 
 /** How long the landing fades before the first send starts the session; matches `--animate-landing-out`. */
 export const LANDING_OUT_MS = 140;
+
+/** How many worktrees "Where it runs" lists, the ones worked in last. */
+export const RECENT_WORKTREES = 6;

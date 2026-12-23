@@ -54,6 +54,7 @@ import {
   waitingTranscript,
 } from "@zwiim/sdk";
 import { PendingAttachments, TranscriptChip } from "@/attachments/AttachmentChip";
+import { CHAT_STARTERS, CHATS_HEADING, CHATS_SUB, WORKTREE_STARTERS, WORKTREE_SUB } from "@/constants";
 import { RevertDialog } from "@/components/RevertDialog";
 import { pastedFiles } from "@/attachments/long-paste";
 import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/usePendingAttachments";
@@ -90,6 +91,8 @@ import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
 import { ConnectorsButton } from "./connectors/ConnectorsButton";
+import { LandingHeading, Starters, WherePicker, WorktreeChip } from "./Landing";
+import { worktreeLabel } from "./Sidebar";
 import {
   BackgroundWaiting,
   carriedBlocks,
@@ -440,7 +443,8 @@ export function SessionPanel(props: {
   /** Null: a free session, which has no workspace. */
   workspaceId: string | null;
   sessionId: string | null;
-  onSessionStarted(id: string): void;
+  /** A session started or handed off; `workspaceId` is the worktree a new chat was started in, when it was given one. */
+  onSessionStarted(id: string, workspaceId?: string): void;
   /** A session that may be in another workspace: a fork, or the one it came from. */
   onOpenSession?(workspaceId: string, id: string): void;
   /** A repository-folder session's Continue: a new worktree for its root. */
@@ -510,37 +514,54 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
   );
 }
 
-function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string | null; seed: NewChatSeed | null; onStarted(id: string): void }) {
+function NewSession({
+  workspaceId,
+  seed,
+  onStarted,
+}: {
+  /** Null: a new chat, which can pick a worktree to run in before its first message. */
+  workspaceId: string | null;
+  seed: NewChatSeed | null;
+  onStarted(id: string, workspaceId?: string): void;
+}) {
   const controller = useController();
   const online = useOnline();
   const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId) ?? null);
   const picker = useNewSessionAgent(seed);
   const { agents, agent, start, settingUp } = picker;
-  const terminal = useAgentTerminal(workspaceId, agent);
-  const agentName = agents?.find((a) => a.agent === agent)?.name ?? null;
+  // A new chat starts with no place, never the last one's; picking a worktree makes it a regular session there.
+  const [where, setWhere] = useState<string | null>(null);
+  const place = workspaceId ?? where;
+  const terminal = useAgentTerminal(place, agent);
   const optionKeys = useOptionKeys(start?.shown ?? null, null, agent, picker.pick, () => {});
+  // A starter replaces what is in the composer; each pick is a new `n`.
+  const [fill, setFill] = useState<{ text: string; n: number } | null>(null);
   // The palette and the menu bar open the picker too (the composer reads ⌘. itself).
   useShortcut("model-picker", () => optionKeys.handle.current?.toggle(), agent !== null);
+  const chat = workspaceId === null;
+  const name = workspace ? (workspace.parent_workspace_id === null ? (workspace.alias ?? workspace.name) : worktreeLabel(workspace)) : null;
   return (
-    <div className="flex h-full flex-col">
-      {/* Nothing to say until the person types: one muted line above the composer, no title block. */}
-      <div className="flex flex-1 flex-col items-center justify-end gap-2 px-6 pb-3 text-center">
-        {agents === null && <p className="text-muted-foreground text-xs">Checking which agents this host can run…</p>}
-        {agents !== null && agent === null && settingUp && (
-          <p className="text-muted-foreground text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
-        )}
-        {agents !== null && agent === null && !settingUp && <NoAgents />}
-        {agentName && (workspace || workspaceId === null) && (
-          <p className="text-muted-foreground text-ui" data-testid="new-session-hint">
-            Ask {agentName} anything{workspace && <> in {workspace.alias ?? workspace.name}</>}
-          </p>
-        )}
-      </div>
+    <div className="flex h-full flex-col justify-center pb-24" data-testid="landing">
+      <LandingHeading
+        title={chat ? CHATS_HEADING : <>New session in <span className="font-mono text-xl">{name}</span></>}
+        sub={chat ? CHATS_SUB : WORKTREE_SUB}
+      />
+      {agents === null && <p className="text-muted-foreground px-6 pb-2 text-center text-xs">Checking which agents this host can run…</p>}
+      {agents !== null && agent === null && settingUp && (
+        <p className="text-muted-foreground px-6 pb-2 text-center text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
+      )}
+      {agents !== null && agent === null && !settingUp && (
+        <div className="flex justify-center px-6 pb-2">
+          <NoAgents />
+        </div>
+      )}
       <Composer
-        workspaceId={workspaceId}
+        workspaceId={place}
+        landing
+        fill={fill}
         initialDraft={seed?.text ? { text: seed.text, files: [] } : undefined}
-        autoFocus={!!seed?.text}
+        autoFocus={chat || !!seed?.text}
         placeholder={offline ?? "Describe the task. Ask for a task list to track progress"}
         disabled={agent === null && !settingUp}
         offline={!online}
@@ -548,15 +569,24 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string | nu
         heldGoes={picker.heldGoes}
         unattended={start?.shown.mode?.current === "unattended"}
         banner={start && <UnattendedBanner options={start.shown} disabled={!online} onChange={picker.pick} />}
+        leading={chat ? <WherePicker value={where} onChange={setWhere} disabled={!online} /> : name && <WorktreeChip name={name} />}
         controls={<NewSessionControls picker={picker} disabled={!online} handle={optionKeys.handle} />}
         onOptionKey={optionKeys.onKey}
         commands={picker.commands}
         terminal={terminal}
-        notice={workspaceId && <AgentTerminalCard workspaceId={workspaceId} />}
+        notice={place && <AgentTerminalCard workspaceId={place} />}
         onSend={async (blocks, client_message_id) => {
-          const params = startParams(picker, workspaceId, blocks, client_message_id);
-          if (params) onStarted(await controller.startSession(params));
+          const params = startParams(picker, place, blocks, client_message_id);
+          if (!params) return;
+          const id = await controller.startSession(params);
+          if (where) onStarted(id, where);
+          else onStarted(id);
         }}
+      />
+      <Starters
+        label="Starters"
+        starters={chat ? CHAT_STARTERS : WORKTREE_STARTERS}
+        onPick={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))}
       />
     </div>
   );
@@ -1750,6 +1780,10 @@ function Composer(props: {
   initialDraft?: ComposerDraft;
   /** The message box takes focus once shown (a task handed over from the palette). */
   autoFocus?: boolean;
+  /** On a landing, in the middle of the page: the box is three lines tall to start. */
+  landing?: boolean;
+  /** Replaces the message with `text` and focuses the box; each new `n` does it again (a starter). */
+  fill?: { text: string; n: number } | null;
   /** Kept up to date with the message and its files, for the panel to read. */
   draftRef?: React.RefObject<ComposerDraft>;
   /** Set to what adds text to the message, after what is written (an MCP App's message). */
@@ -1836,6 +1870,19 @@ function Composer(props: {
       putRef.current = null;
     };
   }, [putRef]);
+  const fillN = props.fill?.n ?? 0;
+  useEffect(() => {
+    const filled = props.fill?.text;
+    if (!fillN || filled === undefined) return;
+    setText(filled);
+    // With the caret after it, once the box shows it.
+    const frame = requestAnimationFrame(() => {
+      area.current?.focus();
+      area.current?.setSelectionRange(filled.length, filled.length);
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fillN]);
   const uploadTo: AttachmentTarget | null = props.workspaceId ?? (props.handoffChat ? { session_id: props.handoffChat } : null);
   const canAttach = attachments.enabled && uploadTo !== null && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
@@ -2017,7 +2064,8 @@ function Composer(props: {
             autoFocus={props.autoFocus}
             // The composer's ring shows its focus.
             className={cn(
-              "placeholder:text-muted-foreground relative block max-h-60 min-h-12 w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed",
+              "placeholder:text-muted-foreground relative block max-h-60 w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed",
+              props.landing ? "min-h-16" : "min-h-12",
               COMPOSER_TEXT,
               colored && "caret-foreground text-transparent",
             )}

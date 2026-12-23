@@ -256,15 +256,19 @@ describe("agent picker", () => {
     c.dispose();
   });
 
-  it("hints at what to ask above the composer, with no title block", async () => {
+  it("heads a new session with the worktree it runs in, and starters that fill the composer", async () => {
     const t = new FakeTransport();
     t.handlers["workspace.list"] = () => [{ ...ws("w1"), kind: "worktree", parent_workspace_id: "r1" }, ws("r1")];
     t.handlers["agent.list"] = () => [
       { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", default: true, options: { model: null, effort: null, mode: null } },
     ];
     const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
-    expect(screen.getByText("Ask Claude Code anything in repo-w1")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "New session in main" })).toBeTruthy();
+    expect(screen.getByTitle("Runs in this worktree").textContent).toBe("main");
     expect(screen.queryByText("Start a session")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix failing tests" }));
+    await tick();
+    expect(box().value).toBe("Run the tests and fix what fails.");
     c.dispose();
   });
 
@@ -900,7 +904,7 @@ describe("workbench", () => {
     expect(screen.queryByTestId("connection-status")).toBeNull();
     // A session starts in a worktree: its row's +, and the tab bar's, as ⌘N does. The sidebar has no button of its own.
     expect(sidebar.queryByRole("button", { name: "New session" })).toBeNull();
-    fireEvent.click(screen.getByText("repo-w1"));
+    fireEvent.click(sidebar.getByText("repo-w1"));
     await tick();
     expect(within(screen.getByRole("navigation", { name: "Open tabs" })).queryByText("old task")).toBeNull();
     fireEvent.click(sidebar.getByRole("button", { name: "New session in repo-w2" }));

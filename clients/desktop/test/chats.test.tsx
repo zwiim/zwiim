@@ -6,6 +6,7 @@ import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { pinnedChats, sidebarView } from "@/lib/prefs";
 import { chatTime, groupChats } from "@/panels/chats/groups";
+import { recentWorktrees } from "@/panels/Landing";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 // jsdom cannot render xterm; only the terminal list matters here.
@@ -62,14 +63,14 @@ const chat = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =
 });
 
 /** A Host with one workspace; `free` is whether it starts sessions with no workspace. */
-async function mount(options: { free?: boolean; legacy?: boolean } = {}) {
+async function mount(options: { free?: boolean; legacy?: boolean; workspaces?: WorkspaceInfo[] } = {}) {
   const t = new FakeTransport();
   // `legacy`: a Host from before publishing, which shows its first workspace as it is.
   const capabilities = CLIENT_CAPABILITIES.filter(
     (c) => (options.free !== false || c !== "session.free") && (!options.legacy || c !== "workspace.publish"),
   );
   t.handlers["host.hello"] = () => hostHello({ capabilities });
-  t.handlers["workspace.list"] = () => [repo];
+  t.handlers["workspace.list"] = () => options.workspaces ?? [repo];
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
   client.start();
@@ -294,7 +295,7 @@ describe("the chats in the middle", () => {
   const pick = (title: string) =>
     fireEvent.click(within(screen.getByRole("navigation", { name: "Chats" })).getByRole("button", { name: new RegExp(`^${title}`) }));
 
-  async function inChats(options: { legacy?: boolean } = {}) {
+  async function inChats(options: { legacy?: boolean; workspaces?: WorkspaceInfo[] } = {}) {
     window.localStorage.setItem("zwiim.desktop.sidebar-view", JSON.stringify("chats"));
     const m = await mount(options);
     for (const [id, title] of [["c1", "Regex for logs"], ["c2", "Trip budget"]] as const)
@@ -410,6 +411,120 @@ describe("the chats in the middle", () => {
     expect(screen.getByRole("complementary", { name: "Browser" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
     expect(screen.queryByRole("complementary", { name: "Browser" })).toBeNull();
+    controller.dispose();
+  });
+});
+
+const worktree = (id: string, branch: string, extra: Partial<WorkspaceInfo> = {}): WorkspaceInfo => ({
+  ...repo,
+  workspace_id: id,
+  name: `repo-${id}`,
+  kind: "worktree",
+  parent_workspace_id: "w1",
+  branch,
+  ...extra,
+});
+
+describe("the worktrees a new chat can run in", () => {
+  const list = [repo, worktree("a", "zwiim/a"), worktree("b", "zwiim/b"), worktree("c", "zwiim/c"), worktree("x", "gone", { removed: true })];
+  const sessions = {
+    a: [chat("s1", { updated_at: "2026-12-20T00:00:00Z" })],
+    b: [chat("s2", { updated_at: "2026-12-23T00:00:00Z" }), chat("s3", { updated_at: "2026-12-21T00:00:00Z" })],
+  };
+
+  it("lists those worked in last first, then those with no session, never a repository or an archived worktree", () => {
+    expect(recentWorktrees(list, sessions).map((r) => r.label)).toEqual(["repo · zwiim/b", "repo · zwiim/a", "repo · zwiim/c"]);
+    expect(recentWorktrees(list, sessions, 2).map((r) => r.workspace.workspace_id)).toEqual(["b", "a"]);
+    expect(recentWorktrees(null, {})).toEqual([]);
+  });
+});
+
+describe("a new chat's landing", () => {
+  const worktrees = [repo, worktree("a", "zwiim/a"), worktree("b", "zwiim/b")];
+  const tabs = () => within(screen.getByRole("navigation", { name: "Open chats" }));
+  // The worktree shown before stays mounted, hidden, behind the chats: it has a composer of its own.
+  const composer = () =>
+    screen.getAllByPlaceholderText(/^Describe the task/).find((el) => !el.closest(".hidden")) as HTMLTextAreaElement;
+  const shown = () => within(composer().closest<HTMLElement>("[data-testid=landing]")!);
+  const where = () => screen.getByRole("button", { name: /^Runs in / });
+
+  async function landing() {
+    window.localStorage.setItem("zwiim.desktop.sidebar-view", JSON.stringify("chats"));
+    const m = await mount({ workspaces: worktrees });
+    m.t.handlers["session.list"] = (p) =>
+      p.workspace_id === "a" ? [chat("s1", { workspace_id: "a", title: "In a", updated_at: "2026-12-20T00:00:00Z" })] : [];
+    await m.controller.refreshSessions("a");
+    await m.t.feedEvent("session.changed", { session: chat("c1", { title: "Regex for logs", updated_at: new Date().toISOString() }) });
+    return m;
+  }
+
+  it("asks what to work on, and puts the cursor in the composer", async () => {
+    const { controller } = await landing();
+    expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeTruthy();
+    expect(screen.getByText("No project needed. Move it into a worktree any time.")).toBeTruthy();
+    expect(document.activeElement).toBe(composer());
+    controller.dispose();
+  });
+
+  it("fills the composer from a starter, and replaces what a second one wrote", async () => {
+    const { controller } = await landing();
+    const box = composer();
+    const starters = within(shown().getByRole("group", { name: "Starters" }));
+    expect(starters.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Explain an error",
+      "Compare two options",
+      "Write a shell command",
+      "Summarize a page",
+    ]);
+    fireEvent.click(starters.getByRole("button", { name: "Write a shell command" }));
+    await waitFor(() => expect(box.value).toBe("Write a shell command that "));
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    fireEvent.click(starters.getByRole("button", { name: "Compare two options" }));
+    await waitFor(() => expect(box.value).toBe("Compare these two options for me: "));
+    controller.dispose();
+  });
+
+  it("starts with no workspace, and picks no worktree by itself", async () => {
+    const { controller } = await landing();
+    expect(where().textContent).toContain("No workspace");
+    expect(where().getAttribute("aria-label")).toBe("Runs in no workspace. Change");
+    controller.dispose();
+  });
+
+  it("offers No workspace and the recent worktrees, as radios", async () => {
+    const { controller } = await landing();
+    fireEvent.click(where());
+    const menu = within(screen.getByRole("menu", { name: "Where it runs" }));
+    expect(menu.getByRole("menuitemradio", { name: /^No workspace/ }).getAttribute("aria-checked")).toBe("true");
+    const recent = within(menu.getByRole("group", { name: "Recent worktrees" })).getAllByRole("menuitemradio");
+    // The worktree worked in last is first.
+    expect(recent.map((r) => r.textContent)).toEqual(["repo · zwiim/a", "repo · zwiim/b"]);
+    controller.dispose();
+  });
+
+  it("makes the chat a regular session when a worktree is picked, and shows it with the workspaces", async () => {
+    const { t, controller } = await landing();
+    t.handlers["session.start"] = () => ({ session_id: "n1" });
+    fireEvent.click(where());
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "repo · zwiim/b" }));
+    expect(where().getAttribute("aria-label")).toBe("Runs in repo · zwiim/b. Change");
+    fireEvent.change(composer(), { target: { value: "Fix it" } });
+    fireEvent.click(shown().getByRole("button", { name: "Send" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "session.start")!.params).toMatchObject({ workspace_id: "b" });
+    expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true");
+    expect(t.sent).toContainEqual(expect.objectContaining({ op: "session.subscribe", session_id: "n1" }));
+    controller.dispose();
+  });
+
+  it("never starts where the last chat did", async () => {
+    const { controller } = await landing();
+    fireEvent.click(where());
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "repo · zwiim/b" }));
+    // Another chat, then a new one: back to no workspace.
+    fireEvent.click(screen.getByRole("button", { name: /^Regex/ }));
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(where().getAttribute("aria-label")).toBe("Runs in no workspace. Change");
     controller.dispose();
   });
 });

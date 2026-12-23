@@ -1068,7 +1068,13 @@ export function Workbench({
             tabs={chatTabs}
             onSelect={selectChat}
             onClose={closeChat}
-            onStarted={selectChat}
+            onStarted={(id, wid) => {
+              if (!wid) return selectChat(id);
+              // A worktree picked before the first message made it a regular session: it shows with the workspaces.
+              setView("workspaces");
+              setWorkspaceId(wid);
+              selectSession(id);
+            }}
             seed={newChat?.workspaceId === null ? newChat : null}
             onNewChat={(agent, request) => {
               selectChat(null);
