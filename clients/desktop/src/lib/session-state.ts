@@ -21,11 +21,11 @@ export const STATE_DOT: Record<SessionState, string | null> = {
 };
 
 /**
- * What the Host's summary alone says a session asks of the person (a chat in a list has no open view): a waiting
+ * What the Host's summary says a session asks of the person (a chat in a list may have no open view): a waiting
  * question first, then a failure, then work under way, as the sidebar's worktree dots rank them.
  */
-export function summaryState(summary: SessionSummary): SessionState {
+export function summaryState(summary: SessionSummary, view?: SessionView): SessionState {
   if (summary.attention === "needs_you") return "needs you";
   if (summary.attention === "failed") return "failed";
-  return sessionState(summary);
+  return sessionState(summary, view);
 }

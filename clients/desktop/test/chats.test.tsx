@@ -529,3 +529,79 @@ describe("a new chat's landing", () => {
     controller.dispose();
   });
 });
+
+describe("chats in the palette and ⌘J", () => {
+  const today = () => new Date().toISOString();
+  const tabs = () => within(screen.getByRole("navigation", { name: "Open chats" }));
+  const mod = (key: string, code = `Key${key.toUpperCase()}`) => fireEvent.keyDown(window, { key, code, metaKey: true });
+
+  async function withChats(view: "workspaces" | "chats") {
+    window.localStorage.setItem("zwiim.desktop.sidebar-view", JSON.stringify(view));
+    const m = await mount();
+    await m.t.feedEvent("session.changed", { session: chat("c1", { title: "Regex for logs", updated_at: today() }) });
+    await m.t.feedEvent("session.changed", {
+      session: chat("c2", { title: "Needs an answer", attention: "needs_you", updated_at: today() }),
+    });
+    m.t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: [] });
+    return m;
+  }
+
+  it("lists the chats with no workspace under Chats, and opens one in Chats from Workspaces", async () => {
+    const { controller } = await withChats("workspaces");
+    mod("k");
+    await tick();
+    const palette = screen.getByRole("dialog", { name: "Search or run a command" });
+    fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "regex" } });
+    await tick();
+    const row = within(palette).getByRole("option", { name: /Regex for logs/ });
+    expect(row.textContent).toContain("No workspace");
+    fireEvent.click(row);
+    await tick();
+    expect(radio(/^Chats/).getAttribute("aria-checked")).toBe("true");
+    expect(tabs().getByRole("button", { name: "Regex for logs" }).getAttribute("aria-current")).toBe("page");
+    controller.dispose();
+  });
+
+  it("offers the switch there is to make, and a new chat", async () => {
+    const { controller } = await withChats("workspaces");
+    mod("k");
+    await tick();
+    const palette = screen.getByRole("dialog", { name: "Search or run a command" });
+    fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "show" } });
+    await tick();
+    const names = within(palette).getAllByRole("option").map((o) => o.textContent);
+    expect(names.some((n) => n?.startsWith("Show Chats"))).toBe(true);
+    expect(names.some((n) => n?.startsWith("Show Workspaces"))).toBe(false);
+    fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "new chat" } });
+    await tick();
+    expect(within(palette).getAllByRole("option").some((o) => o.textContent?.startsWith("New chat"))).toBe(true);
+    controller.dispose();
+  });
+
+  it("starts a new chat with the typed task when nothing matches, in Chats", async () => {
+    const { controller } = await withChats("chats");
+    mod("k");
+    await tick();
+    const palette = screen.getByRole("dialog", { name: "Search or run a command" });
+    fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "zzqq unmatched task" } });
+    await tick();
+    fireEvent.keyDown(within(palette).getByRole("combobox"), { key: "Enter", metaKey: true });
+    await tick();
+    expect(tabs().getByRole("button", { name: "New chat", current: "page" })).toBeTruthy();
+    const box = screen
+      .getAllByPlaceholderText(/^Describe the task/)
+      .find((el) => !el.closest(".hidden")) as HTMLTextAreaElement;
+    expect(box.value).toBe("zzqq unmatched task");
+    controller.dispose();
+  });
+
+  it("goes to a chat that waits with ⌘J, into Chats, and on from there", async () => {
+    const { controller } = await withChats("workspaces");
+    mod("j");
+    await tick();
+    expect(radio(/^Chats/).getAttribute("aria-checked")).toBe("true");
+    // Its tab says it waits, in words.
+    expect(tabs().getByRole("button", { name: "Needs an answer, Waiting on you" }).getAttribute("aria-current")).toBe("page");
+    controller.dispose();
+  });
+});

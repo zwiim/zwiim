@@ -29,7 +29,7 @@ export type Drill = "model" | "worktree";
 /** What a picked row does. */
 export type RowRun =
   | { kind: "command"; id: ShortcutId }
-  | { kind: "chat"; workspaceId: string; sessionId: string }
+  | { kind: "chat"; workspaceId: string | null; sessionId: string }
   | { kind: "worktree"; workspaceId: string }
   | { kind: "file"; path: string }
   | { kind: "setting"; target: SettingsTarget }
@@ -167,10 +167,11 @@ export function actionRows(
 
 /** A chat as the palette lists it. */
 export interface ChatSource {
-  workspaceId: string;
+  /** Null: a chat with no workspace. */
+  workspaceId: string | null;
   sessionId: string;
   title: string;
-  /** The worktree it is in. */
+  /** The worktree it is in; "No workspace" for a chat that has none. */
   where: string;
   /** ISO time it last changed. */
   updatedAt: string;

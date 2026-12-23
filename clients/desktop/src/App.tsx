@@ -375,8 +375,9 @@ export function Workbench({
   }
   useEffect(() => rememberSidebarView(chosenView), [chosenView]);
   const listing: SidebarView = freeSessions ? chosenView : "workspaces";
-  useShortcut("show-workspaces", () => setView("workspaces"), freeSessions);
-  useShortcut("show-chats", () => setView("chats"), freeSessions);
+  // Each is on while the other view shows, so the palette and the menu list only the switch there is to make.
+  useShortcut("show-workspaces", () => setView("workspaces"), freeSessions && listing === "chats");
+  useShortcut("show-chats", () => setView("chats"), freeSessions && listing === "workspaces");
   useShortcut(
     "new-chat-anywhere",
     () => {
@@ -704,18 +705,30 @@ export function Workbench({
   }
 
   /** ⌘J: the next chat that waits on the person, this worktree's first, after the one on screen. */
-  const shownChat = pane === "workspace" && activeDoc === null ? sessionId : null;
-  const anyWaiting = useHost((s) =>
-    Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")),
+  const shownChat = listing === "chats" ? chatId : pane === "workspace" && activeDoc === null ? sessionId : null;
+  const anyWaiting = useHost(
+    (s) =>
+      Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")) ||
+      s.freeSessions.some((x) => x.attention === "needs_you"),
   );
+  /** Show a chat wherever it is: a chat with no workspace in Chats, a worktree's session in Workspaces. */
+  function openChatIn(wid: string | null, id: string) {
+    if (wid === null) {
+      setView("chats");
+      selectChat(id);
+    } else {
+      setView("workspaces");
+      setWorkspaceId(wid);
+      selectSession(id);
+    }
+  }
   useShortcut(
     "jump",
     () => {
       const state = controller.store.getState();
-      const next = nextNeedingYou(needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId), shownChat);
-      if (!next) return;
-      setWorkspaceId(next.workspaceId);
-      selectSession(next.sessionId);
+      const waiting = needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId, state.freeSessions, listing === "chats");
+      const next = nextNeedingYou(waiting, shownChat);
+      if (next) openChatIn(next.workspaceId, next.sessionId);
     },
     anyWaiting,
   );
@@ -981,17 +994,17 @@ export function Workbench({
       {palette && (
         <CommandPalette
           request={palette}
-          workspace={workspace && !readOnly ? workspace : null}
-          sessionId={pane === "workspace" ? sessionId : null}
+          workspace={listing === "workspaces" && workspace && !readOnly ? workspace : null}
+          sessionId={listing === "chats" ? chatId : pane === "workspace" ? sessionId : null}
           shownChat={shownChat}
-          askChat={workspace && !readOnly ? chatFor(workspace.workspace_id) : null}
+          askChat={listing === "workspaces" && workspace && !readOnly ? chatFor(workspace.workspace_id) : null}
           settings={{ bridge, remote, account, link: remote ? link : undefined, updateHint: updates.hint, workspaceId }}
           onClose={() => setPalette(null)}
-          onOpenChat={(wid, id) => {
-            setWorkspaceId(wid);
-            selectSession(id);
+          onOpenChat={openChatIn}
+          onOpenWorktree={(id) => {
+            setView("workspaces");
+            selectWorkspace(id);
           }}
-          onOpenWorktree={selectWorkspace}
           onOpenFile={(path) => workspace && openDoc({ workspaceId: workspace.workspace_id, path })}
           onAddFile={
             workspace && chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined
@@ -1004,12 +1017,17 @@ export function Workbench({
           }
           onAsk={ask}
           onNewSession={
-            workspace && !readOnly
+            listing === "chats"
               ? (text) => {
-                  selectSession(null);
-                  setNewChat({ workspaceId: workspace.workspace_id, text, n: ++seeds.current });
+                  selectChat(null);
+                  setNewChat({ workspaceId: null, text, n: ++seeds.current });
                 }
-              : undefined
+              : workspace && !readOnly
+                ? (text) => {
+                    selectSession(null);
+                    setNewChat({ workspaceId: workspace.workspace_id, text, n: ++seeds.current });
+                  }
+                : undefined
           }
         />
       )}

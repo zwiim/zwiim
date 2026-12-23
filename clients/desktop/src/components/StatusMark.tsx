@@ -10,6 +10,11 @@ const STATES: Record<Exclude<SessionState, "idle">, { label: string; mark: strin
   failed: { label: "Failed", mark: "bg-destructive rounded-full" },
 };
 
+/** The word for a session state that needs showing; none while it is idle. */
+export function statusLabel(state: SessionState): string | null {
+  return state === "idle" ? null : STATES[state].label;
+}
+
 /** The mark for a session state that needs showing; nothing while it is idle. The word reads to a screen reader and shows as the tooltip. */
 export function StatusMark({ state, className }: { state: SessionState; className?: string }) {
   if (state === "idle") return null;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Globe, MessageSquare, Plus, X } from "lucide-react";
 import type { OptionsRequest } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
-import { StatusMark } from "@/components/StatusMark";
+import { StatusMark, statusLabel } from "@/components/StatusMark";
 import { Button } from "@/components/ui/button";
 import { useDrawer } from "@/components/ui/drawer";
 import { useHost } from "@/lib/host-context";
@@ -180,7 +180,12 @@ function ChatTab({ id, selected, onSelect, onClose }: { id: string; selected: bo
   const state = chat ? summaryState(chat) : "idle";
   return (
     <div className={tabClass(selected)} title={title}>
-      <button className="flex min-w-0 items-center gap-2" aria-current={selected ? "page" : undefined} onClick={onSelect}>
+      <button
+        className="flex min-w-0 items-center gap-2"
+        aria-label={statusLabel(state) ? `${title}, ${statusLabel(state)}` : undefined}
+        aria-current={selected ? "page" : undefined}
+        onClick={onSelect}
+      >
         {state === "idle" ? chat?.agent && <AgentIcon agent={chat.agent} name={agentName} size={16} /> : <StatusMark state={state} />}
         <span className="truncate">{title}</span>
       </button>
