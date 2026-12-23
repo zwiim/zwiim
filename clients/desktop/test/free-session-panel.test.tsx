@@ -203,7 +203,8 @@ describe("the first send from a landing (Swap)", () => {
     await tick();
     function Shown() {
       const [id, setId] = useState<string | null>(null);
-      return <SessionPanel workspaceId={null} sessionId={id} onSessionStarted={setId} />;
+      const [arrived, setArrived] = useState<string | null>(null);
+      return <SessionPanel workspaceId={null} sessionId={id} onSessionStarted={setId} arrived={arrived} onArrive={setArrived} />;
     }
     render(
       <HostProvider value={controller}>

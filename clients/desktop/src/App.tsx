@@ -390,6 +390,8 @@ export function Workbench({
   /** The chats open as tabs while the sidebar lists chats, and the one shown (null: a new one). */
   const [chatTabs, setChatTabs] = useState<string[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
+  /** The session a landing's first message just started, for its thread to dock its composer once (SessionPanel). */
+  const [arrived, setArrived] = useState<string | null>(null);
   const windowWidth = useWindowWidth();
   const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
@@ -1097,6 +1099,8 @@ export function Workbench({
               selectSession(id);
             }}
             seed={newChat?.workspaceId === null ? newChat : null}
+            arrived={arrived}
+            onArrive={setArrived}
             onNewChat={(agent, request) => {
               selectChat(null);
               setNewChat({ workspaceId: null, agent, request });
@@ -1192,6 +1196,8 @@ export function Workbench({
                       <SessionPanel
                         workspaceId={workspaceId}
                         sessionId={sessionId}
+                        arrived={arrived}
+                        onArrive={setArrived}
                         onSessionStarted={(id) => {
                           setNewChat(null);
                           setSessionId(id);

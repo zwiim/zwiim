@@ -445,6 +445,13 @@ export function SessionPanel(props: {
   sessionId: string | null;
   /** A session started or handed off; `workspaceId` is the worktree a new chat was started in, when it was given one. */
   onSessionStarted(id: string, workspaceId?: string): void;
+  /**
+   * The session whose first message just went from a landing, and what clears it: that session's thread opens with
+   * its composer fading into the dock and taking focus (the Swap), once. Held by the owner, since the thread may
+   * open in another column than the landing was.
+   */
+  arrived?: string | null;
+  onArrive?(id: string | null): void;
   /** A session that may be in another workspace: a fork, or the one it came from. */
   onOpenSession?(workspaceId: string, id: string): void;
   /** A repository-folder session's Continue: a new worktree for its root. */
@@ -479,7 +486,13 @@ export function SessionPanel(props: {
       );
     }
     return (
-      <NewSession key={`${props.workspaceId ?? "free"}/${props.newChat?.n ?? ""}`} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
+      <NewSession
+        key={`${props.workspaceId ?? "free"}/${props.newChat?.n ?? ""}`}
+        workspaceId={props.workspaceId}
+        seed={props.newChat ?? null}
+        onStarted={props.onSessionStarted}
+        onArrive={props.onArrive}
+      />
     );
   }
   return (
@@ -491,6 +504,8 @@ export function SessionPanel(props: {
       root={root}
       onContinue={props.onContinue}
       onSessionStarted={props.onSessionStarted}
+      arrived={props.arrived === props.sessionId}
+      onArrived={() => props.onArrive?.(null)}
       onOpenSession={props.onOpenSession}
       onNewChat={props.onNewChat}
     />
@@ -514,21 +529,17 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
   );
 }
 
-/**
- * Sessions whose first message just went from a landing. The thread's composer takes the dock with a fade and
- * focus once (the Swap, DESIGN.md "Motion"), whichever column shows the thread.
- */
-const arrivals = new Set<string>();
-
 function NewSession({
   workspaceId,
   seed,
   onStarted,
+  onArrive,
 }: {
   /** Null: a new chat, which can pick a worktree to run in before its first message. */
   workspaceId: string | null;
   seed: NewChatSeed | null;
   onStarted(id: string, workspaceId?: string): void;
+  onArrive?(id: string): void;
 }) {
   const controller = useController();
   const online = useOnline();
@@ -593,7 +604,7 @@ function NewSession({
           if (faded) setLeaving(true);
           try {
             const [id] = await Promise.all([controller.startSession(params), faded]);
-            arrivals.add(id);
+            onArrive?.(id);
             if (where) onStarted(id, where);
             else onStarted(id);
           } catch (e) {
@@ -634,6 +645,8 @@ function OpenSession({
   root,
   onContinue,
   onSessionStarted,
+  arrived,
+  onArrived,
   onOpenSession,
   onNewChat,
 }: {
@@ -646,14 +659,19 @@ function OpenSession({
   onContinue?(): void;
   /** A plan was handed off to a new session in this workspace. */
   onSessionStarted(id: string): void;
+  /** Its first message went from a landing: see `SessionPanel`'s `arrived`. */
+  arrived: boolean;
+  onArrived?(): void;
   onOpenSession?(workspaceId: string, id: string): void;
   onNewChat?(agent: string, request: OptionsRequest): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
-  // Opened by the first message of a landing: its composer takes the dock with a fade, and the focus.
-  const [arrived] = useState(() => arrivals.has(sessionId));
-  useEffect(() => void arrivals.delete(sessionId), [sessionId]);
+  // Opened by the first message of a landing: its composer takes the dock with a fade, and the focus, once.
+  const [arrivedNow] = useState(arrived);
+  useEffect(() => {
+    if (arrived) onArrived?.();
+  }, [arrived, onArrived]);
   const controller = useController();
   const online = useOnline();
   // Offline the message can still be written; it says why it can't go yet.
@@ -1243,7 +1261,7 @@ function OpenSession({
           putRef={composerPut}
           onOptionKey={optionKeys.onKey}
           handoffChat={sessionId}
-          arrived={arrived}
+          arrived={arrivedNow}
           transcript={waitingTranscript(view)}
           onRemoveTranscript={() => controller.removeTranscript(sessionId)}
           top={jumpToLatest}

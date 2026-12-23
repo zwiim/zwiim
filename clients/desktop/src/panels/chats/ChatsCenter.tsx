@@ -34,6 +34,8 @@ export function ChatsCenter({
   onStarted,
   seed,
   onNewChat,
+  arrived,
+  onArrive,
   panel,
   leading,
   strip,
@@ -50,6 +52,9 @@ export function ChatsCenter({
   /** What a new chat starts with, from the model picker's "new chat with another agent". */
   seed: NewChatSeed | null;
   onNewChat(agent: string, request: OptionsRequest): void;
+  /** See `SessionPanel`'s `arrived`. */
+  arrived: string | null;
+  onArrive(id: string | null): void;
   panel: ChatsPanel;
   /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
   leading?: React.ReactNode;
@@ -141,6 +146,8 @@ export function ChatsCenter({
             onSessionStarted={onStarted}
             onNewChat={onNewChat}
             newChat={seed}
+            arrived={arrived}
+            onArrive={onArrive}
           />
         </div>
         {(browser || !docked) && (
