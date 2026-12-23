@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { MoreHorizontal, Pin, PinOff, Trash2 } from "lucide-react";
 import type { SessionSummary } from "@zwiim/sdk";
+import { UNTITLED_CHAT } from "@/constants";
 import { AgentIcon } from "@/components/AgentIcon";
 import { StatusMark } from "@/components/StatusMark";
 import { Menu, MenuItem } from "@/components/ui/menu";
@@ -77,7 +78,7 @@ export function ChatList({
                     anchor={anchor}
                     side="bottom"
                     align="start"
-                    label={c.title || "Untitled chat"}
+                    label={c.title || UNTITLED_CHAT}
                     className="left-8"
                     onClose={() => setMenu(null)}
                   >
@@ -126,7 +127,7 @@ function ChatRow({
   /** The menu, when it is open: placed against the row. */
   children?: React.ReactNode;
 }) {
-  const title = chat.title || "Untitled chat";
+  const title = chat.title || UNTITLED_CHAT;
   const state = summaryState(chat);
   const idle = state === "idle";
   return (

@@ -38,3 +38,8 @@ export const LANDING_OUT_MS = 140;
 
 /** How many worktrees "Where it runs" lists, the ones worked in last. */
 export const RECENT_WORKTREES = 6;
+
+/** What a chat with no title, a new chat's tab and button, and a chat with no place are called. */
+export const UNTITLED_CHAT = "Untitled chat";
+export const NEW_CHAT = "New chat";
+export const NO_WORKSPACE = "No workspace";

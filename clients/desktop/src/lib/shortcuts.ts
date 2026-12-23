@@ -6,6 +6,7 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
+import { NEW_CHAT } from "@/constants";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
@@ -160,7 +161,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   {
     id: "new-chat-anywhere",
     combo: "Mod+Alt+N",
-    label: "New chat",
+    label: NEW_CHAT,
     group: "Sessions and worktrees",
     scope: "app",
   },

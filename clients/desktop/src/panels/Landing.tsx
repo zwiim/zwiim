@@ -6,7 +6,7 @@ import { Check, ChevronDown, GitBranch } from "lucide-react";
 import type { SessionSummary, WorkspaceInfo } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem } from "@/components/ui/menu";
-import { RECENT_WORKTREES, type Starter } from "@/constants";
+import { NO_WORKSPACE, RECENT_WORKTREES, type Starter } from "@/constants";
 import { useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { worktreeLabel } from "@/panels/Sidebar";
@@ -68,7 +68,7 @@ export function recentWorktrees(
     .map(({ workspace, label }) => ({ workspace, label }));
 }
 
-const CHIP = "flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2 text-xs";
+const CHIP = "flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-control border px-2 text-xs";
 
 /**
  * "Where it runs", the first control of a new chat's composer: no workspace, or one of the recent worktrees,
@@ -106,13 +106,13 @@ export function WherePicker({ value, onChange, disabled }: { value: string | nul
             <span className="truncate font-mono">{name}</span>
           </>
         ) : (
-          "No workspace"
+          NO_WORKSPACE
         )}
         <ChevronDown className="size-3 shrink-0" aria-hidden />
       </button>
       <Menu open={open} anchor={anchor} side="top" align="start" label="Where it runs" className="w-72" onClose={() => setOpen(false)}>
         <MenuItem checked={value === null} onSelect={() => onChange(null)}>
-          <span className="flex-1">No workspace</span>
+          <span className="flex-1">{NO_WORKSPACE}</span>
           {value === null ? <Check className="size-3.5" aria-hidden /> : <span className="text-muted-foreground text-xs">a chat</span>}
         </MenuItem>
         {recent.length > 0 && (

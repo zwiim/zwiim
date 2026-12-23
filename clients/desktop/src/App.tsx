@@ -23,6 +23,7 @@ import {
   type HostController,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
+import { NEW_CHAT } from "@/constants";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -845,8 +846,8 @@ export function Workbench({
           <Button
             size="icon-sm"
             variant="ghost"
-            title={`${listing === "chats" ? "New chat" : "New session"} (${hint("new-session")})`}
-            aria-label={listing === "chats" ? "New chat" : "New session"}
+            title={`${listing === "chats" ? NEW_CHAT : "New session"} (${hint("new-session")})`}
+            aria-label={listing === "chats" ? NEW_CHAT : "New session"}
             disabled={listing === "workspaces" && (!workspace || readOnly)}
             onClick={listing === "chats" ? () => selectChat(null) : newSession}
           >
@@ -918,7 +919,7 @@ export function Workbench({
             onClick={() => selectChat(null)}
           >
             <Plus className="text-muted-foreground" />
-            New chat
+            {NEW_CHAT}
             <span className="ml-auto">
               <Kbd keys={shortcut("new-session").combo} />
             </span>

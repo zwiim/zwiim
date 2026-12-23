@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe, MessageSquare, Plus, X } from "lucide-react";
 import type { OptionsRequest } from "@zwiim/sdk";
+import { NEW_CHAT, UNTITLED_CHAT } from "@/constants";
 import { AgentIcon } from "@/components/AgentIcon";
 import { StatusMark, statusLabel } from "@/components/StatusMark";
 import { Button } from "@/components/ui/button";
@@ -115,15 +116,15 @@ export function ChatsCenter({
         {drafting && (
           <button className={tabClass(true)} aria-current="page" onClick={() => onSelect(null)}>
             <MessageSquare className="size-3.5 shrink-0" />
-            <span className="truncate">New chat</span>
+            <span className="truncate">{NEW_CHAT}</span>
           </button>
         )}
         <Button
           className="text-muted-foreground my-auto shrink-0"
           size="icon-sm"
           variant="ghost"
-          title={`New chat (${hint("new-session")})`}
-          aria-label="New chat"
+          title={`${NEW_CHAT} (${hint("new-session")})`}
+          aria-label={NEW_CHAT}
           onClick={() => onSelect(null)}
         >
           <Plus />
@@ -176,7 +177,7 @@ export function ChatsCenter({
 function ChatTab({ id, selected, onSelect, onClose }: { id: string; selected: boolean; onSelect(): void; onClose(): void }) {
   const chat = useHost((s) => s.freeSessions.find((x) => x.session_id === id));
   const agentName = useHost((s) => s.agents?.find((a) => a.agent === chat?.agent)?.name ?? chat?.agent ?? "Agent");
-  const title = chat?.title || "Untitled chat";
+  const title = chat?.title || UNTITLED_CHAT;
   const state = chat ? summaryState(chat) : "idle";
   return (
     <div className={tabClass(selected)} title={title}>

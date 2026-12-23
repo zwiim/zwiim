@@ -5,6 +5,7 @@
 // nothing matches, the text goes to the agent or to a new session. It opens at
 // once; only the close fades.
 
+import { NO_WORKSPACE, UNTITLED_CHAT } from "@/constants";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -175,8 +176,8 @@ export function CommandPalette({
       (s): ChatSource => ({
         workspaceId: null,
         sessionId: s.session_id,
-        title: s.title || "Untitled chat",
-        where: "No workspace",
+        title: s.title || UNTITLED_CHAT,
+        where: NO_WORKSPACE,
         updatedAt: s.updated_at,
         state: summaryState(s, views[s.session_id]),
       }),
