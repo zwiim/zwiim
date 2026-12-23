@@ -5,6 +5,7 @@ import { Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { pinnedChats, sidebarView } from "@/lib/prefs";
+import { commandEnabled } from "@/lib/shortcuts";
 import { chatTime, groupChats } from "@/panels/chats/groups";
 import { recentWorktrees } from "@/panels/Landing";
 import { FakeTransport, hostHello, tick } from "./fakes";
@@ -63,7 +64,7 @@ const chat = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary =
 });
 
 /** A Host with one workspace; `free` is whether it starts sessions with no workspace. */
-async function mount(options: { free?: boolean; legacy?: boolean; workspaces?: WorkspaceInfo[] } = {}) {
+async function mount(options: { free?: boolean; legacy?: boolean; workspaces?: WorkspaceInfo[]; setup?(t: FakeTransport): void } = {}) {
   const t = new FakeTransport();
   // `legacy`: a Host from before publishing, which shows its first workspace as it is.
   const capabilities = CLIENT_CAPABILITIES.filter(
@@ -71,6 +72,7 @@ async function mount(options: { free?: boolean; legacy?: boolean; workspaces?: W
   );
   t.handlers["host.hello"] = () => hostHello({ capabilities });
   t.handlers["workspace.list"] = () => options.workspaces ?? [repo];
+  options.setup?.(t);
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
   client.start();
@@ -602,6 +604,55 @@ describe("chats in the palette and ⌘J", () => {
     expect(radio(/^Chats/).getAttribute("aria-checked")).toBe("true");
     // Its tab says it waits, in words.
     expect(tabs().getByRole("button", { name: "Needs an answer, Waiting on you" }).getAttribute("aria-current")).toBe("page");
+    controller.dispose();
+  });
+});
+
+describe("the worktree behind the chats", () => {
+  /** A Host from before publishing, showing w1's session s1, which is working. */
+  async function working() {
+    window.localStorage.setItem("zwiim.desktop.last.h1", JSON.stringify({ workspaceId: "w1", sessionId: "s1" }));
+    const m = await mount({
+      legacy: true,
+      setup: (t) => {
+        t.handlers["session.list"] = () => [chat("s1", { workspace_id: "w1", title: "Fix it", live: true, status: "in_progress" })];
+      },
+    });
+    await act(async () =>
+      m.t.frame({
+        type: "snapshot",
+        subscription_id: "sub-1",
+        session_id: "s1",
+        epoch: "e1",
+        event_seq: 1,
+        snapshot: {
+          status: "prompting",
+          live_message: null,
+          tool_calls: [],
+          pending_request: null,
+          pending_user_message: null,
+          last_error: null,
+          usage: null,
+          options: null,
+          commands: [],
+        },
+      } as never),
+    );
+    return m;
+  }
+
+  it("keeps its commands (⌥⌘↓, stop the agent) off while Chats shows, and gives them back", async () => {
+    const { controller } = await working();
+    expect(commandEnabled("stop-agent")).toBe(true);
+    expect(commandEnabled("next-worktree")).toBe(true);
+    fireEvent.click(radio("Chats"));
+    expect(commandEnabled("stop-agent")).toBe(false);
+    expect(commandEnabled("next-worktree")).toBe(false);
+    expect(commandEnabled("prev-worktree")).toBe(false);
+    expect(commandEnabled("task-list")).toBe(false);
+    fireEvent.click(radio("Workspaces"));
+    expect(commandEnabled("stop-agent")).toBe(true);
+    expect(commandEnabled("next-worktree")).toBe(true);
     controller.dispose();
   });
 });

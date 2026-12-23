@@ -6,7 +6,7 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
 export type ShortcutScope = "app" | "composer" | "review" | "terminal";
@@ -562,6 +562,9 @@ function dispatch(e: KeyboardEvent): void {
   }
 }
 
+/** Whether the commands of what is below it are on; false for a surface that is mounted but out of view. */
+export const ShortcutsOn = createContext(true);
+
 /**
  * Run `run` when the app shortcut `id` is pressed, wherever focus is (the
  * dispatcher's rules: not while a modal dialog other than a shell drawer is open, not over what a
@@ -575,6 +578,8 @@ export function useShortcut(
   run: (e?: KeyboardEvent) => void,
   enabled = true,
 ): void {
+  // A surface kept mounted but out of view (the worktree, behind the chats) turns its commands off.
+  enabled = enabled && useContext(ShortcutsOn);
   const ref = useRef<Subscription>({ run, enabled });
   ref.current = { run, enabled };
   useEffect(changed, [id, enabled]);

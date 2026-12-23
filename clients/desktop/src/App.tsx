@@ -64,7 +64,7 @@ import { connectRemote } from "@/lib/remote";
 import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
 import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
-import { hint, runCommand, shortcut, useShortcut } from "@/lib/shortcuts";
+import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
@@ -956,6 +956,7 @@ export function Workbench({
         )}
         {/* Kept mounted behind the chats: its dialogs and what it is adding go on. */}
         <div className={cn("flex min-h-0 flex-1 flex-col", listing === "chats" && "hidden")}>
+        <ShortcutsOn.Provider value={listing === "workspaces"}>
         <Sidebar
           workspaceId={workspaceId}
           onSelectWorkspace={selectWorkspace}
@@ -973,6 +974,7 @@ export function Workbench({
           addRequest={addRequest}
           onContinued={() => setContinueRequest(null)}
         />
+        </ShortcutsOn.Provider>
         </div>
       </SidebarFrame>
       {settings && (
@@ -1106,6 +1108,7 @@ export function Workbench({
         )}
         {/* Kept mounted, hidden, behind the chats: an open file's typing not yet saved stays. */}
         <div className={listing === "chats" ? "hidden" : "contents"}>
+          <ShortcutsOn.Provider value={listing === "workspaces"}>
           {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
           {(!workspaceId || firstRun) && pane === "workspace" && strip}
           {firstRun ? (
@@ -1284,10 +1287,12 @@ export function Workbench({
               />
             </div>
           )}
+          </ShortcutsOn.Provider>
         </div>
       </main>
       {workspace && !readOnly && (
         <div className={pane === "automations" || listing === "chats" ? "hidden" : "contents"}>
+          <ShortcutsOn.Provider value={listing === "workspaces"}>
           <WorkspacePanel
             workspace={workspace}
             sessionId={sessionId}
@@ -1315,6 +1320,7 @@ export function Workbench({
             shortcuts={pane === "workspace" && listing === "workspaces"}
             onDrawer={openPanelDrawer}
           />
+          </ShortcutsOn.Provider>
         </div>
       )}
     </div>
