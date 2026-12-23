@@ -88,20 +88,12 @@ export function CenterTabs({
   // The host lists newest first; tabs open left to right.
   const sessions = [...listed].reverse();
   const drafting = sessionId === null && !removed;
-  const [deleting, setDeleting] = useState<{
-    session: SessionSummary;
-    anchor: DOMRect;
-  } | null>(null);
   // The shown tab scrolls into view: a shortcut or a new session can pick one past the strip's edge.
   const strip = useRef<HTMLElement>(null);
   useEffect(() => {
     strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [active, sessionId]);
-  // The confirm stays mounted through its exit, showing the session it asked about.
-  const confirm = usePresence(deleting !== null);
-  const lastDeleting = useRef(deleting);
-  if (deleting) lastDeleting.current = deleting;
-  const confirming = deleting ?? lastDeleting.current;
+  const deleting = useDeleteSession(deleted);
 
   // The tabs left to right, as the shortcuts count them: sessions, the new one, then files.
   const order: { show(): void; active: boolean }[] = [
@@ -131,7 +123,6 @@ export function CenterTabs({
 
   /** After a delete, the tab beside the deleted one shows (or a new session). */
   function deleted(id: string) {
-    setDeleting(null);
     if (id !== sessionId) return;
     const at = sessions.findIndex((s) => s.session_id === id);
     onSelectSession((sessions[at + 1] ?? sessions[at - 1])?.session_id ?? null);
@@ -147,7 +138,7 @@ export function CenterTabs({
             session={s}
             selected={active === null && sessionId === s.session_id}
             onSelect={() => onSelectSession(s.session_id)}
-            onDelete={(anchor) => setDeleting({ session: s, anchor })}
+            onDelete={(anchor) => deleting.ask(s, anchor)}
           />
         ))}
         {drafting && (
@@ -229,16 +220,7 @@ export function CenterTabs({
           </>
         )}
       </nav>
-      {confirm.mounted && confirming && (
-        <DeleteSession
-          key={confirming.session.session_id}
-          session={confirming.session}
-          anchor={confirming.anchor}
-          state={confirm.state}
-          onClose={() => setDeleting(null)}
-          onDeleted={() => deleted(confirming.session.session_id)}
-        />
-      )}
+      {deleting.confirm}
     </>
   );
 }
@@ -294,6 +276,34 @@ export function SessionTab({
       </button>
     </div>
   );
+}
+
+/**
+ * The delete confirm: `ask` opens it for a session under `anchor`, `confirm` is what to render. It stays mounted
+ * through its exit, showing the session it asked about; `onDeleted` runs once the Host has deleted it.
+ */
+export function useDeleteSession(onDeleted: (id: string) => void) {
+  const [deleting, setDeleting] = useState<{ session: SessionSummary; anchor: DOMRect } | null>(null);
+  const presence = usePresence(deleting !== null);
+  const last = useRef(deleting);
+  if (deleting) last.current = deleting;
+  const confirming = deleting ?? last.current;
+  return {
+    ask: (session: SessionSummary, anchor: DOMRect) => setDeleting({ session, anchor }),
+    confirm: presence.mounted && confirming && (
+      <DeleteSession
+        key={confirming.session.session_id}
+        session={confirming.session}
+        anchor={confirming.anchor}
+        state={presence.state}
+        onClose={() => setDeleting(null)}
+        onDeleted={() => {
+          setDeleting(null);
+          onDeleted(confirming.session.session_id);
+        }}
+      />
+    ),
+  };
 }
 
 /**

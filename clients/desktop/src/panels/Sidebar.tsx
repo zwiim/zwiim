@@ -113,7 +113,7 @@ export function baseLabel(w: WorkspaceInfo): string | null {
 }
 
 /** Row actions stay out of the way until the row is hovered or focused. */
-const HOVER_ACTION =
+export const HOVER_ACTION =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
 
 /**

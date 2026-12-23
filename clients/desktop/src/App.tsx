@@ -103,6 +103,7 @@ import { TerminalActionsContext, webAddress, type TerminalActions } from "@/pane
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import { CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
+import { ChatList } from "@/panels/chats/ChatList";
 import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 
 const LOCAL: HostChoice = { kind: "local" };
@@ -370,6 +371,8 @@ export function Workbench({
   const listing: SidebarView = freeSessions ? chosenView : "workspaces";
   useShortcut("show-workspaces", () => setView("workspaces"), freeSessions);
   useShortcut("show-chats", () => setView("chats"), freeSessions);
+  /** The chat shown while the sidebar lists chats; null: a new one. */
+  const [chatId, setChatId] = useState<string | null>(null);
   const windowWidth = useWindowWidth();
   const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
@@ -846,6 +849,20 @@ export function Workbench({
         }
       >
         {freeSessions && <ViewSwitch view={listing} onChange={setView} />}
+        {listing === "chats" && (
+          <Button
+            variant="outline"
+            className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
+            size="sm"
+            onClick={() => setChatId(null)}
+          >
+            <Plus className="text-muted-foreground" />
+            New chat
+            <span className="ml-auto">
+              <Kbd keys={shortcut("new-session").combo} />
+            </span>
+          </Button>
+        )}
         {listing === "workspaces" && (
           <Button
             variant="outline"
@@ -885,6 +902,13 @@ export function Workbench({
             link={remote ? link : undefined}
           />
         </div>
+        {listing === "chats" && (
+          <ChatList
+            openId={chatId}
+            onOpen={setChatId}
+            onDeleted={(id) => setChatId((open) => (open === id ? null : open))}
+          />
+        )}
         {/* Kept mounted behind the chats: its dialogs and what it is adding go on. */}
         <div className={cn("flex min-h-0 flex-1 flex-col", listing === "chats" && "hidden")}>
         <Sidebar
