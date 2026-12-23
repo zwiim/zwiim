@@ -8,6 +8,7 @@ import { pinnedChats, sidebarView } from "@/lib/prefs";
 import { commandEnabled } from "@/lib/shortcuts";
 import { chatTime, groupChats } from "@/panels/chats/groups";
 import { recentWorktrees } from "@/panels/Landing";
+import type { HistoryTurn } from "@zwiim/sdk";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 // jsdom cannot render xterm; only the terminal list matters here.
@@ -705,6 +706,194 @@ describe("saying what the chats do", () => {
     expect(said()).toBe("Trip budget: replied");
     await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", attention: "needs_you" }) });
     expect(said()).toBe("Trip budget: waiting on you");
+    controller.dispose();
+  });
+});
+
+describe("moving a chat into a worktree", () => {
+  const worktrees = [repo, worktree("a", "zwiim/a"), worktree("b", "zwiim/b")];
+  const today = () => new Date().toISOString();
+  const turn = (turn_id: string, role: string, fork_targets?: HistoryTurn["fork_targets"]): HistoryTurn => ({
+    turn_id,
+    role,
+    fork_targets,
+    blocks: [{ type: "text", text: role === "user" ? "Plan a trip" : "Here is a plan" }],
+    timestamp: "",
+    completed_at: null,
+    duration_ms: null,
+    model: null,
+    usage: null,
+  });
+  const tabs = () => within(screen.getByRole("navigation", { name: "Open chats" }));
+  const dialog = () => screen.getByRole("dialog", { name: "Move to a worktree" });
+  const MOVE = /^Move to worktree…/;
+
+  async function chats(options: { turns?: HistoryTurn[]; agents?: boolean } = {}) {
+    window.localStorage.setItem("zwiim.desktop.sidebar-view", JSON.stringify("chats"));
+    const m = await mount({
+      workspaces: worktrees,
+      setup: (t) => {
+        t.handlers["session.history"] = (p) => ({
+          session_id: p.session_id,
+          turns: options.turns ?? [turn("u1", "user"), turn("a1", "agent", ["worktree"])],
+        });
+        if (options.agents)
+          t.handlers["agent.list"] = () =>
+            ["claude_code", "codex"].map((agent) => ({
+              agent,
+              name: agent === "codex" ? "Codex" : "Claude Code",
+              available: true,
+              reason: null,
+              support: "supported",
+              options: null,
+            }));
+      },
+    });
+    await m.t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", updated_at: today() }) });
+    return m;
+  }
+  async function open() {
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Chats" })).getByRole("button", { name: /^Trip budget/ }));
+    await tick();
+  }
+
+  it("is a button in the bar of an open chat, and not there on a new chat", async () => {
+    const { controller } = await chats();
+    expect(tabs().queryByRole("button", { name: MOVE })).toBeNull();
+    await open();
+    expect(tabs().getByRole("button", { name: MOVE }).getAttribute("aria-disabled")).toBeNull();
+    controller.dispose();
+  });
+
+  it("starts on its search, picks with ↑ ↓, and moves with Enter, into Workspaces with the new session open", async () => {
+    const { t, controller } = await chats();
+    t.handlers["session.fork"] = () => ({ session_id: "n1", workspace_id: "b" });
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    const box = within(dialog()).getByRole("combobox", { name: "Find a worktree" });
+    expect(document.activeElement).toBe(box);
+    expect(within(dialog()).getByText(/summary of “Trip budget”/)).toBeTruthy();
+    expect(within(dialog()).getByRole("button", { name: "Move" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    const picked = within(dialog()).getByRole("option", { selected: true });
+    expect(picked.textContent).toContain("zwiim/b");
+    expect(box.getAttribute("aria-activedescendant")).toBe(picked.id);
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(t.calls.some((c) => c.op === "session.fork")).toBe(true));
+    expect(t.calls.find((c) => c.op === "session.fork")!.params).toEqual({
+      session_id: "c1",
+      turn_id: "a1",
+      target: "worktree",
+      workspace_id: "b",
+    });
+    await waitFor(() => expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true"));
+    expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull();
+    expect(t.sent).toContainEqual(expect.objectContaining({ op: "session.subscribe", session_id: "n1" }));
+    controller.dispose();
+  });
+
+  it("finds a worktree by what is typed, and says when none matches", async () => {
+    const { controller } = await chats();
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    const box = within(dialog()).getByRole("combobox", { name: "Find a worktree" });
+    fireEvent.change(box, { target: { value: "zwiim/a" } });
+    expect(within(dialog()).getAllByRole("option").map((o) => o.textContent)).toEqual(["zwiim/a in repo", "New worktree in repo…"]);
+    fireEvent.change(box, { target: { value: "nothing" } });
+    expect(within(dialog()).getByText("No worktree matches “nothing”.")).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("makes a new worktree in a repository, and picks it", async () => {
+    const { t, controller } = await chats();
+    t.handlers["workspace.create_worktree"] = () => ({ ...worktree("c", "zwiim/c"), fetch: { state: "done" } });
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    fireEvent.click(within(dialog()).getByRole("option", { name: "New worktree in repo…" }));
+    await waitFor(() => expect(within(dialog()).getByRole("option", { selected: true }).textContent).toContain("zwiim/c"));
+    expect(t.calls.find((c) => c.op === "workspace.create_worktree")!.params).toEqual({ workspace_id: "w1" });
+    controller.dispose();
+  });
+
+  it("gives the new session another agent when one is picked under Continue with", async () => {
+    const { t, controller } = await chats({ agents: true });
+    t.handlers["session.fork"] = () => ({ session_id: "n1", workspace_id: "a" });
+    t.handlers["session.set_agent"] = (p) => ({ session_id: p.session_id, options: {} });
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    const agents = within(within(dialog()).getByRole("radiogroup", { name: "Continue with" }));
+    expect(agents.getByRole("radio", { name: "Claude Code" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(agents.getByRole("radio", { name: "Codex" }));
+    fireEvent.click(within(dialog()).getByRole("option", { name: /zwiim\/a/ }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Move to zwiim/a" }));
+    await waitFor(() => expect(t.calls.some((c) => c.op === "session.set_agent")).toBe(true));
+    expect(t.calls.find((c) => c.op === "session.set_agent")!.params).toMatchObject({ session_id: "n1", agent: "codex" });
+    controller.dispose();
+  });
+
+  it("stays open and says what the Host refused with", async () => {
+    const { t, controller } = await chats();
+    t.handlers["session.fork"] = () => {
+      throw Object.assign(new Error("no"), { code: "fork_unavailable" });
+    };
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    fireEvent.click(within(dialog()).getByRole("option", { name: /zwiim\/a/ }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Move to zwiim/a" }));
+    await waitFor(() => expect(within(dialog()).getByRole("alert")).toBeTruthy());
+    expect(radio("Chats").getAttribute("aria-checked")).toBe("true");
+    controller.dispose();
+  });
+
+  it("closes on Esc, and gives focus back to the button", async () => {
+    const { controller } = await chats();
+    await open();
+    const button = tabs().getByRole("button", { name: MOVE });
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull());
+    expect(document.activeElement).toBe(button);
+    controller.dispose();
+  });
+
+  it("stays in the bar but says why, when the chat has nothing to move or has moved", async () => {
+    const { t, controller } = await chats({ turns: [turn("u1", "user")] });
+    await open();
+    const button = tabs().getByRole("button", { name: MOVE });
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)!.textContent).toBe("Send a message first, then move it.");
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull();
+    await t.feedEvent("session.changed", {
+      session: chat("c1", { title: "Trip budget", moved_to: { session_id: "n1", workspace_id: "a", title: null } }),
+    });
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)!.textContent).toBe("Already moved to repo · zwiim/a.");
+    controller.dispose();
+  });
+
+  it("is in the row menu, visible and aria-disabled with its reason when the chat is working", async () => {
+    const { t, controller } = await chats();
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", live: true, status: "in_progress" }) });
+    fireEvent.click(screen.getByRole("button", { name: "More for Trip budget" }));
+    const item = screen.getByRole("menuitem", { name: /Move to worktree…/ });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.textContent).toContain("Wait for the agent to finish, then move it.");
+    fireEvent.click(item);
+    expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull();
+    // The menu is still open: the item only said no.
+    expect(screen.getByRole("menu", { name: "Trip budget" })).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("opens the chat and the dialog from the row menu", async () => {
+    const { controller } = await chats();
+    fireEvent.click(screen.getByRole("button", { name: "More for Trip budget" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Move to worktree…/ }));
+    await tick();
+    expect(dialog()).toBeTruthy();
+    expect(tabs().getByRole("button", { name: "Trip budget" }).getAttribute("aria-current")).toBe("page");
     controller.dispose();
   });
 });

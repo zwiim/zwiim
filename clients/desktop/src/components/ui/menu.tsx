@@ -141,6 +141,8 @@ export function MenuItem({
       tabIndex={-1}
       disabled={disabled}
       onClick={(e) => {
+        // An item that is `aria-disabled` stays in the menu, read and focusable, and does nothing.
+        if (rest["aria-disabled"]) return;
         // The menu goes inert as it closes; focus still in it would fall to body. Hand it to the trigger
         // first, so a dialog that `onSelect` opens takes the trigger as the place to return to.
         const list = e.currentTarget.closest('[role="menu"]');

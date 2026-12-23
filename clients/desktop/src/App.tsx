@@ -106,6 +106,7 @@ import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import { CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
 import { ChatList } from "@/panels/chats/ChatList";
 import { ChatsCenter } from "@/panels/chats/ChatsCenter";
+import { MoveDialog } from "@/panels/chats/MoveDialog";
 import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 
 const LOCAL: HostChoice = { kind: "local" };
@@ -392,6 +393,8 @@ export function Workbench({
   const [chatId, setChatId] = useState<string | null>(null);
   /** The session a landing's first message just started, for its thread to dock its composer once (SessionPanel). */
   const [arrived, setArrived] = useState<string | null>(null);
+  /** The chat the Move dialog is open for. */
+  const [moving, setMoving] = useState<string | null>(null);
   /** Each ask for a new chat, so the landing already shown takes focus again. */
   const [newChatAsks, setNewChatAsks] = useState(0);
   const windowWidth = useWindowWidth();
@@ -598,6 +601,12 @@ export function Workbench({
     setChatTabs((all) => all.filter((id) => !gone(id)));
     setChatId((shown) => (shown && gone(shown) ? null : shown));
   }, [listedChats, chatTabs]);
+
+  /** Ask to move chat `id`: it opens, so its history is read, and the dialog over it. */
+  function moveChat(id: string) {
+    selectChat(id);
+    setMoving(id);
+  }
 
   /** Close a chat's tab; if it was shown, its neighbour is. */
   function closeChat(id: string) {
@@ -958,6 +967,7 @@ export function Workbench({
           <ChatList
             openId={chatId}
             onOpen={selectChat}
+            onMove={moveChat}
             onDeleted={closeChat}
           />
         )}
@@ -1040,6 +1050,18 @@ export function Workbench({
           }
         />
       )}
+      {moving && (
+        <MoveDialog
+          sessionId={moving}
+          onClose={() => setMoving(null)}
+          onMoved={({ session_id, workspace_id }) => {
+            setMoving(null);
+            // The new session shows with the workspaces, its composer ready: the chat carries on there.
+            setArrived(session_id);
+            openChatIn(workspace_id, session_id);
+          }}
+        />
+      )}
       {sheet && <ShortcutSheet onClose={() => setSheet(false)} />}
       {closing && (
         <UnsavedDialog
@@ -1106,6 +1128,7 @@ export function Workbench({
             arrived={arrived}
             onArrive={setArrived}
             newChatAsks={newChatAsks}
+            onMove={moveChat}
             onNewChat={(agent, request) => {
               selectChat(null);
               setNewChat({ workspaceId: null, agent, request });

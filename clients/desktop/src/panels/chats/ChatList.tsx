@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from "react";
-import { MoreHorizontal, Pin, PinOff, Trash2 } from "lucide-react";
+import { MoreHorizontal, MoveUpRight, Pin, PinOff, Trash2 } from "lucide-react";
 import type { SessionSummary } from "@zwiim/sdk";
-import { UNTITLED_CHAT } from "@/constants";
+import { MOVE_LABEL, UNTITLED_CHAT } from "@/constants";
 import { AgentIcon } from "@/components/AgentIcon";
 import { StatusMark } from "@/components/StatusMark";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useHost } from "@/lib/host-context";
+import { useMoveBlocked } from "@/lib/move-chat";
 import { pinnedChats, togglePinnedChat } from "@/lib/prefs";
 import { summaryState } from "@/lib/session-state";
 import { usePref } from "@/lib/use-pref";
@@ -25,11 +26,14 @@ import { chatTime, groupChats } from "./groups";
 export function ChatList({
   openId,
   onOpen,
+  onMove,
   onDeleted,
 }: {
   /** The chat shown in the middle. */
   openId: string | null;
   onOpen(id: string): void;
+  /** "Move to worktree…" for chat `id`. */
+  onMove(id: string): void;
   /** The Host deleted a chat. */
   onDeleted(id: string): void;
 }) {
@@ -86,6 +90,7 @@ export function ChatList({
                     className="left-8"
                     onClose={() => setMenu(null)}
                   >
+                    <MoveItem chatId={c.session_id} onMove={onMove} />
                     {hostId && (
                       <MenuItem onSelect={() => togglePinnedChat(hostId, c.session_id)}>
                         {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
@@ -109,6 +114,25 @@ export function ChatList({
       ))}
       {deleting.confirm}
     </nav>
+  );
+}
+
+/** The row menu's move item: when the chat cannot move it stays, `aria-disabled`, and says why. */
+function MoveItem({ chatId, onMove }: { chatId: string; onMove(id: string): void }) {
+  const why = useMoveBlocked(chatId);
+  return (
+    <MenuItem aria-disabled={why !== null || undefined} title={why ?? undefined} onSelect={() => onMove(chatId)}>
+      <MoveUpRight className="size-4" aria-hidden />
+      {MOVE_LABEL}
+      {why && (
+        <>
+          <span className="text-muted-foreground ml-auto text-xs" aria-hidden>
+            unavailable
+          </span>
+          <span className="sr-only">{`, unavailable: ${why}`}</span>
+        </>
+      )}
+    </MenuItem>
   );
 }
 

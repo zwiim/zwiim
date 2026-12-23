@@ -13,6 +13,7 @@ import { hint, useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { BrowserPanel } from "@/panels/BrowserPanel";
 import { TAB_SHORTCUTS, tabClass, tabClose } from "@/panels/center/tabs";
+import { MoveButton } from "./MoveButton";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 
 /** The name of the chats' tab strip. */
@@ -40,6 +41,7 @@ export function ChatsCenter({
   arrived,
   onArrive,
   newChatAsks,
+  onMove,
   panel,
   leading,
   strip,
@@ -61,6 +63,8 @@ export function ChatsCenter({
   onArrive(id: string | null): void;
   /** Counts each ask for a new chat; the landing shown already takes focus again. */
   newChatAsks: number;
+  /** "Move to worktree…" for chat `id`. */
+  onMove(id: string): void;
   panel: ChatsPanel;
   /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
   leading?: React.ReactNode;
@@ -149,6 +153,7 @@ export function ChatsCenter({
           <Plus />
         </Button>
         <span className="flex-1" />
+        {chatId && <MoveButton chatId={chatId} onMove={onMove} />}
         {toggle}
       </nav>
       {strip}
