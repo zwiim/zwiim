@@ -635,10 +635,17 @@ export class HostController {
    * Start a new session from turn `turn_id` (one whose history turn lists
    * `target` in `fork_targets`), leaving this one as it is. Refused with
    * `turn_in_progress`, `workspace_busy`, `checkpoint_unavailable`,
-   * `root_workspace` or `fork_unavailable`. Never retried.
+   * `root_workspace` or `fork_unavailable`. Target `worktree` moves a free
+   * session's last exchange into the existing worktree `workspace_id`. Never
+   * retried.
    */
-  async forkSession(session_id: string, turn_id: string, target: ForkTarget): Promise<OpResult<"session.fork">> {
-    return this.client.forkSession({ session_id, turn_id, target });
+  async forkSession(
+    session_id: string,
+    turn_id: string,
+    target: ForkTarget,
+    workspace_id?: string,
+  ): Promise<OpResult<"session.fork">> {
+    return this.client.forkSession(workspace_id === undefined ? { session_id, turn_id, target } : { session_id, turn_id, target, workspace_id });
   }
 
   /** Take a fork's waiting transcript back; the session's `session.changed` updates the view. Never retried. */

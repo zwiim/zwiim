@@ -300,6 +300,11 @@ describe("host feed reducers", () => {
     s = apply(s, { type: "session.changed", payload: { session: session("s1", "root", 1, { title: "x" }) } });
     expect(s.freeSessions).toBe(before);
 
+    // Where a free session went rides on its summary.
+    const moved_to = { session_id: "s9", workspace_id: "w1", title: "t" };
+    s = apply(s, { type: "session.changed", payload: { session: free("f2", 2, { moved_to }) } });
+    expect(s.freeSessions[1]!.moved_to).toEqual(moved_to);
+
     s = apply(s, { type: "session.removed", payload: { session_id: "f3", workspace_id: null } });
     expect(ids(s.freeSessions)).toEqual(["f2", "f1"]);
     expect(ids(s.sessionsByWorkspace.root)).toEqual(["s1"]);

@@ -1599,6 +1599,19 @@ export interface SessionSummary {
    * the next prompt. Absent otherwise. Revision 57+.
    */
   attention?: SessionAttention;
+  /**
+   * Where a free session was moved to (`session.fork` with target `worktree`):
+   * the newest session forked from it into a worktree. Absent while it has
+   * not moved. Capability `session.free`.
+   */
+  moved_to?: MovedTo;
+}
+
+/** The session a free session was moved into. */
+export interface MovedTo {
+  session_id: string;
+  workspace_id: string;
+  title: string | null;
 }
 
 export type SessionAttention = "needs_you" | "failed";
@@ -2030,8 +2043,12 @@ export type HistoryBlock =
       background?: "completed" | "failed" | "stopped" | null;
     };
 
-/** Where a forked session runs: this worktree, or a new one holding the files as at the turn. */
-export type ForkTarget = "current" | "new_worktree";
+/**
+ * Where a forked session runs: this worktree, a new one holding the files as
+ * at the turn, or (`worktree`, a free session's only target) an existing one
+ * named by the fork's `workspace_id`, with its files as they are.
+ */
+export type ForkTarget = "current" | "new_worktree" | "worktree";
 
 /** What a fork to a new worktree made. `files` counts the files in the copy. */
 export interface ForkWorktree {
@@ -3599,9 +3616,12 @@ export interface Operations {
    * Start a new session from a turn with `fork_targets`, leaving this session
    * as it was. `session_id` is the NEW session. Capability `session.fork`.
    * `fork_unavailable` when the turn can't be forked to `target` now.
+   * `workspace_id` names the worktree of target `worktree` (a free session's
+   * last exchange; capability `session.free`) and is given for no other
+   * target.
    */
   "session.fork": [
-    { session_id: string; turn_id: string; target: ForkTarget },
+    { session_id: string; turn_id: string; target: ForkTarget; workspace_id?: string },
     { session_id: string; workspace_id: string },
   ];
   /**

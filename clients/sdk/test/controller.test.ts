@@ -858,6 +858,18 @@ describe("HostController", () => {
     expect(MUTATING_OPS.has("session.fork")).toBe(true);
   });
 
+  it("moves a free session into a worktree, naming it", async () => {
+    const t = setup();
+    t.transport.handlers["session.fork"] = () => ({ session_id: "s2", workspace_id: "w1" });
+    await t.controller.forkSession("s1", "turn-1", "worktree", "w1");
+    expect(t.transport.requests.at(-1)?.params).toEqual({
+      session_id: "s1",
+      turn_id: "turn-1",
+      target: "worktree",
+      workspace_id: "w1",
+    });
+  });
+
   it("adds a workspace by its folder names under the host's home", async () => {
     const t = setup();
     t.transport.handlers["workspace.add"] = () => ({
