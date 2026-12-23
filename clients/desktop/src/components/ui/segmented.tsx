@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useId, useRef, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "./tooltip";
 
@@ -10,6 +10,10 @@ type Option<T extends string> = {
   reason?: string;
   /** A label that may run long (a branch name): it gives way to the others and shows in full on hover. */
   long?: boolean;
+  /** How many things wait on the person here: an amber count after the label, read as "n waiting on you". Nothing at 0. */
+  badge?: number;
+  /** Extra props on this option's button, such as the handlers of a drop target. */
+  optionProps?: HTMLAttributes<HTMLButtonElement>;
 };
 
 /**
@@ -73,6 +77,7 @@ export function SegmentedControl<T extends string>({
         const reasonId = o.disabled && o.reason ? `${id}-${i}` : undefined;
         const button = (
           <button
+            {...o.optionProps}
             ref={(n) => void (refs.current[i] = n)}
             type="button"
             role="radio"
@@ -84,6 +89,7 @@ export function SegmentedControl<T extends string>({
             onKeyDown={(e) => onKeyDown(e, i)}
             title={o.long ? o.label : undefined}
             className={cn(
+              o.optionProps?.className,
               o.long ? "min-w-0" : "shrink-0",
               "inline-flex items-center gap-1.5 rounded-control whitespace-nowrap transition-[background-color,color,box-shadow] duration-120 ease-std [&_svg]:size-4 [&_svg]:shrink-0",
               size === "sm" ? "h-6 px-2.5 text-xs" : "text-ui h-7 px-3",
@@ -97,6 +103,17 @@ export function SegmentedControl<T extends string>({
           >
             {o.icon}
             {o.long ? <span className="truncate">{o.label}</span> : o.label}
+            {!!o.badge && (
+              <>
+                <span
+                  className="bg-warn/15 text-warn-text grid h-4 min-w-4 place-items-center rounded-full px-1 text-2xs font-semibold tabular-nums"
+                  aria-hidden
+                >
+                  {o.badge}
+                </span>
+                <span className="sr-only">{`, ${o.badge} waiting on you`}</span>
+              </>
+            )}
           </button>
         );
         return (
