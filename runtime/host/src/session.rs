@@ -226,6 +226,42 @@ pub async fn list_for_workspace(
         .all(conn)
         .await
         .map_err(db_err)?;
+    Ok(infos(connections, rows, Some(workspace_id)).await)
+}
+
+/// Live free sessions (those in a hidden Chat folder), newest first, with no
+/// `workspace_id`.
+pub async fn list_free(
+    conn: &DatabaseConnection,
+    connections: &ConnectionManager,
+) -> Result<Vec<SessionInfo>, AppCommandError> {
+    let folders: Vec<i32> = crate::db::entities::folder::Entity::find()
+        .filter(crate::db::entities::folder::Column::Kind.eq(crate::db::entities::folder::FolderKind::Chat))
+        .filter(crate::db::entities::folder::Column::DeletedAt.is_null())
+        .all(conn)
+        .await
+        .map_err(db_err)?
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    let rows = conversation::Entity::find()
+        .filter(conversation::Column::FolderId.is_in(folders))
+        .filter(conversation::Column::SessionId.is_not_null())
+        .filter(conversation::Column::DeletedAt.is_null())
+        .order_by_desc(conversation::Column::CreatedAt)
+        .all(conn)
+        .await
+        .map_err(db_err)?;
+    Ok(infos(connections, rows, None).await)
+}
+
+/// The listed form of session `rows`, in `workspace_id` (`None` for free
+/// sessions).
+async fn infos(
+    connections: &ConnectionManager,
+    rows: Vec<conversation::Model>,
+    workspace_id: Option<&str>,
+) -> Vec<SessionInfo> {
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let live = connection_for(connections, &row).await;
@@ -235,12 +271,12 @@ pub async fn list_for_workspace(
         };
         out.extend(to_info(
             row,
-            Some(workspace_id.to_string()),
+            workspace_id.map(str::to_string),
             live.is_some(),
             attention,
         ));
     }
-    Ok(out)
+    out
 }
 
 /// Completed turns of session `session_id`, read from the agent-native
@@ -985,7 +1021,16 @@ pub async fn delete(
         .one(&db.conn)
         .await
     {
-        checkpoint_roots.push(folder.path.into());
+        if !is_free(&folder) {
+            checkpoint_roots.push(folder.path.into());
+        } else if folder.deleted_at.is_some() {
+            // A free session's scratch directory goes with its Chat folder,
+            // which the delete retired unless another session still lives in
+            // it. It is no repository, so it holds no checkpoints.
+            if let Err(e) = tokio::fs::remove_dir_all(&folder.path).await {
+                tracing::warn!("[session] could not remove a scratch directory: {e}");
+            }
+        }
     }
     checkpoint_roots.sort();
     checkpoint_roots.dedup();

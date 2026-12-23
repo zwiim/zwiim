@@ -165,6 +165,8 @@ struct Projection {
     layout: WorkspaceLayout,
     /// `session.list` of each listed workspace.
     sessions: HashMap<String, Vec<SessionSummary>>,
+    /// Free sessions, which belong to no workspace.
+    free_sessions: Vec<SessionSummary>,
     terminals: BTreeMap<String, TerminalSummary>,
     prs: BTreeMap<String, PrEntry>,
     conflicts: BTreeMap<String, ConflictCheck>,
@@ -187,6 +189,7 @@ impl Projection {
                 .workspaces
                 .iter()
                 .flat_map(|w| self.sessions.get(&w.workspace_id).into_iter().flatten())
+                .chain(&self.free_sessions)
                 .cloned()
                 .collect(),
             terminals: self.terminals.values().cloned().collect(),
@@ -386,6 +389,7 @@ async fn start(
         .map(|w| w.workspace_id.clone())
         .collect();
     task.projection.sessions = task.read_sessions(&ids, &HashMap::new()).await;
+    task.projection.free_sessions = task.read_free_sessions(&[]).await;
     task.projection.terminals = task.read_terminals(&task.projection.workspaces);
     task.sync_watchers().await;
     task.sync_pr_targets();
@@ -1053,6 +1057,11 @@ impl FeedTask {
             }
         }
 
+        let free_sessions = match stale.sessions {
+            true => self.read_free_sessions(&old.free_sessions).await,
+            false => old.free_sessions.clone(),
+        };
+
         let terminals = if stale.terminals || relist {
             self.read_terminals(&workspaces)
         } else {
@@ -1165,7 +1174,7 @@ impl FeedTask {
             }
         }
 
-        let mut events = diff_events(old, &workspaces, &sessions, &terminals, &diffs);
+        let mut events = diff_events(old, &workspaces, &sessions, &free_sessions, &terminals, &diffs);
         events.extend(pr_events);
         events.extend(conflict_events);
         events.extend(resolving_events);
@@ -1178,6 +1187,7 @@ impl FeedTask {
             workspaces,
             layout,
             sessions,
+            free_sessions,
             terminals,
             prs,
             clones,
@@ -1495,6 +1505,17 @@ impl FeedTask {
         *published = self.projection.clone();
     }
 
+    /// The free sessions. A list that cannot be read keeps `previous`.
+    async fn read_free_sessions(&self, previous: &[SessionSummary]) -> Vec<SessionSummary> {
+        match session::list_free(&self.db, &self.connections).await {
+            Ok(list) => list.into_iter().map(SessionSummary::from).collect(),
+            Err(e) => {
+                tracing::warn!("[host feed] free session list failed: {e}");
+                previous.to_vec()
+            }
+        }
+    }
+
     /// `session.list` of each of `ids`. A workspace that cannot be read keeps
     /// what `previous` had; the next workspace re-read settles it.
     async fn read_sessions(
@@ -1628,6 +1649,7 @@ fn diff_events(
     old: &Projection,
     workspaces: &[WorkspaceInfo],
     sessions: &HashMap<String, Vec<SessionSummary>>,
+    free_sessions: &[SessionSummary],
     terminals: &BTreeMap<String, TerminalSummary>,
     diffs: &[String],
 ) -> Vec<(&'static str, Value)> {
@@ -1644,15 +1666,17 @@ fn diff_events(
         .sessions
         .values()
         .flatten()
+        .chain(&old.free_sessions)
         .map(|s| (s.session_id.as_str(), s))
         .collect();
     let mut listed: HashSet<&str> = HashSet::new();
-    for w in workspaces {
-        for s in sessions.get(&w.workspace_id).into_iter().flatten() {
-            listed.insert(s.session_id.as_str());
-            if old_sessions.get(s.session_id.as_str()) != Some(&s) {
-                events.push(("session.changed", json!({ "session": s })));
-            }
+    let workspace_sessions = workspaces
+        .iter()
+        .flat_map(|w| sessions.get(&w.workspace_id).into_iter().flatten());
+    for s in workspace_sessions.chain(free_sessions) {
+        listed.insert(s.session_id.as_str());
+        if old_sessions.get(s.session_id.as_str()) != Some(&s) {
+            events.push(("session.changed", json!({ "session": s })));
         }
     }
     for w in &old.workspaces {
@@ -1663,6 +1687,15 @@ fn diff_events(
                     json!({ "session_id": s.session_id, "workspace_id": w.workspace_id }),
                 ));
             }
+        }
+    }
+
+    for s in &old.free_sessions {
+        if !listed.contains(s.session_id.as_str()) {
+            events.push((
+                "session.removed",
+                json!({ "session_id": s.session_id, "workspace_id": null }),
+            ));
         }
     }
 
@@ -2255,6 +2288,48 @@ mod tests {
             .until("session.removed", is("session.removed", "session_id", sid.clone()))
             .await;
         assert_eq!(ev.payload["workspace_id"], f.root_id.as_str());
+    }
+
+    #[tokio::test]
+    async fn a_free_session_is_listed_and_removed_with_no_workspace() {
+        let f = fixture().await;
+        let scratch = f.dir.path().join("data/chat-sessions/day/uuid");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let chat = crate::db::service::folder_service::add_chat_folder(
+            &f.state.db.conn,
+            scratch.to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let (_, mut feed) = f.subscribe().await;
+
+        let (_, sid) = f.new_session(chat.id).await;
+        feed.until(
+            "created",
+            session_is(sid.clone(), |s| s["workspace_id"].is_null() && s["live"] == false),
+        )
+        .await;
+        let (snapshot, _) = f.subscribe().await;
+        assert!(snapshot
+            .sessions
+            .iter()
+            .any(|s| s.session_id == sid && s.workspace_id.is_none()));
+
+        crate::session::delete(&f.state.db, &f.state.emitter, &f.state.connection_manager, &sid)
+            .await
+            .unwrap();
+        let ev = feed
+            .until("session.removed", is("session.removed", "session_id", sid.clone()))
+            .await;
+        assert!(ev.payload["workspace_id"].is_null());
+        let (snapshot, _) = f.subscribe().await;
+        assert!(snapshot.sessions.iter().all(|s| s.session_id != sid));
+        // The Chat folder is retired and its scratch directory removed.
+        assert!(!scratch.exists());
+        assert!(crate::db::service::folder_service::list_live_chat_folder_paths(&f.state.db.conn)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
