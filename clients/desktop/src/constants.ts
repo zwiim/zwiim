@@ -43,3 +43,6 @@ export const RECENT_WORKTREES = 6;
 export const UNTITLED_CHAT = "Untitled chat";
 export const NEW_CHAT = "New chat";
 export const NO_WORKSPACE = "No workspace";
+
+/** What a chat's move says it is, in a button, a menu item, a palette row and a dialog. */
+export const MOVE_LABEL = "Move to worktree…";
