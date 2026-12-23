@@ -6758,6 +6758,53 @@ async fn attachments_upload_into_the_workspace_and_download_back() {
 }
 
 #[tokio::test]
+async fn attachments_upload_into_a_session_s_own_folder() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let scratch = tempfile::tempdir().unwrap();
+    let chat = crate::db::service::folder_service::add_chat_folder(
+        &h.state.db.conn,
+        scratch.path().to_str().unwrap(),
+    )
+    .await
+    .unwrap();
+    let free = seed_conversation(&h.state.db, chat.id, AgentType::ClaudeCode).await;
+    let free = session_id_of(&h.state, free).await;
+    let (in_workspace, _rx) = h.live_session().await;
+
+    // A free session stores in its scratch folder, a workspace session in its
+    // worktree.
+    for (sid, dir) in [(&free, scratch.path().to_str().unwrap()), (&in_workspace, h.wt.as_str())] {
+        let up = h
+            .ok(
+                "attachments.upload",
+                json!({"session_id": sid, "name": "n.txt", "data": b64(b"note")}),
+            )
+            .await;
+        let id = up["attachment_id"].as_str().unwrap();
+        let path = std::path::Path::new(dir).join(format!(".zwiim/attachments/{id}/n.txt"));
+        assert_eq!(std::fs::read(path).unwrap(), b"note");
+    }
+
+    let data = b64(b"x");
+    for body in [
+        json!({"name": "a", "data": data}),
+        json!({"workspace_id": wid, "session_id": free, "name": "a", "data": data}),
+    ] {
+        assert_eq!(h.err("attachments.upload", body).await.1, "invalid_request");
+    }
+    assert_eq!(
+        h.err(
+            "attachments.upload",
+            json!({"session_id": "nope", "name": "a", "data": data})
+        )
+        .await
+        .1,
+        "not_found"
+    );
+}
+
+#[tokio::test]
 async fn attachments_take_ten_mebibytes_and_refuse_more() {
     let h = host(false).await;
     let wid = h.wt_workspace_id.clone();

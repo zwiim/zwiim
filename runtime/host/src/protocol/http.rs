@@ -1824,7 +1824,12 @@ pub async fn files_download(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachmentUploadParams {
-    pub workspace_id: String,
+    /// Where to store it: a workspace, or the session's own folder (for a
+    /// session without a workspace). Exactly one is given.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub name: String,
     /// Standard base64.
     pub data: String,
@@ -1835,9 +1840,21 @@ pub async fn attachments_upload(
     ZJson(p): ZJson<AttachmentUploadParams>,
 ) -> ZResult<Value> {
     use base64::Engine as _;
-    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
-        .await?
-        .path;
+    let root = match (&p.workspace_id, &p.session_id) {
+        (Some(workspace_id), None) => workspace::resolve(&state.db.conn, workspace_id).await?.path,
+        (None, Some(session_id)) => {
+            let row = session::resolve(&state.db.conn, session_id).await?;
+            let folder = crate::workspace::begin_launch(&state.db.conn, row.folder_id)
+                .await?
+                .0;
+            folder.path
+        }
+        _ => {
+            return Err(ZwiimError::invalid_request(
+                "Give either workspace_id or session_id",
+            ))
+        }
+    };
     // Refuse before decoding: base64 is 4/3 of the decoded size.
     if p.data.len() / 4 * 3 > crate::attachments::ATTACHMENT_MAX_BYTES + 3 {
         return Err(ZwiimError::attachment_too_large());
@@ -2864,7 +2881,10 @@ fn prompt_blocks(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionStartParams {
-    pub workspace_id: String,
+    /// Where the session runs. Absent: a free session, in a scratch folder of
+    /// its own, with no workspace.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     pub agent: AgentType,
     pub blocks: Vec<Block>,
     #[serde(default)]
@@ -2878,24 +2898,45 @@ pub async fn session_start(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<SessionStartParams>,
 ) -> ZResult<Value> {
-    let root = if has_attachments(&p.blocks) {
-        Some(workspace::resolve(&state.db.conn, &p.workspace_id).await?.path)
-    } else {
-        None
+    // A free session has no folder to hold an attachment before it exists, so
+    // an attachment block there finds none.
+    let root = match &p.workspace_id {
+        Some(workspace_id) if has_attachments(&p.blocks) => {
+            Some(workspace::resolve(&state.db.conn, workspace_id).await?.path)
+        }
+        _ => None,
     };
     let blocks = prompt_blocks(p.blocks, root.as_deref().map(std::path::Path::new))?;
     let options = with_start_defaults(&state.db.conn, p.agent, p.options).await;
-    let session_id = session::start(
-        &state.db,
-        &state.connection_manager,
-        &RuntimeLauncher { state: &state },
-        &p.workspace_id,
-        p.agent,
-        blocks,
-        p.client_message_id,
-        &options,
-    )
-    .await?;
+    let launcher = RuntimeLauncher { state: &state };
+    let session_id = match &p.workspace_id {
+        Some(workspace_id) => {
+            session::start(
+                &state.db,
+                &state.connection_manager,
+                &launcher,
+                workspace_id,
+                p.agent,
+                blocks,
+                p.client_message_id,
+                &options,
+            )
+            .await?
+        }
+        None => {
+            session::start_free(
+                &state.db,
+                &state.connection_manager,
+                &launcher,
+                &state.data_dir,
+                p.agent,
+                blocks,
+                p.client_message_id,
+                &options,
+            )
+            .await?
+        }
+    };
     Ok(Json(json!({ "session_id": session_id })))
 }
 

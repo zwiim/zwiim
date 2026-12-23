@@ -1061,7 +1061,21 @@ use serde::{Deserialize, Serialize};
 /// `auto` whether it finishes by itself; on closing: `note` what came of
 /// it): `site` the one signed in to (while
 /// open) or now signed in (on closing), `error` when it could not be.
-pub const PROTOCOL_REVISION: u32 = 68;
+///
+/// 69 (free sessions): a session can run with no workspace. `session.start`
+/// without `workspace_id` makes a free session: the Host runs the agent in a
+/// scratch folder of its own, and the session has no files, Git, terminal,
+/// plan hand-off, retry, continue, revert or fork, which refuse with
+/// `free_session`. Its messages, history, options, stop and delete work as
+/// for any session, and `session.send` resumes it. A first message cannot
+/// carry an attachment (the folder does not exist yet); later ones can.
+/// `attachments.upload` takes `session_id` instead of `workspace_id` (exactly
+/// one; `invalid_request` otherwise) and stores into that session's folder.
+/// A free session is on the host feed like any other, in `session.changed`
+/// and the snapshot with `workspace_id: null`, and `session.removed` carries
+/// `workspace_id: null` for it. Older clients drop sessions with no
+/// workspace.
+pub const PROTOCOL_REVISION: u32 = 69;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1149,6 +1163,7 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.import",
     "settings.delegation",
     "device.pair_approval",
+    "session.free",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1531,6 +1546,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn free_sessions_are_revision_69() {
+        assert!(CAPABILITIES.contains(&"session.free"));
+        const _: () = assert!(PROTOCOL_REVISION >= 69);
     }
 
     #[test]
