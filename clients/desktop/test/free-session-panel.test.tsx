@@ -1,12 +1,16 @@
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostClient, HostController, type SessionSnapshot, type SessionSummary } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
+import { rememberReduceMotion } from "@/lib/prefs";
+import { LANDING_OUT_MS } from "@/constants";
 import { SessionPanel } from "@/panels/SessionPanel";
 import { FakeTransport, tick } from "./fakes";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.localStorage.clear();
 });
 
@@ -133,5 +137,92 @@ describe("a session with no workspace", () => {
       controller.dispose();
       cleanup();
     }
+  });
+});
+
+describe("the first send from a landing (Swap)", () => {
+  const send = (text = "hello") => {
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
+    fireEvent.click(screen.getByLabelText("Send"));
+  };
+  const landing = () => screen.getByTestId("landing");
+
+  it("fades the landing where it stands, and shows the thread once the session started and the fade is done", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const t = new FakeTransport();
+    t.handlers["session.start"] = () => ({ session_id: "f1" });
+    const { controller, started } = await mount(t, null);
+    expect(landing().className).not.toContain("animate-landing-out");
+    send();
+    await tick();
+    // The session has started; the fade has not run its length.
+    expect(t.calls.some((c) => c.op === "session.start")).toBe(true);
+    expect(landing().className).toContain("animate-landing-out");
+    expect(started).toEqual([]);
+    await act(async () => void vi.advanceTimersByTime(LANDING_OUT_MS - 1));
+    expect(started).toEqual([]);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(started).toEqual(["f1"]);
+    controller.dispose();
+  });
+
+  it("waits for a slow start past the fade, and brings the landing back when it fails", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const t = new FakeTransport();
+    t.handlers["session.start"] = () => {
+      throw new Error("The Host refused");
+    };
+    const { controller, started } = await mount(t, null);
+    send();
+    await tick();
+    await act(async () => void vi.advanceTimersByTime(LANDING_OUT_MS));
+    expect(started).toEqual([]);
+    expect(landing().className).not.toContain("animate-landing-out");
+    expect(screen.getByRole("alert").textContent).toContain("The Host refused");
+    controller.dispose();
+  });
+
+  it("does not wait, or fade, under reduced motion", async () => {
+    rememberReduceMotion(true);
+    const t = new FakeTransport();
+    t.handlers["session.start"] = () => ({ session_id: "f1" });
+    const { controller, started } = await mount(t, null);
+    send();
+    await waitFor(() => expect(started).toEqual(["f1"]));
+    expect(landing().className).not.toContain("animate-landing-out");
+    controller.dispose();
+  });
+
+  it("docks the thread's composer with a fade and focus, once, when the session arrives from a landing", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.start"] = () => ({ session_id: "f1" });
+    rememberReduceMotion(true);
+    const client = new HostClient({ transport: t });
+    const controller = new HostController(client);
+    client.start();
+    await tick();
+    function Shown() {
+      const [id, setId] = useState<string | null>(null);
+      return <SessionPanel workspaceId={null} sessionId={id} onSessionStarted={setId} />;
+    }
+    render(
+      <HostProvider value={controller}>
+        <Shown />
+      </HostProvider>,
+    );
+    await tick();
+    send();
+    await waitFor(() => expect(screen.queryByTestId("landing")).toBeNull());
+    const box = screen.getByTestId("composer");
+    expect(box.parentElement!.parentElement!.className).toContain("animate-dock-in");
+    expect(document.activeElement).toBe(box.querySelector("textarea"));
+    controller.dispose();
+  });
+
+  it("does not dock a thread opened any other way", async () => {
+    const t = new FakeTransport();
+    const { controller } = await mount(t, "f1");
+    expect(screen.getByTestId("composer").parentElement!.parentElement!.className).not.toContain("animate-dock-in");
+    controller.dispose();
   });
 });

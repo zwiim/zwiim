@@ -54,7 +54,7 @@ import {
   waitingTranscript,
 } from "@zwiim/sdk";
 import { PendingAttachments, TranscriptChip } from "@/attachments/AttachmentChip";
-import { CHAT_STARTERS, CHATS_HEADING, CHATS_SUB, WORKTREE_STARTERS, WORKTREE_SUB } from "@/constants";
+import { CHAT_STARTERS, CHATS_HEADING, CHATS_SUB, LANDING_OUT_MS, WORKTREE_STARTERS, WORKTREE_SUB } from "@/constants";
 import { RevertDialog } from "@/components/RevertDialog";
 import { pastedFiles } from "@/attachments/long-paste";
 import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/usePendingAttachments";
@@ -514,6 +514,12 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
   );
 }
 
+/**
+ * Sessions whose first message just went from a landing. The thread's composer takes the dock with a fade and
+ * focus once (the Swap, DESIGN.md "Motion"), whichever column shows the thread.
+ */
+const arrivals = new Set<string>();
+
 function NewSession({
   workspaceId,
   seed,
@@ -539,10 +545,15 @@ function NewSession({
   const [fill, setFill] = useState<{ text: string; n: number } | null>(null);
   // The palette and the menu bar open the picker too (the composer reads ⌘. itself).
   useShortcut("model-picker", () => optionKeys.handle.current?.toggle(), agent !== null);
+  // Sending fades the landing where it stands, while the session starts; the thread shows once both are done.
+  const [leaving, setLeaving] = useState(false);
   const chat = workspaceId === null;
   const name = workspace ? (workspace.parent_workspace_id === null ? (workspace.alias ?? workspace.name) : worktreeLabel(workspace)) : null;
   return (
-    <div className="flex h-full flex-col justify-center pb-24" data-testid="landing">
+    <div
+      className={cn("flex h-full flex-col justify-center pb-24", leaving && "animate-landing-out pointer-events-none")}
+      data-testid="landing"
+    >
       <LandingHeading
         title={chat ? CHATS_HEADING : <>New session in <span className="font-mono text-xl">{name}</span></>}
         sub={chat ? CHATS_SUB : WORKTREE_SUB}
@@ -578,9 +589,17 @@ function NewSession({
         onSend={async (blocks, client_message_id) => {
           const params = startParams(picker, place, blocks, client_message_id);
           if (!params) return;
-          const id = await controller.startSession(params);
-          if (where) onStarted(id, where);
-          else onStarted(id);
+          const faded = prefersReducedMotion() ? null : new Promise((done) => setTimeout(done, LANDING_OUT_MS));
+          if (faded) setLeaving(true);
+          try {
+            const [id] = await Promise.all([controller.startSession(params), faded]);
+            arrivals.add(id);
+            if (where) onStarted(id, where);
+            else onStarted(id);
+          } catch (e) {
+            setLeaving(false);
+            throw e;
+          }
         }}
       />
       <Starters
@@ -632,6 +651,9 @@ function OpenSession({
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
+  // Opened by the first message of a landing: its composer takes the dock with a fade, and the focus.
+  const [arrived] = useState(() => arrivals.has(sessionId));
+  useEffect(() => void arrivals.delete(sessionId), [sessionId]);
   const controller = useController();
   const online = useOnline();
   // Offline the message can still be written; it says why it can't go yet.
@@ -1221,6 +1243,7 @@ function OpenSession({
           putRef={composerPut}
           onOptionKey={optionKeys.onKey}
           handoffChat={sessionId}
+          arrived={arrived}
           transcript={waitingTranscript(view)}
           onRemoveTranscript={() => controller.removeTranscript(sessionId)}
           top={jumpToLatest}
@@ -1782,6 +1805,8 @@ function Composer(props: {
   autoFocus?: boolean;
   /** On a landing, in the middle of the page: the box is three lines tall to start. */
   landing?: boolean;
+  /** The thread was just opened by a landing's first message: the composer fades up into its dock and takes focus. */
+  arrived?: boolean;
   /** Replaces the message with `text` and focuses the box; each new `n` does it again (a starter). */
   fill?: { text: string; n: number } | null;
   /** Kept up to date with the message and its files, for the panel to read. */
@@ -1988,7 +2013,7 @@ function Composer(props: {
   }
 
   return (
-    <div className="shrink-0 px-6 pt-1 pb-4">
+    <div className={cn("shrink-0 px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
       <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
         {props.top}
         <HostDownloads />
@@ -2061,7 +2086,7 @@ function Composer(props: {
           {colored && <TypedMentions parts={colored} className={COMPOSER_TEXT} layer={layer} />}
           <textarea
             ref={area}
-            autoFocus={props.autoFocus}
+            autoFocus={props.autoFocus || props.arrived}
             // The composer's ring shows its focus.
             className={cn(
               "placeholder:text-muted-foreground relative block max-h-60 w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed",

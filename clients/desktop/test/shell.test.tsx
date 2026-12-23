@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -339,7 +339,8 @@ describe("agent picker", () => {
     expect(starts(t).map((x) => [x.params.agent, x.params.blocks])).toEqual([
       ["claude_code", [{ type: "text", text: "Fix the flaky tests" }]],
     ]);
-    expect(started).toHaveBeenCalledWith("s1");
+    // The landing fades first (140ms), then the thread shows.
+    await waitFor(() => expect(started).toHaveBeenCalledWith("s1"));
     expect(screen.queryByText("Sends when Claude Code is ready")).toBeNull();
     await t.feedEvent("agent.list_changed", {});
     await tick();

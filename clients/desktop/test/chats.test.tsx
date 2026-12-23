@@ -373,7 +373,8 @@ describe("the chats in the middle", () => {
     await tick();
     expect(t.calls.find((c) => c.op === "session.start")!.params).not.toHaveProperty("workspace_id");
     await t.feedEvent("session.changed", { session: chat("c9", { title: "Explain this", updated_at: today() }) });
-    expect(tabs().getByRole("button", { name: "Explain this" }).getAttribute("aria-current")).toBe("page");
+    // The landing fades out first; then the chat is a tab.
+    await waitFor(() => expect(tabs().getByRole("button", { name: "Explain this" }).getAttribute("aria-current")).toBe("page"));
     controller.dispose();
   });
 
@@ -512,7 +513,7 @@ describe("a new chat's landing", () => {
     fireEvent.click(shown().getByRole("button", { name: "Send" }));
     await tick();
     expect(t.calls.find((c) => c.op === "session.start")!.params).toMatchObject({ workspace_id: "b" });
-    expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true");
+    await waitFor(() => expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true"));
     expect(t.sent).toContainEqual(expect.objectContaining({ op: "session.subscribe", session_id: "n1" }));
     controller.dispose();
   });
