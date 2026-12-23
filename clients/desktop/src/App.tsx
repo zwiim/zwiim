@@ -767,6 +767,12 @@ export function Workbench({
     selectSession(null);
   }
 
+  /** A worktree's +: a new session there; from the overlay sidebar, the drawer goes so the composer shows. */
+  function newSessionIn(id: string) {
+    selectWorkspace(id);
+    selectSession(null);
+  }
+
   const view = (
     <div className="relative flex h-full">
       <SidebarFrame
@@ -784,10 +790,10 @@ export function Workbench({
           <Button
             size="icon-sm"
             variant="ghost"
-            title={`New session (${hint("new-session")})`}
-            aria-label="New session"
-            disabled={!workspace || readOnly}
-            onClick={newSession}
+            title={`${listing === "chats" ? "New chat" : "New session"} (${hint("new-session")})`}
+            aria-label={listing === "chats" ? "New chat" : "New session"}
+            disabled={listing === "workspaces" && (!workspace || readOnly)}
+            onClick={listing === "chats" ? () => setChatId(null) : newSession}
           >
             <Plus />
           </Button>
@@ -863,22 +869,6 @@ export function Workbench({
             </span>
           </Button>
         )}
-        {listing === "workspaces" && (
-          <Button
-            variant="outline"
-            className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
-            size="sm"
-            disabled={!workspace || readOnly}
-            title={!workspace ? "Choose a worktree first" : readOnly ? "This worktree's sessions are read-only" : undefined}
-            onClick={newSession}
-          >
-            <Plus className="text-muted-foreground" />
-            New session
-            <span className="ml-auto">
-              <Kbd keys={shortcut("new-session").combo} />
-            </span>
-          </Button>
-        )}
         <div className="flex flex-col gap-2 px-1 empty:hidden">
           {bridge.remote && onChoose && (
             <HostPicker
@@ -914,6 +904,7 @@ export function Workbench({
         <Sidebar
           workspaceId={workspaceId}
           onSelectWorkspace={selectWorkspace}
+          onNewSession={newSessionIn}
           onSessionStarted={(wid, id) => {
             leaveSideDrawer();
             setWorkspaceId(wid);

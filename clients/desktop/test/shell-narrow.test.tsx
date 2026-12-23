@@ -103,7 +103,7 @@ describe.each([1000, 800])("a %ipx window", (width) => {
     controller.dispose();
   });
 
-  it("New session in the sidebar's drawer starts one and closes the drawer, so the composer shows", async () => {
+  it("a worktree's + in the sidebar's drawer starts a session and closes the drawer, so the composer shows", async () => {
     const { controller } = await mount(width);
     // A 1000px window keeps the rail: New session, Search and Settings sit on it too (mockup v24 `.rail`).
     if (width === 1000) {
@@ -112,7 +112,8 @@ describe.each([1000, 800])("a %ipx window", (width) => {
     }
     press({ key: "b", ...MOD });
     const open = drawer("Sidebar")!;
-    const start = within(open).getByRole("button", { name: /^New session/ }) as HTMLButtonElement;
+    // A session starts from a worktree's +; the drawer is the sidebar, so it goes.
+    const start = within(open).getAllByRole("button", { name: /^New session in / })[0] as HTMLButtonElement;
     expect(start.disabled).toBe(false);
     fireEvent.click(start);
     expect(drawer("Sidebar")).toBeNull();

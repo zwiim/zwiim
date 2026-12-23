@@ -891,18 +891,23 @@ describe("workbench", () => {
     c.dispose();
   });
 
-  it("lays the sidebar out as the design: live dot, New session, and Settings with the account at its foot", async () => {
+  it("lays the sidebar out as the design: live dot, no New session button, and Settings with the account at its foot", async () => {
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     const sidebar = within(screen.getByTestId("sidebar"));
     // Healthy is the header's dot, not a line of its own.
     expect(within(screen.getByTestId("sidebar-header")).getByRole("img", { name: "Connected" })).toBeTruthy();
     expect(screen.queryByTestId("connection-status")).toBeNull();
-    // New session starts one in the worktree shown, as ⌘N does.
-    fireEvent.click(screen.getByText("repo-w2"));
+    // A session starts in a worktree: its row's +, and the tab bar's, as ⌘N does. The sidebar has no button of its own.
+    expect(sidebar.queryByRole("button", { name: "New session" })).toBeNull();
+    fireEvent.click(screen.getByText("repo-w1"));
     await tick();
-    fireEvent.click(sidebar.getByRole("button", { name: /^New session/ }));
+    expect(within(screen.getByRole("navigation", { name: "Open tabs" })).queryByText("old task")).toBeNull();
+    fireEvent.click(sidebar.getByRole("button", { name: "New session in repo-w2" }));
+    await tick();
     expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+    // It opened in that worktree, not the one that was shown.
+    expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByText("old task")).toBeTruthy();
     // The foot: Settings over the account, which names the host it shows.
     expect(sidebar.getByTestId("control-center").textContent).toContain("Local · this Mac");
     fireEvent.click(sidebar.getByRole("button", { name: /^Settings/ }));
