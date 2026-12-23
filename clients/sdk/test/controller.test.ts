@@ -142,6 +142,19 @@ describe("HostController", () => {
     expect(t.store.getState().sessions.s1!.forkedFrom).toEqual(forked_from);
   });
 
+  it("keeps where a free session was moved to", async () => {
+    const t = setup();
+    const moved_to = { session_id: "s2", workspace_id: "w1", title: "Chat" };
+    t.transport.handlers["session.history"] = (p: { session_id: string }) => ({ session_id: p.session_id, turns: [], moved_to });
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    t.controller.openSession("s1");
+    await flush();
+    expect(t.store.getState().sessions.s1!.movedTo).toEqual(moved_to);
+  });
+
   it("keeps a fork's worktree and its waiting transcript, until the Host drops the transcript", async () => {
     const t = setup();
     const forked_from = { session_id: "s0", title: "Old", worktree: { repository: "repo", name: "manali", branch: "manali", files: 12 } };

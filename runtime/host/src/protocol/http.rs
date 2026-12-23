@@ -3347,6 +3347,7 @@ pub async fn session_history(
     let fork_targets = crate::session_fork::fork_targets(&state.db, &row, &turns).await;
     super::events::with_fork_targets(&mut projected, &fork_targets);
     let forked_from = crate::session_fork::forked_from(&state.db.conn, &p.session_id).await;
+    let moved_to = crate::session_fork::moved_to(&state.db.conn, &p.session_id).await;
     let pending_transcript = crate::session_fork::pending_transcript(
         &state.db.conn,
         &state.connection_manager,
@@ -3367,6 +3368,7 @@ pub async fn session_history(
         "continues": continues,
         "continued_in": continued_in.map(|session_id| json!({ "session_id": session_id })),
         "forked_from": forked_from,
+        "moved_to": moved_to,
         "pending_transcript": pending_transcript,
     })))
 }

@@ -2124,6 +2124,8 @@ export interface SessionHistory {
   continued_in?: { session_id: string } | null;
   /** The session this one was forked from. Absent before revision 29. */
   forked_from?: ForkedFrom | null;
+  /** Where this free session was moved to; null while it has not moved. Capability `session.free`. */
+  moved_to?: MovedTo | null;
   /**
    * The transcript the next message carries, until a turn delivers it; a
    * message can be sent with this alone. Absent before revision 30.
