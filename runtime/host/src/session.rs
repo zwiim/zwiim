@@ -52,6 +52,9 @@ pub struct SessionInfo {
     /// What the session's live agent waits on the person for, if anything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attention: Option<Attention>,
+    /// Where a free session was moved to, once it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<crate::session_fork::MovedTo>,
 }
 
 /// Why a session wants the person: `needs_you` while a question, an approval
@@ -207,6 +210,7 @@ fn to_info(
         attached,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        moved_to: None,
     })
 }
 
@@ -250,7 +254,11 @@ pub async fn list_free(
         .all(conn)
         .await
         .map_err(db_err)?;
-    Ok(infos(connections, rows, None).await)
+    let mut free = infos(connections, rows, None).await;
+    for session in &mut free {
+        session.moved_to = crate::session_fork::moved_to(conn, &session.session_id).await;
+    }
+    Ok(free)
 }
 
 /// The listed form of session `rows`, in `workspace_id` (`None` for free

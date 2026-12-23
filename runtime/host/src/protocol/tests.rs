@@ -2787,6 +2787,27 @@ async fn session_fork_speaks_zwiim_only() {
         h.err("session.fork", fork(&sid, "new_worktree")).await,
         (StatusCode::CONFLICT, "fork_unavailable".into())
     );
+    // A `worktree` fork names its worktree, and only a free session takes one.
+    assert_eq!(
+        h.err("session.fork", fork(&sid, "worktree")).await,
+        (StatusCode::BAD_REQUEST, "invalid_input".into())
+    );
+    assert_eq!(
+        h.err(
+            "session.fork",
+            json!({"session_id": sid, "turn_id": "turn-404", "target": "current", "workspace_id": "w"})
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid_input".into())
+    );
+    assert_eq!(
+        h.err(
+            "session.fork",
+            json!({"session_id": sid, "turn_id": "turn-404", "target": "worktree", "workspace_id": "w"})
+        )
+        .await,
+        (StatusCode::CONFLICT, "fork_unavailable".into())
+    );
     assert_eq!(
         h.err("session.fork", fork("nope", "current")).await,
         (StatusCode::NOT_FOUND, "not_found".into())

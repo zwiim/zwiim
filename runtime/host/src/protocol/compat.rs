@@ -1066,16 +1066,30 @@ use serde::{Deserialize, Serialize};
 /// without `workspace_id` makes a free session: the Host runs the agent in a
 /// scratch folder of its own (`workspace_id` absent or null alike). The
 /// session has no workspace, so files, Git and terminals, which are addressed
-/// by `workspace_id`, cannot reach it; plan hand-off, retry, continue, revert
-/// and fork refuse it with `free_session`. Its messages, history, options, stop and delete work as
-/// for any session, and `session.send` resumes it. A first message cannot
-/// carry an attachment (the folder does not exist yet); later ones can.
-/// `attachments.upload` takes `session_id` instead of `workspace_id` (exactly
-/// one; `invalid_request` otherwise) and stores into that session's folder.
-/// A free session is on the host feed like any other, in `session.changed`
-/// and the snapshot with `workspace_id: null`, and `session.removed` carries
-/// `workspace_id: null` for it. Older clients drop sessions with no
-/// workspace.
+/// by `workspace_id`, cannot reach it; plan hand-off, retry, continue and
+/// revert refuse it with `free_session`. Its messages, history, options,
+/// stop and delete work as for any session, and `session.send` resumes it. A
+/// first message cannot carry an attachment (the folder does not exist yet);
+/// later ones can. `attachments.upload` takes `session_id` instead of
+/// `workspace_id` (exactly one; `invalid_request` otherwise) and stores into
+/// that session's folder. A free session is on the host feed like any other,
+/// in `session.changed` and the snapshot with `workspace_id: null`, and
+/// `session.removed` carries `workspace_id: null` for it. Older clients drop
+/// sessions with no workspace.
+///
+/// A free session moves into a worktree by `session.fork` with target
+/// `worktree` and `workspace_id` naming an existing worktree (`invalid_input`
+/// when missing, or given with another target; `root_workspace` for a root,
+/// `not_found` for an unknown one). Only the last exchange of a free session
+/// can go, and only a free session can use `worktree` (`fork_unavailable`
+/// otherwise); the other targets refuse a free session with `free_session`.
+/// The new session is as any fork's (idle, holding the transcript, agent
+/// changeable until its first message) but keeps the source's title and the
+/// worktree's files as they are. The free session stays, idle, its agent
+/// released. A free session's `fork_targets` is `["worktree"]` on its last
+/// exchange. Its summary (`session.changed`, the snapshot) gains `moved_to
+/// {session_id, workspace_id, title}`, naming the newest session forked from
+/// it into a worktree; absent while it has not moved.
 pub const PROTOCOL_REVISION: u32 = 69;
 
 /// Oldest client revision this Host serves. Raise only after a release that

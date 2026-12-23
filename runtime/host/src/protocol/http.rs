@@ -3240,6 +3240,9 @@ pub struct SessionSummary {
     /// What its live agent waits on the person for; absent when nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attention: Option<session::Attention>,
+    /// Where a free session was moved to; absent while it stays free.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<crate::session_fork::MovedTo>,
 }
 
 impl From<session::SessionInfo> for SessionSummary {
@@ -3255,6 +3258,7 @@ impl From<session::SessionInfo> for SessionSummary {
             updated_at: s.updated_at,
             follow_ups: s.follow_ups,
             attention: s.attention,
+            moved_to: s.moved_to,
         }
     }
 }
@@ -3537,6 +3541,10 @@ pub struct SessionForkParams {
     pub session_id: String,
     pub turn_id: String,
     pub target: crate::session_fork::ForkTarget,
+    /// The worktree a `worktree` target moves a free session into; given for
+    /// no other target.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 /// Start a new session from a finished exchange of this one. The original
@@ -3545,7 +3553,7 @@ pub async fn session_fork(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<SessionForkParams>,
 ) -> ZResult<Value> {
-    let forked = crate::session_fork::fork(state, p.session_id, p.turn_id, p.target).await?;
+    let forked = crate::session_fork::fork(state, p.session_id, p.turn_id, p.target, p.workspace_id).await?;
     Ok(Json(json!({
         "session_id": forked.session_id,
         "workspace_id": forked.workspace_id,

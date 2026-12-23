@@ -2,7 +2,8 @@
 //!
 //! `session.fork` starts a new session from a finished exchange of an existing
 //! one, in the same worktree or in a new one holding the files as they were at
-//! that turn. The original session is left as it was and keeps running. Every
+//! that turn. A free session (one with no workspace) is moved instead: its last
+//! exchange forks into an existing worktree. The original session is left as it was and keeps running. Every
 //! fork goes the same way, whatever the agent: the new session opens idle with
 //! a transcript of the chat up to that turn, which its first message carries.
 //! No agent starts until that message.
@@ -12,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sea_orm::sea_query::Expr;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -47,6 +50,19 @@ pub enum ForkTarget {
     Current,
     /// A new worktree holding the files as they were at the forked turn.
     NewWorktree,
+    /// An existing worktree, with its files as they are there. Only the last
+    /// exchange of a free session goes there: it moves the chat into a
+    /// workspace.
+    Worktree,
+}
+
+/// Where free session `session_id` was moved to: the newest session forked
+/// from it that runs in a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MovedTo {
+    pub session_id: String,
+    pub workspace_id: String,
+    pub title: Option<String>,
 }
 
 /// The new session and the workspace it runs in.
@@ -137,6 +153,14 @@ pub(crate) async fn fork_targets(
     let Some(session_id) = row.session_id.as_deref() else {
         return targets;
     };
+    if crate::session::is_free(&folder) {
+        // A free session moves into a worktree from its last exchange, and
+        // goes nowhere else.
+        if let Some(last) = exchanges(turns).last().filter(|e| next_prompt(turns, e).is_none()) {
+            targets.insert(turns[last.last].id.clone(), vec![ForkTarget::Worktree]);
+        }
+        return targets;
+    }
     let root = workspace::root_workspace_id_for_dir(&db.conn, &folder.path).await;
     let checkpoints = match root {
         Ok(Some(_)) => checkpoint::list(Path::new(&folder.path), session_id).await.ok(),
@@ -174,6 +198,30 @@ pub(crate) async fn forked_from(conn: &DatabaseConnection, session_id: &str) -> 
         }
     }
     Some(from)
+}
+
+/// Where free session `session_id` went, `None` while it stays free. A
+/// destination that is gone is passed over for an older one.
+pub(crate) async fn moved_to(conn: &DatabaseConnection, session_id: &str) -> Option<MovedTo> {
+    let links = session_fork::Entity::find()
+        .filter(session_fork::Column::SourceSessionId.eq(session_id))
+        .order_by_desc(session_fork::Column::CreatedAt)
+        .all(conn)
+        .await
+        .ok()?;
+    for link in links {
+        let Ok(row) = resolve(conn, &link.session_id).await else {
+            continue;
+        };
+        if let Ok(Some(workspace_id)) = workspace::workspace_id_of(conn, row.folder_id).await {
+            return Some(MovedTo {
+                session_id: link.session_id,
+                workspace_id,
+                title: row.title,
+            });
+        }
+    }
+    None
 }
 
 /// The worktree session `session_id` was forked into, holding `files` files.
@@ -316,15 +364,22 @@ struct Transfer<'a> {
     in_place: bool,
     /// How many files a new worktree started with.
     worktree_files: Option<i64>,
+    /// Whether the new session carries on the source's chat in its place (a
+    /// free session moved into a worktree), so it keeps the source's title.
+    moved: bool,
 }
 
 /// Fork session `row` at `turn_id` into `target`. On success the new session
-/// is idle.
+/// is idle. `into` names the worktree of a `Worktree` target, and no other.
 ///
-/// Refused with `turn_in_progress` while the source works, `fork_unavailable`
-/// when `turn_id` doesn't end an exchange, `root_workspace` for `Current` where
-/// no session can start and `checkpoint_unavailable` when the files at the turn
-/// are gone. A failed fork to a new worktree takes the worktree back out.
+/// Refused with `turn_in_progress` while the source works, `invalid_input`
+/// for `into` missing from a `Worktree` target or given to another,
+/// `fork_unavailable` when `turn_id` doesn't end an exchange (or a `Worktree`
+/// target is not the last exchange of a free session), `root_workspace` for
+/// `Current` and `Worktree` where no session can start, `free_session` for
+/// the other targets of a free session and `checkpoint_unavailable` when the
+/// files at the turn are gone. A failed fork to a new worktree takes the
+/// worktree back out.
 ///
 /// The caller holds session `row`'s lock.
 async fn fork_locked(
@@ -333,9 +388,24 @@ async fn fork_locked(
     turns: &[MessageTurn],
     turn_id: &str,
     target: ForkTarget,
+    into: Option<&str>,
 ) -> Result<Forked, ZwiimError> {
     if row_busy(host.connections, row).await {
         return Err(ZwiimError::turn_in_progress());
+    }
+    match (target, into) {
+        (ForkTarget::Worktree, Some(into)) => {
+            return move_to_worktree(host, row, turns, turn_id, into).await;
+        }
+        (ForkTarget::Worktree, None) => {
+            return Err(ZwiimError::invalid_input("A worktree fork needs a workspace_id"));
+        }
+        (_, Some(_)) => {
+            return Err(ZwiimError::invalid_input(
+                "Only a worktree fork takes a workspace_id",
+            ));
+        }
+        (_, None) => {}
     }
     let workspace_id = crate::session::workspace_id_of_session(&host.db.conn, row).await?;
     let folder = workspace::resolve(&host.db.conn, &workspace_id).await?;
@@ -347,6 +417,7 @@ async fn fork_locked(
     let tail = next_prompt(turns, exchange).is_none();
 
     let forked = match target {
+        ForkTarget::Worktree => unreachable!("handled above"),
         ForkTarget::Current => {
             if folder.parent_id.is_none() {
                 return Err(ZwiimError::root_workspace());
@@ -360,6 +431,7 @@ async fn fork_locked(
                 folder: &folder,
                 in_place: true,
                 worktree_files: None,
+                moved: false,
             };
             let session_id = carry_over(host, &transfer).await?;
             Forked {
@@ -396,6 +468,7 @@ async fn fork_locked(
                 folder: &new_folder,
                 in_place: false,
                 worktree_files,
+                moved: false,
             };
             match carry_over(host, &transfer).await {
                 Ok(session_id) => Forked {
@@ -411,6 +484,58 @@ async fn fork_locked(
     };
 
     Ok(forked)
+}
+
+/// Move free session `row` into existing worktree `into`: its last exchange
+/// forks there, with the worktree's files as they are. The source stays as it
+/// was, its idle agent released.
+async fn move_to_worktree(
+    host: &ForkHost<'_>,
+    row: &conversation::Model,
+    turns: &[MessageTurn],
+    turn_id: &str,
+    into: &str,
+) -> Result<Forked, ZwiimError> {
+    let source = folder::Entity::find_by_id(row.folder_id)
+        .one(&host.db.conn)
+        .await
+        .map_err(|_| ZwiimError::internal())?;
+    if !source.as_ref().is_some_and(crate::session::is_free) {
+        return Err(ZwiimError::fork_unavailable());
+    }
+    let exchanges = exchanges(turns);
+    let tail_turn = exchanges
+        .last()
+        .filter(|e| next_prompt(turns, e).is_none())
+        .map(|e| turns[e.last].id.as_str());
+    if tail_turn != Some(turn_id) {
+        return Err(ZwiimError::fork_unavailable());
+    }
+    let target = workspace::resolve(&host.db.conn, into).await?;
+    if target.parent_id.is_none() {
+        return Err(ZwiimError::root_workspace());
+    }
+    let transfer = Transfer {
+        row,
+        turns,
+        turn_id,
+        tail: true,
+        workspace_id: into,
+        folder: &target,
+        in_place: false,
+        worktree_files: None,
+        moved: true,
+    };
+    let session_id = carry_over(host, &transfer).await?;
+    if let Some(connection_id) = crate::session::connection_for(host.connections, row).await {
+        if let Err(e) = host.connections.disconnect(&connection_id).await {
+            tracing::warn!(error = %e, "could not release a moved session's agent");
+        }
+    }
+    Ok(Forked {
+        session_id,
+        workspace_id: into.to_string(),
+    })
 }
 
 /// The checkpoint a new worktree starts from. The latest turn may have none
@@ -521,6 +646,7 @@ async fn carry_over(host: &ForkHost<'_>, transfer: &Transfer<'_>) -> Result<Stri
     let source_session_id = row.session_id.as_deref().ok_or_else(ZwiimError::internal)?;
     let options = carried_options(host.db, host.connections, row, source_session_id).await;
     let title = match &row.title {
+        Some(title) if transfer.moved => title.clone(),
         Some(title) => format!("Fork of {title}"),
         None => "Forked session".to_string(),
     };
@@ -741,15 +867,17 @@ pub(crate) async fn turn_ended_well(conn: &DatabaseConnection, conversation_id: 
     }
 }
 
-/// Fork session `session_id` at `turn_id`, on its own task: a fork may make a
+/// Fork session `session_id` at `turn_id` (into worktree `into`, for the
+/// `Worktree` target), on its own task: a fork may make a
 /// worktree, so a client that goes away mustn't stop it halfway.
 pub async fn fork(
     state: Arc<AppState>,
     session_id: String,
     turn_id: String,
     target: ForkTarget,
+    into: Option<String>,
 ) -> Result<Forked, ZwiimError> {
-    tokio::spawn(run(state, session_id, turn_id, target))
+    tokio::spawn(run(state, session_id, turn_id, target, into))
         .await
         .map_err(|_| ZwiimError::internal())?
 }
@@ -759,6 +887,7 @@ async fn run(
     session_id: String,
     turn_id: String,
     target: ForkTarget,
+    into: Option<String>,
 ) -> Result<Forked, ZwiimError> {
     let row = resolve(&state.db.conn, &session_id).await?;
     let prefix = match target {
@@ -766,7 +895,7 @@ async fn run(
             let cwd = crate::protocol::http::gh_cwd();
             crate::settings::branch_prefix(&state.db.conn, state.gh.as_deref(), &cwd).await
         }
-        ForkTarget::Current => None,
+        ForkTarget::Current | ForkTarget::Worktree => None,
     };
     let lock = session_lock(&session_id);
     let guard = lock.lock().await;
@@ -779,7 +908,7 @@ async fn run(
         worktrees_dir: &state.worktrees_dir,
         prefix: prefix.as_deref(),
     };
-    let forked = fork_locked(&host, &row, &turns, &turn_id, target).await?;
+    let forked = fork_locked(&host, &row, &turns, &turn_id, target, into.as_deref()).await?;
     drop(guard);
     if target == ForkTarget::NewWorktree {
         // The repository's setup script starts in its own terminal; neither
@@ -902,8 +1031,54 @@ mod tests {
             worktrees_dir: &f.worktrees,
             prefix: None,
         };
-        fork_locked(&host, &row, turns, turn_id, target).await
+        fork_locked(&host, &row, turns, turn_id, target, None).await
     }
+
+    /// Move free session `sid` into worktree `into` from `turn_id`.
+    async fn move_it(
+        f: &Fixture,
+        sid: &str,
+        turns: &[MessageTurn],
+        turn_id: &str,
+        into: Option<&str>,
+        target: ForkTarget,
+    ) -> Result<Forked, ZwiimError> {
+        let row = resolve(&f.db.conn, sid).await.unwrap();
+        let host = ForkHost {
+            db: &f.db,
+            connections: &f.mgr,
+            emitter: &EventEmitter::Noop,
+            terminals: &f.terminals,
+            worktrees_dir: &f.worktrees,
+            prefix: None,
+        };
+        fork_locked(&host, &row, turns, turn_id, target, into).await
+    }
+
+    /// A free session whose turns for `prompts` all ended, its agent idle.
+    async fn ran_free(f: &Fixture, prompts: &[&str]) -> (String, Vec<MessageTurn>) {
+        let data = f._dir.path().join("data");
+        let sid = crate::session::start_free(
+            &f.db,
+            &f.mgr,
+            &f.launcher,
+            &data,
+            AgentType::Codex,
+            text(prompts[0]),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        for (k, prompt) in prompts.iter().enumerate() {
+            if k > 0 {
+                say(f, &sid, prompt).await.unwrap();
+            }
+            finish_turn(f, "fake-conn-1", "end_turn").await;
+        }
+        (sid, transcript(prompts))
+    }
+
 
     /// The transcript session `session_id` is still to hand its agent.
     async fn pending(f: &Fixture, session_id: &str) -> Option<String> {
@@ -1557,7 +1732,7 @@ mod tests {
             prefix: None,
         };
 
-        let err = fork_locked(&host, &row, &turns, "turn-3", ForkTarget::Current)
+        let err = fork_locked(&host, &row, &turns, "turn-3", ForkTarget::Current, None)
             .await
             .unwrap_err();
 
@@ -1692,5 +1867,180 @@ mod tests {
         let targets = fork_targets(&db, &row, &transcript(&["one"])).await;
 
         assert_eq!(targets.get("turn-1"), Some(&vec![ForkTarget::Current]));
+    }
+
+    #[tokio::test]
+    async fn a_free_session_moves_into_a_worktree() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+        let row = resolve(&f.db.conn, &sid).await.unwrap();
+        conversation::Entity::update_many()
+            .col_expr(conversation::Column::Title, Expr::value("Plan the move"))
+            .filter(conversation::Column::Id.eq(row.id))
+            .exec(&f.db.conn)
+            .await
+            .unwrap();
+        assert!(moved_to(&f.db.conn, &sid).await.is_none());
+
+        let forked = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap();
+
+        assert_eq!(forked.workspace_id, f.wid);
+        let new_row = resolve(&f.db.conn, &forked.session_id).await.unwrap();
+        let target = workspace::resolve(&f.db.conn, &f.wid).await.unwrap();
+        assert_eq!(new_row.folder_id, target.id);
+        assert_eq!(new_row.title.as_deref(), Some("Plan the move"));
+        assert_eq!(link(&f, &forked.session_id).await.source_session_id, sid);
+        let path = pending(&f, &forked.session_id).await.expect("a transcript is held");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("one"));
+        // The worktree keeps its files, and no worktree is made.
+        assert_eq!(worktree_count(&f), 2);
+        // The free session stays, with its agent released, and says where it went.
+        assert!(resolve(&f.db.conn, &sid).await.is_ok());
+        assert!(crate::session::connection_for(&f.mgr, &row).await.is_none());
+        let moved = moved_to(&f.db.conn, &sid).await.expect("moved");
+        assert_eq!(moved.session_id, forked.session_id);
+        assert_eq!(moved.workspace_id, f.wid);
+        assert_eq!(moved.title.as_deref(), Some("Plan the move"));
+        let listed = crate::session::list_free(&f.db.conn, &f.mgr).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].moved_to.as_ref(), Some(&moved));
+
+        // Its first message starts an agent in the worktree, carrying the chat.
+        say(&f, &forked.session_id, "go on").await.unwrap();
+        let prompts = f.launcher.prompts_for("fake-conn-2");
+        assert!(prompts[0].contains("go on") && prompts[0].contains(&path));
+        assert_eq!(f.launcher.working_dirs.lock().unwrap()[1], target.path);
+    }
+
+    #[tokio::test]
+    async fn a_moved_session_may_change_agent_before_its_first_message() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+        let forked = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap();
+
+        set_agent(
+            &f.db,
+            &f.mgr,
+            &forked.session_id,
+            AgentType::ClaudeCode,
+            &OptionsRequest::default(),
+        )
+        .await
+        .unwrap();
+
+        let row = resolve(&f.db.conn, &forked.session_id).await.unwrap();
+        assert_eq!(row.agent_type, "claude_code");
+    }
+
+    #[tokio::test]
+    async fn a_free_session_with_a_running_turn_is_not_moved() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+        say(&f, &sid, "two").await.unwrap();
+        settle().await;
+
+        let err = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code, "turn_in_progress");
+        assert!(moved_to(&f.db.conn, &sid).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_free_session_is_not_moved_to_a_root_or_missing_workspace() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+
+        let root = move_it(&f, &sid, &turns, "turn-1", Some(&f.root_wid), ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+        let missing = move_it(&f, &sid, &turns, "turn-1", Some("nowhere"), ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+
+        assert_eq!(root.code, "root_workspace");
+        assert_eq!(missing.code, "not_found");
+        assert!(moved_to(&f.db.conn, &sid).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_the_last_exchange_of_a_free_session_moves() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one", "two"]).await;
+
+        let early = move_it(&f, &sid, &turns, "turn-1", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+        let not_an_end = move_it(&f, &sid, &turns, "turn-2", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+
+        assert_eq!(early.code, "fork_unavailable");
+        assert_eq!(not_an_end.code, "fork_unavailable");
+        move_it(&f, &sid, &turns, "turn-3", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_session_in_a_workspace_is_not_moved_into_a_worktree() {
+        let f = forkable().await;
+        let (sid, turns) = ran_two(&f).await;
+
+        let err = move_it(&f, &sid, &turns, "turn-3", Some(&f.wid), ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code, "fork_unavailable");
+    }
+
+    #[tokio::test]
+    async fn a_worktree_fork_needs_its_worktree_and_no_other_fork_takes_one() {
+        let f = forkable().await;
+        let (sid, turns) = ran_two(&f).await;
+
+        let extra = move_it(&f, &sid, &turns, "turn-3", Some(&f.wid), ForkTarget::Current)
+            .await
+            .unwrap_err();
+
+        assert_eq!(extra.code, "invalid_input");
+    }
+
+    #[tokio::test]
+    async fn a_free_session_forks_nowhere_but_into_a_given_worktree() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one"]).await;
+
+        let missing = move_it(&f, &sid, &turns, "turn-1", None, ForkTarget::Worktree)
+            .await
+            .unwrap_err();
+        // The other targets of a free session still have no workspace to fork in.
+        let current = fork_it(&f, &sid, &turns, "turn-1", ForkTarget::Current)
+            .await
+            .unwrap_err();
+        let new_worktree = fork_it(&f, &sid, &turns, "turn-1", ForkTarget::NewWorktree)
+            .await
+            .unwrap_err();
+
+        assert_eq!(missing.code, "invalid_input");
+        assert_eq!(current.code, "free_session");
+        assert_eq!(new_worktree.code, "free_session");
+    }
+
+    #[tokio::test]
+    async fn a_free_session_offers_only_a_worktree_at_its_last_exchange() {
+        let f = forkable().await;
+        let (sid, turns) = ran_free(&f, &["one", "two"]).await;
+        let row = resolve(&f.db.conn, &sid).await.unwrap();
+
+        let targets = fork_targets(&f.db, &row, &turns).await;
+
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets.get("turn-3"), Some(&vec![ForkTarget::Worktree]));
     }
 }
