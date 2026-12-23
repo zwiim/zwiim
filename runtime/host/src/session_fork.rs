@@ -337,9 +337,7 @@ async fn fork_locked(
     if row_busy(host.connections, row).await {
         return Err(ZwiimError::turn_in_progress());
     }
-    let workspace_id = workspace::workspace_id_of(&host.db.conn, row.folder_id)
-        .await?
-        .ok_or_else(|| ZwiimError::not_found("Session has no workspace"))?;
+    let workspace_id = crate::session::workspace_id_of_session(&host.db.conn, row).await?;
     let folder = workspace::resolve(&host.db.conn, &workspace_id).await?;
     let exchanges = exchanges(turns);
     let exchange = exchanges

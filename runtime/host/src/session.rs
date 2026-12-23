@@ -103,6 +103,25 @@ pub(crate) fn is_free(folder: &crate::db::entities::folder::Model) -> bool {
     folder.kind == crate::db::entities::folder::FolderKind::Chat
 }
 
+/// The `workspace_id` of session `row`'s workspace, for what only a session
+/// in a workspace can do: a free session is refused with `free_session`.
+pub(crate) async fn workspace_id_of_session(
+    conn: &DatabaseConnection,
+    row: &conversation::Model,
+) -> Result<String, ZwiimError> {
+    let folder = crate::db::entities::folder::Entity::find_by_id(row.folder_id)
+        .one(conn)
+        .await
+        .map_err(db_err)?;
+    if folder.as_ref().is_some_and(is_free) {
+        return Err(ZwiimError::free_session());
+    }
+    match crate::workspace::workspace_id_of(conn, row.folder_id).await? {
+        Some(workspace_id) => Ok(workspace_id),
+        None => Err(ZwiimError::not_found("Session has no workspace")),
+    }
+}
+
 /// `session_id → Conversation row`. Only live (not soft-deleted) rows resolve;
 /// a restored row resolves again under the same `session_id`.
 pub async fn resolve(
@@ -1085,6 +1104,9 @@ async fn revert_locked<L: AgentLauncher>(
         .await
         .map_err(db_err)?
         .ok_or_else(|| ZwiimError::not_found("Workspace not found"))?;
+    if is_free(&folder) {
+        return Err(ZwiimError::free_session());
+    }
     let own = connection_for(connections, row).await;
     if let Some(connection_id) = &own {
         if let Some(state) = connections.get_state(connection_id).await {
@@ -1480,9 +1502,7 @@ async fn hand_off<L: AgentLauncher>(
     answer: PlanApprovalAnswer,
 ) -> Result<RespondOutcome, ZwiimError> {
     let row = resolve(&db.conn, session_id).await?;
-    let workspace_id = crate::workspace::workspace_id_of(&db.conn, row.folder_id)
-        .await?
-        .ok_or_else(|| ZwiimError::not_found("Session has no workspace"))?;
+    let workspace_id = workspace_id_of_session(&db.conn, &row).await?;
     let unattended = match connections.get_state(connection_id).await {
         Some(state) => {
             let options = state.read().await.config_options.clone().unwrap_or_default();
@@ -2642,6 +2662,30 @@ pub(crate) mod orchestration_tests {
             .unwrap_err();
 
         assert_eq!(err.code, "root_workspace");
+    }
+
+    #[tokio::test]
+    async fn operations_that_need_a_workspace_refuse_a_free_session() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = started_free(&db, &mgr, &launcher, data.path()).await;
+        finish_turn(&mgr, "fake-conn-1").await;
+        let row = resolve(&db.conn, &sid).await.unwrap();
+
+        let turns = transcript(&["hi"]);
+        let revert = revert_with(&db, &mgr, &launcher, &sid, &turns, "turn-1", true, true)
+            .await
+            .unwrap_err();
+        // Plan approve, retry, continue and fork share this refusal.
+        let shared = workspace_id_of_session(&db.conn, &row).await.unwrap_err();
+
+        for err in [revert, shared] {
+            assert_eq!(err.code, "free_session");
+            assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        }
+        assert!(launcher.forks.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
