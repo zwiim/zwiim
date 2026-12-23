@@ -1000,7 +1000,10 @@ describe("moving a chat into a worktree", () => {
     expect(row.getAttribute("draggable")).toBe("true");
     const workspaces = () => radio(/^Workspaces|^Drop to move/);
     expect(workspaces().textContent).toBe("Workspaces");
-    fireEvent.dragStart(row, { dataTransfer: dataTransfer() });
+    const held: Record<string, string> = {};
+    fireEvent.dragStart(row, { dataTransfer: { ...dataTransfer(), setData: (type: string, value: string) => (held[type] = value) } });
+    // Under a type of its own: a composer or a field it is dropped on takes no text from it.
+    expect(held).toEqual({ "application/x-zwiim-chat": "c1" });
     expect(workspaces().textContent).toBe("Drop to move");
     fireEvent.dragEnd(row);
     expect(workspaces().textContent).toBe("Workspaces");
@@ -1021,6 +1024,87 @@ describe("moving a chat into a worktree", () => {
     expect(fireEvent.dragOver(workspaces, { dataTransfer: dataTransfer() })).toBe(true);
     fireEvent.drop(workspaces, { dataTransfer: dataTransfer() });
     expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull();
+    controller.dispose();
+  });
+
+  it("puts the cursor in the new session's composer after a move", async () => {
+    const { t, controller } = await chats();
+    t.handlers["session.fork"] = () => ({ session_id: "n1", workspace_id: "b" });
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    fireEvent.click(within(dialog()).getByRole("option", { name: /zwiim\/b/ }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Move to zwiim/b" }));
+    await waitFor(() => expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => {
+      const box = document.activeElement as HTMLElement;
+      expect(box.tagName).toBe("TEXTAREA");
+      expect(box.closest(".hidden")).toBeNull();
+    });
+    controller.dispose();
+  });
+
+  it("says in the new session when the agent asked for could not take over", async () => {
+    const { t, controller } = await chats({ agents: true });
+    t.handlers["session.fork"] = () => ({ session_id: "n1", workspace_id: "a" });
+    t.handlers["session.set_agent"] = () => {
+      throw new Error("no");
+    };
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    fireEvent.click(within(within(dialog()).getByRole("radiogroup", { name: "Continue with" })).getByRole("radio", { name: "Codex" }));
+    fireEvent.click(within(dialog()).getByRole("option", { name: /zwiim\/a/ }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Move to zwiim/a" }));
+    await waitFor(() => expect(screen.getByTestId("session-notice").textContent).toBe("Codex could not take over, so this session kept Claude Code."));
+    expect(radio("Workspaces").getAttribute("aria-checked")).toBe("true");
+    controller.dispose();
+  });
+
+  it("makes one worktree however often Enter is pressed, and shows it whatever was typed", async () => {
+    const { t, controller } = await chats();
+    let finish!: () => void;
+    t.handlers["workspace.create_worktree"] = () =>
+      new Promise((done) => {
+        finish = () => done({ ...worktree("c", "zwiim/c"), fetch: { state: "done" } });
+      });
+    await open();
+    fireEvent.click(tabs().getByRole("button", { name: MOVE }));
+    const box = within(dialog()).getByRole("combobox", { name: "Find a worktree" });
+    fireEvent.change(box, { target: { value: "repo" } });
+    // ↑ from nothing is the last row: New worktree in repo….
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(within(dialog()).getByRole("option", { name: "New worktree in repo…" }));
+    await act(async () => finish());
+    await waitFor(() => expect(within(dialog()).getByRole("option", { selected: true }).textContent).toContain("zwiim/c"));
+    expect(t.calls.filter((c) => c.op === "workspace.create_worktree")).toHaveLength(1);
+    expect((box as HTMLInputElement).value).toBe("");
+    controller.dispose();
+  });
+
+  it("does not move on Enter from a ⌘K row that says it cannot", async () => {
+    const { t, controller } = await chats();
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", live: true, status: "in_progress" }) });
+    await open();
+    const p = await palette("move chat");
+    const input = screen.getByRole("dialog", { name: "Search or run a command" }).querySelector("input")!;
+    fireEvent.keyDown(input, { key: "Enter" });
+    await tick();
+    expect(p.getByRole("option", { name: /Move chat to worktree…/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("dialog", { name: "Move to a worktree" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Search or run a command" })).toBeTruthy();
+    controller.dispose();
+  });
+
+  it("forgets a move when the Host says the destination is gone, and lets the chat move again", async () => {
+    const { t, controller } = await chats();
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget", moved_to: { session_id: "n1", workspace_id: "a", title: null } }) });
+    await open();
+    expect(screen.getByTestId("moved-banner")).toBeTruthy();
+    expect(tabs().getByRole("button", { name: MOVE }).getAttribute("aria-disabled")).toBe("true");
+    await t.feedEvent("session.changed", { session: chat("c1", { title: "Trip budget" }) });
+    expect(screen.queryByTestId("moved-banner")).toBeNull();
+    expect(tabs().getByRole("button", { name: MOVE }).getAttribute("aria-disabled")).toBeNull();
     controller.dispose();
   });
 

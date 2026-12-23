@@ -4,9 +4,10 @@ import { selectWorkspaceTree, type AgentType, type WorkspaceInfo } from "@zwiim/
 import { AgentIcon } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { SegmentedControl } from "@/components/ui/segmented";
 import { UNTITLED_CHAT } from "@/constants";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
-import { moveBlocked, moveError, moveTurn, useMoveChat, type Moved } from "@/lib/move-chat";
+import { moveBlocked, moveError, moveTurn, repoName, useMoveChat, worktreeName, type Moved } from "@/lib/move-chat";
 import { cn } from "@/lib/utils";
 import { offeredAgents } from "@/panels/SessionPanel";
 
@@ -19,8 +20,8 @@ interface Place {
 /** A row of the list: a worktree to pick, or "New worktree in <repository>…". */
 type Option = { key: string; kind: "worktree"; workspace: WorkspaceInfo } | { key: string; kind: "new"; root: WorkspaceInfo };
 
-const nameOf = (w: WorkspaceInfo) => w.alias ?? w.name;
-const labelOf = (w: WorkspaceInfo) => w.branch ?? w.name;
+/** The id of a row of the list: a worktree to pick, or the repository whose "New worktree" row it is. */
+const optionKey = (kind: "wt" | "new", workspace: WorkspaceInfo) => `${kind}:${workspace.workspace_id}`;
 
 /**
  * Move a chat into a worktree: a search over the repositories' worktrees (↑ ↓ pick, Enter moves), "New worktree
@@ -44,6 +45,7 @@ export function MoveDialog({ sessionId, onClose, onMoved }: { sessionId: string;
   const [creating, setCreating] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const making = useRef(false);
 
   const places = useMemo<Place[]>(
     () =>
@@ -59,13 +61,13 @@ export function MoveDialog({ sessionId, onClose, onMoved }: { sessionId: string;
   const q = query.trim().toLowerCase();
   const shown = places
     .map((p) => {
-      const repo = nameOf(p.root).toLowerCase().includes(q);
-      return { ...p, worktrees: p.worktrees.filter((w) => !q || repo || labelOf(w).toLowerCase().includes(q)), repo };
+      const repo = repoName(p.root).toLowerCase().includes(q);
+      return { ...p, worktrees: p.worktrees.filter((w) => !q || repo || worktreeName(w).toLowerCase().includes(q)), repo };
     })
     .filter((p) => !q || p.repo || p.worktrees.length > 0);
   const options: Option[] = shown.flatMap((p) => [
-    ...p.worktrees.map((w): Option => ({ key: `wt:${w.workspace_id}`, kind: "worktree", workspace: w })),
-    ...(p.root.kind === "root" && p.root.is_git_repo ? [{ key: `new:${p.root.workspace_id}`, kind: "new" as const, root: p.root }] : []),
+    ...p.worktrees.map((w): Option => ({ key: optionKey("wt", w), kind: "worktree", workspace: w })),
+    ...(p.root.kind === "root" && p.root.is_git_repo ? [{ key: optionKey("new", p.root), kind: "new" as const, root: p.root }] : []),
   ]);
   const current = options.find((o) => o.key === active) ?? null;
   const target = current?.kind === "worktree" ? current.workspace : null;
@@ -85,14 +87,20 @@ export function MoveDialog({ sessionId, onClose, onMoved }: { sessionId: string;
   }
 
   async function makeWorktree(root: WorkspaceInfo) {
+    // One at a time, from a click or from Enter held down: a second press would make a second worktree.
+    if (!online || making.current) return;
+    making.current = true;
     setCreating(root.workspace_id);
     setError(null);
     try {
       const made = await controller.createWorktree(root.workspace_id);
-      setActive(`wt:${made.workspace_id}`);
+      setActive(optionKey("wt", made));
+      // The new worktree is in the list whatever was typed.
+      setQuery("");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
+      making.current = false;
       setCreating(null);
     }
   }
@@ -155,10 +163,10 @@ export function MoveDialog({ sessionId, onClose, onMoved }: { sessionId: string;
           {shown.map((p) => (
             <div key={p.root.workspace_id} role="presentation">
               <p className="text-ui flex gap-1.5 px-2 pt-1.5 pb-0.5 font-medium" aria-hidden>
-                {nameOf(p.root)}
+                {repoName(p.root)}
               </p>
               {p.worktrees.map((w) => {
-                const key = `wt:${w.workspace_id}`;
+                const key = optionKey("wt", w);
                 const on = active === key;
                 return (
                   <div
@@ -181,57 +189,46 @@ export function MoveDialog({ sessionId, onClose, onMoved }: { sessionId: string;
                     <span className="grid size-3.5 shrink-0 place-items-center" aria-hidden>
                       {on ? <Check className="size-3.5" /> : <GitBranch className="text-muted-foreground size-3.5" />}
                     </span>
-                    <span className="min-w-0 truncate font-mono text-xs">{labelOf(w)}</span>
-                    <span className="sr-only">{` in ${nameOf(p.root)}`}</span>
+                    <span className="min-w-0 truncate font-mono text-xs">{worktreeName(w)}</span>
+                    <span className="sr-only">{` in ${repoName(p.root)}`}</span>
                   </div>
                 );
               })}
               {p.root.kind === "root" && p.root.is_git_repo && (
                 <div
-                  id={optionId(`new:${p.root.workspace_id}`)}
+                  id={optionId(optionKey("new", p.root))}
                   role="option"
-                  aria-selected={active === `new:${p.root.workspace_id}`}
+                  aria-selected={active === optionKey("new", p.root)}
                   aria-disabled={!online || creating !== null}
                   className={cn(
                     "rounded-control text-ui text-brand flex h-8 cursor-default items-center gap-2 pr-2 pl-6 transition-colors duration-120",
-                    active === `new:${p.root.workspace_id}` ? "bg-accent" : "hover:bg-muted",
+                    active === optionKey("new", p.root) ? "bg-accent" : "hover:bg-muted",
                   )}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
-                    setActive(`new:${p.root.workspace_id}`);
-                    if (online && creating === null) void makeWorktree(p.root);
+                    setActive(optionKey("new", p.root));
+                    void makeWorktree(p.root);
                   }}
                 >
                   {creating === p.root.workspace_id ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Plus className="size-3.5" aria-hidden />}
-                  {`New worktree in ${nameOf(p.root)}…`}
+                  {`New worktree in ${repoName(p.root)}…`}
                 </div>
               )}
             </div>
           ))}
         </div>
-        {choices.length > 1 && (
+        {choices.length > 1 && agent && (
           <div className="flex flex-col gap-1.5">
-            <p id={`${id}-agent`} className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-xs" aria-hidden>
               Continue with
             </p>
-            <div role="radiogroup" aria-labelledby={`${id}-agent`} className="flex flex-wrap gap-1.5">
-              {choices.map((a) => (
-                <button
-                  key={a.agent}
-                  type="button"
-                  role="radio"
-                  aria-checked={agent === a.agent}
-                  className={cn(
-                    "rounded-control flex h-7 items-center gap-1.5 px-2 text-xs transition-colors duration-120",
-                    agent === a.agent ? "bg-accent text-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground",
-                  )}
-                  onClick={() => setAgent(a.agent)}
-                >
-                  <AgentIcon agent={a.agent} name={a.name} size={16} />
-                  {a.name}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              size="sm"
+              label="Continue with"
+              value={agent}
+              options={choices.map((a) => ({ value: a.agent, label: a.name, icon: <AgentIcon agent={a.agent} name={a.name} size={16} /> }))}
+              onChange={setAgent}
+            />
           </div>
         )}
         <p className="text-muted-foreground min-h-4 text-xs empty:hidden" role="status">
@@ -248,7 +245,7 @@ export function MoveDialog({ sessionId, onClose, onMoved }: { sessionId: string;
           </Button>
           <Button variant="brand" size="sm" disabled={!target || !turn || !!blocked || busy} onClick={() => void submit()}>
             {busy && <Loader2 className="animate-spin" />}
-            {target ? `Move to ${labelOf(target)}` : "Move"}
+            {target ? `Move to ${worktreeName(target)}` : "Move"}
           </Button>
         </div>
       </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe, MessageSquare, Plus, X } from "lucide-react";
 import type { OptionsRequest } from "@zwiim/sdk";
-import { NEW_CHAT, UNTITLED_CHAT } from "@/constants";
+import { NEW_CHAT, OPEN_CHATS, UNTITLED_CHAT } from "@/constants";
 import { AgentIcon } from "@/components/AgentIcon";
 import { StatusMark, statusLabel } from "@/components/StatusMark";
 import { Button } from "@/components/ui/button";
@@ -15,9 +15,6 @@ import { BrowserPanel } from "@/panels/BrowserPanel";
 import { TAB_SHORTCUTS, tabClass, tabClose } from "@/panels/center/tabs";
 import { MoveButton } from "./MoveButton";
 import { SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
-
-/** The name of the chats' tab strip. */
-export const OPEN_CHATS = "Open chats";
 
 /** What `ChatsCenter` shows the Browser in: docked beside the chat, or a drawer over it (`shellMode`). */
 export interface ChatsPanel {

@@ -12,6 +12,7 @@ import {
   type SessionView,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
+import { MOVED_TO } from "@/constants";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 
 /** The turn a move starts from: the last one the Host offers `worktree` at (it stops offering it once the chat moved). */
@@ -22,14 +23,22 @@ export function moveTurn(history: readonly HistoryTurn[] | null | undefined): Hi
   return null;
 }
 
+/** A repository's name as a list shows it. */
+export const repoName = (root: WorkspaceInfo): string => root.alias ?? root.name;
+
+/** A worktree's own name: its branch, or its folder once it has none. */
+export const worktreeName = (w: WorkspaceInfo): string => w.branch ?? w.name;
+
 /** A worktree as a list names it: its repository first. "zwiim · free-sessions" */
-export function placeName(workspaceId: string, workspaces: readonly WorkspaceInfo[] | null): string {
-  const all = workspaces ?? [];
-  const w = all.find((x) => x.workspace_id === workspaceId);
-  if (!w) return "a worktree";
+export function placeLabel(w: WorkspaceInfo, all: readonly WorkspaceInfo[]): string {
   const root = all.find((r) => r.workspace_id === w.parent_workspace_id);
-  const own = w.branch ?? w.name;
-  return root ? `${root.alias ?? root.name} · ${own}` : own;
+  return root ? `${repoName(root)} · ${worktreeName(w)}` : worktreeName(w);
+}
+
+/** `placeLabel` of the workspace `workspaceId`, "a worktree" when it is gone. */
+export function placeName(workspaceId: string, workspaces: readonly WorkspaceInfo[] | null): string {
+  const w = (workspaces ?? []).find((x) => x.workspace_id === workspaceId);
+  return w ? placeLabel(w, workspaces ?? []) : "a worktree";
 }
 
 /**
@@ -48,8 +57,9 @@ export function moveBlocked({
   workspaces: readonly WorkspaceInfo[] | null;
 }): string | null {
   if (!chat) return "This chat is gone.";
-  const moved: MovedTo | null | undefined = view?.movedTo ?? chat.moved_to;
-  if (moved) return `Already moved to ${placeName(moved.workspace_id, workspaces)}.`;
+  // The list is the Host's latest word (a destination that was deleted clears it); the open view is older.
+  const moved: MovedTo | null = chat.moved_to ?? null;
+  if (moved) return `Already ${MOVED_TO.toLowerCase()} ${placeName(moved.workspace_id, workspaces)}.`;
   if (!online) return "Reconnect to move this chat.";
   if (isSessionWorking(chat, view)) return "Wait for the agent to finish, then move it.";
   if (view?.history && !moveTurn(view.history)) return "Send a message first, then move it.";
@@ -73,10 +83,12 @@ export function moveRefusalText(e: unknown): string | null {
   return null;
 }
 
-/** What a move made: the new session, and the worktree it is in. */
+/** What a move made: the new session, the worktree it is in, and anything to tell the person of it. */
 export interface Moved {
   session_id: string;
   workspace_id: string;
+  /** The agent that was asked for was refused: the new session kept the chat's own. */
+  note?: string;
 }
 
 /**
@@ -88,10 +100,16 @@ export function useMoveChat() {
   return useCallback(
     async (move: { sessionId: string; turnId: string; workspaceId: string; agent?: AgentType | null; from?: AgentType | null }): Promise<Moved> => {
       const moved = await controller.forkSession(move.sessionId, move.turnId, "worktree", move.workspaceId);
-      // The move has happened; an agent the Host would not take leaves the new session on the chat's own, which its
-      // composer shows.
-      if (move.agent && move.agent !== move.from) await controller.setSessionAgent(moved.session_id, move.agent, {}).catch(() => {});
-      return moved;
+      if (!move.agent || move.agent === move.from) return moved;
+      // The move has happened; an agent the Host would not take leaves the new session on the chat's own, and says so.
+      try {
+        await controller.setSessionAgent(moved.session_id, move.agent, {});
+        return moved;
+      } catch {
+        const name = (agent: AgentType | null | undefined) =>
+          controller.store.getState().agents?.find((a) => a.agent === agent)?.name ?? agent ?? "the first agent";
+        return { ...moved, note: `${name(move.agent)} could not take over, so this session kept ${name(move.from)}.` };
+      }
     },
     [controller],
   );

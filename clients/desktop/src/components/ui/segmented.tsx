@@ -96,7 +96,6 @@ export function SegmentedControl<T extends string>({
             onKeyDown={(e) => onKeyDown(e, i)}
             title={o.long ? o.label : undefined}
             className={cn(
-              o.optionProps?.className,
               o.long ? "min-w-0" : "shrink-0",
               stretch && "flex-1 justify-center",
               "inline-flex items-center gap-1.5 rounded-control whitespace-nowrap transition-[background-color,color,box-shadow] duration-120 ease-std [&_svg]:size-4 [&_svg]:shrink-0",
@@ -107,6 +106,8 @@ export function SegmentedControl<T extends string>({
               o.disabled
                 ? "cursor-not-allowed opacity-50"
                 : o.value !== value && "hover:text-foreground",
+              // Last, so what an option asks for wins over the state's colours.
+              o.optionProps?.className,
             )}
           >
             {o.icon}

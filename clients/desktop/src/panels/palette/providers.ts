@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import fuzzysort from "fuzzysort";
 import type { FoundFiles, OptionsRequest } from "@zwiim/sdk";
-import { MOVE_CHAT_LABEL } from "@/constants";
+import { MOVE_CHAT_LABEL, UNAVAILABLE } from "@/constants";
 import { SHORTCUTS, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { SessionState } from "@/lib/session-state";
 import type { SettingsTarget } from "@/settings/open";
@@ -151,7 +151,7 @@ export function actionRows(
     rows.push({
       key: "action:move",
       title: MOVE_CHAT_LABEL,
-      subtitle: move.blocked ? `Unavailable: ${move.blocked}` : undefined,
+      subtitle: move.blocked ? `${UNAVAILABLE}: ${move.blocked}` : undefined,
       icon: "worktree",
       blocked: move.blocked ?? undefined,
       run: { kind: "move", sessionId: move.sessionId },

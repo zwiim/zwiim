@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, Loader2, MessageSquare, Plus, SquareTerminal, X } from "lucide-react";
 import { hasCapability, type DiffRequest, type SessionSummary } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { OPEN_TABS } from "@/constants";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { usePresence } from "@/lib/presence";
 import { sessionState, STATE_DOT } from "@/lib/session-state";
@@ -27,9 +28,6 @@ export interface OpenDoc {
 export const docKey = (d: OpenDoc) => d.id;
 
 const NO_SESSIONS: SessionSummary[] = [];
-
-/** The name of a worktree's tab strip, where focus goes after a delete. */
-const OPEN_TABS = "Open tabs";
 
 /** The center tab of a worktree's terminals, beside its files' (whose keys are uuids). */
 export const TERMINAL_TAB = "terminal";

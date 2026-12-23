@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useHost } from "@/lib/host-context";
 import { summaryState, type SessionState } from "@/lib/session-state";
-import { UNTITLED_CHAT } from "@/constants";
+import { MOVED_TO, UNTITLED_CHAT } from "@/constants";
 import { placeName } from "@/lib/move-chat";
 
 /** What a chat's change says, once: it started working, it replied (stopped working and waits for nothing), or it waits on you. */
@@ -14,7 +14,7 @@ function said(before: SessionState | undefined, now: SessionState): string | nul
 }
 
 /** What the person is told of a chat that moved. */
-const movedWords = (place: string) => `moved to ${place}`;
+const movedWords = (place: string) => `${MOVED_TO.toLowerCase()} ${place}`;
 
 /**
  * A polite live region for the chats with no workspace, whichever view shows: "<title>: working", "<title>: replied".
@@ -38,7 +38,6 @@ export function ChatAnnouncements() {
     }
     seen.current = now;
     if (lines.length > 0) setLine(lines.join(". "));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chats]);
   return (
     <p className="sr-only" aria-live="polite" aria-atomic data-testid="chat-announcement">

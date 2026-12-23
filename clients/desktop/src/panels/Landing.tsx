@@ -9,7 +9,7 @@ import { Menu, MenuItem } from "@/components/ui/menu";
 import { NO_WORKSPACE, RECENT_WORKTREES, type Starter } from "@/constants";
 import { useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
-import { worktreeLabel } from "@/panels/Sidebar";
+import { placeLabel } from "@/lib/move-chat";
 
 /** The heading and the line under it. */
 export function LandingHeading({ title, sub }: { title: React.ReactNode; sub: string }) {
@@ -44,12 +44,6 @@ export interface RecentWorktree {
   workspace: WorkspaceInfo;
   /** "repo · branch" */
   label: string;
-}
-
-/** A worktree's name for a list of several: its repository first. */
-function placeLabel(w: WorkspaceInfo, all: readonly WorkspaceInfo[]): string {
-  const root = all.find((r) => r.workspace_id === w.parent_workspace_id);
-  return root ? `${root.alias ?? root.name} · ${worktreeLabel(w)}` : worktreeLabel(w);
 }
 
 /** The worktrees worked in last (by their sessions' `updated_at`), then those with no session yet. */

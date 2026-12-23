@@ -70,10 +70,11 @@ describe("why a chat cannot move", () => {
     expect(moveBlocked({ chat: undefined, view: undefined, ...ok })).toBe("This chat is gone.");
   });
 
-  it("says where a chat that moved went, from its summary or its open view", () => {
+  it("says where a chat that moved went, from its summary, and forgets it when the Host does", () => {
     const to = { session_id: "n1", workspace_id: "w", title: null };
     expect(moveBlocked({ chat: chat({ moved_to: to }), view: undefined, ...ok })).toBe("Already moved to r · zwiim/w.");
-    expect(moveBlocked({ chat: chat(), view: view({ movedTo: to }), ...ok })).toBe("Already moved to r · zwiim/w.");
+    // The list is the newer word: a view that remembers a move the list no longer has does not block it.
+    expect(moveBlocked({ chat: chat(), view: view({ movedTo: to }), ...ok })).toBeNull();
   });
 
   it("reads the Host's refusals", () => {
@@ -107,6 +108,18 @@ describe("moving", () => {
     expect(t.calls.some((c) => c.op === "session.set_agent")).toBe(false);
     await move({ sessionId: "c1", turnId: "a1", workspaceId: "w", agent: "codex", from: "claude_code" });
     expect(t.calls.find((c) => c.op === "session.set_agent")!.params).toMatchObject({ session_id: "n1", agent: "codex" });
+    controller.dispose();
+  });
+
+  it("moves, but says so when the agent asked for was refused", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.fork"] = () => ({ session_id: "n1", workspace_id: "w" });
+    t.handlers["session.set_agent"] = () => {
+      throw new Error("no");
+    };
+    const { move, controller } = await mount(t);
+    const moved = await move({ sessionId: "c1", turnId: "a1", workspaceId: "w", agent: "codex", from: "claude_code" });
+    expect(moved).toMatchObject({ session_id: "n1", note: "Codex could not take over, so this session kept Claude Code." });
     controller.dispose();
   });
 

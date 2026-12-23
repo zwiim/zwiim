@@ -24,6 +24,9 @@ export function ViewSwitch({
   // While a chat is dragged, Workspaces is where it can be dropped.
   const dragging = useDraggedChat() !== null;
   const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (!dragging) setOver(false);
+  }, [dragging]);
   const waiting = useHost((s) => s.freeSessions.filter((x) => x.attention === "needs_you").length);
   const [said, setSaid] = useState("");
   const first = useRef(true);

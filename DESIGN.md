@@ -1790,7 +1790,7 @@ where one disagrees with the sections above, the sections above win.
      over a listbox (`aria-activedescendant`): ↑ ↓ pick, Enter moves, Tab stays inside, Esc closes and returns
      focus to what opened it. It lists each repository's worktrees (mono, with a check on the pick), a "New
      worktree in <repository>…" row that makes one and picks it, and "Continue with" the agents the Host
-     offers (shown when there is a choice; the new session gets the pick before its first message). A refusal
+     offers (a `SegmentedControl`, shown when there is a choice; the new session gets the pick before its first message, and says above its composer that it kept the chat's agent if the Host refused). A refusal
      reads under the list and the dialog stays. After the move the window shows Workspaces with the new
      session open and its composer focused. Scratch files stay behind in the chat's folder; the dialog does not
      warn of them (no cheap count).

@@ -49,3 +49,11 @@ export const MOVE_LABEL = "Move to worktree…";
 
 /** The palette's row for it. */
 export const MOVE_CHAT_LABEL = "Move chat to worktree…";
+
+/** How a chat that moved says where it went (sentence case; lower-case inside a line), and how an entry that cannot run says so. */
+export const MOVED_TO = "Moved to";
+export const UNAVAILABLE = "Unavailable";
+
+/** The names of the tab strips, which a focus that lost its place looks for. */
+export const OPEN_TABS = "Open tabs";
+export const OPEN_CHATS = "Open chats";

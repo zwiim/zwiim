@@ -453,6 +453,8 @@ export function SessionPanel(props: {
    */
   arrived?: string | null;
   onArrive?(id: string | null): void;
+  /** Something to tell of this session, above its composer: why a move could not do all it was asked. */
+  notice?: string | null;
   /** A session that may be in another workspace: a fork, or the one it came from. */
   onOpenSession?(workspaceId: string | null, id: string): void;
   /** A repository-folder session's Continue: a new worktree for its root. */
@@ -505,6 +507,7 @@ export function SessionPanel(props: {
       root={root}
       onContinue={props.onContinue}
       onSessionStarted={props.onSessionStarted}
+      notice={props.notice}
       arrived={props.arrived === props.sessionId}
       onArrived={() => props.onArrive?.(null)}
       onOpenSession={props.onOpenSession}
@@ -648,6 +651,7 @@ function OpenSession({
   onSessionStarted,
   arrived,
   onArrived,
+  notice: told,
   onOpenSession,
   onNewChat,
 }: {
@@ -663,6 +667,7 @@ function OpenSession({
   /** Its first message went from a landing: see `SessionPanel`'s `arrived`. */
   arrived: boolean;
   onArrived?(): void;
+  notice?: string | null;
   onOpenSession?(workspaceId: string | null, id: string): void;
   onNewChat?(agent: string, request: OptionsRequest): void;
 }) {
@@ -683,8 +688,9 @@ function OpenSession({
   );
   // No workspace: no plan hand-off, retry, continue, revert or fork (the Host refuses them).
   const free = workspaceId === null;
-  // Where this chat went, from its open view, or from its summary until that has loaded.
-  const movedTo = free ? (view?.movedTo ?? summary?.moved_to ?? null) : null;
+  // Where this chat went: the list is the Host's latest word (a destination that was deleted clears it); the open
+  // view only stands in until the list has the chat.
+  const movedTo = free ? (summary ? (summary.moved_to ?? null) : (view?.movedTo ?? null)) : null;
   const agentName = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? null);
   const handOff = useHost((s) => !free && hasCapability(s.connection.compat, "session.plan_hand_off"));
   const canRetry = useHost((s) => !free && hasCapability(s.connection.compat, "session.retry"));
@@ -1293,6 +1299,11 @@ function OpenSession({
           terminal={running ? null : terminal}
           notice={
             <>
+              {told && (
+                <p className="text-muted-foreground text-xs" role="status" data-testid="session-notice">
+                  {told}
+                </p>
+              )}
               {workspaceId && <AgentTerminalCard workspaceId={workspaceId} />}
               {steerQueued && (
                 <p className="text-muted-foreground text-xs" role="status" data-testid="steer-queued">
@@ -1928,7 +1939,6 @@ function Composer(props: {
       area.current?.setSelectionRange(filled.length, filled.length);
     });
     return () => cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fillN]);
   const uploadTo: AttachmentTarget | null = props.workspaceId ?? (props.handoffChat ? { session_id: props.handoffChat } : null);
   const canAttach = attachments.enabled && uploadTo !== null && !props.disabled && !props.offline && !sending;

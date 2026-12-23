@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { MoreHorizontal, MoveUpRight, Pin, PinOff, Trash2 } from "lucide-react";
 import type { SessionSummary } from "@zwiim/sdk";
-import { MOVE_LABEL, UNTITLED_CHAT } from "@/constants";
+import { MOVE_LABEL, MOVED_TO, OPEN_CHATS, UNAVAILABLE, UNTITLED_CHAT } from "@/constants";
 import { AgentIcon } from "@/components/AgentIcon";
 import { StatusMark } from "@/components/StatusMark";
 import { Menu, MenuItem } from "@/components/ui/menu";
@@ -15,7 +15,6 @@ import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/panels/git/status";
 import { useDeleteSession } from "@/panels/center/tabs";
-import { OPEN_CHATS } from "./ChatsCenter";
 import { HOVER_ACTION } from "@/panels/Sidebar";
 import { chatTime, groupChats } from "./groups";
 
@@ -128,9 +127,9 @@ function MoveItem({ chatId, onMove }: { chatId: string; onMove(id: string): void
       {why && (
         <>
           <span className="text-muted-foreground ml-auto text-xs" aria-hidden>
-            unavailable
+            {UNAVAILABLE.toLowerCase()}
           </span>
-          <span className="sr-only">{`, unavailable: ${why}`}</span>
+          <span className="sr-only">{`, ${UNAVAILABLE.toLowerCase()}: ${why}`}</span>
         </>
       )}
     </MenuItem>
@@ -209,7 +208,7 @@ function ChatRow({
           <StatusMark state={state} />
         )}
         {/* The words behind the short time, and the agent that works the chat. */}
-        <span className="sr-only">{`${agentName}${moved ? `, moved to ${place}` : idle ? `, ${relativeTime(chat.updated_at)}` : ""}`}</span>
+        <span className="sr-only">{`${agentName}${moved ? `, ${MOVED_TO.toLowerCase()} ${place}` : idle ? `, ${relativeTime(chat.updated_at)}` : ""}`}</span>
       </button>
       <Tooltip content="More">
         <button

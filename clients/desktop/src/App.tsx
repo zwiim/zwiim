@@ -396,6 +396,8 @@ export function Workbench({
   const [arrived, setArrived] = useState<string | null>(null);
   /** The chat the Move dialog is open for. */
   const [moving, setMoving] = useState<string | null>(null);
+  /** What a move had to say of the session it made, shown in that session. */
+  const [moveNote, setMoveNote] = useState<{ id: string; text: string } | null>(null);
   /** Each ask for a new chat, so the landing already shown takes focus again. */
   const [newChatAsks, setNewChatAsks] = useState(0);
   const windowWidth = useWindowWidth();
@@ -1058,8 +1060,9 @@ export function Workbench({
         <MoveDialog
           sessionId={moving}
           onClose={() => setMoving(null)}
-          onMoved={({ session_id, workspace_id }) => {
+          onMoved={({ session_id, workspace_id, note }) => {
             setMoving(null);
+            setMoveNote(note ? { id: session_id, text: note } : null);
             // The new session shows with the workspaces, its composer ready: the chat carries on there.
             setArrived(session_id);
             openChatIn(workspace_id, session_id);
@@ -1231,6 +1234,7 @@ export function Workbench({
                         sessionId={sessionId}
                         arrived={arrived}
                         onArrive={setArrived}
+                        notice={moveNote && moveNote.id === sessionId ? moveNote.text : null}
                         onSessionStarted={(id) => {
                           setNewChat(null);
                           setSessionId(id);
