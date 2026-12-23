@@ -1779,7 +1779,25 @@ where one disagrees with the sections above, the sections above win.
      one did. Picking a worktree before the first send makes a regular session there, and the window then shows
      Workspaces. A worktree's landing names its worktree and has no menu. A landing takes no attachment: files
      go once the session exists.
-  6. **Before a Host has it.** Without `session.free` there is no switch and nothing here.
+  6. **Move to a worktree.** A chat moves once, into an existing worktree, by `session.fork` (target `worktree`)
+     from its last exchange; a new session there carries it on with a summary, and the chat stays. It is
+     reachable everywhere: the bar's "Move to worktree…" (outline button, after the tabs), the row's ⋯ menu
+     (first item, also on a right-click and ⇧F10), ⌘K "Move chat to worktree…" (for the chat shown), and dragging
+     a row onto the Workspaces option, which reads "Drop to move" (dashed, brand) while a chat is dragged. When
+     the chat cannot move (the agent works, nothing to move yet, already moved, offline) the entry stays, is
+     `aria-disabled`, and says why: a tooltip and a screen-reader line on the button, "unavailable" and the
+     reason in the menu item and the palette row. The dialog (modal, 448 wide) starts on its search, a combobox
+     over a listbox (`aria-activedescendant`): ↑ ↓ pick, Enter moves, Tab stays inside, Esc closes and returns
+     focus to what opened it. It lists each repository's worktrees (mono, with a check on the pick), a "New
+     worktree in <repository>…" row that makes one and picks it, and "Continue with" the agents the Host
+     offers (shown when there is a choice; the new session gets the pick before its first message). A refusal
+     reads under the list and the dialog stays. After the move the window shows Workspaces with the new
+     session open and its composer focused. Scratch files stay behind in the chat's folder; the dialog does not
+     warn of them (no cheap count).
+  7. **Once moved.** The chat stays, idle: its row is dimmed with an arrow (and reads "moved to <repository ·
+     worktree>"), a banner above it says "Moved to <repository · worktree>" with Open, and the new session's
+     "Forked from <chat>" link opens the chat in Chats. The move is announced politely, once: "<title>: moved to …".
+  8. **Before a Host has it.** Without `session.free` there is no switch and nothing here.
 - Desktop Settings → General, for the transcript (this computer only):
   1. **Show every tool call** (off): no run of 3+ calls folds into one row, and
      thinking starts open. Each call's own output still opens on click, so a
@@ -1866,3 +1884,5 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-24 | Desktop: the first send is a Swap, not a glide | User call from the prototype. A 460ms glide of the composer to its dock looked like travel and was rejected; the landing fades where it stands (140ms) and the docked composer fades up (220ms), with no movement across the page. Reduced motion has neither. |
 | 2026-12-24 | Desktop: a chat's pin is a preference of this computer; rows have no Rename | There is no Host operation for either. Pinning is client taste, so it lives in `lib/prefs.ts` per Host and syncs nowhere; Rename waits for a Host operation instead of being faked in the client. |
 | 2026-12-24 | Desktop: a chat tab's × closes the tab, a worktree session tab's × still deletes | A chat lives in a list that is always one click away, so closing a tab is safe and Delete… sits in the row menu, where it is confirmed. A worktree's sessions have no list but their tabs, so their × stays Delete. |
+| 2026-12-24 | Desktop: a chat moves once, into an existing worktree, by a fork; the chat stays, marked | The Host moves a free session by forking its last exchange into a worktree (transcript handoff, works for every agent); moving the same session would lose the agent's native context on some agents. The chat stays as a record and says where it went; it does not move again. |
+| 2026-12-24 | Desktop: Move is offered everywhere and never hidden | User call after the prototype: it is the feature that makes Chats worth having, so it is a bar button, a menu item, a palette row and a drop target. When it cannot run it stays, `aria-disabled`, and says why, instead of vanishing and leaving the person to guess. |
