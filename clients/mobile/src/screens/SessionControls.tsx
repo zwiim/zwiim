@@ -2,7 +2,7 @@
 // the mode, model and effort (⚡ when fast), a ring for the context in use
 // (opening the session menu with its figures), and the Agent &
 // model sheet the chip opens: the agent, the models with a search, the Effort
-// switch, and the agent's own modes in a list. Every value is the Host's; a change is sent on its
+// switch, and the agent's own speeds and modes in lists. Every value is the Host's; a change is sent on its
 // own between turns and the sheet shows what the Host reports back. Context
 // figures are the agent's own, and one it didn't report reads "not reported".
 
@@ -29,6 +29,7 @@ import {
   optionChips,
   optionsEditable,
   optionsError,
+  speedChoosable,
   type ContextRow,
   type OptionChange,
 } from "../sessions/controls";
@@ -206,6 +207,7 @@ export function SessionOptionsSheet({
   const options = view?.options ?? null;
   const modes = modesOf(options, compat);
   const [pickingMode, setPickingMode] = useState(false);
+  const [pickingSpeed, setPickingSpeed] = useState(false);
   /** The agent's full-access mode waiting for a yes. */
   const [confirming, setConfirming] = useState<ModeValue | null>(null);
   const [changing, setChanging] = useState(false);
@@ -216,6 +218,7 @@ export function SessionOptionsSheet({
 
   const close = () => {
     setPickingMode(false);
+    setPickingSpeed(false);
     setConfirming(null);
     setError(null);
     setQuery("");
@@ -225,6 +228,7 @@ export function SessionOptionsSheet({
 
   const run = async (send: () => Promise<unknown>) => {
     setPickingMode(false);
+    setPickingSpeed(false);
     setConfirming(null);
     setChanging(true);
     setError(null);
@@ -278,6 +282,24 @@ export function SessionOptionsSheet({
             testID="options-full-access-confirm"
           />
         </View>
+      </Sheet>
+    );
+  }
+
+  const speed = options?.speed ?? null;
+  if (pickingSpeed && speed) {
+    return (
+      <Sheet visible={visible} onClose={close}>
+        <T variant="title">Speed</T>
+        {notes}
+        <ChoiceList
+          items={speed.values.map((v) => ({ value: v.value, label: v.label, detail: v.description, disabled: !editable.ok }))}
+          current={speed.current}
+          onChoose={(v) => {
+            setPickingSpeed(false);
+            pick(speed.current, { speed: v }, v);
+          }}
+        />
       </Sheet>
     );
   }
@@ -480,6 +502,18 @@ export function SessionOptionsSheet({
               tone="heat"
               disabled={locked}
               testID="options-effort"
+            />
+          </View>
+        ) : null}
+
+        {speed && speedChoosable(options) ? (
+          <View style={[styles.section, styles.modeRow, { backgroundColor: theme.surface }]}>
+            <Field
+              first
+              label="Speed"
+              value={choiceLabel(speed, speed.current)}
+              onPress={() => setPickingSpeed(true)}
+              testID="options-speed"
             />
           </View>
         ) : null}

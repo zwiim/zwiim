@@ -16,6 +16,7 @@ import {
   optionChips,
   optionsEditable,
   optionsError,
+  speedChoosable,
   tokens,
 } from "../src/sessions/controls";
 
@@ -83,6 +84,16 @@ describe("session controls", () => {
     expect(optionChips(opts, null).text).toBe("Opus 5 · High");
     expect(optionChips({ model: null, effort: null }, null)).toEqual({ mode: null, text: null });
     expect(optionChips(null, null)).toEqual({ mode: null, text: null });
+  });
+
+  it("sends the agent's own speed by value, and names one other than its default in the chip", () => {
+    expect(changeRequest({ speed: "fast" })).toEqual({ speed: "fast" });
+    const speed = (current: string) => ({ ...choice(current, ["off", "Standard"], ["fast", "Fast"]) });
+    const opts = claudeLike("opus[1m]", "high");
+    expect(optionChips({ ...opts, speed: speed("off") }, CLAUDE_MODES).text).toBe("Manual · Opus 5 · High");
+    expect(optionChips({ ...opts, speed: speed("fast") }, CLAUDE_MODES).text).toBe("Manual · Opus 5 · High · Fast");
+    expect(speedChoosable({ ...opts, speed: speed("off") })).toBe(true);
+    expect(speedChoosable(opts)).toBe(false);
   });
 
   it("asks first only before the agent's full-access mode", () => {

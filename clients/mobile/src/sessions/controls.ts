@@ -28,7 +28,13 @@ export function agentName(agents: readonly AgentSummary[] | null, agent: string 
 }
 
 /** One option changed on its own, as Desktop sends it: a new model never carries the old model's effort. */
-export type OptionChange = { model: string } | { effort: string } | { mode_id: string } | { plan: boolean } | { fast: boolean };
+export type OptionChange =
+  | { model: string }
+  | { effort: string }
+  | { speed: string }
+  | { mode_id: string }
+  | { plan: boolean }
+  | { fast: boolean };
 
 export function changeRequest(change: OptionChange): OptionsRequest {
   return { ...change };
@@ -87,7 +93,15 @@ export function optionChips(options: SessionOptions | null, modes: ModesOption |
   if (mode) parts.push(mode.label);
   if (options?.model) parts.push(shownValue(options.model));
   if (options?.effort) parts.push(shownValue(options.effort));
+  // The agent's own speed, only when not its default (its first).
+  const speed = options?.speed;
+  if (speed && speed.current !== speed.values[0]?.value) parts.push(shownValue(speed));
   return { mode, text: parts.length > 0 ? parts.join(" · ") : null };
+}
+
+/** Whether the agent offers its own speeds on the session's model: more than one to choose from. */
+export function speedChoosable(options: SessionOptions | null): boolean {
+  return (options?.speed?.values.length ?? 0) > 1;
 }
 
 /** The agent's full-access mode turns approvals off, so the phone asks first; by the agent's own tag only. */

@@ -619,6 +619,10 @@ drag follows the finger and settles on the level under it. **Mode** is a row
 opening a list of the agent's modes with their descriptions (shield, list-check
 for its plan mode, shield-off for its full-access one); the full-access one (by
 the agent's kind) asks first and shows in `need`; Codex's Plan is a switch row.
+**Speed**, where the adapter offers its own speeds for the model (codex-acp's
+Standard / Fast / Ultrafast), is a row above Mode opening a list of them under
+the adapter's names with their descriptions; the chip names one other than the
+first ("Manual · GPT-5.5 · High · Fast").
 **Fast**, a switch row, shows only when the model offers it (`session.fast`).
 Each pick is sent alone (`session.set_options`, or `session.set_agent`) and the
 sheet stays open showing what the Host reports, so a new model brings its own
