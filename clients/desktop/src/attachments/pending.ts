@@ -2,7 +2,7 @@ import { checkAttachments, type AttachmentTarget } from "@zwiim/sdk";
 
 /**
  * A file chosen for the next message. It uploads when the message is sent;
- * once uploaded to a workspace (or a free session) it is not uploaded there again.
+ * once uploaded to a workspace (or a free session, or a draft) it is not uploaded there again.
  */
 export interface PendingFile {
   id: string;
@@ -70,9 +70,14 @@ export function pendingReducer(state: PendingState, action: PendingAction): Pend
   }
 }
 
-/** What names where a file went: the workspace's id, or `session:` and a free session's. */
+/**
+ * What names where a file went: the workspace's id, `session:` and a free session's, or `draft:` and the
+ * draft's id (empty for a draft not yet made, which no file has gone to).
+ */
 export function uploadKey(to: AttachmentTarget): string {
-  return typeof to === "string" ? to : `session:${to.session_id}`;
+  if (typeof to === "string") return to;
+  if ("session_id" in to) return `session:${to.session_id}`;
+  return `draft:${"draft_id" in to ? to.draft_id : ""}`;
 }
 
 /** Whether `file` still needs uploading to `to`. */

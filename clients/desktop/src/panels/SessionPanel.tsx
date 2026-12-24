@@ -387,17 +387,21 @@ export function NewSessionControls({
   );
 }
 
-/** `session.start` for a new session's first message; with no `workspace_id` it is a free session. */
+/**
+ * `session.start` for a new session's first message; with no `workspace_id` it is a free session, which runs in
+ * the `draft_id` its first message's files were uploaded to, when it has one.
+ */
 export function startParams(
   picker: ReturnType<typeof useNewSessionAgent>,
   workspace_id: string | null,
   blocks: PromptBlock[],
   client_message_id: string,
+  draft_id?: string | null,
 ): OpParams<"session.start"> | null {
   if (picker.agent === null) return null;
   const options = picker.start?.request ?? {};
   return {
-    ...(workspace_id === null ? {} : { workspace_id }),
+    ...(workspace_id === null ? (draft_id ? { draft_id } : {}) : { workspace_id }),
     agent: picker.agent,
     blocks,
     client_message_id,
@@ -601,8 +605,8 @@ function NewSession({
         commands={picker.commands}
         terminal={terminal}
         notice={place && <AgentTerminalCard workspaceId={place} />}
-        onSend={async (blocks, client_message_id) => {
-          const params = startParams(picker, place, blocks, client_message_id);
+        onSend={async (blocks, client_message_id, _steer, draft_id) => {
+          const params = startParams(picker, place, blocks, client_message_id, draft_id);
           if (!params) return;
           const faded = prefersReducedMotion() ? null : new Promise((done) => setTimeout(done, LANDING_OUT_MS));
           if (faded) setLeaving(true);
@@ -1828,7 +1832,8 @@ function Composer(props: {
   /**
    * Where attached files are uploaded, and whose connectors show. Null: a free
    * session, whose files go into the session itself (`handoffChat`) once it
-   * exists, so a landing before its first send takes none.
+   * exists, and before its first send, on a landing, into a draft that
+   * `onSend` is given.
    */
   workspaceId: string | null;
   placeholder: string;
@@ -1899,8 +1904,8 @@ function Composer(props: {
   canDelegate?: boolean;
   /** Where a command the agent does not run itself runs. */
   terminal?: AgentTerminal | null;
-  /** `steer`: into the running turn rather than after it. */
-  onSend(blocks: PromptBlock[], clientMessageId: string, steer: boolean): Promise<void>;
+  /** `steer`: into the running turn rather than after it. `draftId`: where the files of a landing's first message went. */
+  onSend(blocks: PromptBlock[], clientMessageId: string, steer: boolean, draftId?: string): Promise<void>;
 }) {
   const [text, setText] = useState(props.initialDraft?.text ?? "");
   const [sending, setSending] = useState(false);
@@ -1940,7 +1945,8 @@ function Composer(props: {
     });
     return () => cancelAnimationFrame(frame);
   }, [fillN]);
-  const uploadTo: AttachmentTarget | null = props.workspaceId ?? (props.handoffChat ? { session_id: props.handoffChat } : null);
+  const uploadTo: AttachmentTarget | null =
+    props.workspaceId ?? (props.handoffChat ? { session_id: props.handoffChat } : props.landing ? { draft: true } : null);
   const canAttach = attachments.enabled && uploadTo !== null && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
   const delegation = useDelegationAgents();
@@ -2002,12 +2008,14 @@ function Composer(props: {
         ...picks.map((b) => ({ type: "text" as const, text: b.text })),
         ...files,
       ];
-      await props.onSend(blocks, crypto.randomUUID(), steer);
+      await props.onSend(blocks, crypto.randomUUID(), steer, attachments.draft.current ?? undefined);
       setText("");
       attachments.clear();
       if (props.handoffChat) sentToChat(props.handoffChat, picks);
     } catch (e) {
-      if (isClientError(e, "attachment_not_found")) attachments.forgetUploads();
+      if (isClientError(e, "attachment_not_found") || (attachments.draft.current && isClientError(e, "not_found"))) {
+        attachments.forgetUploads();
+      }
       setError(errorMessage(e));
     } finally {
       setSending(false);

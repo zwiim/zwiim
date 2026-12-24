@@ -1,5 +1,5 @@
 import { useCallback, useReducer, useRef } from "react";
-import { hasCapability, uploadAttachment, type AttachmentTarget, type PromptBlock } from "@zwiim/sdk";
+import { hasCapability, isClientError, uploadAttachment, type AttachmentTarget, type PromptBlock } from "@zwiim/sdk";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { needsUpload, pendingReducer, uploadKey, type PendingFile } from "./pending";
 
@@ -21,7 +21,7 @@ export function readBase64(file: Blob): Promise<string> {
 
 /**
  * The files chosen for the next message, and their upload into the workspace
- * (or free session) the message goes to. `initial` are files already chosen, carried from another
+ * (or free session, or draft) the message goes to. `initial` are files already chosen, carried from another
  * composer. `enabled` is false against a Host without attachments.
  */
 export function usePendingAttachments(initial: PendingFile[] = []) {
@@ -30,6 +30,9 @@ export function usePendingAttachments(initial: PendingFile[] = []) {
   const [state, dispatch] = useReducer(pendingReducer, { files: initial, errors: [] });
   const current = useRef(state);
   current.current = state;
+  // The draft a free session's first message's files go to: made by the first upload to `{ draft: true }`,
+  // after which later uploads, and `session.start`, name it.
+  const draft = useRef<string | null>(null);
 
   const add = useCallback((files: Iterable<File>) => {
     const list = [...files];
@@ -55,16 +58,25 @@ export function usePendingAttachments(initial: PendingFile[] = []) {
     async (to: AttachmentTarget): Promise<PromptBlock[] | null> => {
       const ids: (string | null)[] = [];
       for (const f of current.current.files) {
-        if (!needsUpload(f, to)) {
+        const target: AttachmentTarget =
+          typeof to !== "string" && "draft" in to && draft.current ? { draft_id: draft.current } : to;
+        if (!needsUpload(f, target)) {
           ids.push(f.attachment_id!);
           continue;
         }
         dispatch({ type: "uploading", id: f.id });
         try {
-          const up = await uploadAttachment(controller.client, to, f.name, await readBase64(f.file));
-          dispatch({ type: "uploaded", id: f.id, attachment_id: up.attachment_id, workspace_id: uploadKey(to) });
+          const up = await uploadAttachment(controller.client, target, f.name, await readBase64(f.file));
+          if (up.draft_id) draft.current = up.draft_id;
+          const where = up.draft_id ? { draft_id: up.draft_id } : target;
+          dispatch({ type: "uploaded", id: f.id, attachment_id: up.attachment_id, workspace_id: uploadKey(where) });
           ids.push(up.attachment_id);
         } catch (e) {
+          // The Host dropped the draft (it was never used and a restart cleared it): the next send starts another.
+          if (typeof target !== "string" && "draft_id" in target && isClientError(e, "not_found")) {
+            draft.current = null;
+            dispatch({ type: "forget_uploads" });
+          }
           dispatch({ type: "failed", id: f.id, error: errorMessage(e) });
           ids.push(null);
         }
@@ -82,9 +94,17 @@ export function usePendingAttachments(initial: PendingFile[] = []) {
     add,
     upload,
     remove: useCallback((id: string) => dispatch({ type: "remove", id }), []),
+    /** The draft the files went to, once any has: `session.start` takes it. */
+    draft,
     /** After `attachment_not_found`: upload them all again next time. */
-    forgetUploads: useCallback(() => dispatch({ type: "forget_uploads" }), []),
-    clear: useCallback(() => dispatch({ type: "clear" }), []),
+    forgetUploads: useCallback(() => {
+      draft.current = null;
+      dispatch({ type: "forget_uploads" });
+    }, []),
+    clear: useCallback(() => {
+      draft.current = null;
+      dispatch({ type: "clear" });
+    }, []),
   };
 }
 

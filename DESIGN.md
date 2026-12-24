@@ -1786,8 +1786,9 @@ where one disagrees with the sections above, the sections above win.
   5. **Where it runs** is a chat composer's first control: a 28px chip, dashed while it says "No workspace", that
      opens a menu of No workspace and the six worktrees worked in last. A new chat never starts where the last
      one did. Picking a worktree before the first send makes a regular session there, and the window then shows
-     Workspaces. A worktree's landing names its worktree and has no menu. A landing takes no attachment: files
-     go once the session exists.
+     Workspaces. A worktree's landing names its worktree and has no menu. A chat landing takes attachments:
+     the first goes up as a draft the Host keeps for the chat, later ones join it, and the first send starts the
+     chat in it. A worktree landing's files go to the worktree.
   6. **Move to a worktree.** A chat moves once, into an existing worktree, by `session.fork` (target `worktree`)
      from its last exchange; a new session there carries it on with a summary, and the chat stays. It is
      reachable everywhere: the bar's "Move to worktree…" (outline button, after the tabs), the row's ⋯ menu

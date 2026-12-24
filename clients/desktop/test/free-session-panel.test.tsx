@@ -57,18 +57,52 @@ async function mount(t: FakeTransport, sessionId: string | null) {
 const attachButton = () => screen.getByLabelText("Attach files") as HTMLButtonElement;
 
 describe("a session with no workspace", () => {
-  it("starts without a workspace_id, and takes no files before its first send", async () => {
+  it("starts without a workspace_id", async () => {
     const t = new FakeTransport();
     t.handlers["session.start"] = () => ({ session_id: "f1" });
     const { controller, started } = await mount(t, null);
     expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeTruthy();
-    expect(attachButton().disabled).toBe(true);
-    expect(attachButton().title).toBe("Files can be attached after the first message");
     expect(screen.getByRole("button", { name: /^Connectors/ })).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "hello" } });
     fireEvent.click(screen.getByLabelText("Send"));
     await waitFor(() => expect(started).toEqual(["f1"]));
     expect(t.calls.find((c) => c.op === "session.start")!.params).not.toHaveProperty("workspace_id");
+    expect(t.calls.find((c) => c.op === "session.start")!.params).not.toHaveProperty("draft_id");
+    controller.dispose();
+  });
+
+  it("uploads its first message's files into one draft, which the start names", async () => {
+    const t = new FakeTransport();
+    let drafts = 0;
+    t.handlers["attachments.upload"] = (p) => ({
+      attachment_id: `a${++drafts}`,
+      name: p.name,
+      size: 4,
+      mime_type: "x",
+      draft_id: "2026-12-24/0123456789abcdef0123456789abcdef",
+    });
+    t.handlers["session.start"] = () => ({ session_id: "f1" });
+    const { controller, started } = await mount(t, null);
+    expect(attachButton().disabled).toBe(false);
+    expect(attachButton().title).toMatch(/^Attach files/);
+    const pdf = (name: string) => new File([new Uint8Array([37, 80, 68, 70])], name, { type: "application/pdf" });
+    fireEvent.change(screen.getByTestId("attachment-input"), { target: { files: [pdf("a.pdf"), pdf("b.pdf")] } });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "read these" } });
+    fireEvent.click(screen.getByLabelText("Send"));
+    await waitFor(() => expect(started).toEqual(["f1"]));
+    const uploads = t.calls.filter((c) => c.op === "attachments.upload").map((c) => c.params);
+    expect(uploads).toEqual([
+      { draft: true, name: "a.pdf", data: "JVBERg==" },
+      { draft_id: "2026-12-24/0123456789abcdef0123456789abcdef", name: "b.pdf", data: "JVBERg==" },
+    ]);
+    expect(t.calls.find((c) => c.op === "session.start")!.params).toMatchObject({
+      draft_id: "2026-12-24/0123456789abcdef0123456789abcdef",
+      blocks: [
+        { type: "text", text: "read these" },
+        { type: "attachment", attachment_id: "a1" },
+        { type: "attachment", attachment_id: "a2" },
+      ],
+    });
     controller.dispose();
   });
 

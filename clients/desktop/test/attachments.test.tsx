@@ -11,7 +11,7 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { LONG_PASTE_CHARS, pastedFiles } from "@/attachments/long-paste";
-import { EMPTY_PENDING, needsUpload, pendingReducer, type PendingState } from "@/attachments/pending";
+import { EMPTY_PENDING, needsUpload, pendingReducer, uploadKey, type PendingState } from "@/attachments/pending";
 import { UPLOAD_FAILED_MESSAGE } from "@/attachments/usePendingAttachments";
 import { FileLinksContext, type FileLinks } from "@/components/Markdown";
 import { HostProvider } from "@/lib/host-context";
@@ -59,10 +59,16 @@ describe("pending attachments", () => {
     expect(needsUpload(s.files[0]!, "w1")).toBe(false);
     expect(needsUpload(s.files[0]!, "w2")).toBe(true);
     expect(needsUpload(s.files[1]!, "w1")).toBe(true);
+    // A draft is its own place: a file in one is not in a workspace, another draft or one not yet made.
+    s = pendingReducer(s, { type: "uploaded", id: "b", attachment_id: "x2", workspace_id: uploadKey({ draft_id: "d1" }) });
+    expect(needsUpload(s.files[1]!, { draft_id: "d1" })).toBe(false);
+    expect(needsUpload(s.files[1]!, { draft_id: "d2" })).toBe(true);
+    expect(needsUpload(s.files[1]!, { draft: true })).toBe(true);
+    expect(needsUpload(s.files[1]!, "w1")).toBe(true);
     s = pendingReducer(s, { type: "forget_uploads" });
     expect(s.files.map((f) => [f.status, f.attachment_id])).toEqual([
       ["ready", undefined],
-      ["failed", undefined],
+      ["ready", undefined],
     ]);
   });
 });
