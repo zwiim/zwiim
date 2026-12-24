@@ -380,7 +380,8 @@ pub(crate) async fn info(
         None => None,
     };
     let git = live_git(&row).await;
-    Ok(to_info(row, parent_workspace_id, git))
+    let checkout_kept = is_hidden_worktree(&row);
+    Ok(to_info(row, parent_workspace_id, git, checkout_kept))
 }
 
 /// The host user's home directory, canonical; `None` when there is none.
@@ -405,6 +406,7 @@ fn to_info(
     row: folder::Model,
     parent_workspace_id: Option<String>,
     (is_git_repo, branch): (bool, Option<String>),
+    checkout_kept: bool,
 ) -> WorkspaceInfo {
     let display_path = match row.parent_id {
         None => display_path(&row.path, home_dir()),
@@ -413,7 +415,7 @@ fn to_info(
     WorkspaceInfo {
         display_path,
         removed: is_removed_worktree(&row),
-        checkout_kept: is_hidden_worktree(&row),
+        checkout_kept,
         workspace_id: row.workspace_id.unwrap_or_default(),
         name: row.name,
         alias: row.alias,
@@ -485,20 +487,25 @@ pub async fn list(conn: &DatabaseConnection) -> Result<Vec<WorkspaceInfo>, AppCo
             .collect()
     };
 
-    let mut rows = live;
+    // Each row with whether its checkout was kept, checked once.
+    let mut rows: Vec<(folder::Model, bool)> = live.into_iter().map(|r| (r, false)).collect();
     rows.extend(
         removed_rows
             .into_iter()
-            .filter(|r| with_sessions.contains(&r.id) || is_hidden_worktree(r)),
+            .map(|r| {
+                let kept = is_hidden_worktree(&r);
+                (r, kept)
+            })
+            .filter(|(r, kept)| *kept || with_sessions.contains(&r.id)),
     );
-    rows.sort_by_key(|r| r.id);
-    let gits = futures::future::join_all(rows.iter().map(live_git)).await;
+    rows.sort_by_key(|(r, _)| r.id);
+    let gits = futures::future::join_all(rows.iter().map(|(r, _)| live_git(r))).await;
     Ok(rows
         .into_iter()
         .zip(gits)
-        .map(|(r, git)| {
+        .map(|((r, kept), git)| {
             let parent = r.parent_id.and_then(|p| ids.get(&p).cloned());
-            to_info(r, parent, git)
+            to_info(r, parent, git, kept)
         })
         .collect())
 }
@@ -2002,7 +2009,8 @@ pub async fn continue_after_merge(
     emit_upsert(db, emitter, wt.id).await;
     tracing::info!(workspace_id, number, %branch, %base_branch, "[workspace] continued after merge");
     let git = live_git(&row).await;
-    Ok(to_info(row, parent_workspace_id, git))
+    let checkout_kept = is_hidden_worktree(&row);
+    Ok(to_info(row, parent_workspace_id, git, checkout_kept))
 }
 
 /// Refuses unless checkout `path` has no uncommitted or untracked changes
