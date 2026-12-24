@@ -2137,7 +2137,18 @@ pub(crate) async fn resolve_chat_draft(
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     let (date, uuid) = parse_chat_draft_id(draft_id)
         .ok_or_else(|| ZwiimError::invalid_input("draft_id is not a draft"))?;
-    let dir = data_dir.join(crate::constants::CHAT_SESSIONS_DIR).join(date).join(uuid);
+    // Found by listing what the Host made, never by joining the client's id
+    // onto a path.
+    let entry = |dir: &std::path::Path, name: &str| {
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .find(|e| e.file_name().to_str() == Some(name))
+            .map(|e| e.path())
+    };
+    let dir = entry(&data_dir.join(crate::constants::CHAT_SESSIONS_DIR), date)
+        .and_then(|day| entry(&day, uuid))
+        .ok_or_else(|| ZwiimError::not_found("No such draft"))?;
     let path = dir.to_string_lossy().to_string();
     let is_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
     if !is_chat_scratch_dir(data_dir, &path) || !is_dir {
