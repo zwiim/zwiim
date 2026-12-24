@@ -42,9 +42,9 @@ const EFFORT_CATEGORY: &str = "thought_level";
 /// Codex keeps plan on its own select, separate from the permission mode.
 const COLLABORATION_ID: &str = "collaboration_mode";
 const FAST_ID: &str = "fast";
-const PLAN: &str = "plan";
+pub(crate) const PLAN: &str = "plan";
 const STANDARD: &str = "standard";
-const FULL_ACCESS: &str = "full_access";
+pub(crate) const FULL_ACCESS: &str = "full_access";
 /// codex-acp 2.x's "Workspace access" preset: workspace-write sandbox with the
 /// user approving, which 1.x called `read-only`. 2.x's `read-only` is a real
 /// read-only sandbox, so it must not be where `normal` lands.
@@ -308,14 +308,14 @@ impl<'a> Native<'a> {
         }
     }
 
-    /// The native value `normal` returns to: the remembered one while the agent
-    /// still offers it as a normal mode, else Codex's `workspace-write`, else
-    /// the agent's first `standard` value, else its first value that is neither
-    /// plan nor full access.
-    fn normal_value(&self, remembered: Option<&str>) -> Option<&'a str> {
+    /// The native mode a session starts on, or returns to from plan or full
+    /// access: the remembered one while the agent still offers it as a normal
+    /// mode, else Codex's `workspace-write`, else the agent's first `standard`
+    /// value, else its first value that is neither plan nor full access.
+    fn start_value(&self, remembered: Option<&str>) -> Option<&'a str> {
         let mode = self.mode.as_ref()?;
         let normal = |v: &SessionConfigSelectOptionInfo| is_normal_kind(v.kind.as_deref());
-        let standard = |v: &&SessionConfigSelectOptionInfo| v.kind.as_deref() == Some("standard");
+        let standard = |v: &&SessionConfigSelectOptionInfo| v.kind.as_deref() == Some(STANDARD);
         remembered
             .and_then(|r| mode.find(r))
             .filter(|v| normal(v))
@@ -344,6 +344,18 @@ fn is_normal_kind(kind: Option<&str>) -> bool {
 /// plan switch only instructs the model, so file edits are still possible.
 pub fn in_unenforced_plan(options: &[SessionConfigOptionInfo]) -> bool {
     Native::of(options).in_collaboration_plan()
+}
+
+/// The agent's mode select's first value of `kind`, by native id.
+pub fn mode_of_kind(options: &[SessionConfigOptionInfo], kind: &str) -> Option<String> {
+    Native::of(options).mode?.by_kind(kind).map(|v| v.value.clone())
+}
+
+/// Whether the session plans: its current mode's kind is `plan`, or Codex's
+/// plan switch is on.
+pub fn is_planning(options: &[SessionConfigOptionInfo]) -> bool {
+    let native = Native::of(options);
+    native.in_collaboration_plan() || native.mode.as_ref().and_then(|m| m.current_kind()) == Some(PLAN)
 }
 
 /// The generic options for an agent's native config options.
@@ -486,7 +498,7 @@ impl Sets {
     fn to_normal(&mut self, native: &Native<'_>, remembered: Option<&str>) -> Option<()> {
         if let Some(m) = native.mode.as_ref() {
             if !is_normal_kind(m.current_kind()) {
-                self.push(m, native.normal_value(remembered)?);
+                self.push(m, native.start_value(remembered)?);
             }
         }
         Some(())
@@ -705,18 +717,15 @@ pub(crate) async fn remember_agent_report(db: &DatabaseConnection, agent: &str, 
 
 /// The options a new session of `agent` can choose, from what the agent last
 /// advertised on this host; `None` before its first session. A new session
-/// starts in `normal` mode, with fast mode off, whatever the last one used.
+/// starts on the agent's start mode, out of plan, with fast mode off, whatever
+/// the last one used.
 pub async fn for_new_session(db: &DatabaseConnection, agent: &str) -> Option<SessionOptions> {
     let catalog = agent_catalog(db, agent).await?;
     let catalog = match Native::of(&catalog).current_model().map(str::to_string) {
         Some(model) => with_model_fast(db, agent, catalog, &model).await,
         None => catalog,
     };
-    let mut options = project(&catalog);
-    if let Some(mode) = options.mode.as_mut() {
-        mode.current = Mode::Normal;
-        mode.label = String::new();
-    }
+    let mut options = project(&idle_options(catalog, &Stored::default()));
     options.fast = options.fast.map(|_| false);
     Some(options)
 }
@@ -940,7 +949,7 @@ fn idle_options(mut catalog: Vec<SessionConfigOptionInfo>, stored: &Stored) -> V
         let native = Native::of(&catalog);
         (
             native.mode.as_ref().map(|m| m.id.to_string()),
-            native.normal_value(stored.normal_mode.as_deref()).map(str::to_string),
+            native.start_value(None).map(str::to_string),
             native
                 .collaboration
                 .as_ref()
@@ -1146,7 +1155,7 @@ pub async fn preferred_for_start(
     // A Claude chat asked for no mode is set from the mode it really starts
     // in (`ask_first_start`), which only the live agent knows: the cached
     // catalog holds the last chat's. Checked here, applied after spawn.
-    if agent == AgentType::ClaudeCode && request.mode.is_none() {
+    if agent == AgentType::ClaudeCode && request.mode.is_none() && request.mode_id.is_none() {
         return Ok(None);
     }
     Ok(Some(values))
@@ -1161,15 +1170,15 @@ fn ask_first_start(
     options: &[SessionConfigOptionInfo],
     request: &OptionsRequest,
 ) -> Option<(String, String)> {
-    if agent != AgentType::ClaudeCode || request.mode.is_some() {
+    if agent != AgentType::ClaudeCode || request.mode.is_some() || request.mode_id.is_some() {
         return None;
     }
     let native = Native::of(options);
     let mode = native.mode.as_ref()?;
-    if mode.current_kind() == Some("standard") {
+    if mode.current_kind() == Some(STANDARD) {
         return None;
     }
-    let manual = mode.by_kind("standard")?;
+    let manual = mode.by_kind(STANDARD)?;
     Some((mode.id.to_string(), manual.value.clone()))
 }
 
@@ -1330,7 +1339,7 @@ pub async fn sync_plan_approve(
             .as_ref()?
             .by_kind(FULL_ACCESS)
             .map(|v| v.value.as_str())
-            .or_else(|| native.normal_value(remembered.as_deref()))
+            .or_else(|| native.start_value(remembered.as_deref()))
             .map(str::to_string)
     })
     .await;
@@ -1532,6 +1541,61 @@ pub(crate) mod tests {
         let p = for_new_session(&db.conn, "grok").await.unwrap();
         assert!(p.modes.is_none());
         assert_eq!(p.effort.unwrap().current, "high");
+    }
+
+    #[test]
+    fn a_new_claude_chat_asked_for_a_mode_keeps_it() {
+        let asked = OptionsRequest {
+            mode_id: Some("acceptEdits".into()),
+            ..Default::default()
+        };
+        assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("auto"), &asked), None);
+    }
+
+    #[tokio::test]
+    async fn new_sessions_show_the_mode_they_start_in() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "claude_code", &claude("bypassPermissions")).await;
+        remember_agent_report(&db.conn, "codex", &codex("agent-full-access", "plan")).await;
+        let claude_new = for_new_session(&db.conn, "claude_code").await.unwrap();
+        assert_eq!(claude_new.modes.unwrap().current, "default");
+        let codex_new = for_new_session(&db.conn, "codex").await.unwrap();
+        assert_eq!(codex_new.modes.unwrap().current, "workspace-write");
+        assert_eq!(codex_new.plan, Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_new_session_starts_on_the_mode_it_asked_for() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "claude_code", &claude("default")).await;
+        let asked = OptionsRequest {
+            mode_id: Some("acceptEdits".into()),
+            ..Default::default()
+        };
+        let values = preferred_for_start(&db.conn, AgentType::ClaudeCode, &asked).await.unwrap().unwrap();
+        assert_eq!(values.get("mode").map(String::as_str), Some("acceptEdits"));
+        let bad = OptionsRequest {
+            mode_id: Some("yolo".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            preferred_for_start(&db.conn, AgentType::ClaudeCode, &bad).await.unwrap_err().code,
+            "option_unavailable"
+        );
+        // Asked for none, it is set live from the mode the agent really
+        // starts in (`ask_first_start`).
+        let none = preferred_for_start(&db.conn, AgentType::ClaudeCode, &OptionsRequest::default()).await.unwrap();
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn plans_by_kind_or_by_the_codex_switch() {
+        assert!(is_planning(&claude("plan")));
+        assert!(!is_planning(&claude("bypassPermissions")));
+        assert!(is_planning(&codex("agent-full-access", "plan")));
+        assert!(!is_planning(&codex("agent", "default")));
+        assert_eq!(mode_of_kind(&claude("default"), FULL_ACCESS).as_deref(), Some("bypassPermissions"));
+        assert_eq!(mode_of_kind(&codex("agent", "default"), PLAN), None);
     }
 
     #[test]
@@ -1840,12 +1904,14 @@ pub(crate) mod tests {
         let catalog = claude("bypassPermissions");
         let fresh = Stored::default();
         assert_eq!(project(&idle_options(catalog.clone(), &fresh)).mode.unwrap().current, Mode::Normal);
+        assert_eq!(project(&idle_options(catalog.clone(), &fresh)).modes.unwrap().current, "default");
         // Its own stored mode still wins.
         let own = Stored {
             values: [("mode".to_string(), "plan".to_string())].into(),
             normal_mode: None,
         };
-        assert_eq!(project(&idle_options(catalog, &own)).mode.unwrap().current, Mode::Plan);
+        assert_eq!(project(&idle_options(catalog.clone(), &own)).mode.unwrap().current, Mode::Plan);
+        assert_eq!(project(&idle_options(catalog, &own)).modes.unwrap().current, "plan");
     }
 
     #[test]

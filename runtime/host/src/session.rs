@@ -30,7 +30,7 @@ use crate::models::agent::AgentType;
 use crate::models::message::{MessageTurn, TurnRole};
 use crate::protocol::error::ZwiimError;
 use crate::session_checkpoints::TurnTag;
-use crate::session_options::{Mode, OptionsRequest, SessionOptions};
+use crate::session_options::{OptionsRequest, SessionOptions};
 use crate::web::event_bridge::EventEmitter;
 
 #[derive(Debug, Clone, Serialize)]
@@ -1346,17 +1346,15 @@ async fn hand_off<L: AgentLauncher>(
     let workspace_id = crate::workspace::workspace_id_of(&db.conn, row.folder_id)
         .await?
         .ok_or_else(|| ZwiimError::not_found("Session has no workspace"))?;
-    let unattended = match connections.get_state(connection_id).await {
+    let full_access = match connections.get_state(connection_id).await {
         Some(state) => {
             let options = state.read().await.config_options.clone().unwrap_or_default();
-            crate::session_options::project(&options)
-                .mode
-                .is_some_and(|m| m.available.contains(&Mode::Unattended))
+            crate::session_options::mode_of_kind(&options, crate::session_options::FULL_ACCESS)
         }
-        None => false,
+        None => None,
     };
     let options = OptionsRequest {
-        mode: unattended.then_some(Mode::Unattended),
+        mode_id: full_access,
         ..OptionsRequest::default()
     };
     let new_session_id = start(
