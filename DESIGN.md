@@ -374,6 +374,11 @@ Approved layout (variant A):
 - **WORKING `n`**: rows with breathing dot, title, mono meta
   `claude · site · main · Editing pair.tsx` (latest tool call title), elapsed time right.
 - **RECENT**: completed/idle sessions, most recent first, relative time right.
+- **Chats** (a session with no workspace; 2026-12-24) are rows in these same
+  sections, never a section or tab of their own, so a chat that waits shows in
+  NEEDS YOU. Their place reads `no workspace` in the mono line, or `moved to
+  zwiim · fix-auth` once moved (`moved to a worktree` when that worktree is
+  gone). A Host without chats lists none.
 - Tap any row → Session. Long-press → session actions sheet (Open, Stop turn if
   working, Delete).
 - **New session:** `+` in the top-right of the title row (and **New session**
@@ -398,6 +403,12 @@ Approved layout (variant A):
   that fails after it says "The worktree was created, but the session didn't
   start. …" and trying again only starts the session.
   Start opens the new session; a failure keeps the prompt and says why.
+  On a Host with chats, the Workspace sheet's first row is **No workspace**
+  ("No project needed. Move it into a worktree any time."), a radio above the
+  tree. Picking it starts a chat: Workspace reads `No workspace`, Start sends no
+  workspace, and attached files go to a draft the Host makes for the first
+  message. It is the default only on a Host with no workspace; otherwise the
+  last worktree stays the default.
 - **Workspace tree** (New session's Workspace sheet): every workspace and its
   worktrees in one list. Head: **Workspace** · **New workspace** (Browse
   Mac, which comes back to New session with the added folder chosen), then
@@ -430,6 +441,20 @@ Top to bottom:
   the turn (that is the composer's stop). A confirm sheet "Stop the agent?" says
   its background work stops too and that the session and transcript stay; the
   next message starts the agent again (R8.13).
+- **A chat** (a session with no workspace; 2026-12-24) has the same header, with
+  `No workspace ▾` as its subtitle → **Move to a worktree** (a worktree picker with
+  no create rows, then a confirm: "Move to zwiim · fix-auth?", "A new session
+  there carries this chat on. This chat stays, saying where it went. Files in
+  its folder stay behind.", **Move** / **Cancel**). The `⋯` menu adds **Move to
+  worktree…** (`secondary`, disabled with its reason while it can't run: already
+  moved, offline, the agent working, nothing sent yet) and a `destructive`
+  **Delete chat**, which confirms ("Delete this chat?", "Its messages and the
+  files in its folder on the Mac are removed.") and goes back. Once moved, the
+  subtitle becomes an accent `↗ Moved to zwiim · fix-auth` that opens the new
+  session. A chat has no strip, side button or drawer (no worktree), no retry or
+  Continue, and no plan hand-off: the Host refuses them. It attaches files,
+  stored in its own folder. A successful move carries the draft over and opens
+  the new session, whose "Forked from" row links back.
 - **Session strip** (44pt, under the header; R8.11), only when the worktree has
   more than one session: Desktop's tabs made thumb-sized. A horizontal scroll of
   pill tabs (32pt, max 176, one-line title, fading out at the right edge), oldest
@@ -1896,3 +1921,5 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-24 | Desktop: a chat tab's × closes the tab, a worktree session tab's × still deletes | A chat lives in a list that is always one click away, so closing a tab is safe and Delete… sits in the row menu, where it is confirmed. A worktree's sessions have no list but their tabs, so their × stays Delete. |
 | 2026-12-24 | Desktop: a chat moves once, into an existing worktree, by a fork; the chat stays, marked | The Host moves a free session by forking its last exchange into a worktree (transcript handoff, works for every agent); moving the same session would lose the agent's native context on some agents. The chat stays as a record and says where it went; it does not move again. |
 | 2026-12-24 | Desktop: Move is offered everywhere and never hidden | User call after the prototype: it is the feature that makes Chats worth having, so it is a bar button, a menu item, a palette row and a drop target. When it cannot run it stays, `aria-disabled`, and says why, instead of vanishing and leaving the person to guess. |
+| 2026-12-24 | Mobile: chats join the Sessions tab's sections, with no tab of their own | A separate Chats section would hide a waiting chat from NEEDS YOU, the one thing the tab is for. A chat reads `no workspace` where a worktree would, and `moved to zwiim · fix-auth` once moved. |
+| 2026-12-24 | Mobile: Move and Delete for a chat sit in its subtitle and `⋯` menu, and Move is never hidden | Same call as Desktop: Move is what makes a chat worth keeping, so it stays and says why when it can't run, instead of vanishing. The subtitle `No workspace ▾` is where a worktree session's `workspace · worktree ▾` is, so the place and its change are one control. |
