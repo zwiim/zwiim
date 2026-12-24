@@ -770,7 +770,10 @@ async fn hiding_never_deletes_the_branch() {
     assert!(hidden.checkout_kept);
     assert_eq!(hidden.branch.as_deref(), Some(fx.branch.as_str()));
     assert!(!hidden.branch_deleted);
-    assert_eq!(hidden.branch_kept_reason, None);
+    assert_eq!(
+        hidden.branch_kept_reason.as_deref(),
+        Some("The branch stays with the archived worktree")
+    );
     assert!(fx.has_branch());
     assert_eq!(git(&fx.path, &["branch", "--show-current"]), fx.branch);
 }

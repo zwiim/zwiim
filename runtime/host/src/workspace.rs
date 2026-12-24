@@ -1517,9 +1517,12 @@ pub async fn remove_worktree_discarding(
         .await
         .map_err(db_err)? as u32;
 
-    // A hidden checkout still has its branch checked out: never deleted.
-    let delete_branch = delete_branch.filter(|_| !keep_checkout);
     let (branch_deleted, branch_kept_reason) = match (delete_branch, &branch) {
+        // A hidden checkout still has its branch checked out: never deleted.
+        (Some(_), Some(_)) if keep_checkout => (
+            false,
+            Some("The branch stays with the archived worktree".to_string()),
+        ),
         (Some(host), Some(branch)) => {
             let base = wt.base_branch.as_deref();
             match delete_branch_if_safe(host, &root.path, &parent_workspace_id, branch, base).await
