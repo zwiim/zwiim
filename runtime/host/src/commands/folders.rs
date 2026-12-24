@@ -3289,6 +3289,23 @@ fn parse_worktrees(stdout: &str) -> Vec<(String, Option<String>)> {
     entries
 }
 
+/// The checkouts git registers for repository `repo_path`, each with its
+/// branch (see [`parse_worktrees`]), a missing or locked one included.
+pub(crate) async fn list_worktrees(
+    repo_path: &str,
+) -> Result<Vec<(String, Option<String>)>, AppCommandError> {
+    let output = crate::process::tokio_command("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    if !output.status.success() {
+        return Err(git_command_error("worktree list", &output.stderr));
+    }
+    Ok(parse_worktrees(&String::from_utf8_lossy(&output.stdout)))
+}
+
 /// Resolve where `branch` is checked out and which registered folder owns that
 /// directory. Canonicalizes both the worktree path (from git) and every folder
 /// path (from the DB) so symlinked / non-canonical paths still match — this
@@ -3301,18 +3318,8 @@ pub async fn resolve_worktree_folder_core(
 ) -> Result<WorktreeResolution, AppCommandError> {
     ensure_git_repo(&repo_path)?;
 
-    let output = crate::process::tokio_command("git")
-        .args(["worktree", "list", "--porcelain"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .map_err(AppCommandError::io)?;
-    if !output.status.success() {
-        return Err(git_command_error("worktree list", &output.stderr));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let wt_path = parse_worktrees(&stdout)
+    let wt_path = list_worktrees(&repo_path)
+        .await?
         .into_iter()
         .find(|(_, b)| b.as_deref() == Some(branch.as_str()))
         .map(|(p, _)| p);

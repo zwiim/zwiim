@@ -1388,7 +1388,7 @@ pub async fn remove_worktree_discarding(
     delete_branch: Option<&GitHost<'_>>,
     keep_checkout: bool,
 ) -> Result<WorktreeRemoved, ZwiimError> {
-    let wt = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
+    let (wt, _) = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
     let Some(root_id) = wt.parent_id else {
         return Err(ZwiimError::invalid_input(
             "Only worktree workspaces can be removed",
@@ -1396,7 +1396,7 @@ pub async fn remove_worktree_discarding(
     };
     let _exclusive = gate(wt.id).write_owned().await;
     // Re-read under the gate: a concurrent removal may have finished first.
-    let wt = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
+    let (wt, registered_branch) = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
     let hidden = wt.deleted_at.is_some();
     let root = folder::Entity::find_by_id(root_id)
         .filter(folder::Column::DeletedAt.is_null())
@@ -1482,7 +1482,7 @@ pub async fn remove_worktree_discarding(
 
     let branch = match path.exists() {
         true => current_branch(&wt.path).await,
-        false => None,
+        false => registered_branch,
     };
     terminals.kill_under_dir(&spellings);
     if keep_checkout {
@@ -1537,19 +1537,56 @@ pub async fn remove_worktree_discarding(
 }
 
 /// The Folder row of worktree `workspace_id` to remove: a live one, or a
-/// hidden one to delete for good (`keep_checkout` false). Hiding a hidden one
-/// again is `invalid_input`; anything else fails as [`resolve`] does.
+/// hidden one to delete for good (`keep_checkout` false), its folder deleted
+/// by hand too while git still registers it. Hiding a hidden one again is
+/// `invalid_input`; anything else fails as [`resolve`] does. With it, the
+/// branch git registers at a checkout that is gone.
 async fn resolve_removable(
     conn: &DatabaseConnection,
     workspace_id: &str,
     keep_checkout: bool,
-) -> Result<folder::Model, ZwiimError> {
-    match find(conn, workspace_id).await? {
-        Some(row) if is_hidden_worktree(&row) => match keep_checkout {
-            true => Err(ZwiimError::invalid_input("This worktree is already archived")),
-            false => Ok(row),
-        },
-        _ => Ok(resolve(conn, workspace_id).await?),
+) -> Result<(folder::Model, Option<String>), ZwiimError> {
+    if let Some(row) = find(conn, workspace_id).await? {
+        if is_hidden_worktree(&row) {
+            return match keep_checkout {
+                true => Err(ZwiimError::invalid_input("This worktree is already archived")),
+                false => Ok((row, None)),
+            };
+        }
+        if !keep_checkout && is_removed_worktree(&row) {
+            if let Some(branch) = registration(conn, &row).await {
+                return Ok((row, branch));
+            }
+        }
+    }
+    Ok((resolve(conn, workspace_id).await?, None))
+}
+
+/// Whether git still registers worktree `row`'s checkout in its repository
+/// (a hidden one stays locked after its folder is deleted by hand), and the
+/// branch it has there.
+async fn registration(conn: &DatabaseConnection, row: &folder::Model) -> Option<Option<String>> {
+    let root = folder::Entity::find_by_id(row.parent_id?)
+        .one(conn)
+        .await
+        .ok()??;
+    let worktrees = folders::list_worktrees(&root.path).await.ok()?;
+    let wanted = spelled_canonically(&row.path);
+    worktrees
+        .into_iter()
+        .find(|(path, _)| spelled_canonically(path) == wanted)
+        .map(|(_, branch)| branch)
+}
+
+/// `path` canonical, by its parent when it is gone itself.
+fn spelled_canonically(path: &str) -> PathBuf {
+    let path = Path::new(path);
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -4055,6 +4092,31 @@ mod tests {
         // Forced, it goes despite the git lock.
         delete(&db, &wt.workspace_id, true).await.expect("deleted");
         assert!(!Path::new(&wt.path).exists());
+    }
+
+    #[tokio::test]
+    async fn a_hidden_worktree_deleted_by_hand_can_still_be_deleted() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let branch = wt.branch.clone().unwrap();
+        hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+        // The folder goes behind Zwiim's back; git's lock keeps it registered.
+        std::fs::remove_dir_all(&wt.path).unwrap();
+        git(Path::new(&repo), &["worktree", "prune"]);
+        assert!(git(Path::new(&repo), &["worktree", "list"]).contains(&wt.path));
+
+        let deleted = delete(&db, &wt.workspace_id, false).await.expect("deleted");
+        assert!(!deleted.checkout_kept);
+        assert_eq!(deleted.branch.as_deref(), Some(branch.as_str()));
+        assert!(!git(Path::new(&repo), &["worktree", "list"]).contains(&wt.path));
+        // Its branch is free again.
+        git(Path::new(&repo), &["switch", "-q", &branch]);
     }
 
     #[tokio::test]
