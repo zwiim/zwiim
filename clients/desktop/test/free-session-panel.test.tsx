@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostClient, HostController, type SessionSnapshot, type SessionSummary } from "@zwiim/sdk";
+import { HostClient, HostController, ZwiimClientError, type SessionSnapshot, type SessionSummary } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { rememberReduceMotion } from "@/lib/prefs";
 import { LANDING_OUT_MS } from "@/constants";
@@ -104,6 +104,86 @@ describe("a session with no workspace", () => {
       ],
     });
     controller.dispose();
+  });
+
+  describe("when the first start fails after its files went up", () => {
+    const pdf = (name: string) => new File([new Uint8Array([37, 80, 68, 70])], name, { type: "application/pdf" });
+    const attach = (...names: string[]) =>
+      fireEvent.change(screen.getByTestId("attachment-input"), { target: { files: names.map(pdf) } });
+    const send = () => {
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "read this" } });
+      fireEvent.click(screen.getByLabelText("Send"));
+    };
+
+    /** A Host whose uploads make drafts d1, d2, ... and whose first start fails with `failure`. */
+    function host(failure: ZwiimClientError) {
+      const t = new FakeTransport();
+      let made = 0;
+      let files = 0;
+      t.handlers["attachments.upload"] = (p) => ({
+        attachment_id: `a${++files}`,
+        name: p.name,
+        size: 4,
+        mime_type: "x",
+        draft_id: p.draft_id ?? `2026-12-24/d${++made}`,
+      });
+      let starts = 0;
+      t.handlers["session.start"] = () => {
+        if (++starts === 1) throw failure;
+        return { session_id: "f1" };
+      };
+      const ops = (op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
+      return { t, ops };
+    }
+
+    it("sends again into the same draft, without uploading again", async () => {
+      const { t, ops } = host(new ZwiimClientError("internal", "no agent", 500));
+      const { controller, started } = await mount(t, null);
+      attach("a.pdf");
+      send();
+      await waitFor(() => expect(ops("session.start")).toHaveLength(1));
+      await screen.findByText(/no agent/);
+      fireEvent.click(screen.getByLabelText("Send"));
+      await waitFor(() => expect(started).toEqual(["f1"]));
+      expect(ops("attachments.upload")).toHaveLength(1);
+      expect(ops("session.start").map((p) => p.draft_id)).toEqual(["2026-12-24/d1", "2026-12-24/d1"]);
+      controller.dispose();
+    });
+
+    it.each(["not_found", "invalid_input"] as const)(
+      "uploads to a new draft when the Host says %s of the one it named",
+      async (code) => {
+        const { t, ops } = host(new ZwiimClientError(code, "gone", 400));
+        const { controller, started } = await mount(t, null);
+        attach("a.pdf");
+        send();
+        await waitFor(() => expect(ops("session.start")).toHaveLength(1));
+        await screen.findByText(/gone/);
+        fireEvent.click(screen.getByLabelText("Send"));
+        await waitFor(() => expect(started).toEqual(["f1"]));
+        expect(ops("attachments.upload")).toEqual([
+          { draft: true, name: "a.pdf", data: "JVBERg==" },
+          { draft: true, name: "a.pdf", data: "JVBERg==" },
+        ]);
+        expect(ops("session.start").map((p) => p.draft_id)).toEqual(["2026-12-24/d1", "2026-12-24/d2"]);
+        controller.dispose();
+      },
+    );
+
+    it("starts a new draft once the last file uploaded to the old one is removed", async () => {
+      const { t, ops } = host(new ZwiimClientError("internal", "no agent", 500));
+      const { controller, started } = await mount(t, null);
+      attach("a.pdf");
+      send();
+      await screen.findByText(/no agent/);
+      fireEvent.click(screen.getByLabelText("Remove a.pdf"));
+      attach("b.pdf");
+      fireEvent.click(screen.getByLabelText("Send"));
+      await waitFor(() => expect(started).toEqual(["f1"]));
+      expect(ops("attachments.upload").map((p) => p.draft ?? p.draft_id)).toEqual([true, true]);
+      expect(ops("session.start").map((p) => p.draft_id)).toEqual(["2026-12-24/d1", "2026-12-24/d2"]);
+      controller.dispose();
+    });
   });
 
   it("uploads later files into the session, which the Host stores in its folder", async () => {

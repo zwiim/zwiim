@@ -72,8 +72,13 @@ export function usePendingAttachments(initial: PendingFile[] = []) {
           dispatch({ type: "uploaded", id: f.id, attachment_id: up.attachment_id, workspace_id: uploadKey(where) });
           ids.push(up.attachment_id);
         } catch (e) {
-          // The Host dropped the draft (it was never used and a restart cleared it): the next send starts another.
-          if (typeof target !== "string" && "draft_id" in target && isClientError(e, "not_found")) {
+          // The Host dropped the draft (a restart cleared it) or a session already runs in it: the next send
+          // starts another.
+          if (
+            typeof target !== "string" &&
+            "draft_id" in target &&
+            (isClientError(e, "not_found") || isClientError(e, "invalid_input"))
+          ) {
             draft.current = null;
             dispatch({ type: "forget_uploads" });
           }
@@ -93,7 +98,14 @@ export function usePendingAttachments(initial: PendingFile[] = []) {
     errors: state.errors,
     add,
     upload,
-    remove: useCallback((id: string) => dispatch({ type: "remove", id }), []),
+    remove: useCallback((id: string) => {
+      // What was uploaded to the draft stays in its folder, where the agent will run: with no file left
+      // there, the next one starts a new draft.
+      const key = draft.current && uploadKey({ draft_id: draft.current });
+      const left = current.current.files.filter((f) => f.id !== id);
+      if (!left.some((f) => f.status === "uploaded" && f.workspace_id === key)) draft.current = null;
+      dispatch({ type: "remove", id });
+    }, []),
     /** The draft the files went to, once any has: `session.start` takes it. */
     draft,
     /** After `attachment_not_found`: upload them all again next time. */

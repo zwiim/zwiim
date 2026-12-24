@@ -2013,9 +2013,10 @@ function Composer(props: {
       attachments.clear();
       if (props.handoffChat) sentToChat(props.handoffChat, picks);
     } catch (e) {
-      if (isClientError(e, "attachment_not_found") || (attachments.draft.current && isClientError(e, "not_found"))) {
-        attachments.forgetUploads();
-      }
+      // The Host lost the draft the start named (`not_found`) or a start already took it (`invalid_input`, say
+      // one it finished after the client gave up): the files go up again, to a new draft.
+      const draftGone = attachments.draft.current && (isClientError(e, "not_found") || isClientError(e, "invalid_input"));
+      if (isClientError(e, "attachment_not_found") || draftGone) attachments.forgetUploads();
       setError(errorMessage(e));
     } finally {
       setSending(false);

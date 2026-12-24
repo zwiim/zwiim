@@ -59,17 +59,20 @@ describe("pending attachments", () => {
     expect(needsUpload(s.files[0]!, "w1")).toBe(false);
     expect(needsUpload(s.files[0]!, "w2")).toBe(true);
     expect(needsUpload(s.files[1]!, "w1")).toBe(true);
-    // A draft is its own place: a file in one is not in a workspace, another draft or one not yet made.
-    s = pendingReducer(s, { type: "uploaded", id: "b", attachment_id: "x2", workspace_id: uploadKey({ draft_id: "d1" }) });
-    expect(needsUpload(s.files[1]!, { draft_id: "d1" })).toBe(false);
-    expect(needsUpload(s.files[1]!, { draft_id: "d2" })).toBe(true);
-    expect(needsUpload(s.files[1]!, { draft: true })).toBe(true);
-    expect(needsUpload(s.files[1]!, "w1")).toBe(true);
     s = pendingReducer(s, { type: "forget_uploads" });
     expect(s.files.map((f) => [f.status, f.attachment_id])).toEqual([
       ["ready", undefined],
-      ["ready", undefined],
+      ["failed", undefined],
     ]);
+  });
+
+  it("names a draft as its own place: not a workspace, another draft or one not yet made", () => {
+    let s = pendingReducer(EMPTY_PENDING, { type: "add", files: [entry("a")] });
+    s = pendingReducer(s, { type: "uploaded", id: "a", attachment_id: "x1", workspace_id: uploadKey({ draft_id: "d1" }) });
+    expect(needsUpload(s.files[0]!, { draft_id: "d1" })).toBe(false);
+    expect(needsUpload(s.files[0]!, { draft_id: "d2" })).toBe(true);
+    expect(needsUpload(s.files[0]!, { draft: true })).toBe(true);
+    expect(needsUpload(s.files[0]!, "w1")).toBe(true);
   });
 });
 
