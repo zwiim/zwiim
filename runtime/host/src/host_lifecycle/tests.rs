@@ -264,6 +264,29 @@ async fn a_new_session_being_started_holds_a_when_idle_restart() {
 }
 
 #[tokio::test]
+async fn a_free_session_being_started_holds_a_when_idle_restart() {
+    let h = host(false).await;
+    let path = "/tmp/zwiim-lifecycle-free-start";
+    crate::db::service::folder_service::add_chat_folder(&h.state.db.conn, path)
+        .await
+        .unwrap();
+    let guard = crate::session::hold_start(path);
+
+    let (_, body) = post(&h, "host.restart", json!({"mode": "when_idle"})).await;
+    assert_eq!(body["state"], "restart_pending");
+    assert!(body["blockers"]["starting"].as_u64().unwrap() >= 1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(h.state.lifecycle.requested(), None, "nothing interrupted");
+
+    drop(guard);
+    let lc = h.state.lifecycle.clone();
+    eventually("the restart", || {
+        lc.requested() == Some(ShutdownKind::Restart)
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn status_reports_blockers() {
     let h = host(false).await;
     let (sid, _rx) = h.live_session().await;

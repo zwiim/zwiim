@@ -170,9 +170,7 @@ pub async fn retry_in_new_chat<L: AgentLauncher>(
     let _guard = lock.lock().await;
     refuse_turn_in_progress(connections, &row).await?;
     let turn = saved_for(db, row.id).await?;
-    let workspace_id = crate::workspace::workspace_id_of(&db.conn, row.folder_id)
-        .await?
-        .ok_or_else(|| ZwiimError::not_found("Session has no workspace"))?;
+    let workspace_id = crate::session::workspace_id_of_session(&db.conn, &row).await?;
     let folder = crate::workspace::resolve(&db.conn, &workspace_id).await?;
     if folder.parent_id.is_none() {
         return Err(ZwiimError::root_workspace());

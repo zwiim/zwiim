@@ -5,6 +5,7 @@
 // nothing matches, the text goes to the agent or to a new session. It opens at
 // once; only the close fades.
 
+import { NO_WORKSPACE, UNTITLED_CHAT } from "@/constants";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -30,7 +31,8 @@ import { Kbd } from "@/components/ui/kbd";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { filesHidden, filesIgnored, rememberAgentChoices } from "@/lib/prefs";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
-import { sessionState, STATE_DOT } from "@/lib/session-state";
+import { sessionState, STATE_DOT, summaryState } from "@/lib/session-state";
+import { useMoveBlocked } from "@/lib/move-chat";
 import { commandEnabled, matchesCommand, runCommand, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
@@ -93,6 +95,7 @@ export function CommandPalette({
   onClose,
   onOpenChat,
   onOpenWorktree,
+  onMoveChat,
   onOpenFile,
   onAddFile,
   onOpenSetting,
@@ -111,7 +114,10 @@ export function CommandPalette({
   askChat: string | null;
   settings: Pick<SettingsContext, "bridge" | "remote" | "account" | "link" | "updateHint" | "workspaceId">;
   onClose(): void;
-  onOpenChat(workspaceId: string, sessionId: string): void;
+  /** Move chat `sessionId` (one with no workspace) to a worktree. */
+  onMoveChat(sessionId: string): void;
+  /** `workspaceId` is null for a chat with no workspace. */
+  onOpenChat(workspaceId: string | null, sessionId: string): void;
   onOpenWorktree(workspaceId: string): void;
   onOpenFile(path: string): void;
   /** Hands a file to the worktree's chat; absent while there is none. */
@@ -150,12 +156,18 @@ export function CommandPalette({
   // What the store already knows.
   const workspaces = useHost((s) => s.workspaces);
   const byWorkspace = useHost((s) => s.sessionsByWorkspace);
+  const freeChats = useHost((s) => s.freeSessions);
   const views = useHost((s) => s.sessions);
   const agents = useHost((s) => s.agents);
   const publishable = useHost((s) => hasCapability(s.connection.compat, "workspace.publish"));
   const canFind = useHost((s) => hasCapability(s.connection.compat, "files.find"));
   const view = useHost((s) => (sessionId ? s.sessions[sessionId] : undefined));
-  const summary = sessionId && workspace ? byWorkspace[workspace.workspace_id]?.find((x) => x.session_id === sessionId) : undefined;
+  const summary = sessionId
+    ? (workspace ? byWorkspace[workspace.workspace_id] : freeChats)?.find((x) => x.session_id === sessionId)
+    : undefined;
+  /** A listed session by id, wherever it is. */
+  const sessionById = (id: string) =>
+    [...Object.values(byWorkspace).flat(), ...freeChats].find((x) => x?.session_id === id);
   const agentName = (agent: string | null | undefined) => agents?.find((a) => a.agent === agent)?.name ?? agent ?? "the agent";
   const nameOf = (w: WorkspaceInfo | undefined) => (w ? (w.alias ?? w.name) : "");
   const where = workspace ? nameOf(workspace) : "";
@@ -164,7 +176,17 @@ export function CommandPalette({
     const shown = workspace?.workspace_id;
     // The worktree shown counts its tabs as the center does: oldest first, ⌘9 the last.
     const tabs = shown ? [...(byWorkspace[shown] ?? [])].reverse() : [];
-    return (workspaces ?? []).flatMap((w) =>
+    const chatsOf = freeChats.map(
+      (s): ChatSource => ({
+        workspaceId: null,
+        sessionId: s.session_id,
+        title: s.title || UNTITLED_CHAT,
+        where: NO_WORKSPACE,
+        updatedAt: s.updated_at,
+        state: summaryState(s, views[s.session_id]),
+      }),
+    );
+    const inWorkspaces = (workspaces ?? []).flatMap((w) =>
       (byWorkspace[w.workspace_id] ?? []).map((s): ChatSource => {
         const at = w.workspace_id === shown ? tabs.findIndex((t) => t.session_id === s.session_id) : -1;
         const tab = at < 0 ? null : at === tabs.length - 1 && at >= 8 ? 9 : at < 8 ? at + 1 : null;
@@ -179,7 +201,8 @@ export function CommandPalette({
         };
       }),
     );
-  }, [workspaces, byWorkspace, views, workspace?.workspace_id]);
+    return [...inWorkspaces, ...chatsOf];
+  }, [workspaces, byWorkspace, freeChats, views, workspace?.workspace_id]);
 
   const worktrees = useMemo<WorktreeSource[]>(() => {
     const byId = new Map((workspaces ?? []).map((w) => [w.workspace_id, w]));
@@ -233,7 +256,18 @@ export function CommandPalette({
         .join(" · ")
     : null;
 
-  const waiting = needingYou(byWorkspace, workspaces, workspace?.workspace_id ?? null);
+  // While a chat with no workspace is shown, the chats that wait come before the worktrees'.
+  // The chat shown with no workspace can move; the row stays, saying why, when it cannot.
+  const shownFree = freeChats.find((c) => c.session_id === sessionId);
+  const moveBlockedNow = useMoveBlocked(shownFree ? sessionId : null);
+  const moveRow = shownFree && sessionId ? { sessionId, blocked: moveBlockedNow } : null;
+  const waiting = needingYou(
+    byWorkspace,
+    workspaces,
+    workspace?.workspace_id ?? null,
+    freeChats,
+    freeChats.some((c) => c.session_id === shownChat),
+  );
   const groups: Group[] = (() => {
     if (drill === "model") return modelStep ? modelGroups(query, modelStep) : [];
     if (drill === "worktree") return [{ caption: "Worktrees", rows: worktreeRows(query, worktrees) }];
@@ -242,7 +276,7 @@ export function CommandPalette({
     const first = nextNeedingYou(waiting, shownChat);
     const firstChat = first && chats.find((c) => c.sessionId === first.sessionId);
     if (first && firstChat) {
-      const asker = byWorkspace[first.workspaceId]?.find((s) => s.session_id === first.sessionId)?.agent;
+      const asker = sessionById(first.sessionId)?.agent;
       suggested.push({
         key: "suggest:jump",
         title: `Answer ${agentName(asker)}`,
@@ -268,7 +302,7 @@ export function CommandPalette({
       scope,
       query,
       {
-        actions: actionRows(query, commandEnabled, { model: modelLine, worktrees: worktrees.length > 1 }),
+        actions: actionRows(query, commandEnabled, { model: modelLine, worktrees: worktrees.length > 1 }, moveRow),
         chats: chatRows(query, chats),
         worktrees: worktreeRows(query, worktrees),
         files: fileRows(files, changed),
@@ -375,6 +409,9 @@ export function CommandPalette({
         return finish(() => onOpenSetting(r.target));
       case "review":
         return finish(() => onOpenReview?.());
+      case "move":
+        // Said, not done: it stays open on the row that says why.
+        return row.blocked ? undefined : finish(() => onMoveChat(r.sessionId));
       case "options":
         return row.current ? finish() : changeOptions(r.request);
       case "drill":
@@ -477,10 +514,12 @@ export function CommandPalette({
         id={optionId(row)}
         role="option"
         aria-selected={i === at}
+        aria-disabled={row.blocked ? true : undefined}
         className={cn(
           "text-ui flex min-h-10 cursor-default items-center gap-2.5 rounded-md px-2.5 py-1",
           "[&_mark]:bg-transparent [&_mark]:font-semibold [&_mark]:text-inherit",
           i === at && "bg-muted",
+          row.blocked && "opacity-60",
         )}
         onMouseMove={() => i !== at && setActive(i)}
         onMouseDown={(e) => e.preventDefault()}

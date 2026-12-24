@@ -198,6 +198,39 @@ describe("SegmentedControl", () => {
     expect(beta.textContent).not.toContain("Needs a newer Host");
   });
 
+  it("counts what waits on the person in a badge that is read as such, and shows none at 0", () => {
+    const options = [
+      { value: "a", label: "Alpha" },
+      { value: "c", label: "Gamma", badge: 2 },
+      { value: "d", label: "Delta", badge: 0 },
+    ];
+    render(<SegmentedControl label="Letter" value="a" options={options} onChange={() => {}} />);
+    expect(radio("Gamma").textContent).toBe("Gamma2, 2 waiting on you");
+    expect(screen.getByRole("radio", { name: "Gamma, 2 waiting on you" })).toBeTruthy();
+    expect(radio("Delta").textContent).toBe("Delta");
+  });
+
+  it("passes an option's own props to its button, for a drop target", () => {
+    const onDrop = vi.fn();
+    render(
+      <SegmentedControl
+        label="Letter"
+        value="a"
+        options={[
+          { value: "a", label: "Alpha", optionProps: { onDrop, className: "drop-here" } },
+          { value: "c", label: "Gamma" },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    fireEvent.drop(radio("Alpha"));
+    expect(onDrop).toHaveBeenCalledTimes(1);
+    expect(radio("Alpha").className).toContain("drop-here");
+    expect(radio("Gamma").className).not.toContain("drop-here");
+    // Arrow keys and the chosen mark are still the control's own.
+    expect(radio("Alpha").getAttribute("role")).toBe("radio");
+  });
+
   describe("tooltip", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());

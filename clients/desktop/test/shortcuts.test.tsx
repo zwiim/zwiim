@@ -82,6 +82,9 @@ describe("the shortcut table", () => {
       "shortcut-sheet": "Mod+/",
       "new-session": "Mod+N",
       "new-chat": "Mod+T",
+      "new-chat-anywhere": "Mod+Alt+N",
+      "show-workspaces": "Mod+Alt+1",
+      "show-chats": "Mod+Alt+2",
       "close-tab": "Mod+W",
       "reopen-tab": "Mod+Shift+T",
       "tab-1": "Mod+1",
@@ -461,6 +464,9 @@ describe("focus wins on clashes", () => {
       expect(browserShortcut({ key: k, code: "", keyCode: 0, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false }, "macos")).not.toBeNull();
     }
     expect(shortcut("new-chat").note).toBe("In the page: opens a tab");
+    // ⌘T opens a tab; a chat with no worktree is ⌥⌘N.
+    expect(shortcut("new-chat").label).toBe("New tab");
+    expect(shortcut("new-chat-anywhere").label).toBe("New chat");
     expect(shortcut("open-file").note).toBe("In the page: prints it");
   });
 
@@ -547,6 +553,10 @@ describe("the menu bar", () => {
     }
     expect(items.find((i) => i.id === "show-files")?.accelerator).toBe("CmdOrCtrl+Shift+E");
     expect(items.find((i) => i.id === "next-tab")?.accelerator).toBe("Ctrl+Tab");
+    // The chats commands are in the menu: a new chat under File, the two views under View.
+    expect(items.find((i) => i.id === "new-chat-anywhere")?.accelerator).toBe("CmdOrCtrl+Alt+N");
+    expect(items.find((i) => i.id === "show-chats")?.accelerator).toBe("CmdOrCtrl+Alt+2");
+    expect(items.find((i) => i.id === "show-workspaces")?.accelerator).toBe("CmdOrCtrl+Alt+1");
   });
 
   it("gives a bare key no native accelerator, so the menu never takes it from the page", () => {

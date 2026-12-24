@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Bot, Folder, Globe, KeyRound } from "lucide-react";
-import type { Connector, ConnectorGrant, ConnectorTool } from "@zwiim/sdk";
+import { supportsFreeSessions, type Connector, type ConnectorGrant, type ConnectorTool } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { packageLine, scopeOf, waitsForSignIn, type Scope } from "@/lib/connectors";
-import { errorMessage, useController, useOnline } from "@/lib/host-context";
+import { CONNECTORS_CHATS_RULE, CONNECTORS_EVERY_WORKSPACE_AND_CHATS } from "@/constants";
+import { grantPlace, packageLine, scopeOf, waitsForSignIn, type Root, type Scope } from "@/lib/connectors";
+import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import type { Runner } from "./ConnectorDetail";
 import { FoldersLane } from "./Folders";
@@ -95,8 +96,8 @@ export function Reach({
   connector: Connector;
   grants: ConnectorGrant[];
   grant: ConnectorGrant | null;
-  root: string;
-  rootName: string;
+  root: Root;
+  rootName: string | null;
   tools: ConnectorTool[] | null;
   runner: Runner;
   onConnector(c: Connector): void;
@@ -105,6 +106,7 @@ export function Reach({
 }) {
   const controller = useController();
   const online = useOnline();
+  const freeSessions = useHost((s) => supportsFreeSessions(s.connection.compat));
   const id = connector.connector_id;
   const { run } = runner;
   const scope = scopeOf(grant);
@@ -127,7 +129,7 @@ export function Reach({
       let made = (
         await controller.setConnectorGrant({
           connector_id: id,
-          ...(next === "workspace" ? { workspace_id: root } : {}),
+          ...(next === "workspace" ? grantPlace(root) : {}),
           default_policy: grant?.default_policy ?? "ask",
           new_tools: grant?.new_tools ?? "ask",
         })
@@ -142,7 +144,26 @@ export function Reach({
       onGrants([...grants.filter((g) => g.grant_id !== grant?.grant_id && g.grant_id !== made.grant_id), made]);
     });
 
-  const where = scope === "all" ? "Every workspace" : scope === "workspace" ? `Only ${rootName}` : "No workspace yet";
+  const chat = root === null;
+  const where =
+    scope === "all"
+      ? "Every workspace"
+      : scope === "workspace"
+        ? `Only ${rootName}`
+        : chat
+          ? "Not in chats"
+          : "No workspace yet";
+  // A chat has no workspace of its own to be limited to: it is on for every workspace or not at all.
+  const choices: [Scope, string][] = chat
+    ? [
+        ["nowhere", "Nowhere"],
+        ["all", CONNECTORS_EVERY_WORKSPACE_AND_CHATS],
+      ]
+    : [
+        ["nowhere", "Nowhere"],
+        ["workspace", rootName ?? ""],
+        ["all", "All workspaces"],
+      ];
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-6">
       <div>
@@ -158,18 +179,18 @@ export function Reach({
         {(connector.app_sites?.length ?? 0) > 0 && <AppSitesLane sites={connector.app_sites!} />}
         <KeysLane connector={connector} runner={runner} onConnector={onConnector} onTools={onTools} />
         <Lane kind="agents" title="Agents" summary={where}>
-          <Item title="Allowed in">
+          <Item title="Allowed in" detail={chat || freeSessions ? CONNECTORS_CHATS_RULE : undefined}>
             <SegmentedControl<Scope>
               label="Allowed in"
               value={scope}
               onChange={(v) => void moveTo(v)}
-              options={(
-                [
-                  ["nowhere", "Nowhere"],
-                  ["workspace", rootName],
-                  ["all", "All workspaces"],
-                ] as const
-              ).map(([value, label]) => ({ value, label, disabled: !online, reason: "Offline", long: value === "workspace" }))}
+              options={choices.map(([value, label]) => ({
+                value,
+                label,
+                disabled: !online,
+                reason: "Offline",
+                long: value === "workspace",
+              }))}
             />
           </Item>
           <Item

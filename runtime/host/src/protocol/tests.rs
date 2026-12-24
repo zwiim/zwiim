@@ -2787,6 +2787,27 @@ async fn session_fork_speaks_zwiim_only() {
         h.err("session.fork", fork(&sid, "new_worktree")).await,
         (StatusCode::CONFLICT, "fork_unavailable".into())
     );
+    // A `worktree` fork names its worktree, and only a free session takes one.
+    assert_eq!(
+        h.err("session.fork", fork(&sid, "worktree")).await,
+        (StatusCode::BAD_REQUEST, "invalid_input".into())
+    );
+    assert_eq!(
+        h.err(
+            "session.fork",
+            json!({"session_id": sid, "turn_id": "turn-404", "target": "current", "workspace_id": "w"})
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid_input".into())
+    );
+    assert_eq!(
+        h.err(
+            "session.fork",
+            json!({"session_id": sid, "turn_id": "turn-404", "target": "worktree", "workspace_id": "w"})
+        )
+        .await,
+        (StatusCode::CONFLICT, "fork_unavailable".into())
+    );
     assert_eq!(
         h.err("session.fork", fork("nope", "current")).await,
         (StatusCode::NOT_FOUND, "not_found".into())
@@ -6755,6 +6776,262 @@ async fn attachments_upload_into_the_workspace_and_download_back() {
         .1,
         "not_found"
     );
+}
+
+#[tokio::test]
+async fn attachments_upload_into_a_session_s_own_folder() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let scratch = tempfile::tempdir().unwrap();
+    let chat = crate::db::service::folder_service::add_chat_folder(
+        &h.state.db.conn,
+        scratch.path().to_str().unwrap(),
+    )
+    .await
+    .unwrap();
+    let free = seed_conversation(&h.state.db, chat.id, AgentType::ClaudeCode).await;
+    let free = session_id_of(&h.state, free).await;
+    let (in_workspace, _rx) = h.live_session().await;
+
+    // A free session stores in its scratch folder, a workspace session in its
+    // worktree.
+    for (sid, dir) in [(&free, scratch.path().to_str().unwrap()), (&in_workspace, h.wt.as_str())] {
+        let up = h
+            .ok(
+                "attachments.upload",
+                json!({"session_id": sid, "name": "n.txt", "data": b64(b"note")}),
+            )
+            .await;
+        let id = up["attachment_id"].as_str().unwrap();
+        let path = std::path::Path::new(dir).join(format!(".zwiim/attachments/{id}/n.txt"));
+        assert_eq!(std::fs::read(path).unwrap(), b"note");
+    }
+
+    let data = b64(b"x");
+    for body in [
+        json!({"name": "a", "data": data}),
+        json!({"workspace_id": wid, "session_id": free, "name": "a", "data": data}),
+    ] {
+        assert_eq!(h.err("attachments.upload", body).await.1, "invalid_request");
+    }
+    assert_eq!(
+        h.err(
+            "attachments.upload",
+            json!({"session_id": "nope", "name": "a", "data": data})
+        )
+        .await
+        .1,
+        "not_found"
+    );
+}
+
+/// A draft for a free session's first message: made by the first upload, added
+/// to by later ones, and taken over by `session.start`.
+#[tokio::test]
+async fn attachments_upload_into_a_draft_that_a_free_start_can_use() {
+    let h = host(false).await;
+    let scratch_root = h.state.data_dir.join(crate::constants::CHAT_SESSIONS_DIR);
+
+    let first = h
+        .ok(
+            "attachments.upload",
+            json!({"draft": true, "name": "a.txt", "data": b64(b"one")}),
+        )
+        .await;
+    let draft_id = first["draft_id"].as_str().unwrap().to_string();
+    let dir = scratch_root.join(&draft_id);
+    let id = first["attachment_id"].as_str().unwrap();
+    assert_eq!(
+        std::fs::read(dir.join(format!(".zwiim/attachments/{id}/a.txt"))).unwrap(),
+        b"one"
+    );
+    // No database rows: the draft is only a directory.
+    assert!(crate::db::service::folder_service::list_live_chat_folder_paths(&h.state.db.conn)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let second = h
+        .ok(
+            "attachments.upload",
+            json!({"draft_id": draft_id, "name": "b.txt", "data": b64(b"two")}),
+        )
+        .await;
+    assert_eq!(second["draft_id"], draft_id);
+    let id = second["attachment_id"].as_str().unwrap();
+    assert_eq!(
+        std::fs::read(dir.join(format!(".zwiim/attachments/{id}/b.txt"))).unwrap(),
+        b"two"
+    );
+    let dates: Vec<_> = std::fs::read_dir(&scratch_root).unwrap().flatten().collect();
+    assert_eq!(dates.len(), 1);
+    assert_eq!(std::fs::read_dir(dates[0].path()).unwrap().count(), 1);
+
+    // A start naming the draft finds the draft's attachments, and no others,
+    // and runs in the draft's folder.
+    assert_eq!(
+        h.err(
+            "session.start",
+            json!({
+                "agent": "claude_code",
+                "draft_id": draft_id,
+                "blocks": [{"type": "attachment", "attachment_id": "k3F9a2Qx"}],
+            }),
+        )
+        .await
+        .1,
+        "attachment_not_found"
+    );
+    let (status, started) = h
+        .call(
+            "session.start",
+            json!({
+                "agent": "claude_code",
+                "draft_id": draft_id,
+                "blocks": [{"type": "attachment", "attachment_id": id}],
+            }),
+        )
+        .await;
+    // Without Claude Code installed (as on CI) the start stops at the agent,
+    // after the draft's attachment was found. Running in the draft is
+    // `session::tests::start_free_in_a_draft_runs_in_that_directory`.
+    if status != StatusCode::OK {
+        assert_eq!(started["error"]["code"], "agent_not_installed", "{started}");
+        return;
+    }
+    let row = crate::session::resolve(&h.state.db.conn, started["session_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let folder = crate::db::service::folder_service::get_folder_by_id(&h.state.db.conn, row.folder_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(folder.path, dir.to_string_lossy());
+    assert!(dir.join(format!(".zwiim/attachments/{id}/b.txt")).is_file());
+}
+
+#[tokio::test]
+async fn a_refused_first_file_leaves_no_draft_behind() {
+    let h = host(false).await;
+    for body in [
+        json!({"draft": true, "name": "..", "data": b64(b"x")}),
+        json!({"draft": true, "name": "a.txt", "data": "%%%"}),
+    ] {
+        assert!(h.err("attachments.upload", body).await.1.starts_with("invalid_"));
+    }
+    let max = crate::attachments::ATTACHMENT_MAX_BYTES;
+    assert_eq!(
+        h.err(
+            "attachments.upload",
+            json!({"draft": true, "name": "big", "data": b64(&vec![0u8; max + 1])})
+        )
+        .await
+        .1,
+        "attachment_too_large"
+    );
+    let scratch = h.state.data_dir.join(crate::constants::CHAT_SESSIONS_DIR);
+    assert!(!scratch.exists() || std::fs::read_dir(&scratch).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn a_draft_id_is_only_ever_a_draft() {
+    let h = host(false).await;
+    let wid = h.wt_workspace_id.clone();
+    let data = b64(b"x");
+    let draft = h
+        .ok("attachments.upload", json!({"draft": true, "name": "a", "data": data}))
+        .await["draft_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let uuid = draft.split_once('/').unwrap().1.to_string();
+    let missing = format!("2020-01-01/{uuid}");
+
+    for (case, bad) in [
+        "..".to_string(),
+        "../..".to_string(),
+        format!("../{uuid}"),
+        format!("2020-01-01/../{uuid}"),
+        format!("/{draft}"),
+        h.state.data_dir.to_string_lossy().to_string(),
+        format!("{draft}/"),
+        format!("{draft}/x"),
+        uuid.clone(),
+        format!("2020-1-1/{uuid}"),
+        format!("{}/{}", draft.split_once('/').unwrap().0, uuid.to_uppercase()),
+        format!("{}/{}", draft.split_once('/').unwrap().0, &uuid[1..]),
+        String::new(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (op, body) in [
+            (
+                "attachments.upload",
+                json!({"draft_id": bad, "name": "a", "data": data}),
+            ),
+            (
+                "session.start",
+                json!({"agent": "claude_code", "draft_id": bad, "blocks": [{"type": "text", "text": "hi"}]}),
+            ),
+        ] {
+            assert_eq!(h.err(op, body).await.1, "invalid_input", "{op}, case {case}");
+        }
+    }
+    // Well formed, but no such directory.
+    for (op, body) in [
+        (
+            "attachments.upload",
+            json!({"draft_id": missing, "name": "a", "data": data}),
+        ),
+        (
+            "session.start",
+            json!({"agent": "claude_code", "draft_id": missing, "blocks": [{"type": "text", "text": "hi"}]}),
+        ),
+    ] {
+        assert_eq!(h.err(op, body).await.1, "not_found", "{op}");
+    }
+    assert!(!h.state.data_dir.join(crate::constants::CHAT_SESSIONS_DIR).join(&missing).exists());
+
+    // One target at a time, and a workspace session takes no draft.
+    for body in [
+        json!({"draft": true, "draft_id": draft, "name": "a", "data": data}),
+        json!({"draft": true, "workspace_id": wid, "name": "a", "data": data}),
+        json!({"draft_id": draft, "workspace_id": wid, "name": "a", "data": data}),
+        json!({"draft": false, "name": "a", "data": data}),
+    ] {
+        assert_eq!(h.err("attachments.upload", body).await.1, "invalid_request");
+    }
+    assert_eq!(
+        h.err(
+            "session.start",
+            json!({"workspace_id": wid, "agent": "claude_code", "draft_id": draft, "blocks": [{"type": "text", "text": "hi"}]})
+        )
+        .await
+        .1,
+        "invalid_input"
+    );
+
+    // A directory a Chat folder already holds is no draft any more.
+    let dir = h.state.data_dir.join(crate::constants::CHAT_SESSIONS_DIR).join(&draft);
+    crate::db::service::folder_service::add_chat_folder(
+        &h.state.db.conn,
+        dir.to_str().unwrap(),
+    )
+    .await
+    .unwrap();
+    for (op, body) in [
+        (
+            "attachments.upload",
+            json!({"draft_id": draft, "name": "a", "data": data}),
+        ),
+        (
+            "session.start",
+            json!({"agent": "claude_code", "draft_id": draft, "blocks": [{"type": "text", "text": "hi"}]}),
+        ),
+    ] {
+        assert_eq!(h.err(op, body).await.1, "invalid_input", "{op}");
+    }
 }
 
 #[tokio::test]

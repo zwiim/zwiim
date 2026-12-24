@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 69 and starts sessions with no workspace", () => {
+    expect(CLIENT_REVISION).toBe(69);
+    expect(CLIENT_CAPABILITIES).toContain("session.free");
+  });
+
   it("speaks revision 68 and lists a browser tab's downloads", () => {
-    expect(CLIENT_REVISION).toBe(68);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(68);
   });
 
   it("speaks revision 67 and answers devices waiting to pair", () => {

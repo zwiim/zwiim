@@ -4,7 +4,7 @@ import type { Connector, ConnectorGrant, ConnectorTool, LocalConnector } from "@
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
-import { RUNTIME_NAME, scopeOf, shownGrant, statusLine, waitsForSignIn, type Scope } from "@/lib/connectors";
+import { RUNTIME_NAME, scopeOf, shownGrant, statusLine, waitsForSignIn, type Root, type Scope } from "@/lib/connectors";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { ConnectorActivity } from "./Activity";
@@ -40,8 +40,8 @@ export function ConnectorDetail({
 }: {
   connector: Connector;
   grants: ConnectorGrant[];
-  root: string;
-  rootName: string;
+  root: Root;
+  rootName: string | null;
   onConnector(c: Connector): void;
   onGrants(grants: ConnectorGrant[]): void;
   onRemoved(): Promise<void>;
@@ -293,7 +293,7 @@ export function ConnectorDetail({
 }
 
 /** Its state as one plain sentence, for the header. */
-function sentence(c: Connector, scope: Scope, rootName: string): string {
+function sentence(c: Connector, scope: Scope, rootName: string | null): string {
   const local = c.local ?? null;
   if (c.status !== "active" && local) {
     if (local.install === "installing") return `Installing ${local.package.name}. It starts once that's done.`;
@@ -306,6 +306,9 @@ function sentence(c: Connector, scope: Scope, rootName: string): string {
   switch (c.status) {
     case "active":
       if (!c.enabled) return "Turned off. Agents get none of its tools.";
+      if (rootName === null) {
+        return scope === "all" ? "Ready for agents in chats and every workspace." : "Ready, but chats can't use it yet.";
+      }
       return scope === "all"
         ? "Ready for agents in every workspace."
         : scope === "workspace"

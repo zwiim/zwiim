@@ -81,6 +81,8 @@ export interface SidebarProps {
   onSelectWorkspace(id: string): void;
   /** A new worktree started its first session. */
   onSessionStarted(workspaceId: string, sessionId: string): void;
+  /** A worktree's +: a new session there. Absent, the rows have none. */
+  onNewSession?(workspaceId: string): void;
   pickFolder(): Promise<string | null>;
   /** Whether the Host is another computer (the publish dialog's "the host") or this one ("this Mac"). */
   remote: boolean;
@@ -113,7 +115,7 @@ export function baseLabel(w: WorkspaceInfo): string | null {
 }
 
 /** Row actions stay out of the way until the row is hovered or focused. */
-const HOVER_ACTION =
+export const HOVER_ACTION =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
 
 /**
@@ -1336,6 +1338,18 @@ function WorkspaceRow(props: RowProps) {
           <RowMenu label={`${label} actions`} title="Worktree actions" open={menu} onOpen={setMenu}>
             <MoveItems moves={moves} source={source} label={label} onPick={() => setMenu(false)} />
           </RowMenu>
+        )}
+        {props.onNewSession && !w.removed && (!isRoot || !props.publishable) && (
+          <Button
+            className={cn(HOVER_ACTION, selected && "opacity-100")}
+            size="icon-sm"
+            variant="ghost"
+            title={`New session in ${label}`}
+            aria-label={`New session in ${label}`}
+            onClick={() => props.onNewSession?.(w.workspace_id)}
+          >
+            <Plus />
+          </Button>
         )}
         {!isRoot && !w.removed && (
           <Button

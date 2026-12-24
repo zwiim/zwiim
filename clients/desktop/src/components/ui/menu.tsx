@@ -120,6 +120,7 @@ export function MenuItem({
   onSelect,
   disabled,
   shortcut,
+  checked,
   className,
   children,
   ...rest
@@ -127,16 +128,21 @@ export function MenuItem({
   onSelect?(): void;
   /** A combo such as `"Mod+K"`, shown in this platform's keys by `Kbd`. */
   shortcut?: string;
+  /** One of a few the menu chooses between: a `menuitemradio`, chosen or not. */
+  checked?: boolean;
 }) {
   const menu = useContext(MenuContext);
   return (
     <button
       type="button"
       {...rest}
-      role="menuitem"
+      role={checked === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={checked}
       tabIndex={-1}
       disabled={disabled}
       onClick={(e) => {
+        // An item that is `aria-disabled` stays in the menu, read and focusable, and does nothing.
+        if (rest["aria-disabled"]) return;
         // The menu goes inert as it closes; focus still in it would fall to body. Hand it to the trigger
         // first, so a dialog that `onSelect` opens takes the trigger as the place to return to.
         const list = e.currentTarget.closest('[role="menu"]');
