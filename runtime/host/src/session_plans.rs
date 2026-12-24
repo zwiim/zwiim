@@ -198,13 +198,17 @@ pub async fn save(root: &Path, record: &PlanRecord) -> Result<(), PlanError> {
     Ok(())
 }
 
-/// Write `bytes` to `path` in `dir` (created if missing) through a temporary
+/// Write `bytes` to `path` in `dir` (created if missing, never the worktree
+/// itself) through a temporary
 /// file, so a crash leaves the old file or the new one, never half.
 async fn write_whole(root: &Path, dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), PlanError> {
     if !tokio::fs::try_exists(dir).await.unwrap_or(false) {
         // Older worktrees and the main checkout have no excluded `.zwiim/` yet.
         crate::commands::folder_links::add_to_git_exclude(root, ".zwiim/").await;
-        tokio::fs::create_dir_all(dir).await?;
+        let rel = dir
+            .strip_prefix(root)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        zwiim_dir::create_under(root, rel)?;
     }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("plan");
     let part = dir.join(format!(".{name}.part"));
@@ -781,6 +785,14 @@ mod tests {
             session_id: session_id.to_string(),
             plan_id: plan_id.to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn save_never_recreates_a_removed_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("archived-worktree");
+        assert!(save(&gone, &record()).await.is_err());
+        assert!(!gone.exists());
     }
 
     #[tokio::test]

@@ -15,7 +15,7 @@ use tracing::{debug, warn};
 
 use crate::commands::folder_links;
 use crate::models::message::ImageData;
-use crate::workspace::zwiim_dir::{IMAGES, ROOT as ZWIIM_DIR};
+use crate::workspace::zwiim_dir::{create_under, IMAGES, ROOT as ZWIIM_DIR};
 
 const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "tif", "tiff", "heic", "heif",
@@ -86,20 +86,12 @@ fn save_bytes(root: &Path, data_b64: &str, mime_type: &str) -> Option<Value> {
 }
 
 fn write(root: &Path, dest: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let zwiim = root.join(ZWIIM_DIR);
     // A worktree made before `.zwiim/` existed: exclude it before creating it.
-    if !zwiim.exists() {
+    if !root.join(ZWIIM_DIR).exists() {
         exclude_zwiim(root);
     }
-    let dir = dest.parent().expect("images dir");
-    // One level at a time, never `create_dir_all`: an archived worktree's
-    // folder is gone, and recreating it would bring it back on disk.
-    for level in [zwiim.as_path(), dir] {
-        match std::fs::create_dir(level) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
-        }
-    }
+    // Never the worktree itself: an archived one's folder stays gone.
+    let dir = &create_under(root, Path::new(IMAGES))?;
     // Each subscriber projects on its own, so two may save the same image at
     // once: a temp name per writer; whoever renames last wins with equal bytes.
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

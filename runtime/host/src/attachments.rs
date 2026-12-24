@@ -129,8 +129,7 @@ pub async fn store(root: &Path, name: &str, bytes: &[u8]) -> Result<Stored, Zwii
         return Err(ZwiimError::attachment_too_large());
     }
     let name = clean_name(name).ok_or_else(ZwiimError::invalid_name)?;
-    let base = root.join(DIR);
-    tokio::fs::create_dir_all(&base).await.map_err(io_err)?;
+    let base = crate::workspace::zwiim_dir::create_under(root, Path::new(DIR)).map_err(io_err)?;
     let (id, dir) = loop {
         let id = new_id();
         let dir = base.join(&id);
@@ -348,6 +347,14 @@ mod tests {
         assert_eq!(mime_for("a.zip"), "application/zip");
         assert_eq!(mime_for("a.unknown"), "application/octet-stream");
         assert_eq!(mime_for("noext"), "application/octet-stream");
+    }
+
+    #[tokio::test]
+    async fn store_never_recreates_a_removed_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("archived-worktree");
+        assert!(store(&gone, "a.png", b"x").await.is_err());
+        assert!(!gone.exists());
     }
 
     #[tokio::test]
