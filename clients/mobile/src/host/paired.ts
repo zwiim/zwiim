@@ -41,6 +41,7 @@ export async function forgetPaired(store: SecureStore, prefs: Preferences, hostI
   await prefs.setPairedHosts(ids.filter((id) => id !== hostId));
   await prefs.setWorkspace(hostId, null).catch(() => {});
   await prefs.setFoldedGroups(hostId, []).catch(() => {});
+  await prefs.setSessionsView(hostId, "workspaces").catch(() => {});
 }
 
 /**

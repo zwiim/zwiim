@@ -1,8 +1,9 @@
-// The files chosen for the next message. They upload into the workspace the
-// message goes to when it is sent; once uploaded there they are not uploaded
-// again, and a file that failed is tried again on the next send.
+// The files chosen for the next message. They upload to where the message
+// goes (a workspace, a chat's own folder, or a draft for a chat's first
+// message) when it is sent; once uploaded there they are not uploaded again,
+// and a file that failed is tried again on the next send.
 
-import { checkAttachments, isClientError, type PromptBlock } from "@zwiim/sdk";
+import { checkAttachments, isClientError, type AttachmentTarget, type PromptBlock, type UploadedAttachment } from "@zwiim/sdk";
 
 /** A file picked on this phone, read from `uri` when it uploads. */
 export interface PickedFile {
@@ -15,7 +16,7 @@ export interface PickedFile {
 export interface PendingFile extends PickedFile {
   id: string;
   status: "ready" | "uploading" | "uploaded" | "failed";
-  /** Set once uploaded, with the workspace it went to. */
+  /** Set once uploaded, with where it went (`uploadKey`: a workspace, a chat, or a draft). */
   attachment_id?: string;
   workspace_id?: string;
   /** Why the last upload failed. */
@@ -91,36 +92,73 @@ export function takeForkedFiles(session_id: string): PendingFile[] {
   return files;
 }
 
-/** Whether `file` still needs uploading to `workspace_id`. */
-export function needsUpload(file: PendingFile, workspace_id: string): boolean {
-  return file.status !== "uploaded" || file.workspace_id !== workspace_id;
+/**
+ * What names where a file went: the workspace's id, `session:` and a chat's,
+ * or `draft:` and the draft's id (empty for a draft not yet made, which no
+ * file has gone to).
+ */
+export function uploadKey(to: AttachmentTarget): string {
+  if (typeof to === "string") return to;
+  if ("session_id" in to) return `session:${to.session_id}`;
+  return `draft:${"draft_id" in to ? to.draft_id : ""}`;
+}
+
+/** Whether `file` still needs uploading to `to`. */
+export function needsUpload(file: PendingFile, to: AttachmentTarget): boolean {
+  return file.status !== "uploaded" || file.workspace_id !== uploadKey(to);
+}
+
+/** The draft a chat's first message's files go to: made by the first upload to `{ draft: true }`. */
+export interface DraftRef {
+  current: string | null;
 }
 
 /**
- * Upload what is not yet in `workspace_id`, one at a time (each may be 10 MB
- * through the relay), reporting each step. The attachment blocks in order, or
- * null when any failed.
+ * The draft after file `id` is removed. What went to the draft stays in its folder, where the agent will
+ * run: with no uploaded file left there, the next one starts a new draft.
+ */
+export function draftAfterRemove(draft: string | null, files: readonly PendingFile[], id: string): string | null {
+  if (!draft) return null;
+  const key = uploadKey({ draft_id: draft });
+  return files.some((f) => f.id !== id && f.status === "uploaded" && f.workspace_id === key) ? draft : null;
+}
+
+/**
+ * Upload what is not yet in `to`, one at a time (each may be 10 MB through
+ * the relay), reporting each step. The attachment blocks in order, or null
+ * when any failed. For `{ draft: true }` the first upload makes the draft, kept
+ * in `draft`; later ones, and `session.start`, name it. The Host dropping the
+ * draft (a restart) or a session already running in it forgets the uploads, so
+ * the next send starts another.
  */
 export async function uploadPending(
   files: readonly PendingFile[],
-  workspace_id: string,
-  put: (file: PendingFile) => Promise<string>,
+  to: AttachmentTarget,
+  put: (file: PendingFile, to: AttachmentTarget) => Promise<UploadedAttachment>,
   dispatch: (action: PendingAction) => void,
-  describe: (e: unknown) => string,
+  describe: (e: unknown, to: AttachmentTarget) => string,
+  draft: DraftRef,
 ): Promise<PromptBlock[] | null> {
   const ids: (string | null)[] = [];
   for (const f of files) {
-    if (!needsUpload(f, workspace_id)) {
+    const target: AttachmentTarget = typeof to !== "string" && "draft" in to && draft.current ? { draft_id: draft.current } : to;
+    if (!needsUpload(f, target)) {
       ids.push(f.attachment_id!);
       continue;
     }
     dispatch({ type: "uploading", id: f.id });
     try {
-      const attachment_id = await put(f);
-      dispatch({ type: "uploaded", id: f.id, attachment_id, workspace_id });
-      ids.push(attachment_id);
+      const up = await put(f, target);
+      if (up.draft_id) draft.current = up.draft_id;
+      const where = up.draft_id ? { draft_id: up.draft_id } : target;
+      dispatch({ type: "uploaded", id: f.id, attachment_id: up.attachment_id, workspace_id: uploadKey(where) });
+      ids.push(up.attachment_id);
     } catch (e) {
-      dispatch({ type: "failed", id: f.id, error: describe(e) });
+      if (typeof target !== "string" && "draft_id" in target && (isClientError(e, "not_found") || isClientError(e, "invalid_input"))) {
+        draft.current = null;
+        dispatch({ type: "forget_uploads" });
+      }
+      dispatch({ type: "failed", id: f.id, error: describe(e, target) });
       ids.push(null);
     }
   }
@@ -141,9 +179,11 @@ export function fileNameOf(uri: string, name?: string | null): string {
 }
 
 /** Why one file did not upload, in a chip's words. */
-export function uploadError(e: unknown, hostName: string): string {
+export function uploadError(e: unknown, hostName: string, to: AttachmentTarget): string {
   if (isClientError(e, "attachment_too_large")) return "Larger than 10 MB.";
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}.`;
-  if (isClientError(e, "not_found") || isClientError(e, "workspace_removed")) return "That worktree is gone.";
+  if (typeof to === "string" && (isClientError(e, "not_found") || isClientError(e, "workspace_removed"))) {
+    return "That worktree is gone.";
+  }
   return "Couldn't upload it.";
 }
