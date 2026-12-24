@@ -470,6 +470,11 @@ pub enum AcpEvent {
     SessionConfigOptions {
         config_options: Vec<SessionConfigOptionInfo>,
     },
+    /// What clients see as the session's options: `native_options` after a
+    /// config-option or session-mode change. (Zwiim addition.)
+    NativeOptions {
+        options: Vec<SessionConfigOptionInfo>,
+    },
     /// The agent settled a `session/set_config_option` on a value other than the
     /// one that was requested.
     ///

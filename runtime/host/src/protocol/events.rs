@@ -356,9 +356,9 @@ fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, 
         AcpEvent::ConversationStatusChanged { status, .. } => {
             ("session.status", json!({ "status": to_value(status) }))
         }
-        AcpEvent::SessionConfigOptions { config_options } => (
+        AcpEvent::NativeOptions { options } => (
             "session.options",
-            json!({ "options": crate::session_options::project(config_options) }),
+            json!({ "options": crate::session_options::project(options) }),
         ),
         AcpEvent::AvailableCommands { commands } => (
             "session.commands",
@@ -670,10 +670,12 @@ pub fn project_snapshot(s: &LiveSessionSnapshot, root: Option<&str>) -> Value {
             s.pending_connector_approvals.first(),
             root,
         ),
-        "options": s
-            .config_options
-            .as_deref()
-            .map(crate::session_options::project),
+        "options": (s.config_options.is_some() || s.modes.is_some()).then(|| {
+            crate::session_options::project(&crate::session_options::native_options(
+                s.config_options.as_deref(),
+                s.modes.as_ref(),
+            ))
+        }),
         "pending_user_message": s.pending_user_message.as_ref().map(|m| pending_user_message(m, root)),
         "last_error": s.last_error.as_ref().map(|e| json!({
             "message": scrub(&e.message),
@@ -2199,12 +2201,31 @@ pub(crate) mod tests {
             ]}},
         ]))
         .unwrap();
-        let v = project_envelope("s", None, &env(AcpEvent::SessionConfigOptions { config_options: options }))
+        let v = project_envelope("s", None, &env(AcpEvent::NativeOptions { options }))
             .unwrap();
         assert_eq!(v.kind, "session.options");
         assert_eq!(v.payload["options"]["mode"]["current"], "unattended");
         assert_eq!(v.payload["options"]["model"], Value::Null);
         assert_eq!(v.payload["options"]["modes"]["values"][1]["kind"], "full_access");
+    }
+
+    #[test]
+    fn native_options_are_the_session_options_event() {
+        use crate::session_options::tests::{claude, gemini};
+        let v = project_envelope("s", None, &env(AcpEvent::NativeOptions { options: claude("plan") })).unwrap();
+        assert_eq!(v.kind, "session.options");
+        assert_eq!(v.payload["options"]["modes"]["current"], "plan");
+        assert!(project_envelope(
+            "s",
+            None,
+            &env(AcpEvent::SessionConfigOptions { config_options: claude("plan") })
+        )
+        .is_none());
+        let mut state = SessionState::new("c".to_string(), AgentType::Gemini, None, "w".to_string(), None);
+        state.apply_event(&AcpEvent::SessionModes { modes: gemini("yolo") });
+        let snap = project_snapshot(&state.to_snapshot(), None);
+        assert_eq!(snap["options"]["modes"]["values"].as_array().unwrap().len(), 3);
+        assert_eq!(snap["options"]["modes"]["current"], "yolo");
     }
 
     #[test]

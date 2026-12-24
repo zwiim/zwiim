@@ -291,10 +291,9 @@ impl GitToolAccess for HostGitTools {
                 let s = state.read().await;
                 AgentContext {
                     conversation_id: s.conversation_id,
-                    planning: s
-                        .config_options
-                        .as_deref()
-                        .is_some_and(crate::session_options::is_planning),
+                    planning: crate::session_options::is_planning(
+                        &crate::session_options::native_of(&s),
+                    ),
                 }
             }
             None => AgentContext::default(),

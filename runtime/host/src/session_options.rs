@@ -28,7 +28,7 @@ use crate::acp::manager::ConnectionManager;
 use crate::acp::plan_approval::CLAUDE_EXIT_PLAN_DEFAULT;
 use crate::acp::types::{
     AcpEvent, ConnectionStatus, SessionConfigKindInfo, SessionConfigOptionInfo,
-    SessionConfigSelectInfo, SessionConfigSelectOptionInfo,
+    SessionConfigSelectInfo, SessionConfigSelectOptionInfo, SessionModeStateInfo,
 };
 use crate::app_state::AppState;
 use crate::db::entities::conversation;
@@ -45,6 +45,10 @@ const FAST_ID: &str = "fast";
 pub(crate) const PLAN: &str = "plan";
 const STANDARD: &str = "standard";
 pub(crate) const FULL_ACCESS: &str = "full_access";
+/// Id of the mode select Zwiim builds from an agent's ACP session modes
+/// (`session/set_mode`) when the agent has no `mode` config option. Never sent
+/// to the agent as a config option.
+pub(crate) const ACP_MODE_ID: &str = "zwiim.acp_mode";
 /// codex-acp 2.x's "Workspace access" preset: workspace-write sandbox with the
 /// user approving, which 1.x called `read-only`. 2.x's `read-only` is a real
 /// read-only sandbox, so it must not be where `normal` lands.
@@ -344,6 +348,71 @@ fn is_normal_kind(kind: Option<&str>) -> bool {
 /// plan switch only instructs the model, so file edits are still possible.
 pub fn in_unenforced_plan(options: &[SessionConfigOptionInfo]) -> bool {
     Native::of(options).in_collaboration_plan()
+}
+
+/// The agent's config options, plus its ACP session modes as a
+/// `category: "mode"` select (id [`ACP_MODE_ID`]) when no config option has
+/// category `mode` and the agent lists any session modes: Gemini and other
+/// agents that offer modes only through `session/set_mode`.
+pub(crate) fn native_options(
+    config: Option<&[SessionConfigOptionInfo]>,
+    modes: Option<&SessionModeStateInfo>,
+) -> Vec<SessionConfigOptionInfo> {
+    let mut options = config.map(<[_]>::to_vec).unwrap_or_default();
+    let has_mode = options.iter().any(|o| o.category.as_deref() == Some(MODE_CATEGORY));
+    let Some(modes) = modes.filter(|m| !has_mode && !m.available_modes.is_empty()) else {
+        return options;
+    };
+    options.push(SessionConfigOptionInfo {
+        id: ACP_MODE_ID.to_string(),
+        name: "Mode".to_string(),
+        description: None,
+        category: Some(MODE_CATEGORY.to_string()),
+        kind: SessionConfigKindInfo::Select(SessionConfigSelectInfo {
+            current_value: modes.current_mode_id.clone(),
+            options: modes
+                .available_modes
+                .iter()
+                .map(|m| SessionConfigSelectOptionInfo {
+                    value: m.id.clone(),
+                    name: m.name.clone(),
+                    description: m.description.clone(),
+                    kind: m.kind.clone(),
+                })
+                .collect(),
+            groups: Vec::new(),
+        }),
+        recommended_value: None,
+    });
+    options
+}
+
+/// What a live session `s` offers: [`native_options`] of its state.
+pub(crate) fn native_of(s: &crate::acp::SessionState) -> Vec<SessionConfigOptionInfo> {
+    native_options(s.config_options.as_deref(), s.modes.as_ref())
+}
+
+/// Takes [`ACP_MODE_ID`] out of start or respawn values: it is the session
+/// mode `spawn_agent` sets through `session/set_mode`, not a config option.
+pub(crate) fn take_acp_mode(values: &mut BTreeMap<String, String>) -> Option<String> {
+    values.remove(ACP_MODE_ID)
+}
+
+/// Set one native value: the ACP session mode through `session/set_mode`,
+/// anything else through `session/set_config_option`.
+async fn set_native(
+    connections: &ConnectionManager,
+    connection_id: &str,
+    config_id: &str,
+    value: &str,
+) -> Result<(), crate::acp::error::AcpError> {
+    if config_id == ACP_MODE_ID {
+        connections.set_mode(connection_id, value.to_string()).await
+    } else {
+        connections
+            .set_config_option(connection_id, config_id.to_string(), value.to_string())
+            .await
+    }
 }
 
 /// The agent's mode select's first value of `kind`, by native id.
@@ -818,7 +887,7 @@ async fn learn_from(
     tokio::time::sleep(LEARN_GRACE).await;
     let (reported, commands) = {
         let s = session.read().await;
-        (s.config_options.clone().unwrap_or_default(), s.available_commands.clone())
+        (native_of(&s), s.available_commands.clone())
     };
     if !commands.is_empty() {
         crate::session_commands::remember(db, agent, &commands).await;
@@ -853,7 +922,7 @@ async fn learn_from(
             continue;
         }
         tokio::time::sleep(LEARN_GRACE).await;
-        let now = session.read().await.config_options.clone().unwrap_or_default();
+        let now = native_of(&*session.read().await);
         remember_model_report(db, agent, &now).await;
     }
     Ok(())
@@ -982,7 +1051,7 @@ async fn live_options(
     let connection_id = crate::session::connection_for(connections, row).await?;
     let state = connections.get_state(&connection_id).await?;
     let s = state.read().await;
-    s.config_options.clone()
+    (s.config_options.is_some() || s.modes.is_some()).then(|| native_of(&s))
 }
 
 /// Apply `request` to session `row` between turns. With an agent attached the
@@ -1011,7 +1080,7 @@ pub async fn change(
                 match s.status {
                     ConnectionStatus::Prompting => return Err(ZwiimError::turn_in_progress()),
                     ConnectionStatus::Connecting if std::time::Instant::now() < deadline => {}
-                    _ => break s.config_options.clone().unwrap_or_default(),
+                    _ => break native_of(&s),
                 }
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1060,11 +1129,9 @@ async fn settle(
         {
             let s = state.read().await;
             let errors = s.last_error.as_ref().map(|e| e.message.clone());
+            let now = native_of(&s);
             let settled = sets.iter().all(|(id, value)| {
-                s.config_options
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter()
+                now.iter()
                     .find(|o| &o.id == id)
                     .is_some_and(|o| match &o.kind {
                         SessionConfigKindInfo::Select(select) => &select.current_value == value,
@@ -1222,7 +1289,7 @@ pub async fn apply_on_start(
         {
             let s = state.read().await;
             if s.selectors_ready {
-                break s.config_options.clone().unwrap_or_default();
+                break native_of(&s);
             }
             if matches!(
                 s.status,
@@ -1243,7 +1310,7 @@ pub async fn apply_on_start(
     // Settles before the first prompt, so it runs with the options in effect.
     apply_live(connections, connection_id, &state, &options, request, None).await?;
     let agent = state.read().await.agent_type;
-    let now = state.read().await.config_options.clone().unwrap_or_default();
+    let now = native_of(&*state.read().await);
     match ask_first_start(agent, &now, request) {
         Some(set) => set_all(connections, connection_id, &state, &[set]).await,
         None => Ok(()),
@@ -1269,7 +1336,7 @@ async fn apply_live(
     let Some(on) = request.fast else {
         return Ok(());
     };
-    let now = state.read().await.config_options.clone().unwrap_or_default();
+    let now = native_of(&*state.read().await);
     let fast = OptionsRequest {
         fast: Some(on),
         ..Default::default()
@@ -1284,9 +1351,7 @@ async fn set_all(
     sets: &[(String, String)],
 ) -> Result<(), ZwiimError> {
     for (config_id, value) in sets {
-        connections
-            .set_config_option(connection_id, config_id.clone(), value.clone())
-            .await?;
+        set_native(connections, connection_id, config_id, value).await?;
     }
     settle(state, sets).await;
     Ok(())
@@ -1357,7 +1422,7 @@ async fn set_mode(
     };
     let (config_id, target) = {
         let s = state.read().await;
-        let options = s.config_options.clone().unwrap_or_default();
+        let options = native_of(&s);
         let native = Native::of(&options);
         let Some(target) = target(&native) else {
             return;
@@ -1369,10 +1434,7 @@ async fn set_mode(
             _ => return,
         }
     };
-    if let Err(e) = connections
-        .set_config_option(connection_id, config_id, target)
-        .await
-    {
+    if let Err(e) = set_native(connections, connection_id, &config_id, &target).await {
         tracing::warn!("[session_options] failed to sync mode after plan approval: {e}");
     }
 }
@@ -1393,7 +1455,10 @@ pub fn spawn_tracker(state: Arc<AppState>) {
             };
             if matches!(
                 envelope.payload,
-                AcpEvent::SessionConfigOptions { .. } | AcpEvent::ConversationLinked { .. }
+                AcpEvent::SessionConfigOptions { .. }
+                    | AcpEvent::SessionModes { .. }
+                    | AcpEvent::ModeChanged { .. }
+                    | AcpEvent::ConversationLinked { .. }
             ) {
                 track(&state, &envelope.connection_id).await;
             }
@@ -1407,11 +1472,11 @@ async fn track(state: &AppState, connection_id: &str) {
     };
     let (agent_type, conversation_id, options) = {
         let s = session_state.read().await;
-        (s.agent_type, s.conversation_id, s.config_options.clone())
+        (s.agent_type, s.conversation_id, native_of(&s))
     };
-    let Some(options) = options.filter(|o| !o.is_empty()) else {
+    if options.is_empty() {
         return;
-    };
+    }
     let db = &state.db.conn;
     if let Some(agent) = agent_name(agent_type) {
         remember_agent_report(db, &agent, &options).await;
@@ -1455,7 +1520,7 @@ fn merge_catalog(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::acp::types::SessionConfigBooleanInfo;
+    use crate::acp::types::{SessionConfigBooleanInfo, SessionModeInfo, SessionModeStateInfo};
 
     #[test]
     fn projects_the_agents_own_modes() {
@@ -1541,6 +1606,57 @@ pub(crate) mod tests {
         let p = for_new_session(&db.conn, "grok").await.unwrap();
         assert!(p.modes.is_none());
         assert_eq!(p.effort.unwrap().current, "high");
+    }
+
+    /// Gemini's ACP session modes: no `mode` config option, untagged values.
+    pub(crate) fn gemini(current: &str) -> SessionModeStateInfo {
+        SessionModeStateInfo {
+            current_mode_id: current.into(),
+            available_modes: ["default", "autoEdit", "yolo"]
+                .map(|id| SessionModeInfo {
+                    id: id.into(),
+                    name: id.into(),
+                    description: None,
+                    kind: None,
+                })
+                .into(),
+        }
+    }
+
+    #[test]
+    fn acp_modes_are_the_mode_list_without_a_mode_option() {
+        let model = vec![select("model", "model", "m", vec![value("m", "M", None)])];
+        let p = project(&native_options(Some(&model), Some(&gemini("yolo"))));
+        let modes = p.modes.unwrap();
+        assert_eq!(modes.current, "yolo");
+        assert_eq!(
+            modes.values.iter().map(|v| v.value.as_str()).collect::<Vec<_>>(),
+            ["default", "autoEdit", "yolo"]
+        );
+        assert_eq!(p.model.unwrap().current, "m");
+        let by_id = OptionsRequest {
+            mode_id: Some("autoEdit".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve(&native_options(None, Some(&gemini("default"))), &by_id, None).unwrap(),
+            sets(&[(ACP_MODE_ID, "autoEdit")])
+        );
+    }
+
+    #[test]
+    fn config_mode_wins_over_acp_modes() {
+        let both = native_options(Some(&claude("default")), Some(&gemini("yolo")));
+        assert!(both.iter().all(|o| o.id != ACP_MODE_ID));
+        assert_eq!(project(&both).modes.unwrap().current, "default");
+    }
+
+    #[test]
+    fn take_acp_mode_moves_the_acp_mode_out_of_config_values() {
+        let mut values: BTreeMap<String, String> =
+            [(ACP_MODE_ID.to_string(), "yolo".to_string()), ("model".into(), "m".into())].into();
+        assert_eq!(take_acp_mode(&mut values).as_deref(), Some("yolo"));
+        assert_eq!(values, [("model".to_string(), "m".to_string())].into());
     }
 
     #[test]

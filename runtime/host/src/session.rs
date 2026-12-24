@@ -293,6 +293,8 @@ impl AgentLauncher for RuntimeLauncher<'_> {
         intent: LaunchIntent,
         preferred: BTreeMap<String, String>,
     ) -> Result<String, ZwiimError> {
+        let mut preferred = preferred;
+        let mode = crate::session_options::take_acp_mode(&mut preferred);
         let existing_session = match &intent {
             LaunchIntent::New => None,
             LaunchIntent::Resume(id) => Some(id.as_str()),
@@ -326,7 +328,7 @@ impl AgentLauncher for RuntimeLauncher<'_> {
                 repository_env,
                 "zwiim".to_string(),
                 self.state.emitter.clone(),
-                None,
+                mode,
                 preferred,
             )
             .await?)
@@ -1348,7 +1350,7 @@ async fn hand_off<L: AgentLauncher>(
         .ok_or_else(|| ZwiimError::not_found("Session has no workspace"))?;
     let full_access = match connections.get_state(connection_id).await {
         Some(state) => {
-            let options = state.read().await.config_options.clone().unwrap_or_default();
+            let options = crate::session_options::native_of(&*state.read().await);
             crate::session_options::mode_of_kind(&options, crate::session_options::FULL_ACCESS)
         }
         None => None,

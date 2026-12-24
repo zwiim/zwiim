@@ -5937,6 +5937,41 @@ async fn an_unsigned_unsupervised_host_reports_that_it_cannot_update() {
 }
 
 #[tokio::test]
+async fn acp_modes_are_set_through_session_mode() {
+    let h = host(false).await;
+    let (sid, mut rx) = h.live_session().await;
+    let st = h.state.connection_manager.get_state(CONN).await.unwrap();
+    {
+        let mut s = st.write().await;
+        s.config_options = None;
+        s.modes = Some(crate::session_options::tests::gemini("default"));
+    }
+    let read = h.ok("session.options", json!({"session_id": sid})).await;
+    assert_eq!(read["options"]["modes"]["current"], "default");
+
+    let apply = async {
+        match rx.recv().await {
+            Some(ConnectionCommand::SetMode { mode_id }) => {
+                assert_eq!(mode_id, "yolo");
+                st.write().await.modes.as_mut().unwrap().current_mode_id = "yolo".into();
+            }
+            _ => panic!("expected SetMode"),
+        }
+    };
+    let (set, ()) = tokio::join!(
+        h.ok("session.set_options", json!({"session_id": sid, "mode_id": "yolo"})),
+        apply
+    );
+    assert_eq!(set["options"]["modes"]["current"], "yolo");
+
+    let (status, code, details) = h
+        .err_details("session.set_options", json!({"session_id": sid, "mode_id": "plan"}))
+        .await;
+    assert_eq!((status, code.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "option_unavailable"));
+    assert_eq!(details.unwrap(), json!({"option": "mode", "value": "plan"}));
+}
+
+#[tokio::test]
 async fn session_options_live_and_idle() {
     let h = host(false).await;
     let (sid, mut rx) = h.live_session().await;
