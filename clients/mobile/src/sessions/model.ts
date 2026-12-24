@@ -81,9 +81,11 @@ export interface SessionItem {
   session_id: string;
   title: string;
   agent: string | null;
-  /** The worktree it runs in, for good: a session never moves. */
+  /** The worktree it runs in, for good: a session never changes worktree (a chat has none, and moving it forks a new session). */
   workspace_id: string | null;
-  /** The workspace's (or worktree's) name. */
+  /** A chat: a session with no workspace. */
+  free: boolean;
+  /** The workspace's (or worktree's) name; `no workspace` for a chat. */
   workspace: string | null;
   state: SessionState;
   /** An agent is attached to it on the host (per the host's list). */
@@ -137,7 +139,8 @@ export function toItem(
     title: s.title?.trim() || "Untitled session",
     agent: s.agent,
     workspace_id: s.workspace_id,
-    workspace: s.workspace_id ? (names.get(s.workspace_id) ?? null) : null,
+    free: s.workspace_id === null,
+    workspace: s.workspace_id ? (names.get(s.workspace_id) ?? null) : COPY.noWorkspace.toLowerCase(),
     state: st,
     live: s.live,
     request,
@@ -154,7 +157,7 @@ export const workspaceNames = (workspaces: readonly WorkspaceInfo[] | null) =>
 
 /** One session as the list shows it; null when the host doesn't list it. */
 export function sessionItem(
-  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "sessions">,
+  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "freeSessions" | "sessions">,
   session_id: string,
   seenAt: (request_id: string) => number | null = () => null,
 ): SessionItem | null {
@@ -164,13 +167,13 @@ export function sessionItem(
 
 /** Every session the host lists, once, by the section it belongs in. */
 export function sessionSections(
-  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "sessions">,
+  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "freeSessions" | "sessions">,
   seenAt: (request_id: string) => number | null = () => null,
 ): SessionSections {
   if (state.workspaces === null) return { loaded: false, needsYou: [], working: [], recent: [], more: 0 };
   const names = workspaceNames(state.workspaces);
   const items = new Map<string, SessionItem>();
-  for (const list of Object.values(state.sessionsByWorkspace)) {
+  for (const list of [...Object.values(state.sessionsByWorkspace), state.freeSessions]) {
     for (const s of list) items.set(s.session_id, toItem(s, state.sessions[s.session_id], names, seenAt));
   }
   const all = [...items.values()];
@@ -196,9 +199,12 @@ export function pendingCount(state: Pick<HostState, "sessions">): number {
   return n;
 }
 
-/** Find a session the host lists. */
-export function findSession(state: Pick<HostState, "sessionsByWorkspace">, session_id: string): SessionSummary | null {
-  for (const list of Object.values(state.sessionsByWorkspace)) {
+/** Find a session the host lists, in a workspace or a chat. */
+export function findSession(
+  state: Pick<HostState, "sessionsByWorkspace" | "freeSessions">,
+  session_id: string,
+): SessionSummary | null {
+  for (const list of [...Object.values(state.sessionsByWorkspace), state.freeSessions]) {
     const s = list.find((x) => x.session_id === session_id);
     if (s) return s;
   }

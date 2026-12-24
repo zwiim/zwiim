@@ -62,7 +62,7 @@ import { connectionText } from "../host/status";
 import { withPrompt } from "../host/pr";
 import { contextLabel } from "../host/workspace";
 import { canDragSideButton, invertedListInset } from "../sessions/side-button";
-import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
+import { findSession, requestTitle, sessionItem, type SessionItem } from "../sessions/model";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
   clock,
@@ -147,7 +147,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const state = useHostState();
   const item = useMemo(
     () => sessionItem(state, session_id, currentHost.requestSeenAt),
-    [state.workspaces, state.sessionsByWorkspace, state.sessions, session_id],
+    [state.workspaces, state.sessionsByWorkspace, state.freeSessions, state.sessions, session_id],
   );
   // The worktree's tools: the side button over the transcript, and the drawer it opens.
   const wt = useWorktreeTools(item?.workspace_id ?? null, { session_id });
@@ -1075,11 +1075,11 @@ function ForkedFrom({
   onOpenSession(id: string): void;
 }) {
   const state = useHostState();
-  const listed = listedTitle(state.sessionsByWorkspace, from.session_id);
+  const listed = findSession(state, from.session_id);
   return (
     <ForkedFromRow
-      title={from.title || listed || null}
-      onOpen={listed !== undefined ? () => onOpenSession(from.session_id) : undefined}
+      title={from.title || listed?.title || null}
+      onOpen={listed ? () => onOpenSession(from.session_id) : undefined}
     />
   );
 }

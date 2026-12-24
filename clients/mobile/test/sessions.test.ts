@@ -14,6 +14,7 @@ import {
   requestAction,
   requestTitle,
   respondError,
+  sessionItem,
   sessionSections,
   sessionState,
   togglePick,
@@ -129,7 +130,7 @@ describe("sessionState", () => {
 
 describe("sessionSections", () => {
   it("is not loaded before the host's lists arrive", () => {
-    expect(sessionSections({ workspaces: null, sessionsByWorkspace: {}, sessions: {} }).loaded).toBe(false);
+    expect(sessionSections({ workspaces: null, sessionsByWorkspace: {}, freeSessions: [], sessions: {} }).loaded).toBe(false);
   });
 
   it("groups, orders and lists every session once", () => {
@@ -144,6 +145,7 @@ describe("sessionSections", () => {
       workspaces: [workspace("w1", "site")],
       // The same session listed twice (as a replay could) shows once.
       sessionsByWorkspace: { w1: listed, w2: [listed[3]!] },
+      freeSessions: [],
       sessions: {
         "old-wait": view({ pendingRequest: bash }),
         "new-wait": view({ pendingRequest: { ...plan } }),
@@ -166,6 +168,7 @@ describe("sessionSections", () => {
     const s = sessionSections({
       workspaces: [workspace("w1", "zwiim"), worktree],
       sessionsByWorkspace: { w1: [summary("root")], w2: [summary("wt", { workspace_id: "w2" })] },
+      freeSessions: [],
       sessions: {},
     });
     const where = Object.fromEntries(s.recent.map((i) => [i.session_id, i.workspace]));
@@ -177,6 +180,7 @@ describe("sessionSections", () => {
       {
         workspaces: [],
         sessionsByWorkspace: { w1: [summary("a", { live: true }), summary("b", { live: true })] },
+        freeSessions: [],
         sessions: { a: view({ pendingRequest: bash }), b: view({ pendingRequest: plan }) },
       },
       (id) => (id === "r1" ? 200 : 100),
@@ -189,10 +193,34 @@ describe("sessionSections", () => {
 
   it("caps RECENT and counts the rest", () => {
     const many = Array.from({ length: RECENT_LIMIT + 3 }, (_, i) => summary(`s${i}`, { updated_at: iso(i) }));
-    const s = sessionSections({ workspaces: [], sessionsByWorkspace: { w1: many }, sessions: {} });
+    const s = sessionSections({ workspaces: [], sessionsByWorkspace: { w1: many }, freeSessions: [], sessions: {} });
     expect(s.recent).toHaveLength(RECENT_LIMIT);
     expect(s.recent[0]!.session_id).toBe(`s${RECENT_LIMIT + 2}`);
     expect(s.more).toBe(3);
+  });
+
+  it("lists a chat, which has no workspace, in its section", () => {
+    const chat = (id: string, over: Partial<SessionSummary> = {}) => summary(id, { workspace_id: null, ...over });
+    const state = {
+      workspaces: [workspace("w1", "site")],
+      sessionsByWorkspace: { w1: [summary("in-site", { updated_at: iso(1) })] },
+      freeSessions: [chat("asks", { live: true }), chat("busy", { live: true, status: "in_progress" }), chat("old", { updated_at: iso(2) })],
+      sessions: { asks: view({ pendingRequest: bash }), busy: view({ agentStatus: "prompting" }) },
+    };
+    const s = sessionSections(state);
+    expect(s.needsYou.map((i) => i.session_id)).toEqual(["asks"]);
+    expect(s.working.map((i) => i.session_id)).toEqual(["busy"]);
+    expect(s.recent.map((i) => i.session_id)).toEqual(["old", "in-site"]);
+    expect(s.needsYou[0]).toMatchObject({ free: true, workspace_id: null, workspace: "no workspace" });
+    expect(s.recent[1]).toMatchObject({ free: false, workspace: "site · main" });
+    expect(sessionItem(state, "old")).toMatchObject({ session_id: "old", free: true, workspace: "no workspace" });
+    expect(sessionItem(state, "nope")).toBeNull();
+  });
+
+  it("counts a chat once, however it is listed", () => {
+    const chat = summary("c", { workspace_id: null });
+    const s = sessionSections({ workspaces: [], sessionsByWorkspace: {}, freeSessions: [chat, chat], sessions: {} });
+    expect(s.recent).toHaveLength(1);
   });
 
   it("counts pending requests for the badge", () => {

@@ -77,7 +77,7 @@ export function SessionsTab() {
   const state = useHostState();
   const sections = useMemo(
     () => sessionSections(state, currentHost.requestSeenAt),
-    [state.workspaces, state.sessionsByWorkspace, state.sessions],
+    [state.workspaces, state.sessionsByWorkspace, state.freeSessions, state.sessions],
   );
   const now = useNow(sections.needsYou.length > 0 || sections.working.length > 0);
   const open = useCallback((session_id: string) => nav.navigate("Session", { session_id }), [nav]);

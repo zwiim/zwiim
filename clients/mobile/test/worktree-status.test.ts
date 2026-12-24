@@ -9,6 +9,7 @@ function item(session_id: string, state: SessionState, over: Partial<SessionItem
     title: `Session ${session_id}`,
     agent: "claude",
     workspace_id: "w1",
+    free: false,
     workspace: "zwiim · main",
     state,
     live: true,

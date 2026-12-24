@@ -9,6 +9,7 @@ function item(session_id: string, request: AgentRequest | null = null): SessionI
     title: `Session ${session_id}`,
     agent: "claude",
     workspace_id: "w1",
+    free: false,
     workspace: "zwiim · main",
     state: request ? "needs_you" : "working",
     live: true,
