@@ -355,6 +355,7 @@ describe("the current host", () => {
       store: null,
       workspaceId: null,
       foldedGroups: [],
+      sessionsView: "workspaces",
       dismissedClones: new Set(),
     });
     expect(await s.prefs.lastHost()).toBeNull();
@@ -493,6 +494,7 @@ describe("how the connection reads", () => {
       store: null,
       workspaceId: null,
       foldedGroups: [],
+      sessionsView: "workspaces",
       dismissedClones: new Set(),
       ...over,
     });
@@ -1345,6 +1347,24 @@ describe("workspace groups", () => {
       expect(creates(b)).toHaveLength(1);
       await current.clear();
     });
+  });
+
+  it("keeps the Sessions tab's view on the phone, per host", async () => {
+    const { s, current } = await host();
+    expect(current.state.sessionsView).toBe("workspaces");
+    current.chooseSessionsView("chats");
+    expect(current.state.sessionsView).toBe("chats");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await s.prefs.sessionViews()).toEqual({ [s.entry.host_id]: "chats" });
+    await current.clear();
+
+    const again = s.launch();
+    await again.open(s.entry);
+    await waitFor(() => again.state.workspaceId !== undefined && again.state.sessionsView === "chats");
+    again.chooseSessionsView("workspaces");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await s.prefs.sessionViews()).toEqual({});
+    await again.clear();
   });
 
   it("keeps folds on the phone, per host, and forgets deleted groups", async () => {
