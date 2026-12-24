@@ -21,17 +21,25 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText, currentWorkspace, workspaceLabel } from "../host/workspace";
+import { COPY } from "../constants";
 
 /** Where a new session would run. */
 export type StartTarget =
   | { kind: "loading" }
   /** No workspace on the host yet. */
   | { kind: "none" }
+  /** A chat: no workspace, so no worktree to make first. Its files go to a draft. */
+  | { kind: "free"; label: string }
   /** The chosen worktree was removed (or is gone): choose another. */
   | { kind: "removed"; label: string | null }
   | { kind: "ready"; workspace: WorkspaceInfo; label: string }
   /** A root: Start makes a worktree from its branch (a plain folder becomes a repository first) and runs there. */
   | { kind: "new_worktree"; root: WorkspaceInfo; label: string };
+
+/** A chat instead of `placed`: picked on a Host that has chats, or the only place such a Host with no workspace offers. */
+export function chatTarget(placed: StartTarget, picked: boolean, supported: boolean): StartTarget {
+  return supported && (picked || placed.kind === "none") ? { kind: "free", label: COPY.noWorkspace } : placed;
+}
 
 /**
  * The workspace a new session starts in: the one chosen, while the host still
@@ -167,22 +175,25 @@ export interface StartInput {
   prompt: string;
   /** The uploaded files, after the text. */
   files?: readonly PromptBlock[];
+  /** A chat's draft the files went to; given with a `free` target only. */
+  draft_id?: string;
   client_message_id: string;
 }
 
-/** Whether Start can go: a live target (or a root to make a worktree in), a runnable agent, a prompt or a file. */
+/** Whether Start can go: a live target (a root to make a worktree in, or a chat), a runnable agent, a prompt or a file. */
 export function canStart({ target, agent, prompt, files = [] }: StartInput): boolean {
-  return (target.kind === "ready" || target.kind === "new_worktree") && !!agent?.available && (!!prompt.trim() || files.length > 0);
+  const places = target.kind === "ready" || target.kind === "new_worktree" || target.kind === "free";
+  return places && !!agent?.available && (!!prompt.trim() || files.length > 0);
 }
 
 /** The `session.start` request, or null while something is missing or the worktree isn't made yet. */
 export function startParams(input: StartInput): OpParams<"session.start"> | null {
-  const { target, agent, picks, prompt, files = [], client_message_id } = input;
-  if (target.kind !== "ready" || !agent || !canStart(input)) return null;
+  const { target, agent, picks, prompt, files = [], draft_id, client_message_id } = input;
+  if ((target.kind !== "ready" && target.kind !== "free") || !agent || !canStart(input)) return null;
   const text = prompt.trim();
   const options = startOptions(startChoices(agent, picks), picks);
   return {
-    workspace_id: target.workspace.workspace_id,
+    ...(target.kind === "ready" ? { workspace_id: target.workspace.workspace_id } : draft_id ? { draft_id } : {}),
     agent: agent.agent,
     blocks: [...(text ? [{ type: "text" as const, text }] : []), ...files],
     client_message_id,
@@ -191,7 +202,9 @@ export function startParams(input: StartInput): OpParams<"session.start"> | null
 }
 
 /** Why a start failed, and what to do. Nothing was created unless it says so. */
-export function startError(e: unknown, hostName: string, agentName: string | null): string {
+export function startError(e: unknown, hostName: string, agentName: string | null, free = false): string {
+  // A chat has no workspace to be gone: its draft is what the Host lost, or a start already took.
+  if (free && (isClientError(e, "not_found") || isClientError(e, "invalid_input"))) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "workspace_removed")) return "That worktree was archived. Choose another workspace.";
   if (isClientError(e, "not_found")) return `That workspace is gone from ${hostName}. Choose another.`;
   if (isClientError(e, "root_workspace")) return "Sessions run in a worktree, not the workspace folder. Choose a worktree.";

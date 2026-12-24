@@ -17,6 +17,7 @@ import { randomUUID } from "expo-crypto";
 import {
   isClientError,
   largeFolderDetails,
+  supportsFreeSessions,
   type LargeFolderDetails,
   type PromptBlock,
   type SessionMode,
@@ -31,6 +32,7 @@ import {
   MODE_LABELS,
   agentNote,
   canStart,
+  chatTarget,
   choiceLabel,
   choiceValue,
   defaultAgent,
@@ -69,6 +71,13 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   // The target starts as the worktree last opened from Workspaces; choosing here doesn't change it.
   const [targetId, setTargetId] = useState<string | null>(null);
+  // No workspace picked: a chat. The default on a Host with chats and nothing to start in.
+  const [chat, setChat] = useState(false);
+  const chats = supportsFreeSessions(view?.compat ?? null);
+  const pickWorkspace = (id: string) => {
+    setChat(false);
+    setTargetId(id);
+  };
   const [agentId, setAgentId] = useState<string | null>(null);
   const [picks, setPicks] = useState<StartPicks>({});
   const [prompt, setPrompt] = useState("");
@@ -89,13 +98,14 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   // A workspace just added from the tree (Browse Mac came back here with it).
   const added = route.params?.workspace_id;
   useEffect(() => {
-    if (added) setTargetId(added);
+    if (added) pickWorkspace(added);
   }, [added]);
 
   // Files' worktree (never a root), else the workspace chosen there.
-  const target = targetId
+  const placed = targetId
     ? startTarget(state.workspaces, targetId)
     : filesTarget(state.workspaces, workspaceId, state.sessionsByWorkspace);
+  const target = chatTarget(placed, chat, chats);
   const agents = useMemo(() => offeredAgents(state.agents), [state.agents]);
   const agent = agents?.find((a) => a.agent === (agentId ?? defaultAgent(agents))) ?? null;
   const options = startChoices(agent, picks);
@@ -109,10 +119,10 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
 
   const start = async (allowLarge = false) => {
-    if (!ready || starting || (target.kind !== "ready" && target.kind !== "new_worktree")) return;
+    if (!ready || starting || (target.kind !== "ready" && target.kind !== "new_worktree" && target.kind !== "free")) return;
     setStarting(true);
     setError(null);
-    let workspace: WorkspaceInfo;
+    let workspace: WorkspaceInfo | null = null;
     // A root: make a worktree first, as Desktop does (a plain folder becomes a
     // repository). Once made it is the target, so trying again only starts the session.
     if (target.kind === "new_worktree") {
@@ -127,24 +137,25 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
         return;
       }
       setTargetId(workspace.workspace_id);
-    } else {
+    } else if (target.kind === "ready") {
       workspace = target.workspace;
     }
     const made = target.kind === "new_worktree";
     try {
-      // The files go into the workspace the session runs in, before it starts.
-      const files = chosen.length > 0 ? await attachments.upload(workspace.workspace_id) : [];
+      // The files go into the workspace the session runs in (a chat's draft), before it starts.
+      const files = chosen.length > 0 ? await attachments.upload(workspace?.workspace_id ?? { draft: true }) : [];
       if (files === null) {
         setError(made ? `The worktree was created. ${UPLOAD_FAILED_MESSAGE}` : UPLOAD_FAILED_MESSAGE);
         setStarting(false);
         return;
       }
       const request = startParams({
-        target: { kind: "ready", workspace, label: "" },
+        target: workspace ? { kind: "ready", workspace, label: "" } : target,
         agent,
         picks,
         prompt,
         files,
+        draft_id: files.length > 0 ? (attachments.draft.current ?? undefined) : undefined,
         client_message_id: randomUUID(),
       });
       if (!request) {
@@ -156,8 +167,11 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
       if (navigation.getState().routes.some((r) => r.name === "Session")) navigation.popTo("Session", { session_id, started: true });
       else navigation.replace("Session", { session_id, started: true });
     } catch (e) {
-      if (isClientError(e, "attachment_not_found")) attachments.forgetUploads();
-      const text = startError(e, name, agent?.name ?? null);
+      // The Host lost the chat's draft, or a start already took it: the files go up again, to a new one.
+      const draftGone =
+        target.kind === "free" && attachments.draft.current && (isClientError(e, "not_found") || isClientError(e, "invalid_input"));
+      if (isClientError(e, "attachment_not_found") || draftGone) attachments.forgetUploads();
+      const text = startError(e, name, agent?.name ?? null, target.kind === "free");
       setError(made ? `The worktree was created, but the session didn't start. ${text}` : text);
       setStarting(false);
     }
@@ -190,7 +204,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   };
 
   let where: { text: string; color: string };
-  if (target.kind === "ready" || target.kind === "new_worktree") where = { text: target.label, color: theme.fg };
+  if (target.kind === "ready" || target.kind === "new_worktree" || target.kind === "free") where = { text: target.label, color: theme.fg };
   else if (target.kind === "removed")
     where = { text: target.label ? `${target.label} was archived` : "Workspace removed", color: theme.err };
   else if (target.kind === "none") where = { text: COPY.noWorkspaces, color: theme.mut };
@@ -238,7 +252,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   // selection; when done it becomes this session's target. Leaving drops it.
   const pending = useStartedClones((job) => {
     const id = job.worktree_id ?? job.workspace_id;
-    if (id) setTargetId(id);
+    if (id) pickWorkspace(id);
     // Close only if the sheet is still showing the New workspace flow (not
     // reopened for something else, like Model or the unattended confirm).
     if (picking === "new" || picking === "github") closeSheet();
@@ -390,10 +404,19 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
           <WorkspaceTree
             selected={target.kind === "ready" ? target.workspace.workspace_id : target.kind === "new_worktree" ? target.root.workspace_id : null}
             onChoose={(id) => {
-              setTargetId(id);
+              pickWorkspace(id);
               closeSheet();
             }}
             onNewWorkspace={canClone ? () => setPicking("new") : folder}
+            onNoWorkspace={
+              chats
+                ? () => {
+                    setChat(true);
+                    closeSheet();
+                  }
+                : undefined
+            }
+            noWorkspace={target.kind === "free"}
           />
         ) : picking === "new" ? (
           <NewWorkspaceChooser onFolder={folder} onGithub={() => setPicking("github")} />
@@ -401,7 +424,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
           <GithubProjects
             onBack={() => setPicking("new")}
             onOpen={(workspace_id) => {
-              setTargetId(workspace_id);
+              pickWorkspace(workspace_id);
               closeSheet();
             }}
             choose={false}

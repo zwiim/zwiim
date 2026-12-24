@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentNote,
   canStart,
+  chatTarget,
   choiceValue,
   defaultAgent,
   filesTarget,
@@ -85,6 +86,54 @@ describe("a first prompt with files", () => {
     expect(startError(new ZwiimClientError("attachment_not_found", "gone", 404), "Mac", null)).toBe(
       "An attachment is no longer available. Attach it again.",
     );
+  });
+});
+
+describe("a chat", () => {
+  const chat: StartTarget = { kind: "free", label: "No workspace" };
+  const base = { target: chat, agent: CLAUDE, picks: {}, prompt: "hi", client_message_id: "m" };
+  const files = [{ type: "attachment" as const, attachment_id: "att-1" }];
+
+  it("starts with no workspace", () => {
+    expect(canStart(base)).toBe(true);
+    const params = startParams(base)!;
+    expect(params).toMatchObject({ agent: "claude_code", blocks: [{ type: "text", text: "hi" }] });
+    expect(params).not.toHaveProperty("workspace_id");
+    expect(params).not.toHaveProperty("draft_id");
+  });
+
+  it("names the draft its files went to", () => {
+    expect(startParams({ ...base, files, draft_id: "d1" })).toMatchObject({ draft_id: "d1", blocks: [{ type: "text" }, ...files] });
+    expect(startParams({ ...base, prompt: " ", files, draft_id: "d1" })?.blocks).toEqual(files);
+  });
+
+  it("needs a prompt or a file, and a runnable agent", () => {
+    expect(startParams({ ...base, prompt: " " })).toBeNull();
+    expect(canStart({ ...base, prompt: " ", files })).toBe(true);
+    expect(canStart({ ...base, agent: null })).toBe(false);
+  });
+
+  it("is never sent to a workspace start, which has no draft", () => {
+    const params = startParams({ target: ready("fix"), agent: CLAUDE, picks: {}, prompt: "hi", draft_id: "d1", client_message_id: "m" })!;
+    expect(params.workspace_id).toBe("fix");
+    expect(params).not.toHaveProperty("draft_id");
+  });
+
+  it("is the default only on a Host with chats and no workspace", () => {
+    const none = startTarget([], null);
+    expect(chatTarget(none, false, true)).toEqual(chat);
+    expect(chatTarget(none, false, false)).toBe(none);
+    expect(chatTarget(ready("fix"), false, true)).toEqual(ready("fix"));
+    expect(chatTarget(ready("fix"), true, true)).toEqual(chat);
+    expect(chatTarget(ready("fix"), true, false)).toEqual(ready("fix"));
+  });
+
+  it("says its draft is gone, not a workspace", () => {
+    expect(startError(new ZwiimClientError("not_found", "gone", 404), "Mac", null, true)).toBe(
+      "An attachment is no longer available. Attach it again.",
+    );
+    expect(startError(new ZwiimClientError("invalid_input", "taken", 400), "Mac", null, true)).toMatch(/Attach it again/);
+    expect(startError(new ZwiimClientError("not_found", "gone", 404), "Mac", null)).toMatch(/workspace is gone/);
   });
 });
 
