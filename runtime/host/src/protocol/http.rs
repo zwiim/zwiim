@@ -1413,6 +1413,11 @@ pub struct WorktreeRemoveParams {
     /// is refused with `workspace_dirty` instead of discarded.
     #[serde(default)]
     pub discard: Option<Vec<String>>,
+    /// Hide the worktree and keep its checkout on disk; `false` deletes it,
+    /// a hidden one too. The `git.archive_deletes_checkout` setting decides
+    /// when absent.
+    #[serde(default)]
+    pub keep_checkout: Option<bool>,
 }
 
 pub async fn workspace_remove_worktree(
@@ -1426,6 +1431,10 @@ pub async fn workspace_remove_worktree(
         None => crate::settings::delete_branch_on_remove(&state.db.conn).await,
     };
     let delete_branch = delete.then_some(&host);
+    let keep_checkout = match p.keep_checkout {
+        Some(keep) => keep,
+        None => !crate::settings::archive_deletes_checkout(&state.db.conn).await,
+    };
     Ok(Json(
         workspace::remove_worktree_discarding(
             &state.db,
@@ -1436,7 +1445,7 @@ pub async fn workspace_remove_worktree(
             p.force,
             p.discard.as_deref(),
             delete_branch,
-            false,
+            keep_checkout,
         )
         .await?,
     ))
@@ -1513,8 +1522,9 @@ pub struct WorkspaceRemoveParams {
     pub force: bool,
 }
 
-/// Take a repository off the Host, archiving its worktrees. Its own folder
-/// is left as it is.
+/// Take a repository off the Host, archiving its worktrees as the
+/// `git.archive_deletes_checkout` setting says. Its own folder is left as it
+/// is.
 pub async fn workspace_remove(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<WorkspaceRemoveParams>,
@@ -1524,6 +1534,7 @@ pub async fn workspace_remove(
     let delete_branch = crate::settings::delete_branch_on_remove(&state.db.conn)
         .await
         .then_some(&host);
+    let keep_checkout = !crate::settings::archive_deletes_checkout(&state.db.conn).await;
     Ok(Json(
         workspace::remove(
             &state.db,
@@ -1533,6 +1544,7 @@ pub async fn workspace_remove(
             &p.workspace_id,
             p.force,
             delete_branch,
+            keep_checkout,
         )
         .await?,
     ))

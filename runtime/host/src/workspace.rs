@@ -1554,6 +1554,10 @@ pub struct WorkspaceRemoved {
 /// in one, and, without `force`, `workspace_dirty` with the worktrees'
 /// uncommitted changes added up. Holds the root's gate throughout, so nothing
 /// starts there meanwhile; its terminals are killed.
+///
+/// With `keep_checkout` the worktrees are hidden, so their changes never
+/// refuse it. Worktrees already archived, hidden or not, are left as they are.
+#[allow(clippy::too_many_arguments)]
 pub async fn remove(
     db: &AppDatabase,
     emitter: &EventEmitter,
@@ -1562,6 +1566,7 @@ pub async fn remove(
     workspace_id: &str,
     force: bool,
     delete_branch: Option<&GitHost<'_>>,
+    keep_checkout: bool,
 ) -> Result<WorkspaceRemoved, ZwiimError> {
     let root = resolve(&db.conn, workspace_id).await?;
     if root.parent_id.is_some() {
@@ -1608,7 +1613,7 @@ pub async fn remove(
                 "A to-do task is still working in a worktree — cancel or finish it first",
             ));
         }
-        if !force && Path::new(&wt.path).exists() {
+        if !force && !keep_checkout && Path::new(&wt.path).exists() {
             changes += folders::git_status(wt.path.clone(), None).await?.len();
         }
     }
@@ -1619,7 +1624,17 @@ pub async fn remove(
     let mut archived_worktrees = Vec::new();
     for wt in &worktrees {
         let Some(id) = wt.workspace_id.as_deref() else { continue };
-        remove_worktree(db, emitter, connections, terminals, id, force, delete_branch, false).await?;
+        remove_worktree(
+            db,
+            emitter,
+            connections,
+            terminals,
+            id,
+            force,
+            delete_branch,
+            keep_checkout,
+        )
+        .await?;
         archived_worktrees.push(id.to_string());
     }
 

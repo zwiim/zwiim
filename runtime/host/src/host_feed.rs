@@ -2156,6 +2156,7 @@ mod tests {
             &f.root_id,
             true,
             None,
+            false,
         )
         .await
         .unwrap();
