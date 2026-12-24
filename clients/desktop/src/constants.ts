@@ -6,6 +6,8 @@ export const PAIR_ASKS = "wants to connect to this Mac";
 
 /** The Host revision that clears a browser profile and opens the sign-in window. */
 export const BROWSER_PROFILE_REVISION = 68;
+/** The chat column beside an expanded browser, in a worktree or a chat. */
+export const WIDE_CHAT = 400;
 
 /** The Chats landing's heading and the line under it (a worktree's landing names its worktree). */
 export const CHATS_HEADING = "What do you want to work on?";

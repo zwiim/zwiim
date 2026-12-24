@@ -450,6 +450,26 @@ describe("the chats in the middle", () => {
     expect(screen.queryByRole("complementary", { name: "Browser" })).toBeNull();
     controller.dispose();
   });
+
+  it("expands the Browser beside a narrow chat and shrinks it back", async () => {
+    const { t, controller } = await inChats();
+    t.handlers["browser.tabs.list"] = () => [];
+    fireEvent.click(tabs().getByRole("button", { name: /^Browser/ }));
+    const aside = () => screen.getByRole("complementary", { name: "Browser" });
+    const narrow = aside().style.width;
+    fireEvent.click(screen.getByRole("button", { name: "Expand the browser beside the chat" }));
+    expect(aside().style.width).toBe("calc(100% - 400px)");
+    const shrink = screen.getByRole("button", { name: "Shrink the browser" });
+    expect(shrink.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(shrink);
+    expect(aside().style.width).toBe(narrow);
+    // Closed while wide, it opens narrow again.
+    fireEvent.click(screen.getByRole("button", { name: "Expand the browser beside the chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
+    fireEvent.click(tabs().getByRole("button", { name: /^Browser/ }));
+    expect(aside().style.width).toBe(narrow);
+    controller.dispose();
+  });
 });
 
 const worktree = (id: string, branch: string, extra: Partial<WorkspaceInfo> = {}): WorkspaceInfo => ({

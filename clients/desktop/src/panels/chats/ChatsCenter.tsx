@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe, MessageSquare, Plus, X } from "lucide-react";
 import type { OptionsRequest } from "@zwiim/sdk";
-import { NEW_CHAT, OPEN_CHATS, UNTITLED_CHAT } from "@/constants";
+import { NEW_CHAT, OPEN_CHATS, UNTITLED_CHAT, WIDE_CHAT } from "@/constants";
 import { AgentIcon } from "@/components/AgentIcon";
 import { StatusMark, statusLabel } from "@/components/StatusMark";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,8 @@ export function ChatsCenter({
   onMove,
   onOpenSession,
   panel,
+  wide,
+  onWide,
   leading,
   strip,
   shortcuts,
@@ -66,6 +68,9 @@ export function ChatsCenter({
   /** Open a session that may be in a worktree: where a moved chat went. */
   onOpenSession(workspaceId: string | null, id: string): void;
   panel: ChatsPanel;
+  /** The Browser fills the middle beside a narrow chat (Expand), and the sidebar folds. */
+  wide: boolean;
+  onWide(wide: boolean): void;
   /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
   leading?: React.ReactNode;
   /** Under the bar: the connection's strip. */
@@ -107,6 +112,11 @@ export function ChatsCenter({
   useShortcut("show-browser", () => setBrowser(true), shortcuts);
 
   const docked = panel.mode === "docked";
+  // Wide holds only while the Browser shows docked; a drawer has no room to widen into.
+  const expanded = wide && browser && docked;
+  useEffect(() => {
+    if (wide && !expanded) onWide(false);
+  }, [wide, expanded, onWide]);
   const sheet = useDrawer({
     open: browser,
     enabled: !docked,
@@ -181,7 +191,7 @@ export function ChatsCenter({
                 "bg-sidebar border-sidebar-border",
                 docked ? "relative flex shrink-0 flex-col border-l" : cn(sheet.props.className, "flex flex-col"),
               )}
-              style={docked ? { width: panel.width } : sheet.props.style}
+              style={docked ? { width: expanded ? `calc(100% - ${WIDE_CHAT}px)` : panel.width } : sheet.props.style}
             >
               <div className="flex h-11 shrink-0 items-center justify-between border-b pr-2 pl-3.5">
                 <span className="text-ui font-medium">Browser</span>
@@ -190,7 +200,15 @@ export function ChatsCenter({
                 </Button>
               </div>
               <div className="relative min-h-0 flex-1">
-                {browser && <BrowserPanel workspaceId={null} sessionId={chatId} active />}
+                {browser && (
+                  <BrowserPanel
+                    workspaceId={null}
+                    sessionId={chatId}
+                    active
+                    wide={expanded}
+                    onWide={docked ? () => onWide(!expanded) : undefined}
+                  />
+                )}
               </div>
             </aside>
           </>

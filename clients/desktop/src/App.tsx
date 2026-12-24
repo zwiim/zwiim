@@ -23,7 +23,7 @@ import {
   type HostController,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { NEW_CHAT } from "@/constants";
+import { NEW_CHAT, WIDE_CHAT } from "@/constants";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -363,6 +363,8 @@ export function Workbench({
   // The browser widened over the chat (Expand): the chat narrows to a column
   // and the sidebar folds, until the person shrinks it again.
   const [browserWide, setBrowserWide] = useState(false);
+  // The same, for the Browser beside a chat: its own, as the hidden worktree panel resets the other.
+  const [chatBrowserWide, setChatBrowserWide] = useState(false);
   // The side columns' layouts (client preferences) live here, where the window's width picks how each shows.
   const [sideLayout, setSideLayout] = useState(sidebarLayout);
   const [panelSize, setPanelSize] = useState(panelLayout);
@@ -858,8 +860,8 @@ export function Workbench({
         onDrawer={openSideDrawer}
         // A Continue shows the sidebar, where its dialog or "Preparing workspace…" appears.
         reveal={continueRequest !== null || revealAdd}
-        folded={browserWide && !!workspace && !readOnly}
-        onUnfold={() => setBrowserWide(false)}
+        folded={listing === "chats" ? chatBrowserWide : browserWide && !!workspace && !readOnly}
+        onUnfold={() => (listing === "chats" ? setChatBrowserWide(false) : setBrowserWide(false))}
         railTop={
           <Button
             size="icon-sm"
@@ -1142,6 +1144,8 @@ export function Workbench({
               setNewChat({ workspaceId: null, agent, request });
             }}
             panel={{ mode: mode.panel, width: mode.panelWidth }}
+            wide={chatBrowserWide}
+            onWide={setChatBrowserWide}
             leading={menu}
             strip={strip}
             shortcuts={pane === "workspace"}
@@ -1923,8 +1927,6 @@ function TabPane({ active, children }: { active: boolean; children: React.ReactN
 
 /** The collapsed sidebar's width: a ghost icon button (28px), its padding and the border. */
 const RAIL = 41;
-/** The chat column beside an expanded browser. */
-const WIDE_CHAT = 400;
 
 /** The sidebar header's dot: there while the host is live; any other state has its own line below. */
 function LiveDot() {
