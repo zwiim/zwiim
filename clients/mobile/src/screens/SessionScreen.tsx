@@ -326,19 +326,9 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
               </T>
             </Pressable>
           ) : item?.free ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${COPY.noWorkspace}. ${COPY.moveToWorktree}`}
-              onPress={() => setMoving(true)}
-              hitSlop={HIT_SLOP_LINK}
-              style={styles.where}
-              testID="session-no-workspace"
-            >
-              <T variant="callout" color={theme.mut} numberOfLines={1} style={styles.whereText}>
-                {COPY.noWorkspace}
-              </T>
-              <Icon icon={ChevronDown} color={theme.faint} size={14} />
-            </Pressable>
+            <T variant="callout" color={theme.mut} numberOfLines={1} testID="session-chat">
+              {COPY.chat}
+            </T>
           ) : null}
         </View>
         {item ? (

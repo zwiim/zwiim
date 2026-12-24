@@ -14,6 +14,7 @@ export const COPY = {
   cancel: "Cancel",
   /** An Agent UI picker with nothing chosen yet. */
   choose: "Choose…",
+  chat: "Chat",
   chats: "Chats",
   checkAgain: "Check again",
   chatSub: "No project needed. Move it into a worktree any time.",
