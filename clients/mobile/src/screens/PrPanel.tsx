@@ -48,7 +48,7 @@ import { archiveBusyText, removalError, removeWorktree } from "../host/removal";
 import { currentHost } from "../services";
 import { Button, StatusDot, T, useBreathing } from "../ui/components";
 import { Archive, ChevronRight, GitBranchPlus, GitMerge, Icon, X } from "../ui/icons";
-import { fonts, radius, space, type Palette } from "../ui/tokens";
+import { fonts, HIT_SLOP_LINK, radius, space, type Palette } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 
@@ -127,7 +127,7 @@ export function PrPill({ look, onPress }: { look: NonNullable<PrHeader["pill"]>;
       accessibilityRole="button"
       accessibilityLabel={`${look.text}. Open the pull request`}
       onPress={onPress}
-      hitSlop={{ top: 11, bottom: 11 }}
+      hitSlop={HIT_SLOP_LINK}
       style={({ pressed }) => [styles.pill, { backgroundColor: pressed ? theme.raised : theme.surface }]}
       testID="pr-pill"
     >

@@ -20,9 +20,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LucideIcon } from "lucide-react-native";
-import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, X } from "./icons";
-import { DISABLED_OPACITY, fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, space, TAP, type } from "./tokens";
+import { ChevronDown, ChevronLeft, ChevronRight, Icon, Laptop, Plus, X } from "./icons";
+import { DISABLED_OPACITY, fonts, MONO_MAX_SCALE, motion, PRESSED_OPACITY, PRESSED_SCALE, radius, ROW_MIN_HEIGHT, SCRIM, segmented, space, startRow, TAP, type } from "./tokens";
 import { useTheme } from "./theme";
+import { withAlpha } from "../appearance/color";
 import { COPY } from "../constants";
 import { whileUsed } from "./while-used";
 
@@ -691,6 +692,90 @@ export function Chip({
   );
 }
 
+/**
+ * A switch between a few views, one segment each, the chosen one raised. A segment's `badge` is how many in
+ * it wait on the person (amber, and read as "2 waiting on you"); none when zero.
+ */
+export function Segmented<V extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  testID,
+}: {
+  options: readonly { value: V; label: string; badge?: number }[];
+  value: V;
+  onChange(value: V): void;
+  /** What the group chooses, for a screen reader. */
+  label: string;
+  testID?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      accessibilityRole="tablist"
+      accessibilityLabel={label}
+      style={[styles.segmented, { backgroundColor: theme.surface }]}
+      testID={testID}
+    >
+      {options.map((o) => {
+        const on = o.value === value;
+        const waiting = o.badge ?? 0;
+        return (
+          <Pressable
+            key={o.value}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={waiting > 0 ? `${o.label}, ${waiting} waiting on you` : o.label}
+            onPress={() => !on && onChange(o.value)}
+            style={[styles.segment, on && { backgroundColor: theme.raised }]}
+            testID={testID ? `${testID}-${o.value}` : undefined}
+          >
+            <T variant="callout" color={on ? theme.fg : theme.mut} style={on && styles.segmentOn}>
+              {o.label}
+            </T>
+            {waiting > 0 ? (
+              <View style={[styles.segmentBadge, { backgroundColor: theme.need }]} testID={testID ? `${testID}-${o.value}-badge` : undefined}>
+                <T variant="monoSm" color={theme.needInk} style={styles.tabular}>
+                  {waiting}
+                </T>
+              </View>
+            ) : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/**
+ * The first row of a Sessions list: the one way to start in it (DESIGN.md, Screen 4). A round well with Plus in
+ * the accent, the title, and under it in `mut` where it starts.
+ */
+export function StartRow({ title, sub, onPress, testID }: { title: string; sub: string; onPress(): void; testID?: string }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityHint={sub}
+      onPress={onPress}
+      style={({ pressed }) => [styles.startRow, { backgroundColor: pressed ? theme.raised : theme.surface }]}
+      testID={testID}
+    >
+      <View style={[styles.startWell, { backgroundColor: withAlpha(theme.accent, startRow.wellAlpha) }]}>
+        <Icon icon={Plus} color={theme.accent} size={20} />
+      </View>
+      <View style={styles.hostRowText}>
+        <T numberOfLines={1}>{title}</T>
+        <T variant="callout" color={theme.mut} numberOfLines={1}>
+          {sub}
+        </T>
+      </View>
+    </Pressable>
+  );
+}
+
 /** A mono glyph, a title, one line, one action. */
 export function EmptyState({ glyph, title, body, action }: { glyph: string; title: string; body: string; action?: ReactNode }) {
   const theme = useTheme();
@@ -807,6 +892,29 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingHorizontal: space.sm,
   },
+  startRow: {
+    minHeight: ROW_MIN_HEIGHT,
+    marginHorizontal: space.lg,
+    marginTop: space.md,
+    paddingHorizontal: space.md,
+    paddingVertical: 11,
+    borderRadius: radius.lg,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.md,
+  },
+  startWell: { width: startRow.well, height: startRow.well, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
+  segmented: { flexDirection: "row", height: segmented.height, borderRadius: radius.md, padding: segmented.inset },
+  segment: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.xs,
+    borderRadius: radius.md - segmented.inset,
+  },
+  segmentOn: { fontFamily: fonts.sansSemi },
+  segmentBadge: { minWidth: 18, height: 18, borderRadius: radius.full, paddingHorizontal: space.xs, alignItems: "center", justifyContent: "center" },
   chipLarge: { height: TAP, maxWidth: 220, gap: space.sm, paddingHorizontal: space.md },
   emptyAction: { marginTop: space.md, alignItems: "flex-start" },
 });

@@ -129,7 +129,7 @@ const folds = (r: TranscriptRow | undefined): r is FoldedRow => r?.type === "too
 const VERBS: Record<string, string> = {
   read: "Read",
   edit: "Edit",
-  delete: "Delete",
+  delete: COPY.delete,
   move: "Move",
   search: "Search",
   execute: "Run",

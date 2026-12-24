@@ -5,7 +5,7 @@
 // tonal fill with an accent check.
 
 import type { LucideIcon } from "lucide-react-native";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { T } from "./components";
 import { Check, ChevronRight, Icon } from "./icons";
 import { fonts, radius, space } from "./tokens";
@@ -68,14 +68,17 @@ export function ChoiceList({
   items,
   current,
   onChoose,
+  style,
 }: {
   items: Choice[];
   current: string | null;
   onChoose(value: string): void;
+  /** Bounds the list (a max height), so a long one scrolls inside its sheet. */
+  style?: StyleProp<ViewStyle>;
 }) {
   const theme = useTheme();
   return (
-    <ScrollView>
+    <ScrollView style={style} keyboardShouldPersistTaps="handled">
       {items.map((item) => {
         const on = item.value === current;
         return (

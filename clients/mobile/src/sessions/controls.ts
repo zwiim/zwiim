@@ -97,6 +97,11 @@ export function filterChoices(values: readonly OptionValue[], query: string): Op
   return values.filter((v) => [v.label, v.value, v.description ?? ""].some((s) => s.toLowerCase().includes(q)));
 }
 
+/** What a model search with no results says. */
+export function noModelMatch(query: string): string {
+  return `No models match “${query.trim()}”.`;
+}
+
 /**
  * The composer's round buttons: stop while a turn runs, and send beside it
  * once there is something to send (a steer), else send alone.

@@ -40,7 +40,7 @@ import {
 } from "@zwiim/sdk";
 import type { SurfaceAction } from "@zwiim/agent-ui";
 import { forgetPaired, type HostEntry } from "./paired";
-import type { Preferences, SecureStore } from "../platform/capabilities";
+import type { Preferences, SecureStore, SessionsView } from "../platform/capabilities";
 import { settleClones } from "./clone";
 import {
   errorInfo,
@@ -67,6 +67,8 @@ export interface CurrentHostState {
   workspaceId: string | null;
   /** The workspace groups folded on this phone. */
   foldedGroups: readonly string[];
+  /** What the Sessions tab lists, kept per host. */
+  sessionsView: SessionsView;
   /** Failed clones whose card was dismissed on this phone. */
   dismissedClones: ReadonlySet<string>;
 }
@@ -86,6 +88,7 @@ const EMPTY: CurrentHostState = {
   store: null,
   workspaceId: null,
   foldedGroups: [],
+  sessionsView: "workspaces",
   dismissedClones: new Set(),
 };
 
@@ -145,14 +148,15 @@ export class CurrentHost {
     const run = ++this.#run;
     this.#set({ ...EMPTY, host, dismissedClones: sameHost ? this.#state.dismissedClones : EMPTY.dismissedClones });
     await this.#deps.prefs.setLastHost({ host_id: host.host_id, name: host.name });
-    const [modes, chosen, folded] = await Promise.all([
+    const [modes, chosen, folded, views] = await Promise.all([
       this.#deps.prefs.connectionModes(),
       this.#deps.prefs.workspaces(),
       this.#deps.prefs.foldedGroups(),
+      this.#deps.prefs.sessionViews(),
     ]);
     const mode = modes[host.host_id] ?? "auto";
     if (run === this.#run && this.#state.workspaceId === null) this.#set({ workspaceId: chosen[host.host_id] ?? null });
-    if (run === this.#run) this.#set({ foldedGroups: folded[host.host_id] ?? [] });
+    if (run === this.#run) this.#set({ foldedGroups: folded[host.host_id] ?? [], sessionsView: views[host.host_id] ?? "workspaces" });
     let connection: HostConnection;
     try {
       connection = await this.#deps.open(host.host_id, mode);
@@ -314,6 +318,11 @@ export class CurrentHost {
     await this.#opened().stopSession(session_id);
   }
 
+  /** Delete a session and its transcript on the Host. Never retried. */
+  async deleteSession(session_id: string): Promise<void> {
+    await this.#opened().deleteSession(session_id);
+  }
+
   /** An Agent UI surface as the agent last set it. */
   openAgentUi(session_id: string, surface_id: string): Promise<AgentUiOpened> {
     return this.#opened().openAgentUi(session_id, surface_id);
@@ -339,9 +348,9 @@ export class CurrentHost {
     return this.#opened().revertSession(session_id, turn_id, what);
   }
 
-  /** Start a new session from one of a session's turns. Never retried. */
-  async forkSession(session_id: string, turn_id: string, target: ForkTarget): Promise<OpResult<"session.fork">> {
-    return this.#opened().forkSession(session_id, turn_id, target);
+  /** Start a new session from one of a session's turns (a chat's into the worktree `workspace_id`). Never retried. */
+  async forkSession(session_id: string, turn_id: string, target: ForkTarget, workspace_id?: string): Promise<OpResult<"session.fork">> {
+    return this.#opened().forkSession(session_id, turn_id, target, workspace_id);
   }
 
   /**
@@ -529,6 +538,13 @@ export class CurrentHost {
     this.#set({ foldedGroups });
     const host = this.#state.host;
     if (host) void this.#deps.prefs.setFoldedGroups(host.host_id, foldedGroups).catch(() => {});
+  }
+
+  /** Show workspaces' sessions or chats on the Sessions tab; kept for this host. */
+  chooseSessionsView(sessionsView: SessionsView): void {
+    this.#set({ sessionsView });
+    const host = this.#state.host;
+    if (host) void this.#deps.prefs.setSessionsView(host.host_id, sessionsView).catch(() => {});
   }
 
   /** Make a workspace group. It lands at the end of the top level. */
