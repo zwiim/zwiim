@@ -1075,12 +1075,14 @@ use serde::{Deserialize, Serialize};
 /// and the answer carries its `draft_id`, `draft_id` adds to it, and
 /// `session.start` without `workspace_id` takes `draft_id` and runs in that
 /// folder, resolving the message's `attachment` blocks there. Exactly one of
-/// `workspace_id`, `session_id`, `draft` and `draft_id` (`invalid_request`
-/// otherwise). A `draft_id` is the draft's `<date>/<uuid>`, never a path:
-/// anything else is `invalid_input`, a missing draft `not_found`, and a draft a
-/// session already runs in, or `draft_id` with a `workspace_id`,
-/// `invalid_input`. A start that fails leaves its draft for a retry; one never
-/// used is removed at the Host's next start. A free session is on the host feed like any other,
+/// `workspace_id`, `session_id`, `draft` and `draft_id` is given to
+/// `attachments.upload` (`invalid_request` otherwise). A `draft_id` is the
+/// draft's `<date>/<uuid>`, never a path: anything else is `invalid_input`, a
+/// missing draft `not_found`, and a draft a session already runs in
+/// `invalid_input`. `session.start` with both `draft_id` and `workspace_id` is
+/// `invalid_input`. A start that fails leaves its draft for a retry. Drafts
+/// are not limited in number: an unsent draft is reclaimed at the next Host
+/// start, and not before. A free session is on the host feed like any other,
 /// in `session.changed` and the snapshot with `workspace_id: null`, and
 /// `session.removed` carries `workspace_id: null` for it. Older clients drop
 /// sessions with no workspace.

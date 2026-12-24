@@ -1848,7 +1848,7 @@ pub async fn attachments_upload(
 ) -> ZResult<Value> {
     use base64::Engine as _;
     let mut draft_id = p.draft_id.clone();
-    // `None`: a new draft, whose directory is made once the file is accepted.
+    // `None`: a new draft, whose directory is made once the file is known to be good.
     let root = match (&p.workspace_id, &p.session_id, p.draft, &p.draft_id) {
         (Some(workspace_id), None, false, None) => {
             Some(workspace::resolve(&state.db.conn, workspace_id).await?.path)
@@ -1882,15 +1882,34 @@ pub async fn attachments_upload(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(p.data.as_bytes())
         .map_err(|_| ZwiimError::invalid_request("data is not valid base64"))?;
+    // A new draft's directory is made only for a file `store` will take, so a
+    // bad name leaves nothing behind; one `store` still fails on is removed.
+    let new_draft = root.is_none();
     let root = match root {
         Some(root) => root,
         None => {
+            if crate::attachments::clean_name(&p.name).is_none() {
+                return Err(ZwiimError::invalid_name());
+            }
             let dir = crate::commands::conversations::create_chat_dir_core(&state.data_dir)?;
             draft_id = crate::commands::conversations::chat_draft_id(&state.data_dir, &dir);
             dir
         }
     };
-    let stored = crate::attachments::store(std::path::Path::new(&root), &p.name, &bytes).await?;
+    let stored = match crate::attachments::store(std::path::Path::new(&root), &p.name, &bytes).await
+    {
+        Ok(stored) => stored,
+        Err(e) => {
+            if new_draft {
+                let _ = tokio::fs::remove_dir_all(&root).await;
+                // The date's directory too, when this was its only draft.
+                if let Some(date) = std::path::Path::new(&root).parent() {
+                    let _ = tokio::fs::remove_dir(date).await;
+                }
+            }
+            return Err(e);
+        }
+    };
     let mut stored_json = json!({
         "attachment_id": stored.attachment_id,
         "name": stored.name,

@@ -6904,6 +6904,29 @@ async fn attachments_upload_into_a_draft_that_a_free_start_can_use() {
 }
 
 #[tokio::test]
+async fn a_refused_first_file_leaves_no_draft_behind() {
+    let h = host(false).await;
+    for body in [
+        json!({"draft": true, "name": "..", "data": b64(b"x")}),
+        json!({"draft": true, "name": "a.txt", "data": "%%%"}),
+    ] {
+        assert!(h.err("attachments.upload", body).await.1.starts_with("invalid_"));
+    }
+    let max = crate::attachments::ATTACHMENT_MAX_BYTES;
+    assert_eq!(
+        h.err(
+            "attachments.upload",
+            json!({"draft": true, "name": "big", "data": b64(&vec![0u8; max + 1])})
+        )
+        .await
+        .1,
+        "attachment_too_large"
+    );
+    let scratch = h.state.data_dir.join(crate::constants::CHAT_SESSIONS_DIR);
+    assert!(!scratch.exists() || std::fs::read_dir(&scratch).unwrap().next().is_none());
+}
+
+#[tokio::test]
 async fn a_draft_id_is_only_ever_a_draft() {
     let h = host(false).await;
     let wid = h.wt_workspace_id.clone();

@@ -619,7 +619,20 @@ async fn start_in_new_chat_folder<L: AgentLauncher>(
 ) -> Result<String, (Option<i32>, ZwiimError)> {
     let chat = crate::db::service::folder_service::add_chat_folder(&db.conn, dir)
         .await
-        .map_err(|e| (None, AppCommandError::from(e).into()))?;
+        .map_err(|e| {
+            // The folder's path is unique: another start took this draft first.
+            let taken = matches!(
+                &e,
+                crate::db::error::DbError::Database(d)
+                    if matches!(d.sql_err(), Some(sea_orm::SqlErr::UniqueConstraintViolation(_)))
+            );
+            let e = if taken {
+                ZwiimError::invalid_input("That draft is already in use")
+            } else {
+                AppCommandError::from(e).into()
+            };
+            (None, e)
+        })?;
     let fail = |e: ZwiimError| (Some(chat.id), e);
     let (folder, launching) = crate::workspace::begin_launch(&db.conn, chat.id)
         .await
@@ -2902,6 +2915,42 @@ pub(crate) mod orchestration_tests {
         assert_eq!(launcher.working_dirs.lock().unwrap().last().unwrap(), &draft);
         assert!(note.is_file());
         assert!(row.folder_id > 0);
+    }
+
+    #[tokio::test]
+    async fn two_starts_in_one_draft_leave_one_session_and_one_refusal() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let draft = crate::commands::conversations::create_chat_dir_core(data.path()).unwrap();
+        let options = OptionsRequest::default();
+        let start = || {
+            start_free(
+                &db,
+                &mgr,
+                &launcher,
+                data.path(),
+                Some(draft.clone()),
+                AgentType::ClaudeCode,
+                text("hi"),
+                None,
+                &options,
+            )
+        };
+
+        let (a, b) = tokio::join!(start(), start());
+
+        let (won, lost) = if a.is_ok() { (a, b) } else { (b, a) };
+        won.unwrap();
+        let lost = lost.unwrap_err();
+        assert_eq!((lost.code, lost.status), ("invalid_input", axum::http::StatusCode::BAD_REQUEST));
+        // The loser takes nothing from the winner: its folder and directory stay.
+        let live = crate::db::service::folder_service::list_live_chat_folder_paths(&db.conn)
+            .await
+            .unwrap();
+        assert_eq!(live, std::slice::from_ref(&draft));
+        assert!(Path::new(&draft).is_dir());
     }
 
     /// The directories two levels under `root` (`<date>/<uuid>`).

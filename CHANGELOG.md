@@ -31,7 +31,7 @@ the version; its store build numbers are listed under Compatibility.
 - None.
 
 ### Known limitations
-- None.
+- A free session's first-message files wait in a draft folder that is not limited in number: a draft never sent is removed at the next Host start, and not before.
 
 ## [0.2.6]
 
