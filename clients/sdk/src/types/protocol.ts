@@ -3405,6 +3405,8 @@ export interface Operations {
     { workspace_id: string; query: string; regex?: boolean; case_sensitive?: boolean; whole_word?: boolean } & FileQueryScope,
     SearchResults,
   ];
+  /** A new empty file or folder `name` in the folder `path` (`""`, the top); a taken name is `already_exists`. */
+  "files.create": [{ workspace_id: string; path: string; name: string; kind: "file" | "dir" }, { path: string }];
   /** Rename in the same folder (Hosts with `files.rename`); a taken name is `already_exists`. */
   "files.rename": [{ workspace_id: string; path: string; new_name: string }, { path: string }];
   /** Delete a file, or a folder and what it holds (Hosts with `files.delete`). A link goes, not its target. */
@@ -4169,6 +4171,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "workspace.create_worktree",
   "attachments.upload",
   "files.write",
+  "files.create",
   "files.rename",
   "files.delete",
   "workspace.remove_worktree",

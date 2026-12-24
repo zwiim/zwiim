@@ -16,6 +16,7 @@ export function ListOptions({
   onHidden,
   onCollapse,
   onRefresh,
+  onNew,
 }: {
   ignored: boolean;
   hidden: boolean;
@@ -25,6 +26,8 @@ export function ListOptions({
   onHidden(on: boolean): void;
   onCollapse(): void;
   onRefresh(): void;
+  /** Make a file or folder at the top of the workspace. */
+  onNew(kind: NewKind): void;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -44,6 +47,9 @@ export function ListOptions({
         </Button>
       </Tooltip>
       <Menu open={open} anchor={anchor} side="bottom" align="end" label="Files options" onClose={() => setOpen(false)}>
+        <MenuItem onSelect={() => onNew("file")}>New file…</MenuItem>
+        <MenuItem onSelect={() => onNew("dir")}>New folder…</MenuItem>
+        <div className="bg-border my-1 h-px" role="separator" />
         {canFilter && (
           <>
             <MenuItem aria-label={`Show ignored files: ${ignored ? "on" : "off"}`} onSelect={() => onIgnored(!ignored)}>
@@ -69,6 +75,8 @@ export interface RowActions {
   onOpen?(): void;
   onAddToChat?(): void;
   onCopyPath(): void;
+  /** A folder's: make a file or folder in it. */
+  onNew?(kind: NewKind): void;
   onRename?(): void;
   onDelete?(): void;
 }
@@ -89,12 +97,19 @@ export function RowMenu({
   actions: RowActions;
   onClose(): void;
 }) {
-  const { onOpen, onAddToChat, onCopyPath, onRename, onDelete } = actions;
+  const { onOpen, onAddToChat, onCopyPath, onNew, onRename, onDelete } = actions;
   return (
     <Menu open={open} anchor={anchor} side={side} align="start" label={name} className="left-8" onClose={onClose}>
       {onOpen && <MenuItem onSelect={onOpen}>Open</MenuItem>}
       {onAddToChat && <MenuItem onSelect={onAddToChat}>Add to chat</MenuItem>}
       <MenuItem onSelect={onCopyPath}>Copy path</MenuItem>
+      {onNew && (
+        <>
+          <div className="bg-border my-1 h-px" role="separator" />
+          <MenuItem onSelect={() => onNew("file")}>New file…</MenuItem>
+          <MenuItem onSelect={() => onNew("dir")}>New folder…</MenuItem>
+        </>
+      )}
       {(onRename || onDelete) && <div className="bg-border my-1 h-px" role="separator" />}
       {onRename && <MenuItem onSelect={onRename}>Rename…</MenuItem>}
       {onDelete && (
@@ -105,6 +120,8 @@ export function RowMenu({
     </Menu>
   );
 }
+
+export type NewKind = "file" | "dir";
 
 /** Asks for a new name in the same folder; the Host's refusal reads under the field. */
 export function RenameDialog({
@@ -118,17 +135,76 @@ export function RenameDialog({
   onRename(next: string): Promise<void>;
   onClose(): void;
 }) {
+  return (
+    <NameDialog
+      title={folder ? "Rename folder" : "Rename file"}
+      label="New name"
+      action="Rename"
+      name={name}
+      // The name without its extension is selected, as in Finder.
+      select={folder ? -1 : name.lastIndexOf(".")}
+      onName={(next) => (next === name ? Promise.resolve() : onRename(next))}
+      onClose={onClose}
+    />
+  );
+}
+
+/** Asks for the name of a new empty file or folder in `folder` (`""`, the top). */
+export function NewDialog({
+  kind,
+  folder,
+  onCreate,
+  onClose,
+}: {
+  kind: NewKind;
+  folder: string;
+  onCreate(name: string): Promise<void>;
+  onClose(): void;
+}) {
+  const what = kind === "dir" ? "folder" : "file";
+  return (
+    <NameDialog
+      title={folder ? `New ${what} in ${folder}` : `New ${what}`}
+      label="Name"
+      action="Create"
+      name=""
+      select={-1}
+      onName={onCreate}
+      onClose={onClose}
+    />
+  );
+}
+
+/** One name field: Enter submits, the Host's refusal reads under it. */
+function NameDialog({
+  title,
+  label,
+  action,
+  name,
+  select,
+  onName,
+  onClose,
+}: {
+  title: string;
+  label: string;
+  action: string;
+  name: string;
+  /** Where the selection ends on focus; below 1, the whole name. */
+  select: number;
+  onName(next: string): Promise<void>;
+  onClose(): void;
+}) {
   const [value, setValue] = useState(name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const next = value.trim();
 
-  async function rename() {
-    if (!next || next === name) return onClose();
+  async function submit() {
+    if (!next) return onClose();
     setBusy(true);
     setError(null);
     try {
-      await onRename(next);
+      await onName(next);
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -138,26 +214,22 @@ export function RenameDialog({
 
   return (
     <Dialog className="max-w-md" dismissible={!busy} onClose={onClose}>
-      <DialogHeader title={folder ? "Rename folder" : "Rename file"} />
+      <DialogHeader title={title} />
       <form
         className="flex flex-col gap-3 p-4"
         onSubmit={(e) => {
           e.preventDefault();
-          void rename();
+          void submit();
         }}
       >
         <Input
           autoFocus
-          aria-label="New name"
+          aria-label={label}
           className="font-mono"
           value={value}
           invalid={!!error}
           disabled={busy}
-          // The name without its extension is selected, as in Finder.
-          onFocus={(e) => {
-            const dot = folder ? -1 : name.lastIndexOf(".");
-            e.currentTarget.setSelectionRange(0, dot > 0 ? dot : name.length);
-          }}
+          onFocus={(e) => e.currentTarget.setSelectionRange(0, select > 0 ? select : name.length)}
           onChange={(e) => setValue(e.target.value)}
         />
         {error && (
@@ -171,7 +243,7 @@ export function RenameDialog({
           </Button>
           <Button type="submit" size="sm" disabled={busy || !next}>
             {busy && <Loader2 className="animate-spin" />}
-            Rename
+            {action}
           </Button>
         </div>
       </form>

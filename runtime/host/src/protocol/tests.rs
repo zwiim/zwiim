@@ -6971,7 +6971,7 @@ async fn rename_and_delete_stay_inside_the_workspace() {
             .1,
         "already_exists"
     );
-    for new_name in ["../b.txt", "x/y", "", ".git"] {
+    for new_name in ["../b.txt", "x/y", "", ".git", " .git"] {
         let (status, _) = h
             .err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": new_name}))
             .await;
@@ -7002,12 +7002,34 @@ async fn rename_and_delete_stay_inside_the_workspace() {
             assert!(status.is_client_error(), "{op} {path}: {status}");
         }
     }
+    // Nothing is made in Git's own folder, nor a new one at the top.
+    for (path, name) in [
+        (".git", "z"),
+        (".GIT/hooks", "z"),
+        ("", ".git"),
+        ("", ".Git"),
+        ("dir", ".git"),
+        ("dir", " .git"),
+    ] {
+        let body = json!({"workspace_id": wid, "path": path, "name": name, "kind": "file"});
+        let (status, _) = h.err("files.create", body).await;
+        assert!(status.is_client_error(), "files.create {path}/{name}: {status}");
+    }
+    assert!(!wt.join(".git/z").exists() && !wt.join("dir/.git").exists());
     assert!(outside.join("precious.txt").is_file());
 
     // A dangling link at the new name blocks the rename, untouched.
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(wt.join("nowhere"), wt.join("dangling")).unwrap();
+        // Nor is a file made through it.
+        assert_eq!(
+            h.err("files.create", json!({"workspace_id": wid, "path": "", "name": "dangling", "kind": "file"}))
+                .await
+                .1,
+            "already_exists"
+        );
+        assert!(!wt.join("nowhere").exists());
         assert_eq!(
             h.err("files.rename", json!({"workspace_id": wid, "path": "b.txt", "new_name": "dangling"}))
                 .await
