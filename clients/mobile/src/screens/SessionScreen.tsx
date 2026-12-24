@@ -63,7 +63,7 @@ import { withPrompt } from "../host/pr";
 import { contextLabel } from "../host/workspace";
 import { canDragSideButton, invertedListInset } from "../sessions/side-button";
 import { findSession, requestTitle, sessionItem, type SessionItem } from "../sessions/model";
-import { moveBlocked } from "../sessions/move";
+import { moveBlocked, placeName } from "../sessions/move";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
   clock,
@@ -96,7 +96,7 @@ import { offeredCommands } from "../sessions/commands";
 import { agentName, lockedNote } from "../sessions/controls";
 import { currentHost } from "../services";
 import { Button, EmptyState, Sheet, SkeletonRows, T } from "../ui/components";
-import { ChevronDown, ChevronLeft, Ellipsis, Icon } from "../ui/icons";
+import { ArrowUpRight, ChevronDown, ChevronLeft, Ellipsis, Icon } from "../ui/icons";
 import { Markdown } from "../ui/markdown";
 import {
   AgentImageChip,
@@ -306,6 +306,19 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
               </Pressable>
               {wt.head.pill && workspace ? <PrPill look={wt.head.pill} onPress={() => setTool("pr")} /> : null}
             </View>
+          ) : item?.movedTo ? (
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => navigation.push("Session", { session_id: item.movedTo!.session_id })}
+              hitSlop={{ top: 11, bottom: 11 }}
+              style={styles.where}
+              testID="session-moved-to"
+            >
+              <Icon icon={ArrowUpRight} color={theme.accent} size={14} />
+              <T variant="callout" color={theme.accent} numberOfLines={1} style={styles.whereText}>
+                {COPY.movedTo} {placeName(item.movedTo.workspace_id, state.workspaces)}
+              </T>
+            </Pressable>
           ) : item?.free ? (
             <Pressable
               accessibilityRole="button"

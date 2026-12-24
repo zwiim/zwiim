@@ -14,6 +14,7 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText } from "../host/workspace";
+import { PLACE_GONE } from "../constants";
 
 /** The turn a move starts from: the last one the Host offers `worktree` at (it stops offering it once the chat moved). */
 export function moveTurn(history: readonly HistoryTurn[] | null | undefined): HistoryTurn | null {
@@ -23,9 +24,9 @@ export function moveTurn(history: readonly HistoryTurn[] | null | undefined): Hi
   return null;
 }
 
-/** A worktree as a list names it, "zwiim · fix-auth"; "a worktree" once it is gone. */
+/** A worktree as a list names it, "zwiim · fix-auth"; `PLACE_GONE` once it is gone. */
 export function placeName(workspace_id: string, workspaces: readonly WorkspaceInfo[] | null): string {
-  return contextText(contextLabel(workspaces, workspace_id)) ?? "a worktree";
+  return contextText(contextLabel(workspaces, workspace_id)) ?? PLACE_GONE;
 }
 
 /**

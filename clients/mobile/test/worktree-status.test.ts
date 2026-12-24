@@ -10,6 +10,7 @@ function item(session_id: string, state: SessionState, over: Partial<SessionItem
     agent: "claude",
     workspace_id: "w1",
     free: false,
+    movedTo: null,
     workspace: "zwiim · main",
     state,
     live: true,

@@ -217,6 +217,22 @@ describe("sessionSections", () => {
     expect(sessionItem(state, "nope")).toBeNull();
   });
 
+  it("says where a chat moved to, or that the worktree is gone", () => {
+    const worktree: WorkspaceInfo = { ...workspace("w2", "zwiim-3f9e1a2c"), kind: "worktree", parent_workspace_id: "w1", branch: "fix-auth" };
+    const moved = (id: string, workspace_id: string) =>
+      summary(id, { workspace_id: null, moved_to: { session_id: `${id}-new`, workspace_id, title: null } });
+    const s = sessionSections({
+      workspaces: [workspace("w1", "zwiim"), worktree],
+      sessionsByWorkspace: {},
+      freeSessions: [moved("there", "w2"), moved("lost", "deleted"), summary("plain", { workspace_id: null })],
+      sessions: {},
+    });
+    const by = Object.fromEntries(s.recent.map((i) => [i.session_id, i]));
+    expect(by.there).toMatchObject({ workspace: "moved to zwiim · fix-auth", movedTo: { session_id: "there-new", workspace_id: "w2" } });
+    expect(by.lost).toMatchObject({ workspace: "moved to a worktree", movedTo: { session_id: "lost-new" } });
+    expect(by.plain).toMatchObject({ workspace: "no workspace", movedTo: null });
+  });
+
   it("counts a chat once, however it is listed", () => {
     const chat = summary("c", { workspace_id: null });
     const s = sessionSections({ workspaces: [], sessionsByWorkspace: {}, freeSessions: [chat, chat], sessions: {} });

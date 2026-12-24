@@ -6,6 +6,7 @@
 import {
   isClientError,
   type AgentRequest,
+  type MovedTo,
   type HostState,
   type PermissionOption,
   type QuestionSpec,
@@ -16,7 +17,7 @@ import {
 } from "@zwiim/sdk";
 import { contextLabel, contextText } from "../host/workspace";
 import type { DotState } from "../ui/components";
-import { COPY, MS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
+import { COPY, MS_PER_SECOND, PLACE_GONE, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
 export type SessionState =
   | "needs_you"
@@ -85,8 +86,10 @@ export interface SessionItem {
   workspace_id: string | null;
   /** A chat: a session with no workspace. */
   free: boolean;
-  /** The workspace's (or worktree's) name; `no workspace` for a chat. */
+  /** The workspace's (or worktree's) name; `no workspace` for a chat, `moved to <place>` once it moved. */
   workspace: string | null;
+  /** The session a chat moved into, per the host's list; null while it has not moved. */
+  movedTo: MovedTo | null;
   state: SessionState;
   /** An agent is attached to it on the host (per the host's list). */
   live: boolean;
@@ -140,7 +143,12 @@ export function toItem(
     agent: s.agent,
     workspace_id: s.workspace_id,
     free: s.workspace_id === null,
-    workspace: s.workspace_id ? (names.get(s.workspace_id) ?? null) : COPY.noWorkspace.toLowerCase(),
+    workspace: s.workspace_id
+      ? (names.get(s.workspace_id) ?? null)
+      : s.moved_to
+        ? `${COPY.movedTo.toLowerCase()} ${names.get(s.moved_to.workspace_id) ?? PLACE_GONE}`
+        : COPY.noWorkspace.toLowerCase(),
+    movedTo: s.moved_to ?? null,
     state: st,
     live: s.live,
     request,
