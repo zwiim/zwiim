@@ -510,6 +510,7 @@ pub fn fill_start(
     OptionsRequest {
         model,
         effort,
+        speed: request.speed.clone(),
         mode_id: request.mode_id.clone().or_else(|| defaults.mode_id.clone()),
         plan: request.plan,
         fast: request.fast,
@@ -610,6 +611,7 @@ mod tests {
         let options = SessionOptions {
             model: Some(choice("opus", &["opus", "haiku"])),
             effort: Some(choice("high", &["low", "high"])),
+            speed: None,
             modes: Some(ModesOption {
                 current: "default".to_string(),
                 values: [("default", "standard"), ("plan", "plan"), ("bypassPermissions", "full_access")]

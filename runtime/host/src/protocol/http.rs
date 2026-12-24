@@ -669,6 +669,9 @@ pub struct AgentSummary {
     /// Whether each model that has run here offers fast mode, by model value.
     /// A model not listed has not run here yet.
     pub fast_by_model: std::collections::BTreeMap<String, bool>,
+    /// The speeds a new session can choose on each model that has run here
+    /// (`null`: that model offers none). Revision 70.
+    pub speed_by_model: std::collections::BTreeMap<String, Option<crate::session_options::ChoiceOption>>,
     /// The slash commands it offered in its last session here; `null`
     /// before its first.
     pub commands: Option<Vec<crate::session_commands::SessionCommand>>,
@@ -735,16 +738,17 @@ pub async fn agent_list(
             Ok(()) if !enabled => Some("disabled"),
             Ok(()) => None,
         };
-        let (mut options, mut effort_by_model, fast_by_model, commands, defaults) =
+        let (mut options, mut effort_by_model, fast_by_model, speed_by_model, commands, defaults) =
             match crate::session_options::agent_name(agent) {
                 Some(name) => (
                     crate::session_options::for_new_session(&state.db.conn, &name).await,
                     crate::session_options::effort_by_model(&state.db.conn, &name).await,
                     crate::session_options::fast_by_model(&state.db.conn, &name).await,
+                    crate::session_options::speed_by_model(&state.db.conn, &name).await,
                     crate::session_commands::for_new_session(&state.db.conn, &name).await,
                     crate::settings::agent_defaults(&state.db.conn, &name).await,
                 ),
-                None => (None, Default::default(), Default::default(), None, Default::default()),
+                None => (None, Default::default(), Default::default(), Default::default(), None, Default::default()),
             };
         let defaults = match options.as_mut() {
             Some(o) => {
@@ -775,6 +779,7 @@ pub async fn agent_list(
             options,
             effort_by_model,
             fast_by_model,
+            speed_by_model,
             commands,
             default: default_agent == Some(agent),
             defaults,
@@ -3107,6 +3112,8 @@ pub struct SessionSetOptionsParams {
     #[serde(default)]
     pub effort: Option<String>,
     #[serde(default)]
+    pub speed: Option<String>,
+    #[serde(default)]
     pub mode_id: Option<String>,
     #[serde(default)]
     pub plan: Option<bool>,
@@ -3122,6 +3129,7 @@ pub async fn session_set_options(
     let request = crate::session_options::OptionsRequest {
         model: p.model,
         effort: p.effort,
+        speed: p.speed,
         mode_id: p.mode_id,
         plan: p.plan,
         fast: p.fast,

@@ -256,6 +256,7 @@ pub(crate) async fn carried_options(
     let mut carried = OptionsRequest {
         model: current.model.map(|m| m.current),
         effort: current.effort.map(|e| e.current),
+        speed: current.speed.map(|s| s.current),
         mode_id: current.modes.map(|m| m.current),
         plan: current.plan,
         fast: current.fast,
@@ -268,6 +269,17 @@ pub(crate) async fn carried_options(
             .await
             .is_some_and(|o| !o.modes.is_some_and(|m| m.values.iter().any(|v| v.value == id)));
         carried.mode_id = (!dropped).then_some(id);
+    }
+    // Likewise a speed the model it starts on no longer offers.
+    if let Some(speed) = carried.speed.take() {
+        let known = crate::session_options::speed_by_model(&db.conn, &row.agent_type).await;
+        let offered = match carried.model.as_ref().and_then(|m| known.get(m)) {
+            Some(choice) => choice.as_ref().is_some_and(|c| c.values.iter().any(|v| v.value == speed)),
+            None => crate::session_options::for_new_session(&db.conn, &row.agent_type)
+                .await
+                .is_none_or(|o| o.speed.is_some_and(|c| c.values.iter().any(|v| v.value == speed))),
+        };
+        carried.speed = offered.then_some(speed);
     }
     carried
 }
@@ -669,6 +681,28 @@ mod tests {
         retry_in_new_chat(&db, &mgr, &launcher, &old, &old_history())
             .await
             .unwrap();
+    }
+
+    /// A new chat keeps the old one's speed, like its effort, while its
+    /// model still offers it.
+    #[tokio::test]
+    async fn a_new_chat_carries_the_speed_its_model_offers() {
+        use crate::session_options::tests::codex_with_speed;
+        let db = fresh_db().await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        crate::session_options::remember_agent_report(&db.conn, "codex", &codex_with_speed("off")).await;
+        let old = idle_session(&db, &mgr, &launcher).await;
+        let live = |speed: &str| {
+            let mgr = mgr.clone_ref();
+            let options = codex_with_speed(speed);
+            async move { mgr.get_state("fake-conn-1").await.unwrap().write().await.config_options = Some(options) }
+        };
+        live("fast").await;
+        let row = resolve(&db.conn, &old).await.unwrap();
+        assert_eq!(carried_options(&db, &mgr, &row, &old).await.speed.as_deref(), Some("fast"));
+        live("retired").await;
+        assert_eq!(carried_options(&db, &mgr, &row, &old).await.speed, None);
     }
 
     #[tokio::test]

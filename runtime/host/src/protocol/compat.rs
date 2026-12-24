@@ -1078,7 +1078,11 @@ use serde::{Deserialize, Serialize};
 /// `OptionsRequest.mode_id` / `plan` set them. The old `mode` field is refused
 /// as an unknown field. `agent.list` defaults carry `mode_id`. Settings
 /// `defaults.claude_code.mode` / `defaults.codex.mode` replace
-/// `defaults.mode`. Capability `session.native_modes`.
+/// `defaults.mode`. Capability `session.native_modes`. `SessionOptions.speed`
+/// is the agent's own speed choice for the current model (a choice like
+/// `effort`, under the agent's names; `null` when the model offers none), set
+/// with `OptionsRequest.speed`; `agent.list` entries carry `speed_by_model`. A
+/// Host before this sends no `speed`, so clients show it only when present.
 pub const PROTOCOL_REVISION: u32 = 70;
 
 /// Oldest client revision this Host serves. Raise only after a release that

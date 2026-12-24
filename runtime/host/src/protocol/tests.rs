@@ -6005,6 +6005,48 @@ async fn a_new_codex_chat_starts_in_the_mode_agent_list_shows() {
 }
 
 #[tokio::test]
+async fn the_agents_own_speed_is_shown_and_set_by_value() {
+    let h = host(false).await;
+    let (sid, mut rx) = h.live_session().await;
+    let st = h.state.connection_manager.get_state(CONN).await.unwrap();
+    st.write().await.config_options = Some(crate::session_options::tests::codex_with_speed("off"));
+    let read = h.ok("session.options", json!({"session_id": sid})).await;
+    assert_eq!(read["options"]["speed"]["current"], "off");
+    assert_eq!(read["options"]["speed"]["values"][1], json!({"value": "fast", "label": "Fast", "description": null}));
+    let apply = async {
+        match rx.recv().await {
+            Some(ConnectionCommand::SetConfigOption { config_id, value_id }) => {
+                assert_eq!((config_id.as_str(), value_id.as_str()), ("fast-mode", "fast"));
+                st.write().await.config_options = Some(crate::session_options::tests::codex_with_speed("fast"));
+            }
+            _ => panic!("expected SetConfigOption"),
+        }
+    };
+    let (set, ()) = tokio::join!(h.ok("session.set_options", json!({"session_id": sid, "speed": "fast"})), apply);
+    assert_eq!(set["options"]["speed"]["current"], "fast");
+    let (_, code, details) = h
+        .err_details("session.set_options", json!({"session_id": sid, "speed": "turbo"}))
+        .await;
+    assert_eq!(code, "option_unavailable");
+    assert_eq!(details.unwrap(), json!({"option": "speed", "value": "turbo"}));
+    // An agent without speeds shows none.
+    st.write().await.config_options = Some(claude_options("default", "opus[1m]"));
+    let read = h.ok("session.options", json!({"session_id": sid})).await;
+    assert_eq!(read["options"]["speed"], Value::Null);
+    // New session lists each model's own speeds.
+    crate::session_options::remember_agent_report(
+        &h.state.db.conn,
+        "codex",
+        &crate::session_options::tests::codex_with_speed("ultrafast"),
+    )
+    .await;
+    let listed = h.ok("agent.list", json!({})).await;
+    let codex = listed.as_array().unwrap().iter().find(|a| a["agent"] == "codex").unwrap().clone();
+    assert_eq!(codex["options"]["speed"]["current"], "off");
+    assert_eq!(codex["speed_by_model"]["gpt-5.5"]["values"][2]["value"], "ultrafast");
+}
+
+#[tokio::test]
 async fn the_old_mode_field_is_refused_by_name() {
     let h = host(false).await;
     let (sid, _rx) = h.live_session().await;

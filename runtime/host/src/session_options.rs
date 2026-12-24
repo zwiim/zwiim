@@ -41,6 +41,9 @@ use crate::protocol::error::ZwiimError;
 const MODE_CATEGORY: &str = "mode";
 const MODEL_CATEGORY: &str = "model";
 const EFFORT_CATEGORY: &str = "thought_level";
+/// A select of the speeds the current model supports (codex-acp 2.16's
+/// `fast-mode`: Standard / Fast / Ultrafast). Claude's boolean `fast` is not one.
+const SPEED_CATEGORY: &str = "speed";
 /// Codex keeps plan on its own select, separate from the permission mode.
 const COLLABORATION_ID: &str = "collaboration_mode";
 const FAST_ID: &str = "fast";
@@ -101,6 +104,10 @@ pub struct ModesOption {
 pub struct SessionOptions {
     pub model: Option<ChoiceOption>,
     pub effort: Option<ChoiceOption>,
+    /// The agent's own speeds for the current model, under its names; `None`
+    /// when the model offers none.
+    #[serde(default)]
+    pub speed: Option<ChoiceOption>,
     /// The agent's own modes, by their native ids.
     pub modes: Option<ModesOption>,
     /// Whether Codex's separate plan switch is on; `None` without one.
@@ -124,6 +131,9 @@ pub struct OptionsRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// One of the agent's own speeds, by its value.
+    #[serde(default)]
+    pub speed: Option<String>,
     /// One of the agent's own modes, by its native id.
     #[serde(default)]
     pub mode_id: Option<String>,
@@ -138,6 +148,7 @@ impl OptionsRequest {
     pub fn is_empty(&self) -> bool {
         self.model.is_none()
             && self.effort.is_none()
+            && self.speed.is_none()
             && self.mode_id.is_none()
             && self.plan.is_none()
             && self.fast.is_none()
@@ -245,6 +256,7 @@ fn encoded(on: bool) -> &'static str {
 struct Native<'a> {
     model: Option<Select<'a>>,
     effort: Option<Select<'a>>,
+    speed: Option<Select<'a>>,
     /// The permission-mode select.
     mode: Option<Select<'a>>,
     /// A separate plan switch (Codex), only when it offers `plan`.
@@ -259,6 +271,7 @@ impl<'a> Native<'a> {
                 o.category.as_deref() == Some(MODEL_CATEGORY) || o.id == MODEL_CATEGORY
             }),
             effort: select_where(options, |o| o.category.as_deref() == Some(EFFORT_CATEGORY)),
+            speed: select_where(options, |o| o.category.as_deref() == Some(SPEED_CATEGORY)),
             mode: select_where(options, |o| o.category.as_deref() == Some(MODE_CATEGORY)),
             collaboration: select_where(options, |o| {
                 o.id == COLLABORATION_ID || o.category.as_deref() == Some(COLLABORATION_ID)
@@ -296,7 +309,7 @@ impl<'a> Native<'a> {
 
     /// The native values of every option this module tracks.
     fn tracked_values(&self) -> BTreeMap<String, String> {
-        [&self.model, &self.effort, &self.mode, &self.collaboration]
+        [&self.model, &self.effort, &self.speed, &self.mode, &self.collaboration]
             .into_iter()
             .flatten()
             .map(|s| (s.id.to_string(), s.current().to_string()))
@@ -409,6 +422,7 @@ pub fn project(options: &[SessionConfigOptionInfo]) -> SessionOptions {
     SessionOptions {
         model: native.model.as_ref().map(Select::choice),
         effort: native.effort.as_ref().map(Select::choice),
+        speed: native.speed.as_ref().map(Select::choice),
         modes: native.mode.as_ref().and_then(Select::modes).map(|modes| ModesOption {
             ask_first: native.start_value(None).map(str::to_string),
             ..modes
@@ -437,6 +451,7 @@ pub fn resolve(
     for (name, select, value) in [
         ("model", &native.model, &request.model),
         ("effort", &native.effort, &request.effort),
+        ("speed", &native.speed, &request.speed),
     ] {
         let Some(value) = value else { continue };
         match select {
@@ -621,17 +636,7 @@ pub async fn forget_mistagged_grok_efforts(db: &DatabaseConnection) {
 /// The effort a new session of `agent` can choose on each model that has run
 /// here (`None`: that model offers no effort).
 pub async fn effort_by_model(db: &DatabaseConnection, agent: &str) -> BTreeMap<String, Option<ChoiceOption>> {
-    model_efforts(db, agent)
-        .await
-        .into_iter()
-        .map(|(model, effort)| {
-            let choice = effort
-                .as_ref()
-                .and_then(|o| select_where(std::slice::from_ref(o), |_| true))
-                .map(|s| s.choice());
-            (model, choice)
-        })
-        .collect()
+    choices(model_efforts(db, agent).await)
 }
 
 /// `kept` once a session reports `reported`: the effort it reports now is
@@ -648,6 +653,63 @@ fn learn_model_effort(mut kept: ModelEfforts, reported: &[SessionConfigOptionInf
         .cloned();
     kept.insert(model.to_string(), effort);
     kept
+}
+
+fn model_speed_key(agent: &str) -> String {
+    format!("zwiim.agent_model_speed:{agent}")
+}
+
+/// Speed belongs to the model too (codex-acp lists the speeds the current
+/// model supports): per model value, the native speed option it reported,
+/// `None` when it offered none. A model not listed has not run here yet.
+async fn model_speeds(db: &DatabaseConnection, agent: &str) -> ModelEfforts {
+    read_json(db, &model_speed_key(agent)).await.unwrap_or_default()
+}
+
+/// The speeds a new session of `agent` can choose on each model that has run
+/// here (`None`: that model offers no speed).
+pub async fn speed_by_model(db: &DatabaseConnection, agent: &str) -> BTreeMap<String, Option<ChoiceOption>> {
+    choices(model_speeds(db, agent).await)
+}
+
+/// `kept` once a session reports `reported`: the speed it reports now is
+/// what its current model offers.
+fn learn_model_speed(mut kept: ModelEfforts, reported: &[SessionConfigOptionInfo]) -> ModelEfforts {
+    let native = Native::of(reported);
+    let Some(model) = native.current_model() else {
+        return kept;
+    };
+    let speed = native
+        .speed
+        .as_ref()
+        .and_then(|s| reported.iter().find(|o| o.id == s.id))
+        .cloned();
+    kept.insert(model.to_string(), speed);
+    kept
+}
+
+/// `catalog` with its speed replaced by the one a model offers, or without
+/// one when the model offers none.
+fn with_model_speed(
+    mut catalog: Vec<SessionConfigOptionInfo>,
+    speed: Option<SessionConfigOptionInfo>,
+) -> Vec<SessionConfigOptionInfo> {
+    catalog.retain(|o| o.category.as_deref() != Some(SPEED_CATEGORY));
+    catalog.extend(speed);
+    catalog
+}
+
+/// Each model's kept option, as the choice a client shows.
+fn choices(kept: ModelEfforts) -> BTreeMap<String, Option<ChoiceOption>> {
+    kept.into_iter()
+        .map(|(model, option)| {
+            let choice = option
+                .as_ref()
+                .and_then(|o| select_where(std::slice::from_ref(o), |_| true))
+                .map(|s| s.choice());
+            (model, choice)
+        })
+        .collect()
 }
 
 fn model_fast_key(agent: &str) -> String {
@@ -674,6 +736,8 @@ fn learn_model_fast(mut kept: BTreeMap<String, bool>, reported: &[SessionConfigO
 async fn remember_model_report(db: &DatabaseConnection, agent: &str, reported: &[SessionConfigOptionInfo]) {
     let efforts = learn_model_effort(model_efforts(db, agent).await, reported);
     write_json(db, &model_effort_key(agent), &efforts).await;
+    let speeds = learn_model_speed(model_speeds(db, agent).await, reported);
+    write_json(db, &model_speed_key(agent), &speeds).await;
     let fast = learn_model_fast(fast_by_model(db, agent).await, reported);
     write_json(db, &model_fast_key(agent), &fast).await;
 }
@@ -987,10 +1051,31 @@ async fn idle_view(
         return Some(options);
     };
     let options = with_model_fast(db, agent, options, &model).await;
-    Some(match model_efforts(db, agent).await.remove(&model) {
-        Some(effort) => overlay(with_model_effort(options, effort), &stored.values),
+    let options = match model_efforts(db, agent).await.remove(&model) {
+        Some(effort) => with_model_effort(options, effort),
         None => options,
-    })
+    };
+    let options = match model_speeds(db, agent).await.remove(&model) {
+        Some(speed) => at_default_speed(with_model_speed(options, speed)),
+        None => options,
+    };
+    Some(overlay(options, &stored.values))
+}
+
+/// `options` with the speed at the agent's default, its first value: a new
+/// chat never takes the last one's speed.
+fn at_default_speed(mut options: Vec<SessionConfigOptionInfo>) -> Vec<SessionConfigOptionInfo> {
+    for option in &mut options {
+        if option.category.as_deref() != Some(SPEED_CATEGORY) {
+            continue;
+        }
+        if let SessionConfigKindInfo::Select(select) = &mut option.kind {
+            if let Some(first) = select.options.iter().chain(select.groups.iter().flat_map(|g| g.options.iter())).next() {
+                select.current_value = first.value.clone();
+            }
+        }
+    }
+    options
 }
 
 /// What session `stored`'s agent will hold once (re)spawned: the agent's last
@@ -1026,7 +1111,7 @@ fn idle_options(mut catalog: Vec<SessionConfigOptionInfo>, stored: &Stored) -> V
             }
         }
     }
-    overlay(catalog, &stored.values)
+    overlay(at_default_speed(catalog), &stored.values)
 }
 
 async fn live_options(
@@ -1082,10 +1167,26 @@ pub async fn change(
         next.values.insert(config_id, value);
     }
     remember_normal(&mut next, &options);
-    // A session keeps only an effort and fast mode its model offers.
+    // A session keeps only an effort, speed and fast mode its model offers.
     let view = idle_view(db, &row.agent_type, &next, None).await.unwrap_or_default();
     if Native::of(&view).fast.is_none() {
         next.values.remove(FAST_ID);
+    }
+    let speed = Native::of(&view).speed.map(|s| (s.id.to_string(), s));
+    let catalog_speeds: Vec<String> = agent_catalog(db, &row.agent_type)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| o.category.as_deref() == Some(SPEED_CATEGORY))
+        .map(|o| o.id)
+        .collect();
+    for speed_id in &catalog_speeds {
+        let kept = next.values.get(speed_id).is_some_and(|value| {
+            speed.as_ref().is_some_and(|(id, s)| id == speed_id && s.find(value).is_some())
+        });
+        if !kept {
+            next.values.remove(speed_id);
+        }
     }
     let offered = Native::of(&view).effort.map(|e| (e.id.to_string(), e));
     let catalog = agent_catalog(db, &row.agent_type).await.unwrap_or_default();
@@ -1141,6 +1242,8 @@ fn option_unavailable_any(request: &OptionsRequest) -> ZwiimError {
         option_unavailable("model", model)
     } else if let Some(effort) = &request.effort {
         option_unavailable("effort", effort)
+    } else if let Some(speed) = &request.speed {
+        option_unavailable("speed", speed)
     } else if let Some(id) = &request.mode_id {
         option_unavailable("mode", id)
     } else if let Some(on) = request.plan {
@@ -1182,11 +1285,14 @@ pub async fn preferred_for_start(
     let Some(mut catalog) = agent_catalog(db, &name).await else {
         return Ok(None);
     };
-    // Effort and fast mode are checked against the requested model's own,
-    // once it has run here.
+    // Effort, speed and fast mode are checked against the requested model's
+    // own, once it has run here.
     if let Some(model) = &request.model {
         if let Some(effort) = model_efforts(db, &name).await.remove(model) {
             catalog = with_model_effort(catalog, effort);
+        }
+        if let Some(speed) = model_speeds(db, &name).await.remove(model) {
+            catalog = with_model_speed(catalog, speed);
         }
         catalog = with_model_fast(db, &name, catalog, model).await;
     }
@@ -1312,18 +1418,21 @@ async fn apply_live(
 ) -> Result<(), ZwiimError> {
     let rest = OptionsRequest {
         fast: None,
+        speed: None,
         ..request.clone()
     };
     set_all(connections, connection_id, state, &resolve(options, &rest)?).await?;
-    let Some(on) = request.fast else {
+    if request.fast.is_none() && request.speed.is_none() {
         return Ok(());
-    };
+    }
+    // Speed and fast mode belong to the model: resolved on the one now in effect.
     let now = native_of(&*state.read().await);
-    let fast = OptionsRequest {
-        fast: Some(on),
+    let model_owned = OptionsRequest {
+        fast: request.fast,
+        speed: request.speed.clone(),
         ..Default::default()
     };
-    set_all(connections, connection_id, state, &resolve(&now, &fast)?).await
+    set_all(connections, connection_id, state, &resolve(&now, &model_owned)?).await
 }
 
 async fn set_all(
@@ -1705,6 +1814,87 @@ pub(crate) mod tests {
         write_json(&db.conn, &model_effort_key("grok"), &now).await;
         forget_mistagged_grok_efforts(&db.conn).await;
         assert_eq!(effort_by_model(&db.conn, "grok").await.get("grok-mini"), Some(&None));
+    }
+
+    /// codex-acp 2.16's `fast-mode` select (category `speed`), with the speeds
+    /// the current model supports.
+    pub(crate) fn codex_speed(current: &str) -> SessionConfigOptionInfo {
+        select(
+            "fast-mode",
+            "speed",
+            current,
+            vec![value("off", "Standard", None), value("fast", "Fast", None), value("ultrafast", "Ultrafast", None)],
+        )
+    }
+
+    pub(crate) fn codex_with_speed(speed: &str) -> Vec<SessionConfigOptionInfo> {
+        let mut options = codex("agent", "default");
+        options.push(codex_speed(speed));
+        options
+    }
+
+    #[test]
+    fn projects_and_resolves_the_agents_own_speed() {
+        let speed = project(&codex_with_speed("fast")).speed.unwrap();
+        assert_eq!(speed.current, "fast");
+        assert_eq!(speed.values.iter().map(|v| v.label.as_str()).collect::<Vec<_>>(), ["Standard", "Fast", "Ultrafast"]);
+        assert!(project(&codex("agent", "default")).speed.is_none());
+        // Claude's boolean fast mode is not a speed.
+        assert!(project(&claude("default")).speed.is_none());
+        assert_eq!(project(&claude("default")).fast, Some(false));
+        let by = |v: &str| OptionsRequest {
+            speed: Some(v.into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve(&codex_with_speed("off"), &by("fast")).unwrap(), sets(&[("fast-mode", "fast")]));
+        assert!(resolve(&codex_with_speed("fast"), &by("fast")).unwrap().is_empty());
+        let err = resolve(&codex_with_speed("off"), &by("turbo")).unwrap_err();
+        assert_eq!(err.details.unwrap(), serde_json::json!({"option": "speed", "value": "turbo"}));
+        assert_eq!(resolve(&codex("agent", "default"), &by("fast")).unwrap_err().code, "option_unavailable");
+        assert!(!by("fast").is_empty());
+        // A speed the session holds is replayed on respawn.
+        assert_eq!(Native::of(&codex_with_speed("fast")).tracked_values().get("fast-mode").map(String::as_str), Some("fast"));
+    }
+
+    #[tokio::test]
+    async fn new_sessions_start_at_the_agents_own_speed() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "codex", &codex_with_speed("ultrafast")).await;
+        // The last chat's speed is not carried into a new one.
+        assert_eq!(for_new_session(&db.conn, "codex").await.unwrap().speed.unwrap().current, "off");
+        let asked = OptionsRequest {
+            speed: Some("fast".into()),
+            ..Default::default()
+        };
+        let values = preferred_for_start(&db.conn, AgentType::Codex, &asked).await.unwrap().unwrap();
+        assert_eq!(values.get("fast-mode").map(String::as_str), Some("fast"));
+        let none = preferred_for_start(&db.conn, AgentType::Codex, &OptionsRequest::default()).await.unwrap().unwrap();
+        assert!(!none.contains_key("fast-mode"));
+    }
+
+    /// Speed belongs to the model, as effort does: a model without speeds
+    /// refuses one up front, and New session lists each model's own.
+    #[tokio::test]
+    async fn speed_belongs_to_the_model() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let mut mini = codex("agent", "default");
+        mini[2] = select("model", "model", "mini", vec![value("gpt-5.5", "GPT-5.5", None), value("mini", "Mini", None)]);
+        let mut full = codex_with_speed("off");
+        full[2] = select("model", "model", "gpt-5.5", vec![value("gpt-5.5", "GPT-5.5", None), value("mini", "Mini", None)]);
+        remember_agent_report(&db.conn, "codex", &full).await;
+        remember_agent_report(&db.conn, "codex", &mini).await;
+        let listed = speed_by_model(&db.conn, "codex").await;
+        assert_eq!(listed.get("mini"), Some(&None));
+        assert_eq!(listed.get("gpt-5.5").unwrap().as_ref().unwrap().values.len(), 3);
+        let on = |model: &str| OptionsRequest {
+            model: Some(model.into()),
+            speed: Some("fast".into()),
+            ..Default::default()
+        };
+        let err = preferred_for_start(&db.conn, AgentType::Codex, &on("mini")).await.unwrap_err();
+        assert_eq!(err.details.unwrap()["option"], "speed");
+        let ok = preferred_for_start(&db.conn, AgentType::Codex, &on("gpt-5.5")).await.unwrap().unwrap();
+        assert_eq!(ok.get("fast-mode").map(String::as_str), Some("fast"));
     }
 
     #[test]
