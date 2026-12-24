@@ -389,9 +389,9 @@ export class HostConnection {
     return this.#live().revertSession(session_id, turn_id, what);
   }
 
-  /** Start a new session from history turn `turn_id` (`session.fork`). Never retried. */
-  async forkSession(session_id: string, turn_id: string, target: ForkTarget): Promise<OpResult<"session.fork">> {
-    return this.#live().forkSession(session_id, turn_id, target);
+  /** Start a new session from history turn `turn_id` (`session.fork`); `workspace_id` is the worktree of target `worktree`. Never retried. */
+  async forkSession(session_id: string, turn_id: string, target: ForkTarget, workspace_id?: string): Promise<OpResult<"session.fork">> {
+    return this.#live().forkSession(session_id, turn_id, target, workspace_id);
   }
 
   /**

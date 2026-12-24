@@ -1055,6 +1055,19 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     await current.clear();
   });
 
+  it("moves a chat into a worktree: the fork names the worktree, and only a move does", async () => {
+    const { current, s } = await host();
+    s.w.host.backend.handlers["session.fork"] = () => ({ session_id: "n1", workspace_id: "fix" });
+    expect(await current.forkSession("a", "t1", "worktree", "fix")).toEqual({ session_id: "n1", workspace_id: "fix" });
+    await current.forkSession("a", "t1", "current");
+    const forks = s.w.host.backend.requests.filter((r) => r.op === "session.fork").map((r) => r.params);
+    expect(forks).toEqual([
+      { session_id: "a", turn_id: "t1", target: "worktree", workspace_id: "fix" },
+      { session_id: "a", turn_id: "t1", target: "current" },
+    ]);
+    await current.clear();
+  });
+
   it("names the blocking sessions, stops them, then removes; Files moves to the workspace", async () => {
     const { current, calls } = await host();
     const first = await removeWorktree(current, "fix");

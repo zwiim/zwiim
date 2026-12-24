@@ -24,6 +24,7 @@ export const COPY = {
   highlightColor: "Highlight color",
   merge: "Merge",
   moveToGroup: "Move to group",
+  moveToWorktree: "Move to worktree…",
   newSession: "New session",
   newTerminal: "New terminal",
   newWorkspace: "New workspace",

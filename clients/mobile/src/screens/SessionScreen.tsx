@@ -63,6 +63,7 @@ import { withPrompt } from "../host/pr";
 import { contextLabel } from "../host/workspace";
 import { canDragSideButton, invertedListInset } from "../sessions/side-button";
 import { findSession, requestTitle, sessionItem, type SessionItem } from "../sessions/model";
+import { moveBlocked } from "../sessions/move";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
   clock,
@@ -131,6 +132,7 @@ import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionC
 import { PrPill } from "./PrPanel";
 import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
 import { AgentUiCard } from "../agent-ui/card";
+import { MoveChatSheet } from "./MoveChatSheet";
 import { SessionStrip } from "./SessionStrip";
 import { WorkspaceTree } from "./workspaces";
 import { COPY, MS_PER_SECOND, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
@@ -161,6 +163,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const [stopAgent, setStopAgent] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
   const agent = agentName(state.agents, item?.agent);
   const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
   // An edited file opens on its own screen while its worktree is still there.
@@ -218,6 +221,15 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     setOptionsOpen(false);
     navigation.setParams({ session_id: id, started: undefined });
   };
+  // A chat that moved: the new session opens over it, with what was typed here.
+  const moved = (id: string) => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    currentHost.setDraft(id, currentHost.draft(session_id));
+    navigation.push("Session", { session_id: id, started: true });
+  };
+  const moveReason = item?.free
+    ? moveBlocked({ chat: findSession(state, session_id) ?? undefined, view, online: connected, workspaces: state.workspaces })
+    : null;
   const startIn = (workspace_id: string) => navigation.navigate("NewSession", { workspace_id });
   const toWorktree = (workspace_id: string) => {
     const there = worktreeSessions(state, workspace_id)?.sessions ?? [];
@@ -295,9 +307,19 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
               {wt.head.pill && workspace ? <PrPill look={wt.head.pill} onPress={() => setTool("pr")} /> : null}
             </View>
           ) : item?.free ? (
-            <T variant="callout" color={theme.mut} numberOfLines={1} testID="session-no-workspace">
-              {COPY.noWorkspace}
-            </T>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${COPY.noWorkspace}. ${COPY.moveToWorktree}`}
+              onPress={() => setMoving(true)}
+              hitSlop={{ top: 11, bottom: 11 }}
+              style={styles.where}
+              testID="session-no-workspace"
+            >
+              <T variant="callout" color={theme.mut} numberOfLines={1} style={styles.whereText}>
+                {COPY.noWorkspace}
+              </T>
+              <Icon icon={ChevronDown} color={theme.faint} size={14} />
+            </Pressable>
           ) : null}
         </View>
         {item ? (
@@ -346,6 +368,16 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         connected={connected}
         onStopAgent={() => setStopAgent(true)}
         onNewSession={worktree && !worktree.removed ? () => startIn(worktree.workspace_id) : undefined}
+        chat={item?.free ? { blocked: moveReason, onMove: () => setMoving(true) } : undefined}
+      />
+      <MoveChatSheet
+        key={`move-${session_id}`}
+        visible={moving && !!item?.free}
+        onClose={() => setMoving(false)}
+        session_id={session_id}
+        hostName={name}
+        connected={connected}
+        onMoved={moved}
       />
       <SessionOptionsSheet
         key={`options-${session_id}`}

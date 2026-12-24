@@ -339,9 +339,9 @@ export class CurrentHost {
     return this.#opened().revertSession(session_id, turn_id, what);
   }
 
-  /** Start a new session from one of a session's turns. Never retried. */
-  async forkSession(session_id: string, turn_id: string, target: ForkTarget): Promise<OpResult<"session.fork">> {
-    return this.#opened().forkSession(session_id, turn_id, target);
+  /** Start a new session from one of a session's turns (a chat's into the worktree `workspace_id`). Never retried. */
+  async forkSession(session_id: string, turn_id: string, target: ForkTarget, workspace_id?: string): Promise<OpResult<"session.fork">> {
+    return this.#opened().forkSession(session_id, turn_id, target, workspace_id);
   }
 
   /**

@@ -503,6 +503,7 @@ export function SessionMenuSheet({
   connected,
   onStopAgent,
   onNewSession,
+  chat,
 }: {
   visible: boolean;
   onClose(): void;
@@ -516,11 +517,14 @@ export function SessionMenuSheet({
   onStopAgent(): void;
   /** Another session in this worktree; absent when nothing new can start there. */
   onNewSession?(): void;
+  /** A chat's own actions; absent for a session in a worktree. `blocked` is why it cannot move now. */
+  chat?: { blocked: string | null; onMove(): void };
 }) {
   const theme = useTheme();
   const [context, setContext] = useState(false);
   const stopNext = useRef(false);
   const newNext = useRef(false);
+  const moveNext = useRef(false);
   const close = () => {
     setContext(false);
     onClose();
@@ -533,6 +537,10 @@ export function SessionMenuSheet({
         if (newNext.current) {
           newNext.current = false;
           onNewSession?.();
+        }
+        if (moveNext.current) {
+          moveNext.current = false;
+          chat?.onMove();
         }
         if (!stopNext.current) return;
         stopNext.current = false;
@@ -574,6 +582,25 @@ export function SessionMenuSheet({
           }}
           testID="session-new-here"
         />
+      ) : null}
+      {chat ? (
+        <>
+          <Button
+            kind="secondary"
+            label={COPY.moveToWorktree}
+            disabled={!!chat.blocked}
+            onPress={() => {
+              moveNext.current = true;
+              close();
+            }}
+            testID="session-move"
+          />
+          {chat.blocked ? (
+            <T variant="callout" color={theme.mut} testID="session-move-blocked">
+              {chat.blocked}
+            </T>
+          ) : null}
+        </>
       ) : null}
       {live ? (
         <Button
