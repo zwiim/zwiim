@@ -1033,7 +1033,8 @@ pub async fn preferred_for_start(
     agent: AgentType,
     request: &OptionsRequest,
 ) -> Result<Option<BTreeMap<String, String>>, ZwiimError> {
-    if request.is_empty() {
+    // A new Claude chat still has its mode to set (`ask_first_start`).
+    if request.is_empty() && agent != AgentType::ClaudeCode {
         return Ok(Some(BTreeMap::new()));
     }
     let Some(name) = agent_name(agent) else {
@@ -1062,7 +1063,34 @@ pub async fn preferred_for_start(
     if let (Some(on), Some(fast)) = (request.fast, Native::of(&catalog).fast) {
         values.insert(fast.id.to_string(), encoded(on).to_string());
     }
+    // A Claude chat asked for no mode is set from the mode it really starts
+    // in (`ask_first_start`), which only the live agent knows: the cached
+    // catalog holds the last chat's. Checked here, applied after spawn.
+    if agent == AgentType::ClaudeCode && request.mode.is_none() {
+        return Ok(None);
+    }
     Ok(Some(values))
+}
+
+/// claude-agent-acp 0.101.0 starts a session in `auto`, where Claude decides
+/// what to ask. Zwiim counts that as Normal too, so a new chat would quietly
+/// stop asking before it edits. A new Claude chat asked for no mode starts on
+/// the agent's first ask-first (`standard`) value, Manual, as before 0.101.0.
+fn ask_first_start(
+    agent: AgentType,
+    options: &[SessionConfigOptionInfo],
+    request: &OptionsRequest,
+) -> Option<(String, String)> {
+    if agent != AgentType::ClaudeCode || request.mode.is_some() {
+        return None;
+    }
+    let native = Native::of(options);
+    let mode = native.mode.as_ref()?;
+    if mode.current_kind() == Some("standard") {
+        return None;
+    }
+    let manual = mode.by_kind("standard")?;
+    Some((mode.id.to_string(), manual.value.clone()))
 }
 
 /// Record the values a new session was started with, so it reads right
@@ -1115,12 +1143,22 @@ pub async fn apply_on_start(
             }
         }
         if std::time::Instant::now() >= deadline {
+            // Nothing was asked for: the chat starts as the agent starts it.
+            if request.is_empty() {
+                return Ok(());
+            }
             return Err(option_unavailable_any(request));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     // Settles before the first prompt, so it runs with the options in effect.
-    apply_live(connections, connection_id, &state, &options, request, None).await
+    apply_live(connections, connection_id, &state, &options, request, None).await?;
+    let agent = state.read().await.agent_type;
+    let now = state.read().await.config_options.clone().unwrap_or_default();
+    match ask_first_start(agent, &now, request) {
+        Some(set) => set_all(connections, connection_id, &state, &[set]).await,
+        None => Ok(()),
+    }
 }
 
 /// Resolve `request` against `options`, the live agent's, and apply it,
@@ -1501,6 +1539,26 @@ pub(crate) mod tests {
         assert_eq!(project(&claude("auto")).mode.unwrap().current, Mode::Normal);
     }
 
+    /// claude-agent-acp 0.101.0 starts in `auto`; a new Claude chat asked for
+    /// no mode goes to Manual, one that asked keeps its pick, and other agents
+    /// start as they start.
+    #[test]
+    fn a_new_claude_chat_starts_asking_first() {
+        let none = OptionsRequest::default();
+        let set = |pairs: &[(&str, &str)]| Some((pairs[0].0.to_string(), pairs[0].1.to_string()));
+        assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("auto"), &none), set(&[("mode", "default")]));
+        assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("default"), &none), None);
+        assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("acceptEdits"), &none), None);
+        for mode in [Mode::Normal, Mode::Plan, Mode::Unattended] {
+            let asked = OptionsRequest {
+                mode: Some(mode),
+                ..Default::default()
+            };
+            assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("auto"), &asked), None, "{mode:?}");
+        }
+        assert_eq!(ask_first_start(AgentType::Codex, &codex("agent", "default"), &none), None);
+    }
+
     #[test]
     fn only_a_plan_switch_is_unenforced_plan_mode() {
         assert!(in_unenforced_plan(&codex("agent", "plan")));
@@ -1763,6 +1821,7 @@ pub(crate) mod tests {
         let start = |model: &str, effort: Option<&str>| OptionsRequest {
             model: Some(model.into()),
             effort: effort.map(str::to_string),
+            mode: Some(Mode::Normal),
             ..Default::default()
         };
         remember_agent_report(&db.conn, "claude_code", &claude("default")).await;
@@ -1796,6 +1855,18 @@ pub(crate) mod tests {
             .unwrap_err();
         assert_eq!(err.code, "option_unavailable");
         assert!(effort_by_model(&db.conn, "codex").await.is_empty());
+        // Asked for no mode, it is checked up front but set live, from the
+        // mode the agent really starts in (`ask_first_start`).
+        let no_mode = OptionsRequest {
+            model: Some("haiku".into()),
+            ..Default::default()
+        };
+        assert_eq!(preferred_for_start(&db.conn, claude_code, &no_mode).await.unwrap(), None);
+        let bad = OptionsRequest {
+            effort: Some("low".into()),
+            ..no_mode
+        };
+        assert!(preferred_for_start(&db.conn, claude_code, &bad).await.is_err());
     }
 
     #[tokio::test]
@@ -1805,6 +1876,7 @@ pub(crate) mod tests {
         let start = |model: &str, fast: bool| OptionsRequest {
             model: Some(model.into()),
             fast: Some(fast),
+            mode: Some(Mode::Normal),
             ..Default::default()
         };
         remember_agent_report(&db.conn, "claude_code", &with_fast(claude("default"), true)).await;

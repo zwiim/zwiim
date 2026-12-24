@@ -1061,7 +1061,14 @@ use serde::{Deserialize, Serialize};
 /// `auto` whether it finishes by itself; on closing: `note` what came of
 /// it): `site` the one signed in to (while
 /// open) or now signed in (on closing), `error` when it could not be.
-pub const PROTOCOL_REVISION: u32 = 68;
+///
+/// 69 (refused `/clear`): Claude Code refuses a typed `/clear`, `/reset` or
+/// `/new`, whose new conversation a reopened chat can't follow. The turn ends
+/// with the error code `turn_failed_clear_unsupported`, the session kept, so a
+/// client can offer a new chat. Older clients show its message. A prompt
+/// refused for a reached usage or spend limit ends the turn the same way,
+/// with `turn_failed_usage_limit` and the agent's own message.
+pub const PROTOCOL_REVISION: u32 = 69;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1537,6 +1544,12 @@ mod tests {
     fn the_browser_downloads_list_is_revision_68() {
         // `browser.downloads.list`.
         const _: () = assert!(PROTOCOL_REVISION >= 68);
+    }
+
+    #[test]
+    fn the_refused_clear_code_is_revision_69() {
+        // `turn_failed_clear_unsupported`.
+        const _: () = assert!(PROTOCOL_REVISION >= 69);
     }
 
     #[test]

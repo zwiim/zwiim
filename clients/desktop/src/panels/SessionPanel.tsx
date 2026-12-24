@@ -88,6 +88,7 @@ import { TypedMentions, useDelegationAgents, useMentionMenu } from "./AgentMenti
 import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
+import { NewChatCard } from "./NewChatCard";
 import { ConnectorsButton } from "./connectors/ConnectorsButton";
 import {
   BackgroundWaiting,
@@ -838,6 +839,8 @@ function OpenSession({
   // The can't-reach card shows in place of the error line, and of the task list's Continue.
   const unreachable = view?.lastError?.code === "agent_unreachable" && canRetry;
   const strip = view && <PlanStrip view={view} onOpenSession={onSessionStarted} />;
+  /** A refused `/clear` offers a new chat with the same agent. */
+  const newChatAgent = summary?.agent ?? null;
   // The agent waits on an answer: its card docks above the composer, in the composer's column.
   const requestCard = view?.pendingRequest && (
     <div className="max-h-[60vh] overflow-y-auto">
@@ -1143,6 +1146,12 @@ function OpenSession({
                 />
               ) : view.lastError.code === "turn_failed_auth_required" ? (
                 <SignInNeededCard key={view.errorSerial} message={view.lastError.message} agent={summary?.agent ?? undefined} />
+              ) : view.lastError.code === "turn_failed_clear_unsupported" ? (
+                <NewChatCard
+                  key={view.errorSerial}
+                  message={view.lastError.message}
+                  onNewChat={newChatAgent && onNewChat ? () => onNewChat(newChatAgent, {}) : undefined}
+                />
               ) : (
                 <p className="text-destructive text-xs" role="alert">
                   {view.lastError.message}

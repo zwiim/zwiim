@@ -160,6 +160,11 @@ pub enum DelegationError {
     /// works.
     #[error("subagent's agent needs you to sign in again")]
     ChildAuthRequired,
+    /// Child's agent refused the prompt for a usage or spend limit (synthesized
+    /// as `usage_limit`). The child's session survives it, so re-delegating
+    /// once the limit resets works.
+    #[error("subagent's agent reached its usage limit")]
+    ChildUsageLimit,
     #[error("subagent ended with unrecognized stop reason: {0}")]
     ChildUnknown(String),
     #[error("canceled: {reason}")]
@@ -301,6 +306,7 @@ impl DelegationOutcome {
             DelegationError::ChildMaxTurnRequests => "child_max_turn_requests",
             DelegationError::ChildEmpty => "child_empty",
             DelegationError::ChildAuthRequired => "child_auth_required",
+            DelegationError::ChildUsageLimit => "child_usage_limit",
             DelegationError::ChildUnknown(_) => "child_unknown",
             DelegationError::Canceled { .. } => "canceled",
             DelegationError::ParentSessionGone => "canceled",
@@ -335,6 +341,7 @@ mod tests {
             ),
             (DelegationError::ChildEmpty, "child_empty"),
             (DelegationError::ChildAuthRequired, "child_auth_required"),
+            (DelegationError::ChildUsageLimit, "child_usage_limit"),
             (
                 DelegationError::ChildUnknown("whatever".into()),
                 "child_unknown",
