@@ -15,7 +15,7 @@ use tracing::{debug, warn};
 
 use crate::commands::folder_links;
 use crate::models::message::ImageData;
-use crate::workspace::zwiim_dir::{create_under, IMAGES, ROOT as ZWIIM_DIR};
+use crate::workspace::zwiim_dir::{create_under, EXCLUDE as ZWIIM_EXCLUDE, IMAGES, ROOT as ZWIIM_DIR};
 
 const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "tif", "tiff", "heic", "heif",
@@ -121,7 +121,7 @@ fn exclude_zwiim(root: &Path) {
     let text = String::from_utf8_lossy(&out.stdout);
     let mut lines = text.lines();
     if let (Some(git_dir), Some(top)) = (lines.next(), lines.next()) {
-        folder_links::append_exclude(Path::new(git_dir), Path::new(top), root, ".zwiim/");
+        folder_links::append_exclude(Path::new(git_dir), Path::new(top), root, ZWIIM_EXCLUDE);
     }
 }
 

@@ -204,7 +204,7 @@ pub async fn save(root: &Path, record: &PlanRecord) -> Result<(), PlanError> {
 async fn write_whole(root: &Path, dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), PlanError> {
     if !tokio::fs::try_exists(dir).await.unwrap_or(false) {
         // Older worktrees and the main checkout have no excluded `.zwiim/` yet.
-        crate::commands::folder_links::add_to_git_exclude(root, ".zwiim/").await;
+        crate::commands::folder_links::add_to_git_exclude(root, zwiim_dir::EXCLUDE).await;
         let rel = dir
             .strip_prefix(root)
             .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;

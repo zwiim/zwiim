@@ -8,6 +8,8 @@ use crate::commands::folder_links;
 
 /// The folder itself, under the worktree.
 pub(crate) const ROOT: &str = ".zwiim";
+/// Its line in the repository's Git exclude file.
+pub(crate) const EXCLUDE: &str = ".zwiim/";
 /// Files the user attached to prompts.
 pub(crate) const ATTACHMENTS: &str = ".zwiim/attachments";
 /// Images agents captured or generated.
@@ -19,7 +21,7 @@ pub(crate) const TASKS: &str = ".zwiim/tasks";
 /// `attachments::store` and `agent_images::save` create the folders lazily
 /// for worktrees made before this existed.
 pub(super) async fn prepare(worktree: &Path) {
-    folder_links::add_to_git_exclude(worktree, ".zwiim/").await;
+    folder_links::add_to_git_exclude(worktree, EXCLUDE).await;
     for dir in [ATTACHMENTS, IMAGES] {
         if let Err(e) = tokio::fs::create_dir_all(worktree.join(dir)).await {
             tracing::warn!("[worktree] could not create {dir} in {}: {e}", worktree.display());

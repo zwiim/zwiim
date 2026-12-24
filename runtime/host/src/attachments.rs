@@ -149,7 +149,7 @@ pub async fn store(root: &Path, name: &str, bytes: &[u8]) -> Result<Stored, Zwii
         let _ = tokio::fs::remove_dir_all(&dir).await;
         return Err(io_err(e));
     }
-    crate::commands::folder_links::add_to_git_exclude(root, ".zwiim/").await;
+    crate::commands::folder_links::add_to_git_exclude(root, crate::workspace::zwiim_dir::EXCLUDE).await;
     Ok(Stored {
         attachment_id: id,
         mime_type: mime_for(&name),
