@@ -75,7 +75,9 @@ export function SegmentedControl<T extends string>({
       role="radiogroup"
       aria-label={label}
       className={cn(
-        "bg-secondary max-w-full min-w-0 items-center gap-0.5 rounded-control p-0.5",
+        // Light: an outlined track under a white, outlined chip, so the choice reads on any surface (the
+        // sidebar, a card, the page) and the other options keep their contrast. Dark keeps its own look.
+        "bg-secondary ring-border dark:ring-0 max-w-full min-w-0 items-center gap-0.5 rounded-control p-0.5 ring-1 ring-inset",
         stretch ? "flex w-full" : "inline-flex",
         size === "sm" ? "h-7" : "h-8",
       )}
@@ -101,7 +103,7 @@ export function SegmentedControl<T extends string>({
               "inline-flex items-center gap-1.5 rounded-control whitespace-nowrap transition-[background-color,color,box-shadow] duration-120 ease-std [&_svg]:size-4 [&_svg]:shrink-0",
               size === "sm" ? "h-6 px-2.5 text-xs" : "text-ui h-7 px-3",
               o.value === value
-                ? "bg-background text-foreground shadow-sm"
+                ? "bg-popover dark:bg-background ring-border dark:ring-0 text-foreground shadow-sm ring-1"
                 : "text-muted-foreground",
               o.disabled
                 ? "cursor-not-allowed opacity-50"
