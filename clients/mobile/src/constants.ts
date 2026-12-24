@@ -40,6 +40,7 @@ export const COPY = {
   noWorkspaces: "No workspaces yet",
   notConnected: "Not connected to the host",
   noUncommitted: "No uncommitted changes",
+  pickWorktree: "Pick a worktree",
   reconnecting: "Reconnecting…",
   rename: "Rename",
   resetToHere: "Reset to here",

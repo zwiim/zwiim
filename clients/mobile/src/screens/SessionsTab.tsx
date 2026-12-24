@@ -1,29 +1,28 @@
 // The Sessions tab (DESIGN.md, Screen 4): every session of the host, what
 // waits for the user first. NEEDS YOU rows open the request sheet; WORKING
-// and RECENT rows open the session; `+` starts a new one.
+// and RECENT rows open the session; the start row at the top starts a new one.
 // Everything follows the host's feed and each live session's stream, so it
 // updates without a refresh and rebuilds itself after a reconnect.
 
 import { memo, useCallback, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { supportsFreeSessions } from "@zwiim/sdk";
 import { useCurrentHost, useHostState, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import { elapsed, requestTitle, sessionLook, sessionMeta, sessionPlace, sessionSections, waitingIn, type SessionItem } from "../sessions/model";
-import { requestKey, sessionsSummary, type Waiting } from "../sessions/queue";
+import { requestKey, type Waiting } from "../sessions/queue";
+import { filesTarget, startRowSub } from "../sessions/start";
 import { currentHost } from "../services";
 import {
-  Button,
-  EmptyState,
   NeedsYouRow,
   SectionHeader,
   Segmented,
   SessionRow,
+  StartRow,
   T,
   type DotState,
 } from "../ui/components";
-import { Icon, Plus } from "../ui/icons";
-import { space, TAP } from "../ui/tokens";
+import { space } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { ConnectingPlaceholder, HostFrame, useHostName } from "./HostFrame";
 import { QueueSheet, ReviewBar } from "./QueueSheet";
@@ -88,6 +87,9 @@ export function SessionsTab() {
   const now = useNow(sections.needsYou.length > 0 || sections.working.length > 0);
   const open = useCallback((session_id: string) => nav.navigate("Session", { session_id }), [nav]);
   const create = () => (inChats ? nav.navigate("NewSession", { chat: true }) : nav.navigate("NewSession"));
+  // Where the start row's New session would start: the same default as New session's own.
+  const { workspaceId } = useCurrentHost();
+  const startsIn = filesTarget(state.workspaces, workspaceId, state.sessionsByWorkspace);
   // The request whose sheet is open, by key, so it closes once the host resolves it.
   const [reviewing, setReviewing] = useState<string | null>(null);
   const waiting = everyone.needsYou as Waiting[];
@@ -115,13 +117,13 @@ export function SessionsTab() {
   let body;
   if (!sections.loaded) body = <ConnectingPlaceholder />;
   else if (!sections.needsYou.length && !sections.working.length && !sections.recent.length) {
+    // The start row above is the one way to create: this only says what is here.
     body = (
-      <EmptyState
-        glyph="●"
-        title={inChats ? "No chats yet" : "No sessions yet"}
-        body={inChats ? COPY.chatSub : `Sessions you start in Zwiim on ${name} show up here.`}
-        action={<Button label={inChats ? COPY.newChat : COPY.newSession} onPress={create} testID="sessions-new-empty" />}
-      />
+      <T color={theme.mut} style={styles.none} testID="sessions-empty">
+        {inChats
+          ? "No chats yet. Ask anything here, then move a chat into a worktree when it should work on a project."
+          : `No sessions yet. Sessions you start in Zwiim on ${name} show up here.`}
+      </T>
     );
   } else {
     body = (
@@ -162,17 +164,9 @@ export function SessionsTab() {
       </>
     );
   }
-  const accessory = (
-    <Pressable accessibilityRole="button" accessibilityLabel={inChats ? COPY.newChat : COPY.newSession} onPress={create} style={styles.add} testID="sessions-new">
-      <Icon icon={Plus} color={theme.fg} size={24} />
-    </Pressable>
-  );
   return (
     <View style={styles.page}>
       <HostFrame
-        title={COPY.tabSessions}
-        subtitle={sessionsSummary(sections)}
-        accessory={accessory}
         bottomExtra={showBar ? barHeight + space.sm : 0}
       >
         {hasChats && sections.loaded ? (
@@ -189,6 +183,14 @@ export function SessionsTab() {
               testID="sessions-view"
             />
           </View>
+        ) : null}
+        {sections.loaded ? (
+          <StartRow
+            title={inChats ? COPY.newChat : COPY.newSession}
+            sub={startRowSub(startsIn, shownView)}
+            onPress={create}
+            testID="sessions-new"
+          />
         ) : null}
         {body}
         {sheetItem ? (
@@ -220,5 +222,5 @@ const styles = StyleSheet.create({
   page: { flex: 1 },
   more: { paddingHorizontal: space.lg, paddingTop: space.sm },
   switch: { paddingHorizontal: space.lg, paddingTop: space.sm },
-  add: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
+  none: { paddingHorizontal: space.lg, paddingTop: space.lg },
 });

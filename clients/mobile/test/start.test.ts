@@ -14,6 +14,7 @@ import {
   startError,
   startOptions,
   startParams,
+  startRowSub,
   startTarget,
   type StartTarget,
 } from "../src/sessions/start";
@@ -87,6 +88,28 @@ describe("a first prompt with files", () => {
     expect(startError(new ZwiimClientError("attachment_not_found", "gone", 404), "Mac", null)).toBe(
       "An attachment is no longer available. Attach it again.",
     );
+  });
+});
+
+describe("the start row's line under its title", () => {
+  it("names where New session would start", () => {
+    expect(startRowSub(ready("fix"), "workspaces")).toBe("in zwiim · fix-auth");
+    expect(startRowSub(startTarget(LIST, "zwiim"), "workspaces")).toBe("in zwiim · new worktree");
+  });
+
+  it("asks to pick a worktree when there is none to start in", () => {
+    expect(startRowSub(startTarget([], null), "workspaces")).toBe("Pick a worktree");
+    expect(startRowSub(startTarget(LIST, "old"), "workspaces")).toBe("Pick a worktree");
+    expect(startRowSub(startTarget(null, null), "workspaces")).toBe("Pick a worktree");
+  });
+
+  it("says what a chat is in Chats, whatever worktree there is", () => {
+    expect(startRowSub(ready("fix"), "chats")).toBe("No project needed. Move it into a worktree any time.");
+    expect(startRowSub(startTarget([], null), "chats")).toBe("No project needed. Move it into a worktree any time.");
+  });
+
+  it("follows the same default as New session's own", () => {
+    expect(startRowSub(filesTarget(LIST, null), "workspaces")).toBe("in zwiim · fix-auth");
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentRequest } from "@zwiim/sdk";
 import { requestTitle, type SessionItem } from "../src/sessions/model";
-import { queueView, requestKey as key, reviewBarText, sessionsSummary, syncQueue, withNext, type Waiting } from "../src/sessions/queue";
+import { queueView, requestKey as key, reviewBarText, syncQueue, withNext, type Waiting } from "../src/sessions/queue";
 
 function item(session_id: string, request: AgentRequest | null = null): SessionItem {
   return {
@@ -26,15 +26,6 @@ const a = item("a");
 const b = item("b");
 const c = item("c");
 const d = item("d");
-
-describe("sessionsSummary", () => {
-  it("says what works and what waits, leaving out zeros", () => {
-    expect(sessionsSummary({ working: [a, b], needsYou: [c] })).toBe("2 working · 1 waiting on you");
-    expect(sessionsSummary({ working: [a], needsYou: [] })).toBe("1 working");
-    expect(sessionsSummary({ working: [], needsYou: [c, d] })).toBe("2 waiting on you");
-    expect(sessionsSummary({ working: [], needsYou: [] })).toBeNull();
-  });
-});
 
 describe("withNext", () => {
   it("adds · next only while more wait", () => {

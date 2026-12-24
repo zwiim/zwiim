@@ -21,7 +21,8 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText, currentWorkspace, workspaceLabel } from "../host/workspace";
-import { notConnectedText } from "../constants";
+import type { SessionsView } from "../platform/capabilities";
+import { COPY, notConnectedText } from "../constants";
 
 /** Where a new session would run. */
 export type StartTarget =
@@ -50,6 +51,12 @@ export function startTarget(workspaces: readonly WorkspaceInfo[] | null, chosen:
   }
   const w = currentWorkspace(workspaces, null) ?? workspaces.find((x) => !x.removed && x.kind === "root");
   return w ? liveTarget(workspaces, w) : { kind: "none" };
+}
+
+/** What the Sessions tab's start row says under its title: where New session would start, or what a chat is. */
+export function startRowSub(target: StartTarget, view: SessionsView): string {
+  if (view === "chats") return COPY.chatSub;
+  return target.kind === "ready" || target.kind === "new_worktree" ? `in ${target.label}` : COPY.pickWorktree;
 }
 
 /**

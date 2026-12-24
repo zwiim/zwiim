@@ -201,6 +201,9 @@ export const TAP = 44;
 /** Room added above and below a text link in a header, so it is as easy to hit as a TAP-high row. */
 export const HIT_SLOP_LINK = { top: 11, bottom: 11 } as const;
 
+/** The start row at the top of the Sessions tab's lists: its round icon well and the well's accent tint. */
+export const startRow = { well: 36, wellAlpha: 0.12 } as const;
+
 /** A segmented switch (DESIGN.md, Screen 4): a `surface` track, the chosen segment `raised`. */
 export const segmented = { height: 36, inset: 2 } as const;
 
