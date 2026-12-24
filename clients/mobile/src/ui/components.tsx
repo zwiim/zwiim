@@ -894,7 +894,7 @@ const styles = StyleSheet.create({
   },
   startRow: {
     minHeight: ROW_MIN_HEIGHT,
-    marginHorizontal: space.md,
+    marginHorizontal: space.lg,
     marginTop: space.md,
     paddingHorizontal: space.md,
     paddingVertical: 11,
