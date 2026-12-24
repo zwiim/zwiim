@@ -3648,6 +3648,7 @@ async fn worktree_create_diff_and_guarded_removal() {
             "base_branch",
             "base_commit",
             "branch",
+            "checkout_kept",
             "display_path",
             "fetch",
             "is_git_repo",
@@ -3922,6 +3923,7 @@ async fn worktree_create_diff_and_guarded_removal() {
             "branch": branch,
             "branch_deleted": false,
             "branch_kept_reason": null,
+            "checkout_kept": false,
         })
     );
     assert!(!terminal_ids(h.ok("terminal.list", json!({})).await).contains(&tid));

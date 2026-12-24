@@ -82,6 +82,8 @@ pub struct WorkspaceInfo {
     pub base_commit: Option<String>,
     /// A removed worktree: its sessions are readable, nothing runs in it.
     pub removed: bool,
+    /// A removed worktree that was hidden: its checkout is still on disk.
+    pub checkout_kept: bool,
     /// Roots only: `~` or `~/Projects/zwiim` when inside the host user's
     /// home, else `None`. Presentation only; never a host path.
     pub display_path: Option<String>,
@@ -386,6 +388,7 @@ fn to_info(
     WorkspaceInfo {
         display_path,
         removed: is_removed_worktree(&row),
+        checkout_kept: is_hidden_worktree(&row),
         workspace_id: row.workspace_id.unwrap_or_default(),
         name: row.name,
         alias: row.alias,
@@ -415,7 +418,8 @@ pub fn workspace_for_dir(workspaces: &[WorkspaceInfo], dir: &str) -> Option<Stri
 }
 
 /// Every user-facing workspace the host knows: the live ones, plus removed
-/// worktrees of a live root that still hold sessions to read.
+/// worktrees of a live root that still hold sessions to read or were hidden
+/// (their checkout kept).
 pub async fn list(conn: &DatabaseConnection) -> Result<Vec<WorkspaceInfo>, AppCommandError> {
     let live = folder::Entity::find()
         .filter(folder::Column::Kind.eq(FolderKind::Regular))
@@ -460,7 +464,7 @@ pub async fn list(conn: &DatabaseConnection) -> Result<Vec<WorkspaceInfo>, AppCo
     rows.extend(
         removed_rows
             .into_iter()
-            .filter(|r| with_sessions.contains(&r.id)),
+            .filter(|r| with_sessions.contains(&r.id) || is_hidden_worktree(r)),
     );
     rows.sort_by_key(|r| r.id);
     let gits = futures::future::join_all(rows.iter().map(live_git)).await;
@@ -2197,6 +2201,7 @@ mod tests {
                 "base_branch",
                 "base_commit",
                 "branch",
+                "checkout_kept",
                 "display_path",
                 "is_git_repo",
                 "kind",
@@ -4038,6 +4043,47 @@ mod tests {
         assert_eq!(err.code, "invalid_input");
         assert_eq!(err.message, "This worktree is already archived");
         assert!(Path::new(&wt.path).exists());
+    }
+
+    #[tokio::test]
+    async fn a_hidden_worktree_is_listed_without_sessions() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+
+        let listed = list(&db.conn).await.unwrap();
+        let hidden = listed
+            .iter()
+            .find(|w| w.workspace_id == wt.workspace_id)
+            .expect("listed");
+        assert!(hidden.removed && hidden.checkout_kept);
+        assert!(!hidden.is_git_repo && hidden.branch.is_none());
+        assert!(!listed[0].checkout_kept);
+
+        // Deleted for good, with no sessions, it leaves the list.
+        delete(&db, &wt.workspace_id, false).await.expect("deleted");
+        let listed = list(&db.conn).await.unwrap();
+        assert!(listed.iter().all(|w| w.workspace_id != wt.workspace_id));
+    }
+
+    #[tokio::test]
+    async fn a_deleted_worktree_without_sessions_is_not_listed() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        delete(&db, &wt.workspace_id, false).await.expect("deleted");
+
+        let listed = list(&db.conn).await.unwrap();
+        assert!(listed.iter().all(|w| w.workspace_id != wt.workspace_id));
     }
 
     #[cfg(unix)]

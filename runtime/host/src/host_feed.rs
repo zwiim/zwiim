@@ -2195,6 +2195,8 @@ mod tests {
             .iter()
             .any(|s| s.session_id == sid && s.workspace_id.as_deref() == Some(&wt.workspace_id)));
 
+        // Converging follows the checkout leaving the disk.
+        std::fs::remove_dir_all(&wt.path).unwrap();
         converge_removed_worktree_folder(
             &f.state.db,
             &f.state.emitter,
