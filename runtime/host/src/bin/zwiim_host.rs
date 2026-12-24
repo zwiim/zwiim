@@ -335,6 +335,7 @@ async fn async_main() -> Exit {
     zwiim_host::logging::init::apply_persisted_level(&db.conn).await;
     zwiim_host::settings::apply_terminal_scrollback(&db.conn).await;
     zwiim_host::settings::migrate_default_mode(&db.conn).await;
+    zwiim_host::session_options::forget_mistagged_grok_efforts(&db.conn).await;
 
     // Mint (first boot) or load the persistent host identity.
     let host_id = match zwiim_host::identity::host::ensure_host_id(&db.conn).await {

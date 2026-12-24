@@ -600,6 +600,24 @@ async fn model_efforts(db: &DatabaseConnection, agent: &str) -> ModelEfforts {
     read_json(db, &model_effort_key(agent)).await.unwrap_or_default()
 }
 
+/// Set once Grok's mistagged model efforts are forgotten.
+const GROK_EFFORTS_CLEANED_KEY: &str = "zwiim.agent_model_effort_cleaned:grok";
+
+/// Before revision 70 Grok's synthesized effort was tagged `mode`, so every
+/// Grok model that ran was saved as offering no effort. Forget those once, at
+/// Host start, so each is learned again; entries saved since are kept.
+pub async fn forget_mistagged_grok_efforts(db: &DatabaseConnection) {
+    if app_metadata_service::get_value(db, GROK_EFFORTS_CLEANED_KEY).await.ok().flatten().is_some() {
+        return;
+    }
+    let mut efforts = model_efforts(db, "grok").await;
+    efforts.retain(|_, effort| effort.is_some());
+    write_json(db, &model_effort_key("grok"), &efforts).await;
+    if let Err(e) = app_metadata_service::upsert_value(db, GROK_EFFORTS_CLEANED_KEY, "true").await {
+        tracing::warn!(error = %e, "[zwiim] could not record Grok's efforts as cleaned");
+    }
+}
+
 /// The effort a new session of `agent` can choose on each model that has run
 /// here (`None`: that model offers no effort).
 pub async fn effort_by_model(db: &DatabaseConnection, agent: &str) -> BTreeMap<String, Option<ChoiceOption>> {
@@ -1667,6 +1685,26 @@ pub(crate) mod tests {
         let _config = configured_start_for_test("codex", "retired");
         assert_eq!(for_new_session(&db.conn, "codex").await.unwrap().modes.unwrap().current, "workspace-write");
         assert_eq!(predicted_start(&db.conn, "codex").await, None);
+    }
+
+    /// Grok's effort was tagged `mode` before revision 70, so every Grok model
+    /// was learned as having none. Those are forgotten once, to be learned again.
+    #[tokio::test]
+    async fn grok_efforts_learned_while_mistagged_are_forgotten_once() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let effort = select("reasoning_effort", "thought_level", "high", vec![value("low", "Low", None), value("high", "High", None)]);
+        let saved: ModelEfforts = [("grok-4.5".to_string(), None), ("grok-5".to_string(), Some(effort))].into();
+        write_json(&db.conn, &model_effort_key("grok"), &saved).await;
+        forget_mistagged_grok_efforts(&db.conn).await;
+        let listed = effort_by_model(&db.conn, "grok").await;
+        assert!(!listed.contains_key("grok-4.5"), "{listed:?}");
+        assert!(listed.get("grok-5").unwrap().is_some());
+        // Once only: a model since learned without effort keeps that.
+        let mut now = model_efforts(&db.conn, "grok").await;
+        now.insert("grok-mini".into(), None);
+        write_json(&db.conn, &model_effort_key("grok"), &now).await;
+        forget_mistagged_grok_efforts(&db.conn).await;
+        assert_eq!(effort_by_model(&db.conn, "grok").await.get("grok-mini"), Some(&None));
     }
 
     #[test]
