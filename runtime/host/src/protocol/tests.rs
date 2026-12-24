@@ -5948,6 +5948,7 @@ async fn acp_modes_are_set_through_session_mode() {
         let mut s = st.write().await;
         s.config_options = None;
         s.modes = Some(crate::session_options::tests::gemini("default"));
+        s.selectors_ready = true;
     }
     let read = h.ok("session.options", json!({"session_id": sid})).await;
     assert_eq!(read["options"]["modes"]["current"], "default");

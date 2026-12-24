@@ -347,9 +347,20 @@ pub(crate) fn native_options(
     options
 }
 
-/// What a live session `s` offers: [`native_options`] of its state.
+/// What a live session `s` offers: [`native_options`] of its state. Its
+/// session modes count only once the handshake is done (`selectors_ready`):
+/// agents send them before their config options, whose `mode` option wins.
 pub(crate) fn native_of(s: &crate::acp::SessionState) -> Vec<SessionConfigOptionInfo> {
-    native_options(s.config_options.as_deref(), s.modes.as_ref())
+    native_options(s.config_options.as_deref(), s.modes.as_ref().filter(|_| s.selectors_ready))
+}
+
+/// Whether a live session with these fields has options to show.
+pub(crate) fn has_options(
+    config: Option<&[SessionConfigOptionInfo]>,
+    modes: Option<&SessionModeStateInfo>,
+    selectors_ready: bool,
+) -> bool {
+    config.is_some() || (modes.is_some() && selectors_ready)
 }
 
 /// Takes [`ACP_MODE_ID`] out of start or respawn values: it is the session
@@ -941,7 +952,7 @@ async fn live_options(
     let connection_id = crate::session::connection_for(connections, row).await?;
     let state = connections.get_state(&connection_id).await?;
     let s = state.read().await;
-    (s.config_options.is_some() || s.modes.is_some()).then(|| native_of(&s))
+    has_options(s.config_options.as_deref(), s.modes.as_ref(), s.selectors_ready).then(|| native_of(&s))
 }
 
 /// Apply `request` to session `row` between turns. With an agent attached the
@@ -1345,6 +1356,7 @@ pub fn spawn_tracker(state: Arc<AppState>) {
                 AcpEvent::SessionConfigOptions { .. }
                     | AcpEvent::SessionModes { .. }
                     | AcpEvent::ModeChanged { .. }
+                    | AcpEvent::SelectorsReady
                     | AcpEvent::ConversationLinked { .. }
             ) {
                 track(&state, &envelope.connection_id).await;
@@ -1401,6 +1413,13 @@ fn merge_catalog(
             .flatten()
             .filter(|k| !reported.iter().any(|r| r.id == k.id)),
     );
+    // A session-mode select kept from before the agent's real `mode` option.
+    let real_mode = catalog
+        .iter()
+        .any(|o| o.id != ACP_MODE_ID && o.category.as_deref() == Some(MODE_CATEGORY));
+    if real_mode {
+        catalog.retain(|o| o.id != ACP_MODE_ID);
+    }
     catalog
 }
 
@@ -1942,6 +1961,16 @@ pub(crate) mod tests {
         let p = project(&catalog);
         assert_eq!(p.effort.unwrap().current, "high");
         assert_eq!(p.model.unwrap().current, "haiku");
+    }
+
+    #[test]
+    fn a_real_mode_option_drops_a_kept_acp_mode_select() {
+        let polluted = native_options(None, Some(&gemini("default")));
+        let catalog = merge_catalog(Some(polluted), &claude("default"));
+        assert!(catalog.iter().all(|o| o.id != ACP_MODE_ID));
+        // An agent with only session modes keeps its own.
+        let gemini_only = merge_catalog(None, &native_options(None, Some(&gemini("yolo"))));
+        assert!(gemini_only.iter().any(|o| o.id == ACP_MODE_ID));
     }
 
     #[test]

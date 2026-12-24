@@ -670,12 +670,13 @@ pub fn project_snapshot(s: &LiveSessionSnapshot, root: Option<&str>) -> Value {
             s.pending_connector_approvals.first(),
             root,
         ),
-        "options": (s.config_options.is_some() || s.modes.is_some()).then(|| {
-            crate::session_options::project(&crate::session_options::native_options(
-                s.config_options.as_deref(),
-                s.modes.as_ref(),
-            ))
-        }),
+        "options": crate::session_options::has_options(s.config_options.as_deref(), s.modes.as_ref(), s.selectors_ready)
+            .then(|| {
+                crate::session_options::project(&crate::session_options::native_options(
+                    s.config_options.as_deref(),
+                    s.modes.as_ref().filter(|_| s.selectors_ready),
+                ))
+            }),
         "pending_user_message": s.pending_user_message.as_ref().map(|m| pending_user_message(m, root)),
         "last_error": s.last_error.as_ref().map(|e| json!({
             "message": scrub(&e.message),
@@ -2223,6 +2224,9 @@ pub(crate) mod tests {
         .is_none());
         let mut state = SessionState::new("c".to_string(), AgentType::Gemini, None, "w".to_string(), None);
         state.apply_event(&AcpEvent::SessionModes { modes: gemini("yolo") });
+        // Not before the handshake ends: config options may still come.
+        assert_eq!(project_snapshot(&state.to_snapshot(), None)["options"], Value::Null);
+        state.apply_event(&AcpEvent::SelectorsReady);
         let snap = project_snapshot(&state.to_snapshot(), None);
         assert_eq!(snap["options"]["modes"]["values"].as_array().unwrap().len(), 3);
         assert_eq!(snap["options"]["modes"]["current"], "yolo");

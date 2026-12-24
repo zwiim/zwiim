@@ -1216,12 +1216,14 @@ impl SessionState {
             AcpEvent::SessionConfigOptions { .. } => derived.push(self.native_options()),
             // Session modes are the mode list only without a `mode` config
             // option (Claude and Codex send both; the config option wins).
-            AcpEvent::SessionModes { .. } | AcpEvent::ModeChanged { .. } => {
+            // Counted only once the handshake is done: agents send their
+            // session modes before their config options.
+            AcpEvent::SessionModes { .. } | AcpEvent::ModeChanged { .. } | AcpEvent::SelectorsReady => {
                 let has_mode_option = self
                     .config_options
                     .as_deref()
                     .is_some_and(|o| o.iter().any(|o| o.category.as_deref() == Some("mode")));
-                if !has_mode_option && self.modes.is_some() {
+                if self.selectors_ready && !has_mode_option && self.modes.is_some() {
                     derived.push(self.native_options());
                 }
             }
@@ -5810,12 +5812,32 @@ mod tests {
             [AcpEvent::NativeOptions { options }] => project(options).modes.unwrap().current,
             other => panic!("expected one NativeOptions, got {other:?}"),
         };
-        let derived = feed(&mut s, AcpEvent::SessionModes { modes: gemini("default") });
+        // Before the handshake ends nothing is shown: the config options may still come.
+        assert!(feed(&mut s, AcpEvent::SessionModes { modes: gemini("default") }).is_empty());
+        let derived = feed(&mut s, AcpEvent::SelectorsReady);
         assert_eq!(current(&derived), "default");
         let derived = feed(&mut s, AcpEvent::ModeChanged { mode_id: "yolo".into() });
         assert_eq!(current(&derived), "yolo");
         s.config_options = Some(claude("default"));
         assert!(feed(&mut s, AcpEvent::ModeChanged { mode_id: "default".into() }).is_empty());
+    }
+
+    /// claude-agent-acp sends its ACP session modes before its config options:
+    /// in between, Zwiim must not take the session modes for its mode list.
+    #[test]
+    fn session_modes_before_config_options_build_no_mode_list() {
+        use crate::session_options::tests::{claude, gemini};
+        use crate::session_options::{native_of, ACP_MODE_ID};
+        let mut s = SessionState::new("conn-claude".to_string(), AgentType::ClaudeCode, None, "win-test".to_string(), None);
+        assert!(feed(&mut s, AcpEvent::SessionModes { modes: gemini("default") }).is_empty());
+        assert!(native_of(&s).is_empty());
+        let derived = feed(&mut s, AcpEvent::SessionConfigOptions { config_options: claude("default") });
+        match derived.as_slice() {
+            [AcpEvent::NativeOptions { options }] => assert!(options.iter().all(|o| o.id != ACP_MODE_ID)),
+            other => panic!("expected one NativeOptions, got {other:?}"),
+        }
+        assert!(feed(&mut s, AcpEvent::SelectorsReady).is_empty());
+        assert!(native_of(&s).iter().all(|o| o.id != ACP_MODE_ID));
     }
 
     #[test]
