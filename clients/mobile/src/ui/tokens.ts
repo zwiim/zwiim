@@ -201,6 +201,9 @@ export const TAP = 44;
 /** Room added above and below a text link in a header, so it is as easy to hit as a TAP-high row. */
 export const HIT_SLOP_LINK = { top: 11, bottom: 11 } as const;
 
+/** A segmented switch (DESIGN.md, Screen 4): a `surface` track, the chosen segment `raised`. */
+export const segmented = { height: 36, inset: 2 } as const;
+
 /** The session's side button (DESIGN.md, Screen 5): a pill on the right edge, rounded on the left. */
 export const sideButton = { width: TAP, radius: 18 } as const;
 

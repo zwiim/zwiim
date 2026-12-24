@@ -212,6 +212,19 @@ export function sessionSections(
   };
 }
 
+/**
+ * Where a session is, for a mono line. In Chats a chat is in no place: only a chat that moved says where.
+ */
+export function sessionPlace(item: SessionItem, inChats: boolean): string | null {
+  return inChats && item.free && !item.movedTo ? null : item.workspace;
+}
+
+/** A row's mono meta: agent · workspace · what it is doing or its state. */
+export function sessionMeta(item: SessionItem, inChats = false): string {
+  const doing = item.state === "working" ? (item.activity ?? "working") : sessionLook(item.state).label;
+  return [item.agent, sessionPlace(item, inChats), doing].filter(Boolean).join(" · ");
+}
+
 /** Requests pending across the host: the Sessions tab's badge. */
 export function pendingCount(state: Pick<HostState, "sessions">): number {
   let n = 0;

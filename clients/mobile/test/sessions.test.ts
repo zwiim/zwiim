@@ -15,6 +15,7 @@ import {
   requestTitle,
   respondError,
   sessionItem,
+  sessionMeta,
   sessionSections,
   waitingIn,
   sessionState,
@@ -285,6 +286,21 @@ describe("sessionSections", () => {
       expect(waitingIn(waiting, "workspaces")).toBe(1);
       expect(waitingIn([], "chats")).toBe(0);
     });
+  });
+
+  it("drops a chat's place from its row in Chats, but not where it moved to", () => {
+    const moved_to = { session_id: "n1", workspace_id: "w1", title: null };
+    const state = {
+      workspaces: [workspace("w1", "site")],
+      sessionsByWorkspace: { w1: [summary("in-site")] },
+      freeSessions: [summary("plain", { workspace_id: null }), summary("gone", { workspace_id: null, moved_to })],
+      sessions: {},
+    };
+    const meta = (id: string, inChats: boolean) => sessionMeta(sessionItem(state, id)!, inChats);
+    expect(meta("plain", true)).toBe("claude_code · turn finished");
+    expect(meta("plain", false)).toBe("claude_code · no workspace · turn finished");
+    expect(meta("gone", true)).toBe("claude_code · moved to site · main · turn finished");
+    expect(meta("in-site", false)).toBe("claude_code · site · main · turn finished");
   });
 
   it("counts a chat once, however it is listed", () => {

@@ -6,9 +6,10 @@
 
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import { supportsFreeSessions } from "@zwiim/sdk";
 import { useCurrentHost, useHostState, useNow } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
-import { elapsed, requestTitle, sessionLook, sessionSections, type SessionItem } from "../sessions/model";
+import { elapsed, requestTitle, sessionLook, sessionMeta, sessionPlace, sessionSections, waitingIn, type SessionItem } from "../sessions/model";
 import { requestKey, sessionsSummary, type Waiting } from "../sessions/queue";
 import { currentHost } from "../services";
 import {
@@ -16,6 +17,7 @@ import {
   EmptyState,
   NeedsYouRow,
   SectionHeader,
+  Segmented,
   SessionRow,
   T,
   type DotState,
@@ -27,12 +29,6 @@ import { ConnectingPlaceholder, HostFrame, useHostName } from "./HostFrame";
 import { QueueSheet, ReviewBar } from "./QueueSheet";
 import { RequestSheet } from "./requests";
 import { COPY } from "../constants";
-
-/** A row's mono meta: agent · workspace · what it is doing or its state. */
-export function sessionMeta(item: SessionItem): string {
-  const doing = item.state === "working" ? (item.activity ?? "working") : sessionLook(item.state).label;
-  return [item.agent, item.workspace, doing].filter(Boolean).join(" · ");
-}
 
 /**
  * One session's row, drawn again only when what it shows changes: the tab
@@ -75,16 +71,26 @@ export function SessionsTab() {
   const nav = useRootNavigation();
   const name = useHostName();
   const state = useHostState();
-  const sections = useMemo(
+  const { view: connection, sessionsView } = useCurrentHost();
+  // Chats and workspaces' sessions have a switch each only on a Host that has chats; an older one lists what it has.
+  const hasChats = supportsFreeSessions(connection?.compat ?? null);
+  const shownView = hasChats ? sessionsView : "workspaces";
+  const inChats = shownView === "chats";
+  // What waits is counted across both views: the review bar and the queue are for everything that needs you.
+  const everyone = useMemo(
     () => sessionSections(state, currentHost.requestSeenAt),
     [state.workspaces, state.sessionsByWorkspace, state.freeSessions, state.sessions],
   );
+  const sections = useMemo(
+    () => (hasChats ? sessionSections(state, currentHost.requestSeenAt, shownView) : everyone),
+    [everyone, hasChats, shownView],
+  );
   const now = useNow(sections.needsYou.length > 0 || sections.working.length > 0);
   const open = useCallback((session_id: string) => nav.navigate("Session", { session_id }), [nav]);
-  const create = () => nav.navigate("NewSession");
+  const create = () => (inChats ? nav.navigate("NewSession", { chat: true }) : nav.navigate("NewSession"));
   // The request whose sheet is open, by key, so it closes once the host resolves it.
   const [reviewing, setReviewing] = useState<string | null>(null);
-  const waiting = sections.needsYou as Waiting[];
+  const waiting = everyone.needsYou as Waiting[];
   const shown = waiting.find((i) => requestKey(i) === reviewing) ?? null;
   const lastShown = useRef<Waiting | null>(null);
   if (shown) lastShown.current = shown;
@@ -99,7 +105,7 @@ export function SessionsTab() {
       key={item.session_id}
       session_id={item.session_id}
       title={item.title}
-      meta={sessionMeta(item)}
+      meta={sessionMeta(item, inChats)}
       dot={sessionLook(item.state).dot}
       time={time}
       onOpen={open}
@@ -112,9 +118,9 @@ export function SessionsTab() {
     body = (
       <EmptyState
         glyph="●"
-        title="No sessions yet"
-        body={`Sessions you start in Zwiim on ${name} show up here.`}
-        action={<Button label={COPY.newSession} onPress={create} testID="sessions-new-empty" />}
+        title={inChats ? "No chats yet" : "No sessions yet"}
+        body={inChats ? COPY.chatSub : `Sessions you start in Zwiim on ${name} show up here.`}
+        action={<Button label={inChats ? COPY.newChat : COPY.newSession} onPress={create} testID="sessions-new-empty" />}
       />
     );
   } else {
@@ -129,7 +135,7 @@ export function SessionsTab() {
                 testID={`request-${item.session_id}`}
                 title={item.title}
                 ask={requestTitle(item.request)}
-                where={item.workspace}
+                where={sessionPlace(item, inChats)}
                 wait={item.waitingSince ? elapsed(item.waitingSince, now) : "now"}
                 onPress={() => setReviewing(requestKey(item))}
               />
@@ -157,7 +163,7 @@ export function SessionsTab() {
     );
   }
   const accessory = (
-    <Pressable accessibilityRole="button" accessibilityLabel={COPY.newSession} onPress={create} style={styles.add} testID="sessions-new">
+    <Pressable accessibilityRole="button" accessibilityLabel={inChats ? COPY.newChat : COPY.newSession} onPress={create} style={styles.add} testID="sessions-new">
       <Icon icon={Plus} color={theme.fg} size={24} />
     </Pressable>
   );
@@ -169,6 +175,21 @@ export function SessionsTab() {
         accessory={accessory}
         bottomExtra={showBar ? barHeight + space.sm : 0}
       >
+        {hasChats && sections.loaded ? (
+          <View style={styles.switch}>
+            <Segmented
+              label="Show"
+              value={shownView}
+              onChange={(v) => currentHost.chooseSessionsView(v)}
+              options={[
+                // The segment not shown says how many of its sessions wait on you.
+                { value: "workspaces", label: COPY.tabWorkspaces, badge: inChats ? waitingIn(everyone.needsYou, "workspaces") : 0 },
+                { value: "chats", label: COPY.chats, badge: inChats ? 0 : waitingIn(everyone.needsYou, "chats") },
+              ]}
+              testID="sessions-view"
+            />
+          </View>
+        ) : null}
         {body}
         {sheetItem ? (
           <RequestSheet
@@ -198,5 +219,6 @@ export function SessionsTab() {
 const styles = StyleSheet.create({
   page: { flex: 1 },
   more: { paddingHorizontal: space.lg, paddingTop: space.sm },
+  switch: { paddingHorizontal: space.lg, paddingTop: space.sm },
   add: { width: TAP, height: TAP, alignItems: "center", justifyContent: "center" },
 });
