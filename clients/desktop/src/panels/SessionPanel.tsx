@@ -2182,7 +2182,7 @@ function Composer(props: {
             {props.leading}
             <div className="flex min-w-0 flex-1 items-center gap-0.5">{props.controls}</div>
             {props.tools}
-            {props.workspaceId && <ConnectorsButton workspaceId={props.workspaceId} />}
+            <ConnectorsButton workspaceId={props.workspaceId} />
             {attachments.enabled && (
               <Button
                 size="icon-sm"

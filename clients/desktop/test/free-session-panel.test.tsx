@@ -64,7 +64,7 @@ describe("a session with no workspace", () => {
     expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeTruthy();
     expect(attachButton().disabled).toBe(true);
     expect(attachButton().title).toBe("Files can be attached after the first message");
-    expect(screen.queryByLabelText(/^Connectors/)).toBeNull();
+    expect(screen.getByRole("button", { name: /^Connectors/ })).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "hello" } });
     fireEvent.click(screen.getByLabelText("Send"));
     await waitFor(() => expect(started).toEqual(["f1"]));
@@ -89,7 +89,7 @@ describe("a session with no workspace", () => {
       } as never),
     );
     expect(attachButton().disabled).toBe(false);
-    expect(screen.queryByLabelText(/^Connectors/)).toBeNull();
+    expect(screen.getByRole("button", { name: /^Connectors/ })).toBeTruthy();
     fireEvent.change(screen.getByTestId("attachment-input"), {
       target: { files: [new File([new Uint8Array([37, 80, 68, 70])], "spec.pdf", { type: "application/pdf" })] },
     });

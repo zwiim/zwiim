@@ -57,3 +57,12 @@ export const UNAVAILABLE = "Unavailable";
 /** The names of the tab strips, which a focus that lost its place looks for. */
 export const OPEN_TABS = "Open tabs";
 export const OPEN_CHATS = "Open chats";
+
+/** What the connectors dialog calls a chat's place: connectors on for every workspace are the ones a chat gets. */
+export const CONNECTORS_IN_CHATS = "In chats";
+export const CONNECTORS_NOT_IN_CHATS = "Not on in chats";
+export const CONNECTORS_ONLY_SOME_WORKSPACES = "Only in some workspaces";
+export const CONNECTORS_NOT_ALLOWED_ANYWHERE = "Not allowed anywhere yet";
+export const CONNECTORS_EVERY_WORKSPACE_AND_CHATS = "All workspaces and chats";
+export const CONNECTORS_CHATS_RULE = "Chats use the connectors that are on for every workspace.";
+export const CONNECTORS_AGENTS_IN_CHATS = "Agents in chats and every workspace";

@@ -10,7 +10,17 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tooltip } from "@/components/ui/tooltip";
-import { allowedHere, count, rootOf, SESSION_WARNING, sessionCost, statusLine, usable } from "@/lib/connectors";
+import { CONNECTORS_IN_CHATS, CONNECTORS_NOT_ALLOWED_ANYWHERE, CONNECTORS_NOT_IN_CHATS } from "@/constants";
+import {
+  allowedHere,
+  count,
+  notInChatsLine,
+  rootOf,
+  SESSION_WARNING,
+  sessionCost,
+  statusLine,
+  usable,
+} from "@/lib/connectors";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { AddConnector } from "./AddConnector";
@@ -20,11 +30,12 @@ import { display, load, Logo, TONE_TEXT, usage, type Loaded } from "./parts";
 /** What the right side shows: a connector, the search to add one, the import from the agents, or (none yet) the empty state. */
 type Selected = string | "add" | "import" | null;
 
-export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string; onClose(): void }) {
+export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string | null; onClose(): void }) {
   const controller = useController();
   const workspaces = useHost((s) => s.workspaces);
   const root = rootOf(workspaces, workspaceId);
-  const rootName = workspaces?.find((w) => w.workspace_id === root)?.name ?? "this workspace";
+  // A chat has no workspace to name: it gets the connectors that are on for every workspace.
+  const rootName = root === null ? null : (workspaces?.find((w) => w.workspace_id === root)?.name ?? "this workspace");
   const [data, setData] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selected>(null);
@@ -125,7 +136,7 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
           )}
           {empty && <p className="text-muted-foreground px-2 py-2 text-xs">None yet.</p>}
           {here.length > 0 && (
-            <ListSection title={`In ${rootName}`} count={here.length}>
+            <ListSection title={rootName === null ? CONNECTORS_IN_CHATS : `In ${rootName}`} count={here.length}>
               {here.map((c) => (
                 <ListItem key={c.connector_id} connector={c} line={usage(c)} selected={selected} onSelect={setSelected} />
               ))}
@@ -138,12 +149,18 @@ export function ConnectorsDialog({ workspaceId, onClose }: { workspaceId: string
             </p>
           )}
           {elsewhere.length > 0 && (
-            <ListSection title="Other workspaces" count={elsewhere.length}>
+            <ListSection title={rootName === null ? CONNECTORS_NOT_IN_CHATS : "Other workspaces"} count={elsewhere.length}>
               {elsewhere.map((c) => (
                 <ListItem
                   key={c.connector_id}
                   connector={c}
-                  line={data?.grants[c.connector_id]?.length ? "In other workspaces" : "Not allowed anywhere yet"}
+                  line={
+                    root === null
+                      ? notInChatsLine(data?.grants[c.connector_id] ?? [], workspaces)
+                      : data?.grants[c.connector_id]?.length
+                        ? "In other workspaces"
+                        : CONNECTORS_NOT_ALLOWED_ANYWHERE
+                  }
                   selected={selected}
                   onSelect={setSelected}
                 />

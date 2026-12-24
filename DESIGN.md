@@ -1364,12 +1364,16 @@ where one disagrees with the sections above, the sections above win.
 - The composer's connectors control is an icon only: the plug, with the count
   of connectors on here as a `rounded-full` `text-2xs` badge on the icon's
   top-right corner. Its name ("Connectors, 3 on") and its tooltip carry the
-  count, so the badge is never the only sign.
+  count, so the badge is never the only sign. A chat (a session with no
+  workspace) has the plug too; its count is the connectors on for every
+  workspace.
 - The plug opens the Connectors dialog (spec §7.7, mockup v29; redesigned
   2026-12-05), 900 wide on the shared `Dialog`. On the left, on `sidebar`:
   "Connectors", a search box with + beside it, then "In {root}" and "Other
   workspaces", each heading in sentence case with its count in `faint` (no
-  caps captions anywhere in the dialog), each connector a 32px tile with its
+  caps captions anywhere in the dialog; in a chat the two sections are "In
+  chats", the connectors on for every workspace, and "Not on in chats", each
+  row saying why: "Only in zwiim, api", "Not allowed anywhere yet"), each connector a 32px tile with its
   initial and a status dot on the corner, its name and one line ("3 tools",
   or what is wrong in its tone: "Needs Node", "Needs a key"), and at the foot
   where keys are kept.
@@ -1403,7 +1407,10 @@ where one disagrees with the sections above, the sections above win.
   key** per key (a local connector's keys are its environment variables,
   each replaced by name); a browser sign-in says where it signed in.
   **Agents**: Allowed in (Nowhere / {root} / All workspaces) and Turned on
-  (`Switch`). Under the rail, for a local connector, "Runs ‹package› from npm
+  (`Switch`). Under "Allowed in", one `muted` line: "Chats use the connectors
+  that are on for every workspace." (shown in a workspace only on a Host with
+  chats). In a chat there is no {root}: Nowhere / All workspaces and chats,
+  and a connector added or imported there is allowed for every workspace. Under the rail, for a local connector, "Runs ‹package› from npm
   in Zwiim's sandbox on the Host's computer", and the note on open chats.
   **Tools** opens with "8 of 11 tools on" (`sm`/600), the meter and "About
   3,680 of 4,000" at the end, and one line on why tools take room in an

@@ -13,7 +13,7 @@ import {
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { guessName, isLocalUrl, LOCAL_NEEDS_MACOS } from "@/lib/connectors";
+import { agentsIn, grantPlace, guessName, isLocalUrl, LOCAL_NEEDS_MACOS, type Root } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline, useRemoteHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { CatalogService } from "./Catalog";
@@ -56,8 +56,8 @@ export function AddConnector({
   onImported,
   onClose,
 }: {
-  root: string;
-  rootName: string;
+  root: Root;
+  rootName: string | null;
   /** `import_all`: straight to the servers in the agents' settings. */
   start?: "search" | "import_all";
   onAdded(c: Connector): Promise<void>;
@@ -108,7 +108,7 @@ export function AddConnector({
     const r = await controller.createConnector(request);
     await controller.setConnectorGrant({
       connector_id: r.connector.connector_id,
-      workspace_id: root,
+      ...grantPlace(root),
       default_policy: "ask",
       new_tools: "ask",
     });
@@ -116,7 +116,7 @@ export function AddConnector({
   }
 
   const back = () => setView({ step: "search" });
-  const footnote = `Agents in ${rootName} can use it once it's added`;
+  const footnote = `${agentsIn(rootName)} can use it once it's added`;
   switch (view.step) {
     case "service":
       return <CatalogService entry={view.entry} footnote={footnote} add={add} onBack={back} onClose={onClose} />;
@@ -127,7 +127,7 @@ export function AddConnector({
         <ImportOne
           server={view.server}
           root={root}
-          footnote={`Agents in ${rootName} can use it once it's imported`}
+          footnote={`${agentsIn(rootName)} can use it once it's imported`}
           onBack={back}
           onClose={onClose}
           onDone={onImported}
