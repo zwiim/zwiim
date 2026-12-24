@@ -19,6 +19,7 @@ export const COPY = {
   close: "Close",
   continueWithGoogle: "Continue with Google",
   copied: "Copied",
+  delete: "Delete",
   deleteChat: "Delete chat",
   findInFile: "Find in file",
   findWorkspace: "Find a workspace",
@@ -56,6 +57,9 @@ export const COPY = {
   unsureRefreshed: "Not sure that went through. Refreshed from your Mac.",
   upOneFolder: "Up one folder",
 } as const;
+
+/** What a failed call says when the host cannot be reached. */
+export const notConnectedText = (host: string) => `Not connected to ${host}. ${COPY.tryAgainWhenBack}`;
 
 /** Where a chat went once its worktree is gone from the Host. */
 export const PLACE_GONE = "a worktree";

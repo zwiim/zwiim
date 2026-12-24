@@ -1,4 +1,4 @@
-import { ZwiimClientError, type HistoryTurn, type SessionSummary, type SessionView, type WorkspaceInfo } from "@zwiim/sdk";
+import { forkRefusalText, ZwiimClientError, type HistoryTurn, type SessionSummary, type SessionView, type WorkspaceInfo } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import { moveBlocked, moveError, moveTurn, placeName } from "../src/sessions/move";
 
@@ -88,6 +88,10 @@ describe("a move that failed", () => {
     expect(moveError(e("fork_unavailable"), "Mac")).toMatch(/can't move now/);
     expect(moveError(e("root_workspace"), "Mac")).toBe("Pick a worktree, not a repository.");
     expect(moveError(e("not_found"), "Mac")).toBe("That worktree or this chat is gone.");
+    expect(moveError(e("workspace_removed"), "Mac")).toBe("That worktree was archived. Pick another.");
+    // Anything else the fork refuses with is the SDK's to say.
+    expect(moveError(e("turn_in_progress"), "Mac")).toBe(forkRefusalText(e("turn_in_progress")));
+    expect(moveError(e("turn_in_progress"), "Mac")).not.toBe("Couldn't move this chat. Try again.");
   });
 
   it("says when the outcome is unknown or the Mac is out of reach", () => {

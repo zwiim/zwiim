@@ -21,7 +21,7 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText, currentWorkspace, workspaceLabel } from "../host/workspace";
-import { COPY } from "../constants";
+import { COPY, notConnectedText } from "../constants";
 
 /** Where a new session would run. */
 export type StartTarget =
@@ -220,6 +220,6 @@ export function startError(e: unknown, hostName: string, agentName: string | nul
   if (isClientError(e, "attachment_not_found")) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "option_unavailable")) return "The agent no longer offers that option. Choose again.";
   if (isClientError(e, "unknown_outcome")) return "Not sure the session started. Check Sessions before starting again.";
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't start the session. Try again.";
 }

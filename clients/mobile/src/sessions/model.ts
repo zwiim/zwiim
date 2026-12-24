@@ -17,7 +17,7 @@ import {
 } from "@zwiim/sdk";
 import { contextLabel, contextText } from "../host/workspace";
 import type { DotState } from "../ui/components";
-import { COPY, MS_PER_SECOND, PLACE_GONE, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
+import { COPY, MS_PER_SECOND, notConnectedText, PLACE_GONE, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
 export type SessionState =
   | "needs_you"
@@ -332,7 +332,7 @@ export function respondError(e: unknown, hostName: string): string {
   if (isClientError(e, "not_found") || isClientError(e, "session_not_live")) {
     return "This request is no longer waiting. It was answered or the agent stopped.";
   }
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't send that. Try again.";
 }
 

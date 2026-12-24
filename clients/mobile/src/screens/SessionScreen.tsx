@@ -124,7 +124,7 @@ import {
   ToolSheet,
   UserMessage,
 } from "../ui/session";
-import { sideButton, space, TAP } from "../ui/tokens";
+import { HIT_SLOP_LINK, sideButton, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
@@ -135,7 +135,7 @@ import { AgentUiCard } from "../agent-ui/card";
 import { MoveChatSheet } from "./MoveChatSheet";
 import { SessionStrip } from "./SessionStrip";
 import { WorkspaceTree } from "./workspaces";
-import { COPY, MS_PER_SECOND, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
+import { COPY, MS_PER_SECOND, notConnectedText, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
 
 /** When this phone first saw each running turn; the protocol carries no times. */
 const turnStarts = new Map<string, number>();
@@ -301,7 +301,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
                 accessibilityRole="button"
                 accessibilityLabel={`${where}. Switch worktree`}
                 onPress={() => setSwitching(true)}
-                hitSlop={{ top: 11, bottom: 11 }}
+                hitSlop={HIT_SLOP_LINK}
                 style={styles.where}
                 testID="session-worktree"
               >
@@ -316,7 +316,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
             <Pressable
               accessibilityRole="link"
               onPress={() => navigation.push("Session", { session_id: item.movedTo!.session_id })}
-              hitSlop={{ top: 11, bottom: 11 }}
+              hitSlop={HIT_SLOP_LINK}
               style={styles.where}
               testID="session-moved-to"
             >
@@ -330,7 +330,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
               accessibilityRole="button"
               accessibilityLabel={`${COPY.noWorkspace}. ${COPY.moveToWorktree}`}
               onPress={() => setMoving(true)}
-              hitSlop={{ top: 11, bottom: 11 }}
+              hitSlop={HIT_SLOP_LINK}
               style={styles.where}
               testID="session-no-workspace"
             >
@@ -527,7 +527,7 @@ function DeleteChatSheet({
           {error}
         </T>
       ) : null}
-      <Button tall kind="destructive" label="Delete" loading={deleting} onPress={() => void remove()} testID="delete-chat-confirm" />
+      <Button tall kind="destructive" label={COPY.delete} loading={deleting} onPress={() => void remove()} testID="delete-chat-confirm" />
       <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
     </Sheet>
   );
@@ -539,7 +539,7 @@ function sendError(e: unknown, hostName: string): string {
   if (isClientError(e, "attachment_not_found")) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "turn_in_progress")) return "The agent is still working. Stop it or wait.";
   if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't send that. Try again.";
 }
 
@@ -551,7 +551,7 @@ function Ticking({ on, children }: { on: boolean; children(now: number): ReactNo
 
 function stopError(e: unknown, hostName: string): string {
   if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't stop the agent. Try again.";
 }
 
