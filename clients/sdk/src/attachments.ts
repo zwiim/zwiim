@@ -35,8 +35,16 @@ export function checkAttachments<T extends { name: string; size: number }>(
   return { accepted, errors };
 }
 
-/** Where an upload is stored: a workspace's id, or a free session (it has no workspace). */
-export type AttachmentTarget = string | { session_id: string };
+/**
+ * Where an upload is stored: a workspace's id, a free session (it has no workspace), or a draft
+ * for a free session's first message: `{ draft: true }` starts one (the answer carries its
+ * `draft_id`), `{ draft_id }` adds to it, and `session.start` takes the id.
+ */
+export type AttachmentTarget =
+  | string
+  | { session_id: string }
+  | { draft: true }
+  | { draft_id: string };
 
 /** Store one file in `to`; `data` is standard base64. */
 export function uploadAttachment(

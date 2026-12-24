@@ -1025,6 +1025,8 @@ export interface UploadedAttachment {
   name: string;
   size: number;
   mime_type: string;
+  /** Given for an upload to a draft: pass it to `session.start`, or to the next upload to the draft. */
+  draft_id?: string;
 }
 
 export interface GitStatusEntry {
@@ -3445,11 +3447,20 @@ export interface Operations {
   "files.download": [{ workspace_id: string; path: string; offset?: number; length?: number; guard_hidden?: boolean }, FileDownload];
   /**
    * Store a file (base64, up to 10 MB) in the workspace for an `attachment` prompt block, or,
-   * with `session_id`, in that session's own folder (a free session has no workspace). Exactly
-   * one of `workspace_id` and `session_id`.
+   * with `session_id`, in that session's own folder (a free session has no workspace), or in a
+   * draft for a free session's first message: `draft: true` starts one and the answer's
+   * `draft_id` names it, `draft_id` adds to it (capability `session.free`). Exactly one of
+   * `workspace_id`, `session_id`, `draft` and `draft_id`.
    */
   "attachments.upload": [
-    { workspace_id?: string; session_id?: string; name: string; data: string },
+    {
+      workspace_id?: string;
+      session_id?: string;
+      draft?: true;
+      draft_id?: string;
+      name: string;
+      data: string;
+    },
     UploadedAttachment,
   ];
   "git.status": [{ workspace_id: string; show_all_untracked?: boolean }, GitStatusEntry[]];
@@ -3575,6 +3586,11 @@ export interface Operations {
       blocks: PromptBlock[];
       client_message_id?: string;
       options?: OptionsRequest;
+      /**
+       * A free session only: the draft its first message's attachments were uploaded to. The
+       * session runs in that draft's folder; `invalid_input` with a `workspace_id`.
+       */
+      draft_id?: string;
     },
     { session_id: string },
   ];
