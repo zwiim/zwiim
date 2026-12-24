@@ -202,7 +202,7 @@ function QueueCard({
         <RequestBody request={item.request} sending={sending} more={more} onAnswer={answer} />
       </ScrollView>
       <Button testID="queue-open-session" kind="ghost" label="Open the session ›" onPress={openSession} />
-      <RequestControls request={item.request} sending={sending} more={more} onAnswer={answer} />
+      <RequestControls session_id={item.session_id} request={item.request} sending={sending} more={more} onAnswer={answer} />
       {error ? (
         <T variant="callout" color={theme.err} testID="queue-error">
           {error}

@@ -228,7 +228,8 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
 
   // The history's rows stay the same objects while only the live turn changes.
   const [build] = useState(transcriptBuilder);
-  const canRetry = hasCapability(connection?.compat ?? null, "session.retry");
+  // The Host refuses retry and Continue in a chat, which has no workspace.
+  const canRetry = hasCapability(connection?.compat ?? null, "session.retry") && !item?.free;
   const rows = useMemo(() => build(view, canRetry), [build, view, canRetry]);
   const text = connectionText(connection);
 
@@ -293,6 +294,10 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
               </Pressable>
               {wt.head.pill && workspace ? <PrPill look={wt.head.pill} onPress={() => setTool("pr")} /> : null}
             </View>
+          ) : item?.free ? (
+            <T variant="callout" color={theme.mut} numberOfLines={1} testID="session-no-workspace">
+              {COPY.noWorkspace}
+            </T>
           ) : null}
         </View>
         {item ? (
@@ -486,7 +491,7 @@ const Live = memo(function Live({
   const request = view?.pendingRequest ?? null;
   // The plan's meter, resume panel and links; nothing of it on a Host without progress.
   const showsPlan = hasCapability(connection?.compat ?? null, "agent.progress");
-  const canContinue = hasCapability(connection?.compat ?? null, "session.continue_plan");
+  const canContinue = hasCapability(connection?.compat ?? null, "session.continue_plan") && !item.free;
   const ui: PlanUi = showsPlan && view ? derivePlanUi(view) : { kind: "none" };
   const [stepsOpen, setStepsOpen] = useState(false);
   // A long transcript draws its newest page, and a page more each time it's scrolled to the top.

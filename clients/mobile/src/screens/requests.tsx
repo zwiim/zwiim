@@ -9,13 +9,14 @@ import { ScrollView, StyleSheet, TextInput, View, Pressable, useWindowDimensions
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { hasCapability, type AgentRequest, type PermissionOption, type RequestAnswer, type ToolDiff } from "@zwiim/sdk";
-import { useCurrentHost } from "../app/hooks";
+import { useCurrentHost, useHostState } from "../app/hooks";
 import { useRootNavigation } from "../app/navigation";
 import {
   connectorAnswers,
   diffCounts,
   diffLines,
   elapsed,
+  findSession,
   isPrimaryOption,
   isRejectOption,
   orderOptions,
@@ -189,7 +190,7 @@ export function RequestSheet({
       >
         <RequestBody request={request} sending={sending} onAnswer={answer} />
       </ScrollView>
-      <RequestControls request={request} sending={sending} onAnswer={answer} />
+      <RequestControls session_id={session_id} request={request} sending={sending} onAnswer={answer} />
       {error ? (
         <T variant="callout" color={theme.err} testID="sheet-error">
           {error}
@@ -223,7 +224,13 @@ export function RequestBody({ request, sending, onAnswer, more = false }: Answer
 }
 
 /** The answers to a request, by kind, primary last (nearest the thumb). A question answers in its body. */
-export function RequestControls({ request, sending, onAnswer, more = false }: AnswerProps) {
+export function RequestControls({
+  session_id,
+  request,
+  sending,
+  onAnswer,
+  more = false,
+}: AnswerProps & { session_id: string }) {
   if (request.kind === "permission") {
     return (
       <View style={styles.stack}>
@@ -249,7 +256,9 @@ export function RequestControls({ request, sending, onAnswer, more = false }: An
     );
   }
   if (request.kind === "plan_approval") {
-    return <PlanActions markdown={request.plan_markdown} sending={sending} more={more} onAnswer={onAnswer} />;
+    return (
+      <PlanActions session_id={session_id} markdown={request.plan_markdown} sending={sending} more={more} onAnswer={onAnswer} />
+    );
   }
   if (request.kind === "connector_approval") {
     return (
@@ -337,11 +346,13 @@ function PlanText({ markdown }: { markdown: string }) {
 }
 
 function PlanActions({
+  session_id,
   markdown,
   sending,
   more,
   onAnswer,
 }: {
+  session_id: string;
   markdown: string;
   sending: string | null;
   more: boolean;
@@ -349,7 +360,9 @@ function PlanActions({
 }) {
   const theme = useTheme();
   const { view } = useCurrentHost();
-  const canHandOff = hasCapability(view?.compat ?? null, "session.plan_hand_off");
+  // The Host refuses a hand-off from a chat, which has no workspace.
+  const free = findSession(useHostState(), session_id)?.workspace_id === null;
+  const canHandOff = hasCapability(view?.compat ?? null, "session.plan_hand_off") && !free;
   const [feedback, setFeedback] = useState("");
   const [abandoning, setAbandoning] = useState(false);
   const [copied, setCopied] = useState(false);
