@@ -365,6 +365,11 @@ export class HostConnection {
     await this.#live().stopSession(session_id);
   }
 
+  /** Delete a session (`session.delete`); the Host refuses while its agent works (`turn_in_progress`). Never retried. */
+  async deleteSession(session_id: string): Promise<void> {
+    await this.#live().deleteSession(session_id);
+  }
+
   /** An Agent UI surface as the agent last set it (`agent_ui.open`). */
   openAgentUi(session_id: string, surface_id: string): Promise<AgentUiOpened> {
     return this.#live().openAgentUi(session_id, surface_id);

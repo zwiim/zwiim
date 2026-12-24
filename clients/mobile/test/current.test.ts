@@ -5,6 +5,7 @@ import type { HostConnectionView } from "../src/host/connection";
 import { CurrentHost, type CurrentHostState } from "../src/host/current";
 import {
   archiveBusyText,
+  deleteError,
   otherBlockers,
   removalError,
   removeWorkspace,
@@ -1053,6 +1054,40 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     expect(listed("b")?.live).toBe(true);
     expect(s.w.host.backend.count("session.stop")).toBe(1);
     await current.clear();
+  });
+
+  it("deletes a chat; the Host's removal takes it out of the list", async () => {
+    const { current, s } = await host();
+    const b = s.w.host.backend;
+    const chat = {
+      session_id: "c1",
+      workspace_id: null,
+      title: "A chat",
+      agent: "claude_code" as const,
+      status: "completed" as const,
+      live: false,
+      created_at: new Date(1_700_000_000_000).toISOString(),
+      updated_at: new Date(1_700_000_000_000).toISOString(),
+    };
+    const chats = () => current.state.store!.getState().freeSessions.map((x) => x.session_id);
+    b.feedEvent("session.changed", { session: chat as never });
+    await waitFor(() => chats().length === 1);
+    b.handlers["session.delete"] = () => {
+      setTimeout(() => b.feedEvent("session.removed", { session_id: "c1", workspace_id: null }), 0);
+      return {};
+    };
+    await current.deleteSession("c1");
+    await waitFor(() => chats().length === 0);
+    expect(b.requests.filter((r) => r.op === "session.delete").map((r) => r.params)).toEqual([{ session_id: "c1" }]);
+    await current.clear();
+  });
+
+  it("says why a chat did not delete", () => {
+    const e = (code: string) => new ZwiimClientError(code, "x", 409);
+    expect(deleteError(e("turn_in_progress"), "Mac")).toBe("The agent is still working. Stop it or wait, then delete.");
+    expect(deleteError(e("unknown_outcome"), "Mac")).toMatch(/Not sure the chat was deleted.*Mac/);
+    expect(deleteError(e("network"), "Mac")).toBe("Not connected to Mac. Try again when it's back.");
+    expect(deleteError(e("nope"), "Mac")).toBe("Couldn't delete the chat. Try again.");
   });
 
   it("moves a chat into a worktree: the fork names the worktree, and only a move does", async () => {

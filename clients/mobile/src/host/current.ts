@@ -314,6 +314,11 @@ export class CurrentHost {
     await this.#opened().stopSession(session_id);
   }
 
+  /** Delete a session and its transcript on the Host. Never retried. */
+  async deleteSession(session_id: string): Promise<void> {
+    await this.#opened().deleteSession(session_id);
+  }
+
   /** An Agent UI surface as the agent last set it. */
   openAgentUi(session_id: string, surface_id: string): Promise<AgentUiOpened> {
     return this.#opened().openAgentUi(session_id, surface_id);

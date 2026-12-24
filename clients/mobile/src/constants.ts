@@ -19,6 +19,7 @@ export const COPY = {
   close: "Close",
   continueWithGoogle: "Continue with Google",
   copied: "Copied",
+  deleteChat: "Delete chat",
   findInFile: "Find in file",
   findWorkspace: "Find a workspace",
   highlightColor: "Highlight color",

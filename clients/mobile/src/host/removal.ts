@@ -100,3 +100,11 @@ export function stopAgentError(e: unknown, hostName: string): string {
   if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
   return "Couldn't stop the agent. Try again.";
 }
+
+/** What to say about a chat that did not delete. */
+export function deleteError(e: unknown, hostName: string): string {
+  if (isClientError(e, "turn_in_progress")) return "The agent is still working. Stop it or wait, then delete.";
+  if (isClientError(e, "unknown_outcome")) return `Not sure the chat was deleted. Check Sessions on ${hostName} before trying again.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  return "Couldn't delete the chat. Try again.";
+}

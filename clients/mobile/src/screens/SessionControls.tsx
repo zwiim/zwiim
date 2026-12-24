@@ -518,13 +518,14 @@ export function SessionMenuSheet({
   /** Another session in this worktree; absent when nothing new can start there. */
   onNewSession?(): void;
   /** A chat's own actions; absent for a session in a worktree. `blocked` is why it cannot move now. */
-  chat?: { blocked: string | null; onMove(): void };
+  chat?: { blocked: string | null; onMove(): void; onDelete(): void };
 }) {
   const theme = useTheme();
   const [context, setContext] = useState(false);
   const stopNext = useRef(false);
   const newNext = useRef(false);
   const moveNext = useRef(false);
+  const deleteNext = useRef(false);
   const close = () => {
     setContext(false);
     onClose();
@@ -541,6 +542,10 @@ export function SessionMenuSheet({
         if (moveNext.current) {
           moveNext.current = false;
           chat?.onMove();
+        }
+        if (deleteNext.current) {
+          deleteNext.current = false;
+          chat?.onDelete();
         }
         if (!stopNext.current) return;
         stopNext.current = false;
@@ -600,6 +605,16 @@ export function SessionMenuSheet({
               {chat.blocked}
             </T>
           ) : null}
+          <Button
+            kind="destructive"
+            label={COPY.deleteChat}
+            disabled={!connected}
+            onPress={() => {
+              deleteNext.current = true;
+              close();
+            }}
+            testID="session-delete"
+          />
         </>
       ) : null}
       {live ? (

@@ -91,7 +91,7 @@ import {
 import { forkDisabledNote, forkedSendError, forkError, forkNote, type TurnFork } from "../sessions/fork";
 import { canReset, oneReset, revertError } from "../sessions/revert";
 import { offeredAgents } from "../sessions/start";
-import { stopAgentError } from "../host/removal";
+import { deleteError, stopAgentError } from "../host/removal";
 import { offeredCommands } from "../sessions/commands";
 import { agentName, lockedNote } from "../sessions/controls";
 import { currentHost } from "../services";
@@ -164,6 +164,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const agent = agentName(state.agents, item?.agent);
   const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
   // An edited file opens on its own screen while its worktree is still there.
@@ -381,7 +382,15 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         connected={connected}
         onStopAgent={() => setStopAgent(true)}
         onNewSession={worktree && !worktree.removed ? () => startIn(worktree.workspace_id) : undefined}
-        chat={item?.free ? { blocked: moveReason, onMove: () => setMoving(true) } : undefined}
+        chat={item?.free ? { blocked: moveReason, onMove: () => setMoving(true), onDelete: () => setDeleting(true) } : undefined}
+      />
+      <DeleteChatSheet
+        key={`delete-${session_id}`}
+        visible={deleting && !!item?.free}
+        session_id={session_id}
+        hostName={name}
+        onClose={() => setDeleting(false)}
+        onDeleted={back}
       />
       <MoveChatSheet
         key={`move-${session_id}`}
@@ -456,6 +465,60 @@ function StopAgentSheet({
         </T>
       ) : null}
       <Button tall kind="destructive" label={COPY.stopAgent} loading={stopping} onPress={() => void stop()} testID="stop-agent-confirm" />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
+    </Sheet>
+  );
+}
+
+/**
+ * Delete a chat: its transcript and the files in its folder go from the Host.
+ * Leaves the screen once the Host has deleted it; never retried.
+ */
+function DeleteChatSheet({
+  visible,
+  session_id,
+  hostName,
+  onClose,
+  onDeleted,
+}: {
+  visible: boolean;
+  session_id: string;
+  hostName: string;
+  onClose(): void;
+  onDeleted(): void;
+}) {
+  const theme = useTheme();
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = () => {
+    setError(null);
+    onClose();
+  };
+  const remove = async () => {
+    setDeleting(true);
+    setError(null);
+    try {
+      await currentHost.deleteSession(session_id);
+      close();
+      onDeleted();
+    } catch (e) {
+      setError(deleteError(e, hostName));
+    } finally {
+      setDeleting(false);
+    }
+  };
+  return (
+    <Sheet visible={visible} onClose={close}>
+      <T variant="title">Delete this chat?</T>
+      <T color={theme.mut} testID="delete-chat-body">
+        Its messages and the files in its folder on {hostName} are removed.
+      </T>
+      {error ? (
+        <T color={theme.err} testID="delete-chat-error">
+          {error}
+        </T>
+      ) : null}
+      <Button tall kind="destructive" label="Delete" loading={deleting} onPress={() => void remove()} testID="delete-chat-confirm" />
       <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
     </Sheet>
   );
