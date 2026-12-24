@@ -35,6 +35,7 @@ import {
   agentNote,
   canStart,
   choiceLabel,
+  confirmBeforeStart,
   choiceValue,
   defaultAgent,
   filesTarget,
@@ -79,6 +80,10 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const [picking, setPicking] = useState<Picking>(null);
   /** The agent's full-access mode waiting for a yes. */
   const [confirming, setConfirming] = useState<ModeValue | null>(null);
+  /** The full-access mode said yes to on this screen. */
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  /** The yes asked for comes from Start, which carries on after it. */
+  const [startAfter, setStartAfter] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [large, setLarge] = useState<LargeFolderDetails | null>(null);
@@ -116,8 +121,14 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
 
-  const start = async (allowLarge = false) => {
+  const start = async (allowLarge = false, yes: string | null = confirmed) => {
     if (!ready || starting || (target.kind !== "ready" && target.kind !== "new_worktree")) return;
+    // Starting in the agent's full-access mode asks first, as switching to it does.
+    if (confirmBeforeStart(modes, mode, yes) && shownMode) {
+      setConfirming(shownMode);
+      setStartAfter(true);
+      return;
+    }
     setStarting(true);
     setError(null);
     let workspace: WorkspaceInfo;
@@ -247,6 +258,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const closeSheet = () => {
     setPicking(null);
     setConfirming(null);
+    setStartAfter(false);
   };
   const canClone = useCanClone();
   // This screen's own clone: started with choose: false, so Files keeps its
@@ -400,7 +412,10 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
       </KeyboardAvoidingView>
 
       <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={pick} onClosed={openPicker} />
-      <Sheet visible={sheet !== null || picking === "workspace" || picking === "new" || picking === "github"} onClose={closeSheet}>
+      <Sheet
+        visible={sheet !== null || confirming !== null || picking === "workspace" || picking === "new" || picking === "github"}
+        onClose={closeSheet}
+      >
         {picking === "workspace" ? (
           <WorkspaceTree
             selected={target.kind === "ready" ? target.workspace.workspace_id : target.kind === "new_worktree" ? target.root.workspace_id : null}
@@ -432,8 +447,12 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
                 kind="destructive"
                 label={`${COPY.turnOn} ${confirming.label}`}
                 onPress={() => {
-                  setPicks((p) => ({ ...p, mode_id: confirming.value }));
+                  const yes = confirming.value;
+                  const thenStart = startAfter;
+                  setConfirmed(yes);
+                  setPicks((p) => ({ ...p, mode_id: yes }));
                   closeSheet();
+                  if (thenStart) void start(false, yes);
                 }}
                 testID="new-session-full-access-confirm"
               />

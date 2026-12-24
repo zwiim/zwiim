@@ -10,6 +10,7 @@ import {
   ATTACHMENT_GONE_MESSAGE,
   effortFor,
   isClientError,
+  isFullAccess,
   type AgentSummary,
   type ChoiceOption,
   type HostState,
@@ -121,6 +122,15 @@ export function choiceLabel(option: ChoiceOption, value: string): string {
 export function modeValue(modes: ModesOption | null, pick: string | undefined): string | null {
   if (!modes) return null;
   return pick !== undefined && modes.values.some((v) => v.value === pick) ? pick : modes.current;
+}
+
+/**
+ * Whether Start asks first: the session would start in the agent's
+ * full-access mode (picked, a Host default, or the agent's own config) and
+ * that mode was not already confirmed on this screen.
+ */
+export function confirmBeforeStart(modes: ModesOption | null, mode: string | null, confirmed: string | null): boolean {
+  return mode !== null && isFullAccess(modes, mode) && confirmed !== mode;
 }
 
 /** Whether the mode is a choice: the agent offers more than one. */

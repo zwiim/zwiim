@@ -6,6 +6,7 @@ import {
   choiceValue,
   defaultAgent,
   filesTarget,
+  confirmBeforeStart,
   modeChoosable,
   modeValue,
   offeredAgents,
@@ -267,6 +268,17 @@ describe("the choices", () => {
     // The host's default agent comes first while it can run.
     expect(defaultAgent([CLAUDE, { ...agent("codex"), default: true }])).toBe("codex");
     expect(defaultAgent([CLAUDE, { ...list[1]!, default: true }])).toBe("claude_code");
+  });
+
+  it("asks before starting in the agent's full-access mode unless asked here already", () => {
+    const fullAccess = { ...CLAUDE_MODES, current: "bypassPermissions" };
+    // Shown as the start (a Host default, or the agent's own config): asks on Start.
+    expect(confirmBeforeStart(fullAccess, "bypassPermissions", null)).toBe(true);
+    expect(confirmBeforeStart(fullAccess, "bypassPermissions", "bypassPermissions")).toBe(false);
+    expect(confirmBeforeStart(CLAUDE_MODES, "default", null)).toBe(false);
+    // Untagged modes never ask.
+    expect(confirmBeforeStart(GEMINI_MODES, "yolo", null)).toBe(false);
+    expect(confirmBeforeStart(null, null, null)).toBe(false);
   });
 
   it("shows the pick while offered, else the agent's current", () => {
