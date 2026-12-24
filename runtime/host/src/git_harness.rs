@@ -324,7 +324,13 @@ async fn held_by_hidden_worktree(
     branch: &str,
     e: GitError,
 ) -> GitError {
-    let Some(path) = local::worktree_of_branch(root, branch).await else {
+    let worktrees = crate::commands::folders::list_worktrees(root)
+        .await
+        .unwrap_or_default();
+    let Some((path, _)) = worktrees
+        .into_iter()
+        .find(|(_, b)| b.as_deref() == Some(branch))
+    else {
         return e;
     };
     if !crate::workspace::is_hidden_worktree_path(db, &path).await {
