@@ -696,7 +696,9 @@ pub(crate) async fn remember_agent_report(db: &DatabaseConnection, agent: &str, 
 /// The options a new session of `agent` can choose, from what the agent last
 /// advertised on this host; `None` before its first session. A new session
 /// starts on the agent's start mode, out of plan, with fast mode off, whatever
-/// the last one used.
+/// the last one used. An agent that picks its start mode from its own config
+/// before launch (codex-acp's `INITIAL_AGENT_MODE`) shows that one, full
+/// access included.
 pub async fn for_new_session(db: &DatabaseConnection, agent: &str) -> Option<SessionOptions> {
     let catalog = agent_catalog(db, agent).await?;
     let catalog = match Native::of(&catalog).current_model().map(str::to_string) {
@@ -705,7 +707,57 @@ pub async fn for_new_session(db: &DatabaseConnection, agent: &str) -> Option<Ses
     };
     let mut options = project(&idle_options(catalog, &Stored::default()));
     options.fast = options.fast.map(|_| false);
+    if let (Some(modes), Some(start)) = (options.modes.as_mut(), configured_start(agent)) {
+        if modes.values.iter().any(|v| v.value == start) {
+            modes.current = start;
+        }
+    }
     Some(options)
+}
+
+/// The mode a new session of `agent` starts in by the agent's own config,
+/// where Zwiim knows it and the agent still lists it; `None` when it starts
+/// where `for_new_session` would show without it. Applied on start like a
+/// default, so the mode shown is the mode run.
+pub async fn predicted_start(db: &DatabaseConnection, agent: &str) -> Option<String> {
+    let start = configured_start(agent)?;
+    let modes = project(&agent_catalog(db, agent).await?).modes?;
+    modes.values.iter().any(|v| v.value == start).then_some(start)
+}
+
+/// The start mode `agent`'s own config gives it before launch: codex-acp's
+/// `INITIAL_AGENT_MODE`, mapped from `~/.codex/config.toml` exactly as the
+/// launcher does.
+#[cfg(not(test))]
+fn configured_start(agent: &str) -> Option<String> {
+    match agent {
+        "codex" => crate::commands::acp::codex_launch_initial_agent_mode(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static CONFIGURED_START: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests never read the developer's own agent configs.
+#[cfg(test)]
+fn configured_start(agent: &str) -> Option<String> {
+    CONFIGURED_START.with(|c| c.borrow().as_ref().filter(|(a, _)| a == agent).map(|(_, m)| m.clone()))
+}
+
+/// Until dropped, `agent`'s config starts it in `mode` on this thread.
+#[cfg(test)]
+pub(crate) fn configured_start_for_test(agent: &str, mode: &str) -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CONFIGURED_START.with(|c| *c.borrow_mut() = None);
+        }
+    }
+    CONFIGURED_START.with(|c| *c.borrow_mut() = Some((agent.to_string(), mode.to_string())));
+    Reset
 }
 
 /// How long after trying to learn an agent's options it is tried again.
@@ -1583,6 +1635,32 @@ pub(crate) mod tests {
             [(ACP_MODE_ID.to_string(), "yolo".to_string()), ("model".into(), "m".into())].into();
         assert_eq!(take_acp_mode(&mut values).as_deref(), Some("yolo"));
         assert_eq!(values, [("model".to_string(), "m".to_string())].into());
+    }
+
+    /// codex-acp starts in the preset `~/.codex/config.toml` maps to: a new
+    /// chat shows that mode, full access included, and starts in it.
+    #[tokio::test]
+    async fn a_new_codex_chat_shows_the_mode_its_config_starts_it_in() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "codex", &codex("agent", "default")).await;
+        let _config = configured_start_for_test("codex", "agent-full-access");
+        let modes = for_new_session(&db.conn, "codex").await.unwrap().modes.unwrap();
+        assert_eq!(modes.current, "agent-full-access");
+        let current = modes.values.iter().find(|v| v.value == modes.current).unwrap();
+        assert_eq!(current.kind.as_deref(), Some("full_access"));
+        assert_eq!(predicted_start(&db.conn, "codex").await.as_deref(), Some("agent-full-access"));
+        // Other agents start as the catalog shows.
+        remember_agent_report(&db.conn, "claude_code", &claude("default")).await;
+        assert_eq!(predicted_start(&db.conn, "claude_code").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_config_mode_the_agent_does_not_list_is_not_shown() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "codex", &codex("agent", "default")).await;
+        let _config = configured_start_for_test("codex", "retired");
+        assert_eq!(for_new_session(&db.conn, "codex").await.unwrap().modes.unwrap().current, "workspace-write");
+        assert_eq!(predicted_start(&db.conn, "codex").await, None);
     }
 
     #[test]

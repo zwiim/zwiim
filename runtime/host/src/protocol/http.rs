@@ -2905,7 +2905,7 @@ pub async fn session_start(
 /// `request` with what it leaves out taken from the Host's defaults for
 /// `agent`, where the agent offers them, before the agent's first session
 /// here only fast mode. Fast mode starts off unless asked for: it uses more.
-async fn with_start_defaults(
+pub(crate) async fn with_start_defaults(
     db: &sea_orm::DatabaseConnection,
     agent: AgentType,
     request: crate::session_options::OptionsRequest,
@@ -2923,7 +2923,13 @@ async fn with_start_defaults(
     let efforts = crate::session_options::effort_by_model(db, &name).await;
     let chosen = crate::settings::agent_defaults(db, &name).await;
     let offered = crate::settings::offered(&chosen, &options, &efforts);
-    crate::settings::fill_start(&request, &offered, &options, &efforts)
+    let mut request = crate::settings::fill_start(&request, &offered, &options, &efforts);
+    // What `agent.list` showed as its start mode, from the agent's own config,
+    // is applied too, so the mode shown is the mode run.
+    if request.mode_id.is_none() {
+        request.mode_id = crate::session_options::predicted_start(db, &name).await;
+    }
+    request
 }
 
 #[derive(Deserialize)]

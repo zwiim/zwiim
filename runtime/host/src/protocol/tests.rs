@@ -5976,6 +5976,35 @@ async fn acp_modes_are_set_through_session_mode() {
 }
 
 #[tokio::test]
+async fn a_new_codex_chat_starts_in_the_mode_agent_list_shows() {
+    let h = host(false).await;
+    crate::session_options::remember_agent_report(
+        &h.state.db.conn,
+        "codex",
+        &crate::session_options::tests::codex("agent", "default"),
+    )
+    .await;
+    let _config = crate::session_options::configured_start_for_test("codex", "agent-full-access");
+    let listed = h.ok("agent.list", json!({})).await;
+    let codex = listed.as_array().unwrap().iter().find(|a| a["agent"] == "codex").unwrap().clone();
+    assert_eq!(codex["options"]["modes"]["current"], "agent-full-access");
+    let start = crate::protocol::http::with_start_defaults(
+        &h.state.db.conn,
+        AgentType::Codex,
+        crate::session_options::OptionsRequest::default(),
+    )
+    .await;
+    assert_eq!(start.mode_id.as_deref(), Some("agent-full-access"));
+    // A pick wins over the prediction.
+    let picked = crate::session_options::OptionsRequest {
+        mode_id: Some("workspace-write".into()),
+        ..Default::default()
+    };
+    let start = crate::protocol::http::with_start_defaults(&h.state.db.conn, AgentType::Codex, picked).await;
+    assert_eq!(start.mode_id.as_deref(), Some("workspace-write"));
+}
+
+#[tokio::test]
 async fn the_old_mode_field_is_refused_by_name() {
     let h = host(false).await;
     let (sid, _rx) = h.live_session().await;
