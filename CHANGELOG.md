@@ -9,7 +9,7 @@ the version; its store build numbers are listed under Compatibility.
 ## [Unreleased]
 
 ### Added
-- None.
+- Desktop and phone: an agent's own speed choice shows where its adapter offers one, under the adapter's names (Codex: Standard, Fast, Ultrafast, as the model allows). Claude Code's Fast switch is unchanged.
 
 ### Changed
 - Desktop: the mode picker lists each agent's own modes under its own names (Claude Code's Accept edits and Auto, Codex's Read-only and Auto review, Gemini's modes). New chats start in the agent's own mode (Claude Code: Manual) instead of Auto. Codex's Plan is its own switch.
