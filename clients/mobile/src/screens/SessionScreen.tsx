@@ -549,7 +549,7 @@ const Live = memo(function Live({
   const [startingFiles] = useState(() => takeForkedFiles(session_id));
   const attachments = usePendingAttachments(hostName, startingFiles);
   const workspace_id = item.workspace_id;
-  const canAttach = attachments.enabled && workspace_id !== null;
+  const canAttach = attachments.enabled;
   const transcript = waitingTranscript(view);
 
   // Stop holds until the host ends the turn.
@@ -599,8 +599,8 @@ const Live = memo(function Live({
     setUnsure(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      // Files first, into this session's worktree; the message names them.
-      const files = withFiles ? await attachments.upload(workspace_id!) : [];
+      // Files first, into this session's worktree (a chat's own folder); the message names them.
+      const files = withFiles ? await attachments.upload(workspace_id ?? { session_id }) : [];
       if (files === null) {
         setNotice(UPLOAD_FAILED_MESSAGE);
         return;

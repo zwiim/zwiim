@@ -1,4 +1,4 @@
-import { ZwiimClientError, type PromptBlock } from "@zwiim/sdk";
+import { ZwiimClientError, type AttachmentTarget, type PromptBlock, type UploadedAttachment } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_PENDING,
@@ -8,7 +8,9 @@ import {
   pendingReducer,
   takeForkedFiles,
   uploadError,
+  uploadKey,
   uploadPending,
+  type DraftRef,
   type PendingAction,
   type PendingFile,
   type PendingState,
@@ -21,6 +23,13 @@ const picked = (id: string, size = 1000, name = `${id}.pdf`) => ({
   size,
   mime_type: "application/pdf",
   uri: `file:///cache/${name}`,
+});
+const uploaded = (attachment_id: string, draft_id?: string): UploadedAttachment => ({
+  attachment_id,
+  name: "x.pdf",
+  size: 1,
+  mime_type: "application/pdf",
+  ...(draft_id ? { draft_id } : {}),
 });
 const add = (state: PendingState, ...files: ReturnType<typeof picked>[]) => pendingReducer(state, { type: "add", files });
 
@@ -65,25 +74,34 @@ describe("files chosen for a message", () => {
   });
 });
 
-describe("uploading before a send", () => {
-  /** Runs `uploadPending` against a reducer, as the hook does. */
-  async function run(start: PendingState, put: (f: PendingFile) => Promise<string>) {
-    let state = start;
-    const puts: string[] = [];
-    const dispatch = (a: PendingAction) => (state = pendingReducer(state, a));
-    const blocks = await uploadPending(
-      start.files,
-      "fix",
-      (f) => {
-        puts.push(f.id);
-        return put(f);
-      },
-      dispatch,
-      (e) => uploadError(e, "Studio Mac"),
-    );
-    return { blocks, state, puts };
-  }
+/** Runs `uploadPending` against a reducer, as the hook does. */
+async function run(
+  start: PendingState,
+  put: (f: PendingFile, to: AttachmentTarget) => Promise<string | UploadedAttachment>,
+  to: AttachmentTarget = "fix",
+  draft: DraftRef = { current: null },
+) {
+  let state = start;
+  const puts: string[] = [];
+  const targets: AttachmentTarget[] = [];
+  const dispatch = (a: PendingAction) => (state = pendingReducer(state, a));
+  const blocks = await uploadPending(
+    start.files,
+    to,
+    async (f, target) => {
+      puts.push(f.id);
+      targets.push(target);
+      const up = await put(f, target);
+      return typeof up === "string" ? uploaded(up) : up;
+    },
+    dispatch,
+    (e, target) => uploadError(e, "Studio Mac", target),
+    draft,
+  );
+  return { blocks, state, puts, targets, draft };
+}
 
+describe("uploading before a send", () => {
   it("uploads each file in order and names them in the message", async () => {
     const { blocks, state } = await run(add(EMPTY_PENDING, picked("a"), picked("b")), async (f) => `att-${f.id}`);
     expect(blocks).toEqual<PromptBlock[]>([
@@ -109,6 +127,65 @@ describe("uploading before a send", () => {
   });
 });
 
+describe("uploading to a chat or a draft", () => {
+  const files = () => add(EMPTY_PENDING, picked("a"), picked("b"));
+
+  it("names where a file went", () => {
+    expect(uploadKey("fix")).toBe("fix");
+    expect(uploadKey({ session_id: "s1" })).toBe("session:s1");
+    expect(uploadKey({ draft_id: "d1" })).toBe("draft:d1");
+    expect(uploadKey({ draft: true })).toBe("draft:");
+  });
+
+  it("makes the draft with the first file and adds the next to it", async () => {
+    const { blocks, targets, state, draft } = await run(
+      files(),
+      async (f) => uploaded(`att-${f.id}`, "d1"),
+      { draft: true },
+    );
+    expect(targets).toEqual([{ draft: true }, { draft_id: "d1" }]);
+    expect(draft.current).toBe("d1");
+    expect(blocks).toHaveLength(2);
+    expect(state.files.map((f) => f.workspace_id)).toEqual(["draft:d1", "draft:d1"]);
+  });
+
+  it("skips what already went to the draft, and to the chat", async () => {
+    const draft: DraftRef = { current: "d1" };
+    const first = await run(files(), async (f) => uploaded(`att-${f.id}`, "d1"), { draft: true }, draft);
+    const again = await run(first.state, async () => uploaded("never"), { draft: true }, draft);
+    expect(again.puts).toEqual([]);
+    expect(again.blocks).toHaveLength(2);
+    const chat = await run(files(), async (f) => `att-${f.id}`, { session_id: "s1" });
+    expect(chat.state.files.map((f) => f.workspace_id)).toEqual(["session:s1", "session:s1"]);
+    const sent = await run(chat.state, async () => "never", { session_id: "s1" });
+    expect(sent.puts).toEqual([]);
+    const moved = await run(chat.state, async (f) => `att2-${f.id}`, { session_id: "s2" });
+    expect(moved.puts).toEqual(["a", "b"]);
+  });
+
+  it("starts another draft when the Host lost this one", async () => {
+    const draft: DraftRef = { current: "d1" };
+    const start = pendingReducer(add(EMPTY_PENDING, picked("a")), {
+      type: "uploaded",
+      id: "a",
+      attachment_id: "att-a",
+      workspace_id: "draft:d1",
+    });
+    const lost = await run(
+      pendingReducer(start, { type: "add", files: [picked("b")] }),
+      async () => {
+        throw new ZwiimClientError("not_found", "gone", 404);
+      },
+      { draft: true },
+      draft,
+    );
+    expect(lost.blocks).toBeNull();
+    expect(draft.current).toBeNull();
+    expect(lost.state.files.map((f) => f.status)).toEqual(["ready", "failed"]);
+    expect(lost.state.files[1]!.error).toBe("Couldn't upload it.");
+  });
+});
+
 describe("naming and errors", () => {
   it("names a picked file by what the picker said, else its URI", () => {
     expect(fileNameOf("file:///x/abc", "  Q3 report.xlsx ")).toBe("Q3 report.xlsx");
@@ -119,10 +196,13 @@ describe("naming and errors", () => {
 
   it("says why an upload failed", () => {
     const e = (code: string) => new ZwiimClientError(code, "x", 400);
-    expect(uploadError(e("attachment_too_large"), "Mac")).toBe("Larger than 10 MB.");
-    expect(uploadError(e("timeout"), "Mac")).toBe("Not connected to Mac.");
-    expect(uploadError(e("workspace_removed"), "Mac")).toBe("That worktree is gone.");
-    expect(uploadError(e("not_found"), "Mac")).toBe("That worktree is gone.");
-    expect(uploadError(new Error("disk"), "Mac")).toBe("Couldn't upload it.");
+    expect(uploadError(e("attachment_too_large"), "Mac", "fix")).toBe("Larger than 10 MB.");
+    expect(uploadError(e("timeout"), "Mac", "fix")).toBe("Not connected to Mac.");
+    expect(uploadError(e("workspace_removed"), "Mac", "fix")).toBe("That worktree is gone.");
+    expect(uploadError(e("not_found"), "Mac", "fix")).toBe("That worktree is gone.");
+    // Only a workspace can be a gone worktree.
+    expect(uploadError(e("not_found"), "Mac", { session_id: "s1" })).toBe("Couldn't upload it.");
+    expect(uploadError(e("not_found"), "Mac", { draft_id: "d1" })).toBe("Couldn't upload it.");
+    expect(uploadError(new Error("disk"), "Mac", "fix")).toBe("Couldn't upload it.");
   });
 });
