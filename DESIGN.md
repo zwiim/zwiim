@@ -1770,7 +1770,8 @@ where one disagrees with the sections above, the sections above win.
      `muted-foreground`, never `faint`.
   3. **Middle.** The open chats are 28px tabs (the agent's tile, or a mark while it works, waits or failed) with a
      × that closes the tab and deletes nothing, a + for a new chat, and a Browser button at the bar's end that
-     docks the Browser beside the chat (a drawer where the panel cannot dock). Docked, its Expand widens it
+     docks the Browser beside the chat as in a worktree, its tab strip on the top line with no header of its own
+     (a drawer, with a "Browser" header and ×, where the panel cannot dock); the bar's button closes it. Docked, its Expand widens it
      beside a 400px chat column and folds the sidebar, as in a worktree; closing the Browser shrinks it back. ⌘N makes a new chat (⌘T New tab is off in
      Chats, so File lists one new-chat item besides ⌥⌘N), ⌘W closes a tab, ⌘1–9 (⌘9 the last) and ⌃Tab walk them,
      ⌘⇧B opens the Browser. The worktree that was shown stays mounted, hidden, so

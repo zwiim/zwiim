@@ -193,12 +193,16 @@ export function ChatsCenter({
               )}
               style={docked ? { width: expanded ? `calc(100% - ${WIDE_CHAT}px)` : panel.width } : sheet.props.style}
             >
-              <div className="flex h-11 shrink-0 items-center justify-between border-b pr-2 pl-3.5">
-                <span className="text-ui font-medium">Browser</span>
-                <Button size="icon-sm" variant="ghost" title="Close browser" aria-label="Close browser" onClick={() => setBrowser(false)}>
-                  <X />
-                </Button>
-              </div>
+              {/* Docked, it is the worktree's Browser: its tabs on the top line, closed from the bar's Browser button.
+                  A drawer keeps a header with ×, as it has no bar beside it. */}
+              {!docked && (
+                <div className="flex h-11 shrink-0 items-center justify-between border-b pr-2 pl-3.5">
+                  <span className="text-ui font-medium">Browser</span>
+                  <Button size="icon-sm" variant="ghost" title="Close browser" aria-label="Close browser" onClick={() => setBrowser(false)}>
+                    <X />
+                  </Button>
+                </div>
+              )}
               <div className="relative min-h-0 flex-1">
                 {browser && (
                   <BrowserPanel

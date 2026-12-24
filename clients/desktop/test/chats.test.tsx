@@ -446,7 +446,9 @@ describe("the chats in the middle", () => {
     fireEvent.click(button);
     expect(button.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("complementary", { name: "Browser" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
+    // Docked, it has no header of its own: its tab strip is the top line, as in a worktree.
+    expect(screen.queryByRole("button", { name: "Close browser" })).toBeNull();
+    fireEvent.click(tabs().getByRole("button", { name: /^Browser/ }));
     expect(screen.queryByRole("complementary", { name: "Browser" })).toBeNull();
     controller.dispose();
   });
@@ -465,7 +467,7 @@ describe("the chats in the middle", () => {
     expect(aside().style.width).toBe(narrow);
     // Closed while wide, it opens narrow again.
     fireEvent.click(screen.getByRole("button", { name: "Expand the browser beside the chat" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
+    fireEvent.click(tabs().getByRole("button", { name: /^Browser/ }));
     fireEvent.click(tabs().getByRole("button", { name: /^Browser/ }));
     expect(aside().style.width).toBe(narrow);
     controller.dispose();
