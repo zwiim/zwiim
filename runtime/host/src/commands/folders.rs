@@ -3554,6 +3554,29 @@ pub(crate) async fn remove_worktree_checkout(
     Ok(())
 }
 
+/// Why git keeps a hidden worktree's registration: `git worktree prune`,
+/// `git gc` and other tools leave a locked worktree alone.
+const ARCHIVE_LOCK_REASON: &str = "Archived in Zwiim";
+
+/// `git worktree lock` on `worktree_path`, run from `repo_path`, so the
+/// checkout of a hidden worktree stays registered. Already locked is done.
+pub(crate) async fn lock_worktree_checkout(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(), AppCommandError> {
+    let locked = crate::process::tokio_command("git")
+        .args(["worktree", "lock", "--reason", ARCHIVE_LOCK_REASON, worktree_path])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    let stderr = String::from_utf8_lossy(&locked.stderr);
+    if !locked.status.success() && !stderr.contains("already locked") {
+        return Err(git_command_error("worktree lock", &locked.stderr));
+    }
+    Ok(())
+}
+
 /// Where a removed worktree folder's conversations belong: the root repo folder
 /// it was created from, falling back to the caller's own root when the row has
 /// no recorded parent. `None` means there is nowhere safe to move them, and the

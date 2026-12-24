@@ -1436,6 +1436,7 @@ pub async fn workspace_remove_worktree(
             p.force,
             p.discard.as_deref(),
             delete_branch,
+            false,
         )
         .await?,
     ))

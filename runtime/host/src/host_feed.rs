@@ -2097,6 +2097,7 @@ mod tests {
             &kept.workspace_id,
             true,
             None,
+            false,
         )
         .await
         .unwrap();
@@ -2125,6 +2126,7 @@ mod tests {
             &gone.workspace_id,
             false,
             None,
+            false,
         )
         .await
         .unwrap();

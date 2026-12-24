@@ -160,6 +160,12 @@ impl Fx {
 
     /// Remove the worktree, deleting its branch when that is safe.
     async fn remove(&self) -> WorktreeRemoved {
+        self.archive(false).await
+    }
+
+    /// Archive the worktree, deleting its branch when that is safe, and
+    /// keeping its checkout when `keep_checkout`.
+    async fn archive(&self, keep_checkout: bool) -> WorktreeRemoved {
         let host = GitHost {
             db: &self.db.conn,
             data_dir: self.tmp.path(),
@@ -173,6 +179,7 @@ impl Fx {
             &self.wt.workspace_id,
             false,
             Some(&host),
+            keep_checkout,
         )
         .await
         .expect("remove")
@@ -752,6 +759,20 @@ async fn removing_deletes_a_fully_pushed_branch() {
     assert!(removed.branch_deleted);
     assert_eq!(removed.branch_kept_reason, None);
     assert!(!fx.has_branch());
+}
+
+#[tokio::test]
+async fn hiding_never_deletes_the_branch() {
+    let fx = merged_pr("main").await;
+
+    // A fully pushed branch removal would delete stays checked out there.
+    let hidden = fx.archive(true).await;
+    assert!(hidden.checkout_kept);
+    assert_eq!(hidden.branch.as_deref(), Some(fx.branch.as_str()));
+    assert!(!hidden.branch_deleted);
+    assert_eq!(hidden.branch_kept_reason, None);
+    assert!(fx.has_branch());
+    assert_eq!(git(&fx.path, &["branch", "--show-current"]), fx.branch);
 }
 
 #[tokio::test]

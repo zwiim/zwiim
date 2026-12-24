@@ -103,6 +103,8 @@ pub struct WorktreeRemoved {
     /// How the repository's archive script ended, when one ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archive_script: Option<scripts::ScriptRun>,
+    /// The worktree was hidden: its checkout stays on disk, locked in git.
+    pub checkout_kept: bool,
 }
 
 fn not_found(workspace_id: &str) -> AppCommandError {
@@ -1311,6 +1313,12 @@ async fn create_worktree_from(
 /// clients are told. The branch is kept, unless `delete_branch` is given and
 /// no work would be lost (see [`delete_branch_if_safe`]); GitHub is asked
 /// through it.
+///
+/// With `keep_checkout` the worktree is hidden instead: the same refusals
+/// but no dirty check (`force` changes nothing), the archive script still
+/// runs, and then the checkout stays on disk, locked in git, with its
+/// checkpoints and its branch.
+#[allow(clippy::too_many_arguments)]
 pub async fn remove_worktree(
     db: &AppDatabase,
     emitter: &EventEmitter,
@@ -1319,6 +1327,7 @@ pub async fn remove_worktree(
     workspace_id: &str,
     force: bool,
     delete_branch: Option<&GitHost<'_>>,
+    keep_checkout: bool,
 ) -> Result<WorktreeRemoved, ZwiimError> {
     remove_worktree_discarding(
         db,
@@ -1329,6 +1338,7 @@ pub async fn remove_worktree(
         force,
         None,
         delete_branch,
+        keep_checkout,
     )
     .await
 }
@@ -1347,6 +1357,7 @@ pub async fn remove_worktree_discarding(
     force: bool,
     discard: Option<&[String]>,
     delete_branch: Option<&GitHost<'_>>,
+    keep_checkout: bool,
 ) -> Result<WorktreeRemoved, ZwiimError> {
     let wt = resolve(&db.conn, workspace_id).await?;
     let Some(root_id) = wt.parent_id else {
@@ -1393,7 +1404,8 @@ pub async fn remove_worktree_discarding(
         ));
     }
 
-    if path.exists() && (!force || discard.is_some()) {
+    // Hiding loses nothing, so uncommitted changes never refuse it.
+    if !keep_checkout && path.exists() && (!force || discard.is_some()) {
         let changed = folders::git_status(wt.path.clone(), None).await?;
         let refused = match discard.filter(|_| force) {
             None => !changed.is_empty(),
@@ -1411,7 +1423,8 @@ pub async fn remove_worktree_discarding(
 
     // Nothing refuses any more: the repository's archive script gets its last
     // look at the checkout. Whatever it leaves there goes with it, as the
-    // checkout was clean, or to be discarded, before it ran.
+    // checkout was clean, or to be discarded, before it ran (or stays, when
+    // the checkout is kept).
     let archive_script = match path.exists() {
         true => match crate::repository_settings::script(
             &db.conn,
@@ -1442,10 +1455,18 @@ pub async fn remove_worktree_discarding(
         false => None,
     };
     terminals.kill_under_dir(&spellings);
-    let force = force || archive_script.is_some();
-    folders::remove_worktree_checkout(&root.path, &wt.path, force).await?;
-    folders::converge_removed_worktree_folder(db, emitter, wt.id, None, &wt.path).await;
-    prune_checkpoints(db, wt.id, Path::new(&root.path)).await;
+    if keep_checkout {
+        // Hiding must not lose anything, so an unlocked checkout still hides.
+        if let Err(e) = folders::lock_worktree_checkout(&root.path, &wt.path).await {
+            tracing::warn!(error = %e, "[workspace] could not lock the hidden worktree");
+        }
+        folders::converge_removed_worktree_folder(db, emitter, wt.id, None, &wt.path).await;
+    } else {
+        let force = force || archive_script.is_some();
+        folders::remove_worktree_checkout(&root.path, &wt.path, force).await?;
+        folders::converge_removed_worktree_folder(db, emitter, wt.id, None, &wt.path).await;
+        prune_checkpoints(db, wt.id, Path::new(&root.path)).await;
+    }
     let kept_sessions = conversation::Entity::find()
         .filter(conversation::Column::FolderId.eq(wt.id))
         .filter(conversation::Column::SessionId.is_not_null())
@@ -1454,6 +1475,8 @@ pub async fn remove_worktree_discarding(
         .await
         .map_err(db_err)? as u32;
 
+    // A hidden checkout still has its branch checked out: never deleted.
+    let delete_branch = delete_branch.filter(|_| !keep_checkout);
     let (branch_deleted, branch_kept_reason) = match (delete_branch, &branch) {
         (Some(host), Some(branch)) => {
             let base = wt.base_branch.as_deref();
@@ -1474,6 +1497,7 @@ pub async fn remove_worktree_discarding(
         branch_deleted,
         branch_kept_reason,
         archive_script,
+        checkout_kept: keep_checkout,
     })
 }
 
@@ -1560,7 +1584,7 @@ pub async fn remove(
     let mut archived_worktrees = Vec::new();
     for wt in &worktrees {
         let Some(id) = wt.workspace_id.as_deref() else { continue };
-        remove_worktree(db, emitter, connections, terminals, id, force, delete_branch).await?;
+        remove_worktree(db, emitter, connections, terminals, id, force, delete_branch, false).await?;
         archived_worktrees.push(id.to_string());
     }
 
@@ -2822,6 +2846,7 @@ mod tests {
             &wt.workspace_id,
             true,
             None,
+            false,
         )
         .await
         .expect_err("agent guard");
@@ -2845,6 +2870,7 @@ mod tests {
             &wt.workspace_id,
             false,
             None,
+            false,
         )
         .await
         .expect("removal kills the terminal");
@@ -2913,6 +2939,7 @@ mod tests {
                 &wt.workspace_id,
                 force,
                 None,
+                false,
             )
         };
 
@@ -3026,6 +3053,7 @@ mod tests {
                 &wt.workspace_id,
                 true,
                 None,
+                false,
             )
             .await;
             done.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3063,6 +3091,7 @@ mod tests {
             &wt.workspace_id,
             true,
             None,
+            false,
         )
         .await
         .expect("remove");
@@ -3130,6 +3159,7 @@ mod tests {
             &wt.workspace_id,
             false,
             None,
+            false,
         )
         .await
         .expect_err("dirty");
@@ -3145,6 +3175,7 @@ mod tests {
             &wt.workspace_id,
             true,
             None,
+            false,
         )
         .await
         .expect("forced");
@@ -3200,6 +3231,7 @@ mod tests {
             &wt.workspace_id,
             false,
             None,
+            false,
         )
         .await
         .expect("remove");
@@ -3260,6 +3292,7 @@ mod tests {
             &wt.workspace_id,
             false,
             None,
+            false,
         )
         .await
         .expect("remove");
@@ -3273,6 +3306,7 @@ mod tests {
             &empty.workspace_id,
             false,
             None,
+            false,
         )
         .await
         .expect("remove empty");
@@ -3340,6 +3374,7 @@ mod tests {
             &root_wid,
             false,
             None,
+            false,
         )
         .await
         .expect_err("root is not a worktree");
@@ -3461,6 +3496,7 @@ mod tests {
             &wt.workspace_id,
             true,
             None,
+            false,
         )
         .await
         .unwrap_err();
@@ -3479,6 +3515,7 @@ mod tests {
             &wt.workspace_id,
             false,
             None,
+            false,
         )
         .await
         .expect("remove");
@@ -3670,6 +3707,7 @@ mod tests {
                     true,
                     Some(&discard),
                     None,
+                    false,
                 )
                 .await
             }
@@ -3717,7 +3755,7 @@ mod tests {
         git(Path::new(&wt.path), &["commit", "-q", "-m", "x"]);
 
         // It failed and left a file behind; the removal went on anyway.
-        let removed = remove_worktree(&db, &emitter, &agents, &terminals, &wt.workspace_id, false, None)
+        let removed = remove_worktree(&db, &emitter, &agents, &terminals, &wt.workspace_id, false, None, false)
             .await
             .expect("removed");
         assert!(!Path::new(&wt.path).exists());
@@ -3735,7 +3773,7 @@ mod tests {
             .unwrap();
         std::fs::remove_file(&marker).unwrap();
         std::fs::write(Path::new(&dirty.path).join("mine"), "").unwrap();
-        let err = remove_worktree(&db, &emitter, &agents, &terminals, &dirty.workspace_id, false, None)
+        let err = remove_worktree(&db, &emitter, &agents, &terminals, &dirty.workspace_id, false, None, false)
             .await
             .unwrap_err();
         assert_eq!(err.code, "workspace_dirty");
@@ -3743,10 +3781,142 @@ mod tests {
 
         // Without a script, nothing runs.
         set_script(&db, &root_wid, crate::repository_settings::ARCHIVE_SCRIPT, None).await;
-        let removed = remove_worktree(&db, &emitter, &agents, &terminals, &dirty.workspace_id, true, None)
+        let removed = remove_worktree(&db, &emitter, &agents, &terminals, &dirty.workspace_id, true, None, false)
             .await
             .unwrap();
         assert!(removed.archive_script.is_none() && !marker.exists());
+    }
+
+    /// Hide worktree `workspace_id`: archive it and keep its checkout.
+    async fn hide(
+        db: &AppDatabase,
+        agents: &ConnectionManager,
+        workspace_id: &str,
+    ) -> Result<WorktreeRemoved, ZwiimError> {
+        remove_worktree(
+            db,
+            &EventEmitter::Noop,
+            agents,
+            &TerminalManager::new(),
+            workspace_id,
+            false,
+            None,
+            true,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn hiding_a_worktree_keeps_every_file() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let path = Path::new(&wt.path);
+        std::fs::write(path.join("tracked"), "one\n").unwrap();
+        git(path, &["add", "tracked"]);
+        git(path, &["commit", "-q", "-m", "tracked"]);
+        std::fs::write(path.join("tracked"), "two\n").unwrap();
+        std::fs::write(path.join("untracked"), "mine\n").unwrap();
+
+        // Uncommitted changes never refuse a hide: nothing is lost.
+        let hidden = hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+        assert!(hidden.checkout_kept);
+        assert!(!hidden.branch_deleted && hidden.branch_kept_reason.is_none());
+        assert_eq!(std::fs::read_to_string(path.join("tracked")).unwrap(), "two\n");
+        assert_eq!(std::fs::read_to_string(path.join("untracked")).unwrap(), "mine\n");
+
+        // Archived like a deleted one, and git keeps it registered, locked.
+        let err = resolve(&db.conn, &wt.workspace_id).await.unwrap_err();
+        assert!(matches!(err.code, AppErrorCode::WorkspaceRemoved));
+        let listed = git(Path::new(&repo), &["worktree", "list", "--porcelain"]);
+        let entry = listed
+            .split("\n\n")
+            .find(|e| e.contains(path.file_name().unwrap().to_str().unwrap()))
+            .expect("still registered");
+        assert!(entry.contains("locked Archived in Zwiim"), "{entry}");
+    }
+
+    #[tokio::test]
+    async fn hiding_still_refuses_running_work() {
+        use crate::db::service::work_task_service;
+
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+
+        // An agent working there.
+        let agents = ConnectionManager::new();
+        agents
+            .insert_test_connection(
+                "conn-wt",
+                AgentType::ClaudeCode,
+                Some(PathBuf::from(&wt.path)),
+                EventEmitter::Noop,
+            )
+            .await;
+        let err = hide(&db, &agents, &wt.workspace_id).await.unwrap_err();
+        assert_eq!(err.code, "workspace_busy");
+
+        // A to-do task working there.
+        let folder = resolve(&db.conn, &wt.workspace_id).await.unwrap();
+        let task = work_task_service::create(
+            &db.conn,
+            crate::models::WorkTaskDraft {
+                folder_id: folder.parent_id.unwrap(),
+                title: "fix login".to_string(),
+                config: serde_json::json!({
+                    "display_text": "fix login",
+                    "prompt_blocks": [{ "type": "text", "text": "fix login" }],
+                }),
+            },
+        )
+        .await
+        .unwrap();
+        work_task_service::attach_worktree(&db.conn, task.id, folder.id, "main", "abc", "wt")
+            .await
+            .unwrap();
+        let row = crate::db::entities::work_task::Entity::find_by_id(task.id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut active = row.into_active_model();
+        active.status = Set(crate::db::entities::work_task::WorkTaskStatus::Running);
+        active.update(&db.conn).await.unwrap();
+        let err = hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "invalid_input");
+        assert!(resolve(&db.conn, &wt.workspace_id).await.is_ok());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hiding_runs_the_archive_script() {
+        let db = fresh_in_memory_db().await;
+        let (dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let marker = dir.path().join("archived");
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let script = format!("touch '{}'", marker.display());
+        set_script(&db, &root_wid, crate::repository_settings::ARCHIVE_SCRIPT, Some(&script)).await;
+
+        let hidden = hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+        assert!(marker.exists());
+        assert!(hidden.archive_script.expect("ran").succeeded());
+        assert!(Path::new(&wt.path).exists());
     }
 
     #[cfg(unix)]

@@ -68,6 +68,7 @@ pub async fn workspace_worktree_remove(
             &params.workspace_id,
             params.force,
             None,
+            false,
         )
         .await?,
     ))
